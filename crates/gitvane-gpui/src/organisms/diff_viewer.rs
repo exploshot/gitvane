@@ -155,7 +155,9 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let focus = Rc::clone(props.on_focus);
     let focus_label = if props.focused { copy::DIFF_RESTORE } else { copy::DIFF_FOCUS };
     div()
-        .debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
+        .when(model.subject().is_some(), |header| {
+            header.debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
+        })
         .flex()
         .items_center()
         .justify_between()

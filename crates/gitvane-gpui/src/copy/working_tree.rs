@@ -1,4 +1,5 @@
 pub const WORKING_TITLE: &str = "Working tree";
+pub const WORKTREE_TITLE_SEPARATOR: &str = " · ";
 pub const WORKING_LOADING: &str = "Loading working tree…";
 pub const WORKING_LOAD_FAILED: &str = "Could not load the working tree status";
 pub const WORKING_CLEAN: &str = "Working tree clean";
@@ -74,4 +75,8 @@ pub fn identity_line(name: &str, email: &str) -> String {
 
 pub fn amend_label(mark: &str) -> String {
     format!("{mark} {COMPOSER_AMEND}")
+}
+
+pub fn worktree_title(name: &str) -> String {
+    format!("{WORKING_TITLE}{WORKTREE_TITLE_SEPARATOR}{name}")
 }

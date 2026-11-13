@@ -238,6 +238,13 @@ impl DashboardView {
         self.rebuild(cx);
     }
 
+    fn show_all_repositories(&mut self, cx: &mut Context<Self>) {
+        self.filter.show_all = true;
+        self.filter.scope = RecentScope::All;
+        self.filter.query.clear();
+        self.rebuild(cx);
+    }
+
     pub fn toggle_scope(&mut self, scope: RecentScope, cx: &mut Context<Self>) {
         let target = if self.filter.scope == scope { RecentScope::All } else { scope };
         self.show_scope(target, cx);

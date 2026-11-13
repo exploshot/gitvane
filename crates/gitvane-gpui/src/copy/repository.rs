@@ -60,6 +60,10 @@ pub const OPERATION_MERGE: &str = "Merge in progress";
 pub const OPERATION_REBASE: &str = "Rebase in progress";
 pub const OPERATION_CHERRY_PICK: &str = "Cherry-pick in progress";
 pub const BACK_TO_DASHBOARD: &str = "Dashboard";
+
+pub fn back_to_parent(label: &str) -> String {
+    format!("Back to {label}")
+}
 pub const REPOSITORY_LOADING: &str = "Loading repository…";
 pub const JOB_LOADING_REPOSITORY: &str = "Loading repository";
 pub const REPOSITORY_LOAD_FAILED: &str = "Could not load the repository";

@@ -24,12 +24,12 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use crate::atoms::{
     ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
     edited_text, icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter,
-    split_handle, surface, text_input, toolbar_divider, viewport_rows,
+    split_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
-    BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPARE_NEW_INPUT_ID,
-    COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
+    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID,
+    COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
     GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
@@ -135,6 +135,7 @@ pub struct RepositoryHeader {
 pub enum RepositoryEvent {
     Closed,
     Open(PathBuf),
+    OpenSubmodule(PathBuf),
     OpenRecent(String),
     PickRepository,
     AccountsChanged,
@@ -189,6 +190,7 @@ pub struct RepositoryView {
     switcher_menu: Option<SwitcherMenu>,
     toolbar_focus: FocusRing,
     repository_label: SharedString,
+    parent: Option<(PathBuf, SharedString)>,
     recents: Vec<RowView>,
     root_focus: FocusHandle,
     surface_was_open: bool,
@@ -349,6 +351,7 @@ impl RepositoryView {
             switcher_menu: None,
             toolbar_focus: FocusRing::default(),
             repository_label: header.label,
+            parent: None,
             recents: header.recents,
             root_focus: cx.focus_handle(),
             surface_was_open: false,
@@ -3270,6 +3273,34 @@ impl RepositoryView {
         ]
     }
 
+    pub fn parent_identity(&self) -> (PathBuf, SharedString) {
+        (self.path.clone(), self.repository_label.clone())
+    }
+
+    pub fn set_parent(&mut self, parent: (PathBuf, SharedString)) {
+        self.parent = Some(parent);
+    }
+
+    fn parent_link(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (path, label) = self.parent.as_ref()?;
+        let target = path.to_string_lossy().into_owned();
+        let name = label.clone();
+        Some(
+            div()
+                .debug_selector(|| BACK_TO_PARENT_ID.to_owned())
+                .flex_shrink_0()
+                .child(text_action(
+                    BACK_TO_PARENT_ID,
+                    copy::back_to_parent(&name),
+                    true,
+                    cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        cx.emit(RepositoryEvent::OpenRecent(target.clone()))
+                    }),
+                ))
+                .into_any_element(),
+        )
+    }
+
     fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let enabled = matches!(self.state, RepositoryState::Ready(_));
         let repository_panel =
@@ -3323,6 +3354,7 @@ impl RepositoryView {
             .items_center()
             .gap(px(theme::TOOLBAR_GAP_PX))
             .min_w_0()
+            .children(self.parent_link(cx))
             .child(repository)
             .child(branch)
             .child(toolbar_divider())

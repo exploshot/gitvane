@@ -10,6 +10,7 @@ use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_ID, REFRESH_ACTION_SELECTOR,
     SCOPE_CLEAR_ID, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_ID, SEARCH_FIELD_SELECTOR,
+    SHOW_ALL_ACTION_ID, SHOW_ALL_ACTION_SELECTOR,
 };
 use crate::molecules::{column_labels, empty_state, panel_header};
 use crate::organisms::{RepositoryRowHandlers, repository_row};
@@ -86,6 +87,17 @@ impl DashboardView {
         })
     }
 
+    fn render_show_all(&self, cx: &Context<Self>) -> Option<Div> {
+        self.model.preview_truncated.then(|| {
+            div().debug_selector(|| SHOW_ALL_ACTION_SELECTOR.to_owned()).child(text_action(
+                SHOW_ALL_ACTION_ID,
+                copy::SHOW_ALL_REPOSITORIES,
+                true,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.show_all_repositories(cx)),
+            ))
+        })
+    }
+
     fn row_handlers(
         &self,
         action: RecentAction,
@@ -127,7 +139,11 @@ impl DashboardView {
             padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR))
         });
         surface(SurfaceVariant::Standard)
-            .child(panel_header(copy::RECENT_TITLE).children(self.render_refresh(cx)))
+            .child(
+                panel_header(copy::RECENT_TITLE)
+                    .children(self.render_show_all(cx))
+                    .children(self.render_refresh(cx)),
+            )
             .children(search)
             .children(strip)
             .children(empty)

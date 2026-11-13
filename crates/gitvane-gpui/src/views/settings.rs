@@ -1,4 +1,5 @@
 mod accounts;
+mod danger;
 mod layers;
 mod model_providers;
 
@@ -114,6 +115,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
     previewing: bool,
+    danger_confirming: bool,
     recording: Option<&'static str>,
     focus_out: Option<Subscription>,
     shortcuts: ShortcutRegistry,
@@ -147,6 +149,7 @@ impl SettingsView {
             focus: cx.focus_handle(),
             editing: None,
             previewing: false,
+            danger_confirming: false,
             recording: None,
             focus_out: None,
             shortcuts: ShortcutRegistry::defaults(Platform::current()),
@@ -1167,6 +1170,7 @@ impl SettingsView {
                             }),
                         )
                         .children(self.agent_status_group(cx))
+                        .children(self.danger_zone(cx))
                         .children(
                             (self.model.page().selected == Some(SettingCategory::Appearance))
                                 .then(appearance_preview),

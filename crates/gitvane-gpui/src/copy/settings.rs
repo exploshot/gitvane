@@ -60,6 +60,15 @@ pub const SETTINGS_TARGET_GROUP: &str = "settings-target";
 pub const SETTINGS_GROUP: &str = "settings";
 pub const SETTINGS_GLOBAL_INVALID_GROUP: &str = "settings-invalid-global";
 pub const SETTINGS_REPOSITORY_INVALID_GROUP: &str = "settings-invalid-repository";
+pub const SETTINGS_DANGER_TITLE: &str = "Danger zone";
+pub const SETTINGS_DANGER_DESCRIPTION: &str =
+    "Remove every repository override and fall back to the global values.";
+pub const SETTINGS_DANGER_ACTION: &str = "Reset all repository overrides";
+pub const SETTINGS_DANGER_CONFIRM_TITLE: &str = "Reset repository overrides?";
+pub const SETTINGS_DANGER_WARNING: &str =
+    "Every overridden setting returns to its inherited value. This cannot be undone.";
+pub const SETTINGS_DANGER_CONFIRM: &str = "Reset overrides";
+pub const SETTINGS_DANGER_KEY: &str = "settings-reset-all";
 pub const JOB_SAVING_SETTING: &str = "Saving setting";
 
 pub fn invalid_group(scope: SettingScope) -> &'static str {
@@ -146,3 +155,10 @@ pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
 pub const APPEARANCE_PREVIEW_TEXT: &str =
     "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
 pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";
+
+pub fn overridden_settings(count: usize) -> String {
+    match count {
+        1 => "1 overridden setting".to_owned(),
+        _ => format!("{count} overridden settings"),
+    }
+}

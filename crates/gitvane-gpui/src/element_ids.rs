@@ -14,6 +14,8 @@ pub const TOAST_ACTION_ID: &str = "toast-action";
 pub const MESSAGE_ACTION_ID: &str = "message-action";
 const MESSAGE_ACTION_SELECTOR_PREFIX: &str = "message-action-";
 const TOAST_ACTION_SELECTOR_PREFIX: &str = "toast-action-";
+pub const SHOW_ALL_ACTION_ID: &str = "show-all-repositories";
+pub const SHOW_ALL_ACTION_SELECTOR: &str = "show-all-repositories";
 pub const SEARCH_FIELD_ID: &str = "recent-search";
 pub const SEARCH_FIELD_SELECTOR: &str = "recent-search";
 pub const SCOPE_CLEAR_ID: &str = "scope-clear";
@@ -352,6 +354,7 @@ pub fn shortcut_group_selector(group: &str) -> String {
 pub const REPOSITORY_VIEW_SELECTOR: &str = "repository-view";
 
 pub const REPOSITORY_SWITCHER_ID: &str = "repository-switcher";
+pub const BACK_TO_PARENT_ID: &str = "repository-back-to-parent";
 pub const REPOSITORY_OPEN_ID: &str = "repository-switcher-open";
 pub const REPOSITORY_DASHBOARD_ID: &str = "repository-switcher-dashboard";
 pub const SWITCHER_EMPTY_SELECTOR: &str = "switcher-empty";
@@ -741,6 +744,17 @@ pub const UNDO_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     selector: UNDO_CONFIRM_SELECTOR,
 };
 
+pub const DANGER_ZONE_SELECTOR: &str = "settings-danger-zone";
+pub const DANGER_RESET_ID: &str = "settings-danger-reset";
+pub const DANGER_RESET_CONFIRM_ID: &str = "settings-danger-confirm";
+pub const DANGER_RESET_CANCEL_ID: &str = "settings-danger-cancel";
+pub const DANGER_RESET_CONFIRM_SELECTOR: &str = "settings-danger-confirmation";
+pub const DANGER_RESET_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: DANGER_RESET_CONFIRM_ID,
+    cancel_id: DANGER_RESET_CANCEL_ID,
+    selector: DANGER_RESET_CONFIRM_SELECTOR,
+};
+
 pub const COMMAND_PANEL_SELECTOR: &str = "command-panel";
 pub const COMMAND_REMOTE_ID: &str = "command-remote";
 pub const COMMAND_PRUNE_ID: &str = "command-prune";
@@ -1018,6 +1032,7 @@ const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_SQUASH_ID: &str = "management-squash";
 pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";
 pub const REPO_SETTINGS_NOTICE_SELECTOR: &str = "repo-settings-notice";
+pub const AUTHORIZE_GRANT_ID: &str = "repo-settings-authorize-grant";
 pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
 pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
 pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";

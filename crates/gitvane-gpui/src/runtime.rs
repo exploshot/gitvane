@@ -988,6 +988,11 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.repository_grants().await })
     }
 
+    pub fn authorize_repository(&self, path: PathBuf) -> RuntimeFuture<PathBuf> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.open_repository(path).await })
+    }
+
     pub fn revoke_repository_grant(&self, identity: String) -> RuntimeFuture<bool> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { session.revoke_repository_grant(identity).await })

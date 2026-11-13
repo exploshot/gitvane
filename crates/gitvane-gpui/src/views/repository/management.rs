@@ -146,7 +146,7 @@ impl RepositoryView {
             }
             ManagementAction::OpenSubmodule(index) => {
                 if let Some(workdir) = self.management.submodule_workdir(index) {
-                    cx.emit(RepositoryEvent::Open(self.path.join(workdir)));
+                    cx.emit(RepositoryEvent::OpenSubmodule(self.path.join(workdir)));
                 }
             }
             ManagementAction::PullSubtree(index) => {

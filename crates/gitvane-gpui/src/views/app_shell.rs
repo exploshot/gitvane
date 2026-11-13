@@ -968,6 +968,11 @@ impl AppShell {
         cx.subscribe(&view, |this, view, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => this.close_view(view.entity_id(), cx),
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
+            RepositoryEvent::OpenSubmodule(path) => {
+                let parent = view.read(cx).parent_identity();
+                this.open_repository(path.clone(), cx);
+                this.link_parent(path, parent, cx);
+            }
             RepositoryEvent::OpenRecent(path) => {
                 let path = path.clone();
                 this.dashboard.update(cx, |dashboard, cx| dashboard.open_recent(path, cx))
@@ -982,6 +987,23 @@ impl AppShell {
         })
         .detach();
         view
+    }
+
+    fn link_parent(
+        &mut self,
+        path: &Path,
+        parent: (PathBuf, SharedString),
+        cx: &mut Context<Self>,
+    ) {
+        let child = self
+            .tabs
+            .index_of(path)
+            .and_then(|index| self.tabs.get(index))
+            .and_then(OpenRepository::view)
+            .cloned();
+        if let Some(child) = child {
+            child.update(cx, |child, _| child.set_parent(parent));
+        }
     }
 
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {

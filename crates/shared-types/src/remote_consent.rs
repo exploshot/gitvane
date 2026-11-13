@@ -397,6 +397,12 @@ impl RemoteDeploymentConsentRequest {
         self.resources = resources;
         Ok(self)
     }
+    pub fn staging_removed_after_launch(&self) -> bool {
+        self.staging_removed_after_launch
+    }
+    pub fn staging_may_remain_after_interrupted_upload(&self) -> bool {
+        self.staging_may_remain_after_interrupted_upload
+    }
     pub fn remote_staging_path(&self) -> &str {
         &self.remote_staging_path
     }

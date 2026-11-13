@@ -277,9 +277,12 @@ impl RepositoryView {
                 window.focus(&this.pull_requests_focus, cx)
             }),
         )
-        .on_key_down(
-            cx.listener(|this, event: &KeyDownEvent, _, cx| this.pull_requests_key(event, cx)),
-        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            this.pull_requests_key(event, cx);
+            if event.keystroke.key == KEY_ESCAPE {
+                cx.stop_propagation();
+            }
+        }))
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {

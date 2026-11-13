@@ -192,6 +192,7 @@ pub struct RepositoryView {
     repository_label: SharedString,
     recents: Vec<RowView>,
     root_focus: FocusHandle,
+    surface_was_open: bool,
     context_position: Point<Pixels>,
     context_focus: FocusHandle,
     context_focus_pending: bool,
@@ -350,6 +351,7 @@ impl RepositoryView {
             repository_label: header.label,
             recents: header.recents,
             root_focus: cx.focus_handle(),
+            surface_was_open: false,
             context_position: Point::default(),
             context_focus: cx.focus_handle(),
             context_focus_pending: false,
@@ -1048,6 +1050,7 @@ impl RepositoryView {
                     this.run_compare_form(cx);
                 } else if event.keystroke.key == KEY_ESCAPE {
                     this.compare_form.close();
+                    cx.stop_propagation();
                     cx.notify();
                 } else if let Some(text) =
                     edited_query(this.compare_form.text(field), &event.keystroke)
@@ -3837,9 +3840,11 @@ impl Render for RepositoryView {
             )),
             RepositoryState::Remote => self.remote_body(window, cx),
         };
-        if self.surface_open() && !self.root_focus.contains_focused(window, cx) {
+        let surface_open = self.surface_open();
+        if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);
         }
+        self.surface_was_open = surface_open;
         div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
             .key_context(REPOSITORY_CONTEXT)

@@ -8,6 +8,7 @@ use crate::theme;
 
 pub struct MessageCardProps {
     pub severity_color: u32,
+    pub icon: IconName,
     pub headline: SharedString,
     pub headline_weight: FontWeight,
     pub header_extra: Vec<AnyElement>,
@@ -29,7 +30,7 @@ pub fn message_card(props: MessageCardProps) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(theme::MESSAGE_ROW_HEAD_GAP_PX))
-                .child(icon_sized(IconName::TriangleAlert, IconSize::Tiny, props.severity_color))
+                .child(icon_sized(props.icon, IconSize::Tiny, props.severity_color))
                 .child(
                     div()
                         .flex_1()

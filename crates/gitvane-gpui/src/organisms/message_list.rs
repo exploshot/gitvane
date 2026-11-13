@@ -99,6 +99,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
         .into_any_element();
     message_card(MessageCardProps {
         severity_color: severity_color(row.head.severity),
+        icon: row.head.severity.toast_kind().icon(),
         headline: source,
         headline_weight: FontWeight::SEMIBOLD,
         header_extra,

@@ -5,6 +5,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
+use super::IssueTarget;
 use super::management::{ManagementPlan, apply_stash_plan, drop_stash_plan, pop_stash_plan};
 use super::operations::{OperationPlan, OperationRefusal};
 use super::repository_commands::CommandKind;
@@ -36,6 +37,7 @@ pub enum ContextTarget {
     Commit { sha: String, parents: usize, summary: String, body: Option<String> },
     WorkingFile { path: String, group: WorkingGroup },
     File { index: usize, path: String },
+    Issue(IssueTarget),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +73,9 @@ pub enum ContextCommand {
     OpenDefault,
     RevealFile,
     PurgeHistory,
+    OpenIssue,
+    StartWork,
+    CopyKey,
 }
 
 impl ContextCommand {
@@ -107,6 +112,9 @@ impl ContextCommand {
             Self::OpenDefault => copy::MENU_OPEN_DEFAULT,
             Self::RevealFile => copy::MENU_REVEAL_FILE,
             Self::PurgeHistory => copy::MENU_PURGE_HISTORY,
+            Self::OpenIssue => copy::MENU_OPEN_ISSUE,
+            Self::StartWork => copy::ISSUE_START_WORK,
+            Self::CopyKey => copy::MENU_COPY_KEY,
         }
     }
 
@@ -143,6 +151,9 @@ impl ContextCommand {
             Self::OpenDefault => ids::CONTEXT_SLUG_OPEN_DEFAULT,
             Self::RevealFile => ids::CONTEXT_SLUG_REVEAL_FILE,
             Self::PurgeHistory => ids::CONTEXT_SLUG_PURGE_HISTORY,
+            Self::OpenIssue => ids::CONTEXT_SLUG_OPEN_ISSUE,
+            Self::StartWork => ids::CONTEXT_SLUG_START_WORK,
+            Self::CopyKey => ids::CONTEXT_SLUG_COPY_KEY,
         }
     }
 
@@ -205,7 +216,10 @@ impl ContextCommand {
             | Self::CopyPath
             | Self::OpenDefault
             | Self::RevealFile
-            | Self::PurgeHistory => None,
+            | Self::PurgeHistory
+            | Self::OpenIssue
+            | Self::StartWork
+            | Self::CopyKey => None,
         }
     }
 }
@@ -229,6 +243,8 @@ pub enum ContextEffect {
     OpenWorkingFile(String),
     RevealWorkingFile(String),
     PurgeFromHistory(String),
+    OpenIssue(IssueTarget),
+    StartIssueWork(IssueTarget),
 }
 
 fn item(command: ContextCommand, enabled: bool) -> ContextItem {
@@ -275,6 +291,9 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
             vec![item(C::ApplyStash, true), item(C::PopStash, true), item(C::DropStash, true)]
         }
         ContextTarget::File { .. } => vec![item(C::OpenDiff, true), item(C::CopyPath, true)],
+        ContextTarget::Issue(_) => {
+            vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
+        }
         ContextTarget::Commit { parents, .. } => {
             let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
             let linear =
@@ -369,6 +388,15 @@ pub fn effect(
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
         (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
+        (ContextTarget::Issue(target), C::OpenIssue) => {
+            Ok(ContextEffect::OpenIssue(target.clone()))
+        }
+        (ContextTarget::Issue(target), C::StartWork) => {
+            Ok(ContextEffect::StartIssueWork(target.clone()))
+        }
+        (ContextTarget::Issue(target), C::CopyKey) => {
+            Ok(ContextEffect::Copy(target.issue_id.clone()))
+        }
         (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
         (ContextTarget::Branch(branch), C::Merge) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;

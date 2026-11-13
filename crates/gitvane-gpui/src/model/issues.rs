@@ -1,7 +1,9 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
-use gitvane_core::issue_intake::{IssueCursor, IssueListing, key_prefix, work_branch_name};
+use gitvane_core::issue_intake::{
+    IssueCursor, IssueListing, IssueScope, key_prefix, work_branch_name,
+};
 use shared_errors::Result;
 use shared_types::{
     BranchCreateRequest, JiraTransition, TrackerIssueListFailure, TrackerIssuePreview,
@@ -9,7 +11,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::MutationOperation;
 
-use super::LoadGate;
+use super::{CardMove, LoadGate, cursor_target};
 use crate::copy;
 
 const BRANCH_START_POINT: &str = "HEAD";
@@ -89,6 +91,7 @@ pub enum IssuesAction {
     CycleState,
     CycleSort,
     CycleSource,
+    CycleScope,
     LoadMore,
     OpenIssue(usize),
     StartWork(usize),
@@ -133,6 +136,7 @@ pub struct IssueRow {
     pub detail: String,
     pub actions: Vec<(IssuesAction, &'static str)>,
     pub hover_key: Option<String>,
+    pub cursor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -164,6 +168,8 @@ pub struct IssuesModel {
     state: IssueStateFilter,
     sort: IssueSort,
     source: Option<TrackerSource>,
+    scope: IssueScope,
+    cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
     transitions: Vec<JiraTransition>,
     comment: String,
@@ -219,6 +225,10 @@ fn source_of(listing: &IssueListing, connection_id: &str) -> Option<TrackerSourc
         .iter()
         .find(|connection| connection.connection_id == connection_id)
         .map(|connection| connection.source)
+}
+
+fn is_target(issue: &TrackerIssuePreview, target: &IssueTarget) -> bool {
+    issue.connection_id == target.connection_id && issue.issue_id == target.issue_id
 }
 
 fn mentions(branch: &str, key: &str) -> bool {
@@ -296,6 +306,25 @@ impl IssuesModel {
             Some(TrackerSource::YouTrack) => copy::ISSUES_SOURCE_YOUTRACK,
             Some(TrackerSource::Jira) => copy::ISSUES_SOURCE_JIRA,
         }
+    }
+
+    pub fn scope(&self) -> IssueScope {
+        self.scope
+    }
+
+    pub fn scope_label(&self) -> &'static str {
+        match self.scope {
+            IssueScope::Open => copy::ISSUES_SCOPE_OPEN,
+            IssueScope::Assigned => copy::ISSUES_SCOPE_ASSIGNED,
+        }
+    }
+
+    pub fn cycle_scope(&mut self) {
+        self.scope = match self.scope {
+            IssueScope::Open => IssueScope::Assigned,
+            IssueScope::Assigned => IssueScope::Open,
+        };
+        self.listing = None;
     }
 
     pub fn cycle_source(&mut self) {
@@ -401,6 +430,7 @@ impl IssuesModel {
                         detail: connection.base_url.clone(),
                         actions: vec![(IssuesAction::Link(index), copy::ISSUE_LINK)],
                         hover_key: None,
+                        cursor: false,
                     })
                     .collect(),
             );
@@ -422,6 +452,7 @@ impl IssuesModel {
                         (IssuesAction::StartWork(index), copy::ISSUE_START_WORK),
                     ],
                     hover_key: Some(hover_key(&issue.connection_id, &issue.issue_id)),
+                    cursor: self.cursor.as_ref().is_some_and(|target| is_target(issue, target)),
                 })
                 .collect(),
         )
@@ -464,9 +495,27 @@ impl IssuesModel {
     }
 
     pub fn index_of(&self, key: &str) -> Option<usize> {
+        let (connection_id, issue_id) = key.split_once(HOVER_KEY_SEPARATOR)?;
         self.visible()
             .iter()
-            .position(|issue| hover_key(&issue.connection_id, &issue.issue_id) == key)
+            .position(|issue| issue.connection_id == connection_id && issue.issue_id == issue_id)
+    }
+
+    pub fn position_of(&self, target: &IssueTarget) -> Option<usize> {
+        self.visible().iter().position(|issue| is_target(issue, target))
+    }
+
+    pub fn cursor_index(&self) -> Option<usize> {
+        self.position_of(self.cursor.as_ref()?)
+    }
+
+    pub fn move_cursor(&mut self, movement: CardMove) {
+        let total = self.visible().len();
+        let next = cursor_target(movement, self.cursor_index(), total)
+            .and_then(|index| self.target(index));
+        if next.is_some() {
+            self.cursor = next;
+        }
     }
 
     pub fn write_busy(&self) -> bool {
@@ -483,9 +532,7 @@ impl IssuesModel {
 
     pub fn selected_index(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
-        self.visible().iter().position(|issue| {
-            issue.connection_id == selected.connection_id && issue.issue_id == selected.issue_id
-        })
+        self.position_of(selected)
     }
 
     pub fn view(&self, index: usize, branches: &[String]) -> Option<IssueView> {

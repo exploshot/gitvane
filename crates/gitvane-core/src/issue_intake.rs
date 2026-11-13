@@ -8,8 +8,8 @@ use shared_types::{
 };
 
 use crate::issue_trackers::{
-    TrackerService, get_bindings_impl, list_connections_impl, list_open_admitted,
-    open_issue_admitted, put_binding_impl,
+    TrackerService, list_connections_impl, list_open_admitted, open_issue_admitted,
+    put_binding_impl,
 };
 
 pub const WORK_BRANCH_PREFIX: &str = "issue/";
@@ -85,9 +85,11 @@ async fn bindings(
     store: Arc<store::SqlStore>,
     repo_path: String,
 ) -> Result<Vec<RepositoryTrackerBinding>> {
-    tokio::task::spawn_blocking(move || get_bindings_impl(&store, &repo_path))
-        .await
-        .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
+    tokio::task::spawn_blocking(move || {
+        crate::issue_trackers::get_bindings_impl(&store, &repo_path)
+    })
+    .await
+    .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
 }
 
 fn sources(

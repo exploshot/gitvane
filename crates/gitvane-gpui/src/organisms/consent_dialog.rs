@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{App, ClipboardItem, Div, SharedString, div, rgb};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::atoms::ClickHandler;
-use crate::atoms::{action_button, muted_text, section_title};
+use crate::atoms::{action_button, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
     CONSENT_APPROVE_ID, CONSENT_APPROVE_SELECTOR, CONSENT_DECLINE_ID, CONSENT_DECLINE_SELECTOR,
@@ -37,19 +37,44 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
         .children(
             request.proxy_jump().map(|jump| detail(copy::CONSENT_PROXY_JUMP, jump.to_owned())),
         )
-        .children(request.artifacts().iter().map(|artifact| {
-            detail(
-                copy::CONSENT_ARTIFACT,
-                format!(
-                    "{} {} {}",
-                    artifact.target.as_str(),
-                    artifact.binary_version,
-                    artifact.sha256
+        .children(request.artifacts().iter().flat_map(|artifact| {
+            [
+                detail(
+                    copy::CONSENT_ARTIFACT,
+                    format!("{} {}", artifact.target.as_str(), artifact.binary_version),
                 ),
-            )
+                detail(copy::CONSENT_PROTOCOL, artifact.protocol_version.to_string()),
+                digest_detail(&artifact.sha256),
+                detail(copy::CONSENT_SIZE, copy::consent_bytes(artifact.byte_length)),
+            ]
         }))
         .child(detail(copy::CONSENT_RESOURCES, request.resources().len().to_string()))
+        .children(request.resources().iter().flat_map(|resource| {
+            [
+                detail(copy::CONSENT_RESOURCE_PREFIX, resource.path.clone()),
+                digest_detail(&resource.sha256),
+                detail(copy::CONSENT_SIZE, copy::consent_bytes(resource.byte_length)),
+            ]
+        }))
         .child(detail(copy::CONSENT_STAGING, request.remote_staging_path().to_owned()))
+        .child(detail(
+            copy::CONSENT_CLEANUP,
+            copy::consent_cleanup(
+                request.staging_removed_after_launch(),
+                request.staging_may_remain_after_interrupted_upload(),
+            )
+            .to_owned(),
+        ))
+}
+
+fn digest_detail(sha256: &str) -> Div {
+    let digest = sha256.to_owned();
+    detail(copy::CONSENT_DIGEST, sha256.to_owned()).child(text_action(
+        SharedString::from(format!("{}{sha256}", copy::CONSENT_COPY_DIGEST)),
+        copy::CONSENT_COPY_DIGEST,
+        true,
+        move |_, _, cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(digest.clone())),
+    ))
 }
 
 pub fn consent_dialog(

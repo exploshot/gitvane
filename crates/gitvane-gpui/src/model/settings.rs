@@ -9,7 +9,7 @@ use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
 };
-use workspace_runtime::settings_document::{SettingDisplay, SettingRow, SettingsDocument};
+use workspace_runtime::settings_document::{Origin, SettingDisplay, SettingRow, SettingsDocument};
 use workspace_runtime::signing_rows::SigningRow;
 
 pub const ACCENT_KEY: &str = "appearance.accent";
@@ -258,6 +258,17 @@ impl SettingsModel {
                 document.rows(self.scope).find(|row| row.descriptor.key == key)
             }
             SettingsState::Unavailable => None,
+        }
+    }
+
+    pub fn overridden_keys(&self) -> Vec<&'static str> {
+        match &self.state {
+            SettingsState::Loaded(document) => document
+                .rows(SettingScope::Repository)
+                .filter(|row| row.origin == Origin::Overridden)
+                .map(|row| row.descriptor.key)
+                .collect(),
+            SettingsState::Unavailable => Vec::new(),
         }
     }
 

@@ -1340,6 +1340,7 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
                 RepositoryEvent::Closed => "closed".to_owned(),
                 RepositoryEvent::AccountsChanged => "accounts".to_owned(),
                 RepositoryEvent::Open(path) => format!("open:{}", path.display()),
+                RepositoryEvent::OpenSubmodule(path) => format!("submodule:{}", path.display()),
             };
             seen.borrow_mut().push(entry);
         })

@@ -19,7 +19,7 @@ use crate::element_ids::{
 };
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageCentre, deliver_from_task};
+use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     ChromeAction, CommandKind, CommandPalette, CommitDrafts, ManagedPage, PaletteAction,
     PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RemoteStep, RepositoryShortcut,
@@ -336,6 +336,12 @@ impl AppShell {
             .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
     }
 
+    fn report_lines(&self, summary: &'static str, lines: &[String], cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_lines(MessageSeverity::Error, summary, lines, cx)
+        });
+    }
+
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
         let resolved = match (&self.repository_runtime, self.open_path()) {
             (Some(runtime), Some(path)) => {
@@ -555,8 +561,7 @@ impl AppShell {
             };
         }
         if !failures.is_empty() {
-            let error = Error::Validation { reason: failures.join("\n") };
-            self.report(copy::TAB_RESTORE_UNAVAILABLE, error, cx);
+            self.report_lines(copy::TAB_RESTORE_UNAVAILABLE, &failures, cx);
         }
         self.show_tabs(cx);
     }
@@ -605,8 +610,7 @@ impl AppShell {
             }
         }
         if !refused.is_empty() {
-            let error = Error::Validation { reason: refused.join("\n") };
-            self.report(copy::TAB_RESTORE_UNSUPPORTED, error, cx);
+            self.report_lines(copy::TAB_RESTORE_UNSUPPORTED, &refused, cx);
         }
         self.show_tabs(cx);
     }

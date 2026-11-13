@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -90,21 +91,36 @@ pub struct MessageKey {
     pub code: Option<String>,
 }
 
+const INVISIBLE_FORMAT_RANGES: [RangeInclusive<char>; 4] = [
+    '\u{200E}'..='\u{200F}',
+    '\u{2028}'..='\u{2029}',
+    '\u{202A}'..='\u{202E}',
+    '\u{2066}'..='\u{2069}',
+];
+
+fn needs_escape(character: char) -> bool {
+    character.is_control() || INVISIBLE_FORMAT_RANGES.iter().any(|range| range.contains(&character))
+}
+
 fn escape_control(text: &str) -> String {
-    text.chars()
-        .map(|character| {
-            if character.is_control() {
-                character.escape_debug().to_string()
-            } else {
-                character.to_string()
-            }
-        })
-        .collect()
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if needs_escape(character) {
+            escaped.extend(character.escape_debug());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
 }
 
 fn join_lines(lines: &[String]) -> String {
     let escaped: Vec<String> = lines.iter().map(|line| escape_control(line)).collect();
     escaped.join(copy::WORKTREE_PATH_LIST_SEPARATOR)
+}
+
+fn lines_detail(lines: &[String]) -> Option<String> {
+    (!lines.is_empty()).then(|| join_lines(lines))
 }
 
 fn is_worktree_status(key: &MessageKey, path: &str) -> bool {
@@ -437,7 +453,7 @@ impl MessageCentre {
         lines: &[String],
         cx: &mut Context<Self>,
     ) {
-        self.publish(severity, summary.into(), Some(join_lines(lines)), None, cx);
+        self.publish(severity, summary.into(), lines_detail(lines), None, cx);
     }
 
     fn publish(
@@ -509,6 +525,18 @@ impl MessageCentre {
     ) {
         let detail = detail.map(|text| escape_control(&text));
         self.publish_keyed(key, severity, repository, summary.into(), detail, cx);
+    }
+
+    pub fn push_keyed_lines_in(
+        &mut self,
+        key: MessageKey,
+        severity: MessageSeverity,
+        repository: Option<SharedString>,
+        summary: impl Into<SharedString>,
+        lines: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        self.publish_keyed(key, severity, repository, summary.into(), lines_detail(lines), cx);
     }
 
     fn publish_keyed(

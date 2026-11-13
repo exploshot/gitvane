@@ -192,14 +192,11 @@ pub fn remove_subject(path: &str) -> String {
 }
 
 pub fn cleanup_recovery_line(path: &str, detail: Option<&str>, recovery: &[String]) -> String {
-    let mut line = path.to_owned();
-    if let Some(detail) = detail {
-        line = format!("{line}: {detail}");
-    }
-    if !recovery.is_empty() {
-        line = format!("{line} ({})", recovery.join(" "));
-    }
-    line
+    let line = match detail {
+        Some(detail) => format!("{path}: {detail}"),
+        None => path.to_owned(),
+    };
+    if recovery.is_empty() { line } else { format!("{line} ({})", recovery.join(" ")) }
 }
 
 pub fn lease_detail(owner: &str, task_id: &str) -> String {

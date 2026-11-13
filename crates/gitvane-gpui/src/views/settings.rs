@@ -446,7 +446,6 @@ impl SettingsView {
     }
 
     fn show_engine_outcome(&mut self, engine: EngineOutcome, cx: &mut Context<Self>) {
-        let detail = (!engine.report.details.is_empty()).then(|| engine.report.details.join("\n"));
         self.messages.update(cx, |messages, cx| {
             if let Some(warning) = engine.warning {
                 messages.push_severity(
@@ -457,7 +456,12 @@ impl SettingsView {
                     cx,
                 );
             }
-            messages.push_severity(engine.report.tone, engine.report.summary, detail, None, cx)
+            messages.push_lines(
+                engine.report.tone,
+                engine.report.summary,
+                &engine.report.details,
+                cx,
+            )
         });
         self.outcome = engine.rows;
     }

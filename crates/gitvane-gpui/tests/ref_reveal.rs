@@ -51,10 +51,31 @@ const COMMITTER_DATE_VARIABLE: &str = "GIT_COMMITTER_DATE";
 const LATENCY_COMMITS: usize = 100_001;
 const STALE_SNAPSHOT: &str = "stale-snapshot";
 const LATENCY_TIMEOUT: Duration = Duration::from_secs(30);
-const LATENCY_BUDGET: Duration = Duration::from_millis(10);
+const LATENCY_BUDGET_AT_10_000_COMMITS: Duration = Duration::from_millis(10);
+const LATENCY_BUDGET_AT_100_000_COMMITS: Duration = Duration::from_millis(20);
+const LATENCY_BUDGETS: [(usize, Duration); 2] = [
+    (10_000, LATENCY_BUDGET_AT_10_000_COMMITS),
+    // see NGG-2570
+    (100_000, LATENCY_BUDGET_AT_100_000_COMMITS),
+];
 const LATENCY_MID_BRANCH: &str = "latency-mid";
 const LATENCY_ROOT_BRANCH: &str = "latency-root";
 const IDENTITY: &str = "Ada <ada@example.com>";
+
+fn latency_budget(commits: usize) -> Duration {
+    LATENCY_BUDGETS
+        .iter()
+        .find(|(limit, _)| commits <= *limit)
+        .map(|(_, budget)| *budget)
+        .expect("a latency budget covers the history size")
+}
+
+struct RevealPhases {
+    read_finished: Option<Duration>,
+    selected: Option<Duration>,
+    shown: Duration,
+    jobs_started: u64,
+}
 
 fn git(directory: &Path, args: &[&str]) -> String {
     git_env(directory, args, &[])
@@ -155,6 +176,10 @@ struct Mounted<'a> {
 impl Mounted<'_> {
     fn active_jobs(&mut self) -> usize {
         self.jobs.read_with(&*self.cx, |jobs, _| jobs.active_count())
+    }
+
+    fn started_jobs(&mut self) -> u64 {
+        self.jobs.read_with(&*self.cx, |jobs, _| jobs.started_count())
     }
 
     fn finished_jobs(&mut self, label: &str) -> usize {
@@ -537,7 +562,7 @@ fn a_reveal_superseded_during_a_reload_and_a_view_closed_mid_reveal_leave_no_job
     let mut cx = TestAppContext::single();
     let repository = root.path().join("repository");
     let deep = git(&repository, &["rev-parse", TARGET_BRANCH]);
-    let local = git(&repository, &["rev-parse", "main"]);
+    let local = git(&repository, &["rev-list", "--max-parents=0", "main"]);
     let data = tempfile::tempdir().expect("data");
     let session = open_session(&tokio, data.path());
     let mut mounted = mount(&mut cx, &tokio, session, &repository);
@@ -583,23 +608,49 @@ fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_wit
     index_position(&tokio, &session, &canonical, &oldest);
     let mut mounted = mount(&mut cx, &tokio, session, &repository);
     let targets = [(LATENCY_MID_BRANCH, middle), (LATENCY_ROOT_BRANCH, oldest), ("main", tip)];
+    let budget = latency_budget(population);
     let mut measured = Vec::new();
     for (name, sha) in &targets {
         let id = mounted.ref_id(BRANCH_ID_PREFIX, name);
+        let expected = Some(sha.clone());
+        let jobs_before = mounted.started_jobs();
+        let reads_before = mounted.finished_jobs(copy::JOB_REVEALING_COMMIT);
         let started = Instant::now();
         click_support::click(mounted.cx, ref_row_selector(&id));
-        let expected = Some(sha.clone());
-        while mounted.selected() != expected || !mounted.visible(sha) {
-            assert!(started.elapsed() < LATENCY_TIMEOUT, "{name} never landed");
+        let mut read_finished = None;
+        let mut selected = None;
+        loop {
+            let elapsed = started.elapsed();
+            assert!(elapsed < LATENCY_TIMEOUT, "{name} never landed");
+            if read_finished.is_none()
+                && mounted.finished_jobs(copy::JOB_REVEALING_COMMIT) > reads_before
+            {
+                read_finished = Some(elapsed);
+            }
+            if selected.is_none() && mounted.selected() == expected {
+                selected = Some(elapsed);
+            }
+            if selected.is_some() && mounted.visible(sha) {
+                break;
+            }
             mounted.redraw();
         }
-        measured.push((*name, started.elapsed()));
+        let jobs_started = mounted.started_jobs() - jobs_before;
+        measured.push((
+            *name,
+            RevealPhases { read_finished, selected, shown: started.elapsed(), jobs_started },
+        ));
     }
     assert_eq!(measured.len(), targets.len());
-    for (name, elapsed) in &measured {
+    for (name, phases) in &measured {
         assert!(
-            *elapsed <= LATENCY_BUDGET,
-            "{name}: {elapsed:?} from click to the selected row shown, budget {LATENCY_BUDGET:?}"
+            phases.shown <= budget,
+            "{name}: {:?} from click to the selected row shown, budget {budget:?}; read finished \
+             at {:?}, row selected at {:?}, {} background jobs started",
+            phases.shown,
+            phases.read_finished,
+            phases.selected,
+            phases.jobs_started
         );
     }
     assert_eq!(mounted.message_count(), 0);

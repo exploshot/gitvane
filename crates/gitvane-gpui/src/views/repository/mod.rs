@@ -2439,6 +2439,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.supersede_reveal();
+        self.history_job_id(cx);
         let generation = self.reveal_generation;
         self.revealing = Some(revision.to_owned());
         let revealing =
@@ -2515,6 +2516,7 @@ impl RepositoryView {
         let Some((_, parents)) = self.graph.locate(sha) else {
             return false;
         };
+        self.scroll_anchor = None;
         if self.select_commit(sha, parents, SelectionGesture::Replace, cx) {
             self.scroll_graph_to_sha(sha);
         }

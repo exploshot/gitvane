@@ -1,4 +1,6 @@
-use gitvane_gpui::model::{CheckEffect, LoadEffect, LoadGate, SELECTION_RECHECK_LIMIT, SelectionChecks};
+use gitvane_gpui::model::{
+    CheckEffect, LoadEffect, LoadGate, SELECTION_RECHECK_LIMIT, SelectionChecks,
+};
 use shared_errors::{Error, HistoryIndexRetry};
 
 fn superseded() -> Error {
@@ -124,10 +126,7 @@ fn a_cancelled_check_resolves_as_stale_and_never_retries() {
     checks.resolve(in_flight, true, true, Ok(unreachable_sha()));
     checks.cancel();
     assert_eq!(checks.resolve(in_flight, false, true, Err(superseded())), CheckEffect::Stale);
-    assert_eq!(
-        checks.resolve(in_flight, false, true, Ok(unreachable_sha())),
-        CheckEffect::Stale
-    );
+    assert_eq!(checks.resolve(in_flight, false, true, Ok(unreachable_sha())), CheckEffect::Stale);
     assert!(!checks.take_deferred());
 }
 
@@ -139,10 +138,7 @@ fn a_busy_history_index_is_retried_then_reported() {
     assert!(rechecks > 0);
     assert_eq!(rechecks, SELECTION_RECHECK_LIMIT as usize);
     let generation = checks.begin();
-    assert!(matches!(
-        checks.resolve(generation, false, true, Err(busy())),
-        CheckEffect::Report(_)
-    ));
+    assert!(matches!(checks.resolve(generation, false, true, Err(busy())), CheckEffect::Report(_)));
 }
 
 #[test]

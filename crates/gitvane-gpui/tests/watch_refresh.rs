@@ -173,7 +173,8 @@ impl Mounted<'_> {
     }
 
     fn live_state(&mut self) -> String {
-        let repository = self.shell.read_with(&*self.cx, |shell, _| shell.repository_view().cloned());
+        let repository =
+            self.shell.read_with(&*self.cx, |shell, _| shell.repository_view().cloned());
         let view_state = match repository {
             Some(repository) => repository.read_with(&*self.cx, |view, _| {
                 format!(

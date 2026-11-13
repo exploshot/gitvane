@@ -338,6 +338,15 @@ impl WorkingTreeModel {
         self.status = WorkingStatus::Unavailable(reason);
     }
 
+    pub fn reset(&mut self) {
+        self.gate.begin();
+        self.clear();
+        self.status = WorkingStatus::Loading;
+        self.filter.clear();
+        self.mutating = false;
+        self.committing = false;
+    }
+
     fn clear(&mut self) {
         self.source.clear();
         self.rows.clear();

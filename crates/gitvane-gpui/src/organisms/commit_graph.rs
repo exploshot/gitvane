@@ -30,7 +30,7 @@ pub type RefHover = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type CommitFocus = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type RefAct = Rc<dyn Fn(&GraphRefView, &mut App)>;
 pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
-pub type UncommittedSelect = Rc<dyn Fn(&mut App)>;
+pub type UncommittedSelect = Rc<dyn Fn(&str, &mut App)>;
 pub type WorktreeOpen = Rc<dyn Fn(&str, &mut App)>;
 
 pub struct CommitGraph<'a> {
@@ -48,7 +48,7 @@ pub struct CommitGraph<'a> {
     pub card_pinned: bool,
     pub card_copied: bool,
     pub cursor: Option<&'a str>,
-    pub uncommitted_selected: bool,
+    pub uncommitted_selected: Option<&'a str>,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -179,12 +179,13 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         let select = Rc::clone(handlers.on_uncommitted);
         let open = Rc::clone(handlers.on_open_worktree);
         let target = worktree.path.clone();
+        let chosen = target.clone();
         uncommitted_row(
             worktree,
             props.columns,
-            worktree.current && props.uncommitted_selected,
+            props.uncommitted_selected == Some(worktree.path.as_str()),
             UncommittedRowHandlers {
-                select: Box::new(move |_, _, cx| select(cx)),
+                select: Box::new(move |_, _, cx| select(&chosen, cx)),
                 open: Box::new(move |_, _, cx| open(&target, cx)),
             },
         )

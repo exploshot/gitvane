@@ -550,6 +550,7 @@ pub fn inspection_before_id(index: usize) -> SharedString {
 
 pub const WORKING_LIST_ID: &str = "working-list";
 pub const WORKING_LIST_SELECTOR: &str = "working-list";
+pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 const WORKING_ROW_PREFIX: &str = "working-row-";
@@ -1042,6 +1043,7 @@ pub const INSIGHTS_MATCHES_SELECTOR: &str = "insights-matches";
 pub const INSIGHTS_CALENDAR_GRID_SELECTOR: &str = "insights-calendar-grid";
 pub const INSIGHTS_VOLUME_BARS_SELECTOR: &str = "insights-volume-bars";
 pub const INSIGHTS_CHURN_BARS_SELECTOR: &str = "insights-churn-bars";
+pub const INSIGHTS_PROGRESS_SELECTOR: &str = "insights-progress";
 pub const INSIGHTS_CONTROLS_SELECTOR: &str = "insights-controls";
 pub const INSIGHTS_CALENDAR_CELL_SELECTOR: &str = "insights-calendar-cell";
 pub const INSIGHTS_GROUP_DAY_SLUG: &str = "day";
@@ -1061,6 +1063,12 @@ const INSIGHTS_CALENDAR_COLUMN_PREFIX: &str = "insights-calendar-column-";
 const INSIGHTS_PERIOD_PREFIX: &str = "insights-period-";
 pub fn insights_range_id(slug: &str) -> SharedString {
     SharedString::from(format!("{INSIGHTS_RANGE_PREFIX}{slug}"))
+}
+pub fn insights_range_selector(slug: &str) -> String {
+    format!("{INSIGHTS_RANGE_PREFIX}{slug}")
+}
+pub fn insights_group_selector(slug: &str) -> String {
+    format!("{INSIGHTS_GROUP_PREFIX}{slug}")
 }
 pub fn insights_group_id(slug: &str) -> SharedString {
     SharedString::from(format!("{INSIGHTS_GROUP_PREFIX}{slug}"))

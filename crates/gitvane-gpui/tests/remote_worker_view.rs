@@ -63,6 +63,7 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 
 mod click_support;
 mod support;
+mod wait_support;
 
 const RECENT: &str = "remote://consent.example.test:2222/srv/repo.git?user=operator";
 const ENDPOINT: &str =
@@ -531,6 +532,15 @@ fn mount_with_recents(
     (Mounted { view, messages, jobs }, window)
 }
 
+fn settle(cx: &mut VisualTestContext, mut ready: impl FnMut(&mut VisualTestContext) -> bool) {
+    let background = cx.executor();
+    let foreground = cx.foreground_executor().clone();
+    wait_support::block_until(&background, &foreground, || {
+        support::draw(cx);
+        ready(cx)
+    });
+}
+
 fn summaries(mounted: &Mounted, cx: &VisualTestContext) -> Vec<String> {
     mounted.messages.read_with(cx, |messages, _| {
         messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
@@ -542,7 +552,7 @@ fn a_remote_endpoint_renders_the_workers_panel_without_a_load_failure() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
-    support::settle(window, |cx| support::bounds(cx, WORKER_PANEL_SELECTOR.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, WORKER_PANEL_SELECTOR.to_owned()).is_some());
     assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
     let shown = summaries(&mounted, window);
     assert!(!shown.iter().any(|summary| summary == copy::REPOSITORY_LOAD_FAILED));
@@ -554,7 +564,7 @@ fn a_remote_endpoint_renders_the_remote_host_section_in_the_sidebar() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         mounted
             .view
             .read_with(cx, |view, _| view.host().ready().is_some_and(|host| host.specs.is_some()))
@@ -574,7 +584,7 @@ fn a_remote_endpoint_renders_the_remote_host_section_in_the_sidebar() {
         ]
     );
     let selectors: Vec<String> = rows.iter().map(|row| ref_row_selector(&row.id)).collect();
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some()
             && selectors.iter().all(|row| support::bounds(cx, row.clone()).is_some())
     });
@@ -597,7 +607,7 @@ fn the_toolbar_and_the_sidebar_float_as_islands_separated_by_the_gap() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).is_some()
             && support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some()
     });
@@ -615,14 +625,14 @@ fn launching_through_the_mounted_panel_reaches_the_session() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
             && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
     });
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
     click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
     window.simulate_input(TYPED_INPUT);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         click_support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
         fixture.session.launches.load(Ordering::SeqCst) > 0
     });
@@ -676,13 +686,11 @@ fn the_refresh_action_requests_a_repository_reload() {
         fixture.runtime.clone(),
         fixture.repository.path().to_path_buf(),
     );
-    support::settle(window, |cx| {
-        support::bounds(cx, toolbar_action_id(SLUG_REFRESH).to_string()).is_some()
-    });
+    settle(window, |cx| support::bounds(cx, toolbar_action_id(SLUG_REFRESH).to_string()).is_some());
     let initial = 1;
-    support::settle(window, |cx| repository_loads_finished(&mounted, cx) >= initial);
+    settle(window, |cx| repository_loads_finished(&mounted, cx) >= initial);
     let before = repository_loads_finished(&mounted, window);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         click_support::click(cx, toolbar_action_id(SLUG_REFRESH).to_string());
         repository_loads_finished(&mounted, cx) > before
     });
@@ -697,14 +705,12 @@ fn the_gear_opens_repository_settings() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_SETTINGS).to_string()).is_some()
     });
     assert!(support::bounds(window, REPO_SETTINGS_PANEL_SELECTOR.to_owned()).is_none());
     click_support::click(window, toolbar_action_id(SLUG_SETTINGS).to_string());
-    support::settle(window, |cx| {
-        support::bounds(cx, REPO_SETTINGS_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    settle(window, |cx| support::bounds(cx, REPO_SETTINGS_PANEL_SELECTOR.to_owned()).is_some());
     drop(mounted.view);
 }
 
@@ -718,9 +724,7 @@ fn resize_window(window: &mut VisualTestContext, width_px: f32) {
 }
 
 fn wait_local_ready(window: &mut VisualTestContext) {
-    support::settle(window, |cx| {
-        support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some()
-    });
+    settle(window, |cx| support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some());
 }
 
 fn menu_item_ids(menu: ToolbarMenu) -> Vec<String> {
@@ -733,7 +737,7 @@ fn menu_item_ids(menu: ToolbarMenu) -> Vec<String> {
 fn open_toolbar_menu(window: &mut VisualTestContext, menu: ToolbarMenu) {
     let ids = menu_item_ids(menu);
     click_support::click(window, toolbar_action_id(menu.slug()).to_string());
-    support::settle(window, |cx| support::bounds(cx, ids[0].clone()).is_some());
+    settle(window, |cx| support::bounds(cx, ids[0].clone()).is_some());
 }
 
 #[test]
@@ -742,9 +746,7 @@ fn the_wide_toolbar_island_holds_commit_and_icon_split_buttons_and_no_idle_opera
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| {
-        support::bounds(cx, toolbar_action_id(SLUG_REFRESH).to_string()).is_some()
-    });
+    settle(window, |cx| support::bounds(cx, toolbar_action_id(SLUG_REFRESH).to_string()).is_some());
     let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).unwrap();
     let mut selectors: Vec<String> = CommandKind::ALL
         .iter()
@@ -775,7 +777,7 @@ fn the_compact_toolbar_keeps_commit_branch_and_one_fetch_split_with_a_network_me
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, COMPACT_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_NETWORK_MENU).to_string()).is_some()
     });
     let present = [
@@ -811,7 +813,7 @@ fn the_compact_toolbar_keeps_commit_branch_and_one_fetch_split_with_a_network_me
         ))
         .to_string(),
     );
-    support::settle(window, |cx| support::bounds(cx, COMMAND_PANEL_SELECTOR.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, COMMAND_PANEL_SELECTOR.to_owned()).is_some());
     assert!(support::bounds(window, items[0].clone()).is_none());
     drop(mounted.view);
 }
@@ -823,7 +825,7 @@ fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_BRANCH_MENU).to_string()).is_some()
     });
     let items = menu_item_ids(ToolbarMenu::Branch);
@@ -834,9 +836,7 @@ fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab
         assert!(support::bounds(window, item.clone()).is_some(), "{item} lists in the menu");
     }
     click_support::click(window, items[0].clone());
-    support::settle(window, |cx| {
-        support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
-    });
+    settle(window, |cx| support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some());
     assert!(support::bounds(window, items[0].clone()).is_none());
     drop(mounted.view);
 }
@@ -848,7 +848,7 @@ fn the_compare_with_current_menu_item_refuses_without_a_selected_commit() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_BRANCH_MENU).to_string()).is_some()
     });
     let items = menu_item_ids(ToolbarMenu::Branch);
@@ -857,7 +857,7 @@ fn the_compare_with_current_menu_item_refuses_without_a_selected_commit() {
     assert!(summaries(&mounted, window).is_empty());
     open_toolbar_menu(window, ToolbarMenu::Branch);
     click_support::click(window, compare);
-    support::settle(window, |cx| !summaries(&mounted, cx).is_empty());
+    settle(window, |cx| !summaries(&mounted, cx).is_empty());
     assert!(summaries(&mounted, window).contains(&copy::COMPARE_NEEDS_COMMIT.to_owned()));
     drop(mounted.view);
 }
@@ -868,12 +868,10 @@ fn the_commit_button_refuses_an_empty_composer_to_the_message_centre() {
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
-    support::settle(window, |cx| {
-        support::bounds(cx, toolbar_action_id(SLUG_COMMIT).to_string()).is_some()
-    });
+    settle(window, |cx| support::bounds(cx, toolbar_action_id(SLUG_COMMIT).to_string()).is_some());
     assert!(summaries(&mounted, window).is_empty());
     click_support::click(window, toolbar_action_id(SLUG_COMMIT).to_string());
-    support::settle(window, |cx| !summaries(&mounted, cx).is_empty());
+    settle(window, |cx| !summaries(&mounted, cx).is_empty());
     assert!(summaries(&mounted, window).contains(&copy::COMPOSER_EMPTY_MESSAGE.to_owned()));
     drop(mounted.view);
 }
@@ -884,7 +882,7 @@ fn the_branch_button_opens_the_management_tab_strip() {
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_BRANCHES).to_string()).is_some()
     });
     assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
@@ -914,14 +912,12 @@ fn commit_subtree_without_remote(repository: &Path) {
     assert!(status.success());
 }
 fn open_management_tab(window: &mut VisualTestContext, slug: &str) {
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         click_support::click(cx, toolbar_action_id(SLUG_BRANCHES).to_string());
         support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
     });
-    support::settle(window, |cx| {
-        support::bounds(cx, management_tab_id(slug).to_string()).is_some()
-    });
-    support::settle(window, |cx| {
+    settle(window, |cx| support::bounds(cx, management_tab_id(slug).to_string()).is_some());
+    settle(window, |cx| {
         click_support::click(cx, management_tab_id(slug).to_string());
         support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
     });
@@ -946,7 +942,7 @@ fn mount_local_with_recents<'a>(
     )
 }
 fn wait_for_summary(mounted: &Mounted, window: &mut VisualTestContext, line: &str) {
-    support::settle(window, |cx| summaries(mounted, cx).iter().any(|summary| summary == line));
+    settle(window, |cx| summaries(mounted, cx).iter().any(|summary| summary == line));
 }
 #[test]
 fn the_add_subtree_arm_refuses_an_unfilled_draft_to_the_message_centre() {
@@ -967,7 +963,7 @@ fn the_pull_subtree_arm_refuses_a_row_without_a_recorded_remote() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     open_management_tab(window, SLUG_SUBTREES);
     let pull = management_action_id(0, copy::SUBTREE_PULL).to_string();
-    support::settle(window, |cx| support::bounds(cx, pull.clone()).is_some());
+    settle(window, |cx| support::bounds(cx, pull.clone()).is_some());
     assert!(summaries(&mounted, window).is_empty());
     click_support::click(window, pull);
     wait_for_summary(&mounted, window, copy::REFUSAL_NO_SUBTREE_REMOTE);
@@ -1012,7 +1008,7 @@ fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
     assert_ne!(first, second);
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, commit_row_selector(&first)).is_some()
             && support::bounds(cx, commit_row_selector(&second)).is_some()
     });
@@ -1021,7 +1017,7 @@ fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
     click_support::click(window, MANAGEMENT_INPUT_ID.to_owned());
     window.simulate_input(BRANCH_TOPIC);
     click_support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
-    support::settle(window, |_| {
+    settle(window, |_| {
         Command::new("git")
             .arg("-C")
             .arg(fixture.repository.path())
@@ -1063,7 +1059,7 @@ fn entries_for(mounted: &Mounted, cx: &VisualTestContext, summary: &str) -> Vec<
     })
 }
 fn wait_for_entry(mounted: &Mounted, window: &mut VisualTestContext, summary: &str) {
-    support::settle(window, |cx| !entries_for(mounted, cx, summary).is_empty());
+    settle(window, |cx| !entries_for(mounted, cx, summary).is_empty());
 }
 #[test]
 fn a_failed_specs_probe_reports_and_marks_the_specs_unavailable() {
@@ -1167,7 +1163,7 @@ fn the_toolbar_orders_switchers_segments_actions_network_and_settings_left_to_ri
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_SETTINGS).to_string()).is_some()
     });
     let segments =
@@ -1205,15 +1201,15 @@ fn the_history_view_returns_on_click_after_another_view_opens() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| support::bounds(cx, STACK_TOGGLE_ID.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, STACK_TOGGLE_ID.to_owned()).is_some());
     let history_shown =
         |cx: &mut VisualTestContext| support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_none();
     assert!(history_shown(window));
     click_support::click(window, STACK_TOGGLE_ID.to_owned());
-    support::settle(window, |cx| support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_some());
     assert!(!history_shown(window));
     click_support::click(window, VIEW_HISTORY_ID.to_owned());
-    support::settle(window, |cx| support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_none());
+    settle(window, |cx| support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_none());
     assert!(history_shown(window));
     drop(mounted.view);
 }
@@ -1231,7 +1227,7 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| {
+    settle(window, |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_SETTINGS).to_string()).is_some()
     });
     let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).unwrap();
@@ -1321,7 +1317,7 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
     let recent_item = switcher_item_id(&REPOSITORY_SWITCHER_ID.into(), 0).to_string();
     assert!(support::bounds(window, recent_item.clone()).is_none());
     click_support::click(window, REPOSITORY_SWITCHER_ID.to_owned());
-    support::settle(window, |cx| support::bounds(cx, recent_item.clone()).is_some());
+    settle(window, |cx| support::bounds(cx, recent_item.clone()).is_some());
     assert!(support::bounds(window, REPOSITORY_OPEN_ID.to_owned()).is_some());
     assert!(support::bounds(window, REPOSITORY_DASHBOARD_ID.to_owned()).is_some());
     assert!(support::bounds(window, SWITCHER_EMPTY_SELECTOR.to_owned()).is_none());
@@ -1330,7 +1326,7 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
     assert_eq!(events.borrow().as_slice(), [format!("recent:{}", other.display())]);
     assert!(support::bounds(window, recent_item).is_none());
     click_support::click(window, REPOSITORY_SWITCHER_ID.to_owned());
-    support::settle(window, |cx| support::bounds(cx, REPOSITORY_OPEN_ID.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, REPOSITORY_OPEN_ID.to_owned()).is_some());
     click_support::click(window, REPOSITORY_OPEN_ID.to_owned());
     window.run_until_parked();
     assert_eq!(events.borrow().last().map(String::as_str), Some("pick"));
@@ -1345,12 +1341,12 @@ fn the_repository_switcher_follows_recents_pushed_while_it_is_open() {
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
     click_support::click(window, REPOSITORY_SWITCHER_ID.to_owned());
-    support::settle(window, |cx| support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some());
     let recent_item = switcher_item_id(&REPOSITORY_SWITCHER_ID.into(), 0).to_string();
     assert!(support::bounds(window, recent_item.clone()).is_none());
     let pushed = vec![recent_row("/recent/pushed-repository", "pushed-repository")];
     window.update(|_, cx| mounted.view.update(cx, |view, cx| view.set_recents(pushed, cx)));
-    support::settle(window, |cx| support::bounds(cx, recent_item.clone()).is_some());
+    settle(window, |cx| support::bounds(cx, recent_item.clone()).is_some());
     assert!(support::bounds(window, SWITCHER_EMPTY_SELECTOR.to_owned()).is_none());
     drop(mounted.view);
 }
@@ -1363,7 +1359,7 @@ fn the_repository_switcher_shows_its_empty_state_without_recents() {
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
     click_support::click(window, REPOSITORY_SWITCHER_ID.to_owned());
-    support::settle(window, |cx| support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some());
     assert!(support::bounds(window, REPOSITORY_OPEN_ID.to_owned()).is_some());
     drop(mounted.view);
 }
@@ -1375,9 +1371,9 @@ fn the_branch_switcher_shows_the_empty_state_before_any_branch() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| support::bounds(cx, BRANCH_SWITCHER_ID.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, BRANCH_SWITCHER_ID.to_owned()).is_some());
     click_support::click(window, BRANCH_SWITCHER_ID.to_owned());
-    support::settle(window, |cx| support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some());
     drop(mounted.view);
 }
 
@@ -1388,18 +1384,14 @@ fn each_switcher_panel_opens_with_its_title_header() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    support::settle(window, |cx| support::bounds(cx, BRANCH_SWITCHER_ID.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, BRANCH_SWITCHER_ID.to_owned()).is_some());
     let triggers = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID];
     for trigger in triggers {
         assert!(support::bounds(window, SWITCHER_TITLE_SELECTOR.to_owned()).is_none());
         click_support::click(window, trigger.to_owned());
-        support::settle(window, |cx| {
-            support::bounds(cx, SWITCHER_TITLE_SELECTOR.to_owned()).is_some()
-        });
+        settle(window, |cx| support::bounds(cx, SWITCHER_TITLE_SELECTOR.to_owned()).is_some());
         click_support::click(window, trigger.to_owned());
-        support::settle(window, |cx| {
-            support::bounds(cx, SWITCHER_TITLE_SELECTOR.to_owned()).is_none()
-        });
+        settle(window, |cx| support::bounds(cx, SWITCHER_TITLE_SELECTOR.to_owned()).is_none());
     }
     drop(mounted.view);
 }
@@ -1447,7 +1439,7 @@ fn a_deleted_linked_worktree_is_left_out_of_the_graph_and_raises_no_toast() {
     let (mounted, window) = mount_path_in_window(&mut cx, fixture.runtime.clone(), repository);
     let linked_row = uncommitted_row_selector(linked.to_str().unwrap());
     let deleted_row = uncommitted_row_selector(deleted.to_str().unwrap());
-    support::settle(window, |cx| support::bounds(cx, linked_row.clone()).is_some());
+    settle(window, |cx| support::bounds(cx, linked_row.clone()).is_some());
     assert!(support::bounds(window, deleted_row).is_none());
     let shown = summaries(&mounted, window);
     assert!(shown.is_empty());

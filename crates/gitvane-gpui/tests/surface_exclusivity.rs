@@ -25,6 +25,7 @@ mod git_fixture;
 mod repository_mount;
 mod subview_population;
 mod support;
+mod wait_support;
 
 const TRACKED_FILE: &str = "a.txt";
 const ISLANDS: [&str; 3] =
@@ -103,7 +104,7 @@ impl Mounted<'_> {
     fn settle(&mut self, mut done: impl FnMut(&mut Self) -> bool) {
         let background = self.cx.executor();
         let foreground = self.cx.foreground_executor().clone();
-        support::block_until(&background, &foreground, || {
+        wait_support::block_until(&background, &foreground, || {
             support::draw(self.cx);
             done(self)
         });

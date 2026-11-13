@@ -23,6 +23,7 @@ impl RepositoryView {
             }
             StackAction::Select(index) => match self.stack.selection_for(index) {
                 Ok(id) => {
+                    self.stack.close_form();
                     self.stack.clear_preview();
                     self.load_stacks(Some(id), cx);
                 }
@@ -126,6 +127,7 @@ impl RepositoryView {
         let job = plan.job();
         let failure = plan.failure();
         let generation = self.stack.generation();
+        let closes_form = plan.closes_form();
         let working = self.runtime.run_stack_plan(self.path.clone(), plan);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -142,7 +144,9 @@ impl RepositoryView {
                         Ok(StackOutcome::Done) => {
                             view.announce(copy::STACK_DONE, cx);
                             view.stack.clear_preview();
-                            view.stack.close_form();
+                            if closes_form {
+                                view.stack.close_form();
+                            }
                             view.reload(cx);
                         }
                         Err(error) => view.report_operation_error(failure, &error, cx),
@@ -156,11 +160,15 @@ impl RepositoryView {
 
     pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let form = self.stack.form();
-        let inputs =
-            form.fields().iter().map(|field| self.stack_input(*field, window, cx)).collect();
+        let inputs = form
+            .into_iter()
+            .flat_map(|kind| kind.fields().iter())
+            .map(|field| self.stack_input(*field, window, cx))
+            .collect();
         stack_panel(
             &self.stack.body(),
             form,
+            self.stack.form_subject(),
             self.stack.can_rename(),
             inputs,
             self.stack.confirmation(),

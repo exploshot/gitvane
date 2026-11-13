@@ -208,7 +208,7 @@ pub use source_dialog::{
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCard, StackChip, StackCommitLine, StackEntry,
-    StackField, StackForm, StackModel, StackOutcome, StackPlan, StackRefusal, StackSections,
+    StackField, StackFormKind, StackModel, StackOutcome, StackPlan, StackRefusal, StackSections,
 };
 pub use stack_lanes::stack_rails;
 pub use summary::SummaryTabView;

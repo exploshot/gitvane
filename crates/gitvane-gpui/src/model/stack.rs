@@ -1,6 +1,6 @@
 use gitvane_core::stack_panel::StackPanelData;
 use shared_types::{
-    PrQueryState, PrReviewDecision, Stack, StackBranchSummary, StackBranchUnavailable,
+    PrQueryState, PrReviewDecision, Stack, StackBranchSummary, StackBranchUnavailable, StackId,
     StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
     StackOperationState, StackPauseReason, StackPreview, StackRestorePoint,
     StackRestorePointRefusal, StackRestorePointStatus,
@@ -47,18 +47,15 @@ const FIELD_COUNT: usize = 3;
 const RENAME_FIELDS: &[StackField] = &[StackField::Name];
 const CREATE_FIELDS: &[StackField] = &[StackField::Name, StackField::Trunk, StackField::Initial];
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum StackForm {
-    #[default]
-    Closed,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackFormKind {
     Create,
     Rename,
 }
 
-impl StackForm {
+impl StackFormKind {
     pub fn fields(self) -> &'static [StackField] {
         match self {
-            Self::Closed => &[],
             Self::Create => CREATE_FIELDS,
             Self::Rename => RENAME_FIELDS,
         }
@@ -66,7 +63,6 @@ impl StackForm {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Closed => "",
             Self::Create => copy::STACK_ACTION_CREATE,
             Self::Rename => copy::STACK_ACTION_RENAME,
         }
@@ -74,19 +70,23 @@ impl StackForm {
 
     pub fn submit_label(self) -> &'static str {
         match self {
-            Self::Closed => "",
-            Self::Create => copy::STACK_FORM_CREATE,
+            Self::Create => copy::STACK_ACTION_CREATE,
             Self::Rename => copy::STACK_FORM_SAVE_NAME,
         }
     }
 
-    pub fn submit(self) -> Option<StackAction> {
+    pub fn submit(self) -> StackAction {
         match self {
-            Self::Closed => None,
-            Self::Create => Some(StackAction::Create),
-            Self::Rename => Some(StackAction::Rename),
+            Self::Create => StackAction::Create,
+            Self::Rename => StackAction::Rename,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OpenForm {
+    Create,
+    Rename(StackId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +104,10 @@ pub enum StackPlan {
 }
 
 impl StackPlan {
+    pub fn closes_form(&self) -> bool {
+        matches!(self, Self::Rename(..) | Self::Create { .. })
+    }
+
     pub fn job(&self) -> &'static str {
         match self {
             Self::Preview(_) => copy::JOB_PREVIEWING_RESTACK,
@@ -239,7 +243,7 @@ pub struct StackModel {
     data: Option<StackPanelData>,
     preview: Option<StackPreview>,
     drafts: [String; FIELD_COUNT],
-    form: StackForm,
+    form: Option<OpenForm>,
     pending: Option<Pending>,
     expanded: Vec<String>,
     gate: LoadGate,
@@ -525,12 +529,20 @@ impl StackModel {
 
     pub fn set_data(&mut self, data: StackPanelData) {
         self.loading = false;
-        let selected = data.selected.as_ref().map(|stack| stack.id.as_str());
+        let selected_id = data.selected.as_ref().map(|stack| stack.id.as_str().to_owned());
+        let selected = selected_id.as_deref();
         if self.preview.as_ref().is_some_and(|preview| selected != Some(preview.stack_id.as_str()))
         {
             self.preview = None;
         }
         self.data = Some(data);
+        let stale = matches!(
+            &self.form,
+            Some(OpenForm::Rename(id)) if selected_id.as_deref() != Some(id.as_str())
+        );
+        if stale {
+            self.close_form();
+        }
     }
 
     pub fn finish_failed_load(&mut self) {
@@ -550,29 +562,39 @@ impl StackModel {
         self.drafts[field as usize] = draft;
     }
 
-    pub fn form(&self) -> StackForm {
-        self.form
+    pub fn form(&self) -> Option<StackFormKind> {
+        self.form.as_ref().map(|open| match open {
+            OpenForm::Create => StackFormKind::Create,
+            OpenForm::Rename(_) => StackFormKind::Rename,
+        })
+    }
+
+    pub fn form_subject(&self) -> Option<String> {
+        let OpenForm::Rename(id) = self.form.as_ref()? else {
+            return None;
+        };
+        let stack = self.data.as_ref()?.listing.stacks.iter().find(|stack| stack.id == *id)?;
+        Some(stack_title(stack))
     }
 
     pub fn open_create(&mut self) {
         self.drafts = Default::default();
-        self.form = StackForm::Create;
+        self.form = Some(OpenForm::Create);
     }
 
     pub fn open_rename(&mut self) -> Result<(), StackRefusal> {
-        let name = match &self.selected()?.display_name {
-            Some(name) => name.clone(),
-            None => String::new(),
-        };
+        let stack = self.selected()?;
+        let id = stack.id.clone();
+        let draft: String = stack.display_name.iter().cloned().collect();
         self.drafts = Default::default();
-        self.drafts[StackField::Name as usize] = name;
-        self.form = StackForm::Rename;
+        self.drafts[StackField::Name as usize] = draft;
+        self.form = Some(OpenForm::Rename(id));
         Ok(())
     }
 
     pub fn close_form(&mut self) {
         self.drafts = Default::default();
-        self.form = StackForm::Closed;
+        self.form = None;
     }
 
     pub fn can_rename(&self) -> bool {
@@ -890,7 +912,15 @@ impl StackModel {
     }
 
     pub fn rename_plan(&self) -> Result<StackPlan, StackRefusal> {
-        let stack = self.selected()?.clone();
+        let Some(OpenForm::Rename(id)) = &self.form else {
+            return Err(StackRefusal::NoSelection);
+        };
+        let stack = self
+            .data
+            .as_ref()
+            .and_then(|data| data.listing.stacks.iter().find(|stack| stack.id == *id))
+            .ok_or(StackRefusal::UnknownRow)?
+            .clone();
         Ok(StackPlan::Rename(stack, self.required(StackField::Name, StackRefusal::Rename)?))
     }
 

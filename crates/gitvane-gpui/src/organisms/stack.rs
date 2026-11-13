@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackEntry,
-    StackForm, StackSections,
+    StackFormKind, StackSections,
 };
 use crate::molecules::{action_row, empty_state, stack_card};
 use crate::organisms::discard_confirmation;
@@ -238,43 +238,44 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
 }
 
 fn stack_form(
-    form: StackForm,
+    form: StackFormKind,
+    subject: Option<String>,
     inputs: Vec<Stateful<Div>>,
     on_action: &StackHandler,
-) -> Option<Div> {
-    let submit = form.submit()?;
-    Some(
-        div()
-            .debug_selector(|| STACK_FORM_SELECTOR.to_owned())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(section_title(form.title()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(inputs.into_iter().map(|input| div().flex_1().child(input)))
-                    .child(action_button(
-                        STACK_FORM_SUBMIT_ID,
-                        form.submit_label(),
-                        true,
-                        action_click(on_action, submit),
-                    ))
-                    .child(action_button(
-                        STACK_FORM_CANCEL_ID,
-                        copy::STACK_FORM_CANCEL,
-                        true,
-                        action_click(on_action, StackAction::CloseForm),
-                    )),
-            ),
-    )
+) -> Div {
+    let submit = form.submit();
+    div()
+        .debug_selector(|| STACK_FORM_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(section_title(form.title()))
+        .children(subject.map(muted_text))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(inputs.into_iter().map(|input| div().flex_1().child(input)))
+                .child(action_button(
+                    STACK_FORM_SUBMIT_ID,
+                    form.submit_label(),
+                    true,
+                    action_click(on_action, submit),
+                ))
+                .child(action_button(
+                    STACK_FORM_CANCEL_ID,
+                    copy::STACK_FORM_CANCEL,
+                    true,
+                    action_click(on_action, StackAction::CloseForm),
+                )),
+        )
 }
 
 pub fn stack_panel(
     body: &StackBody,
-    form: StackForm,
+    form: Option<StackFormKind>,
+    form_subject: Option<String>,
     can_rename: bool,
     inputs: Vec<Stateful<Div>>,
     confirmation: Option<ManagementConfirmation>,
@@ -322,7 +323,7 @@ pub fn stack_panel(
                         )),
                 ),
         )
-        .children(stack_form(form, inputs, on_action))
+        .children(form.map(|kind| stack_form(kind, form_subject, inputs, on_action)))
         .children(confirmation.map(|text| {
             discard_confirmation(
                 STACK_CONFIRMATION,

@@ -446,7 +446,6 @@ impl ManagementModel {
 
     pub fn set_worktrees(&mut self, worktrees: Listing<Vec<Worktree>>) {
         self.worktrees = Some(worktrees);
-        self.leases = None;
     }
 
     pub fn set_leases(&mut self, leases: Listing<Vec<AgentWorktreeLease>>) {

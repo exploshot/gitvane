@@ -27,7 +27,8 @@ use workspace_runtime::repository_scope::{
 
 const COMMITS: usize = 12;
 const REVEAL_LATENCY_BUDGET: Duration = Duration::from_millis(10);
-const LARGE_COMMITS: usize = 10_000;
+const REVEAL_HISTORY_LENGTHS: [usize; 2] = [10_000, 100_000];
+const INDEX_SETTLE: Duration = Duration::from_secs(300);
 const REVEAL_LATENCY_SAMPLES: usize = 9;
 const REVEAL_READS_PER_LOCATE: usize = 2;
 const LARGE_BASE_TIMESTAMP: u64 = 1_500_000_000;
@@ -119,10 +120,10 @@ impl Fixture {
         })
     }
 
-    fn build_large() -> Self {
+    fn build_large(commits: usize) -> Self {
         Self::assemble(|path| {
             let mut stream = String::new();
-            for index in 0..LARGE_COMMITS {
+            for index in 0..commits {
                 let message = format!("commit {index}");
                 stream.push_str(&format!(
                     "commit refs/heads/main\ncommitter Indexed <indexed@example.test> {} +0000\ndata {}\n{message}\n\n",
@@ -588,7 +589,7 @@ impl Drop for ResumeOnDrop {
 }
 
 async fn local_completed(fixture: &Fixture, snapshot: &str) -> HistoryIndexStatus {
-    let deadline = Instant::now() + SETTLE;
+    let deadline = Instant::now() + INDEX_SETTLE;
     loop {
         let status = fixture
             .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
@@ -1383,48 +1384,53 @@ async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
 
 #[tokio::test]
 async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() {
-    let fixture = Fixture::build_large();
-    let read = |operation| fixture.read(operation);
-    let snapshot = open_index(&read).await.unwrap();
-    let completed = local_completed(&fixture, &snapshot).await;
-    assert_eq!(completed.indexed_count, LARGE_COMMITS as u64);
-    let middle = revision_at(&fixture.path, &format!("HEAD~{}", LARGE_COMMITS / 2));
-    let warm = locate_window(&read, Some(&snapshot), &middle).await.unwrap();
-    assert!(matches!(warm, RevealOutcome::Window(_)));
-    let reads = AtomicUsize::new(0);
-    let counted = |operation| {
-        reads.fetch_add(1, Ordering::SeqCst);
-        fixture.read(operation)
-    };
-    let mut samples = Vec::with_capacity(REVEAL_LATENCY_SAMPLES);
-    let mut outcome = warm;
-    for _ in 0..REVEAL_LATENCY_SAMPLES {
-        let started = Instant::now();
-        let resolved = read(ReadOperation::ResolveRevision { revision: middle.clone() })
-            .await
-            .unwrap()
-            .into_resolve_revision()
-            .unwrap();
-        outcome = locate_window(&counted, Some(&snapshot), &resolved).await.unwrap();
-        samples.push(started.elapsed());
+    let mut measured = Vec::new();
+    for commits in REVEAL_HISTORY_LENGTHS {
+        let fixture = Fixture::build_large(commits);
+        let read = |operation| fixture.read(operation);
+        let snapshot = open_index(&read).await.unwrap();
+        let completed = local_completed(&fixture, &snapshot).await;
+        assert_eq!(completed.indexed_count, commits as u64);
+        let middle = revision_at(&fixture.path, &format!("HEAD~{}", commits / 2));
+        let warm = locate_window(&read, Some(&snapshot), &middle).await.unwrap();
+        assert!(matches!(warm, RevealOutcome::Window(_)));
+        let reads = AtomicUsize::new(0);
+        let counted = |operation| {
+            reads.fetch_add(1, Ordering::SeqCst);
+            fixture.read(operation)
+        };
+        let mut samples = Vec::with_capacity(REVEAL_LATENCY_SAMPLES);
+        let mut outcome = warm;
+        for _ in 0..REVEAL_LATENCY_SAMPLES {
+            let started = Instant::now();
+            let resolved = read(ReadOperation::ResolveRevision { revision: middle.clone() })
+                .await
+                .unwrap()
+                .into_resolve_revision()
+                .unwrap();
+            outcome = locate_window(&counted, Some(&snapshot), &resolved).await.unwrap();
+            samples.push(started.elapsed());
+        }
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            REVEAL_LATENCY_SAMPLES * REVEAL_READS_PER_LOCATE,
+            "a warm reveal reads one position and one window at {commits} commits"
+        );
+        let RevealOutcome::Window(range) = outcome else {
+            panic!("an indexed commit must resolve to a window");
+        };
+        assert_eq!(range.nodes.len(), REVEAL_WINDOW_ROWS as usize, "the window must be full");
+        assert!(range.nodes.iter().any(|node| node.sha == middle));
+        samples.sort();
+        let median = samples[samples.len() / 2];
+        let slowest = samples[samples.len() - 1];
+        assert!(
+            median <= REVEAL_LATENCY_BUDGET && slowest <= REVEAL_LATENCY_BUDGET,
+            "median {median:?} and slowest {slowest:?} of {REVEAL_LATENCY_SAMPLES} resolve plus window reads at {commits} commits, budget {REVEAL_LATENCY_BUDGET:?}"
+        );
+        measured.push(commits);
     }
-    assert_eq!(
-        reads.load(Ordering::SeqCst),
-        REVEAL_LATENCY_SAMPLES * REVEAL_READS_PER_LOCATE,
-        "a warm reveal reads one position and one window"
-    );
-    let RevealOutcome::Window(range) = outcome else {
-        panic!("an indexed commit must resolve to a window");
-    };
-    assert_eq!(range.nodes.len(), REVEAL_WINDOW_ROWS as usize, "the window must be full");
-    assert!(range.nodes.iter().any(|node| node.sha == middle));
-    samples.sort();
-    let median = samples[samples.len() / 2];
-    let slowest = samples[samples.len() - 1];
-    assert!(
-        median <= REVEAL_LATENCY_BUDGET && slowest <= REVEAL_LATENCY_BUDGET,
-        "median {median:?} and slowest {slowest:?} of {REVEAL_LATENCY_SAMPLES} resolve plus window reads, budget {REVEAL_LATENCY_BUDGET:?}"
-    );
+    assert_eq!(measured, REVEAL_HISTORY_LENGTHS, "every history length must be measured");
 }
 
 #[tokio::test]

@@ -95,6 +95,13 @@ impl HistoryAdmission {
         scope.validate_repository_admission(&admission)?;
         Ok(Self { scope, admission, owner })
     }
+    pub fn already_validated(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        owner: HistoryOwner,
+    ) -> Self {
+        Self { scope, admission, owner }
+    }
     pub fn repository_key(&self) -> &std::path::Path {
         self.admission.canonical()
     }
@@ -1627,13 +1634,18 @@ impl HistoryIndexService {
         self.layout_validation_reads.load(Ordering::Acquire)
     }
 
-    fn validate(&self, admission: &HistoryAdmission) -> Result<()> {
+    fn accepts(&self, admission: &HistoryAdmission) -> Result<()> {
         if self.stopped.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
         }
         if !Arc::ptr_eq(&self.scope, &admission.scope) {
             return Err(Error::RepositoryNotInSession { path: None });
         }
+        Ok(())
+    }
+
+    fn validate(&self, admission: &HistoryAdmission) -> Result<()> {
+        self.accepts(admission)?;
         admission.checkpoint()
     }
 
@@ -2159,7 +2171,7 @@ impl HistoryIndexService {
         }
         let mut entries =
             self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-        self.validate(admission)?;
+        self.accepts(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
         let own_key =
             owned_entry(&entries, admission, &canonical_repo, snapshot)?.store_key.clone();
@@ -2298,7 +2310,6 @@ impl HistoryIndexService {
                 )?
             }
         };
-        entry.authority.checkpoint()?;
         self.validate(admission)?;
         Ok(range)
     }
@@ -2445,36 +2456,23 @@ impl HistoryIndexService {
     where
         C: FnMut() -> Result<()>,
     {
-        self.validate(admission)?;
+        self.accepts(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
         let (key, cancel, authority) = {
             let entries =
                 self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
             let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
-            entry.authority.checkpoint()?;
             if let Some(error) =
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
             {
                 return Err(error.clone());
             }
-            entry.authority.checkpoint()?;
             (entry.store_key.clone(), Arc::clone(&entry.cancel), entry.authority.clone())
         };
-        let mut checks = 0usize;
-        let position = store::get_commit_position(&self.db, &key, snapshot, sha, || {
-            if self.stopped.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
-                return Err(invalid(INDEX_STOPPED));
-            }
-            let validate = checks.is_multiple_of(GRANT_CHECK_INTERVAL);
-            checks = checks.wrapping_add(1);
-            if validate {
-                self.validate(admission)?;
-                authority.checkpoint()?;
-                checkpoint()?;
-            }
-            Ok(())
-        })?;
-        self.validate(admission)?;
+        let position = store::get_commit_position(&self.db, &key, snapshot, sha)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
         authority.checkpoint()?;
         checkpoint()?;
         Ok(position)

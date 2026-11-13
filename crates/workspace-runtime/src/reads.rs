@@ -782,8 +782,8 @@ impl ReadAuthority {
             .to_str()
             .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })
     }
-    fn history_admission(&self) -> Result<HistoryAdmission, Error> {
-        HistoryAdmission::new(
+    fn history_admission(&self) -> HistoryAdmission {
+        HistoryAdmission::already_validated(
             Arc::clone(&self.scope),
             Arc::clone(&self.admission),
             self.owner.clone(),
@@ -1051,7 +1051,7 @@ fn dispatch_read(
         ReadOperation::CurrentOwnershipGaps { since, provider_kind } => {
             let result = history_index(services)?.current_ownership_gaps(
                 path,
-                &authority.history_admission()?,
+                &authority.history_admission(),
                 since,
                 provider_kind,
                 checkpoint,
@@ -1059,7 +1059,7 @@ fn dispatch_read(
             Ok(ReadResult::OwnershipGaps(result))
         }
         ReadOperation::MessageInsights { message } => {
-            let admission = authority.history_admission()?;
+            let admission = authority.history_admission();
             let history = history_index(services)?;
             let index =
                 history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
@@ -1068,7 +1068,7 @@ fn dispatch_read(
             Ok(ReadResult::MessageInsights(analyze_sample(&sample, message.as_deref())))
         }
         ReadOperation::MessageInsightsSample {} => {
-            let admission = authority.history_admission()?;
+            let admission = authority.history_admission();
             let history = history_index(services)?;
             let index =
                 history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
@@ -1084,7 +1084,7 @@ fn dispatch_read(
         ReadOperation::CurrentFileHotspots { since } => {
             let result = history_index(services)?.current_file_hotspots(
                 path,
-                &authority.history_admission()?,
+                &authority.history_admission(),
                 since,
                 checkpoint,
             )?;
@@ -1092,7 +1092,7 @@ fn dispatch_read(
         }
         ReadOperation::FileHotspots { snapshot, since } => {
             let result = history_index(services)?.file_hotspots(
-                &authority.history_admission()?,
+                &authority.history_admission(),
                 &snapshot,
                 since,
                 checkpoint,
@@ -1113,7 +1113,7 @@ fn dispatch_read(
             let status = history_index(services)?.start_admitted_history(
                 path.to_owned(),
                 seed_filter,
-                authority.history_admission()?,
+                authority.history_admission(),
                 retry_failed,
             )?;
             validated(ReadResult::CommitIndexStatus(status), &request)
@@ -1121,7 +1121,7 @@ fn dispatch_read(
         ReadOperation::CommitIndexProgress { snapshot } => {
             let request = ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() };
             let status =
-                history_index(services)?.progress(&authority.history_admission()?, &snapshot)?;
+                history_index(services)?.progress(&authority.history_admission(), &snapshot)?;
             validated(ReadResult::CommitIndexProgress(status), &request)
         }
         ReadOperation::CommitRange { snapshot, start, count, pinned_sha } => {
@@ -1132,7 +1132,7 @@ fn dispatch_read(
                 pinned_sha: pinned_sha.clone(),
             };
             let range = history_index(services)?.range(
-                &authority.history_admission()?,
+                &authority.history_admission(),
                 &snapshot,
                 start,
                 count,
@@ -1144,7 +1144,7 @@ fn dispatch_read(
             let request =
                 ReadOperation::CommitPosition { snapshot: snapshot.clone(), sha: sha.clone() };
             let position = history_index(services)?.position(
-                &authority.history_admission()?,
+                &authority.history_admission(),
                 &snapshot,
                 &sha,
                 checkpoint,
@@ -1157,7 +1157,7 @@ fn dispatch_read(
                 query: query.clone(),
             };
             let activity = history_index(services)?.activity(
-                &authority.history_admission()?,
+                &authority.history_admission(),
                 &snapshot,
                 &query,
             )?;
@@ -1166,7 +1166,7 @@ fn dispatch_read(
         ReadOperation::GraphDateMap { snapshot } => {
             let request = ReadOperation::GraphDateMap { snapshot: snapshot.clone() };
             let map = history_index(services)?
-                .graph_date_map(&authority.history_admission()?, &snapshot)?;
+                .graph_date_map(&authority.history_admission(), &snapshot)?;
             validated(ReadResult::GraphDateMap(map), &request)
         }
         ReadOperation::GraphDateSelection { snapshot, from_timestamp, to_timestamp } => {
@@ -1176,7 +1176,7 @@ fn dispatch_read(
                 to_timestamp,
             };
             let selection = history_index(services)?.graph_date_selection(
-                &authority.history_admission()?,
+                &authority.history_admission(),
                 &snapshot,
                 from_timestamp,
                 to_timestamp,
@@ -1187,7 +1187,7 @@ fn dispatch_read(
             let request =
                 ReadOperation::GraphHeatRange { snapshot: snapshot.clone(), start, count, metric };
             let range = history_index(services)?.graph_heat_range(
-                &authority.history_admission()?,
+                &authority.history_admission(),
                 &snapshot,
                 start,
                 count,
@@ -1404,7 +1404,7 @@ fn dispatch_read(
         ReadOperation::BranchHygiene { base_ref, stale_after_days } => {
             let indexed_nodes = match &services.history_index {
                 Some(index) => index.complete_nodes(
-                    &authority.history_admission()?,
+                    &authority.history_admission(),
                     crate::branch_hygiene::MAX_INDEXED_HEALTH_NODES,
                 )?,
                 None => None,

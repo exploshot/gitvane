@@ -1524,6 +1524,16 @@ pub fn get_commit_range(
     start: u64,
     count: u32,
 ) -> Result<CommitRange, Error> {
+    read_commit_range(db, repo_id, snapshot, start, count).map(|(range, _)| range)
+}
+
+fn read_commit_range(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    start: u64,
+    count: u32,
+) -> Result<(CommitRange, Vec<usize>), Error> {
     let key = key(repo_id)?;
     if count == 0 || count > COMMIT_INDEX_MAX_RANGE {
         return Err(failure("commit range must request 1 through 5000 nodes"));
@@ -1546,6 +1556,7 @@ pub fn get_commit_range(
     }
     let mut nodes = Vec::with_capacity(end.saturating_sub(start) as usize);
     let mut layout = Vec::with_capacity(end.saturating_sub(start) as usize);
+    let mut node_stored_bytes = Vec::with_capacity(end.saturating_sub(start) as usize);
     let mut bytes_total = 0_u64;
     let envelope = CommitRange {
         snapshot: status.snapshot.clone(),
@@ -1609,6 +1620,7 @@ pub fn get_commit_range(
                 bound_bytes += row_bound + JSON_SEPARATOR_BYTES;
                 nodes.push(node);
                 layout.push(row);
+                node_stored_bytes.push(node_stored);
                 expected += 1;
                 continue;
             }
@@ -1635,13 +1647,14 @@ pub fn get_commit_range(
             json_bytes = next_bytes;
             nodes.push(node);
             layout.push(row);
+            node_stored_bytes.push(node_stored);
             expected += 1;
         }
         if expected != end && !limited {
             return Err(failure("commit index row is missing"));
         }
     }
-    Ok(CommitRange {
+    let range = CommitRange {
         snapshot: status.snapshot,
         start,
         nodes,
@@ -1649,7 +1662,8 @@ pub fn get_commit_range(
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
         layout_pending: false,
-    })
+    };
+    Ok((range, node_stored_bytes))
 }
 
 pub fn get_commit_range_with_pin(
@@ -1662,7 +1676,8 @@ pub fn get_commit_range_with_pin(
 ) -> Result<CommitRange, Error> {
     let key = key(repo_id)?;
     let pin_key_bytes = pin_key(snapshot, pin)?;
-    let mut range = get_commit_range(db, repo_id, snapshot, start, count)?;
+    let (mut range, mut node_stored_bytes) =
+        read_commit_range(db, repo_id, snapshot, start, count)?;
     if range.nodes.is_empty() {
         return Ok(range);
     }
@@ -1671,6 +1686,7 @@ pub fn get_commit_range_with_pin(
     range.layout_pending = available < range.nodes.len() || coverage < range.indexed_count;
     range.nodes.truncate(available);
     range.layout.truncate(available);
+    node_stored_bytes.truncate(available);
     if range.nodes.is_empty() {
         return Ok(range);
     }
@@ -1696,17 +1712,22 @@ pub fn get_commit_range_with_pin(
     }
     let layouts = read.open_table(PIN_LAYOUT).map_err(failure)?;
     let mut pinned = Vec::with_capacity(range.nodes.len());
+    let mut bound_bytes = 0usize;
+    let mut bounded = true;
     for (offset, node) in range.nodes.iter().enumerate() {
         let ordinal = start + offset as u64;
         let row_key = pin_row_key(&pin_key_bytes, ordinal);
-        let row: GraphLayoutRow = decode(
-            layouts
-                .get((key.as_slice(), row_key.as_slice()))
-                .map_err(failure)?
-                .ok_or_else(|| failure("pinned layout row is missing"))?
-                .value(),
-            MAX_NODE_BYTES,
-        )?;
+        let stored = layouts
+            .get((key.as_slice(), row_key.as_slice()))
+            .map_err(failure)?
+            .ok_or_else(|| failure("pinned layout row is missing"))?;
+        let node_stored = node_stored_bytes
+            .get(offset)
+            .ok_or_else(|| failure("pinned range byte accounting is missing"))?;
+        let row_bound = json_upper_bound(node_stored + stored.value().len());
+        bounded &= row_bound <= MAX_NODE_JSON_BYTES;
+        bound_bytes += row_bound + JSON_SEPARATOR_BYTES;
+        let row: GraphLayoutRow = decode(stored.value(), MAX_NODE_BYTES)?;
         if row.sha != node.sha || row.row as u64 != ordinal {
             return Err(failure("pinned layout differs from indexed node"));
         }
@@ -1729,7 +1750,11 @@ pub fn get_commit_range_with_pin(
         is_complete: range.is_complete,
         layout_pending: range.layout_pending,
     };
-    let mut json_bytes = json_size(&envelope)?;
+    let envelope_bytes = json_size(&envelope)?;
+    if bounded && envelope_bytes + bound_bytes <= MAX_RANGE_JSON_BYTES {
+        return Ok(range);
+    }
+    let mut json_bytes = envelope_bytes;
     let mut row_bytes = Vec::with_capacity(range.nodes.len());
     for (node, row) in range.nodes.iter().zip(&range.layout) {
         let node_bytes = json_size(node)?;
@@ -1862,116 +1887,81 @@ pub fn finish_commit_index(
     Ok(status)
 }
 
-pub fn get_commit_position<C>(
+pub fn get_commit_position(
     db: &Database,
     repo_id: &str,
     snapshot: &str,
     sha: &str,
-    mut checkpoint: C,
-) -> Result<Option<u64>, Error>
-where
-    C: FnMut() -> Result<(), Error>,
-{
+) -> Result<Option<u64>, Error> {
+    locate_commit_position(db, repo_id, snapshot, sha).map(|(position, _)| position)
+}
+
+#[cfg(feature = "test-support")]
+pub fn get_commit_position_counting_reads(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    sha: &str,
+) -> Result<(Option<u64>, u32), Error> {
+    locate_commit_position(db, repo_id, snapshot, sha)
+}
+
+fn locate_commit_position(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    sha: &str,
+) -> Result<(Option<u64>, u32), Error> {
     if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(failure("invalid commit SHA"));
     }
     let sha = sha.to_ascii_lowercase();
-    checkpoint()?;
     let key = key(repo_id)?;
-    let (confirmed, covered, indexed) = {
-        let read = db.begin_read().map_err(failure)?;
-        let metadata = read.open_table(META).map_err(failure)?;
-        let value = metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?;
-        let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
-        require_snapshot(&status, snapshot)?;
-        let mapping = row_order(&read, &key)?;
-        match read.open_table(POSITIONS) {
-            Ok(table) => {
-                let candidate = table
-                    .get((key.as_slice(), sha.as_str()))
-                    .map_err(failure)?
-                    .map(|value| value.value());
-                let covered =
-                    table.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
-                let position = candidate
-                    .map(|physical| mapping.logical(physical))
-                    .transpose()?
-                    .flatten()
-                    .filter(|position| *position < status.indexed_count);
-                let confirmed = match position {
-                    Some(position) => {
-                        let rows = read.open_table(ROWS).map_err(failure)?;
-                        let content = read.open_table(NODES).map_err(failure)?;
-                        let held = match rows
-                            .get((key.as_slice(), mapping.physical(position)?))
-                            .map_err(failure)?
-                        {
-                            Some(value) => {
-                                let oid = row_oid(value.value())?;
-                                oid == sha
-                                    && content
-                                        .get((key.as_slice(), oid))
-                                        .map_err(failure)?
-                                        .is_some()
-                            }
-                            None => false,
-                        };
-                        held.then_some(position)
-                    }
-                    None => None,
-                };
-                (confirmed, covered, status.indexed_count)
-            }
-            Err(redb::TableError::TableDoesNotExist(_)) => (None, None, status.indexed_count),
-            Err(error) => return Err(failure(error)),
-        }
-    };
-    if confirmed.is_some() {
-        checkpoint()?;
-        return Ok(confirmed);
-    }
-    let mut start = covered.map_or(0, |count| count.min(indexed));
-    while start < indexed {
-        checkpoint()?;
-        let read = db.begin_read().map_err(failure)?;
-        let metadata = read.open_table(META).map_err(failure)?;
-        let value = metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?;
-        let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
-        require_snapshot(&status, snapshot)?;
-        let rows = read.open_table(ROWS).map_err(failure)?;
-        let content = read.open_table(NODES).map_err(failure)?;
-        let mapping = row_order(&read, &key)?;
-        let end = start.saturating_add(u64::from(COMMIT_INDEX_MAX_RANGE)).min(indexed);
-        while start < end {
-            checkpoint()?;
-            let value = rows
-                .get((key.as_slice(), mapping.physical(start)?))
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index row is missing"))?;
-            let oid = row_oid(value.value())?;
-            if oid == sha {
-                if content.get((key.as_slice(), oid)).map_err(failure)?.is_none() {
-                    return Err(failure("commit index node content is missing"));
-                }
-                return Ok(Some(start));
-            }
-            start += 1;
-        }
-        if start != end {
-            return Err(failure("commit index row is missing"));
-        }
-    }
-    checkpoint()?;
-    let current = get_commit_index_status(db, repo_id)?
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = read.open_table(META).map_err(failure)?;
+    let value = metadata
+        .get(key.as_slice())
+        .map_err(failure)?
         .ok_or_else(|| failure("commit index has not begun"))?;
-    require_snapshot(&current, snapshot)?;
-    Ok(None)
+    let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+    require_snapshot(&status, snapshot)?;
+    let mapping = row_order(&read, &key)?;
+    let table = read.open_table(POSITIONS).map_err(failure)?;
+    let mut reads = 2u32;
+    let candidate =
+        table.get((key.as_slice(), sha.as_str())).map_err(failure)?.map(|value| value.value());
+    reads += 1;
+    let position = candidate
+        .map(|physical| mapping.logical(physical))
+        .transpose()?
+        .flatten()
+        .filter(|position| *position < status.indexed_count);
+    let Some(position) = position else {
+        let covered = table
+            .get((key.as_slice(), ""))
+            .map_err(failure)?
+            .map(|value| value.value())
+            .ok_or_else(|| failure("commit positions are not indexed"))?;
+        reads += 1;
+        if covered < status.indexed_count {
+            return Err(failure("commit positions are not indexed yet"));
+        }
+        return Ok((None, reads));
+    };
+    let rows = read.open_table(ROWS).map_err(failure)?;
+    let content = read.open_table(NODES).map_err(failure)?;
+    let held = match rows.get((key.as_slice(), mapping.physical(position)?)).map_err(failure)? {
+        Some(value) => {
+            reads += 1;
+            let oid = row_oid(value.value())?;
+            oid == sha && {
+                reads += 1;
+                content.get((key.as_slice(), oid)).map_err(failure)?.is_some()
+            }
+        }
+        None => false,
+    };
+    Ok((held.then_some(position), reads))
 }
 
 pub fn cleanup_commit_index_batch(

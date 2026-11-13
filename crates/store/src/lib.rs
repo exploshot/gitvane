@@ -16,8 +16,6 @@ pub use owned_remote_data::{
     OWNED_REMOTE_DATA_DIRECTORY, OWNED_REMOTE_DATA_LOCK_FILE, OwnedRemoteData,
 };
 mod commit_index;
-#[cfg(feature = "test-support")]
-pub use commit_index::corrupt_commit_index_status_for_test;
 pub use commit_index::{
     COMMIT_INDEX_AGGREGATE_BUDGET_BYTES, COMMIT_INDEX_MAX_BYTES, COMMIT_INDEX_MAX_CHUNK,
     COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE, COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES,
@@ -31,6 +29,8 @@ pub use commit_index::{
     get_pinned_layout_coverage, get_repository_indexed_commit_nodes, invalidate_commit_index,
     put_commit_index_tips, rebind_commit_index_snapshot, replace_commit_index_order,
 };
+#[cfg(feature = "test-support")]
+pub use commit_index::{corrupt_commit_index_status_for_test, get_commit_position_counting_reads};
 
 mod account_registry;
 mod agent_records;

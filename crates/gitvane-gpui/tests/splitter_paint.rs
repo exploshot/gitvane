@@ -111,7 +111,7 @@ fn line_color(window: &mut VisualTestContext, id: &str) -> Hsla {
         })
         .collect();
     assert!(!matching.is_empty(), "{id}: no painted quad for the split line");
-    matching[matching.len() - 1].background.as_solid().expect("solid split line")
+    matching.last().expect("a painted quad").background.as_solid().expect("solid split line")
 }
 
 fn assert_line(window: &mut VisualTestContext, id: &str, accent: bool, state: &str) {

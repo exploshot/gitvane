@@ -76,7 +76,11 @@ fn the_strip_shows_only_the_selected_manifest_inside_the_diff_pane() {
             "the selected manifest row never appeared",
             |window| present(window, dependency_row_selector(&expected)),
         );
-        assert_eq!(visible_rows(window), [expected.clone()], "strip rows for index {index}");
+        assert_eq!(
+            visible_rows(window),
+            std::slice::from_ref(&expected),
+            "strip rows for index {index}"
+        );
         seen.push(expected);
     }
     assert_eq!(seen.len(), MANIFESTS);

@@ -25,6 +25,7 @@ pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
         NotLinkedReason::UnconnectedHost => copy::REPO_PR_NOT_LINKED_HOST,
         NotLinkedReason::UnconnectedAccount => copy::REPO_PR_NOT_LINKED_ACCOUNT,
         NotLinkedReason::UnverifiedCandidate => copy::REPO_PR_NOT_LINKED_UNVERIFIED,
+        NotLinkedReason::SignInRequired => copy::REPO_PR_NOT_LINKED_SIGN_IN,
     }
 }
 
@@ -154,6 +155,7 @@ pub struct RepositoryPullRequestsModel {
     repository: Option<ProviderRepository>,
     syncing: bool,
     sync_wanted: bool,
+    resync: bool,
     selected: Option<u64>,
     ci: Option<CiInsightsBody>,
 }
@@ -181,6 +183,8 @@ impl RepositoryPullRequestsModel {
 
     pub fn begin_load(&mut self) -> u64 {
         self.body = Some(RepositoryPullRequestsBody::Loading);
+        self.repository = None;
+        self.sync_wanted = false;
         self.selected = None;
         self.ci = None;
         self.gate.begin()
@@ -199,6 +203,10 @@ impl RepositoryPullRequestsModel {
         if !std::mem::take(&mut self.sync_wanted) {
             return None;
         }
+        if self.syncing {
+            self.resync = true;
+            return None;
+        }
         self.begin_sync()
     }
 
@@ -207,12 +215,17 @@ impl RepositoryPullRequestsModel {
         self.body = None;
         self.repository = None;
         self.sync_wanted = false;
+        self.resync = false;
         self.selected = None;
         self.ci = None;
     }
 
-    pub fn finish_sync(&mut self) {
+    pub fn finish_sync(&mut self) -> Option<ProviderRepository> {
         self.syncing = false;
+        if !std::mem::take(&mut self.resync) {
+            return None;
+        }
+        self.begin_sync()
     }
 
     pub fn fail_load(&mut self, generation: u64) -> bool {

@@ -116,7 +116,7 @@ impl RepositoryView {
             let outcome = track(&jobs, &messages, copy::JOB_SYNCING_REPO_PRS, syncing, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.repository_pull_requests.finish_sync();
+                    let resync = view.repository_pull_requests.finish_sync();
                     match outcome {
                         Ok(summary) => {
                             let outcome = sync_outcome(&summary);
@@ -138,6 +138,9 @@ impl RepositoryView {
                         Err(error) => {
                             view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx)
                         }
+                    }
+                    if let Some(repository) = resync {
+                        view.sync_repository_pull_requests(repository, cx);
                     }
                     cx.notify();
                 });

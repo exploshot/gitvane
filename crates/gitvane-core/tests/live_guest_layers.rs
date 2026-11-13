@@ -150,13 +150,13 @@ async fn large_layer_status_verification_keeps_concurrent_daemon_request_respons
         .await
         .expect("verification started");
     let concurrent =
-        tokio::spawn(async move { controller.execute(LiveOperation::LayerPrune).await });
+        tokio::spawn(async move { controller.execute(LiveOperation::UserLayerStatus).await });
     let result = tokio::time::timeout(OPERATION_TIMEOUT, concurrent)
         .await
         .expect("concurrent daemon deadline")
         .expect("concurrent daemon join")
         .expect("concurrent daemon result");
-    assert!(matches!(result, LiveResult::LayerPruned(0)));
+    assert!(matches!(result, LiveResult::UserLayerStatus(ref layers) if layers.is_empty()));
     assert!(!status.is_finished());
     release_verification.send(()).expect("release verification");
     let result = tokio::time::timeout(OPERATION_TIMEOUT, status)

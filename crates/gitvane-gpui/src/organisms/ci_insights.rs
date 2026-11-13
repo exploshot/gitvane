@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, div, rgb};
 
 use crate::atoms::{ActionHandler, action_button, action_click, muted_text, section_title};
 use crate::copy;
@@ -32,8 +32,6 @@ pub fn ci_insights_panel(
         .flex()
         .flex_col()
         .gap_2()
-        .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
-        .overflow_hidden()
         .pt_2()
         .border_t_1()
         .border_color(rgb(theme::palette().border))

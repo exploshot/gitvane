@@ -120,6 +120,14 @@ fn microvm_display_names_residue_kind_and_identifier() {
     };
     assert!(teardown.to_string().contains("Mount"));
     assert!(teardown.to_string().contains("/private/secret/token"));
+    let wire =
+        [teardown, Error::RepositoryPathUnavailable { path: "/private/secret/token".into() }];
+    assert_eq!(wire.len(), 2);
+    for error in &wire {
+        let message = error.user_message(shared_errors::MessageAudience::Remote);
+        assert!(!message.contains("/private/secret"), "{message}");
+        assert!(message.contains(error.code()) || message.contains(SESSION_ID), "{message}");
+    }
     assert!(MicroVmSessionId::try_from("/private/secret".to_owned()).is_err());
     let refusal = MicroVmSessionId::try_from("/private/secret".to_owned()).unwrap_err();
     assert!(!refusal.to_string().contains("/private/secret"));

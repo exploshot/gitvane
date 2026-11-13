@@ -1154,6 +1154,9 @@ pub use worker::{
 mod agent_lease;
 pub use agent_lease::AgentLeaseAdvisoryError;
 
+mod user_message;
+pub use user_message::MessageAudience;
+
 mod code;
 pub use code::{
     ERROR_CODES, ErrorClass, PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE,

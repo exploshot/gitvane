@@ -19,7 +19,7 @@ use crate::events::{
 };
 use futures_util::{FutureExt, SinkExt, StreamExt, future::BoxFuture};
 use serde::{Serialize, de::DeserializeOwned};
-use shared_errors::{Error, ErrorClass, RemoteCloneRefusal, Result};
+use shared_errors::{Error, ErrorClass, MessageAudience, RemoteCloneRefusal, Result};
 use shared_types::remote_catalog::{CatalogMethod, RepositoryGrants};
 use shared_types::remote_clone::MAX_CLONE_PROGRESS_BYTES;
 use shared_types::remote_codec::{
@@ -521,7 +521,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     id: request.id, grant_id: request.grant_id.clone(),
                                                     error: RpcFailure {
                                                         code: RpcFailureCode::Unauthorized,
-                                                        message: ProtocolText::from_diagnostic(&error.to_string())?,
+                                                        message: ProtocolText::from_diagnostic(&error.user_message(MessageAudience::Remote))?,
                                                         data: None,
                                                         git_exit: None,
                                                         typed: None,
@@ -752,14 +752,14 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
     {
         return Ok(RpcFailure {
             code: RpcFailureCode::OutcomeUnknown,
-            message: ProtocolText::from_diagnostic(&error.to_string())?,
+            message: ProtocolText::from_diagnostic(&error.user_message(MessageAudience::Remote))?,
             data: None,
             typed: None,
             git_exit: None,
         });
     }
     let typed = RpcTypedFailure::from_error(&error)?;
-    let message = ProtocolText::from_diagnostic(&error.to_string())?;
+    let message = ProtocolText::from_diagnostic(&error.user_message(MessageAudience::Remote))?;
     Ok(RpcFailure {
         code: RpcFailureCode::ExecutionFailed,
         message,

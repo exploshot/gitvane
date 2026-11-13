@@ -74,7 +74,7 @@ def read_manifest(path):
 def write_manifest(path, entries):
     temporary = path.with_name(f'{path.name}.{os.getpid()}.tmp')
     try:
-        with temporary.open('x') as output:
+        with temporary.open('w') as output:
             json.dump({'version': MANIFEST_VERSION, 'files': entries}, output, sort_keys=True)
             output.flush()
             os.fsync(output.fileno())

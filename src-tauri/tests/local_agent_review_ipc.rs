@@ -266,3 +266,65 @@ async fn review_cancellation_failure_survives_revoked_grant() {
     assert_review_cancellation_error_preserved(true, false).await;
     assert_review_cancellation_error_preserved(true, true).await;
 }
+
+struct StorageFailureReviewer;
+
+impl LocalReviewer for StorageFailureReviewer {
+    fn review<'a>(
+        &'a self,
+        _request: AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async move {
+            Err(Error::Store {
+                operation: "read",
+                table: "agent_runs".to_owned(),
+                detail: "unavailable".to_owned(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn reviewer_storage_failure_maps_to_storage_unavailable() {
+    let repository_directory = tempfile::tempdir().expect("repository directory");
+    let canonical = repository_directory.path().canonicalize().expect("canonical repository");
+    let repository = Repository::init(&canonical).expect("repository");
+    let base = review_commit(&repository, None, "old\n");
+    let head = review_commit(&repository, Some(base), "new\n");
+    let path = canonical.to_str().expect("repository path").to_owned();
+    let created = git_engine::create_local_pull_request(
+        &path,
+        &git_engine::CreateLocalPullRequestRequest {
+            id: git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
+            title: "review".to_owned(),
+            base: base.to_string(),
+            head: head.to_string(),
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("create review");
+    let git_engine::CreateLocalPullRequestOutcome::Created(record) = created else {
+        panic!("review creation refused")
+    };
+    let identity = repository_identity_from_directory(&canonical).expect("identity");
+    let identity_text = identity.as_str().to_owned();
+    grant_repository_to_scope(identity, &canonical, GrantSource::UserDialog).expect("grant");
+    let store_directory = tempfile::tempdir().expect("store directory");
+    let store = Arc::new(store::open_app_sql_store(store_directory.path()).expect("store"));
+    let outcome = start_admitted_local_agent_review(
+        &StorageFailureReviewer,
+        store,
+        StartLocalAgentReviewRequest {
+            repository_path: path,
+            local_pull_request_id: SharedLocalPullRequestId::new(REVIEW_ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid),
+        },
+    )
+    .await
+    .expect("storage failure is a typed unavailable state");
+    assert!(matches!(
+        outcome,
+        LocalAgentReviewOutcome::Unavailable(LocalAgentReviewAvailability::StorageUnavailable)
+    ));
+    assert!(remove_repository_grant(&identity_text).expect("remove grant"));
+}

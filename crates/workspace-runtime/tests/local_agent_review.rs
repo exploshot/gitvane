@@ -26,9 +26,12 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::local_agent_review::{
     LocalReviewer, accept_local_agent_suggestion, admission_unavailability,
     list_admitted_local_agent_reviews, parse_review_output, settle_admitted_local_agent_suggestion,
-    settle_serialized_local_agent_suggestion, start_local_agent_review,
+    settle_serialized_local_agent_suggestion, start_bound_local_agent_review,
+    start_local_agent_review,
 };
-use workspace_runtime::repository_scope::RepositoryScope;
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const FILE: &str = "fixture.txt";
 const MODE: i32 = 0o100644;
@@ -658,5 +661,48 @@ async fn completing_review_preserves_unconfirmed_cancellation_error_and_run_id()
         error,
         Error::AgentRun { reason: AgentRunError::StopUnconfirmed { run_id } }
             if run_id == submitted.to_hex()
+    ));
+}
+
+struct CancelledDuringCompletionReviewer;
+
+impl LocalReviewer for CancelledDuringCompletionReviewer {
+    fn review<'a>(
+        &'a self,
+        _request: AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async move { Ok(Some(GOOD_OUTPUT.to_owned())) })
+    }
+
+    fn cancel_requested(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn cancel_requested_during_completion_resolves_to_cancelled() {
+    let (directory, _path, record) = fixture();
+    let canonical = directory.path().canonicalize().expect("canonical repository");
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&canonical).expect("identity");
+    scope.grant_repository_identity(identity, &canonical, GrantSource::UserDialog).expect("grant");
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data_directory.path()).expect("store"));
+    let error = start_bound_local_agent_review(
+        scope,
+        &canonical,
+        &CancelledDuringCompletionReviewer,
+        store,
+        StartLocalAgentReviewRequest {
+            repository_path: String::new(),
+            local_pull_request_id: SharedLocalPullRequestId::new(ID),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid),
+        },
+    )
+    .await
+    .expect_err("cancel during completion must not finish");
+    assert!(matches!(
+        error,
+        Error::JobCancelled { cause: shared_errors::JobCancellationCause::RequestedByUser, .. }
     ));
 }

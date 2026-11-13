@@ -48,6 +48,10 @@ pub trait LocalReviewer: Send + Sync {
         &'a self,
         request: AgentRunRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>>;
+
+    fn cancel_requested(&self) -> bool {
+        false
+    }
 }
 
 pub fn admission_unavailability(
@@ -261,6 +265,10 @@ impl LocalReviewer for CancellableReviewer {
             }
             Ok(output)
         })
+    }
+
+    fn cancel_requested(&self) -> bool {
+        self.cancel.requested()
     }
 }
 
@@ -668,7 +676,7 @@ pub async fn start_bound_local_agent_review(
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
     };
     let reviewed = reviewer.review(prepared.run_request()).await?;
-    tokio::task::spawn_blocking(move || {
+    let outcome = tokio::task::spawn_blocking(move || {
         if let Err(error) = scope.validate_repository_admission(&admission) {
             return review_unavailability(error).map(LocalAgentReviewOutcome::Unavailable);
         }
@@ -677,7 +685,11 @@ pub async fn start_bound_local_agent_review(
         })
     })
     .await
-    .map_err(join_failure)?
+    .map_err(join_failure)??;
+    if reviewer.cancel_requested() {
+        return Err(review_cancelled());
+    }
+    Ok(outcome)
 }
 
 fn join_failure(error: tokio::task::JoinError) -> Error {

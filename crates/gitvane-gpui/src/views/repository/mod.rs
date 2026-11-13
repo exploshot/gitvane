@@ -59,8 +59,8 @@ use crate::model::{
     RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
     SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
     ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
-    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
     watch_start_effect, worktree_rows, worktree_status_targets,
 };
 use crate::molecules::{
@@ -2385,6 +2385,7 @@ impl RepositoryView {
         let amend = entity.clone();
         let retarget = entity.clone();
         let commit = entity;
+        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
         let composer = commit_composer(
             summary,
             description,
@@ -2421,7 +2422,7 @@ impl RepositoryView {
             .min_h_0()
             .child(tree)
             .children(confirmation)
-            .child(composer)
+            .children(composer_available.then_some(composer))
     }
 
     fn centre_bar(

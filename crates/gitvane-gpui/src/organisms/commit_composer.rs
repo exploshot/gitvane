@@ -65,6 +65,7 @@ pub fn commit_composer(
                 .flex()
                 .flex_col()
                 .gap_2()
+                .min_w_0()
                 .px_3()
                 .pb_3()
                 .child(summary)
@@ -120,12 +121,15 @@ pub fn commit_composer(
                                 ))
                                 .child(muted_text(copy::COMPOSER_AMEND)),
                         )
-                        .child(action_button(
-                            COMPOSER_COMMIT_ID,
-                            commit_label,
-                            !props.committing,
-                            move |event, window, cx| on_commit(event, window, cx),
-                        )),
+                        .child(
+                            action_button(
+                                COMPOSER_COMMIT_ID,
+                                commit_label,
+                                !props.committing,
+                                move |event, window, cx| on_commit(event, window, cx),
+                            )
+                            .flex_none(),
+                        ),
                 ),
         )
 }

@@ -15,7 +15,7 @@ use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
     BranchStart, Listing, ManagementAction, ManagementBatch, ManagementInput, ManagementModel,
-    ManagementPlan, ManagementTab,
+    ManagementPlan, ManagementTab, RepositorySubview,
 };
 use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
 use crate::runtime::RuntimeFuture;
@@ -27,6 +27,7 @@ impl RepositoryView {
                 if let RepositoryState::Ready(data) = &self.state {
                     self.management.set_remotes(data.remotes.clone());
                 }
+                self.show_subview(RepositorySubview::History, cx);
                 self.close_panels();
                 self.management.open(tab);
                 self.load_management(tab, cx);

@@ -312,9 +312,14 @@ fn an_overlay_keeps_the_active_subview() {
             let floats = selector == MANAGEMENT_PANEL_SELECTOR;
             mounted.show(subview);
             mounted.open(overlay);
-            assert_eq!(mounted.subview(), subview, "{subview:?} then {overlay:?}");
-            assert_eq!(mounted.present(panel), floats, "{subview:?} then {overlay:?}");
-            assert!(!mounted.present(GRAPH_LIST_SELECTOR), "{subview:?} then {overlay:?}");
+            let kept = if floats { RepositorySubview::History } else { subview };
+            assert_eq!(mounted.subview(), kept, "{subview:?} then {overlay:?}");
+            assert!(!mounted.present(panel), "{subview:?} then {overlay:?}");
+            assert_eq!(
+                mounted.present(GRAPH_LIST_SELECTOR),
+                floats,
+                "{subview:?} then {overlay:?}"
+            );
             if overlay == RepositorySurface::HistoryPurge {
                 click_support::click(mounted.cx, PURGE_CLOSE_ID.to_owned());
                 mounted.redraw();

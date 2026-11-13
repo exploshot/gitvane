@@ -718,7 +718,8 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let branches =
                 session.read(path.clone(), ReadOperation::Branches {}).await?.into_branches()?;
-            let tags = read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags);
+            let tags =
+                read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags).await;
             let remotes =
                 session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
             let stashes =

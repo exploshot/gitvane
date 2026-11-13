@@ -280,6 +280,8 @@ pub fn consent_detail_selector(label: &str) -> String {
 
 pub const CONSENT_DIALOG_SELECTOR: &str = "consent-dialog";
 pub const CONSENT_APPROVE_ID: &str = "consent-approve";
+pub const CONSENT_ARTIFACT_DIGEST_ID: &str = "consent-artifact-digest";
+pub const CONSENT_RESOURCE_DIGEST_ID: &str = "consent-resource-digest";
 pub const CONSENT_APPROVE_SELECTOR: &str = "consent-approve";
 pub const CONSENT_DECLINE_ID: &str = "consent-decline";
 pub const CONSENT_DECLINE_SELECTOR: &str = "consent-decline";

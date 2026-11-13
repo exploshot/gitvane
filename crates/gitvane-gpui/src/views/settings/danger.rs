@@ -1,21 +1,16 @@
-use std::path::Path;
-use std::sync::Arc;
-
 use gpui::prelude::*;
-use gpui::{AnyElement, AsyncApp, ClickEvent, Context, Div, WeakEntity, div, rgb};
-use shared_errors::Result;
-use shared_types::settings_schema::SettingScope;
-use workspace_runtime::settings_document::{SettingChange, SettingEdit, save_edit};
+use gpui::{AnyElement, ClickEvent, Context};
+use shared_types::settings_schema::{SettingCategory, SettingScope};
+use workspace_runtime::settings_document::{SettingChange, SettingEdit};
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::SettingsView;
 use crate::atoms::{action_button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
-use crate::jobs::track;
-use crate::messages::MessageKind;
-use crate::organisms::discard_confirmation;
-use crate::theme;
+
+const DANGER_ZONE_CATEGORY: SettingCategory = SettingCategory::Git;
+use crate::organisms::{danger_panel, discard_confirmation};
 
 impl SettingsView {
     fn resettable_keys(&self) -> Vec<&'static str> {
@@ -27,7 +22,9 @@ impl SettingsView {
     }
 
     pub(super) fn danger_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.model.scope() != SettingScope::Repository {
+        if self.model.scope() != SettingScope::Repository
+            || self.model.page().selected != Some(DANGER_ZONE_CATEGORY)
+        {
             return None;
         }
         let keys = self.resettable_keys();
@@ -52,7 +49,9 @@ impl SettingsView {
             );
         }
         Some(
-            danger_frame()
+            danger_panel()
+                .debug_selector(|| DANGER_ZONE_SELECTOR.to_owned())
+                .mt_4()
                 .child(section_title(copy::SETTINGS_DANGER_TITLE))
                 .child(muted_text(copy::SETTINGS_DANGER_DESCRIPTION))
                 .child(action_button(
@@ -70,58 +69,12 @@ impl SettingsView {
 
     fn reset_overrides(&mut self, cx: &mut Context<Self>) {
         self.danger_confirming = false;
-        let keys = self.resettable_keys();
-        let store = Arc::clone(&self.store);
-        let common = self.model.common().map(Path::to_path_buf);
-        let jobs = self.jobs.clone();
-        let messages = self.messages.clone();
+        let edits = self
+            .resettable_keys()
+            .into_iter()
+            .map(|key| SettingEdit { key, change: SettingChange::Reset })
+            .collect();
+        self.apply_edits(edits, copy::SETTINGS_DANGER_KEY, cx);
         cx.notify();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let write = cx.background_spawn(async move {
-                keys.into_iter().try_for_each(|key| {
-                    save_edit(
-                        &store,
-                        common.as_deref(),
-                        SettingScope::Repository,
-                        SettingEdit { key, change: SettingChange::Reset },
-                    )
-                })
-            });
-            let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| view.conclude_reset(outcome, cx));
-        })
-        .detach();
     }
-
-    fn conclude_reset(&mut self, outcome: Result<()>, cx: &mut Context<Self>) {
-        match outcome {
-            Ok(()) => self.clear_report(copy::SETTINGS_DANGER_KEY, cx),
-            Err(error) => {
-                self.report(
-                    MessageKind::SettingsFailed,
-                    Some(copy::SETTINGS_DANGER_KEY.to_owned()),
-                    copy::SETTINGS_WRITE_FAILED,
-                    error.to_string(),
-                    cx,
-                );
-                cx.emit(super::SettingsApplied);
-            }
-        }
-    }
-}
-
-fn danger_frame() -> Div {
-    div()
-        .debug_selector(|| DANGER_ZONE_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .mt_4()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::palette().danger))
 }

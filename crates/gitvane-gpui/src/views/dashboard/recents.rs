@@ -88,12 +88,17 @@ impl DashboardView {
     }
 
     fn render_show_all(&self, cx: &Context<Self>) -> Option<Div> {
-        self.model.preview_truncated.then(|| {
+        (self.model.preview_truncated || self.model.preview_expanded).then(|| {
+            let label = if self.model.preview_expanded {
+                copy::SHOW_FEWER_REPOSITORIES
+            } else {
+                copy::SHOW_ALL_REPOSITORIES
+            };
             div().debug_selector(|| SHOW_ALL_ACTION_SELECTOR.to_owned()).child(text_action(
                 SHOW_ALL_ACTION_ID,
-                copy::SHOW_ALL_REPOSITORIES,
+                label,
                 true,
-                cx.listener(|this, _: &ClickEvent, _, cx| this.show_all_repositories(cx)),
+                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_all(cx)),
             ))
         })
     }

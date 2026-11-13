@@ -993,6 +993,13 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.open_repository(path).await })
     }
 
+    pub fn refresh_recents(&self) {
+        let session = Arc::clone(&self.session);
+        self.handle.spawn(async move {
+            session.service().refresh().await;
+        });
+    }
+
     pub fn revoke_repository_grant(&self, identity: String) -> RuntimeFuture<bool> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { session.revoke_repository_grant(identity).await })

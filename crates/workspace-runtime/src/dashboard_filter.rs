@@ -30,11 +30,12 @@ impl RecentFilter {
         Self { scope, ..Self::default() }
     }
 
+    fn narrows(&self) -> bool {
+        self.scope != RecentScope::All || !self.query.is_empty() || self.view.narrows_repositories()
+    }
+
     fn lists_every_match(&self) -> bool {
-        self.show_all
-            || self.scope != RecentScope::All
-            || !self.query.is_empty()
-            || self.view.narrows_repositories()
+        self.show_all || self.narrows()
     }
 }
 
@@ -52,6 +53,7 @@ pub struct RecentSelection<'a> {
     pub rows: Vec<&'a DashboardRow>,
     pub total: usize,
     pub preview_truncated: bool,
+    pub preview_expanded: bool,
     pub empty: Option<EmptyReason>,
 }
 
@@ -126,7 +128,9 @@ pub fn select_recents<'a>(
     matching.sort_by_key(|row| !is_current(row, filter.current.as_deref()));
     let limit = if filter.lists_every_match() { matching.len() } else { RECENT_PREVIEW_LIMIT };
     let preview_truncated = matching.len() > limit;
+    let preview_expanded =
+        filter.show_all && !filter.narrows() && matching.len() > RECENT_PREVIEW_LIMIT;
     let rows: Vec<&DashboardRow> = matching.iter().copied().take(limit).collect();
     let empty = empty_reason(snapshot, filter.scope, viewed.len(), scoped.len(), rows.is_empty());
-    RecentSelection { total: snapshot.rows.len(), preview_truncated, rows, empty }
+    RecentSelection { total: snapshot.rows.len(), preview_truncated, preview_expanded, rows, empty }
 }

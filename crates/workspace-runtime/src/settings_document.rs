@@ -355,6 +355,14 @@ impl SettingsDocument {
         self.rows.iter().filter(move |row| row.descriptor.scope == scope)
     }
 
+    fn absorb(&mut self, write: &SettingsWrite) -> Result<()> {
+        match write {
+            SettingsWrite::App(settings) => self.app = json(settings)?,
+            SettingsWrite::Repository { settings, .. } => self.repository = json(settings)?,
+        }
+        Ok(())
+    }
+
     pub fn change(&self, scope: SettingScope, edit: SettingEdit) -> Result<SettingsWrite> {
         let key = edit.key;
         let descriptor = SETTING_DESCRIPTORS
@@ -418,5 +426,21 @@ pub fn save_edit(
     scope: SettingScope,
     edit: SettingEdit,
 ) -> Result<()> {
-    SettingsDocument::load(store, common)?.change(scope, edit)?.apply(store)
+    save_edits(store, common, scope, vec![edit])
+}
+
+pub fn save_edits(
+    store: &SqlStore,
+    common: Option<&Path>,
+    scope: SettingScope,
+    edits: Vec<SettingEdit>,
+) -> Result<()> {
+    let mut document = SettingsDocument::load(store, common)?;
+    let mut pending = None;
+    for edit in edits {
+        let write = document.change(scope, edit)?;
+        document.absorb(&write)?;
+        pending = Some(write);
+    }
+    pending.map(|write| write.apply(store)).transpose().map(drop)
 }

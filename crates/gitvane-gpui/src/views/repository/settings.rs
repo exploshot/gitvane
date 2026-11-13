@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, ClickEvent, Context, Div, PathPromptOptions, WeakEntity, Window, div};
+use gpui::{App, AsyncApp, ClickEvent, Context, Div, WeakEntity, Window, div};
 use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
@@ -14,6 +14,7 @@ use crate::model::{
     RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab,
 };
 use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
+use crate::picker::{directory_options, picked_directories};
 use crate::runtime::RuntimeFuture;
 
 pub(super) fn stored<T>(
@@ -219,33 +220,18 @@ impl RepositoryView {
     }
 
     fn authorize_grant(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(copy::REPO_SETTINGS_AUTHORIZE_PROMPT.into()),
-        });
+        let picked = cx.prompt_for_paths(directory_options(copy::REPO_SETTINGS_AUTHORIZE_PROMPT));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let path = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) => None,
-                Ok(Err(error)) => {
-                    report_pick_failure(&this, error.to_string(), cx);
-                    None
-                }
-                Err(error) => {
-                    report_pick_failure(&this, error.to_string(), cx);
-                    None
-                }
-            };
-            let Some(path) = path else {
+            let Some(path) = picked_directories(picked, &messages, cx).await.into_iter().next()
+            else {
                 return;
             };
             let granting = runtime.authorize_repository(path);
             let outcome = track(&jobs, &messages, copy::JOB_AUTHORIZING_GRANT, granting, cx).await;
+            runtime.refresh_recents();
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
@@ -266,14 +252,5 @@ impl RepositoryView {
         Rc::new(move |action: RepositorySettingsAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.settings_action(action, cx))
         })
-    }
-}
-
-fn report_pick_failure(this: &WeakEntity<RepositoryView>, reason: String, cx: &mut AsyncApp) {
-    if let Some(view) = this.upgrade() {
-        view.update(cx, |view, cx| {
-            let error = shared_errors::Error::Validation { reason };
-            view.report_operation_error(copy::GRANT_AUTHORIZE_FAILED, &error, cx);
-        });
     }
 }

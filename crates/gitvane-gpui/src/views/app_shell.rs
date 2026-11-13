@@ -6,8 +6,8 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PathPromptOptions, Render, SharedString,
-    Subscription, WeakEntity, Window, deferred, div, px, rgb,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Render, SharedString, Subscription, WeakEntity,
+    Window, deferred, div, px, rgb,
 };
 
 use crate::atoms::muted_text;
@@ -34,6 +34,7 @@ use crate::organisms::{
     PickHandler, RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, command_palette,
     icon_rail, shortcuts_modal, source_dialog, tab_strip,
 };
+use crate::picker::directory_options;
 use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
@@ -901,12 +902,7 @@ impl AppShell {
     }
 
     fn browse_clone_destination(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(copy::CLONE_BROWSE_PROMPT.into()),
-        });
+        let picked = cx.prompt_for_paths(directory_options(copy::CLONE_BROWSE_PROMPT));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = match picked.await {
                 Ok(Ok(paths)) => Ok(paths),

@@ -21,7 +21,7 @@ use store::SqlStore;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
     ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingValue, SettingsDocument,
-    parse_derivation, save_edit,
+    parse_derivation, save_edits,
 };
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 use workspace_runtime::signing_rows::{self, SigningKey};
@@ -678,24 +678,35 @@ impl SettingsView {
             return;
         }
         let key = edit.key;
+        self.apply_edits(vec![edit], key, cx);
+    }
+
+    fn apply_edits(
+        &mut self,
+        edits: Vec<SettingEdit>,
+        report_key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         let store = Arc::clone(&self.store);
         let common = self.model.common().map(Path::to_path_buf);
         let scope = self.model.scope();
         let jobs = self.jobs.clone();
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let write = cx
-                .background_spawn(async move { save_edit(&store, common.as_deref(), scope, edit) });
+            let write =
+                cx.background_spawn(
+                    async move { save_edits(&store, common.as_deref(), scope, edits) },
+                );
             let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
-                Ok(()) => view.clear_report(key, cx),
+                Ok(()) => view.clear_report(report_key, cx),
                 Err(error) => {
                     view.report(
                         MessageKind::SettingsFailed,
-                        Some(key.to_owned()),
+                        Some(report_key.to_owned()),
                         copy::SETTINGS_WRITE_FAILED,
                         error.to_string(),
                         cx,
@@ -923,6 +934,7 @@ impl SettingsView {
 
     fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
         self.commit_editing(cx);
+        self.danger_confirming = false;
         self.change_model(|model| model.select(category), cx);
         self.accounts.clear_tracker_removal();
         self.accounts.unfocus();
@@ -935,6 +947,7 @@ impl SettingsView {
 
     fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
         self.commit_editing(cx);
+        self.danger_confirming = false;
         self.change_model(|model| model.set_scope(scope), cx);
         cx.notify();
     }

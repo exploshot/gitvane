@@ -29,6 +29,7 @@ pub enum StackAction {
     Submit,
     CheckUpstream,
     ReparentUpstream,
+    SelectUpstreamStack,
     DismissUpstream,
     SetMode(StackMode),
     SelectBranch(usize),
@@ -322,6 +323,7 @@ pub struct StackUpstreamNotice {
     pub line: String,
     pub tone: BadgeTone,
     pub reparent: bool,
+    pub stack_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -835,7 +837,14 @@ fn drifted(outcome: &StackNodeOutcome) -> bool {
     )
 }
 
-fn upstream_notice(check: &StackUpstreamMergeCheck) -> StackUpstreamNotice {
+fn stack_label(stack: &Stack) -> String {
+    match &stack.display_name {
+        Some(name) => name.clone(),
+        None => root_label(stack),
+    }
+}
+
+fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUpstreamNotice {
     match &check.banner {
         Some(banner) => StackUpstreamNotice {
             line: copy::stack_upstream_merged(
@@ -845,11 +854,16 @@ fn upstream_notice(check: &StackUpstreamMergeCheck) -> StackUpstreamNotice {
             ),
             tone: BadgeTone::Warning,
             reparent: true,
+            stack_name: stacks
+                .iter()
+                .find(|stack| stack.id.as_str() == banner.plan.stack_id)
+                .map(stack_label),
         },
         None => StackUpstreamNotice {
             line: copy::STACK_UPSTREAM_NONE.to_owned(),
             tone: BadgeTone::Success,
             reparent: false,
+            stack_name: None,
         },
     }
 }
@@ -972,9 +986,13 @@ impl StackModel {
     }
 
     pub fn clear_preview(&mut self) {
+        self.clear_restack_preview();
+        self.upstream = None;
+    }
+
+    pub fn clear_restack_preview(&mut self) {
         self.preview = None;
         self.submission = None;
-        self.upstream = None;
     }
 
     pub fn set_submission(&mut self, preview: StackSubmissionPreview) {
@@ -1104,7 +1122,8 @@ impl StackModel {
                 branch: selected.trunk_branch.clone(),
                 rail: RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
             });
-            sections.upstream = self.upstream.as_ref().map(upstream_notice);
+            sections.upstream =
+                self.upstream.as_ref().map(|check| upstream_notice(check, &data.listing.stacks));
         }
         if let Some(preview) = &self.preview {
             sections.preview = preview
@@ -1287,10 +1306,7 @@ impl StackModel {
             .iter()
             .enumerate()
             .map(|(index, stack)| StackCard {
-                name: match &stack.display_name {
-                    Some(name) => name.clone(),
-                    None => root_label(stack),
-                },
+                name: stack_label(stack),
                 trunk: copy::stack_trunk_card(&stack.trunk_branch),
                 count: stack.nodes.len().to_string(),
                 provenance: provenance_chip(stack),
@@ -1533,6 +1549,15 @@ impl StackModel {
     pub fn upstream_plan(&self) -> Result<StackPlan, StackRefusal> {
         let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
         Ok(StackPlan::CheckUpstream(data.listing.stacks.clone(), data.summaries.clone()))
+    }
+
+    pub fn upstream_stack_id(&self) -> Result<String, StackRefusal> {
+        let banner = self
+            .upstream
+            .as_ref()
+            .and_then(|check| check.banner.as_ref())
+            .ok_or(StackRefusal::NoUpstream)?;
+        Ok(banner.plan.stack_id.clone())
     }
 
     pub fn reparent_plan(&self) -> Result<StackPlan, StackRefusal> {

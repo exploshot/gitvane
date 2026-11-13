@@ -1319,6 +1319,7 @@ pub const STACK_SUBMIT_ID: &str = "stack-submit";
 pub const STACK_REPARENT_ID: &str = "stack-reparent";
 pub const STACK_DISMISS_UPSTREAM_ID: &str = "stack-dismiss-upstream";
 pub const STACK_UPSTREAM_SELECTOR: &str = "stack-upstream";
+pub const STACK_UPSTREAM_STACK_ID: &str = "stack-upstream-stack";
 pub const STACK_EMPTY_CREATE_ID: &str = "stack-empty-create";
 pub const STACK_TRUNK_ROW_SELECTOR: &str = "stack-trunk-row";
 pub const STACK_DISCARD_ID: &str = "stack-discard";

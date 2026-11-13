@@ -16,7 +16,7 @@ use crate::element_ids::{
     STACK_RESTACK_SUBTREE_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMIT_ID, STACK_SUBMIT_SUBTREE_ID,
     STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR,
     STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
-    STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR, STACK_WALK_NEXT_ID,
+    STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR, STACK_UPSTREAM_STACK_ID, STACK_WALK_NEXT_ID,
     STACK_WALK_POSITION_SELECTOR, STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id,
     stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_commit_action_id,
     stack_commit_id, stack_import_action_id, stack_import_id, stack_inspector_field_id,
@@ -489,6 +489,14 @@ fn upstream_banner(notice: &StackUpstreamNotice, on_action: &StackHandler) -> Di
         .items_center()
         .gap_2()
         .child(badge(notice.line.clone(), notice.tone))
+        .children(notice.stack_name.as_ref().map(|name| {
+            text_action(
+                STACK_UPSTREAM_STACK_ID,
+                copy::stack_upstream_owner(name),
+                true,
+                action_click(on_action, StackAction::SelectUpstreamStack),
+            )
+        }))
         .children(notice.reparent.then(|| {
             stack_button(
                 STACK_REPARENT_ID,

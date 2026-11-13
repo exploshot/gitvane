@@ -89,6 +89,7 @@ impl RepositoryView {
         let line = self.repository_pull_requests.preview().unavailable_message();
         self.messages.update(cx, |messages, cx| match line {
             Some(line) => {
+                messages.dismiss_group_except(&group, line, cx);
                 let key = MessageKey {
                     group,
                     kind: MessageKind::PreviewUnavailable,

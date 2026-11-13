@@ -1,12 +1,15 @@
 use std::future::Future;
 
 use gpui::{AsyncApp, Context, Entity, SharedString};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::{JobPhase, JobProgress};
 
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
+use crate::runtime::RuntimeFuture;
 use crate::theme;
+
+pub const SUPERSEDED_RETRY_LIMIT: u32 = 4;
 
 const PERCENT_SCALE: u64 = 100;
 
@@ -185,11 +188,32 @@ pub async fn track<T>(
     let result = work.await;
     let outcome = match &result {
         Ok(_) => JobOutcome::Finished,
-        Err(Error::JobCancelled { .. }) => JobOutcome::Cancelled,
+        Err(error) if is_superseded(error) => JobOutcome::Cancelled,
         Err(_) => JobOutcome::Failed,
     };
     if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
     }
     result
+}
+
+pub fn is_superseded(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::JobCancelled {
+            cause: JobCancellationCause::SupersededByNewerRequest
+                | JobCancellationCause::SchedulerShutdown,
+            ..
+        }
+    )
+}
+
+pub async fn retry_superseded<T>(mut read: impl FnMut() -> RuntimeFuture<T>) -> Result<T> {
+    let mut retries = 0;
+    loop {
+        match read().await {
+            Err(error) if is_superseded(&error) && retries < SUPERSEDED_RETRY_LIMIT => retries += 1,
+            result => return result,
+        }
+    }
 }

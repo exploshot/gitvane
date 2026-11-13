@@ -13,7 +13,7 @@ use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
-use crate::jobs::track;
+use crate::jobs::{retry_superseded, track};
 use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, epoch_day};
 use crate::molecules::InsightsHandler;
 use crate::organisms::insights_panel;
@@ -72,7 +72,9 @@ impl RepositoryView {
         let today = epoch_day(SystemTime::now());
         let generation = self.insights.begin_load(today);
         let query = self.insights.query(today);
-        let reading = self.runtime.activity(self.path.clone(), query);
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let reading = retry_superseded(move || runtime.activity(path.clone(), query.clone()));
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

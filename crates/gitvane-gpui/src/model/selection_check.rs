@@ -1,6 +1,7 @@
 use shared_errors::{Error, Result};
 
 use super::repository::LoadGate;
+use crate::jobs::is_superseded;
 
 pub const SELECTION_RECHECK_LIMIT: u32 = 3;
 
@@ -69,15 +70,20 @@ impl SelectionChecks {
                 self.rechecks = 0;
                 CheckEffect::Clear
             }
-            Err(
-                Error::Validation { .. }
-                | Error::HistoryIndexRetry { .. }
-                | Error::JobCancelled { .. },
-            ) if self.rechecks < SELECTION_RECHECK_LIMIT => {
+            Err(Error::Validation { .. } | Error::HistoryIndexRetry { .. })
+                if self.rechecks < SELECTION_RECHECK_LIMIT =>
+            {
                 self.rechecks += 1;
                 CheckEffect::Recheck
             }
-            Err(Error::JobCancelled { .. }) => CheckEffect::Stale,
+            Err(error) if is_superseded(&error) => {
+                if self.rechecks < SELECTION_RECHECK_LIMIT {
+                    self.rechecks += 1;
+                    CheckEffect::Recheck
+                } else {
+                    CheckEffect::Stale
+                }
+            }
             Err(error) => CheckEffect::Report(error.to_string()),
         }
     }

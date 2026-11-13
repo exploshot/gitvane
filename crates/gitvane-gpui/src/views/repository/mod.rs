@@ -593,6 +593,8 @@ impl RepositoryView {
         };
         let settled = if self.graph.status() == GraphStatus::Failed {
             Some(JobOutcome::Failed)
+        } else if self.graph.reload_pending() {
+            Some(JobOutcome::Cancelled)
         } else if self.graph.in_flight() {
             None
         } else {
@@ -636,7 +638,9 @@ impl RepositoryView {
                     self.verify_selection(cx);
                 }
             }
-            PageEffect::Stale => {}
+            PageEffect::Retry { before: false } => self.load_page(cx),
+            PageEffect::Retry { before: true } => self.load_before(cx),
+            PageEffect::Stale | PageEffect::Abandoned => {}
         }
         self.sync_history_job(cx);
         cx.notify();
@@ -687,6 +691,7 @@ impl RepositoryView {
 
     fn reloads_graph(&self, data: &RepositoryData) -> bool {
         self.graph.status() == GraphStatus::Failed
+            || self.graph.reload_pending()
             || match &self.state {
                 RepositoryState::Ready(previous) => data.moves_graph(previous),
                 _ => true,
@@ -2492,7 +2497,11 @@ impl RepositoryView {
                         self.revealing = Some(revision.to_owned());
                         self.restart_history(cx)
                     }
-                    PageEffect::Applied | PageEffect::Stale | PageEffect::Prepended => {
+                    PageEffect::Applied
+                    | PageEffect::Stale
+                    | PageEffect::Prepended
+                    | PageEffect::Retry { .. }
+                    | PageEffect::Abandoned => {
                         self.show_revealed(&sha, cx);
                     }
                 }
@@ -2505,7 +2514,9 @@ impl RepositoryView {
                 self.load_page(cx);
             }
             Err(error) => {
-                self.report_history_failure(error.to_string(), cx);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::HISTORY_LOAD_FAILED, &error, cx)
+                });
                 self.load_page(cx);
             }
         }

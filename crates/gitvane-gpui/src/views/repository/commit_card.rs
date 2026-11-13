@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEntity};
+use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEntity, point, px};
 
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
@@ -18,6 +18,13 @@ impl RepositoryView {
     }
 
     pub fn pin_commit_card(&mut self, sha: String, cx: &mut Context<Self>) {
+        let Some(index) = self.graph.display_index(&sha, &self.graph_query) else {
+            return;
+        };
+        let bounds = self.graph_scroll.bounds();
+        let row_bottom = px((index + 1) as f32 * theme::COMMIT_ROW_HEIGHT_PX);
+        let offset = self.graph_scroll.offset().y;
+        self.card.track_pointer(point(bounds.left(), bounds.top() + row_bottom + offset));
         self.card.open_pinned(sha);
         cx.notify();
     }

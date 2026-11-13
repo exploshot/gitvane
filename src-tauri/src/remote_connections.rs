@@ -15,7 +15,7 @@ use providers_remote::{
     RemoteClient, SshTunnel, StagedFiles,
 };
 use shared_errors::{
-    Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
+    Error, MessageAudience, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
     SshDirectoryError, SshHostSpecsError,
 };
 use shared_types::remote_clone::{
@@ -674,7 +674,9 @@ impl RemoteConnections {
         let failure = match &response {
             Ok(RpcResponse::Success(_)) => None,
             Ok(RpcResponse::Failure(failure)) => Some(job_failure(failure)?),
-            Err(error) => Some((error.to_string(), error.code().to_owned())),
+            Err(error) => {
+                Some((error.user_message(MessageAudience::Local), error.code().to_owned()))
+            }
         };
         let completion = state.jobs.complete(&job, registration, fence.is_ok(), failure);
         if matches!(&response, Err(Error::RemoteTransport { .. } | Error::RemoteProtocol { .. })) {
@@ -1386,9 +1388,10 @@ fn transport_settlement(
             },
         },
         Ok(TransportReply::OutcomeUnknown) => Settlement::OutcomeUnknown,
-        Err(error) => {
-            Settlement::Failed { detail: error.to_string(), code: error.code().to_owned() }
-        }
+        Err(error) => Settlement::Failed {
+            detail: error.user_message(MessageAudience::Local),
+            code: error.code().to_owned(),
+        },
     })
 }
 fn fenced(operation: &RepositoryOperation) -> bool {

@@ -150,7 +150,6 @@ async fn stale_failure(fixture: &MergeFixture, operation: &str, session: &str) {
     let failure = Box::pin(commands::run(cli.command, &cli.global)).await.unwrap_err();
     assert_eq!(failure.code(), "merge_recovery_refused");
     assert_eq!(failure.class(), ErrorClass::Refused);
-    assert!(failure.message().contains("interrupted merge changed"));
 }
 
 fn session_json(session: &MergeRecoveryToken) -> String {

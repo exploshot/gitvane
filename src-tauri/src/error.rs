@@ -4,11 +4,6 @@ use refusal::IpcRefusal;
 use serde::Serialize;
 use specta::Type;
 
-const LEASE_SETTLEMENT_MESSAGE: &str = "repository lease settlement failed";
-const WORKTREE_REMOVE_DIRTY_MESSAGE: &str =
-    "the worktree has uncommitted changes and was not removed";
-const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not removed";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
@@ -880,27 +875,7 @@ impl From<&shared_errors::Error> for IpcError {
         if let shared_errors::Error::Dispatch { source, .. } = err {
             return Self::from(source.as_ref());
         }
-        let message = match err {
-            shared_errors::Error::LeaseSettlement { .. } => LEASE_SETTLEMENT_MESSAGE.to_owned(),
-            shared_errors::Error::WorktreeRemoveDirty { .. } => {
-                WORKTREE_REMOVE_DIRTY_MESSAGE.to_owned()
-            }
-            shared_errors::Error::WorktreeRemoveDirtyCounts { modified, untracked, .. } => {
-                format!(
-                    "the worktree contains {modified} modified and {untracked} untracked paths and was not removed"
-                )
-            }
-            shared_errors::Error::WorktreeRemoveLocked { .. } => {
-                WORKTREE_REMOVE_LOCKED_MESSAGE.to_owned()
-            }
-            shared_errors::Error::MicroVmTeardown { session_id, residue } => {
-                let residue_count = residue.len();
-                format!(
-                    "microVM teardown failed for session {session_id}: {residue_count} residual resources remain"
-                )
-            }
-            _ => err.to_string(),
-        };
+        let message = err.user_message(shared_errors::MessageAudience::Local);
         let refusal = refusal::refusal(err);
         let remote_clone = match err {
             shared_errors::Error::RemoteClone { reason } => {

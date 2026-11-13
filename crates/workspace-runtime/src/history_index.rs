@@ -31,6 +31,7 @@ const BATCH_SIZE: usize = 256;
 const LINE_BATCH_SIZE: u32 = 1_024;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
 const INDEX_STOPPED: &str = "history indexing was cancelled";
+const HISTORY_WORKER_PANICKED: &str = "history worker panicked";
 const PIN_WORKER_PANICKED: &str = "pinned layout worker panicked";
 const FAILURE_SEPARATOR: &str = "; ";
 const OWNER_BYTES: usize = 512;
@@ -100,6 +101,30 @@ impl HistoryAdmission {
         self.scope.validate_repository_admission(&self.admission)
     }
 }
+fn drive_history_operation<F>(runtime: &tokio::runtime::Handle, operation: F) -> Option<Result<()>>
+where
+    F: std::future::Future<Output = Result<()>> + Send + 'static,
+{
+    if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread {
+        return Some(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| invalid(error.to_string()))
+                .and_then(|private_runtime| private_runtime.block_on(operation)),
+        );
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    runtime.spawn(async move {
+        let _ = sender.send(tokio::spawn(operation).await);
+    });
+    match receiver.blocking_recv() {
+        Ok(Ok(outcome)) => Some(outcome),
+        Ok(Err(joined)) if joined.is_panic() => Some(Err(invalid(HISTORY_WORKER_PANICKED))),
+        Ok(Err(_)) | Err(_) => None,
+    }
+}
+
 async fn run_history_operation<F>(
     scheduler: &GitScheduler,
     kind: GitOperationKind,
@@ -1791,6 +1816,7 @@ impl HistoryIndexService {
                         }
                     }
                     let worker_cancel = Arc::clone(&cancel);
+                    let operation_cancel = Arc::clone(&cancel);
                     let worker_failure = Arc::clone(&failure);
                     let index_work = IndexWork {
                         snapshot,
@@ -1814,31 +1840,23 @@ impl HistoryIndexService {
                         index_snapshot(index_work, admission, context)
                     };
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let operation = async {
+                        let operation = async move {
                             run_history_operation(
                                 &scheduler,
                                 GitOperationKind::BackgroundRead,
                                 admission,
-                                &worker_cancel,
+                                &operation_cancel,
                                 work,
                             )
                             .await
                         };
-                        if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
-                        {
-                            tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()
-                                .map_err(|error| invalid(error.to_string()))?
-                                .block_on(operation)
-                        } else {
-                            runtime.block_on(operation)
-                        }
+                        drive_history_operation(&runtime, operation)
                     }));
                     let mut error = match outcome {
-                        Ok(Ok(())) => None,
-                        Ok(Err(error)) => Some(error),
-                        Err(_) => Some(invalid("history worker panicked")),
+                        Ok(Some(Ok(()))) => None,
+                        Ok(Some(Err(error))) => Some(error),
+                        Ok(None) => return,
+                        Err(_) => Some(invalid(HISTORY_WORKER_PANICKED)),
                     };
                     if error.is_some()
                         && let Err(validation_error) = validated_layouts

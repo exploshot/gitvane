@@ -633,10 +633,14 @@ fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_wit
                 if selected.is_none() && mounted.selected() == expected {
                     selected = Some(elapsed);
                 }
-                if selected.is_some() && mounted.visible(sha) {
-                    break;
+                if selected.is_none() {
+                    mounted.cx.run_until_parked();
+                    continue;
                 }
                 mounted.redraw();
+                if mounted.visible(sha) {
+                    break;
+                }
             }
             let jobs_started = mounted.started_jobs() - jobs_before;
             samples.push(RevealPhases {

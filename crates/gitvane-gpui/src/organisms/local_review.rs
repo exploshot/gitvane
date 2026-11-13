@@ -53,7 +53,7 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
                         div().child(SharedString::from(view.location.clone())),
                         id,
                         true,
-                        action_click(on_action, LocalReviewAction::SelectThread(index)),
+                        action_click(on_action, LocalReviewAction::SelectThread(view.id.clone())),
                     )
                     .debug_selector(move || selector_id.to_string()),
                 )
@@ -72,7 +72,10 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
                                 resolve_id,
                                 resolve_label,
                                 true,
-                                action_click(on_action, LocalReviewAction::ToggleResolved(index)),
+                                action_click(
+                                    on_action,
+                                    LocalReviewAction::ToggleResolved(view.id.clone()),
+                                ),
                             )
                             .debug_selector(move || selector_id.to_string())
                         }),
@@ -192,7 +195,10 @@ fn suggestion(
                         accept_id,
                         copy::LOCAL_REVIEW_ACCEPT,
                         !busy,
-                        action_click(on_action, LocalReviewAction::SettleSuggestion(index, true)),
+                        action_click(
+                            on_action,
+                            LocalReviewAction::SettleSuggestion(row.id.clone(), true),
+                        ),
                     )
                     .debug_selector(move || accept_selector.to_string()),
                 )
@@ -201,7 +207,10 @@ fn suggestion(
                         reject_id,
                         copy::LOCAL_REVIEW_REJECT,
                         !busy,
-                        action_click(on_action, LocalReviewAction::SettleSuggestion(index, false)),
+                        action_click(
+                            on_action,
+                            LocalReviewAction::SettleSuggestion(row.id.clone(), false),
+                        ),
                     )
                     .debug_selector(move || reject_selector.to_string()),
                 ),

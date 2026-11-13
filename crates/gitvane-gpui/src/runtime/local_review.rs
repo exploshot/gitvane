@@ -244,20 +244,13 @@ async fn read_snapshot(
     Ok((record, threads, check, reports))
 }
 
-fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Option<String> {
+fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<Option<String>> {
     match outcome {
         LocalReviewThreadMutationOutcome::Updated { result } => {
-            result.projection_failure.map(|failure| {
-                format!(
-                    "{}{}{}",
-                    copy::LOCAL_REVIEW_PROJECTION_FAILED,
-                    copy::LOCAL_REVIEW_HEADER_SEPARATOR,
-                    failure.detail
-                )
-            })
+            Ok(result.projection_failure.map(|failure| failure.detail))
         }
         LocalReviewThreadMutationOutcome::Refused { reason } => {
-            Some(thread_refusal(&reason).to_owned())
+            Err(refused(thread_refusal(&reason)))
         }
     }
 }
@@ -326,7 +319,7 @@ impl RepositoryRuntime {
         record: LocalPullRequestRecord,
         suggestion_id: String,
         accept: bool,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Option<String>> {
         self.review_mutation(path, move |canonical, _, store| {
             let repository = repository_text(canonical)?.to_owned();
             let request = SettleLocalAgentSuggestionRequest {
@@ -342,14 +335,14 @@ impl RepositoryRuntime {
                 &repository,
                 &request,
             ))?;
-            Ok(match outcome {
+            match outcome {
                 LocalAgentSuggestionOutcome::Accepted | LocalAgentSuggestionOutcome::Rejected => {
-                    None
+                    Ok(None)
                 }
                 LocalAgentSuggestionOutcome::Unavailable(reason) => {
-                    Some(availability_text(&reason).to_owned())
+                    Err(refused(availability_text(&reason)))
                 }
-            })
+            }
         })
     }
 
@@ -385,20 +378,16 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         run: impl FnOnce(&Path, &Path, &store::SqlStore) -> Result<Option<String>> + Send + 'static,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Option<String>> {
         let session = Arc::clone(&self.session);
         let store = session.store();
         run_on(&self.handle, async move {
             let common = session.stack_identity(&path)?;
-            let refusal = session
+            session
                 .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
                     run(&canonical, &common, &store)
                 })
-                .await?;
-            match refusal {
-                None => Ok(()),
-                Some(reason) => Err(Error::Validation { reason }),
-            }
+                .await
         })
     }
 
@@ -407,7 +396,7 @@ impl RepositoryRuntime {
         path: PathBuf,
         record: LocalPullRequestRecord,
         head: String,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Option<String>> {
         self.review_mutation(path, move |canonical, _, store| {
             let request = AdvanceLocalPullRequestHeadRequest {
                 repository_path: repository_text(canonical)?.to_owned(),
@@ -421,12 +410,12 @@ impl RepositoryRuntime {
                 request,
                 GitEnvironmentPolicy::ScrubInherited,
             ))?;
-            Ok(match outcome {
-                LocalPullRequestAdvanceOutcome::Advanced { .. } => None,
+            match outcome {
+                LocalPullRequestAdvanceOutcome::Advanced { .. } => Ok(None),
                 LocalPullRequestAdvanceOutcome::Refused { reason } => {
-                    Some(advance_refusal(&reason).to_owned())
+                    Err(refused(advance_refusal(&reason)))
                 }
-            })
+            }
         })
     }
 
@@ -434,7 +423,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         record: LocalPullRequestRecord,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Option<String>> {
         self.review_mutation(path, move |canonical, common, store| {
             let guest = checks_guest()?;
             let request = RunLocalChecksRequest {
@@ -449,12 +438,10 @@ impl RepositoryRuntime {
                 request,
                 guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
             ))?;
-            Ok(match outcome {
-                RunLocalChecksOutcome::Started { .. } => None,
-                RunLocalChecksOutcome::Refused { reason } => {
-                    Some(check_refusal(&reason).to_owned())
-                }
-            })
+            match outcome {
+                RunLocalChecksOutcome::Started { .. } => Ok(None),
+                RunLocalChecksOutcome::Refused { reason } => Err(refused(check_refusal(&reason))),
+            }
         })
     }
 
@@ -464,7 +451,7 @@ impl RepositoryRuntime {
         record: LocalPullRequestRecord,
         target_branch: String,
         choice: MergeChoice,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Option<String>> {
         self.review_mutation(path, move |canonical, common, store| {
             let (strategy, squash_message) = match choice {
                 MergeChoice::Merge => (LocalMergeStrategy::Merge, None),
@@ -486,12 +473,12 @@ impl RepositoryRuntime {
                 request,
                 GitEnvironmentPolicy::ScrubInherited,
             ))?;
-            Ok(match outcome {
-                MergeLocalPullRequestOutcome::Merged { .. } => None,
+            match outcome {
+                MergeLocalPullRequestOutcome::Merged { .. } => Ok(None),
                 MergeLocalPullRequestOutcome::Refused { reason } => {
-                    Some(merge_refusal(&reason).to_owned())
+                    Err(refused(merge_refusal(&reason)))
                 }
-            })
+            }
         })
     }
 
@@ -501,7 +488,7 @@ impl RepositoryRuntime {
         record: LocalPullRequestRecord,
         thread_id: String,
         body: String,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Option<String>> {
         self.review_mutation(path, move |canonical, _, store| {
             let request = ReplyLocalReviewThreadRequest {
                 repository_path: repository_text(canonical)?.to_owned(),
@@ -519,7 +506,7 @@ impl RepositoryRuntime {
                 request,
                 GitEnvironmentPolicy::ScrubInherited,
             ))?;
-            Ok(thread_mutation(outcome))
+            thread_mutation(outcome)
         })
     }
 
@@ -529,7 +516,7 @@ impl RepositoryRuntime {
         record: LocalPullRequestRecord,
         thread_id: String,
         resolved: bool,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Option<String>> {
         self.review_mutation(path, move |canonical, _, store| {
             let request = ResolveLocalReviewThreadRequest {
                 repository_path: repository_text(canonical)?.to_owned(),
@@ -544,7 +531,7 @@ impl RepositoryRuntime {
                 request,
                 GitEnvironmentPolicy::ScrubInherited,
             ))?;
-            Ok(thread_mutation(outcome))
+            thread_mutation(outcome)
         })
     }
 }

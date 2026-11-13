@@ -53,7 +53,7 @@ fn local_row(index: usize, row: &LocalRowView, on_action: &RepositoryPullRequest
             local_row_body(row),
             id,
             true,
-            action_click(on_action, RepositoryPullRequestsAction::OpenLocal(index)),
+            action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.key.clone())),
         )
         .debug_selector(move || selector.to_string()),
     )

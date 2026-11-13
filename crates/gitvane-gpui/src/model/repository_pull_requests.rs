@@ -117,7 +117,7 @@ pub enum RepositoryPullRequestsBody {
     Linked(LinkedView),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryPullRequestsAction {
     Refresh,
     Sync,
@@ -125,7 +125,7 @@ pub enum RepositoryPullRequestsAction {
     RefreshCi,
     FocusLocal(LocalPullRequestField),
     CreateLocal,
-    OpenLocal(usize),
+    OpenLocal(String),
     Preview(PreviewAction),
 }
 
@@ -226,6 +226,11 @@ impl RepositoryPullRequestsModel {
         self.gate.begin()
     }
 
+    pub fn begin_reload(&mut self) -> u64 {
+        self.sync_wanted = false;
+        self.gate.begin()
+    }
+
     pub fn begin_sync(&mut self) -> Option<ProviderRepository> {
         if self.syncing {
             return None;
@@ -305,7 +310,21 @@ impl RepositoryPullRequestsModel {
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
+        self.retain_selection();
         Ok(())
+    }
+
+    fn retain_selection(&mut self) {
+        let present = match (&self.body, self.selected) {
+            (Some(RepositoryPullRequestsBody::Linked(view)), Some(number)) => {
+                view.rows.iter().any(|row| row.number == number)
+            }
+            _ => false,
+        };
+        if !present {
+            self.selected = None;
+            self.ci = None;
+        }
     }
 
     fn apply_linked(

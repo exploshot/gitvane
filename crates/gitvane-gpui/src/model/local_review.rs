@@ -66,7 +66,7 @@ impl LocalReviewField {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalReviewAction {
     Close,
     Focus(LocalReviewField),
@@ -75,13 +75,13 @@ pub enum LocalReviewAction {
     Ask(MergeChoice),
     ConfirmMerge,
     CancelMerge,
-    SelectThread(usize),
-    ToggleResolved(usize),
+    SelectThread(String),
+    ToggleResolved(String),
     SendReply,
     SelectFile(usize),
     ReviseWithAgent,
     CancelAgentRun,
-    SettleSuggestion(usize, bool),
+    SettleSuggestion(String, bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +92,7 @@ pub struct ThreadCommentView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadView {
+    pub id: String,
     pub location: String,
     pub resolved: bool,
     pub selected: bool,
@@ -125,7 +126,7 @@ pub struct LocalReviewModel {
     target: String,
     reply: String,
     focus: FieldFocus<LocalReviewField>,
-    selected: Option<usize>,
+    selected: Option<String>,
     file: Option<usize>,
     pending: Option<MergeChoice>,
     busy: bool,
@@ -162,6 +163,7 @@ fn author_label(author: &LocalReviewAuthor) -> String {
 
 fn thread_view(thread: &LocalReviewThread, selected: bool) -> ThreadView {
     ThreadView {
+        id: thread.id.clone(),
         location: format!(
             "{}{}{}",
             thread.anchor.file_path,
@@ -198,6 +200,7 @@ impl LocalReviewModel {
         self.gate.begin();
         *self = Self {
             gate: std::mem::take(&mut self.gate),
+            busy: self.busy,
             agent_run: self.agent_run.take(),
             ..Self::default()
         };
@@ -220,7 +223,10 @@ impl LocalReviewModel {
         if !self.gate.admits(generation) {
             return false;
         }
-        self.selected = self.selected.filter(|index| *index < snapshot.threads.len());
+        self.selected = self
+            .selected
+            .take()
+            .filter(|id| snapshot.threads.iter().any(|thread| thread.id == *id));
         self.snapshot = Some(snapshot);
         true
     }
@@ -292,8 +298,8 @@ impl LocalReviewModel {
         self.focus.advance(&LocalReviewField::ORDERED);
     }
 
-    pub fn select_thread(&mut self, index: usize) {
-        self.selected = Some(index);
+    pub fn select_thread(&mut self, id: String) {
+        self.selected = Some(id);
     }
 
     pub fn select_file(&mut self, index: Option<usize>) {
@@ -327,25 +333,27 @@ impl LocalReviewModel {
     }
 
     pub fn reply_draft(&self) -> Result<(LocalPullRequestRecord, String, String)> {
-        let thread = self.thread_or_required(self.selected)?;
+        let thread = self.thread_or_required(self.selected.as_deref())?;
         let body = required(&self.reply, copy::LOCAL_REVIEW_REPLY_REQUIRED)?;
         Ok((self.record_or_missing()?, thread.id.clone(), body))
     }
 
-    pub fn resolve_draft(&self, index: usize) -> Result<(LocalPullRequestRecord, String, bool)> {
-        let thread = self.thread_or_required(Some(index))?;
+    pub fn resolve_draft(&self, id: &str) -> Result<(LocalPullRequestRecord, String, bool)> {
+        let thread = self.thread_or_required(Some(id))?;
         Ok((self.record_or_missing()?, thread.id.clone(), !thread.resolved))
     }
 
     pub fn settle_draft(
         &self,
-        index: usize,
+        id: &str,
         accept: bool,
     ) -> Result<(LocalPullRequestRecord, String, bool)> {
         let suggestion = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.agent.as_ref()?.suggestions.get(index))
+            .and_then(|snapshot| {
+                snapshot.agent.as_ref()?.suggestions.iter().find(|suggestion| suggestion.id == id)
+            })
             .ok_or_else(|| Error::Validation {
                 reason: copy::LOCAL_REVIEW_AGENT_SUGGESTION_UNAVAILABLE.to_owned(),
             })?;
@@ -362,10 +370,11 @@ impl LocalReviewModel {
             .ok_or_else(|| Error::Validation { reason: copy::LOCAL_REVIEW_MISSING.to_owned() })
     }
 
-    fn thread_or_required(&self, index: Option<usize>) -> Result<&LocalReviewThread> {
-        index.and_then(|index| self.snapshot.as_ref()?.threads.get(index)).ok_or_else(|| {
-            Error::Validation { reason: copy::LOCAL_REVIEW_THREAD_REQUIRED.to_owned() }
-        })
+    fn thread_or_required(&self, id: Option<&str>) -> Result<&LocalReviewThread> {
+        id.and_then(|id| self.snapshot.as_ref()?.threads.iter().find(|thread| thread.id == id))
+            .ok_or_else(|| Error::Validation {
+                reason: copy::LOCAL_REVIEW_THREAD_REQUIRED.to_owned(),
+            })
     }
 
     pub fn view(&self, files: Option<Vec<SharedString>>) -> Option<LocalReviewView<'_>> {
@@ -381,8 +390,9 @@ impl LocalReviewModel {
             threads: snapshot
                 .threads
                 .iter()
-                .enumerate()
-                .map(|(index, thread)| thread_view(thread, self.selected == Some(index)))
+                .map(|thread| {
+                    thread_view(thread, self.selected.as_deref() == Some(thread.id.as_str()))
+                })
                 .collect(),
             files,
             selected_file: self.file,

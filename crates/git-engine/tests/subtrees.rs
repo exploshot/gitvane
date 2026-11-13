@@ -22,6 +22,7 @@ const CONFIGURED_REMOTE_NAME: &str = "origin";
 const PUSH_WALK_CHECKPOINT_LIMIT: usize = 3;
 const PUSH_WALK_EXHAUSTED_REASON: &str = "push walk budget exhausted";
 const SPLIT_TARGET_REF: &str = "refs/heads/split-target";
+const OTHER_BRANCH_REF: &str = "refs/heads/other-branch";
 const MINIMUM_LEAKED_COMMITS: usize = 2;
 const MINIMUM_FOREIGN_SUBTREES: usize = 1;
 const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
@@ -791,7 +792,92 @@ fn push_subtree_refuses_a_split_trailer_naming_another_subtrees_upstream() {
 }
 
 #[test]
-fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() {
+fn push_subtree_refuses_a_split_trailer_naming_an_upstream_added_on_another_local_branch() {
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    let head = main.commit_with_message("main root commit");
+    let head = main.repository.find_commit(head).unwrap();
+    let empty_tree = main.repository.treebuilder(None).unwrap().write().unwrap();
+    let empty_tree = main.repository.find_tree(empty_tree).unwrap();
+    let private_upstream = main
+        .repository
+        .commit(None, &signature(), &signature(), "private upstream", &empty_tree, &[])
+        .unwrap();
+    main.repository
+        .commit(
+            Some(OTHER_BRANCH_REF),
+            &signature(),
+            &signature(),
+            &format!(
+                "Add 'vendor/private/'\n\ngit-subtree-dir: vendor/private\n\
+                 git-subtree-split: {private_upstream}\n"
+            ),
+            &empty_tree,
+            &[&head],
+        )
+        .unwrap();
+    main.add_file_under("vendor/other", "other.txt", "other\n");
+    main.commit_with_message(&format!(
+        "innocent change\n\ngit-subtree-dir: vendor/other\n\
+         git-subtree-split: {private_upstream}\n"
+    ));
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/other",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::SplitCommitInvalid, .. }
+    ));
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
+}
+
+#[test]
+fn push_subtree_ignores_a_malformed_split_trailer_for_a_foreign_prefix() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    main.add_file_under("vendor/other", "other.txt", "other\n");
+    main.commit_with_message(
+        "forged foreign trailer\n\ngit-subtree-dir: vendor/other\n\
+         git-subtree-split: not-an-object-id\n",
+    );
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "local.txt", "local\n");
+    main.commit_with_message("local change under the prefix");
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap();
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_ok());
+}
+
+#[test]
+fn push_subtree_refuses_when_the_repository_history_exceeds_the_walk_cap() {
     let remote = Fixture::new();
     remote.add_root_file("lib.txt", "lib v1\n");
     remote.commit_with_message("remote lib commit v1");
@@ -814,7 +900,7 @@ fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() 
 
     let destination_directory = tempfile::tempdir().unwrap();
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
-    git_engine::push_subtree_with_remote(
+    let error = git_engine::push_subtree_with_remote(
         &main.path_argument(),
         "vendor/lib",
         &destination_directory.path().to_string_lossy(),
@@ -822,8 +908,12 @@ fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() 
         None,
         &no_checkpoint,
     )
-    .unwrap();
-    assert!(destination.find_reference(SPLIT_TARGET_REF).is_ok());
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::HistoryIncomplete, .. }
+    ));
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
 }
 
 #[test]

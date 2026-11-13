@@ -29,6 +29,7 @@ const PULL_OPERATION: &str = "pull_subtree";
 const PUSH_OPERATION: &str = "push_subtree";
 const SOURCE_OPERATION: &str = "subtree_source_url";
 const HEAD_REF: &str = "HEAD";
+const UNBOUNDED_WALK: usize = usize::MAX;
 // see NGG-193: a private scratch ref namespace; each fetch mints its own
 // unique name below so concurrent fetches on one repo never collide.
 const SUBTREE_FETCH_REF_PREFIX: &str = "refs/gitvane/subtree-fetch/";
@@ -492,9 +493,11 @@ fn forged_split(carrier: &Commit<'_>) -> Error {
 
 fn history_from(
     operation: &'static str,
+    prefix: &str,
     repo: &Repository,
     starts: &[Oid],
     first_parent_only: bool,
+    limit: usize,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<Oid>, Error> {
     let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
@@ -507,25 +510,12 @@ fn history_from(
     let mut history = Vec::new();
     for step in walk {
         checkpoint()?;
+        if history.len() >= limit {
+            return Err(refused(operation, prefix, SubtreeMutationRefusal::HistoryIncomplete));
+        }
         history.push(step.map_err(|err| git_err(operation, err))?);
     }
     Ok(history)
-}
-
-fn shares_history(
-    operation: &'static str,
-    carrier: &Commit<'_>,
-    repo: &Repository,
-    recorded: Oid,
-) -> Result<bool, Error> {
-    let Some(mainline_parent) = carrier.parent_ids().next() else {
-        return Ok(true);
-    };
-    match repo.merge_base(mainline_parent, recorded) {
-        Ok(_) => Ok(true),
-        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
-        Err(err) => Err(git_err(operation, err)),
-    }
 }
 
 fn foreign_upstream_history(
@@ -535,12 +525,23 @@ fn foreign_upstream_history(
     head: Oid,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<HashSet<Oid>, Error> {
+    let branch_pattern = format!("{LOCAL_BRANCH_REF_PREFIX}*");
+    let branch_tips = repo
+        .references_glob(&branch_pattern)
+        .map_err(|err| git_err(operation, err))?
+        .map(|reference| reference.and_then(|reference| reference.peel_to_commit()).map(|c| c.id()))
+        .collect::<Result<Vec<Oid>, git2::Error>>()
+        .map_err(|err| git_err(operation, err))?;
+    let starts = [vec![head], branch_tips].concat();
+    let walk_limit = super::MAX_SUBTREE_WALK_COMMITS;
     let mut tips = Vec::new();
-    for oid in history_from(operation, repo, &[head], false, checkpoint)? {
+    for oid in history_from(operation, prefix, repo, &starts, false, walk_limit, checkpoint)? {
+        checkpoint()?;
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
-        let Some(trailers) = parse_subtree_trailers(&oid.to_string(), commit.message_bytes())?
-        else {
-            continue;
+        let trailers = match parse_subtree_trailers(&oid.to_string(), commit.message_bytes()) {
+            Ok(Some(trailers)) => trailers,
+            Ok(None) | Err(Error::SubtreeTrailerMalformed { .. }) => continue,
+            Err(err) => return Err(err),
         };
         let Some(split) = trailers.split_commit.filter(|_| trailers.prefix != prefix) else {
             continue;
@@ -552,7 +553,8 @@ fn foreign_upstream_history(
             Err(err) => return Err(git_err(operation, err)),
         }
     }
-    Ok(history_from(operation, repo, &tips, false, checkpoint)?.into_iter().collect())
+    let upstream = history_from(operation, prefix, repo, &tips, false, walk_limit, checkpoint)?;
+    Ok(upstream.into_iter().collect())
 }
 
 fn require_split_history_off_mainline(
@@ -560,16 +562,22 @@ fn require_split_history_off_mainline(
     carrier: &Commit<'_>,
     recorded: Oid,
 ) -> Result<(), Error> {
-    let SplitScope { operation, repo, checkpoint, .. } = *scope;
-    let recorded_history = history_from(operation, repo, &[recorded], false, checkpoint)?;
+    let SplitScope { operation, prefix, repo, checkpoint, .. } = *scope;
+    let recorded_history =
+        history_from(operation, prefix, repo, &[recorded], false, UNBOUNDED_WALK, checkpoint)?;
     if recorded_history.iter().any(|oid| scope.foreign_upstream.contains(oid)) {
         return Err(forged_split(carrier));
     }
-    if !shares_history(operation, carrier, repo, recorded)? {
-        return Ok(());
+    if let Some(mainline_parent) = carrier.parent_ids().next() {
+        match repo.merge_base(mainline_parent, recorded) {
+            Ok(_) => {}
+            Err(err) if err.code() == ErrorCode::NotFound => return Ok(()),
+            Err(err) => return Err(git_err(operation, err)),
+        }
     }
-    let mainline: HashSet<Oid> =
-        history_from(operation, repo, &[carrier.id()], true, checkpoint)?.into_iter().collect();
+    let mainline =
+        history_from(operation, prefix, repo, &[carrier.id()], true, UNBOUNDED_WALK, checkpoint)?;
+    let mainline: HashSet<Oid> = mainline.into_iter().collect();
     if recorded_history.iter().any(|oid| mainline.contains(oid)) {
         return Err(forged_split(carrier));
     }

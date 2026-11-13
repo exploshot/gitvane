@@ -773,6 +773,7 @@ impl RepositoryView {
 
     fn close_panels(&mut self) {
         self.card.dismiss();
+        self.toolbar_menu = None;
         RepositorySurfaces {
             commands: &mut self.commands,
             operations: &mut self.operations,
@@ -814,6 +815,10 @@ impl RepositoryView {
         if self.graph_menu.is_some() {
             Some(escape_listener(Rc::new(move |cx: &mut App| {
                 entity.update(cx, |view, cx| view.close_ref_menu(cx))
+            })))
+        } else if self.toolbar_menu.is_some() {
+            Some(escape_listener(Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| view.menu_action(MenuAction::Dismiss, cx))
             })))
         } else if self.management.tab().is_some() {
             Some(escape_listener(Rc::new(move |cx: &mut App| {

@@ -46,6 +46,28 @@ fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
 }
 
 #[test]
+fn a_path_that_is_not_a_worktree_of_the_repository_is_refused_access() {
+    let (root, main, linked) = fixture();
+    let unrelated = root.path().join("unrelated");
+    git2::Repository::init(&unrelated).expect("unrelated repository");
+    let removed = root.path().join("removed");
+    let nested = main.join("nested");
+    std::fs::create_dir(&nested).expect("nested directory");
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    assert!(scope.admit(&linked).is_ok());
+    let refused = [unrelated, removed, nested];
+    assert_eq!(refused.len(), 3);
+    for path in &refused {
+        assert!(
+            matches!(scope.admit(path), Err(Error::RepositoryNotInSession { .. })),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[test]
 fn concurrent_linked_grant_preserves_explicit_grant() {
     let (_root, main, linked) = fixture();
     let identity = repository_identity_from_directory(&linked).expect("linked identity");

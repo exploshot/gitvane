@@ -34,7 +34,7 @@ fn other_worktrees<'a>(
 
 pub fn worktree_status_targets(repository: &Path, listing: &[Worktree]) -> Vec<String> {
     other_worktrees(repository, listing)
-        .filter(|tree| tree.unavailable_reason.is_none())
+        .filter(|tree| tree.unavailable_reason.is_none() && !tree.prunable)
         .map(|tree| tree.path.clone())
         .collect()
 }

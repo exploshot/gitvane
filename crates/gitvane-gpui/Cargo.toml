@@ -227,3 +227,7 @@ path = "tests/surface_exclusivity.rs"
 [[test]]
 name = "worktree_inspection"
 path = "tests/worktree_inspection.rs"
+
+[[test]]
+name = "worktree_health"
+path = "tests/worktree_health.rs"

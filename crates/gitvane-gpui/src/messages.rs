@@ -10,6 +10,7 @@ use gpui::{
 use crate::atoms::text_action;
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, toast_action_selector};
+use crate::model::WorktreeFailure;
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
@@ -44,6 +45,7 @@ pub enum MessageKind {
     RemoteWorkerProfilesFailed,
     RemoteWorkerAcknowledgeFailed,
     CouplingWarning,
+    WorktreeStatusFailed,
 }
 
 impl MessageKind {
@@ -57,7 +59,8 @@ impl MessageKind {
             | Self::RepositorySubtreesFailed
             | Self::RemoteWorkerProfilesFailed
             | Self::RemoteWorkerAcknowledgeFailed
-            | Self::CouplingWarning => copy::MESSAGE_SOURCE_OPERATION,
+            | Self::CouplingWarning
+            | Self::WorktreeStatusFailed => copy::MESSAGE_SOURCE_OPERATION,
             Self::ProfileWriterRefreshFailed
             | Self::ProfileWriterTransition
             | Self::CopyUnavailable
@@ -74,6 +77,10 @@ pub struct MessageKey {
     pub group: String,
     pub kind: MessageKind,
     pub code: Option<String>,
+}
+
+pub fn worktree_status_key(path: &str) -> MessageKey {
+    MessageKey { group: path.to_owned(), kind: MessageKind::WorktreeStatusFailed, code: None }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -459,6 +466,31 @@ impl MessageCentre {
         self.entries.retain(|message| !dismissed.contains(&message.id));
         self.forget_toast_entries(&dismissed);
         cx.notify();
+    }
+
+    pub fn report_worktree_status(
+        &mut self,
+        repository: SharedString,
+        path: &str,
+        failure: &WorktreeFailure,
+        cx: &mut Context<Self>,
+    ) {
+        let key = worktree_status_key(path);
+        match failure {
+            WorktreeFailure::Unreadable(detail) => self.push_keyed_in(
+                key,
+                MessageSeverity::Error,
+                Some(repository),
+                copy::WORKTREE_STATUS_FAILED,
+                Some(detail.clone()),
+                cx,
+            ),
+            WorktreeFailure::Gone | WorktreeFailure::Unavailable(_) => self.dismiss_key(&key, cx),
+        }
+    }
+
+    pub fn clear_worktree_status(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.dismiss_key(&worktree_status_key(path), cx);
     }
 
     pub fn dismiss_key(&mut self, key: &MessageKey, cx: &mut Context<Self>) {

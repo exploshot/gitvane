@@ -12,7 +12,7 @@ use crate::model::{CategoryEntry, ManagedPage};
 use crate::molecules::empty_state;
 use crate::theme;
 
-fn tree_row(label: &'static str, active: bool, count: Option<usize>) -> Div {
+pub fn settings_tree_row(label: &'static str, active: bool, count: Option<usize>) -> Div {
     div()
         .flex()
         .items_center()
@@ -24,6 +24,19 @@ fn tree_row(label: &'static str, active: bool, count: Option<usize>) -> Div {
         .bg(rgb(if active { theme::palette().surface_raised } else { theme::palette().surface }))
         .child(label)
         .children(count.map(|count| muted_text(count.to_string())))
+}
+
+pub fn settings_tree_frame() -> Div {
+    div()
+        .debug_selector(|| SETTINGS_TREE_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .w(px(theme::SETTINGS_TREE_WIDTH_PX))
+        .p_3()
+        .h_full()
+        .border_r_1()
+        .border_color(rgb(theme::palette().border))
 }
 
 pub fn settings_tree(
@@ -39,7 +52,7 @@ pub fn settings_tree(
         let label = copy::category_label(entry.category);
         let active = managed.is_none() && Some(entry.category) == selected;
         pressable(
-            tree_row(label, active, Some(entry.count))
+            settings_tree_row(label, active, Some(entry.count))
                 .debug_selector(|| settings_category_selector(label)),
             settings_category_id(label),
             true,
@@ -49,22 +62,13 @@ pub fn settings_tree(
     let managed_rows = pages.iter().copied().map(|page| {
         let label = copy::page_label(page);
         pressable(
-            tree_row(label, managed == Some(page), None),
+            settings_tree_row(label, managed == Some(page), None),
             managed_page_id(label),
             true,
             action_click(on_managed, page),
         )
     });
-    div()
-        .debug_selector(|| SETTINGS_TREE_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .w(px(theme::SETTINGS_TREE_WIDTH_PX))
-        .p_3()
-        .h_full()
-        .border_r_1()
-        .border_color(rgb(theme::palette().border))
+    settings_tree_frame()
         .child(div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(search))
         .children(rows)
         .children((!pages.is_empty()).then(|| section_title(copy::MANAGED_SECTION)))

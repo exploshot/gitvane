@@ -936,7 +936,6 @@ pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
 pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
 pub const MANAGEMENT_NOTICE_SELECTOR: &str = "management-notice";
 pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";
-pub const REPO_SETTINGS_BAR_SELECTOR: &str = "repo-settings-bar";
 pub const REPO_SETTINGS_NOTICE_SELECTOR: &str = "repo-settings-notice";
 pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
 pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";

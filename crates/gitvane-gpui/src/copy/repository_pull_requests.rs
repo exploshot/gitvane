@@ -36,7 +36,9 @@ pub const REPO_PR_NOT_LINKED_HOST: &str =
 pub const REPO_PR_NOT_LINKED_ACCOUNT: &str =
     "No connected account in this session matches the linked provider host.";
 pub const REPO_PR_NOT_LINKED_UNVERIFIED: &str =
-    "The provider could not confirm a matching repository for this account.";
+    "This repository is not visible to the connected account.";
+pub const REPO_PR_NOT_LINKED_SIGN_IN: &str =
+    "Sign in again to the provider account for this repository to see its pull requests.";
 pub const REPO_PR_LOAD_FAILED: &str = "Could not load repository pull requests";
 pub const REPO_PR_SYNC_FAILED: &str = "Could not sync repository pull requests";
 pub const REPO_PR_CI_FAILED: &str = "Could not load CI trends";

@@ -326,10 +326,7 @@ async fn an_account_outside_the_session_is_not_asked_about_the_candidate() {
     .await
     .expect("load");
 
-    assert!(matches!(
-        loaded,
-        RepositoryPullRequests::NotLinked(NotLinkedReason::UnverifiedCandidate)
-    ));
+    assert!(matches!(loaded, RepositoryPullRequests::NotLinked(NotLinkedReason::SignInRequired)));
     assert_eq!(fixture.transport.repository_calls.load(Ordering::SeqCst), 0);
     assert_eq!(cached_count(&fixture, &account_id).await, 0);
 }

@@ -6,7 +6,7 @@ use std::sync::{Arc, Barrier, Once};
 use std::thread;
 
 use git2::{ConfigLevel, FileMode, Oid, Repository, Signature};
-use shared_errors::{Error, SubtreeMutationRefusal};
+use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -19,6 +19,9 @@ const FETCH_REVOCATION_CHECKPOINT: usize = 4;
 const REVOCATION_FILE: &str = "lib.txt";
 const REVOCATION_PREFIX: &str = "vendor/lib";
 const CONFIGURED_REMOTE_NAME: &str = "origin";
+const PUSH_WALK_CHECKPOINT_LIMIT: usize = 3;
+const PUSH_WALK_EXHAUSTED_REASON: &str = "push walk budget exhausted";
+const SPLIT_TARGET_REF: &str = "refs/heads/split-target";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -651,6 +654,96 @@ fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
     assert!(tree.get_name("local.txt").is_some());
     let lib = destination.find_blob(tree.get_name("lib.txt").unwrap().id()).unwrap();
     assert_eq!(lib.content(), b"lib v2\n");
+}
+
+#[test]
+fn push_subtree_refuses_a_forged_split_trailer_that_proves_nothing() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    let fetched = remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "injected.txt", "injected\n");
+    let forged = main.commit_with_message(&format!(
+        "innocent change\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: {fetched}\n"
+    ));
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap_err();
+
+    match error {
+        Error::SubtreeTrailerMalformed { commit_oid, reason } => {
+            assert_eq!(commit_oid, forged.to_string());
+            assert_eq!(reason, SubtreeTrailerRejection::SplitCommitInvalid);
+        }
+        other => panic!("expected a forged trailer refusal, got {other:?}"),
+    }
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
+}
+
+#[test]
+fn push_subtree_history_walk_observes_the_checkpoint_before_publishing() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "local.txt", "local\n");
+    main.commit_with_message("local change under the prefix");
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let calls = Cell::new(0usize);
+    let exhausted_after_limit = || {
+        calls.set(calls.get() + 1);
+        if calls.get() >= PUSH_WALK_CHECKPOINT_LIMIT {
+            return Err(Error::Validation { reason: PUSH_WALK_EXHAUSTED_REASON.to_string() });
+        }
+        Ok(())
+    };
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &exhausted_after_limit,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(error, Error::Validation { ref reason } if reason == PUSH_WALK_EXHAUSTED_REASON)
+    );
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
 }
 
 #[test]

@@ -180,6 +180,12 @@ impl ReadOperation {
                         .is_none_or(|value| crate::graph_layout::valid_pinned_sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
+            Self::RevealCommit { snapshot: value, revision } => {
+                snapshot(value)
+                    && !revision.is_empty()
+                    && revision.len() <= REVISION_BYTES
+                    && !revision.chars().any(char::is_control)
+            }
             Self::RepositoryActivity { snapshot: value, query } => {
                 snapshot(value) && crate::repository_insights::validate_query(query).is_ok()
             }
@@ -476,6 +482,7 @@ impl ReadResult {
                     )
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
+            (Self::RevealCommit(value), ReadOperation::RevealCommit { .. }) => sha(&value.sha),
             (
                 Self::RepositoryActivity(RepositoryActivity::Ready {
                     snapshot: actual,

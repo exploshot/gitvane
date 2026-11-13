@@ -115,6 +115,10 @@ pub enum ReadOperation {
         snapshot: String,
         sha: String,
     },
+    RevealCommit {
+        snapshot: String,
+        revision: String,
+    },
     RepositoryActivity {
         snapshot: String,
         query: ActivityQuery,
@@ -318,6 +322,13 @@ pub enum ReadOperation {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevealRead {
+    pub sha: String,
+    pub range: Option<CommitRange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ReadResult {
     OwnershipGaps(shared_types::repository_insights::OwnershipGaps),
@@ -329,6 +340,7 @@ pub enum ReadResult {
     CommitIndexProgress(HistoryIndexStatus),
     CommitRange(CommitRange),
     CommitPosition(Option<u64>),
+    RevealCommit(RevealRead),
     RepositoryActivity(RepositoryActivity),
     GraphDateMap(GraphDateMap),
     GraphDateSelection(GraphDateSelection),
@@ -416,6 +428,7 @@ impl ReadOperation {
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
+            Self::RevealCommit { .. } => "reveal_commit",
             Self::RepositoryActivity { .. } => "get_repository_activity",
             Self::GraphDateMap { .. } => "get_graph_date_map",
             Self::GraphDateSelection { .. } => "get_graph_date_selection",
@@ -494,7 +507,9 @@ impl ReadOperation {
                 GitOperationKind::HeavyRead
             }
             Self::Coupling { .. } => GitOperationKind::BackgroundRead,
-            Self::CommitIndexStatus { .. } | Self::CommitPosition { .. } => GitOperationKind::Read,
+            Self::CommitIndexStatus { .. }
+            | Self::CommitPosition { .. }
+            | Self::RevealCommit { .. } => GitOperationKind::Read,
             Self::CommitIndexProgress { .. }
             | Self::CommitRange { .. }
             | Self::RepositoryActivity { .. }
@@ -579,6 +594,7 @@ impl ReadResult {
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
         into_commit_range => CommitRange: CommitRange,
         into_commit_position => CommitPosition: Option<u64>,
+        into_reveal_commit => RevealCommit: RevealRead,
         into_repository_activity => RepositoryActivity: RepositoryActivity,
         into_graph_date_map => GraphDateMap: GraphDateMap,
         into_graph_date_selection => GraphDateSelection: GraphDateSelection,
@@ -670,6 +686,7 @@ impl ReadResult {
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
+                | (Self::RevealCommit(_), ReadOperation::RevealCommit { .. })
                 | (Self::RepositoryActivity(_), ReadOperation::RepositoryActivity { .. })
                 | (Self::GraphDateMap(_), ReadOperation::GraphDateMap { .. })
                 | (Self::GraphDateSelection(_), ReadOperation::GraphDateSelection { .. })
@@ -930,7 +947,7 @@ async fn execute_read_in_lane_with_hook(
                     })?;
                     authority.scope.validate_repository_admission(&authority.admission)?;
                     context.checkpoint()?;
-                    if matches!(result, ReadResult::CommitRange(_)) {
+                    if matches!(result, ReadResult::CommitRange(_) | ReadResult::RevealCommit(_)) {
                         context.declare_result_bound(store::MAX_RANGE_JSON_BYTES);
                     }
                     Ok(result)
@@ -1156,6 +1173,41 @@ fn dispatch_read(
                 checkpoint,
             )?;
             validated(ReadResult::CommitPosition(position), &request)
+        }
+        ReadOperation::RevealCommit { snapshot, revision } => {
+            let request = ReadOperation::RevealCommit {
+                snapshot: snapshot.clone(),
+                revision: revision.clone(),
+            };
+            let sha = git_engine::resolve_revision(path, &revision)?;
+            let index = history_index(services)?;
+            let position =
+                index.position(&authority.history_admission(), &snapshot, &sha, checkpoint)?;
+            let range = match position {
+                Some(position) => {
+                    let start = crate::history_reveal::window_start(position);
+                    let count = crate::history_reveal::REVEAL_WINDOW_ROWS;
+                    let range_request = ReadOperation::CommitRange {
+                        snapshot: snapshot.clone(),
+                        start,
+                        count,
+                        pinned_sha: None,
+                    };
+                    let range = index.range(
+                        &authority.history_admission(),
+                        &snapshot,
+                        start,
+                        count,
+                        None,
+                    )?;
+                    Some(
+                        validated(ReadResult::CommitRange(range), &range_request)?
+                            .into_commit_range()?,
+                    )
+                }
+                None => None,
+            };
+            validated(ReadResult::RevealCommit(RevealRead { sha, range }), &request)
         }
         ReadOperation::RepositoryActivity { snapshot, query } => {
             let request = ReadOperation::RepositoryActivity {

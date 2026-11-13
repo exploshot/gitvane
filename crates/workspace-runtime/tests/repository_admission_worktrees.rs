@@ -360,7 +360,7 @@ fn a_stale_saved_checkout_has_a_specific_error_and_cannot_be_admitted() {
     std::fs::remove_dir_all(&linked).expect("remove linked checkout");
     assert!(!linked.exists());
     let error = scope.admit(&linked).expect_err("stale selection");
-    assert!(matches!(error, Error::RepositoryNotInSession { path: Some(path) } if path == linked));
+    assert!(matches!(error, Error::RepositoryPathUnavailable { path } if path == linked));
     assert!(scope.admit(&main).is_ok());
     assert!(matches!(
         scope.admit(&root.path().join("unrelated")),
@@ -449,7 +449,6 @@ fn a_listed_worktree_outside_the_granted_parent_is_readable_and_a_gone_one_is_un
     repository.worktree(PRESENT_NAME, &present, None).expect("present linked checkout");
     std::fs::remove_dir_all(&removed).expect("remove checkout from disk");
     let listed = git_engine::list_worktrees(linked.to_str().expect("linked path")).expect("list");
-    assert!(listed.len() >= EXPECTED_OUTSIDE_WORKTREES);
     assert_eq!(listed.len(), EXPECTED_OUTSIDE_WORKTREES);
     assert!(listed.iter().any(|tree| tree.prunable && Path::new(&tree.path) == removed));
     let scope = RepositoryScope::default();
@@ -467,4 +466,47 @@ fn a_listed_worktree_outside_the_granted_parent_is_readable_and_a_gone_one_is_un
         gone.err()
     );
     assert!(after_gone.is_ok(), "a worktree after a gone one stays readable");
+}
+
+const GITDIR_POINTER: &str = ".git";
+const MOVED_POINTER: &str = ".git.moved";
+
+#[test]
+fn a_granted_worktree_with_a_broken_gitdir_pointer_is_unavailable_and_heals() {
+    let (_root, main, linked) = fixture();
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    scope.admit(&linked).expect("linked worktree is granted on first admission");
+    let pointer = linked.join(GITDIR_POINTER);
+    let moved = linked.join(MOVED_POINTER);
+    std::fs::rename(&pointer, &moved).expect("break gitdir pointer");
+    let listed = git_engine::list_worktrees(main.to_str().expect("main path")).expect("list");
+    assert!(listed.iter().any(|tree| tree.prunable && Path::new(&tree.path) == linked));
+
+    let broken = scope.admit(&linked);
+
+    assert!(
+        matches!(broken, Err(Error::RepositoryPathUnavailable { .. })),
+        "a listed worktree with a broken pointer is typed unavailable, got {:?}",
+        broken.err()
+    );
+    std::fs::rename(&moved, &pointer).expect("restore gitdir pointer");
+    let healed = scope.admit(&linked);
+    assert!(healed.is_ok(), "a recovered worktree is admitted again, got {:?}", healed.err());
+}
+
+#[test]
+fn an_unlisted_path_is_refused_without_revealing_whether_it_exists() {
+    let (root, main, _linked) = fixture();
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+    let existing = root.path().join("unlisted-existing");
+    std::fs::create_dir(&existing).expect("unlisted directory");
+    let missing = root.path().join("unlisted-missing");
+
+    let existing_error = scope.admit(&existing).expect_err("unlisted existing path");
+    let missing_error = scope.admit(&missing).expect_err("unlisted missing path");
+
+    assert!(matches!(existing_error, Error::RepositoryNotInSession { .. }));
+    assert!(matches!(missing_error, Error::RepositoryNotInSession { .. }));
 }

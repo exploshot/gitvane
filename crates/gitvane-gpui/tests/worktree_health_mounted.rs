@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::thread::sleep;
-use std::time::Duration;
+use std::thread::yield_now;
+use std::time::{Duration, Instant};
 
 use gitvane_gpui::element_ids::{
     uncommitted_counts_selector, uncommitted_row_selector, uncommitted_unavailable_selector,
@@ -26,12 +26,11 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 mod support;
 
 const NULL_DEVICE: &str = "/dev/null";
-const POLLS: usize = 400;
-const POLL_INTERVAL: Duration = Duration::from_millis(25);
+const WAIT_DEADLINE: Duration = Duration::from_secs(20);
+const WATCH_SETTLE: Duration = Duration::from_millis(100);
 const TRACKED_FILES: [&str; 2] = ["alpha.txt", "beta.txt"];
 const LINKED_DIRECTORY: &str = "linked";
 const REFRESHES: usize = 12;
-const RETRY_CYCLES: usize = 40;
 const CLOCK_STEP: Duration = Duration::from_secs(120);
 const REPOSITORY_LABEL: &str = "repository";
 const INJECTED_DETAIL: &str = "injected inspection failure";
@@ -92,7 +91,18 @@ impl Mounted<'_> {
     fn tick(&mut self) {
         self.executor.advance_clock(CLOCK_STEP);
         self.redraw();
-        sleep(POLL_INTERVAL);
+        yield_now();
+    }
+
+    fn wait_until(&mut self, what: &str, mut condition: impl FnMut(&mut Self) -> bool) {
+        let deadline = Instant::now() + WAIT_DEADLINE;
+        while Instant::now() < deadline {
+            self.tick();
+            if condition(self) {
+                return;
+            }
+        }
+        panic!("{what} did not hold within {WAIT_DEADLINE:?}");
     }
 
     fn started(&mut self) -> u64 {
@@ -113,23 +123,11 @@ impl Mounted<'_> {
     }
 
     fn wait_for(&mut self, selector: &str) {
-        for _ in 0..POLLS {
-            self.tick();
-            if self.present(selector) {
-                return;
-            }
-        }
-        panic!("{selector} never appeared");
+        self.wait_until(selector, |mounted| mounted.present(selector));
     }
 
     fn wait_until_absent(&mut self, selector: &str) {
-        for _ in 0..POLLS {
-            self.tick();
-            if !self.present(selector) {
-                return;
-            }
-        }
-        panic!("{selector} never disappeared");
+        self.wait_until(selector, |mounted| !mounted.present(selector));
     }
 
     fn entries(&mut self) -> usize {
@@ -137,22 +135,17 @@ impl Mounted<'_> {
     }
 
     fn wait_for_entries(&mut self, expected: usize) {
-        for _ in 0..POLLS {
-            self.tick();
-            if self.entries() == expected {
-                return;
-            }
-        }
-        panic!("message entries never reached {expected}, now {}", self.entries());
+        self.wait_until("message entries", |mounted| mounted.entries() == expected);
     }
 
     fn refresh_watch(&mut self, main: &Path) -> u64 {
         let before = self.started();
         for round in 0..REFRESHES {
             fs::write(main.join(format!("refresh-{round}.txt")), "tick\n").expect("refresh file");
-            for _ in 0..4 {
+            let settled = Instant::now() + WATCH_SETTLE;
+            while Instant::now() < settled {
                 self.redraw();
-                sleep(POLL_INTERVAL);
+                yield_now();
             }
         }
         self.started() - before
@@ -273,12 +266,9 @@ fn a_dismissed_entry_stays_dismissed_across_retries_and_heals_without_a_new_toas
     let toasts_before = mounted.toasts();
 
     let before = mounted.started();
-    for _ in 0..RETRY_CYCLES {
-        mounted.tick();
-    }
-    assert!(mounted.started() > before);
+    mounted.wait_until("a retry read", |mounted| mounted.started() > before);
     assert_eq!(mounted.entries(), 0);
-    assert!(mounted.toasts() <= toasts_before);
+    assert_eq!(mounted.toasts(), toasts_before);
     assert!(mounted.present(&uncommitted_unavailable_selector(&key)));
 
     fs::write(&index, &intact).expect("restored index");

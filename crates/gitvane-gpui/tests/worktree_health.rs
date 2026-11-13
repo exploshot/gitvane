@@ -49,7 +49,7 @@ fn a_worktree_removed_on_disk_produces_no_message_and_its_row_disappears(cx: &mu
     std::fs::remove_dir(&removed).expect("removed lane");
     let removed_text = removed.display().to_string();
     let failure = WorktreeFailure::classify(&refusal(&removed_text), &removed);
-    assert_eq!(failure, WorktreeFailure::Gone);
+    assert_eq!(failure, WorktreeFailure::Unavailable(RepositoryUnavailableReason::Missing));
 
     let messages = cx.new(|_| MessageCentre::new());
     for _ in 0..POLLS {
@@ -163,9 +163,8 @@ fn the_entry_clears_after_the_next_successful_read(cx: &mut TestAppContext) {
     health.finish_read(LINKED);
     let ticket = health.failed(LINKED.to_owned());
     assert!(health.retry_due(LINKED, ticket.token));
-    assert!(!health.begin_read(LINKED));
-    health.recovered(LINKED);
     assert!(health.begin_read(LINKED));
+    health.recovered(LINKED);
     messages.update(cx, |messages, cx| messages.dismiss_worktree_status(LINKED, cx));
     assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
 }

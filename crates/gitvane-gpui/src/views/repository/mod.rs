@@ -1246,8 +1246,15 @@ impl RepositoryView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_WORKTREE_STATUS, loading, cx).await;
+            let outcome = track(
+                &jobs,
+                &messages,
+                copy::JOB_LOADING_WORKTREE_STATUS,
+                async { Ok::<_, Error>(loading.await) },
+                cx,
+            )
+            .await
+            .and_then(|status| status);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| view.apply_worktree_counts(path, outcome, cx));
             }
@@ -1293,14 +1300,7 @@ impl RepositoryView {
         {
             self.inspected_working.mark_unavailable(reason);
         }
-        match failure {
-            WorktreeFailure::Gone => {
-                self.worktree_counts.remove(&path);
-            }
-            WorktreeFailure::Unavailable(_) | WorktreeFailure::Unreadable { .. } => {
-                self.worktree_counts.insert(path.clone(), WorktreeReadout::Unavailable);
-            }
-        }
+        self.worktree_counts.insert(path.clone(), WorktreeReadout::Unavailable);
         self.retry_worktree_status(path, cx);
     }
 

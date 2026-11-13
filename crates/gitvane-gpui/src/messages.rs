@@ -502,9 +502,7 @@ impl MessageCentre {
                     cx,
                 );
             }
-            WorktreeFailure::Gone | WorktreeFailure::Unavailable(_) => {
-                self.dismiss_worktree_status(path, cx)
-            }
+            WorktreeFailure::Unavailable(_) => self.dismiss_worktree_status(path, cx),
         }
     }
 

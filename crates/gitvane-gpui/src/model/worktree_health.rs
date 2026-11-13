@@ -12,7 +12,6 @@ const WORKTREE_RETRY_CAP: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorktreeFailure {
-    Gone,
     Unavailable(RepositoryUnavailableReason),
     Unreadable { detail: String },
 }
@@ -20,7 +19,7 @@ pub enum WorktreeFailure {
 impl WorktreeFailure {
     pub fn classify(error: &Error, path: &Path) -> Self {
         if matches!(path.try_exists(), Ok(false)) {
-            return Self::Gone;
+            return Self::Unavailable(RepositoryUnavailableReason::Missing);
         }
         match unavailable_reason(error) {
             Some(reason) => Self::Unavailable(reason),
@@ -30,7 +29,6 @@ impl WorktreeFailure {
 
     pub fn unavailable_reason(&self) -> Option<RepositoryUnavailableReason> {
         match self {
-            Self::Gone => Some(RepositoryUnavailableReason::Missing),
             Self::Unavailable(reason) => Some(*reason),
             Self::Unreadable { .. } => None,
         }
@@ -70,7 +68,7 @@ impl WorktreeHealth {
     }
 
     pub fn begin_read(&mut self, path: &str) -> bool {
-        !self.failing.contains_key(path) && self.reading.insert(path.to_owned())
+        self.reading.insert(path.to_owned())
     }
 
     pub fn finish_read(&mut self, path: &str) {

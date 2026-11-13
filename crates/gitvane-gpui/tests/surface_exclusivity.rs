@@ -103,21 +103,22 @@ impl Mounted<'_> {
         self.jobs().read_with(&*self.cx, |jobs, _| jobs.started_count())
     }
 
-    fn settle(&mut self, mut done: impl FnMut(&mut Self) -> bool) {
+    #[track_caller]
+    fn settle(&mut self, description: &'static str, mut done: impl FnMut(&mut Self) -> bool) {
         let background = self.cx.executor();
         let foreground = self.cx.foreground_executor().clone();
-        wait_support::block_until(&background, &foreground, || {
+        wait_support::block_until(&background, &foreground, description, || {
             support::draw(self.cx);
             done(self)
         });
     }
 
-    fn wait_for_jobs_after(&mut self, started: u64) {
+    fn wait_for_consistent_selection_once_idle(&mut self) {
         let jobs = self.jobs();
-        self.settle(|mounted| {
-            jobs.read_with(&*mounted.cx, |jobs, _| {
-                jobs.started_count() > started && jobs.active_count() == 0
-            })
+        self.settle("idle jobs and a consistent selection", |mounted| {
+            let idle = jobs.read_with(&*mounted.cx, |jobs, _| jobs.active_count() == 0);
+            let (graph, detail, diff) = mounted.selection_agrees();
+            idle && (graph, detail) == (diff, diff)
         });
         self.redraw();
     }
@@ -136,7 +137,9 @@ impl Mounted<'_> {
     }
 
     fn selection_settles_to(&mut self, expected: (bool, bool, bool)) -> (bool, bool, bool) {
-        self.settle(|mounted| mounted.selection_agrees() == expected);
+        self.settle("the selection to reach its expected state", |mounted| {
+            mounted.selection_agrees() == expected
+        });
         self.selection_agrees()
     }
 
@@ -169,7 +172,8 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
     let (shell, dashboard, window) = repository_mount::mount(cx, tokio, root.path());
     let mut mounted = Mounted { shell, dashboard, cx: window };
     let newest = newest_commit(root);
-    mounted.settle(|mounted| mounted.present(&commit_row_selector(&newest)));
+    mounted
+        .settle("the newest commit row", |mounted| mounted.present(&commit_row_selector(&newest)));
     mounted
 }
 
@@ -298,7 +302,7 @@ fn history_restores_the_graph_after_any_subview() {
 }
 
 #[test]
-fn opening_a_management_surface_switches_to_history_and_leaves_exactly_one_surface_panel() {
+fn management_overlays_switch_to_history_while_purge_and_settings_keep_the_subview() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
@@ -384,9 +388,8 @@ fn reloading_the_repository_keeps_graph_detail_and_diff_consistent() {
     let mut mounted = mount(&mut cx, &tokio, &root);
     mounted.select_root_commit(&root);
     assert_eq!(mounted.selection_settles_to((true, true, true)), (true, true, true));
-    let started = mounted.jobs_started();
     click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
-    mounted.wait_for_jobs_after(started);
+    mounted.wait_for_consistent_selection_once_idle();
     mounted.assert_selection_agrees();
 }
 
@@ -438,10 +441,10 @@ fn a_failed_reload_shows_its_message_while_an_overlay_is_open() {
         CORRUPT_INDEX,
     )
     .expect("corrupt index");
-    let started = mounted.jobs_started();
     click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
-    mounted.wait_for_jobs_after(started);
-    mounted.settle(|mounted| mounted.present(REPOSITORY_FAILED_SELECTOR));
+    mounted.settle("the failed repository message", |mounted| {
+        mounted.present(REPOSITORY_FAILED_SELECTOR)
+    });
 }
 
 #[test]

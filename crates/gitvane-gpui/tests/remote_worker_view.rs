@@ -4,7 +4,6 @@ use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use gitvane_core::remote_consent::DeploymentConsentService;
 use gitvane_core::remote_reopen::{
@@ -82,11 +81,10 @@ const HOST_PORT: u16 = 2222;
 const HOST_CPUS: u32 = 8;
 const HOST_MEMORY_BYTES: u64 = 16 << 30;
 const HOST_KERNEL: &str = "Linux 6.8";
+const SETTLE_DESCRIPTION: &str = "the view condition";
 const FAULT_MESSAGE: &str = "scripted fault";
 const OTHER_SESSION_ENDPOINT: &str =
     "remote://20-fixture-session-0001-fixture-incarnation-0001/fixture-grant-0001";
-const POLL_ATTEMPTS: usize = 400;
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Copy, Default)]
 struct Faults {
@@ -346,19 +344,15 @@ fn mount(cx: &mut TestAppContext, runtime: RepositoryRuntime) -> Mounted {
     Mounted { view, messages, jobs }
 }
 
+#[track_caller]
 fn wait_until(
     cx: &mut TestAppContext,
-    description: &str,
+    description: &'static str,
     ready: impl Fn(&mut TestAppContext) -> bool,
 ) {
-    for _ in 0..POLL_ATTEMPTS {
-        cx.run_until_parked();
-        if ready(cx) {
-            return;
-        }
-        std::thread::sleep(POLL_INTERVAL);
-    }
-    panic!("timed out waiting for {description}");
+    let background = cx.executor();
+    let foreground = cx.foreground_executor().clone();
+    wait_support::block_until(&background, &foreground, description, || ready(cx));
 }
 
 fn output_event() -> RemoteWorkerOutputEvent {
@@ -532,10 +526,11 @@ fn mount_with_recents(
     (Mounted { view, messages, jobs }, window)
 }
 
+#[track_caller]
 fn settle(cx: &mut VisualTestContext, mut ready: impl FnMut(&mut VisualTestContext) -> bool) {
     let background = cx.executor();
     let foreground = cx.foreground_executor().clone();
-    wait_support::block_until(&background, &foreground, || {
+    wait_support::block_until(&background, &foreground, SETTLE_DESCRIPTION, || {
         support::draw(cx);
         ready(cx)
     });

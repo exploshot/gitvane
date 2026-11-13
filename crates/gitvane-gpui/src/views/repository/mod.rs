@@ -164,6 +164,7 @@ pub struct RepositoryView {
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
     card: CommitCard,
+    issue_card: CommitCard,
     rows_focus: FocusHandle,
     graph_menu: Option<String>,
     graph_menu_pinned: bool,
@@ -242,6 +243,9 @@ pub struct RepositoryView {
     issues: IssuesModel,
     issues_focus: FocusHandle,
     issues_prefix_focus: FocusHandle,
+    issue_comment_focus: FocusHandle,
+    issue_pull_request_url_focus: FocusHandle,
+    issue_pull_request_title_focus: FocusHandle,
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
@@ -313,6 +317,7 @@ impl RepositoryView {
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
             card: CommitCard::default(),
+            issue_card: CommitCard::default(),
             rows_focus: cx.focus_handle(),
             graph_menu: None,
             graph_menu_pinned: false,
@@ -391,6 +396,9 @@ impl RepositoryView {
             issues: IssuesModel::default(),
             issues_focus: cx.focus_handle(),
             issues_prefix_focus: cx.focus_handle(),
+            issue_comment_focus: cx.focus_handle(),
+            issue_pull_request_url_focus: cx.focus_handle(),
+            issue_pull_request_title_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx.focus_handle()),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
@@ -3394,7 +3402,7 @@ impl RepositoryView {
                         .into_any_element()
                 }
                 RepositorySubview::Issues => {
-                    Self::subview_body(self.subview, self.issues_panel(window, cx))
+                    Self::subview_body(self.subview, self.issues_panel(&data.branches, window, cx))
                         .into_any_element()
                 }
                 RepositorySubview::Insights => {

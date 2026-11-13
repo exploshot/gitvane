@@ -25,6 +25,7 @@ mod hunk_header;
 mod image_compare;
 mod insight_charts;
 mod inspection_row;
+mod issue_hovercard;
 mod managed_row;
 mod menu_row;
 mod message_card;
@@ -84,6 +85,7 @@ pub use insight_charts::{
     volume_segments,
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
+pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use managed_row::managed_row;
 pub use menu_row::{ContextRequest, menu_row};
 pub use message_card::{

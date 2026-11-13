@@ -49,3 +49,38 @@ pub fn issues_failure_rate_limited(seconds: u64) -> String {
 pub fn issues_failure_field(path: &str) -> String {
     format!("The tracker sent an unreadable response in {path}")
 }
+pub const ISSUE_DETAILS: &str = "Details";
+pub const ISSUE_DETAILS_CLOSE: &str = "Close details";
+pub const ISSUES_SOURCE_ALL: &str = "All sources";
+pub const ISSUES_SOURCE_YOUTRACK: &str = "YouTrack";
+pub const ISSUES_SOURCE_JIRA: &str = "Jira";
+pub const ISSUE_LIST_SEPARATOR: &str = ", ";
+pub const ISSUE_FIELD_PROJECT: &str = "Project";
+pub const ISSUE_FIELD_STATE: &str = "State";
+pub const ISSUE_FIELD_TYPE: &str = "Type";
+pub const ISSUE_FIELD_PRIORITY: &str = "Priority";
+pub const ISSUE_FIELD_REPORTER: &str = "Reporter";
+pub const ISSUE_FIELD_ASSIGNEES: &str = "Assignees";
+pub const ISSUE_LABELS: &str = "Labels";
+pub const ISSUE_BRANCHES: &str = "Branches";
+pub const ISSUE_NO_BRANCHES: &str = "No linked branches";
+pub const ISSUE_LINKED_ISSUES: &str = "Linked issues";
+pub const ISSUE_NO_LINKED_ISSUES: &str = "No linked issues";
+pub const JIRA_ACTIONS: &str = "Jira actions";
+pub const JIRA_LOAD_TRANSITIONS: &str = "Load transitions";
+pub const JIRA_COMMENT_PLACEHOLDER: &str = "Comment on the Jira issue";
+pub const JIRA_COMMENT: &str = "Comment";
+pub const JIRA_PR_URL_PLACEHOLDER: &str = "Pull request URL (https)";
+pub const JIRA_PR_TITLE_PLACEHOLDER: &str = "Pull request title";
+pub const JIRA_LINK_PR: &str = "Link pull request";
+pub const JOB_LOADING_JIRA_TRANSITIONS: &str = "Loading Jira transitions";
+pub const JOB_APPLYING_JIRA_TRANSITION: &str = "Applying Jira transition";
+pub const JOB_COMMENTING_JIRA_ISSUE: &str = "Commenting on Jira issue";
+pub const JOB_LINKING_JIRA_PR: &str = "Linking pull request to Jira issue";
+pub const JIRA_TRANSITIONS_FAILED: &str = "Could not load Jira transitions";
+pub const JIRA_TRANSITION_FAILED: &str = "Could not apply the Jira transition";
+pub const JIRA_COMMENT_FAILED: &str = "Could not comment on the Jira issue";
+pub const JIRA_LINK_FAILED: &str = "Could not link the pull request to the Jira issue";
+pub const JIRA_TRANSITIONED: &str = "Jira transition applied.";
+pub const JIRA_COMMENTED: &str = "Jira comment posted.";
+pub const JIRA_PR_LINKED: &str = "Pull request linked to the Jira issue.";

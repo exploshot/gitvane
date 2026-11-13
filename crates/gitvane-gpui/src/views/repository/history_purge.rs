@@ -22,7 +22,7 @@ const PURGE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 impl RepositoryView {
     pub(super) fn purge_action(&mut self, action: PurgeAction, cx: &mut Context<Self>) {
         match action {
-            PurgeAction::Open => self.open_history_purge(cx),
+            PurgeAction::Open => self.open_history_purge(None, cx),
             PurgeAction::Close => self.history_purge.close(),
             PurgeAction::Focus(field) => self.history_purge.focus(Some(field)),
             PurgeAction::ToggleAllRefs => self.history_purge.toggle_all_refs(),
@@ -51,13 +51,20 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn open_history_purge(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_history_purge(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
         if repository_name(&self.path).is_none() {
             self.refuse_purge(PurgeRefusal::NoName, cx);
             return;
         }
         self.close_panels();
-        self.history_purge.open();
+        match path {
+            None => self.history_purge.open(),
+            Some(path) => {
+                if let Err(refusal) = self.history_purge.open_with_path(path) {
+                    self.refuse_purge(refusal, cx);
+                }
+            }
+        }
     }
 
     fn refuse_purge(&mut self, refusal: PurgeRefusal, cx: &mut Context<Self>) {

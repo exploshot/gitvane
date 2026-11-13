@@ -90,7 +90,9 @@ pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, scroll_into_view,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
-pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
+pub use composer::{
+    AmendState, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
+};
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
     PaneText, ResultEditor,

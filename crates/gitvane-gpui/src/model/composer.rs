@@ -27,6 +27,14 @@ pub enum ComposerRefusal {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmendState {
+    Off,
+    Current,
+    Unknown,
+    Moved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommitMoment {
     pub timestamp: i64,
     pub offset_minutes: i32,
@@ -129,6 +137,21 @@ impl ComposerModel {
     pub fn toggle_amend(&mut self, head: Option<&str>) {
         self.amend = !self.amend;
         self.amend_head = head.filter(|_| self.amend).map(str::to_owned);
+    }
+
+    pub fn amend_state(&self, head: Option<&str>) -> AmendState {
+        match (self.amend, head, self.amend_head.as_deref()) {
+            (false, _, _) => AmendState::Off,
+            (true, None, _) => AmendState::Unknown,
+            (true, Some(head), Some(targeted)) if head == targeted => AmendState::Current,
+            (true, Some(_), _) => AmendState::Moved,
+        }
+    }
+
+    pub fn retarget_amend(&mut self, head: Option<&str>) {
+        if self.amend {
+            self.amend_head = head.map(str::to_owned);
+        }
     }
 
     pub fn message(&self) -> String {

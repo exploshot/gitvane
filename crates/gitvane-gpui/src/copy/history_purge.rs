@@ -83,6 +83,8 @@ pub const REFUSAL_PURGE_BUSY: &str = "A history purge is already running";
 pub const REFUSAL_PURGE_NOT_PREVIEWED: &str = "Preview the changes before running the purge";
 pub const REFUSAL_PURGE_NAME_MISMATCH: &str = "The typed name does not match the repository name";
 pub const REFUSAL_PURGE_NOT_CONFIRMED: &str = "Confirm that finalization cannot be undone";
+pub const REFUSAL_PURGE_PATH_NOT_LITERAL: &str =
+    "The file name contains a line break or edge whitespace and cannot be purged from the menu";
 pub const REFUSAL_PURGE_NO_PURGE: &str = "There is no history purge to act on";
 
 pub fn history_purge_confirm_hint(name: &str) -> String {

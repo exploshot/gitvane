@@ -47,7 +47,7 @@ pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use ci_insights::ci_insights_panel;
 pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use command_palette::{PickHandler, command_palette};
-pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
+pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
     inspector_panel,
@@ -107,5 +107,6 @@ pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar
 pub use summary_tabs::summary_tabs;
 pub use tab_strip::{RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, tab_strip};
 pub use working_tree::{
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, working_tree,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
+    working_tree,
 };

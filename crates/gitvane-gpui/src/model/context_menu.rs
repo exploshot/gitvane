@@ -34,6 +34,7 @@ pub enum ContextTarget {
     Stash(StashEntry),
     Commit { sha: String, parents: usize, summary: String, body: Option<String> },
     WorkingFile { path: String, group: WorkingGroup },
+    File { index: usize, path: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +206,7 @@ pub struct ContextItem {
 pub enum ContextEffect {
     Plan(OperationPlan),
     Copy(String),
+    OpenFile(usize),
     Rebase { upstream: String, head: String },
     Run(CommandKind),
     SelectWorkingFile { path: String, group: WorkingGroup },
@@ -240,6 +242,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         }
         ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), item(C::CopyName, true)],
         ContextTarget::Stash(_) => vec![item(C::PopStash, true)],
+        ContextTarget::File { .. } => vec![item(C::OpenDiff, true), item(C::CopyPath, true)],
         ContextTarget::Commit { parents, .. } => {
             let has_head = head.is_some();
             let linear = has_head && *parents == SINGLE_PARENT_COUNT;
@@ -321,6 +324,8 @@ pub fn effect(
             Ok(ContextEffect::Copy(branch.name.clone()))
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
+        (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
+        (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
         (ContextTarget::Branch(branch), C::Merge) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;
             plan(

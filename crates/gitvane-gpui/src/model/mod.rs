@@ -6,6 +6,7 @@ mod code_search;
 mod command_palette;
 mod commit_card;
 mod commit_selection;
+mod compare_form;
 mod composer;
 mod conflicts;
 mod context_menu;
@@ -90,6 +91,7 @@ pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, scroll_into_view,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
+pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
 };

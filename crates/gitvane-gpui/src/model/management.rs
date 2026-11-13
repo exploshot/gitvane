@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use shared_types::{
-    AgentLeaseStatus, AgentWorktreeLease, BranchCreateRequest, BranchHealthReason, BranchHealthRow,
-    BranchHygieneEntry, BranchHygieneReport, BranchRemovalRequest, RemoteEntry, StashApplyRequest,
+    AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
+    BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
+    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, RefKind, RemoteEntry, StashApplyRequest,
     StashDropRequest, StashEntry, StashPopRequest, StashSaveRequest, SubmoduleCheckout,
     SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection,
     SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeAddRequest,
@@ -16,7 +18,11 @@ use super::rebase::short_oid;
 use crate::copy;
 use crate::element_ids;
 
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+
 pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
+const MIN_STALE_AFTER_DAYS: u32 = 1;
+const MAX_STALE_AFTER_DAYS: u32 = 3650;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
 pub const HEAD_START_POINT: &str = "HEAD";
@@ -97,7 +103,12 @@ impl ManagementTab {
                 submit_label: copy::SUBTREE_ADD,
                 submit: ManagementAction::AddSubtree,
             }),
-            Self::Submodules | Self::BranchHealth => None,
+            Self::BranchHealth => Some(ManagementInput {
+                placeholder: copy::HEALTH_DAYS_PLACEHOLDER,
+                submit_label: copy::HEALTH_DAYS_APPLY,
+                submit: ManagementAction::SetStaleDays,
+            }),
+            Self::Submodules => None,
         }
     }
 }
@@ -128,6 +139,11 @@ pub enum ManagementAction {
     PopStash(usize),
     DropStash(usize),
     RemoveBranch(usize),
+    ToggleHealthSelection(usize),
+    SetHealthBase(usize),
+    OpenHealthGraph(usize),
+    SetStaleDays,
+    RemoveSelected,
     InspectSubmodule(usize),
     InitSubmodule(usize),
     SyncSubmoduleUrl(usize),
@@ -164,6 +180,8 @@ pub enum ManagementRefusal {
     SubtreeSpec,
     RemoteSpec,
     RemoteName,
+    StaleDays,
+    NoRemovableSelection,
 }
 
 impl ManagementRefusal {
@@ -177,6 +195,8 @@ impl ManagementRefusal {
             Self::SubtreeSpec => copy::REFUSAL_SUBTREE_SPEC,
             Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
             Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
+            Self::StaleDays => copy::REFUSAL_STALE_DAYS,
+            Self::NoRemovableSelection => copy::REFUSAL_NO_REMOVABLE_SELECTION,
         }
     }
 }
@@ -196,6 +216,32 @@ pub struct ManagementPlan {
     pub failure: &'static str,
 }
 
+#[derive(Debug, Clone)]
+pub struct ManagementBatch {
+    pub operations: Vec<MutationOperation>,
+    pub job: &'static str,
+    pub failure: &'static str,
+}
+
+impl From<ManagementPlan> for ManagementBatch {
+    fn from(plan: ManagementPlan) -> Self {
+        Self { operations: vec![plan.operation], job: plan.job, failure: plan.failure }
+    }
+}
+
+#[derive(Debug)]
+struct HealthControls {
+    base: Option<String>,
+    stale_days: u32,
+    selected: BTreeSet<String>,
+}
+
+impl Default for HealthControls {
+    fn default() -> Self {
+        Self { base: None, stale_days: DEFAULT_STALE_AFTER_DAYS, selected: BTreeSet::new() }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pending {
     RemoveWorktree(usize),
@@ -204,6 +250,7 @@ enum Pending {
     BreakLease(usize),
     DropStash(usize),
     RemoveBranch(usize),
+    RemoveSelectedBranches,
     RemoveSubmodule(usize),
     RemoveRemote(usize),
 }
@@ -233,6 +280,7 @@ pub struct ManagementModel {
     inspection: Option<SubmoduleInspection>,
     subtrees: Option<Listing<SubtreeListing>>,
     hygiene: Option<BranchHygieneReport>,
+    health: HealthControls,
     remotes: Vec<RemoteEntry>,
     pending: Option<Pending>,
 }
@@ -302,7 +350,104 @@ impl ManagementModel {
     }
 
     pub fn set_hygiene(&mut self, report: BranchHygieneReport) {
+        self.health.selected.clear();
         self.hygiene = Some(report);
+    }
+
+    pub fn health_base(&self) -> Option<&str> {
+        self.health.base.as_deref()
+    }
+
+    pub fn stale_after_days(&self) -> u32 {
+        self.health.stale_days
+    }
+
+    pub fn apply_stale_days(&mut self) -> Result<(), ManagementRefusal> {
+        let days: u32 = self.draft.trim().parse().map_err(|_| ManagementRefusal::StaleDays)?;
+        if !(MIN_STALE_AFTER_DAYS..=MAX_STALE_AFTER_DAYS).contains(&days) {
+            return Err(ManagementRefusal::StaleDays);
+        }
+        self.health.stale_days = days;
+        Ok(())
+    }
+
+    pub fn choose_base(&mut self, index: usize, branches: &[BranchRef]) -> bool {
+        let name = self.health_row_at(index).map(|row| row.branch_name.as_str());
+        let full_name = branches
+            .iter()
+            .find(|branch| {
+                matches!(branch.kind, RefKind::LocalBranch) && Some(branch.name.as_str()) == name
+            })
+            .map(|branch| branch.full_name.clone());
+        let chosen = full_name.is_some();
+        if chosen {
+            self.health.base = full_name;
+        }
+        chosen
+    }
+
+    pub fn health_tip(&self, index: usize) -> Option<String> {
+        self.health_row_at(index)?.tip_oid.clone()
+    }
+
+    pub fn toggle_health_selection(&mut self, index: usize) {
+        let name = self.hygiene.as_ref().and_then(|report| {
+            let row = report.health.as_ref()?.rows.get(index)?;
+            removable_entry(report, row).map(|entry| entry.branch_name.clone())
+        });
+        if let Some(name) = name
+            && !self.health.selected.remove(&name)
+        {
+            self.health.selected.insert(name);
+        }
+    }
+
+    pub fn request_selected_removal(&mut self) {
+        if !self.health.selected.is_empty() {
+            self.pending = Some(Pending::RemoveSelectedBranches);
+        }
+    }
+
+    pub fn confirm_selected_removal(
+        &mut self,
+    ) -> Option<Result<ManagementBatch, ManagementRefusal>> {
+        if self.pending != Some(Pending::RemoveSelectedBranches) {
+            return None;
+        }
+        self.pending = None;
+        Some(self.selected_removal_batch())
+    }
+
+    fn selected_removal_batch(&self) -> Result<ManagementBatch, ManagementRefusal> {
+        let report = self.hygiene.as_ref().ok_or(ManagementRefusal::NoRemovableSelection)?;
+        let operations = self
+            .selected_entries(report)
+            .filter_map(|entry| removal_operation(report, entry))
+            .collect::<Vec<_>>();
+        if operations.is_empty() {
+            return Err(ManagementRefusal::NoRemovableSelection);
+        }
+        Ok(ManagementBatch {
+            operations,
+            job: copy::JOB_REMOVING_BRANCH,
+            failure: copy::BRANCH_REMOVE_FAILED,
+        })
+    }
+
+    fn selected_entries<'a>(
+        &'a self,
+        report: &'a BranchHygieneReport,
+    ) -> impl Iterator<Item = &'a BranchHygieneEntry> {
+        report
+            .health
+            .iter()
+            .flat_map(|health| health.rows.iter())
+            .filter(|row| self.health.selected.contains(&row.branch_name))
+            .filter_map(|row| removable_entry(report, row))
+    }
+
+    fn health_row_at(&self, index: usize) -> Option<&BranchHealthRow> {
+        self.hygiene.as_ref()?.health.as_ref()?.rows.get(index)
     }
 
     pub fn request_removal(&mut self, index: usize) {
@@ -342,6 +487,7 @@ impl ManagementModel {
             Pending::BreakLease(_)
             | Pending::DropStash(_)
             | Pending::RemoveBranch(_)
+            | Pending::RemoveSelectedBranches
             | Pending::RemoveSubmodule(_)
             | Pending::RemoveRemote(_) => false,
         }
@@ -476,8 +622,7 @@ impl ManagementModel {
                 })
             }
             Pending::RemoveBranch(index) => {
-                let report = self.hygiene.as_ref()?;
-                let row = report.health.as_ref()?.rows.get(index)?;
+                let row = self.health_row_at(index)?;
                 Some(ManagementConfirmation {
                     title: copy::REMOVE_BRANCH_TITLE,
                     warning: copy::REMOVE_BRANCH_WARNING,
@@ -485,6 +630,12 @@ impl ManagementModel {
                     subject: copy::remove_branch_subject(&row.branch_name),
                 })
             }
+            Pending::RemoveSelectedBranches => Some(ManagementConfirmation {
+                title: copy::REMOVE_BRANCHES_TITLE,
+                warning: copy::REMOVE_BRANCH_WARNING,
+                confirm: copy::HEALTH_REMOVE_SELECTED,
+                subject: copy::remove_branches_subject(self.health.selected.len()),
+            }),
         }
     }
 
@@ -519,6 +670,7 @@ impl ManagementModel {
             Pending::BreakLease(_) => None,
             Pending::DropStash(index) => stashes.get(index).map(drop_stash_plan),
             Pending::RemoveBranch(index) => self.branch_removal_plan(index),
+            Pending::RemoveSelectedBranches => None,
             Pending::RemoveRemote(index) => self.remotes.get(index).map(remove_remote_plan),
             Pending::RemoveSubmodule(index) => {
                 self.submodule_plan(ManagementAction::RemoveSubmodule(index))
@@ -531,14 +683,7 @@ impl ManagementModel {
         let row = report.health.as_ref()?.rows.get(index)?;
         let entry = removable_entry(report, row)?;
         Some(ManagementPlan {
-            operation: MutationOperation::RemoveBranchAndWorktree {
-                base_ref: report.base_ref.clone(),
-                request: BranchRemovalRequest {
-                    branch_name: entry.branch_name.clone(),
-                    observed_tip_oid: entry.tip_oid.clone()?,
-                    observed_verdict: entry.verdict.clone(),
-                },
-            },
+            operation: removal_operation(report, entry)?,
             job: copy::JOB_REMOVING_BRANCH,
             failure: copy::BRANCH_REMOVE_FAILED,
         })
@@ -703,6 +848,11 @@ impl ManagementModel {
             | ManagementAction::PopStash(_)
             | ManagementAction::DropStash(_)
             | ManagementAction::RemoveBranch(_)
+            | ManagementAction::ToggleHealthSelection(_)
+            | ManagementAction::SetHealthBase(_)
+            | ManagementAction::OpenHealthGraph(_)
+            | ManagementAction::SetStaleDays
+            | ManagementAction::RemoveSelected
             | ManagementAction::InspectSubmodule(_)
             | ManagementAction::OpenSubmodule(_)
             | ManagementAction::PullSubtree(_)
@@ -830,6 +980,29 @@ impl ManagementModel {
         }
     }
 
+    fn health_controls_row(&self, report: &BranchHygieneReport) -> ManagementRow {
+        let rows = report.health.iter().flat_map(|health| health.rows.iter());
+        let eligible = rows.filter(|row| removable_entry(report, row).is_some()).count();
+        let selected = self.health.selected.len();
+        ManagementRow {
+            label: copy::HEALTH_CONTROLS.to_owned(),
+            detail: join([
+                copy::health_base(&report.base_ref_name),
+                copy::health_stale_after(self.health.stale_days),
+                copy::health_eligible(eligible),
+                copy::health_selected(selected),
+            ]),
+            actions: [
+                Some((ManagementAction::Open(ManagementTab::BranchHealth), copy::HEALTH_REFRESH)),
+                (selected > 0)
+                    .then_some((ManagementAction::RemoveSelected, copy::HEALTH_REMOVE_SELECTED)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        }
+    }
+
     pub fn body(&self, stashes: &[StashEntry]) -> ManagementBody {
         match self.tab {
             None => ManagementBody::Notice(copy::MANAGEMENT_LOADING),
@@ -861,11 +1034,11 @@ impl ManagementModel {
                 Some(report) => match &report.health {
                     None => ManagementBody::Notice(copy::HEALTH_EMPTY),
                     Some(health) => rows_or(
-                        health
-                            .rows
-                            .iter()
-                            .enumerate()
-                            .map(|(index, row)| health_row(index, row, report)),
+                        std::iter::once(self.health_controls_row(report)).chain(
+                            health.rows.iter().enumerate().map(|(index, row)| {
+                                health_row(index, row, report, &self.health.selected)
+                            }),
+                        ),
                         copy::HEALTH_EMPTY,
                     ),
                 },
@@ -1173,11 +1346,54 @@ fn removable_entry<'a>(
         return None;
     }
     report.entries.iter().find(|entry| {
-        entry.branch_name == row.branch_name && !entry.is_head && entry.tip_oid.is_some()
+        entry.branch_name == row.branch_name
+            && !entry.is_head
+            && entry.tip_oid.is_some()
+            && entry.worktree.is_none()
+            && entry.worktrees.is_empty()
+            && entry.worktree_path.is_none()
+            && entry.worktree_paths.is_empty()
+            && !is_base(report, &entry.branch_name)
+            && safe_verdict(&entry.verdict)
     })
 }
 
-fn health_row(index: usize, row: &BranchHealthRow, report: &BranchHygieneReport) -> ManagementRow {
+fn is_base(report: &BranchHygieneReport, branch_name: &str) -> bool {
+    report.base_ref_name.strip_prefix(LOCAL_BRANCH_PREFIX) == Some(branch_name)
+}
+
+fn safe_verdict(verdict: &BranchHygieneVerdict) -> bool {
+    match verdict {
+        BranchHygieneVerdict::Landed { .. } | BranchHygieneVerdict::Superseded { .. } => true,
+        BranchHygieneVerdict::Gone { content, unique_content, .. } => {
+            unique_content.is_none() && matches!(content, BranchContentVerdict::Landed { .. })
+        }
+        BranchHygieneVerdict::Fresh
+        | BranchHygieneVerdict::Diverged { .. }
+        | BranchHygieneVerdict::Unclassified { .. } => false,
+    }
+}
+
+fn removal_operation(
+    report: &BranchHygieneReport,
+    entry: &BranchHygieneEntry,
+) -> Option<MutationOperation> {
+    Some(MutationOperation::RemoveBranchAndWorktree {
+        base_ref: report.base_ref.clone(),
+        request: BranchRemovalRequest {
+            branch_name: entry.branch_name.clone(),
+            observed_tip_oid: entry.tip_oid.clone()?,
+            observed_verdict: entry.verdict.clone(),
+        },
+    })
+}
+
+fn health_row(
+    index: usize,
+    row: &BranchHealthRow,
+    report: &BranchHygieneReport,
+    selected: &BTreeSet<String>,
+) -> ManagementRow {
     let divergence = match (row.ahead, row.behind) {
         (Some(ahead), Some(behind)) => copy::ahead_behind(ahead, behind),
         _ => copy::UNKNOWN_VALUE.to_owned(),
@@ -1186,17 +1402,34 @@ fn health_row(index: usize, row: &BranchHealthRow, report: &BranchHygieneReport)
         Some(days) => copy::age_days(days),
         None => copy::UNKNOWN_VALUE.to_owned(),
     };
+    let debt = match row.debt {
+        Some(debt) => copy::health_debt(&debt.to_string()),
+        None => copy::health_debt(copy::UNKNOWN_VALUE),
+    };
+    let removable = removable_entry(report, row).is_some();
+    let chosen = selected.contains(&row.branch_name);
     ManagementRow {
         label: row.branch_name.clone(),
         detail: join(
-            [reason_line(row.reason).to_owned(), divergence, age]
+            [reason_line(row.reason).to_owned(), divergence, age, debt]
                 .into_iter()
-                .chain(row.protected.then(|| copy::HEALTH_PROTECTED.to_owned())),
+                .chain(row.protected.then(|| copy::HEALTH_PROTECTED.to_owned()))
+                .chain(chosen.then(|| copy::HEALTH_SELECTED.to_owned())),
         ),
-        actions: if removable_entry(report, row).is_some() {
-            vec![(ManagementAction::RemoveBranch(index), copy::HEALTH_REMOVE)]
-        } else {
-            Vec::new()
-        },
+        actions: [
+            removable.then_some((
+                ManagementAction::ToggleHealthSelection(index),
+                if chosen { copy::HEALTH_DESELECT } else { copy::HEALTH_SELECT },
+            )),
+            row.tip_oid
+                .is_some()
+                .then_some((ManagementAction::OpenHealthGraph(index), copy::HEALTH_OPEN_GRAPH)),
+            (!is_base(report, &row.branch_name))
+                .then_some((ManagementAction::SetHealthBase(index), copy::HEALTH_SET_BASE)),
+            removable.then_some((ManagementAction::RemoveBranch(index), copy::HEALTH_REMOVE)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     }
 }

@@ -1266,6 +1266,21 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn mutate_each(
+        &self,
+        path: PathBuf,
+        operations: Vec<MutationOperation>,
+    ) -> RuntimeFuture<Vec<Result<MutationResult>>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let mut results = Vec::with_capacity(operations.len());
+            for operation in operations {
+                results.push(session.mutate(path.clone(), operation).await);
+            }
+            Ok(results)
+        })
+    }
+
     pub fn working_file(&self, path: PathBuf, file: String) -> RuntimeFuture<WorkingFileRead> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {

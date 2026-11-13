@@ -14,8 +14,8 @@ use crate::element_ids::MANAGEMENT_INPUT_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    BranchStart, DEFAULT_STALE_AFTER_DAYS, Listing, ManagementAction, ManagementInput,
-    ManagementModel, ManagementPlan, ManagementTab,
+    BranchStart, Listing, ManagementAction, ManagementBatch, ManagementInput, ManagementModel,
+    ManagementPlan, ManagementTab,
 };
 use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
 use crate::runtime::RuntimeFuture;
@@ -83,6 +83,33 @@ impl RepositoryView {
                     self.spawn_management_plan(plan, cx);
                 }
             }
+            ManagementAction::ToggleHealthSelection(index) => {
+                self.management.toggle_health_selection(index)
+            }
+            ManagementAction::RemoveSelected => self.management.request_selected_removal(),
+            ManagementAction::OpenHealthGraph(index) => match self.management.health_tip(index) {
+                Some(oid) => self.reveal_commit(&oid, cx),
+                None => self.refuse_management(copy::HEALTH_NO_TIP, cx),
+            },
+            ManagementAction::SetHealthBase(index) => {
+                let chosen = match &self.state {
+                    RepositoryState::Ready(data) => {
+                        self.management.choose_base(index, &data.branches)
+                    }
+                    _ => false,
+                };
+                if chosen {
+                    self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx);
+                } else {
+                    self.refuse_management(copy::HEALTH_BASE_UNKNOWN, cx);
+                }
+            }
+            ManagementAction::SetStaleDays => match self.management.apply_stale_days() {
+                Ok(()) => {
+                    self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx)
+                }
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             ManagementAction::ApplyStash(index) => {
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => {
@@ -143,12 +170,19 @@ impl RepositoryView {
                     cx.notify();
                     return;
                 }
-                let plan = match &self.state {
-                    RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
-                    _ => None,
-                };
-                if let Some(plan) = plan {
-                    self.spawn_management_plan(plan, cx);
+                if let Some(selected) = self.management.confirm_selected_removal() {
+                    match selected {
+                        Ok(batch) => self.spawn_management_batch(batch, cx),
+                        Err(refusal) => self.refuse_management(refusal.line(), cx),
+                    }
+                } else {
+                    let plan = match &self.state {
+                        RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
+                        _ => None,
+                    };
+                    if let Some(plan) = plan {
+                        self.spawn_management_plan(plan, cx);
+                    }
                 }
             }
             ManagementAction::Cancel => self.management.cancel(),
@@ -166,9 +200,11 @@ impl RepositoryView {
             | ManagementTab::Remotes => {}
             ManagementTab::BranchHealth => {
                 let base = match &self.state {
-                    RepositoryState::Ready(data) => {
-                        data.head_branch().map(|branch| branch.full_name.clone())
-                    }
+                    RepositoryState::Ready(data) => self
+                        .management
+                        .health_base()
+                        .map(str::to_owned)
+                        .or_else(|| data.head_branch().map(|branch| branch.full_name.clone())),
                     _ => None,
                 };
                 match base {
@@ -176,7 +212,7 @@ impl RepositoryView {
                         let reading = self.runtime.branch_hygiene(
                             self.path.clone(),
                             base_ref,
-                            DEFAULT_STALE_AFTER_DAYS,
+                            self.management.stale_after_days(),
                         );
                         self.spawn_management_read(
                             copy::JOB_LOADING_BRANCH_HEALTH,
@@ -280,28 +316,40 @@ impl RepositoryView {
     }
 
     fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
-        let ManagementPlan { operation, job, failure } = plan;
-        let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
+        self.spawn_management_batch(plan.into(), cx);
+    }
+
+    fn spawn_management_batch(&mut self, batch: ManagementBatch, cx: &mut Context<Self>) {
+        let ManagementBatch { operations, job, failure } = batch;
+        let working = self.runtime.mutate_each(self.path.clone(), operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(results) => {
-                        if results.iter().any(left_staged_paths) {
+                view.update(cx, |view, cx| {
+                    let results = match outcome {
+                        Ok(results) => results,
+                        Err(error) => vec![Err(error)],
+                    };
+                    let mut failed = false;
+                    for error in results.iter().filter_map(|result| result.as_ref().err()) {
+                        failed = true;
+                        view.report_operation_error(failure, error, cx);
+                    }
+                    if !failed {
+                        if results.iter().flatten().any(left_staged_paths) {
                             view.refuse_management(copy::WORKTREES_PRUNE_UNRECOVERED, cx);
                         }
                         view.announce(copy::MANAGEMENT_DONE, cx);
                         view.management.set_draft(String::new());
-                        view.reload(cx);
-                        if let Some(tab) =
-                            view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
-                        {
-                            view.load_management(tab, cx);
-                        }
                     }
-                    Err(error) => view.report_operation_error(failure, &error, cx),
+                    view.reload(cx);
+                    if let Some(tab) =
+                        view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
+                    {
+                        view.load_management(tab, cx);
+                    }
                 });
             }
         })

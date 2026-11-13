@@ -71,6 +71,10 @@ pub fn pull_refusal(reason: &str) -> String {
     format!("{PULL_REFUSED}: {reason}")
 }
 
+pub fn remote_failure_detail(remote: &str, error: &impl std::fmt::Display) -> String {
+    format!("{remote}: {error}")
+}
+
 pub fn fetch_done(remote: &str, updates: usize) -> String {
     format!("Fetched {remote}: {updates} reference updates")
 }

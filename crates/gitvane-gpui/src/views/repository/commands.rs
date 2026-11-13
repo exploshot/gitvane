@@ -3,18 +3,19 @@ use std::rc::Rc;
 
 use gpui::{App, AsyncApp, Context, Div, Entity, WeakEntity};
 use shared_errors::{Error, Result};
-use shared_types::{PullStatus, RemoteEntry, RepositoryCommandOptions};
+use shared_types::{JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
+use workspace_runtime::jobs::named_job_for_scope;
 use workspace_runtime::transport::TransportResult;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
-use crate::model::{
-    CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable, pull_job_id,
-};
+use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
 use crate::organisms::{CommandHandler, command_options_panel};
 use crate::runtime::RepositoryRuntime;
+
+const PULL_SCHEDULER_JOB: &str = "repository-pull";
 
 impl RepositoryView {
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
@@ -106,11 +107,24 @@ impl RepositoryView {
         error: &Error,
         cx: &mut Context<Self>,
     ) {
+        self.report_command_failure(summary, None, error, cx);
+    }
+
+    fn report_command_failure(
+        &mut self,
+        summary: &'static str,
+        remote: Option<&str>,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(reason) = command_unavailable(error) {
             self.mark_unavailable(reason);
         }
-        self.messages
-            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+        let detail = match remote {
+            Some(remote) => copy::remote_failure_detail(remote, error),
+            None => error.to_string(),
+        };
+        self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
         cx.notify();
     }
 
@@ -122,8 +136,22 @@ impl RepositoryView {
     ) {
         let saving =
             save.map(|options| self.runtime.set_command_options(self.path.clone(), options));
-        let pull_job = plans.iter().any(|plan| plan.kind == CommandKind::Pull).then(|| {
-            let canceller = pull_canceller(self.runtime.clone(), self.messages.clone());
+        let scheduler_job = match plans
+            .iter()
+            .any(|plan| plan.kind == CommandKind::Pull)
+            .then(|| named_job_for_scope(PULL_SCHEDULER_JOB, &self.path))
+            .transpose()
+        {
+            Ok(job) => job,
+            Err(error) => {
+                self.commands.finish();
+                self.report_command_error(CommandKind::Pull.failure(&error), &error, cx);
+                return;
+            }
+        };
+        let pull_job = scheduler_job.clone().map(|scheduler_job| {
+            let canceller =
+                pull_canceller(self.runtime.clone(), self.messages.clone(), scheduler_job);
             self.jobs.update(cx, |jobs, cx| {
                 jobs.start_cancellable(CommandKind::Pull.job(), canceller, cx)
             })
@@ -156,11 +184,16 @@ impl RepositoryView {
             }
             let mut settled = Vec::new();
             for plan in plans {
-                let step = TransportStep { runtime: &runtime, path: &path, pull_job };
+                let step = TransportStep {
+                    runtime: &runtime,
+                    path: &path,
+                    pull_job,
+                    scheduler_job: scheduler_job.as_ref(),
+                };
                 let (outcome, warning) = step.run(&plan, &jobs, &messages, cx).await;
-                let failed = outcome.is_err();
+                let stop = outcome.is_err() && plan.kind != CommandKind::Fetch;
                 settled.push((plan, outcome, warning));
-                if failed {
+                if stop {
                     break;
                 }
             }
@@ -222,7 +255,8 @@ impl RepositoryView {
                 true
             }
             Err(error) => {
-                self.report_command_error(plan.kind.failure(&error), &error, cx);
+                let remote = plan.remote().filter(|_| plan.kind == CommandKind::Fetch);
+                self.report_command_failure(plan.kind.failure(&error), remote, &error, cx);
                 false
             }
         }
@@ -255,6 +289,7 @@ struct TransportStep<'a> {
     runtime: &'a RepositoryRuntime,
     path: &'a Path,
     pull_job: Option<u64>,
+    scheduler_job: Option<&'a JobId>,
 }
 
 impl TransportStep<'_> {
@@ -269,8 +304,7 @@ impl TransportStep<'_> {
             Some(job) => job,
             None => jobs.update(cx, |jobs, cx| jobs.start(plan.kind.job(), cx)),
         };
-        let scheduler_job =
-            self.pull_job.filter(|_| plan.kind == CommandKind::Pull).map(pull_job_id);
+        let scheduler_job = self.scheduler_job.filter(|_| plan.kind == CommandKind::Pull).cloned();
         let settlement =
             self.runtime.transport(self.path.to_path_buf(), plan.operation.clone(), scheduler_job);
         let (outcome, warning) = match settlement.await {
@@ -293,9 +327,13 @@ fn job_outcome(outcome: &Result<TransportResult>) -> JobOutcome {
     }
 }
 
-fn pull_canceller(runtime: RepositoryRuntime, messages: Entity<MessageCentre>) -> JobCanceller {
-    Rc::new(move |job, cx: &mut App| {
-        let cancelling = runtime.cancel_job(pull_job_id(job));
+fn pull_canceller(
+    runtime: RepositoryRuntime,
+    messages: Entity<MessageCentre>,
+    scheduler_job: JobId,
+) -> JobCanceller {
+    Rc::new(move |_, cx: &mut App| {
+        let cancelling = runtime.cancel_job(scheduler_job.clone());
         let messages = messages.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Err(error) = cancelling.await {

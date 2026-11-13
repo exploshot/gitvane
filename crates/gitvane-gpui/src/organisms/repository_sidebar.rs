@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{App, Div, ScrollHandle, Stateful, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, surface};
 use crate::copy;
@@ -15,8 +15,8 @@ use crate::model::{
     folder_scope, sticky_section,
 };
 use crate::molecules::{
-    ContextRequest, HeaderButton, empty_state, head_chip, ref_folder_row, ref_row, remote_heading,
-    section_header, sidebar_header,
+    ContextRequest, HeaderButton, empty_state, group_heading, head_chip, ref_folder_row, ref_row,
+    remote_fetch_button, section_header, sidebar_header,
 };
 use crate::theme;
 
@@ -48,23 +48,18 @@ fn leaf_row(
     ))
 }
 
-fn group_heading(
+fn heading_row(
     kind: RefSectionKind,
     heading: &str,
     can_fetch: bool,
     actions: &SidebarActions,
 ) -> Div {
-    if kind != RefSectionKind::Remotes {
-        return div()
-            .px(px(theme::PANEL_PADDING_X_PX))
-            .py_1()
-            .text_xs()
-            .text_color(rgb(theme::palette().text_muted))
-            .child(SharedString::from(heading.to_owned()));
-    }
-    let fetch = Rc::clone(&actions.fetch_remote);
-    let remote = heading.to_owned();
-    remote_heading(heading, can_fetch, move |_, _, cx| fetch(&remote, cx))
+    let fetch = (kind == RefSectionKind::Remotes).then(|| {
+        let fetch = Rc::clone(&actions.fetch_remote);
+        let remote = heading.to_owned();
+        remote_fetch_button(heading, can_fetch, move |_, _, cx| fetch(&remote, cx))
+    });
+    group_heading(heading, fetch)
 }
 
 fn group(
@@ -74,10 +69,8 @@ fn group(
     actions: &SidebarActions,
 ) -> Div {
     let indented = group.heading.is_some();
-    let heading = group
-        .heading
-        .as_ref()
-        .map(|heading| group_heading(kind, heading, frame.can_fetch, actions));
+    let heading =
+        group.heading.as_ref().map(|heading| heading_row(kind, heading, frame.can_fetch, actions));
     let rows = if FOLDED_SECTIONS.contains(&kind) {
         let scope = folder_scope(kind.title(), group.heading.as_deref());
         fold_rows(&scope, &group.rows, frame.collapsed_folders)

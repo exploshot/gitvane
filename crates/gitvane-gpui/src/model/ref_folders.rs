@@ -21,7 +21,10 @@ pub enum RefEntry {
 }
 
 pub fn folder_scope(section: &str, heading: Option<&str>) -> String {
-    format!("{section}{SCOPE_SEPARATOR}{}", heading.unwrap_or_default())
+    match heading {
+        Some(heading) => format!("{section}{SCOPE_SEPARATOR}{heading}"),
+        None => section.to_owned(),
+    }
 }
 
 pub fn fold_rows(scope: &str, rows: &[RefRowView], collapsed: &HashSet<String>) -> Vec<RefEntry> {

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use shared_errors::{Error, Result};
 use shared_types::{
-    FetchOutcome, FetchRequest, JobId, PullOutcome, PullPolicy, PullRefusalReason, PullRequest,
+    FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest,
     PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry, RepositoryCommandOptions,
     RepositoryEndpoint, RepositoryUnavailableReason, parse_repository_endpoint,
 };
@@ -21,8 +21,6 @@ type Planned<T> = std::result::Result<T, CommandRefusal>;
 const DEFAULT_REMOTE: &str = "origin";
 const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
-const PULL_JOB_QUERY_PREFIX: &str = "repository-pull:";
-const JOB_SEQUENCE: u32 = 0;
 const SIDEBAR_FETCH_PRUNE: bool = true;
 const SIDEBAR_FETCH_TAGS: bool = true;
 const REASON_PATH_NOT_UTF8: &str = "path is not valid UTF-8";
@@ -421,6 +419,10 @@ pub struct CommandPlan {
 }
 
 impl CommandPlan {
+    pub fn remote(&self) -> Option<&str> {
+        self.remote.as_deref()
+    }
+
     pub fn report(&self, result: TransportResult) -> Result<CommandReport> {
         match (self.kind, result) {
             (CommandKind::Fetch, TransportResult::Fetch(outcome)) => self.fetch_report(outcome),
@@ -690,10 +692,6 @@ fn fetch_plan(remote_name: String, prune: bool, download_tags: bool) -> CommandP
         remotes: Vec::new(),
         policy: None,
     }
-}
-
-pub fn pull_job_id(background_job: u64) -> JobId {
-    JobId { query_key: format!("{PULL_JOB_QUERY_PREFIX}{background_job}"), sequence: JOB_SEQUENCE }
 }
 
 fn build_plan(

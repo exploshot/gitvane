@@ -34,13 +34,13 @@ pub fn ref_folder_row(
     pressable(row, ref_folder_id(&folder.key), true, on_toggle)
 }
 
-pub fn remote_heading(
+pub fn remote_fetch_button(
     remote: &str,
     enabled: bool,
     on_fetch: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
+) -> Stateful<Div> {
     let selector = remote_fetch_selector(remote);
-    let fetch = pressable(
+    pressable(
         div()
             .flex()
             .flex_none()
@@ -55,7 +55,10 @@ pub fn remote_heading(
     )
     .debug_selector(move || selector)
     .tooltip(text_tooltip(copy::sidebar_fetch_remote(remote)))
-    .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)));
+    .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)))
+}
+
+pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
     div()
         .flex()
         .items_center()
@@ -63,6 +66,6 @@ pub fn remote_heading(
         .py_1()
         .text_xs()
         .text_color(rgb(theme::palette().text_muted))
-        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(remote.to_owned())))
-        .child(fetch)
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label.to_owned())))
+        .children(action)
 }

@@ -27,6 +27,7 @@ mod insight_charts;
 mod inspection_row;
 mod managed_row;
 mod menu_row;
+mod message_card;
 mod messages_trigger;
 mod mode_pill;
 mod option_row;
@@ -84,6 +85,9 @@ pub use insight_charts::{
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use managed_row::managed_row;
 pub use menu_row::{ContextRequest, menu_row};
+pub use message_card::{
+    MessageCardProps, message_card, message_detail, message_dismiss, message_text,
+};
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
 pub use option_row::{muted_row, option_row, recovery_row};

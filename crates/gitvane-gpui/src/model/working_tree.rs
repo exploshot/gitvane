@@ -134,12 +134,12 @@ pub enum WorkingStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum WorkingEffect {
     Stale,
     Applied,
     Unavailable,
-    Failed(String),
+    Failed(shared_errors::Error),
 }
 
 type PathOperation = fn(String) -> MutationOperation;
@@ -326,7 +326,7 @@ impl WorkingTreeModel {
                 None => {
                     self.clear();
                     self.status = WorkingStatus::Failed;
-                    WorkingEffect::Failed(error.to_string())
+                    WorkingEffect::Failed(error)
                 }
             },
         }

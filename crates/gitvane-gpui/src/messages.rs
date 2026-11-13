@@ -79,8 +79,8 @@ pub struct MessageKey {
     pub code: Option<String>,
 }
 
-pub fn worktree_status_key(path: &str) -> MessageKey {
-    MessageKey { group: path.to_owned(), kind: MessageKind::WorktreeStatusFailed, code: None }
+fn is_worktree_status(key: &MessageKey, path: &str) -> bool {
+    key.group == path && key.kind == MessageKind::WorktreeStatusFailed
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -475,29 +475,45 @@ impl MessageCentre {
         failure: &WorktreeFailure,
         cx: &mut Context<Self>,
     ) {
-        let key = worktree_status_key(path);
         match failure {
-            WorktreeFailure::Unreadable(detail) => self.push_keyed_in(
-                key,
-                MessageSeverity::Error,
-                Some(repository),
-                copy::WORKTREE_STATUS_FAILED,
-                Some(detail.clone()),
-                cx,
-            ),
-            WorktreeFailure::Gone | WorktreeFailure::Unavailable(_) => self.dismiss_key(&key, cx),
+            WorktreeFailure::Unreadable { code, detail } => {
+                self.dismiss_matching(
+                    |key| is_worktree_status(key, path) && key.code.as_deref() != Some(*code),
+                    cx,
+                );
+                let key = MessageKey {
+                    group: path.to_owned(),
+                    kind: MessageKind::WorktreeStatusFailed,
+                    code: Some((*code).to_owned()),
+                };
+                self.push_keyed_in(
+                    key,
+                    MessageSeverity::Error,
+                    Some(repository),
+                    copy::WORKTREE_STATUS_FAILED,
+                    Some(detail.clone()),
+                    cx,
+                );
+            }
+            WorktreeFailure::Gone | WorktreeFailure::Unavailable(_) => {
+                self.dismiss_worktree_status(path, cx)
+            }
         }
     }
 
-    pub fn clear_worktree_status(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.dismiss_key(&worktree_status_key(path), cx);
+    pub fn dismiss_worktree_status(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.dismiss_matching(|key| is_worktree_status(key, path), cx);
     }
 
     pub fn dismiss_key(&mut self, key: &MessageKey, cx: &mut Context<Self>) {
+        self.dismiss_matching(|candidate| candidate == key, cx);
+    }
+
+    fn dismiss_matching(&mut self, matches: impl Fn(&MessageKey) -> bool, cx: &mut Context<Self>) {
         let dismissed = self
             .entries
             .iter()
-            .filter(|message| message.key.as_ref() == Some(key))
+            .filter(|message| message.key.as_ref().is_some_and(&matches))
             .map(|message| message.id)
             .collect::<Vec<_>>();
         self.entries.retain(|message| !dismissed.contains(&message.id));

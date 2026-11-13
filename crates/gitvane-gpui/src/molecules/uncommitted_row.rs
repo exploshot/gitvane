@@ -8,9 +8,9 @@ use crate::copy;
 use crate::element_ids::{
     uncommitted_count_selector, uncommitted_counts_selector, uncommitted_current_selector,
     uncommitted_name_selector, uncommitted_open_id, uncommitted_open_selector, uncommitted_row_id,
-    uncommitted_row_selector,
+    uncommitted_row_selector, uncommitted_unavailable_selector,
 };
-use crate::model::{ChangeCounts, GraphColumn, GraphColumns, WorktreeRowView};
+use crate::model::{ChangeCounts, GraphColumn, GraphColumns, WorktreeReadout, WorktreeRowView};
 use crate::molecules::{graph_cell, graph_row_states};
 use crate::theme;
 
@@ -116,6 +116,16 @@ fn current_marker(path: &str) -> Div {
         .child(SharedString::from(copy::GRAPH_WIP_CURRENT))
 }
 
+fn unavailable_marker(path: &str) -> Div {
+    let selector = uncommitted_unavailable_selector(path);
+    div()
+        .debug_selector(move || selector)
+        .truncate()
+        .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+        .text_color(rgb(theme::palette().warning))
+        .child(SharedString::from(copy::GRAPH_WIP_UNAVAILABLE))
+}
+
 pub struct UncommittedRowHandlers {
     pub select: ClickHandler,
     pub open: ClickHandler,
@@ -159,7 +169,10 @@ pub fn uncommitted_row(
                 .gap(px(theme::GRAPH_WIP_GAP_PX))
                 .overflow_hidden()
                 .child(badge(SharedString::from(copy::GRAPH_WIP_LABEL), BadgeTone::Warning))
-                .child(counts_cell(path, worktree.counts))
+                .child(match worktree.readout {
+                    WorktreeReadout::Counts(counts) => counts_cell(path, counts),
+                    WorktreeReadout::Unavailable => unavailable_marker(path),
+                })
                 .child(action),
         )
         .child(

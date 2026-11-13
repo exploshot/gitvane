@@ -14,6 +14,7 @@ const SIBLING_ORDER_ATTEMPTS: usize = 32;
 const EXPECTED_SIBLING_GRANTS: usize = 2;
 const LINKED_NAME: &str = "linked";
 const FRESH_NAME: &str = "fresh";
+const ALIAS_NAME: &str = "alias";
 const CORRUPT_HEAD: &str = "corrupt";
 
 #[test]
@@ -57,14 +58,12 @@ fn a_path_that_is_not_a_worktree_of_the_repository_is_refused_access() {
     grant(&scope, &main);
     assert!(scope.admit(&linked).is_ok());
     let refused = [unrelated, removed, nested];
-    assert_eq!(refused.len(), 3);
-    for path in &refused {
-        assert!(
-            matches!(scope.admit(path), Err(Error::RepositoryNotInSession { .. })),
-            "{}",
-            path.display()
-        );
-    }
+    let refusals = refused
+        .iter()
+        .filter(|path| matches!(scope.admit(path), Err(Error::RepositoryNotInSession { .. })))
+        .count();
+    assert!(refusals > 0);
+    assert_eq!(refusals, refused.len());
 }
 
 #[test]
@@ -434,4 +433,29 @@ fn opening_a_registered_worktree_ignores_an_unavailable_granted_sibling() {
 
         assert!(admitted.is_ok(), "fresh sibling must be admitted, got {:?}", admitted.err());
     }
+}
+
+#[test]
+fn a_listed_worktree_recorded_through_a_symlink_is_admitted_and_stays_admitted() {
+    let (root, main, linked) = fixture();
+    let alias = root.path().join(ALIAS_NAME);
+    std::os::unix::fs::symlink(&linked, &alias).expect("alias symlink");
+    std::fs::write(
+        main.join(".git").join("worktrees").join(LINKED_NAME).join("gitdir"),
+        format!("{}\n", alias.join(".git").display()),
+    )
+    .expect("record the aliased worktree path");
+    let listed = git_engine::list_worktrees(main.to_str().expect("main path")).expect("listing");
+    let listed_paths = listed.iter().map(|worktree| Path::new(&worktree.path)).collect::<Vec<_>>();
+    assert!(listed_paths.len() >= EXPECTED_WORKTREES);
+    assert!(listed_paths.contains(&alias.as_path()));
+    assert_ne!(alias.canonicalize().expect("canonical alias"), alias);
+
+    let scope = RepositoryScope::default();
+    grant(&scope, &main);
+
+    let first = scope.admit(&alias);
+    assert!(first.is_ok(), "first admission of a listed worktree, got {:?}", first.err());
+    let again = scope.admit(&alias);
+    assert!(again.is_ok(), "re-admission of a granted worktree, got {:?}", again.err());
 }

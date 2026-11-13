@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::time::Duration;
 
 use shared_errors::Error;
@@ -13,17 +14,25 @@ pub const WORKTREE_RETRY_CAP: Duration = Duration::from_secs(60);
 pub enum WorktreeFailure {
     Gone,
     Unavailable(RepositoryUnavailableReason),
-    Unreadable(String),
+    Unreadable { code: &'static str, detail: String },
 }
 
 impl WorktreeFailure {
-    pub fn classify(error: &Error, gone_from_disk: bool) -> Self {
-        if gone_from_disk {
+    pub fn classify(error: &Error, path: &Path) -> Self {
+        if matches!(path.try_exists(), Ok(false)) {
             return Self::Gone;
         }
         match unavailable_reason(error) {
             Some(reason) => Self::Unavailable(reason),
-            None => Self::Unreadable(error.to_string()),
+            None => Self::Unreadable { code: error.code(), detail: error.to_string() },
+        }
+    }
+
+    pub fn unavailable_reason(&self) -> Option<RepositoryUnavailableReason> {
+        match self {
+            Self::Gone => Some(RepositoryUnavailableReason::Missing),
+            Self::Unavailable(reason) => Some(*reason),
+            Self::Unreadable { .. } => None,
         }
     }
 }
@@ -44,15 +53,16 @@ struct Failing {
 #[derive(Debug, Default)]
 pub struct WorktreeHealth {
     failing: BTreeMap<String, Failing>,
+    targets: BTreeSet<String>,
 }
 
 impl WorktreeHealth {
-    pub fn is_failing(&self, path: &str) -> bool {
+    pub fn awaiting_retry(&self, path: &str) -> bool {
         self.failing.contains_key(path)
     }
 
-    pub fn awaiting_retry(&self, path: &str) -> bool {
-        self.failing.get(path).is_some_and(|failing| failing.retry_pending)
+    pub fn is_target(&self, path: &str) -> bool {
+        self.targets.contains(path)
     }
 
     pub fn failed(&mut self, path: String) -> Duration {
@@ -76,9 +86,14 @@ impl WorktreeHealth {
         self.failing.remove(path).is_some()
     }
 
-    pub fn forget_unlisted(&mut self, listed: &[String]) -> Vec<String> {
-        let gone =
-            self.failing.keys().filter(|path| !listed.contains(path)).cloned().collect::<Vec<_>>();
+    pub fn retarget(&mut self, listed: &[String]) -> Vec<String> {
+        self.targets = listed.iter().cloned().collect();
+        let gone = self
+            .failing
+            .keys()
+            .filter(|path| !self.targets.contains(*path))
+            .cloned()
+            .collect::<Vec<_>>();
         for path in &gone {
             self.failing.remove(path);
         }

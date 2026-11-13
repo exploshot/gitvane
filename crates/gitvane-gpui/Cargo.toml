@@ -231,3 +231,7 @@ path = "tests/worktree_inspection.rs"
 [[test]]
 name = "worktree_health"
 path = "tests/worktree_health.rs"
+
+[[test]]
+name = "worktree_health_mounted"
+path = "tests/worktree_health_mounted.rs"

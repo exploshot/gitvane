@@ -112,6 +112,7 @@ pub fn relative_elapsed(amount: i64, suffix: &str) -> String {
 }
 pub const GRAPH_WIP_LABEL: &str = "WIP";
 pub const GRAPH_WIP_CURRENT: &str = "Current workspace";
+pub const GRAPH_WIP_UNAVAILABLE: &str = "Unavailable";
 pub const GRAPH_WIP_CONFLICTED: &str = "!";
 pub const GRAPH_WIP_MODIFIED: &str = "M";
 pub const GRAPH_WIP_ADDED: &str = "+";

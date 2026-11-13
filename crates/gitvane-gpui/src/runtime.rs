@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
@@ -45,6 +45,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
@@ -373,6 +374,22 @@ impl DashboardRuntime {
     }
 }
 
+fn resolve_run_services(
+    cell: &OnceLock<Arc<RunServices>>,
+    session: &DashboardSession,
+) -> Result<Arc<RunServices>> {
+    if let Some(services) = cell.get() {
+        return Ok(Arc::clone(services));
+    }
+    let built = gitvane_core::agent_run_setup::build_local_run_services(
+        session.store(),
+        session.repository_scope(),
+        session.scheduler(),
+        gitvane_core::agent_run_setup::discover_packaged_resource_directory(),
+    )?;
+    Ok(Arc::clone(cell.get_or_init(|| built)))
+}
+
 #[derive(Clone)]
 pub struct RepositoryRuntime {
     handle: Handle,
@@ -382,6 +399,7 @@ pub struct RepositoryRuntime {
     providers: Option<RepositoryProviders>,
     dependencies: Option<Arc<DependencySource>>,
     preview: Option<Arc<PreviewHost>>,
+    run_services: Arc<OnceLock<Arc<RunServices>>>,
 }
 
 struct DependencySource {
@@ -455,7 +473,12 @@ impl RepositoryRuntime {
             providers: None,
             dependencies: None,
             preview: None,
+            run_services: Arc::new(OnceLock::new()),
         }
+    }
+
+    pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {
+        resolve_run_services(&self.run_services, &self.session)
     }
 
     pub fn with_dependency_insights(

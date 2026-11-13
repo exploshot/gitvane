@@ -145,9 +145,7 @@ fn body_content(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     match body {
-        RepositoryPullRequestsBody::Loading => {
-            div().child(empty_state(copy::REPO_PR_LOADING, None, REPO_PR_NOTICE_SELECTOR))
-        }
+        RepositoryPullRequestsBody::Loading => div(),
         RepositoryPullRequestsBody::Notice { line, detail } => div()
             .child(empty_state(line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),

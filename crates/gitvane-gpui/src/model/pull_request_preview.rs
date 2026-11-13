@@ -35,7 +35,6 @@ pub struct PreviewPanelView {
     pub number: u64,
     pub notice: Option<&'static str>,
     pub phase: Option<&'static str>,
-    pub failure: Option<&'static str>,
     pub endpoint: Option<String>,
     pub commands: Vec<String>,
     pub logs: Vec<String>,
@@ -272,6 +271,22 @@ impl PreviewModel {
         }
     }
 
+    pub fn shows(&self, number: u64) -> bool {
+        self.number == Some(number)
+    }
+
+    pub fn unavailable_message(&self) -> Option<&'static str> {
+        match self.body.as_ref()? {
+            PreviewBody::Unavailable(reason) => Some(unavailable_line(*reason)),
+            PreviewBody::Open(opened) => match &opened.session {
+                PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
+                PreviewSessionOutcome::Session(session) => session.failure.map(failure_line),
+                PreviewSessionOutcome::Absent => None,
+            },
+            PreviewBody::Opening => None,
+        }
+    }
+
     pub fn panel(&self, selected: Option<u64>) -> Option<PreviewPanelView> {
         let number =
             self.number.or_else(|| selected.filter(|number| self.targets.contains_key(number)))?;
@@ -282,8 +297,8 @@ impl PreviewModel {
         };
         view.can_close = true;
         match body {
-            PreviewBody::Opening => view.notice = Some(copy::PREVIEW_OPENING),
-            PreviewBody::Unavailable(reason) => view.notice = Some(unavailable_line(*reason)),
+            PreviewBody::Opening => {}
+            PreviewBody::Unavailable(_) => view.notice = Some(copy::PREVIEW_UNAVAILABLE),
             PreviewBody::Open(opened) => self.fill_open(&mut view, opened),
         }
         Some(view)
@@ -325,15 +340,12 @@ impl PreviewModel {
         match &opened.session {
             PreviewSessionOutcome::Session(session) => {
                 view.phase = Some(phase_line(session.phase));
-                view.failure = session.failure.map(failure_line);
                 view.endpoint = session.endpoint.clone();
                 view.logs = log_tail(session);
                 view.dropped_log_bytes = session.dropped_log_bytes;
                 view.retry = session.phase == PreviewPhase::Failed;
             }
-            PreviewSessionOutcome::Unavailable(reason) => {
-                view.notice = Some(unavailable_line(*reason));
-            }
+            PreviewSessionOutcome::Unavailable(_) => view.notice = Some(copy::PREVIEW_UNAVAILABLE),
             PreviewSessionOutcome::Absent => {}
         }
     }

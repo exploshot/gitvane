@@ -51,13 +51,13 @@ fn desktop_mcp_host_binds_the_run_bus_and_cli_host_keeps_optional_bus() {
     let run_host = include_str!("../../crates/agent-mcp/src/run_host.rs");
     let desktop = include_str!("../src/agent_tooling_commands.rs");
     let conflict = include_str!("../../crates/cli/src/commands/agent_conflict.rs");
-    let review = include_str!("../../crates/cli/src/commands/review_local.rs");
+    let review = include_str!("../../crates/gitvane-core/src/agent_run_setup.rs");
     assert!(run_host.contains("bus.bind_run(grant.run_id(), grant.fence()).await?"));
     assert!(run_host.contains("GrantedToolExecutor::with_bus("));
     assert!(run_host.contains("None => GrantedToolExecutor::new(broker)"));
     assert!(desktop.contains("Some(bus)"));
     assert!(conflict.contains("Some(bus.clone())"));
-    assert!(review.contains("None,"));
+    assert!(review.contains("bus: None"));
 }
 
 #[cfg(feature = "mcp-bridge")]

@@ -63,7 +63,7 @@ fn segment(segment: Segment) -> AnyElement {
 }
 
 pub fn segmented_control(segments: Vec<Segment>) -> Div {
-    tab_track(segments.into_iter().map(segment).collect())
+    tab_track(segments.into_iter().map(segment).collect()).flex_wrap().max_w_full()
 }
 
 pub fn switcher_button(

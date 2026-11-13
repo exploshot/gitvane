@@ -1602,7 +1602,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private repositoryScopeAudit(clippied: Container): Container {
     return this.rustTestContainer(clippied)
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', SCOPE_AUDIT_PACKAGE, '--test', SCOPE_AUDIT_TEST_TARGET, '--', SCOPE_AUDIT_FILTER])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', SCOPE_AUDIT_PACKAGE, '--test', SCOPE_AUDIT_TEST_TARGET, '--no-fail-fast', '--', SCOPE_AUDIT_FILTER])
   }
 
   private laneGateSteps(clippied: Container, lane: LaneGate): Container {

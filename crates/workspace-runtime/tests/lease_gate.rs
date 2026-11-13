@@ -29,9 +29,7 @@ use workspace_runtime::repository_scope::{
 const REF_ONLY_BRANCH: &str = "ref-only-target";
 const LEASED_SIBLING: &str = "agent-leased-sibling";
 const IDLE_OWN_WORKTREE_BRANCH: &str = "idle-own-worktree";
-#[path = "support/stored_devices.rs"]
-mod stored_devices;
-use stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
+use crate::stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
 
 const MINIMUM_WORKTREE_POPULATION: usize = 3;
 const INCUMBENT_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";

@@ -22,10 +22,7 @@ use workspace_runtime::repository_scope::{
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 #[cfg(feature = "lease-test-support")]
-#[path = "support/stored_devices.rs"]
-mod stored_devices;
-#[cfg(feature = "lease-test-support")]
-use stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
+use crate::stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
 
 #[cfg(feature = "lease-test-support")]
 type LeaseTestResult<T> = Result<T, Box<dyn std::error::Error>>;

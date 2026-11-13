@@ -214,6 +214,8 @@ mod settings_watch;
 mod source_registry;
 #[path = "../stack_mutation.rs"]
 mod stack_mutation;
+#[path = "../support/stored_devices.rs"]
+mod stored_devices;
 #[path = "../transport.rs"]
 mod transport;
 #[path = "../unix_millis.rs"]

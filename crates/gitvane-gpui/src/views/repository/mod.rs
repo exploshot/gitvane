@@ -979,8 +979,8 @@ impl RepositoryView {
         let Some(file) = self.detail.select(index) else {
             return;
         };
-        self.open_diff(cx);
         let title = file.title.clone();
+        self.open_diff(cx);
         self.scroll_to_file(&title, cx);
         cx.notify();
     }
@@ -1248,9 +1248,10 @@ impl RepositoryView {
         let Some(row) = self.shown_mut().select(index) else {
             return;
         };
-        self.open_diff(cx);
         let side = row.group;
-        self.pending_file = Some(row.entry.title.clone());
+        let title = row.entry.title.clone();
+        self.open_diff(cx);
+        self.pending_file = Some(title);
         self.clear_selection();
         self.load_working_diff(side, cx);
         cx.notify();

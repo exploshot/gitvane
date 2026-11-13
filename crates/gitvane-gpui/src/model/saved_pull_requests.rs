@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use shared_errors::{Error, Result};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{
@@ -5,6 +7,7 @@ use shared_types::pull_request_inbox::{
 };
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewRejectionDto,
+    SavedPrViewRejectionReason,
 };
 
 use super::form_focus::FieldFocus;
@@ -79,7 +82,6 @@ pub struct SavedRow {
     pub id: String,
     pub name: String,
     pub detail: String,
-    pub applicable: bool,
     pub editable: bool,
 }
 
@@ -177,6 +179,13 @@ impl ClauseField {
     }
 }
 
+fn rejection_detail(reason: &SavedPrViewRejectionReason) -> String {
+    match reason {
+        SavedPrViewRejectionReason::UnsupportedPredicate { predicate } => predicate.clone(),
+        SavedPrViewRejectionReason::Undecodable { detail } => detail.clone(),
+    }
+}
+
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
@@ -262,23 +271,26 @@ impl ViewEditor {
         self.clauses.push(Clause::blank());
     }
 
-    pub fn remove_clause(&mut self, index: usize) {
-        if index < self.clauses.len() {
-            self.clauses.remove(index);
-        }
+    fn clause_mut(&mut self, index: usize) -> Result<&mut Clause> {
+        self.clauses.get_mut(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING))
     }
 
-    pub fn set_field(&mut self, index: usize, field: ClauseField) {
-        if let Some(clause) = self.clauses.get_mut(index) {
-            clause.field = field;
-        }
+    pub fn remove_clause(&mut self, index: usize) -> Result<()> {
+        self.clause_mut(index)?;
+        self.clauses.remove(index);
+        Ok(())
+    }
+
+    pub fn set_field(&mut self, index: usize, field: ClauseField) -> Result<()> {
+        self.clause_mut(index)?.field = field;
         self.menu = None;
+        Ok(())
     }
 
-    pub fn toggle_negated(&mut self, index: usize) {
-        if let Some(clause) = self.clauses.get_mut(index) {
-            clause.negated = !clause.negated;
-        }
+    pub fn toggle_negated(&mut self, index: usize) -> Result<()> {
+        let clause = self.clause_mut(index)?;
+        clause.negated = !clause.negated;
+        Ok(())
     }
 
     pub fn query(&self) -> Result<PrQuery> {
@@ -314,11 +326,27 @@ pub struct SavedPullRequests {
     naming: Option<String>,
     confirming: Option<(SavedKind, String)>,
     editor: Option<ViewEditor>,
+    reported: HashSet<String>,
 }
 
 impl SavedPullRequests {
-    pub fn apply_snapshot(&mut self, snapshot: SavedSnapshot) {
+    pub fn apply_snapshot(&mut self, snapshot: SavedSnapshot) -> Vec<(String, String)> {
+        let filters = snapshot
+            .rejected_filters
+            .iter()
+            .map(|rejected| (SavedKind::Filter, &rejected.id, &rejected.name, &rejected.reason));
+        let views = snapshot
+            .rejected_views
+            .iter()
+            .map(|rejected| (SavedKind::View, &rejected.id, &rejected.name, &rejected.reason));
+        let mut fresh = Vec::new();
+        for (kind, id, name, reason) in filters.chain(views) {
+            if self.reported.insert(format!("{}-{id}", kind.slug())) {
+                fresh.push((copy::saved_rejected(kind.slug(), name), rejection_detail(reason)));
+            }
+        }
         self.snapshot = snapshot;
+        fresh
     }
 
     pub fn account_id(&self) -> Option<&str> {
@@ -333,34 +361,30 @@ impl SavedPullRequests {
         self.focus.set(field);
     }
 
-    pub fn text(&self, field: SavedField) -> &str {
+    pub fn text(&self, field: SavedField) -> Option<&str> {
         match (field, &self.editor) {
-            (SavedField::FilterName, _) => self.naming.as_deref().map_or("", |name| name),
-            (SavedField::ViewName, Some(editor)) => &editor.name,
-            (SavedField::Raw, Some(editor)) => editor.raw.as_deref().map_or("", |raw| raw),
+            (SavedField::FilterName, _) => self.naming.as_deref(),
+            (SavedField::ViewName, Some(editor)) => Some(&editor.name),
+            (SavedField::Raw, Some(editor)) => editor.raw.as_deref(),
             (SavedField::ClauseValue(index), Some(editor)) => {
-                editor.clauses.get(index).map_or("", |clause| clause.value.as_str())
+                editor.clauses.get(index).map(|clause| clause.value.as_str())
             }
-            (_, None) => "",
+            (_, None) => None,
         }
     }
 
-    pub fn set_text(&mut self, field: SavedField, text: String) {
-        match (field, &mut self.editor) {
-            (SavedField::FilterName, _) => {
-                if self.naming.is_some() {
-                    self.naming = Some(text);
-                }
-            }
-            (SavedField::ViewName, Some(editor)) => editor.name = text,
-            (SavedField::Raw, Some(editor)) => editor.raw = Some(text),
+    pub fn set_text(&mut self, field: SavedField, text: String) -> Result<()> {
+        let slot = match (field, &mut self.editor) {
+            (SavedField::FilterName, _) => self.naming.as_mut(),
+            (SavedField::ViewName, Some(editor)) => Some(&mut editor.name),
+            (SavedField::Raw, Some(editor)) => editor.raw.as_mut(),
             (SavedField::ClauseValue(index), Some(editor)) => {
-                if let Some(clause) = editor.clauses.get_mut(index) {
-                    clause.value = text;
-                }
+                editor.clauses.get_mut(index).map(|clause| &mut clause.value)
             }
-            (_, None) => {}
-        }
+            (_, None) => None,
+        };
+        *slot.ok_or_else(|| invalid(copy::SAVED_FIELD_MISSING))? = text;
+        Ok(())
     }
 
     pub fn rows(&self, kind: SavedKind) -> Vec<SavedRow> {
@@ -377,16 +401,8 @@ impl SavedPullRequests {
                     } else {
                         copy::SAVED_DRAFTS_HIDDEN.to_owned()
                     },
-                    applicable: true,
                     editable: false,
                 })
-                .chain(self.snapshot.rejected_filters.iter().map(|rejected| SavedRow {
-                    id: rejected.id.clone(),
-                    name: rejected.name.clone(),
-                    detail: copy::SAVED_UNSUPPORTED.to_owned(),
-                    applicable: false,
-                    editable: false,
-                }))
                 .collect(),
             SavedKind::View => self
                 .snapshot
@@ -396,16 +412,8 @@ impl SavedPullRequests {
                     id: entry.view.id.clone(),
                     name: entry.view.name.clone(),
                     detail: copy::saved_match_count(entry.matches.matched, entry.matches.truncated),
-                    applicable: true,
                     editable: true,
                 })
-                .chain(self.snapshot.rejected_views.iter().map(|rejected| SavedRow {
-                    id: rejected.id.clone(),
-                    name: rejected.name.clone(),
-                    detail: copy::SAVED_UNSUPPORTED.to_owned(),
-                    applicable: false,
-                    editable: false,
-                }))
                 .collect(),
         }
     }
@@ -449,14 +457,18 @@ impl SavedPullRequests {
         self.focus.set(None);
     }
 
-    pub fn filter_input(&mut self, filter: PrInboxFilter) -> Result<SavedPrInboxFilterInput> {
-        let name = self.naming.as_deref().map_or("", |name| name.trim()).to_owned();
+    pub fn filter_input(&self, filter: PrInboxFilter) -> Result<SavedPrInboxFilterInput> {
+        let name = self
+            .naming
+            .as_deref()
+            .ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?
+            .trim()
+            .to_owned();
         if name.is_empty() {
             return Err(invalid(copy::SAVED_NAME_REQUIRED));
         }
         let sort_order = i32::try_from(self.snapshot.filters.len())
             .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
-        self.cancel_naming();
         Ok(SavedPrInboxFilterInput { id: None, name, filter, sort_order })
     }
 

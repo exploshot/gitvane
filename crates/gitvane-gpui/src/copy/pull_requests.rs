@@ -61,7 +61,6 @@ pub const SAVED_ADD_CLAUSE: &str = "Add clause";
 pub const SAVED_REMOVE_CLAUSE: &str = "Remove";
 pub const SAVED_NEGATE: &str = "Not";
 pub const SAVED_DRAFTS_HIDDEN: &str = "Drafts hidden";
-pub const SAVED_UNSUPPORTED: &str = "Unsupported";
 pub const SAVED_DELETE_TITLE: &str = "Delete saved entry";
 pub const SAVED_DELETE_WARNING: &str = "This cannot be undone.";
 pub const SAVED_FIELD_STATE: &str = "State";
@@ -84,6 +83,8 @@ pub const SAVED_STATE_INVALID: &str = "State must be open, merged, closed or loc
 pub const SAVED_BOOLEAN_INVALID: &str = "Value must be true or false.";
 pub const SAVED_NO_CLAUSES: &str = "Add at least one clause.";
 pub const SAVED_NAME_REQUIRED: &str = "Enter a name first.";
+pub const SAVED_FIELD_MISSING: &str = "That field is no longer being edited";
+pub const SAVED_CLAUSE_MISSING: &str = "That clause no longer exists";
 pub const SAVED_VIEW_MISSING: &str = "The saved view no longer exists.";
 pub const SAVED_ORDER_UNREPRESENTABLE: &str = "Too many saved entries.";
 pub const SAVED_NO_ACCOUNT_FOR_SAVE: &str = "No provider account to save the view under.";
@@ -108,4 +109,8 @@ pub fn saved_preview(matched: u32, truncated: bool) -> String {
 
 pub fn pr_change_size(additions: i64, deletions: i64) -> String {
     format!("+{additions} −{deletions}")
+}
+
+pub fn saved_rejected(kind: &str, name: &str) -> String {
+    format!("Saved {kind} \"{name}\" is not supported")
 }

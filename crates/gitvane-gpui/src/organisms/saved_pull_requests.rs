@@ -4,16 +4,16 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, section_title, text_action, text_input,
-    toggle,
+    ActionHandler, action_button, action_click, muted_text, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    SAVED_ADD_CLAUSE_ID, SAVED_CLEAR_ID, SAVED_DELETE_CONFIRMATION, SAVED_DRAFTS_ID,
-    SAVED_EDITOR_CANCEL_ID, SAVED_EDITOR_SAVE_ID, SAVED_EDITOR_SELECTOR, SAVED_FILTER_NAME_ID,
-    SAVED_MATCH_ALL_ID, SAVED_MATCH_ANY_ID, SAVED_MODE_BUILDER_ID, SAVED_MODE_RAW_ID,
-    SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID, SAVED_NEW_VIEW_ID,
-    SAVED_PANEL_SELECTOR, SAVED_PREVIEW_ID, SAVED_RAW_ID, SAVED_SAVE_CURRENT_ID,
+    SAVED_ADD_CLAUSE_ID, SAVED_CLAUSE_FIELD_PART, SAVED_CLAUSE_NEGATE_PART,
+    SAVED_CLAUSE_REMOVE_PART, SAVED_CLAUSE_VALUE_PART, SAVED_CLEAR_ID, SAVED_DELETE_CONFIRMATION,
+    SAVED_DRAFTS_ID, SAVED_EDITOR_CANCEL_ID, SAVED_EDITOR_SAVE_ID, SAVED_EDITOR_SELECTOR,
+    SAVED_FILTER_NAME_ID, SAVED_MATCH_ALL_ID, SAVED_MATCH_ANY_ID, SAVED_MODE_BUILDER_ID,
+    SAVED_MODE_RAW_ID, SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID,
+    SAVED_NEW_VIEW_ID, SAVED_PANEL_SELECTOR, SAVED_PREVIEW_ID, SAVED_RAW_ID, SAVED_SAVE_CURRENT_ID,
     SAVED_VIEW_NAME_ID, saved_clause_id, saved_clause_option_id, saved_row_action_id,
     saved_row_selector,
 };
@@ -22,8 +22,8 @@ use crate::model::{
     ViewEditor,
 };
 use crate::molecules::{
-    DropdownAlign, FIELD_MIN_HEIGHT_PX, action_row, dropdown_host, labeled_input, menu_row,
-    mode_pill,
+    DropdownAlign, FIELD_MIN_HEIGHT_PX, action_row, dropdown_host, label_actions_row,
+    labeled_input, menu_row, mode_pill,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -42,6 +42,42 @@ pub struct SavedPanelView<'a> {
 fn tagged(button: Stateful<Div>, id: &str) -> Stateful<Div> {
     let selector = id.to_owned();
     button.debug_selector(move || selector)
+}
+
+fn button(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    enabled: bool,
+    action: SavedAction,
+    on_action: &SavedHandler,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let selector = id.to_string();
+    tagged(action_button(id, label, enabled, action_click(on_action, action)), &selector)
+}
+
+fn link(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    enabled: bool,
+    action: SavedAction,
+    on_action: &SavedHandler,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let selector = id.to_string();
+    tagged(text_action(id, label, enabled, action_click(on_action, action)), &selector)
+}
+
+type Pill = (&'static str, &'static str, bool, SavedAction);
+
+fn pills(options: [Pill; 2], on_action: &SavedHandler) -> Div {
+    div().flex().gap_2().children(options.into_iter().map(|(id, label, selected, action)| {
+        tagged(mode_pill(id, label, selected, action_click(on_action, action)), id)
+    }))
+}
+
+fn button_row(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    div().flex().gap_2().children(buttons)
 }
 
 fn field(
@@ -63,22 +99,18 @@ fn section_header(
     action_label: &'static str,
     action_id: &'static str,
     enabled: bool,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    action: SavedAction,
+    on_action: &SavedHandler,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(section_title(title))
-        .child(tagged(text_action(action_id, action_label, enabled, on_click), action_id))
+    label_actions_row(
+        title,
+        [link(action_id, action_label, enabled, action, on_action).into_any_element()],
+    )
 }
 
 fn saved_row(kind: SavedKind, row: &SavedRow, on_action: &SavedHandler) -> Div {
     let slug = kind.slug();
-    let mut actions = Vec::new();
-    if row.applicable {
-        actions.push((SavedAction::Apply(kind, row.id.clone()), copy::SAVED_APPLY));
-    }
+    let mut actions = vec![(SavedAction::Apply(kind, row.id.clone()), copy::SAVED_APPLY)];
     if row.editable {
         actions.push((SavedAction::Edit(row.id.clone()), copy::SAVED_EDIT));
     }
@@ -118,29 +150,22 @@ fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
             focused,
             action_click(on_action, SavedAction::Focus(SavedField::FilterName)),
         ))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(tagged(
-                    action_button(
-                        SAVED_NAMING_SUBMIT_ID,
-                        copy::SAVED_SAVE,
-                        true,
-                        action_click(on_action, SavedAction::SubmitNaming),
-                    ),
-                    SAVED_NAMING_SUBMIT_ID,
-                ))
-                .child(tagged(
-                    action_button(
-                        SAVED_NAMING_CANCEL_ID,
-                        copy::SAVED_CANCEL,
-                        true,
-                        action_click(on_action, SavedAction::CancelNaming),
-                    ),
-                    SAVED_NAMING_CANCEL_ID,
-                )),
-        )
+        .child(button_row([
+            button(
+                SAVED_NAMING_SUBMIT_ID,
+                copy::SAVED_SAVE,
+                true,
+                SavedAction::SubmitNaming,
+                on_action,
+            ),
+            button(
+                SAVED_NAMING_CANCEL_ID,
+                copy::SAVED_CANCEL,
+                true,
+                SavedAction::CancelNaming,
+                on_action,
+            ),
+        ]))
 }
 
 fn clause_menu(index: usize, on_action: &SavedHandler) -> AnyElement {
@@ -171,20 +196,16 @@ fn clause_row(
     focused: bool,
     on_action: &SavedHandler,
 ) -> Div {
-    let field_id = saved_clause_id(index, "field");
-    let negate_id = saved_clause_id(index, "negate");
-    let value_id = saved_clause_id(index, "value");
-    let remove_id = saved_clause_id(index, "remove");
+    let negate_id = saved_clause_id(index, SAVED_CLAUSE_NEGATE_PART);
+    let value_id = saved_clause_id(index, SAVED_CLAUSE_VALUE_PART);
     let menu = (editor.menu == Some(index)).then(|| clause_menu(index, on_action));
     let dismiss = Rc::clone(on_action);
-    let trigger = tagged(
-        action_button(
-            field_id.clone(),
-            clause.field.label(),
-            true,
-            action_click(on_action, SavedAction::OpenMenu(index)),
-        ),
-        &field_id,
+    let trigger = button(
+        saved_clause_id(index, SAVED_CLAUSE_FIELD_PART),
+        clause.field.label(),
+        true,
+        SavedAction::OpenMenu(index),
+        on_action,
     );
     div()
         .flex()
@@ -223,40 +244,29 @@ fn clause_row(
                 &value_id,
             )),
         )
-        .child(tagged(
-            text_action(
-                remove_id.clone(),
-                copy::SAVED_REMOVE_CLAUSE,
-                true,
-                action_click(on_action, SavedAction::RemoveClause(index)),
-            ),
-            &remove_id,
+        .child(link(
+            saved_clause_id(index, SAVED_CLAUSE_REMOVE_PART),
+            copy::SAVED_REMOVE_CLAUSE,
+            true,
+            SavedAction::RemoveClause(index),
+            on_action,
         ))
 }
 
 fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHandler) -> Div {
     let combine = (editor.clauses.len() > 1).then(|| {
-        div()
-            .flex()
-            .gap_2()
-            .child(tagged(
-                mode_pill(
+        pills(
+            [
+                (
                     SAVED_MATCH_ALL_ID,
                     copy::SAVED_MATCH_ALL,
                     !editor.any,
-                    action_click(on_action, SavedAction::SetAny(false)),
+                    SavedAction::SetAny(false),
                 ),
-                SAVED_MATCH_ALL_ID,
-            ))
-            .child(tagged(
-                mode_pill(
-                    SAVED_MATCH_ANY_ID,
-                    copy::SAVED_MATCH_ANY,
-                    editor.any,
-                    action_click(on_action, SavedAction::SetAny(true)),
-                ),
-                SAVED_MATCH_ANY_ID,
-            ))
+                (SAVED_MATCH_ANY_ID, copy::SAVED_MATCH_ANY, editor.any, SavedAction::SetAny(true)),
+            ],
+            on_action,
+        )
     });
     div()
         .flex()
@@ -267,32 +277,26 @@ fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHand
             let focused = saved.focused() == Some(SavedField::ClauseValue(index));
             clause_row(index, clause, editor, focused, on_action)
         }))
-        .child(tagged(
-            text_action(
-                SAVED_ADD_CLAUSE_ID,
-                copy::SAVED_ADD_CLAUSE,
-                true,
-                action_click(on_action, SavedAction::AddClause),
-            ),
+        .child(link(
             SAVED_ADD_CLAUSE_ID,
+            copy::SAVED_ADD_CLAUSE,
+            true,
+            SavedAction::AddClause,
+            on_action,
         ))
 }
 
 fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHandler) -> Div {
     let raw = editor.raw.as_deref();
     let query = match raw {
-        Some(text) => div().child(
-            labeled_input(
-                SAVED_RAW_ID,
-                copy::SAVED_RAW_LABEL,
-                text,
-                copy::SAVED_RAW_PLACEHOLDER,
-                saved.focused() == Some(SavedField::Raw),
-                RAW_MIN_HEIGHT_PX,
-                action_click(on_action, SavedAction::Focus(SavedField::Raw)),
-            )
-            .debug_selector(|| SAVED_RAW_ID.to_owned()),
-        ),
+        Some(text) => div().child(field(
+            SAVED_RAW_ID,
+            copy::SAVED_RAW_LABEL,
+            text,
+            copy::SAVED_RAW_PLACEHOLDER,
+            saved.focused() == Some(SavedField::Raw),
+            action_click(on_action, SavedAction::Focus(SavedField::Raw)),
+        )),
         None => builder(saved, editor, on_action),
     };
     let preview =
@@ -314,78 +318,47 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
             saved.focused() == Some(SavedField::ViewName),
             action_click(on_action, SavedAction::Focus(SavedField::ViewName)),
         ))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(tagged(
-                    mode_pill(
-                        SAVED_MODE_BUILDER_ID,
-                        copy::SAVED_MODE_BUILDER,
-                        raw.is_none(),
-                        action_click(on_action, SavedAction::SetRaw(false)),
-                    ),
+        .child(pills(
+            [
+                (
                     SAVED_MODE_BUILDER_ID,
-                ))
-                .child(tagged(
-                    mode_pill(
-                        SAVED_MODE_RAW_ID,
-                        copy::SAVED_MODE_RAW,
-                        raw.is_some(),
-                        action_click(on_action, SavedAction::SetRaw(true)),
-                    ),
-                    SAVED_MODE_RAW_ID,
-                )),
-        )
+                    copy::SAVED_MODE_BUILDER,
+                    raw.is_none(),
+                    SavedAction::SetRaw(false),
+                ),
+                (SAVED_MODE_RAW_ID, copy::SAVED_MODE_RAW, raw.is_some(), SavedAction::SetRaw(true)),
+            ],
+            on_action,
+        ))
         .child(query)
         .children(preview)
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(tagged(
-                    action_button(
-                        SAVED_PREVIEW_ID,
-                        copy::SAVED_PREVIEW,
-                        true,
-                        action_click(on_action, SavedAction::Preview),
-                    ),
-                    SAVED_PREVIEW_ID,
-                ))
-                .child(tagged(
-                    action_button(
-                        SAVED_EDITOR_SAVE_ID,
-                        copy::SAVED_SAVE,
-                        true,
-                        action_click(on_action, SavedAction::SaveView),
-                    ),
-                    SAVED_EDITOR_SAVE_ID,
-                ))
-                .child(tagged(
-                    action_button(
-                        SAVED_EDITOR_CANCEL_ID,
-                        copy::SAVED_CANCEL,
-                        true,
-                        action_click(on_action, SavedAction::CancelEditor),
-                    ),
-                    SAVED_EDITOR_CANCEL_ID,
-                )),
-        )
+        .child(button_row([
+            button(SAVED_PREVIEW_ID, copy::SAVED_PREVIEW, true, SavedAction::Preview, on_action),
+            button(SAVED_EDITOR_SAVE_ID, copy::SAVED_SAVE, true, SavedAction::SaveView, on_action),
+            button(
+                SAVED_EDITOR_CANCEL_ID,
+                copy::SAVED_CANCEL,
+                true,
+                SavedAction::CancelEditor,
+                on_action,
+            ),
+        ]))
 }
 
 pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler) -> Div {
     let saved = view.saved;
-    let confirmation = saved.confirming().map(|(kind, id)| {
-        let subject = saved.row_name(*kind, id).map_or(String::new(), |name| name);
-        discard_confirmation(
-            SAVED_DELETE_CONFIRMATION,
-            copy::SAVED_DELETE_TITLE,
-            &subject,
-            copy::SAVED_DELETE_WARNING,
-            copy::SAVED_DELETE,
-            Box::new(action_click(on_action, SavedAction::ConfirmDelete)),
-            Box::new(action_click(on_action, SavedAction::CancelDelete)),
-        )
+    let confirmation = saved.confirming().and_then(|(kind, id)| {
+        saved.row_name(*kind, id).map(|subject| {
+            discard_confirmation(
+                SAVED_DELETE_CONFIRMATION,
+                copy::SAVED_DELETE_TITLE,
+                &subject,
+                copy::SAVED_DELETE_WARNING,
+                copy::SAVED_DELETE,
+                Box::new(action_click(on_action, SavedAction::ConfirmDelete)),
+                Box::new(action_click(on_action, SavedAction::CancelDelete)),
+            )
+        })
     });
     let has_account = saved.account_id().is_some();
     div()
@@ -409,14 +382,12 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
                     SAVED_DRAFTS_ID,
                 ))
                 .child(muted_text(copy::SAVED_INCLUDE_DRAFTS))
-                .child(tagged(
-                    text_action(
-                        SAVED_CLEAR_ID,
-                        copy::SAVED_CLEAR_FILTER,
-                        view.filtered,
-                        action_click(on_action, SavedAction::ClearFilter),
-                    ),
+                .child(link(
                     SAVED_CLEAR_ID,
+                    copy::SAVED_CLEAR_FILTER,
+                    view.filtered,
+                    SavedAction::ClearFilter,
+                    on_action,
                 )),
         )
         .child(section_header(
@@ -424,7 +395,8 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
             copy::SAVED_SAVE_CURRENT,
             SAVED_SAVE_CURRENT_ID,
             saved.naming().is_none(),
-            action_click(on_action, SavedAction::BeginNaming),
+            SavedAction::BeginNaming,
+            on_action,
         ))
         .children(saved.naming().map(|text| {
             naming_prompt(text, saved.focused() == Some(SavedField::FilterName), on_action)
@@ -435,7 +407,8 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
             copy::SAVED_NEW_VIEW,
             SAVED_NEW_VIEW_ID,
             has_account && saved.editor().is_none(),
-            action_click(on_action, SavedAction::NewView),
+            SavedAction::NewView,
+            on_action,
         ))
         .children((!has_account).then(|| muted_text(copy::SAVED_NO_ACCOUNT)))
         .children(saved.editor().map(|editor| view_editor(saved, editor, on_action)))

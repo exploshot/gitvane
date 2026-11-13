@@ -23,7 +23,11 @@ impl PullRequestPanel {
             copy::SAVED_LOAD_FAILED,
             loading,
             |panel, snapshot, cx| {
-                panel.saved.apply_snapshot(snapshot);
+                for (summary, detail) in panel.saved.apply_snapshot(snapshot) {
+                    panel.messages.update(cx, |messages, cx| {
+                        messages.push(summary, Some(detail), cx);
+                    });
+                }
                 cx.notify();
             },
             cx,
@@ -60,35 +64,22 @@ impl PullRequestPanel {
                     self.report_saved(copy::SAVED_INVALID, &error, cx);
                 }
             }
-            SavedAction::SetRaw(raw) => self.edit_view(cx, |editor| editor.set_raw(raw)),
-            SavedAction::SetAny(any) => self.edit_view(cx, |editor| {
-                editor.any = any;
-                Ok(())
-            }),
-            SavedAction::AddClause => self.edit_view(cx, |editor| {
-                editor.add_clause();
-                Ok(())
-            }),
-            SavedAction::RemoveClause(index) => self.edit_view(cx, |editor| {
-                editor.remove_clause(index);
-                Ok(())
-            }),
+            SavedAction::SetRaw(raw) => self.try_edit_view(cx, |editor| editor.set_raw(raw)),
+            SavedAction::SetAny(any) => self.edit_view(cx, |editor| editor.any = any),
+            SavedAction::AddClause => self.edit_view(cx, ViewEditor::add_clause),
+            SavedAction::RemoveClause(index) => {
+                self.try_edit_view(cx, |editor| editor.remove_clause(index));
+            }
             SavedAction::OpenMenu(index) => self.edit_view(cx, |editor| {
                 editor.menu = (editor.menu != Some(index)).then_some(index);
-                Ok(())
             }),
-            SavedAction::CloseMenu => self.edit_view(cx, |editor| {
-                editor.menu = None;
-                Ok(())
-            }),
-            SavedAction::PickField(index, field) => self.edit_view(cx, |editor| {
-                editor.set_field(index, field);
-                Ok(())
-            }),
-            SavedAction::ToggleNegated(index) => self.edit_view(cx, |editor| {
-                editor.toggle_negated(index);
-                Ok(())
-            }),
+            SavedAction::CloseMenu => self.edit_view(cx, |editor| editor.menu = None),
+            SavedAction::PickField(index, field) => {
+                self.try_edit_view(cx, |editor| editor.set_field(index, field));
+            }
+            SavedAction::ToggleNegated(index) => {
+                self.try_edit_view(cx, |editor| editor.toggle_negated(index));
+            }
             SavedAction::Preview => self.preview_view(cx),
             SavedAction::SaveView => self.save_view(cx),
             SavedAction::CancelEditor => self.saved.close_editor(),
@@ -104,8 +95,12 @@ impl PullRequestPanel {
             KEY_ENTER if field == SavedField::FilterName => self.submit_naming(cx),
             KEY_ESCAPE => self.saved.focus(None),
             _ => {
-                if let Some(edited) = edited_text(self.saved.text(field), &event.keystroke, false) {
-                    self.saved.set_text(field, edited);
+                let edited = self
+                    .saved
+                    .text(field)
+                    .and_then(|text| edited_text(text, &event.keystroke, false));
+                if let Some(Err(error)) = edited.map(|text| self.saved.set_text(field, text)) {
+                    self.report_saved(copy::SAVED_INVALID, &error, cx);
                 }
             }
         }
@@ -117,7 +112,14 @@ impl PullRequestPanel {
             .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
     }
 
-    fn edit_view(
+    fn edit_view(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ViewEditor)) {
+        self.try_edit_view(cx, |editor| {
+            change(editor);
+            Ok(())
+        });
+    }
+
+    fn try_edit_view(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut ViewEditor) -> Result<()>,
@@ -157,7 +159,10 @@ impl PullRequestPanel {
                     copy::JOB_SAVING_FILTER,
                     copy::SAVED_SAVE_FAILED,
                     saving,
-                    |panel, (), cx| panel.load_saved(cx),
+                    |panel, (), cx| {
+                        panel.saved.cancel_naming();
+                        panel.load_saved(cx);
+                    },
                     cx,
                 );
             }

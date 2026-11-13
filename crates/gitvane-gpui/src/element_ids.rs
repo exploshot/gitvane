@@ -1504,6 +1504,11 @@ pub fn saved_row_action_id(kind: &str, id: &str, label: &str) -> SharedString {
     SharedString::from(format!("saved-{kind}-{id}-{label}"))
 }
 
+pub const SAVED_CLAUSE_FIELD_PART: &str = "field";
+pub const SAVED_CLAUSE_NEGATE_PART: &str = "negate";
+pub const SAVED_CLAUSE_VALUE_PART: &str = "value";
+pub const SAVED_CLAUSE_REMOVE_PART: &str = "remove";
+
 pub fn saved_clause_id(index: usize, part: &str) -> SharedString {
     SharedString::from(format!("saved-clause-{index}-{part}"))
 }

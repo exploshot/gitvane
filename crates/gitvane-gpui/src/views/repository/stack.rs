@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
+    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
     WeakEntity, Window,
 };
 

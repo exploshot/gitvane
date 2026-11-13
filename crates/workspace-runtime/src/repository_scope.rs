@@ -820,13 +820,7 @@ impl RepositoryScope {
                     let common =
                         grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
-                    registered_worktree(common, &canonical).map_err(|error| {
-                        if shared_errors::is_repository_unavailable_code(error.code()) {
-                            error
-                        } else {
-                            refuse_repository(path)
-                        }
-                    })?;
+                    registered_worktree(common, &canonical)?;
                 }
                 Ok(grant)
             }
@@ -883,8 +877,41 @@ impl RepositoryScope {
         }
     }
 
+    fn unresolvable_worktree(&self, path: &Path, error: std::io::Error) -> shared_errors::Error {
+        match self.is_listed_by_a_granted_repository(path) {
+            Ok(true) => classify_authorized_repository_path_error(
+                path,
+                error,
+                REPOSITORY_SCOPE_METADATA_OPERATION,
+            ),
+            Ok(false) => refuse_repository(path),
+            Err(error) => error,
+        }
+    }
+
+    fn is_listed_by_a_granted_repository(&self, path: &Path) -> shared_errors::Result<bool> {
+        for (_, entry) in self.list()? {
+            let source = entry.canonical.to_str().ok_or_else(|| {
+                shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
+            })?;
+            match git_engine::list_worktrees(source) {
+                Ok(registered) => {
+                    if registered.iter().any(|worktree| Path::new(&worktree.path) == path) {
+                        return Ok(true);
+                    }
+                }
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
+    }
+
     fn grant_registered_worktree(&self, path: &Path) -> shared_errors::Result<()> {
-        let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
+        let canonical = match path.canonicalize() {
+            Ok(canonical) => canonical,
+            Err(error) => return Err(self.unresolvable_worktree(path, error)),
+        };
         let target = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
@@ -928,7 +955,9 @@ impl RepositoryScope {
                 }
             }
             let registered = git_engine::list_worktrees(source)?;
-            if lists_worktree(&registered, &canonical)? {
+            if registered.iter().any(|worktree| {
+                !worktree.prunable && Path::new(&worktree.path) == canonical.as_path()
+            }) {
                 return self.grant_linked_worktree(&common, &canonical);
             }
         }
@@ -947,35 +976,13 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
     let registered = git_engine::list_worktrees(target)
         .map_err(|error| preserve_repository_loss(canonical, error))?;
-    if !lists_worktree(&registered, canonical)? {
+    if !registered
+        .iter()
+        .any(|worktree| !worktree.prunable && Path::new(&worktree.path) == canonical)
+    {
         return Err(refuse_repository(canonical));
     }
     Ok(())
-}
-
-fn lists_worktree(
-    registered: &[shared_types::Worktree],
-    canonical: &Path,
-) -> shared_errors::Result<bool> {
-    for worktree in registered.iter().filter(|worktree| !worktree.prunable) {
-        let listed = Path::new(&worktree.path);
-        if listed == canonical {
-            return Ok(true);
-        }
-        match listed.canonicalize() {
-            Ok(resolved) if resolved == canonical => return Ok(true),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(classify_authorized_repository_path_error(
-                    listed,
-                    error,
-                    REPOSITORY_SCOPE_METADATA_OPERATION,
-                ));
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {

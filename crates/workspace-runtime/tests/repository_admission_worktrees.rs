@@ -14,7 +14,9 @@ const SIBLING_ORDER_ATTEMPTS: usize = 32;
 const EXPECTED_SIBLING_GRANTS: usize = 2;
 const LINKED_NAME: &str = "linked";
 const FRESH_NAME: &str = "fresh";
-const ALIAS_NAME: &str = "alias";
+const REMOVED_NAME: &str = "removed";
+const PRESENT_NAME: &str = "present";
+const EXPECTED_OUTSIDE_WORKTREES: usize = 4;
 const CORRUPT_HEAD: &str = "corrupt";
 
 #[test]
@@ -436,26 +438,33 @@ fn opening_a_registered_worktree_ignores_an_unavailable_granted_sibling() {
 }
 
 #[test]
-fn a_listed_worktree_recorded_through_a_symlink_is_admitted_and_stays_admitted() {
-    let (root, main, linked) = fixture();
-    let alias = root.path().join(ALIAS_NAME);
-    std::os::unix::fs::symlink(&linked, &alias).expect("alias symlink");
-    std::fs::write(
-        main.join(".git").join("worktrees").join(LINKED_NAME).join("gitdir"),
-        format!("{}\n", alias.join(".git").display()),
-    )
-    .expect("record the aliased worktree path");
-    let listed = git_engine::list_worktrees(main.to_str().expect("main path")).expect("listing");
-    let listed_paths = listed.iter().map(|worktree| Path::new(&worktree.path)).collect::<Vec<_>>();
-    assert!(listed_paths.len() >= EXPECTED_WORKTREES);
-    assert!(listed_paths.contains(&alias.as_path()));
-    assert_ne!(alias.canonicalize().expect("canonical alias"), alias);
-
+fn a_listed_worktree_outside_the_granted_parent_is_readable_and_a_gone_one_is_unavailable() {
+    let (_root, main, linked) = fixture();
+    let outside = tempfile::tempdir().expect("outside root");
+    let outside_path = outside.path().canonicalize().expect("canonical outside root");
+    let repository = git2::Repository::open(&main).expect("main repository");
+    let removed = outside_path.join(REMOVED_NAME);
+    let present = outside_path.join(PRESENT_NAME);
+    repository.worktree(REMOVED_NAME, &removed, None).expect("removed linked checkout");
+    repository.worktree(PRESENT_NAME, &present, None).expect("present linked checkout");
+    std::fs::remove_dir_all(&removed).expect("remove checkout from disk");
+    let listed = git_engine::list_worktrees(linked.to_str().expect("linked path")).expect("list");
+    assert!(listed.len() >= EXPECTED_OUTSIDE_WORKTREES);
+    assert_eq!(listed.len(), EXPECTED_OUTSIDE_WORKTREES);
+    assert!(listed.iter().any(|tree| tree.prunable && Path::new(&tree.path) == removed));
     let scope = RepositoryScope::default();
-    grant(&scope, &main);
+    grant(&scope, &linked);
+    let admitted = [&main, &present];
 
-    let first = scope.admit(&alias);
-    assert!(first.is_ok(), "first admission of a listed worktree, got {:?}", first.err());
-    let again = scope.admit(&alias);
-    assert!(again.is_ok(), "re-admission of a granted worktree, got {:?}", again.err());
+    let refusals = admitted.iter().filter(|path| scope.admit(path).is_err()).count();
+    let gone = scope.admit(&removed);
+    let after_gone = scope.admit(&present);
+
+    assert_eq!(refusals, 0);
+    assert!(
+        matches!(gone, Err(Error::RepositoryPathUnavailable { .. })),
+        "a registered worktree that is gone is typed unavailable, got {:?}",
+        gone.err()
+    );
+    assert!(after_gone.is_ok(), "a worktree after a gone one stays readable");
 }

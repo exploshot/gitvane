@@ -876,9 +876,6 @@ impl PreviewService {
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
                 Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
             }
-            Err(Error::MicroVmRefused { .. }) => {
-                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest))
-            }
             outcome => outcome,
         }
     }

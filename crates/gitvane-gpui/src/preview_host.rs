@@ -35,6 +35,14 @@ fn repository_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: PREVIEW_PATH_NOT_TEXT.to_owned() })
 }
 
+fn admitted(service: &PreviewService, path: &Path) -> Result<Option<PreviewUnavailable>> {
+    match service.admit_repository(repository_text(path)?) {
+        Ok(()) => Ok(None),
+        Err(error) if repository_unavailable(&error) => Ok(Some(PreviewUnavailable::Repository)),
+        Err(error) => Err(error),
+    }
+}
+
 impl PreviewHost {
     pub fn new(store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
         Self { store, directory, service: Mutex::new(None) }
@@ -48,7 +56,11 @@ impl PreviewHost {
         if let Some(service) = slot.as_ref() {
             return Ok(Arc::clone(service));
         }
-        let resources = discover_packaged_resource_directory()?;
+        let resources = match discover_packaged_resource_directory() {
+            Ok(resources) => resources,
+            Err(Error::MicroVmRefused { .. }) => None,
+            Err(error) => return Err(error),
+        };
         let service = Arc::new(
             PreviewService::from_resources(
                 Arc::clone(&self.store),
@@ -106,15 +118,25 @@ pub async fn start(
 
 pub async fn stop(
     service: Arc<PreviewService>,
+    path: PathBuf,
     identity: PreviewIdentity,
     generation: u64,
 ) -> Result<PreviewSessionOutcome> {
-    run_blocking(PREVIEW_STOP_OPERATION, move || service.stop(identity, generation)).await
+    run_blocking(PREVIEW_STOP_OPERATION, move || match admitted(&service, &path)? {
+        Some(reason) => Ok(PreviewSessionOutcome::Unavailable(reason)),
+        None => service.stop(identity, generation),
+    })
+    .await
 }
 
 pub async fn session(
     service: Arc<PreviewService>,
+    path: PathBuf,
     identity: PreviewIdentity,
 ) -> Result<PreviewSessionOutcome> {
-    run_blocking(PREVIEW_SESSION_OPERATION, move || service.session(identity)).await
+    run_blocking(PREVIEW_SESSION_OPERATION, move || match admitted(&service, &path)? {
+        Some(reason) => Ok(PreviewSessionOutcome::Unavailable(reason)),
+        None => service.session(identity),
+    })
+    .await
 }

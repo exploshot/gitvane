@@ -627,6 +627,7 @@ impl RepositoryRuntime {
 
     pub fn preview_stop(
         &self,
+        path: PathBuf,
         identity: PreviewIdentity,
         generation: u64,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
@@ -634,19 +635,20 @@ impl RepositoryRuntime {
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let service = host?.service(&dashboard)?;
-            preview_host::stop(service, identity, generation).await
+            preview_host::stop(service, path, identity, generation).await
         })
     }
 
     pub fn preview_session(
         &self,
+        path: PathBuf,
         identity: PreviewIdentity,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let service = host?.service(&dashboard)?;
-            preview_host::session(service, identity).await
+            preview_host::session(service, path, identity).await
         })
     }
 

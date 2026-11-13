@@ -726,13 +726,7 @@ async fn run_pr_configuration(
         })?;
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
-    let context = match service.configuration_context(&path, &identity).await {
-        Ok(context) => context,
-        Err(reason) => return configuration_unavailable(name, export, reason),
-    };
-    let source = with_scoped_repository(&path, || {
-        service.configuration_source(&path, &identity, &context, detection_only)
-    })?;
+    let source = service.read_configuration(&path, &identity, detection_only).await?;
     if export {
         let outcome = match &source {
             PreviewConfigurationOutcome::Draft(draft) => {

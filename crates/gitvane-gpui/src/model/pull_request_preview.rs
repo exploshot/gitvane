@@ -166,6 +166,7 @@ pub struct PreviewModel {
     number: Option<u64>,
     body: Option<PreviewBody>,
     busy: bool,
+    sequence: u64,
 }
 
 impl PreviewModel {
@@ -183,6 +184,11 @@ impl PreviewModel {
         self.number = None;
         self.body = None;
         self.busy = false;
+        self.sequence += 1;
+    }
+
+    pub fn sequence(&self) -> u64 {
+        self.sequence
     }
 
     pub fn begin_open(&mut self, number: u64) -> Option<PreviewTarget> {
@@ -193,11 +199,12 @@ impl PreviewModel {
         self.number = Some(number);
         self.body = Some(PreviewBody::Opening);
         self.busy = true;
+        self.sequence += 1;
         Some(target)
     }
 
-    pub fn apply_open(&mut self, number: u64, opened: PreviewReview) {
-        if self.number != Some(number) {
+    pub fn apply_open(&mut self, sequence: u64, opened: PreviewReview) {
+        if self.sequence != sequence {
             return;
         }
         self.busy = false;
@@ -207,8 +214,8 @@ impl PreviewModel {
         });
     }
 
-    pub fn fail(&mut self, number: u64) {
-        if self.number != Some(number) {
+    pub fn fail(&mut self, sequence: u64) {
+        if self.sequence != sequence {
             return;
         }
         if matches!(self.body, Some(PreviewBody::Opening)) {
@@ -224,44 +231,44 @@ impl PreviewModel {
         }
     }
 
-    pub fn begin_approve(&mut self) -> Option<(u64, PreviewIdentity, String)> {
-        let number = self.number.filter(|_| !self.busy)?;
+    pub fn begin_approve(&mut self) -> Option<(PreviewIdentity, String)> {
+        self.number.filter(|_| !self.busy)?;
         let opened = self.opened()?;
         let settings = opened.settings.as_ref().filter(|settings| !approved(settings))?;
-        let request = (number, opened.identity.clone(), settings.proposal_sha256.clone());
+        let request = (opened.identity.clone(), settings.proposal_sha256.clone());
         self.busy = true;
         Some(request)
     }
 
-    pub fn begin_start(&mut self) -> Option<(u64, PreviewIdentity)> {
-        let number = self.number.filter(|_| !self.busy)?;
+    pub fn begin_start(&mut self) -> Option<PreviewIdentity> {
+        self.number.filter(|_| !self.busy)?;
         let opened = self.opened()?;
         if !opened.settings.as_ref().is_some_and(launchable) || !startable(&opened.session) {
             return None;
         }
-        let request = (number, opened.identity.clone());
+        let request = opened.identity.clone();
         self.busy = true;
         Some(request)
     }
 
-    pub fn begin_stop(&mut self) -> Option<(u64, PreviewIdentity, u64)> {
-        let number = self.number.filter(|_| !self.busy)?;
+    pub fn begin_stop(&mut self) -> Option<(PreviewIdentity, u64)> {
+        self.number.filter(|_| !self.busy)?;
         let opened = self.opened()?;
         let generation = stoppable(&opened.session)?.generation;
-        let request = (number, opened.identity.clone(), generation);
+        let request = (opened.identity.clone(), generation);
         self.busy = true;
         Some(request)
     }
 
-    pub fn begin_refresh(&mut self) -> Option<(u64, PreviewIdentity)> {
-        let number = self.number.filter(|_| !self.busy)?;
+    pub fn begin_refresh(&mut self) -> Option<PreviewIdentity> {
+        self.number.filter(|_| !self.busy)?;
         let identity = self.opened()?.identity.clone();
         self.busy = true;
-        Some((number, identity))
+        Some(identity)
     }
 
-    pub fn apply_session(&mut self, number: u64, session: PreviewSessionOutcome) {
-        if self.number != Some(number) {
+    pub fn apply_session(&mut self, sequence: u64, session: PreviewSessionOutcome) {
+        if self.sequence != sequence {
             return;
         }
         self.busy = false;
@@ -271,8 +278,8 @@ impl PreviewModel {
         }
     }
 
-    pub fn shows(&self, number: u64) -> bool {
-        self.number == Some(number)
+    pub fn is_current(&self, sequence: u64) -> bool {
+        self.sequence == sequence
     }
 
     pub fn unavailable_message(&self) -> Option<&'static str> {
@@ -311,6 +318,7 @@ impl PreviewModel {
             Some(settings) => {
                 let proposal = &settings.proposal;
                 view.commands = vec![
+                    format!("{}{}", copy::PREVIEW_REVISION_PREFIX, opened.identity.revision),
                     format!("{}{}", copy::PREVIEW_IMAGE_PREFIX, proposal.image),
                     format!("{}{}", copy::PREVIEW_TOOLCHAIN_PREFIX, proposal.toolchain),
                     format!("{}{}", copy::PREVIEW_PROJECT_ROOT_PREFIX, proposal.project_root),
@@ -345,7 +353,11 @@ impl PreviewModel {
                 view.dropped_log_bytes = session.dropped_log_bytes;
                 view.retry = session.phase == PreviewPhase::Failed;
             }
-            PreviewSessionOutcome::Unavailable(_) => view.notice = Some(copy::PREVIEW_UNAVAILABLE),
+            PreviewSessionOutcome::Unavailable(_) => {
+                if view.notice.is_none() {
+                    view.notice = Some(copy::PREVIEW_UNAVAILABLE);
+                }
+            }
             PreviewSessionOutcome::Absent => {}
         }
     }

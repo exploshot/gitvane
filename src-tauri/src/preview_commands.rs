@@ -1367,29 +1367,10 @@ pub async fn read_preview_configuration_source(
             error => Err(error),
         };
     }
-    let context = match service.configuration_context(&repository_path, &identity).await {
-        Ok(context) => context,
-        Err(reason) => {
-            if let Err(error) =
-                run_repository_operation(repository_path.clone(), GitOperationKind::Read, || Ok(()))
-                    .await
-            {
-                return match error {
-                    error if error.code.is_repository_loss() => {
-                        Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
-                    }
-                    error => Err(error),
-                };
-            }
-            return Ok(PreviewConfigurationOutcome::Unavailable(reason));
-        }
-    };
-    let path = repository_path.clone();
-    let service = Arc::clone(&service);
-    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
-        service.configuration_source(&path, &identity, &context, detection_only)
-    })
-    .await
+    match service
+        .read_configuration(&repository_path, &identity, detection_only)
+        .await
+        .map_err(IpcError::from)
     {
         Err(error) if error.code.is_repository_loss() => {
             Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))

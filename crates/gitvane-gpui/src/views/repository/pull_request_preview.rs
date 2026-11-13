@@ -20,9 +20,10 @@ impl RepositoryView {
         match action {
             PreviewAction::Open(number) => {
                 if let Some(target) = model.begin_open(number) {
+                    let sequence = model.sequence();
                     let opening = runtime.preview_open(path, target);
                     self.finish_open(
-                        number,
+                        sequence,
                         copy::JOB_OPENING_PREVIEW,
                         copy::PREVIEW_OPEN_FAILED,
                         opening,
@@ -31,10 +32,11 @@ impl RepositoryView {
                 }
             }
             PreviewAction::Approve => {
-                if let Some((number, identity, digest)) = model.begin_approve() {
+                if let Some((identity, digest)) = model.begin_approve() {
+                    let sequence = model.sequence();
                     let approving = runtime.preview_approve(path, identity, digest);
                     self.finish_open(
-                        number,
+                        sequence,
                         copy::JOB_APPROVING_PREVIEW,
                         copy::PREVIEW_APPROVE_FAILED,
                         approving,
@@ -43,10 +45,11 @@ impl RepositoryView {
                 }
             }
             PreviewAction::Start => {
-                if let Some((number, identity)) = model.begin_start() {
+                if let Some(identity) = model.begin_start() {
+                    let sequence = model.sequence();
                     let starting = runtime.preview_start(path, identity);
                     self.finish_session(
-                        number,
+                        sequence,
                         copy::JOB_STARTING_PREVIEW,
                         copy::PREVIEW_START_FAILED,
                         starting,
@@ -55,10 +58,11 @@ impl RepositoryView {
                 }
             }
             PreviewAction::Stop => {
-                if let Some((number, identity, generation)) = model.begin_stop() {
-                    let stopping = runtime.preview_stop(identity, generation);
+                if let Some((identity, generation)) = model.begin_stop() {
+                    let sequence = model.sequence();
+                    let stopping = runtime.preview_stop(path, identity, generation);
                     self.finish_session(
-                        number,
+                        sequence,
                         copy::JOB_STOPPING_PREVIEW,
                         copy::PREVIEW_STOP_FAILED,
                         stopping,
@@ -67,10 +71,11 @@ impl RepositoryView {
                 }
             }
             PreviewAction::Refresh => {
-                if let Some((number, identity)) = model.begin_refresh() {
-                    let refreshing = runtime.preview_session(identity);
+                if let Some(identity) = model.begin_refresh() {
+                    let sequence = model.sequence();
+                    let refreshing = runtime.preview_session(path, identity);
                     self.finish_session(
-                        number,
+                        sequence,
                         copy::JOB_REFRESHING_PREVIEW,
                         copy::PREVIEW_REFRESH_FAILED,
                         refreshing,
@@ -102,19 +107,19 @@ impl RepositoryView {
 
     fn finish_open(
         &mut self,
-        number: u64,
+        sequence: u64,
         job: &'static str,
         failure: &'static str,
         request: RuntimeFuture<PreviewReview>,
         cx: &mut Context<Self>,
     ) {
         self.finish_preview(
-            number,
+            sequence,
             job,
             failure,
             request,
             move |view, opened| {
-                view.repository_pull_requests.preview_mut().apply_open(number, opened)
+                view.repository_pull_requests.preview_mut().apply_open(sequence, opened)
             },
             cx,
         );
@@ -122,19 +127,19 @@ impl RepositoryView {
 
     fn finish_session(
         &mut self,
-        number: u64,
+        sequence: u64,
         job: &'static str,
         failure: &'static str,
         request: SessionRequest,
         cx: &mut Context<Self>,
     ) {
         self.finish_preview(
-            number,
+            sequence,
             job,
             failure,
             request,
             move |view, session| {
-                view.repository_pull_requests.preview_mut().apply_session(number, session)
+                view.repository_pull_requests.preview_mut().apply_session(sequence, session)
             },
             cx,
         );
@@ -142,7 +147,7 @@ impl RepositoryView {
 
     fn finish_preview<T: 'static>(
         &mut self,
-        number: u64,
+        sequence: u64,
         job: &'static str,
         failure: &'static str,
         request: impl Future<Output = Result<T>> + 'static,
@@ -158,12 +163,12 @@ impl RepositoryView {
                     match outcome {
                         Ok(value) => {
                             apply(view, value);
-                            if view.repository_pull_requests.preview().shows(number) {
+                            if view.repository_pull_requests.preview().is_current(sequence) {
                                 view.sync_preview_message(cx);
                             }
                         }
                         Err(error) => {
-                            view.repository_pull_requests.preview_mut().fail(number);
+                            view.repository_pull_requests.preview_mut().fail(sequence);
                             view.sync_preview_message(cx);
                             view.report_operation_error(failure, &error, cx);
                         }

@@ -63,11 +63,9 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                     move |event, window, cx| on_cycle(event, window, cx),
                 )))
                 .child(muted_text(label))
-                .children(
-                    row.subject
-                        .clone()
-                        .map(|subject| div().flex_1().min_w_0().child(section_title(subject))),
-                )
+                .children(row.subject.clone().map(|subject| {
+                    div().flex_1().min_w_0().truncate().child(section_title(subject))
+                }))
                 .children(note.map(muted_text))
                 .child(text_action(
                     rebase_up_id(row.index),

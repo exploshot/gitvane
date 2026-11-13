@@ -59,10 +59,7 @@ pub fn labeled_input(
     min_height_px: f32,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(section_title(label))
-        .child(text_input(id, text, placeholder, focused, min_height_px).on_click(on_click))
+    div().flex().flex_col().gap_1().child(section_title(label)).child(
+        text_input(id, text, placeholder, focused, min_height_px).cursor_text().on_click(on_click),
+    )
 }

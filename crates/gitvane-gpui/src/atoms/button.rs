@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, SharedString, Stateful,
-    Transformation, Window, div, percentage, px, rgb,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Rgba, SharedString,
+    Stateful, Transformation, Window, div, percentage, px, rgb,
 };
 
 use crate::atoms::{IconName, IconSize, control_chrome, icon_sized, pressable, text_tooltip};
@@ -11,26 +11,41 @@ use crate::theme;
 
 const SPINNER_ANIMATION: &str = "spinner";
 
+fn framed_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    primary: bool,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    let (border, background) = if primary {
+        (palette.accent, palette.accent_bg.rgba())
+    } else {
+        (palette.border, rgb(palette.surface_raised))
+    };
+    let frame = div().px_3().py_1().rounded_md().border_1().text_sm();
+    pressable(
+        frame
+            .border_color(rgb(border))
+            .bg(background)
+            .when(primary, |button| {
+                button.font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(palette.accent))
+            })
+            .child(label.into()),
+        id,
+        enabled,
+        on_click,
+    )
+}
+
 pub fn action_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(
-        div()
-            .px_3()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::palette().border))
-            .bg(rgb(theme::palette().surface_raised))
-            .text_sm()
-            .child(label.into()),
-        id,
-        enabled,
-        on_click,
-    )
+    framed_button(id, label, false, enabled, on_click)
 }
 
 pub fn primary_button(
@@ -39,23 +54,7 @@ pub fn primary_button(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let palette = theme::palette();
-    pressable(
-        div()
-            .px_3()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(palette.accent))
-            .bg(palette.accent_bg.rgba())
-            .text_sm()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(palette.accent))
-            .child(label.into()),
-        id,
-        enabled,
-        on_click,
-    )
+    framed_button(id, label, true, enabled, on_click)
 }
 
 pub fn compact_button(

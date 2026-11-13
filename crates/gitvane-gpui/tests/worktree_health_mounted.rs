@@ -7,7 +7,8 @@ use std::thread::yield_now;
 use std::time::{Duration, Instant};
 
 use gitvane_gpui::element_ids::{
-    uncommitted_counts_selector, uncommitted_row_selector, uncommitted_unavailable_selector,
+    uncommitted_counts_selector, uncommitted_current_selector, uncommitted_name_selector,
+    uncommitted_open_selector, uncommitted_row_selector, uncommitted_unavailable_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::BackgroundJobs;
@@ -81,6 +82,7 @@ struct Mounted<'a> {
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     executor: BackgroundExecutor,
+    key: String,
 }
 
 impl Mounted<'_> {
@@ -102,7 +104,38 @@ impl Mounted<'_> {
                 return;
             }
         }
-        panic!("{what} did not hold within {WAIT_DEADLINE:?}");
+        let observed = self.observed();
+        panic!("{what} did not hold within {WAIT_DEADLINE:?}\n{observed}");
+    }
+
+    fn observed(&mut self) -> String {
+        let entries = self.messages.read_with(self.cx, |messages, _| {
+            messages
+                .entries()
+                .iter()
+                .map(|entry| {
+                    format!("  id={} key={:?} summary={}", entry.id, entry.key, entry.summary)
+                })
+                .collect::<Vec<_>>()
+        });
+        let selectors = [
+            uncommitted_row_selector(&self.key),
+            uncommitted_counts_selector(&self.key),
+            uncommitted_unavailable_selector(&self.key),
+            uncommitted_name_selector(&self.key),
+            uncommitted_current_selector(&self.key),
+            uncommitted_open_selector(&self.key),
+        ];
+        let mounted = selectors
+            .into_iter()
+            .map(|selector| format!("  {selector} mounted={}", self.present(&selector)))
+            .collect::<Vec<_>>();
+        format!(
+            "entries={}\n{}\nselectors:\n{}",
+            entries.len(),
+            entries.join("\n"),
+            mounted.join("\n")
+        )
     }
 
     fn started(&mut self) -> u64 {
@@ -135,7 +168,9 @@ impl Mounted<'_> {
     }
 
     fn wait_for_entries(&mut self, expected: usize) {
-        self.wait_until("message entries", |mounted| mounted.entries() == expected);
+        self.wait_until(&format!("message entries == {expected}"), |mounted| {
+            mounted.entries() == expected
+        });
     }
 
     fn refresh_watch(&mut self, main: &Path) -> u64 {
@@ -183,7 +218,8 @@ fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
         AppShell::new(shell_dashboard, shell_messages, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    Mounted { cx: window_cx, messages: retained, jobs, executor }
+    let key = fixture.linked.to_string_lossy().into_owned();
+    Mounted { cx: window_cx, messages: retained, jobs, executor, key }
 }
 
 fn linked_index(fixture: &Fixture) -> PathBuf {

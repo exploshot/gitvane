@@ -1,0 +1,89 @@
+use gpui::SharedString;
+use shared_types::{ConsequenceBlocker, OperationConsequence};
+
+use super::rebase::short_oid;
+use crate::copy;
+
+#[derive(Debug, Clone)]
+pub enum ConsequenceRead {
+    Pending,
+    Ready(OperationConsequence),
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsequenceView {
+    pub lines: Vec<SharedString>,
+    pub blockers: Vec<SharedString>,
+    pub confirmable: bool,
+}
+
+impl ConsequenceView {
+    pub fn none() -> Self {
+        Self { lines: Vec::new(), blockers: Vec::new(), confirmable: true }
+    }
+
+    pub fn unconfirmed() -> Self {
+        Self { confirmable: false, ..Self::none() }
+    }
+
+    pub fn of(read: &ConsequenceRead) -> Self {
+        match read {
+            ConsequenceRead::Pending | ConsequenceRead::Failed => Self::unconfirmed(),
+            ConsequenceRead::Ready(consequence) => Self {
+                lines: consequence_lines(consequence),
+                blockers: consequence
+                    .blockers
+                    .iter()
+                    .map(blocker_sentence)
+                    .map(Into::into)
+                    .collect(),
+                confirmable: consequence.blockers.is_empty(),
+            },
+        }
+    }
+}
+
+fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
+    let commits = consequence
+        .discarded_commits
+        .iter()
+        .map(|commit| copy::consequence_commit(&short_oid(&commit.sha), &commit.summary))
+        .collect::<Vec<_>>();
+    let sections = [
+        (copy::CONSEQUENCE_DISCARDED_COMMITS, commits),
+        (copy::CONSEQUENCE_DELETED_REFS, consequence.deleted_refs.clone()),
+        (copy::CONSEQUENCE_DISCARDED_PATHS, consequence.discarded_paths.clone()),
+        (copy::CONSEQUENCE_CHANGED_PATHS, consequence.changed_paths.clone()),
+        (copy::CONSEQUENCE_REMOVED_WORKTREES, consequence.removed_worktree_paths.clone()),
+    ];
+    sections
+        .into_iter()
+        .filter(|(_, entries)| !entries.is_empty())
+        .flat_map(|(label, entries)| {
+            std::iter::once(copy::consequence_heading(label, entries.len())).chain(entries)
+        })
+        .chain(consequence.truncated.then(|| copy::CONSEQUENCE_TRUNCATED.to_owned()))
+        .map(Into::into)
+        .collect()
+}
+
+fn blocker_sentence(blocker: &ConsequenceBlocker) -> String {
+    match blocker {
+        ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path } => {
+            copy::blocker_checked_out_elsewhere(worktree_path)
+        }
+        ConsequenceBlocker::WorktreeIsCurrent => copy::BLOCKER_WORKTREE_IS_CURRENT.to_owned(),
+        ConsequenceBlocker::WorktreeLocked => copy::BLOCKER_WORKTREE_LOCKED.to_owned(),
+        ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref } => {
+            copy::blocker_unmerged(branch_name, checked_ref)
+        }
+        ConsequenceBlocker::DirtyWorktree => copy::BLOCKER_DIRTY_WORKTREE.to_owned(),
+        ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
+            copy::blocker_outside_rewritable_range(&short_oid(commit_oid))
+        }
+        ConsequenceBlocker::MergeCommitUnsupported { commit_oid } => {
+            copy::blocker_merge_commit(&short_oid(commit_oid))
+        }
+    }
+}

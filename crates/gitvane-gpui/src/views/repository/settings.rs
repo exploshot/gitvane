@@ -205,7 +205,12 @@ impl RepositoryView {
                 self.management_form(window, cx),
             ),
         ];
-        Some(management_page(sections, self.management.confirmation(&data.stashes), &handler))
+        Some(management_page(
+            sections,
+            self.management.confirmation(&data.stashes),
+            &self.management.consequence_view(),
+            &handler,
+        ))
     }
 
     fn access_sections(&self, tab: RepositorySettingsTab, cx: &mut Context<Self>) -> Option<Div> {

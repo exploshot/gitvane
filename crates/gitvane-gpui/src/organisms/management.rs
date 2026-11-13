@@ -11,10 +11,11 @@ use crate::element_ids::{
     management_notice_selector, management_row_id, management_tab_id,
 };
 use crate::model::{
-    ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementTab,
+    ConsequenceView, ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput,
+    ManagementTab,
 };
 use crate::molecules::{action_row, empty_state, field_row, option_row};
-use crate::organisms::{discard_confirmation, settings_card};
+use crate::organisms::{consequence_confirmation, settings_card};
 use crate::theme;
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
@@ -57,6 +58,7 @@ pub fn management_panel(
     body: &ManagementBody,
     form: Option<Div>,
     confirmation: Option<ManagementConfirmation>,
+    consequence: &ConsequenceView,
     on_action: &ManagementHandler,
 ) -> Div {
     div()
@@ -79,7 +81,7 @@ pub fn management_panel(
             ),
         )
         .children(form)
-        .children(confirmation.map(|text| management_confirmation(text, on_action)))
+        .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
         .child(management_list(tab, body, on_action))
 }
 
@@ -160,24 +162,22 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
 }
 
 pub fn confirmation_card(
-    text: ManagementConfirmation,
+    text: &ManagementConfirmation,
+    consequence: &ConsequenceView,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    discard_confirmation(
-        DISCARD_CONFIRMATION,
-        text.title,
-        &text.subject,
-        text.warning,
-        text.confirm,
-        on_confirm,
-        on_cancel,
-    )
+    consequence_confirmation(DISCARD_CONFIRMATION, text, consequence, on_confirm, on_cancel)
 }
 
-fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementHandler) -> Div {
+fn management_confirmation(
+    text: &ManagementConfirmation,
+    consequence: &ConsequenceView,
+    on_action: &ManagementHandler,
+) -> Div {
     confirmation_card(
         text,
+        consequence,
         Box::new(action_click(on_action, ManagementAction::Confirm)),
         Box::new(action_click(on_action, ManagementAction::Cancel)),
     )
@@ -186,13 +186,14 @@ fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementH
 pub fn management_page(
     sections: Vec<(ManagementTab, ManagementBody, Option<Div>)>,
     confirmation: Option<ManagementConfirmation>,
+    consequence: &ConsequenceView,
     on_action: &ManagementHandler,
 ) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_3()
-        .children(confirmation.map(|text| management_confirmation(text, on_action)))
+        .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
         .children(sections.into_iter().map(|(tab, body, form)| {
             settings_card(tab.label()).children(form).child(management_list(tab, &body, on_action))
         }))

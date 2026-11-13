@@ -36,13 +36,14 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
-    CommitIdentity, CreateLocalPullRequestRequest, DiffContextRequest, DiffFile, DiffFileStats,
-    DiffFileSummary, DiffLine, DiffTarget, GraphPage, HistorySearchOutcome, HistorySearchRequest,
-    ImageBlobRead, JiraTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
-    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
-    MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, StashEntry, SubmoduleInspection,
-    SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    CommitIdentity, CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest,
+    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
+    HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
+    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
+    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
+    RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
+    StashEntry, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest,
 };
 use shared_types::{AgentWorktreeLease, CiInsights};
 use tokio::runtime::Handle;
@@ -1366,6 +1367,20 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::SubmoduleInspection { submodule_path })
                 .await?
                 .into_inspect_submodule()
+        })
+    }
+
+    pub fn preview_destructive(
+        &self,
+        path: PathBuf,
+        operation: DestructiveOperation,
+    ) -> RuntimeFuture<OperationConsequence> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::DestructivePreview { operation })
+                .await?
+                .into_preview_destructive_operation()
         })
     }
 

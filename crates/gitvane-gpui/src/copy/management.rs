@@ -273,3 +273,42 @@ pub fn remove_branch_subject(name: &str) -> String {
 pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {
     format!("{modified}M {staged}S {untracked}U")
 }
+
+pub const JOB_PREVIEWING_REMOVAL: &str = "Calculating what the removal affects";
+pub const REMOVAL_PREVIEW_FAILED: &str = "The consequences could not be calculated";
+pub const CONSEQUENCE_DISCARDED_COMMITS: &str = "Commits discarded";
+pub const CONSEQUENCE_DELETED_REFS: &str = "Refs deleted";
+pub const CONSEQUENCE_DISCARDED_PATHS: &str = "Paths discarded";
+pub const CONSEQUENCE_CHANGED_PATHS: &str = "Paths this operation will change";
+pub const CONSEQUENCE_REMOVED_WORKTREES: &str = "Worktrees removed";
+pub const CONSEQUENCE_TRUNCATED: &str =
+    "The engine capped this list. More is affected than is shown here.";
+pub const CONSEQUENCE_BLOCKERS_HEADING: &str = "This operation cannot proceed:";
+pub const BLOCKER_WORKTREE_IS_CURRENT: &str = "This is the current worktree and cannot be removed.";
+pub const BLOCKER_WORKTREE_LOCKED: &str = "The worktree is locked. Unlock it before removing it.";
+pub const BLOCKER_DIRTY_WORKTREE: &str =
+    "The worktree has uncommitted changes or contains a nested repository.";
+
+pub fn consequence_heading(label: &str, count: usize) -> String {
+    format!("{label}: {count}")
+}
+
+pub fn consequence_commit(oid: &str, summary: &str) -> String {
+    format!("{oid} {summary}")
+}
+
+pub fn blocker_checked_out_elsewhere(worktree_path: &str) -> String {
+    format!("The branch is checked out in another worktree at {worktree_path}.")
+}
+
+pub fn blocker_unmerged(branch_name: &str, checked_ref: &str) -> String {
+    format!("{branch_name} is not merged into {checked_ref}.")
+}
+
+pub fn blocker_outside_rewritable_range(oid: &str) -> String {
+    format!("{oid} lies outside the range this operation can rewrite.")
+}
+
+pub fn blocker_merge_commit(oid: &str) -> String {
+    format!("{oid} is a merge commit, which this operation does not support.")
+}

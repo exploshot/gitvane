@@ -1,3 +1,5 @@
+pub const PURGE_REPORTED_PATH_LIMIT: usize = 200;
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum PathMatcher {
@@ -67,6 +69,8 @@ pub struct PurgeReport {
     pub commits_rewritten: usize,
     pub commits_dropped: usize,
     pub blobs_removed: usize,
+    pub removed_path_count: usize,
+    pub removed_paths: Vec<String>,
     pub blobs_redacted: usize,
     pub refs_updated: Vec<RefChange>,
     pub signatures_dropped: usize,

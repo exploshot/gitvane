@@ -783,6 +783,8 @@ fn purge_report(fingerprint: Option<&str>) -> PurgeReport {
         commits_rewritten: 4,
         commits_dropped: 1,
         blobs_removed: 2,
+        removed_path_count: 0,
+        removed_paths: Vec::new(),
         blobs_redacted: 0,
         refs_updated: Vec::new(),
         signatures_dropped: 0,

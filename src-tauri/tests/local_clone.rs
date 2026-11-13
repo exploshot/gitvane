@@ -272,11 +272,10 @@ fn cancelling_one_of_two_concurrent_jobs_leaves_the_other_active() {
 
 // see NGG-346
 #[test]
-fn cancelling_an_unknown_job_id_is_a_typed_error() {
+fn cancelling_an_unknown_job_id_is_not_accepted() {
     let registry = LocalCloneRegistry::new();
     let unknown = RemoteCloneJobId::try_from("local-clone-does-not-exist".to_owned()).unwrap();
-    let error = registry.cancel(&unknown).unwrap_err();
-    assert!(matches!(error, Error::RemoteClone { reason: RemoteCloneRefusal::UnknownJob }));
+    assert!(!registry.cancel(&unknown).unwrap().accepted);
 }
 
 // see NGG-346 (G2)

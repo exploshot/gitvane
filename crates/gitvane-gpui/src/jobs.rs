@@ -70,6 +70,10 @@ impl BackgroundJobs {
         &self.finished
     }
 
+    pub fn started_count(&self) -> u64 {
+        self.next_id
+    }
+
     pub fn active_count(&self) -> usize {
         self.active.len()
     }

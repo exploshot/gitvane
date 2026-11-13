@@ -2402,10 +2402,6 @@ impl RepositoryView {
         self.subview
     }
 
-    pub fn selected_commit(&self) -> Option<&str> {
-        self.graph_selected.as_deref()
-    }
-
     pub fn detail_sha(&self) -> Option<&str> {
         self.detail.header().map(|header| header.sha.as_str())
     }

@@ -2192,8 +2192,9 @@ fn commit_range(
         }
         let subject =
             commit.summary_bytes().map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-        let author = String::from_utf8_lossy(commit.author().name_bytes()).into_owned();
-        let timestamp = commit.author().when().seconds();
+        let signature = commit.author();
+        let author = String::from_utf8_lossy(signature.name_bytes()).into_owned();
+        let timestamp = signature.when().seconds();
         range.push(RangeCommit { oid, subject, author, timestamp });
     }
     if range.is_empty() {

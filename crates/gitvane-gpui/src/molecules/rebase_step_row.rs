@@ -42,10 +42,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
         None
     };
     let label = SharedString::from(row.short.clone());
-    let preview = SharedString::from(match &row.subject {
-        Some(subject) => subject.clone(),
-        None => row.short.clone(),
-    });
+    let preview = SharedString::from(row.preview.clone());
     div()
         .id(rebase_row_id(row.index))
         .flex()
@@ -67,7 +64,10 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                         rebase_step_id(row.index),
                         row.label,
                         true,
-                        move |event, window, cx| on_cycle(event, window, cx),
+                        move |event, window, cx| {
+                            cx.stop_propagation();
+                            on_cycle(event, window, cx)
+                        },
                     ),
                 ))
                 .child(muted_text(label))
@@ -81,13 +81,19 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                     rebase_up_id(row.index),
                     copy::REBASE_MOVE_UP,
                     row.can_up,
-                    move |event, window, cx| on_up(event, window, cx),
+                    move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_up(event, window, cx)
+                    },
                 ))
                 .child(text_action(
                     rebase_down_id(row.index),
                     copy::REBASE_MOVE_DOWN,
                     row.can_down,
-                    move |event, window, cx| on_down(event, window, cx),
+                    move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_down(event, window, cx)
+                    },
                 )),
         )
         .children(row.message.as_deref().map(|message| {
@@ -99,6 +105,9 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 theme::REBASE_MESSAGE_MIN_HEIGHT_PX,
             )
             .cursor_text()
-            .on_click(move |event, window, cx| on_edit(event, window, cx))
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                on_edit(event, window, cx)
+            })
         }))
 }

@@ -243,8 +243,9 @@ impl RepositoryView {
                 _ => None,
             };
             if let Some(direction) = direction {
-                draft.move_selected(direction);
-                cx.notify();
+                if draft.move_selected(direction) {
+                    cx.notify();
+                }
                 return;
             }
         }

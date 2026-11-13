@@ -877,7 +877,7 @@ fn push_subtree_ignores_a_malformed_split_trailer_for_a_foreign_prefix() {
 }
 
 #[test]
-fn push_subtree_refuses_when_the_repository_history_exceeds_the_walk_cap() {
+fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() {
     let remote = Fixture::new();
     remote.add_root_file("lib.txt", "lib v1\n");
     remote.commit_with_message("remote lib commit v1");
@@ -900,7 +900,7 @@ fn push_subtree_refuses_when_the_repository_history_exceeds_the_walk_cap() {
 
     let destination_directory = tempfile::tempdir().unwrap();
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
-    let error = git_engine::push_subtree_with_remote(
+    git_engine::push_subtree_with_remote(
         &main.path_argument(),
         "vendor/lib",
         &destination_directory.path().to_string_lossy(),
@@ -908,12 +908,8 @@ fn push_subtree_refuses_when_the_repository_history_exceeds_the_walk_cap() {
         None,
         &no_checkpoint,
     )
-    .unwrap_err();
-    assert!(matches!(
-        error,
-        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::HistoryIncomplete, .. }
-    ));
-    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
+    .unwrap();
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_ok());
 }
 
 #[test]

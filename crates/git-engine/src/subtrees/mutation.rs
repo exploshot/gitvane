@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,7 +11,7 @@ use git2::{
     ObjectType, Oid, PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort,
     StatusOptions, Tree,
 };
-use shared_errors::{Error, SubtreeMutationRefusal};
+use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
 use shared_types::{
     ConfiguredSubtreeRemote, SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry,
 };
@@ -20,6 +20,7 @@ use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_in
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::remotes::classify_remote_url;
 use crate::repository::{git_err, open_repository};
+use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
 use crate::submodules::gitmodules::sanitized_url;
 use crate::subtrees::trailers::parse_subtree_trailers;
 
@@ -34,6 +35,7 @@ const SUBTREE_FETCH_REF_PREFIX: &str = "refs/gitvane/subtree-fetch/";
 static SUBTREE_FETCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const CHILD_GLOB_SUFFIX: &str = "/**";
 const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
+const PUSH_TIMED_OUT_REASON: &str = "subtree push exceeded its time budget";
 const FETCH_TIMED_OUT_REASON: &str = "subtree fetch exceeded its time budget";
 const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
     "anonymous subtree fetch does not support credentials";
@@ -269,6 +271,8 @@ pub fn push_subtree_with_remote(
     configured_remote: Option<&ConfiguredSubtreeRemote>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<String, Error> {
+    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, PUSH_TIMED_OUT_REASON);
+    let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(PUSH_OPERATION, prefix, &repo)?;
@@ -286,7 +290,8 @@ pub fn push_subtree_with_remote(
     ) {
         return Err(refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlUnsupportedForm));
     }
-    let split = split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path)?;
+    let split =
+        split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path, checkpoint)?;
     checkpoint()?;
     push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;
     checkpoint()?;
@@ -346,16 +351,18 @@ fn split_prefix_history(
     repo: &Repository,
     head: &Commit<'_>,
     prefix_path: &Path,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Oid, Error> {
     let mut mapped: HashMap<Oid, Option<Oid>> = HashMap::new();
     let mut pending = vec![head.id()];
     while let Some(&oid) = pending.last() {
+        checkpoint()?;
         if mapped.contains_key(&oid) {
             pending.pop();
             continue;
         }
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
-        match split_step(operation, prefix, repo, &commit, prefix_path, &mapped)? {
+        match split_step(operation, prefix, repo, &commit, prefix_path, &mapped, checkpoint)? {
             SplitStep::Done(split) => {
                 mapped.insert(oid, split);
                 pending.pop();
@@ -384,6 +391,7 @@ fn split_step(
     commit: &Commit<'_>,
     prefix_path: &Path,
     mapped: &HashMap<Oid, Option<Oid>>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SplitStep, Error> {
     let tree_id = match commit.tree().map_err(|err| git_err(operation, err))?.get_path(prefix_path)
     {
@@ -399,8 +407,9 @@ fn split_step(
     {
         Some(recorded) => {
             let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
-            let recorded_tree = resolve_previous_split_tree(operation, prefix, repo, recorded)?;
-            if recorded_tree.id() == tree_id {
+            let recorded_tree = verified_split_tree_id(operation, prefix, repo, commit, recorded)?;
+            require_split_history_off_mainline(operation, repo, commit, recorded, checkpoint)?;
+            if recorded_tree == tree_id {
                 return Ok(SplitStep::Done(Some(recorded)));
             }
             Some(recorded)
@@ -436,6 +445,92 @@ fn split_step(
     repo.commit(None, &commit.author(), &commit.committer(), message, &tree, &parent_refs)
         .map(|created| SplitStep::Done(Some(created)))
         .map_err(|err| git_err(operation, err))
+}
+
+fn verified_split_tree_id(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+    carrier: &Commit<'_>,
+    recorded: Oid,
+) -> Result<Oid, Error> {
+    let forged = || forged_split(carrier);
+    let object = match repo.find_object(recorded, None) {
+        Ok(object) => object,
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return Err(refused(operation, prefix, SubtreeMutationRefusal::SplitCommitMissing));
+        }
+        Err(err) => return Err(git_err(operation, err)),
+    };
+    let split = object.into_commit().map_err(|_| forged())?;
+    if carrier.parent_ids().next() == Some(recorded) {
+        return Err(forged());
+    }
+    Ok(split.tree_id())
+}
+
+fn forged_split(carrier: &Commit<'_>) -> Error {
+    Error::SubtreeTrailerMalformed {
+        commit_oid: carrier.id().to_string(),
+        reason: SubtreeTrailerRejection::SplitCommitInvalid,
+    }
+}
+
+fn history_from(
+    operation: &'static str,
+    repo: &Repository,
+    start: Oid,
+    first_parent_only: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<Oid>, Error> {
+    let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
+    if first_parent_only {
+        walk.simplify_first_parent().map_err(|err| git_err(operation, err))?;
+    }
+    walk.push(start).map_err(|err| git_err(operation, err))?;
+    let mut history = Vec::new();
+    for step in walk {
+        checkpoint()?;
+        history.push(step.map_err(|err| git_err(operation, err))?);
+    }
+    Ok(history)
+}
+
+fn shares_history(
+    operation: &'static str,
+    carrier: &Commit<'_>,
+    repo: &Repository,
+    recorded: Oid,
+) -> Result<bool, Error> {
+    let Some(mainline_parent) = carrier.parent_ids().next() else {
+        return Ok(true);
+    };
+    match repo.merge_base(mainline_parent, recorded) {
+        Ok(_) => Ok(true),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
+        Err(err) => Err(git_err(operation, err)),
+    }
+}
+
+fn require_split_history_off_mainline(
+    operation: &'static str,
+    repo: &Repository,
+    carrier: &Commit<'_>,
+    recorded: Oid,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    if !shares_history(operation, carrier, repo, recorded)? {
+        return Ok(());
+    }
+    let mainline: HashSet<Oid> =
+        history_from(operation, repo, carrier.id(), true, checkpoint)?.into_iter().collect();
+    let publishes_mainline = history_from(operation, repo, recorded, false, checkpoint)?
+        .iter()
+        .any(|oid| mainline.contains(oid));
+    if publishes_mainline {
+        return Err(forged_split(carrier));
+    }
+    Ok(())
 }
 
 const ADD_SUBJECT_PREFIX: &str = "Add";

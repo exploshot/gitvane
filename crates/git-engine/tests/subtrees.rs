@@ -6,7 +6,7 @@ use std::sync::{Arc, Barrier, Once};
 use std::thread;
 
 use git2::{ConfigLevel, FileMode, Oid, Repository, Signature};
-use shared_errors::{Error, SubtreeMutationRefusal};
+use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -19,6 +19,11 @@ const FETCH_REVOCATION_CHECKPOINT: usize = 4;
 const REVOCATION_FILE: &str = "lib.txt";
 const REVOCATION_PREFIX: &str = "vendor/lib";
 const CONFIGURED_REMOTE_NAME: &str = "origin";
+const PUSH_WALK_CHECKPOINT_LIMIT: usize = 3;
+const PUSH_WALK_EXHAUSTED_REASON: &str = "push walk budget exhausted";
+const SPLIT_TARGET_REF: &str = "refs/heads/split-target";
+const MINIMUM_LEAKED_COMMITS: usize = 2;
+const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -651,6 +656,221 @@ fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
     assert!(tree.get_name("local.txt").is_some());
     let lib = destination.find_blob(tree.get_name("lib.txt").unwrap().id()).unwrap();
     assert_eq!(lib.content(), b"lib v2\n");
+}
+
+fn vendored_lib_fixture(remote: &Fixture) -> Fixture {
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main
+}
+
+fn assert_forged_split_refused(main: &Fixture, forged_split: Oid) {
+    main.add_file_under("vendor/lib", "injected.txt", "injected\n");
+    let carrier = main.commit_with_message(&format!(
+        "innocent change\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: {forged_split}\n"
+    ));
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap_err();
+    match error {
+        Error::SubtreeTrailerMalformed { commit_oid, reason } => {
+            assert_eq!(commit_oid, carrier.to_string());
+            assert_eq!(reason, SubtreeTrailerRejection::SplitCommitInvalid);
+        }
+        other => panic!("expected a forged trailer refusal, got {other:?}"),
+    }
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_naming_a_non_commit_object() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    let blob = main.repository.blob(b"not a commit").unwrap();
+    assert_forged_split_refused(&main, blob);
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_naming_the_mainline_parent() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    let mainline = main.repository.head().unwrap().peel_to_commit().unwrap().id();
+    assert_forged_split_refused(&main, mainline);
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_whose_history_reaches_the_mainline() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    let mainline_head = main.repository.head().unwrap().peel_to_commit().unwrap();
+    let mainline_root = mainline_head.parent(0).unwrap();
+    let forged_tree = mainline_head.tree().unwrap().get_path(Path::new("vendor/lib")).unwrap().id();
+    let forged_tree = main.repository.find_tree(forged_tree).unwrap();
+    let forged_split = main
+        .repository
+        .commit(None, &signature(), &signature(), "forged split", &forged_tree, &[&mainline_root])
+        .unwrap();
+    let mut walk = main.repository.revwalk().unwrap();
+    walk.push(forged_split).unwrap();
+    let leaked: Vec<Oid> = walk.map(|step| step.unwrap()).collect();
+    assert!(leaked.len() >= MINIMUM_LEAKED_COMMITS);
+    assert!(leaked.contains(&mainline_root.id()));
+    main.add_file_under("vendor/lib", "local.txt", "local\n");
+    main.commit_with_message(&format!(
+        "innocent change\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: {forged_split}\n"
+    ));
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::SplitCommitInvalid, .. }
+    ));
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
+}
+
+#[test]
+fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    for index in 0..LONG_MAINLINE_COMMITS {
+        main.commit_with_message(&format!("mainline commit {index}"));
+    }
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    let mut walk = main.repository.revwalk().unwrap();
+    walk.push_head().unwrap();
+    assert!(walk.count() > DISCOVERY_LIMIT);
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap();
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_ok());
+}
+
+#[test]
+fn push_subtree_after_squash_pull_keeps_local_edits_under_the_prefix() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    main.add_file_under("vendor/lib", "local.txt", "local edit\n");
+    main.commit_with_message("local edit under the prefix");
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote lib commit v2");
+    git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        true,
+    )
+    .unwrap();
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap();
+
+    let tree = destination.find_reference(SPLIT_TARGET_REF).unwrap().peel_to_tree().unwrap();
+    assert!(tree.get_name("local.txt").is_some());
+    let lib = destination.find_blob(tree.get_name("lib.txt").unwrap().id()).unwrap();
+    assert_eq!(lib.content(), b"lib v2\n");
+}
+
+#[test]
+fn push_subtree_history_walk_observes_the_checkpoint_before_publishing() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "local.txt", "local\n");
+    main.commit_with_message("local change under the prefix");
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let calls = Cell::new(0usize);
+    let exhausted_after_limit = || {
+        calls.set(calls.get() + 1);
+        if calls.get() >= PUSH_WALK_CHECKPOINT_LIMIT {
+            return Err(Error::Validation { reason: PUSH_WALK_EXHAUSTED_REASON.to_string() });
+        }
+        Ok(())
+    };
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &exhausted_after_limit,
+    )
+    .unwrap_err();
+
+    assert!(
+        matches!(error, Error::Validation { ref reason } if reason == PUSH_WALK_EXHAUSTED_REASON)
+    );
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
 }
 
 #[test]

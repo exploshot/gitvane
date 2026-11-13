@@ -850,6 +850,8 @@ impl RepositoryView {
             self.command_action(CommandAction::Close, cx);
         } else if self.context.is_open() {
             self.context_action(ContextAction::Dismiss, cx);
+        } else if self.management.base_menu_is_open() {
+            self.management_action(ManagementAction::SetHealthBaseMenu(false), cx);
         } else if self.management.has_pending() {
             self.management_action(ManagementAction::Cancel, cx);
         } else if self.management.tab().is_some() {

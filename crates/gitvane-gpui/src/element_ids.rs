@@ -94,6 +94,7 @@ pub const SOURCE_MANUAL_ID: &str = "source-manual";
 pub const SOURCE_BACK_ID: &str = "source-back";
 pub const SOURCE_LIST_ID: &str = "source-list";
 pub const SOURCE_EMPTY_SELECTOR: &str = "source-empty";
+pub const FILE_LIST_TRUNCATED_SELECTOR: &str = "file-list-truncated";
 pub const SOURCE_PARENT_ID: &str = "source-parent";
 const SOURCE_ROW_PREFIX: &str = "source-row-";
 

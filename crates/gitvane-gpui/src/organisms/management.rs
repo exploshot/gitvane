@@ -144,27 +144,27 @@ fn management_rows(
 
 pub fn health_base_picker(
     label: String,
-    open: bool,
-    choices: &[&str],
+    choices: Option<Vec<&str>>,
     on_action: &ManagementHandler,
 ) -> Div {
+    let open = choices.is_some();
     let trigger = action_button(
         MANAGEMENT_HEALTH_BASE_ID,
         label,
         true,
         action_click(on_action, ManagementAction::SetHealthBaseMenu(!open)),
     );
-    let panel = open.then(|| {
+    let panel = choices.map(|choices| {
         div()
             .id(MANAGEMENT_HEALTH_BASE_ROWS_ID)
             .flex()
             .flex_col()
             .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
             .overflow_y_scroll()
-            .children(choices.iter().enumerate().map(|(index, name)| {
+            .children(choices.into_iter().enumerate().map(|(index, name)| {
                 menu_row(
                     management_health_base_item_id(index),
-                    SharedString::from((*name).to_owned()),
+                    SharedString::from(name.to_owned()),
                     true,
                     false,
                     action_click(on_action, ManagementAction::PickHealthBase(index)),
@@ -173,7 +173,7 @@ pub fn health_base_picker(
             .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
-    div().flex().child(dropdown_host(
+    div().flex().min_w_0().child(dropdown_host(
         trigger,
         panel,
         theme::MENU_WIDTH_PX,

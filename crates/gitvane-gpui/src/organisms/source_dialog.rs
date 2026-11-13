@@ -9,7 +9,7 @@ use crate::element_ids::{
     source_field_id, source_row_id,
 };
 use crate::model::{RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind};
-use crate::molecules::{empty_state, field_row, menu_row, searched_empty_state};
+use crate::molecules::{empty_state, field_row, menu_row, searched_empty_state, truncation_notice};
 use crate::theme;
 
 type Handler = ActionHandler<SourceDialogAction>;
@@ -121,10 +121,12 @@ fn directory_rows(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
         )
     });
     let directories = form.directories();
-    let truncation = (directories.len() > theme::SOURCE_LIST_MAX_ROWS).then(|| {
-        empty_state(copy::REMOTE_DIRECTORIES_TRUNCATED, None, SOURCE_EMPTY_SELECTOR)
-            .into_any_element()
-    });
+    let truncation = truncation_notice(
+        directories.len() > theme::SOURCE_LIST_MAX_ROWS,
+        copy::REMOTE_DIRECTORIES_TRUNCATED,
+        SOURCE_EMPTY_SELECTOR,
+    )
+    .map(|notice| notice.into_any_element());
     let entries =
         directories.iter().take(theme::SOURCE_LIST_MAX_ROWS).enumerate().map(|(index, entry)| {
             list_row(

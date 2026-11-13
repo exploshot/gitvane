@@ -301,7 +301,7 @@ struct HealthControls {
     base: Option<String>,
     stale_days: u32,
     selected: BTreeSet<String>,
-    base_menu_open: bool,
+    base_menu: Option<Vec<(String, String)>>,
 }
 
 impl Default for HealthControls {
@@ -310,7 +310,7 @@ impl Default for HealthControls {
             base: None,
             stale_days: DEFAULT_STALE_AFTER_DAYS,
             selected: BTreeSet::new(),
-            base_menu_open: false,
+            base_menu: None,
         }
     }
 }
@@ -372,7 +372,7 @@ impl ManagementModel {
         self.clear_drafts();
         self.pending = None;
         self.consequence = None;
-        self.health.base_menu_open = false;
+        self.health.base_menu = None;
         match tab {
             ManagementTab::Submodules => self.inspection = None,
             ManagementTab::Worktrees => self.leases = None,
@@ -395,7 +395,7 @@ impl ManagementModel {
             hygiene: self.hygiene.take(),
             health: HealthControls {
                 selected: BTreeSet::new(),
-                base_menu_open: false,
+                base_menu: None,
                 ..std::mem::take(&mut self.health)
             },
             ..Self::default()
@@ -498,24 +498,38 @@ impl ManagementModel {
         Ok(())
     }
 
-    pub fn base_choices<'a>(&self, branches: &'a [BranchRef]) -> Vec<&'a str> {
-        local_branches(branches).map(|branch| branch.name.as_str()).collect()
+    pub fn base_choices(&self) -> Option<Vec<&str>> {
+        let menu = self.health.base_menu.as_ref()?;
+        Some(menu.iter().map(|(name, _)| name.as_str()).collect())
     }
 
-    pub fn base_menu_open(&self) -> bool {
-        self.health.base_menu_open
+    pub fn open_base_menu(&mut self, branches: &[BranchRef]) {
+        self.health.base_menu = Some(
+            local_branches(branches)
+                .map(|branch| (branch.name.clone(), branch.full_name.clone()))
+                .collect(),
+        );
     }
 
-    pub fn set_base_menu(&mut self, open: bool) {
-        self.health.base_menu_open = open;
+    pub fn close_base_menu(&mut self) {
+        self.health.base_menu = None;
+    }
+
+    pub fn base_menu_is_open(&self) -> bool {
+        self.health.base_menu.is_some()
     }
 
     pub fn base_label(&self) -> Option<String> {
         self.hygiene.as_ref().map(|report| copy::health_base(&report.base_ref_name))
     }
 
-    pub fn choose_base(&mut self, index: usize, branches: &[BranchRef]) -> bool {
-        let chosen = local_branches(branches).nth(index).map(|branch| branch.full_name.clone());
+    pub fn choose_base(&mut self, index: usize) -> bool {
+        let chosen = self
+            .health
+            .base_menu
+            .as_ref()
+            .and_then(|menu| menu.get(index))
+            .map(|(_, full_name)| full_name.clone());
         let found = chosen.is_some();
         if found {
             self.health.base = chosen;

@@ -1203,7 +1203,7 @@ pub enum RepositorySurfaceTab {
     Changes,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryPaneLayout {
     pub explorer_width: u32,
@@ -1318,6 +1318,30 @@ pub struct WorktreeViewState {
 pub struct WorktreeViewPatch {
     pub worktree_path: String,
     pub changes: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+const LAYOUT_PATCH_FIELD: &str = "layout";
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiffPaneLayoutPatch {
+    diff_height: u32,
+    diff_closed: bool,
+}
+
+impl WorktreeViewPatch {
+    pub fn diff_pane(
+        worktree_path: String,
+        layout: &RepositoryPaneLayout,
+    ) -> Result<Self, shared_errors::Error> {
+        let RepositoryPaneLayout { diff_height, diff_closed, .. } = *layout;
+        let layout = serde_json::to_value(DiffPaneLayoutPatch { diff_height, diff_closed })
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+        Ok(Self {
+            worktree_path,
+            changes: std::collections::BTreeMap::from([(LAYOUT_PATCH_FIELD.to_owned(), layout)]),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

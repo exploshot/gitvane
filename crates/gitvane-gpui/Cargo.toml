@@ -163,6 +163,7 @@ gpui = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+store = { workspace = true, features = ["test-fixtures"] }
 
 [[test]]
 name = "appearance_palette"
@@ -223,6 +224,10 @@ path = "tests/ci_insights.rs"
 [[test]]
 name = "dependency_insights"
 path = "tests/dependency_insights.rs"
+
+[[test]]
+name = "diff_close"
+path = "tests/diff_close.rs"
 
 [[test]]
 name = "surface_exclusivity"

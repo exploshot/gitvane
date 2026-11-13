@@ -58,7 +58,9 @@ pub use commit_graph::{
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
 pub use dependency_insights::dependency_banner;
-pub use diff_viewer::{DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer};
+pub use diff_viewer::{
+    CloseAction, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer,
+};
 pub use discard_confirmation::discard_confirmation;
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;

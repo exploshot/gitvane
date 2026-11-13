@@ -6,10 +6,10 @@ use gitvane_gpui::model::{
     ContextDirection, ContextIntent, DiffEffect, DiffLayout, DiffModel, DiffRow, initial_gaps,
 };
 use gitvane_gpui::molecules::GapAction;
-use gitvane_gpui::organisms::{DiffViewer, FocusAction, LayoutAction, diff_viewer};
+use gitvane_gpui::organisms::{CloseAction, DiffViewer, FocusAction, LayoutAction, diff_viewer};
 use gitvane_gpui::theme;
 use gpui::{
-    Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
+    Context, FocusHandle, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
     VisualTestContext, Window, div, px,
 };
 use shared_errors::Error;
@@ -226,6 +226,8 @@ struct GapHost {
     model: DiffModel,
     scroll: ScrollHandle,
     focus: FocusAction,
+    close: CloseAction,
+    close_focus: FocusHandle,
     context: GapAction,
 }
 
@@ -238,6 +240,8 @@ impl Render for GapHost {
             line_action: None,
             focused: false,
             on_focus: &self.focus,
+            on_close: &self.close,
+            close_focus: &self.close_focus,
             on_edit: None,
             on_context: &self.context,
             on_less_all: &self.focus,
@@ -255,13 +259,19 @@ fn mount<'a>(
     recorded: &Recorded,
 ) -> &'a mut VisualTestContext {
     let sink = Rc::clone(recorded);
-    let host = GapHost {
-        model,
-        scroll: ScrollHandle::new(),
-        focus: Rc::new(|_| {}),
-        context: Rc::new(move |file, gap, intent, _| sink.borrow_mut().push((file, gap, intent))),
-    };
-    let (_, window) = cx.add_window_view(move |_, _| host);
+    let (_, window) = cx.add_window_view(move |_, cx| {
+        let close_focus = cx.focus_handle();
+        GapHost {
+            model,
+            scroll: ScrollHandle::new(),
+            focus: Rc::new(|_| {}),
+            close: Rc::new(|_, _| {}),
+            close_focus,
+            context: Rc::new(move |file, gap, intent, _| {
+                sink.borrow_mut().push((file, gap, intent))
+            }),
+        }
+    });
     support::redraw(window);
     window
 }

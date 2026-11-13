@@ -69,11 +69,11 @@ use crate::molecules::{
     switcher_item_id,
 };
 use crate::organisms::{
-    AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitFocus,
-    CommitGraph, CommitGraphHandlers, CommitSelect, DetailActions, DetailIntent, DiffViewer,
-    FileAction, FocusAction, HunkAction, IntentAction, LayoutAction, LineAction, MenuHandler,
-    RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor,
-    ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    AuthorFields, CloseAction, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail,
+    CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, DetailActions, DetailIntent,
+    DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction, LineAction,
+    MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction,
+    SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, WorktreeOpen,
     code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
     diff_viewer, discard_confirmation, repository_sidebar, repository_toolbar_actions,
@@ -96,6 +96,7 @@ mod commit_card;
 mod context_menu;
 mod coupling;
 mod dependencies;
+mod diff_pane;
 mod history_purge;
 mod host;
 mod insights;
@@ -212,7 +213,12 @@ pub struct RepositoryView {
     collapsed_sections: HashSet<RefSectionKind>,
     inspector: SplitLayout,
     diff_height: f32,
+    diff_height_saved: f32,
+    diff_pane_touched: bool,
+    diff_pane_save: Rc<Cell<diff_pane::DiffPaneSave>>,
+    diff_close_focus: FocusHandle,
     diff_focused: bool,
+    diff_closed: bool,
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
@@ -353,7 +359,12 @@ impl RepositoryView {
             collapsed_sections: HashSet::new(),
             inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
+            diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
+            diff_pane_touched: false,
+            diff_pane_save: Rc::default(),
+            diff_close_focus: cx.focus_handle().tab_stop(true),
             diff_focused: false,
+            diff_closed: false,
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
@@ -383,6 +394,7 @@ impl RepositoryView {
         if remote {
             return view;
         }
+        view.restore_diff_pane(cx);
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
@@ -867,6 +879,20 @@ impl RepositoryView {
         self.dependencies.clear();
     }
 
+    fn choose_commit(
+        &mut self,
+        sha: &str,
+        parents: Vec<String>,
+        gesture: SelectionGesture,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let selected = self.select_commit(sha, parents, gesture, cx);
+        if selected {
+            self.open_diff(cx);
+        }
+        selected
+    }
+
     fn select_commit(
         &mut self,
         sha: &str,
@@ -1048,7 +1074,7 @@ impl RepositoryView {
             DetailIntent::Navigate(sha) => match self.graph.detail(&sha) {
                 Some((node, _)) => {
                     let parents = node.parents.clone();
-                    self.select_commit(&sha, parents, SelectionGesture::Replace, cx);
+                    self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
                 None => {
                     self.detail.inspection_mut().mark_outside_window();
@@ -1097,6 +1123,7 @@ impl RepositoryView {
             return;
         };
         let title = file.title.clone();
+        self.open_diff(cx);
         self.scroll_to_file(&title, cx);
         cx.notify();
     }
@@ -1453,8 +1480,10 @@ impl RepositoryView {
             return;
         };
         let side = row.group;
-        self.pending_file = Some(row.entry.title.clone());
+        let title = row.entry.title.clone();
         self.supersede_reveal();
+        self.open_diff(cx);
+        self.pending_file = Some(title);
         self.clear_selection();
         self.load_working_diff(side, cx);
         cx.notify();
@@ -2390,6 +2419,7 @@ impl RepositoryView {
 
     fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
         self.supersede_reveal();
+        self.open_diff(cx);
         if self.show_revealed(revision, cx) {
             return;
         }
@@ -2518,7 +2548,10 @@ impl RepositoryView {
             match drag.side() {
                 SplitSide::Sidebar => self.sidebar.set_width(size),
                 SplitSide::Inspector => self.inspector.set_width(size),
-                SplitSide::Diff => self.diff_height = size,
+                SplitSide::Diff => {
+                    self.diff_height = size;
+                    self.diff_pane_touched = true;
+                }
             }
         } else {
             self.drag = None;
@@ -2528,7 +2561,10 @@ impl RepositoryView {
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
         self.graph_columns.end();
-        if self.drag.take().is_some() {
+        if let Some(drag) = self.drag.take() {
+            if drag.side() == SplitSide::Diff && self.diff_height != self.diff_height_saved {
+                self.persist_diff_pane(cx);
+            }
             cx.notify();
         }
     }
@@ -2652,6 +2688,82 @@ impl RepositoryView {
     ) -> SourceAction {
         let entity = cx.entity();
         Rc::new(move |cx: &mut App| entity.update(cx, run))
+    }
+
+    fn diff_surface(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let on_layout: LayoutAction = {
+            let entity = entity.clone();
+            Rc::new(move |layout: DiffLayout, cx: &mut App| {
+                entity.update(cx, |view, cx| view.set_layout(layout, cx));
+            })
+        };
+        let on_focus: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_focus(cx)))
+        };
+        let on_close: CloseAction = {
+            let entity = entity.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                entity.update(cx, |view, cx| view.close_diff(window, cx))
+            })
+        };
+        let hunk_action = self.hunk_action(cx);
+        let line_action = self.line_action(cx);
+        let on_edit = self.edit_action(cx);
+        let on_context: GapAction = {
+            let entity = entity.clone();
+            Rc::new(move |file: usize, gap: usize, intent: ContextIntent, cx: &mut App| {
+                entity.update(cx, |view, cx| view.context_intent(file, gap, intent, cx));
+            })
+        };
+        let on_less_all: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.less_all_context(cx)))
+        };
+        let diff = diff_viewer(
+            &DiffViewer {
+                model: &self.diff,
+                scroll: &self.diff_scroll,
+                hunk_action: hunk_action.as_ref(),
+                line_action: line_action.as_ref(),
+                focused: self.diff_focused,
+                on_focus: &on_focus,
+                on_close: &on_close,
+                close_focus: &self.diff_close_focus,
+                on_edit: on_edit.as_ref(),
+                on_context: &on_context,
+                on_less_all: &on_less_all,
+            },
+            &on_layout,
+        );
+        match self.source.path() {
+            Some(path) if self.source.open_editor() => {
+                let on_save = self.source_action(RepositoryView::save_source, cx);
+                let on_cancel = self.source_action(RepositoryView::cancel_source, cx);
+                let on_reload = self.source_action(RepositoryView::open_source, cx);
+                source_editor(SourceEditor {
+                    path,
+                    input: self.source_input(window, cx),
+                    dirty: self.source.dirty(),
+                    saving: self.source.phase() == SourcePhase::Saving,
+                    stale: self.source.stale(),
+                    on_save: &on_save,
+                    on_cancel: &on_cancel,
+                    on_reload: &on_reload,
+                })
+            }
+            _ => match self.dependency_banner() {
+                Some(banner) => div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(banner)
+                    .child(diff.flex_1().min_h_0()),
+                None => diff,
+            },
+        }
     }
 
     fn toggle_focus(&mut self, cx: &mut Context<Self>) {
@@ -2919,7 +3031,7 @@ impl RepositoryView {
             Rc::new(
                 move |sha: &str, parents: &[String], gesture: SelectionGesture, cx: &mut App| {
                     entity.update(cx, |view, cx| {
-                        view.select_commit(sha, parents.to_vec(), gesture, cx)
+                        view.choose_commit(sha, parents.to_vec(), gesture, cx)
                     });
                 },
             )
@@ -3093,70 +3205,6 @@ impl RepositoryView {
         let history =
             div().flex().flex_col().flex_1().min_w_0().min_h_0().children(code_panel).child(rows);
         let bar = self.centre_bar(toggle, search, cx);
-        let on_layout: LayoutAction = {
-            let entity = entity.clone();
-            Rc::new(move |layout: DiffLayout, cx: &mut App| {
-                entity.update(cx, |view, cx| view.set_layout(layout, cx));
-            })
-        };
-        let on_focus: FocusAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_focus(cx)))
-        };
-        let hunk_action = self.hunk_action(cx);
-        let line_action = self.line_action(cx);
-        let on_edit = self.edit_action(cx);
-        let on_context: GapAction = {
-            let entity = entity.clone();
-            Rc::new(move |file: usize, gap: usize, intent: ContextIntent, cx: &mut App| {
-                entity.update(cx, |view, cx| view.context_intent(file, gap, intent, cx));
-            })
-        };
-        let on_less_all: FocusAction = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.less_all_context(cx)))
-        };
-        let diff = diff_viewer(
-            &DiffViewer {
-                model: &self.diff,
-                scroll: &self.diff_scroll,
-                hunk_action: hunk_action.as_ref(),
-                line_action: line_action.as_ref(),
-                focused: self.diff_focused,
-                on_focus: &on_focus,
-                on_edit: on_edit.as_ref(),
-                on_context: &on_context,
-                on_less_all: &on_less_all,
-            },
-            &on_layout,
-        );
-        let diff = match self.source.path() {
-            Some(path) if self.source.open_editor() => {
-                let on_save = self.source_action(RepositoryView::save_source, cx);
-                let on_cancel = self.source_action(RepositoryView::cancel_source, cx);
-                let on_reload = self.source_action(RepositoryView::open_source, cx);
-                source_editor(SourceEditor {
-                    path,
-                    input: self.source_input(window, cx),
-                    dirty: self.source.dirty(),
-                    saving: self.source.phase() == SourcePhase::Saving,
-                    stale: self.source.stale(),
-                    on_save: &on_save,
-                    on_cancel: &on_cancel,
-                    on_reload: &on_reload,
-                })
-            }
-            _ => match self.dependency_banner() {
-                Some(banner) => div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(banner)
-                    .child(diff.flex_1().min_h_0()),
-                None => diff,
-            },
-        };
         let on_file: FileAction = {
             let entity = entity.clone();
             Rc::new(move |index: usize, cx: &mut App| {
@@ -3216,7 +3264,14 @@ impl RepositoryView {
         );
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
-        let diff_handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
+        let dock = if self.diff_closed {
+            DiffDock::Closed
+        } else if self.diff_focused {
+            DiffDock::Focused
+        } else {
+            DiffDock::Docked(self.diff_height)
+        };
+        let centre = self.workbench(bar, body, dock, window, cx);
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         div()
@@ -3225,7 +3280,7 @@ impl RepositoryView {
             .min_h_0()
             .child(sidebar)
             .child(split_gutter(handle))
-            .child(workbench(bar, body, diff, diff_handle, self.diff_focused, self.diff_height))
+            .child(centre)
             .child(split_gutter(inspector_handle))
             .child(detail)
     }
@@ -3292,21 +3347,35 @@ fn fill_overlay<E: Styled>(panel: E) -> E {
     panel.flex_1()
 }
 
-fn workbench(
-    bar: Div,
-    body: Div,
-    diff: Div,
-    diff_handle: Stateful<Div>,
-    focused: bool,
-    diff_height: f32,
-) -> Div {
-    let column = surface(SurfaceVariant::Island)
-        .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
-        .flex_1();
-    if focused {
-        return column.child(diff);
+#[derive(Clone, Copy)]
+enum DiffDock {
+    Closed,
+    Focused,
+    Docked(f32),
+}
+
+impl RepositoryView {
+    fn workbench(
+        &self,
+        bar: Div,
+        body: Div,
+        dock: DiffDock,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let column = surface(SurfaceVariant::Island)
+            .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
+            .flex_1();
+        match dock {
+            DiffDock::Focused => column.child(self.diff_surface(window, cx)),
+            DiffDock::Closed => column.child(bar).child(body),
+            DiffDock::Docked(height) => {
+                let diff = self.diff_surface(window, cx);
+                let handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
+                column.child(bar).child(body).child(handle).child(diff.flex_none().h(px(height)))
+            }
+        }
     }
-    column.child(bar).child(body).child(diff_handle).child(diff.flex_none().h(px(diff_height)))
 }
 
 fn finish_orphaned_history_job(

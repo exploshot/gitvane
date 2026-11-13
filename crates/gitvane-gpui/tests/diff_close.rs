@@ -1,0 +1,319 @@
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::thread::sleep;
+use std::time::Duration;
+
+use git_fixture::{git, head};
+use gitvane_gpui::copy::PANE_LAYOUT_LOAD_FAILED;
+use gitvane_gpui::element_ids::{
+    DIFF_CLOSE_ID, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
+    TAB_CLOSE_ID, commit_row_selector, detail_file_selector,
+};
+use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::theme;
+use gitvane_gpui::views::{AppShell, DashboardView};
+use gpui::{
+    AppContext, Bounds, Entity, FocusHandle, Pixels, TestAppContext, VisualTestContext, px,
+};
+use shared_types::recent_repositories::RecentRepositoryProfile;
+use shared_types::{RepositoryPaneLayout, WorktreeViewPatch};
+use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+
+mod click_support;
+mod git_fixture;
+mod support;
+
+const READY_POLLS: usize = 200;
+const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const TRACKED_FILE: &str = "tracked.txt";
+const UNREADABLE_LAYOUT_ROW: &[u8] = &[255];
+
+fn fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("directory");
+    git(root.path(), &["init", "--quiet", "repository"]);
+    let repository = root.path().join("repository");
+    std::fs::write(repository.join(TRACKED_FILE), "alpha\nbeta\n").expect("file");
+    git(&repository, &["add", TRACKED_FILE]);
+    git(&repository, &["commit", "--quiet", "-m", "add tracked file"]);
+    root
+}
+
+fn runtime() -> Runtime {
+    Runtime::new().expect("tokio runtime")
+}
+
+struct Mounted<'a> {
+    shell: Entity<AppShell>,
+    runtime: RepositoryRuntime,
+    messages: Entity<MessageCentre>,
+    cx: &'a mut VisualTestContext,
+}
+
+impl Mounted<'_> {
+    fn redraw(&mut self) {
+        support::redraw(self.cx);
+    }
+
+    fn bounds(&mut self, selector: &str) -> Option<Bounds<Pixels>> {
+        support::bounds(self.cx, selector.to_owned())
+    }
+
+    fn present(&mut self, selector: &str) -> bool {
+        self.bounds(selector).is_some()
+    }
+
+    fn click(&mut self, selector: String) {
+        click_support::click(self.cx, selector);
+        self.redraw();
+    }
+
+    fn focused(&mut self) -> Option<FocusHandle> {
+        self.cx.update(|window, cx| window.focused(cx))
+    }
+
+    fn wait_until_diff_closed(&mut self) {
+        for _ in 0..READY_POLLS {
+            self.redraw();
+            let centre = self.bounds(REPOSITORY_CENTRE_SELECTOR);
+            let graph = self.bounds(GRAPH_LIST_SELECTOR);
+            if let (Some(centre), Some(graph)) = (centre, graph)
+                && centre.bottom() - graph.bottom() < px(theme::DIFF_MIN_HEIGHT_PX)
+            {
+                return;
+            }
+            sleep(READY_POLL_INTERVAL);
+        }
+        panic!("diff pane never closed");
+    }
+
+    fn load_failures(&mut self) -> usize {
+        self.messages.read_with(&*self.cx, |messages, _| {
+            messages
+                .entries()
+                .iter()
+                .filter(|message| message.summary.as_ref() == PANE_LAYOUT_LOAD_FAILED)
+                .count()
+        })
+    }
+
+    fn wait_until_persisted(&self, tokio: &Runtime, repository: &Path, closed: bool) {
+        for _ in 0..READY_POLLS {
+            let layout = tokio
+                .block_on(self.runtime.pane_layout(repository.to_path_buf()))
+                .expect("saved layout");
+            if layout.is_some_and(|layout| layout.diff_closed == closed) {
+                return;
+            }
+            sleep(READY_POLL_INTERVAL);
+        }
+        panic!("diff pane state was never persisted");
+    }
+
+    fn graph_shortfall(&mut self) -> Pixels {
+        let centre = self.bounds(REPOSITORY_CENTRE_SELECTOR).expect("centre");
+        let graph = self.bounds(GRAPH_LIST_SELECTOR).expect("graph");
+        centre.bottom() - graph.bottom()
+    }
+}
+
+fn mount<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    data: &Path,
+    repository: &Path,
+) -> Mounted<'a> {
+    let database = Arc::new(store::open_app_sql_store(data).expect("store"));
+    let session = Arc::new(
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    database,
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .expect("session"),
+    );
+    let canonical =
+        tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
+    let persisted = runtime.clone();
+    let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
+    let messages = cx.new(|_| MessageCentre::new());
+    let reported = messages.clone();
+    let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
+    let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
+    let shell_dashboard = dashboard.clone();
+    let (shell, window_cx) = cx.add_window_view(move |_, cx| {
+        AppShell::new(shell_dashboard, messages, cx).with_repository(runtime, cx)
+    });
+    dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
+    let mut mounted = Mounted { shell, runtime: persisted, messages: reported, cx: window_cx };
+    for _ in 0..READY_POLLS {
+        mounted.redraw();
+        let ready = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
+            shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
+        });
+        if ready {
+            return mounted;
+        }
+        sleep(READY_POLL_INTERVAL);
+    }
+    panic!("repository never became ready");
+}
+
+fn settle_pane(mounted: &mut Mounted<'_>, sha: &str) {
+    mounted.click(commit_row_selector(sha));
+    for _ in 0..READY_POLLS {
+        mounted.redraw();
+        if mounted.present(&detail_file_selector(0)) {
+            return;
+        }
+        sleep(READY_POLL_INTERVAL);
+    }
+    panic!("commit detail never listed its file");
+}
+
+#[test]
+fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_a_reload() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    let open_shortfall;
+    {
+        let tokio = runtime();
+        let mut cx = TestAppContext::single();
+        let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+        settle_pane(&mut mounted, &sha);
+        assert!(mounted.present(DIFF_HEADER_SELECTOR));
+        assert!(mounted.present(DIFF_CLOSE_ID));
+        open_shortfall = mounted.graph_shortfall();
+        assert!(open_shortfall >= px(theme::DIFF_MIN_HEIGHT_PX));
+        mounted.click(DIFF_CLOSE_ID.to_owned());
+        assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+        let closed_shortfall = mounted.graph_shortfall();
+        assert!(closed_shortfall < px(theme::DIFF_MIN_HEIGHT_PX));
+        assert!(closed_shortfall < open_shortfall);
+        mounted.click(detail_file_selector(0));
+        assert!(mounted.present(DIFF_HEADER_SELECTOR));
+        mounted.click(DIFF_CLOSE_ID.to_owned());
+        assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+        mounted.wait_until_persisted(&tokio, &repository, true);
+        cx.quit();
+    }
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    mounted.wait_until_diff_closed();
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert!(mounted.graph_shortfall() < px(theme::DIFF_MIN_HEIGHT_PX));
+    assert!(mounted.graph_shortfall() < open_shortfall);
+}
+
+fn plant_unreadable_layout(data: &Path, repository: &Path) {
+    let canonical = std::fs::canonicalize(repository).expect("canonical repository");
+    let key = store::worktree_view_state_key(&canonical).expect("view state key");
+    let database = store::open_app_sql_store(data).expect("store");
+    store::put_raw_durable_blob_for_test(
+        &database,
+        &store::engine::WORKTREE_VIEW_STATE,
+        &store::engine::RecordKey::new().text(&key),
+        &key,
+        UNREADABLE_LAYOUT_ROW,
+    )
+    .expect("unreadable row");
+}
+
+fn persist_closed(data: &Path, repository: &Path) {
+    let canonical = std::fs::canonicalize(repository).expect("canonical repository");
+    let database = store::open_app_sql_store(data).expect("store");
+    let layout = RepositoryPaneLayout {
+        diff_height: theme::DIFF_DEFAULT_HEIGHT_PX as u32,
+        diff_closed: true,
+        ..Default::default()
+    };
+    let patch = WorktreeViewPatch::diff_pane(canonical.to_string_lossy().into_owned(), &layout)
+        .expect("patch");
+    store::patch_worktree_view_state(&database, &patch).expect("closed layout");
+}
+
+#[test]
+fn an_unreadable_saved_layout_is_reported_once_and_the_default_pane_stays_open() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    plant_unreadable_layout(&data, &repository);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    let mut reported = false;
+    for _ in 0..READY_POLLS {
+        mounted.redraw();
+        if mounted.load_failures() > 0 {
+            reported = true;
+            break;
+        }
+        sleep(READY_POLL_INTERVAL);
+    }
+    assert!(reported, "unreadable layout was never reported");
+    settle_pane(&mut mounted, &sha);
+    assert_eq!(mounted.load_failures(), 1);
+    assert!(mounted.present(DIFF_HEADER_SELECTOR));
+    assert!(mounted.graph_shortfall() >= px(theme::DIFF_MIN_HEIGHT_PX));
+}
+
+#[test]
+fn a_reopened_pane_is_saved_even_when_the_repository_tab_closes_during_the_save() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    settle_pane(&mut mounted, &sha);
+    mounted.click(DIFF_CLOSE_ID.to_owned());
+    mounted.click(detail_file_selector(0));
+    assert!(mounted.present(DIFF_HEADER_SELECTOR));
+    mounted.click(TAB_CLOSE_ID.to_owned());
+    mounted.wait_until_persisted(&tokio, &repository, false);
+}
+
+#[test]
+fn a_saved_layout_never_overrides_a_pane_the_user_already_acted_on() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    persist_closed(&data, &repository);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    settle_pane(&mut mounted, &sha);
+    assert!(mounted.present(DIFF_HEADER_SELECTOR));
+}
+
+#[test]
+fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    settle_pane(&mut mounted, &sha);
+    let before = mounted.focused();
+    assert!(before.is_some(), "selecting a commit left nothing focused");
+    mounted.cx.update(|window, cx| window.blur(cx));
+    assert!(mounted.focused().is_none());
+    mounted.click(DIFF_CLOSE_ID.to_owned());
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert_eq!(mounted.focused(), before);
+}

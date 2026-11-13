@@ -59,6 +59,7 @@ use crate::remote::RemoteRuntime;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
+const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_GENERATION: u32 = 0;
@@ -575,6 +576,43 @@ impl RepositoryRuntime {
                 }
             }
             Ok(StackOutcome::Done)
+        })
+    }
+
+    pub fn pane_layout(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<shared_types::RepositoryPaneLayout>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            run_blocking(PANE_LAYOUT_OPERATION, move || {
+                let read = store::get_worktree_view_state(&store, &path)?;
+                match (read.state, read.recovery) {
+                    (Some(state), _) => Ok(Some(state.layout)),
+                    (None, Some(unreadable)) => Err(unreadable),
+                    (None, None) => Ok(None),
+                }
+            })
+            .await
+        })
+    }
+
+    pub fn set_diff_pane(&self, path: PathBuf, height: u32, closed: bool) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let worktree_path = repository_text(&path)?.to_owned();
+            let store = session.store();
+            let layout = shared_types::RepositoryPaneLayout {
+                diff_height: height,
+                diff_closed: closed,
+                ..Default::default()
+            };
+            let patch = shared_types::WorktreeViewPatch::diff_pane(worktree_path, &layout)?;
+            run_blocking(PANE_LAYOUT_OPERATION, move || {
+                store::patch_worktree_view_state(&store, &patch)
+            })
+            .await
         })
     }
 

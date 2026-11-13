@@ -108,6 +108,13 @@ impl WatchedWorktree {
         let relative = path
             .strip_prefix(&self.root)
             .map_err(|_| invalid("watch event escaped its worktree"))?;
+        match self.is_unignored_or_indexed(relative) {
+            Err(Error::Git { .. }) => Ok(true),
+            outcome => outcome,
+        }
+    }
+
+    fn is_unignored_or_indexed(&self, relative: &Path) -> Result<bool, Error> {
         if relative.as_os_str().is_empty()
             || !self
                 .repository

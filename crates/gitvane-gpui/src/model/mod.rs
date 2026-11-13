@@ -38,6 +38,7 @@ mod management;
 mod message_rows;
 mod model_form;
 mod operations;
+mod pull_request_preview;
 mod pull_requests;
 mod rebase;
 mod ref_folders;
@@ -177,6 +178,7 @@ pub use operations::{
     integration_commits_line, integration_label, integration_slug, recovery_plan, recovery_rows,
     session_from_outcome, session_rows, submit_plan, undo_offer,
 };
+pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,

@@ -1,0 +1,120 @@
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
+use shared_errors::{Error, Result};
+use shared_types::preview::{
+    PreviewIdentity, PreviewSessionOutcome, PreviewStartOutcome, PreviewUnavailable,
+    StartPreviewRequest,
+};
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::preview::{PreviewReview, PreviewService};
+
+const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
+const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
+const PREVIEW_STOP_OPERATION: &str = "preview_stop";
+const PREVIEW_SESSION_OPERATION: &str = "preview_session";
+
+pub struct PreviewHost {
+    store: Arc<store::SqlStore>,
+    directory: PathBuf,
+    service: Mutex<Option<Arc<PreviewService>>>,
+}
+
+fn repository_unavailable(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::RepositoryPathUnavailable { .. }
+            | Error::RepositoryNotFound { .. }
+            | Error::RepositoryNotInSession { .. }
+    )
+}
+
+fn repository_text(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: PREVIEW_PATH_NOT_TEXT.to_owned() })
+}
+
+impl PreviewHost {
+    pub fn new(store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
+        Self { store, directory, service: Mutex::new(None) }
+    }
+
+    pub fn service(&self, dashboard: &DashboardSession) -> Result<Arc<PreviewService>> {
+        let mut slot = self
+            .service
+            .lock()
+            .map_err(|_| Error::Ipc { detail: PREVIEW_LOCK_POISONED.to_owned() })?;
+        if let Some(service) = slot.as_ref() {
+            return Ok(Arc::clone(service));
+        }
+        let resources = discover_packaged_resource_directory()?;
+        let service = Arc::new(
+            PreviewService::from_resources(
+                Arc::clone(&self.store),
+                &self.directory,
+                resources.as_deref(),
+            )
+            .with_repository_scope(dashboard.repository_scope()),
+        );
+        *slot = Some(Arc::clone(&service));
+        Ok(service)
+    }
+}
+
+pub async fn open(
+    service: Arc<PreviewService>,
+    dashboard: Arc<DashboardSession>,
+    path: PathBuf,
+    pull_request_id: String,
+    revision: String,
+) -> Result<PreviewReview> {
+    let common = match dashboard.granted_common(&path) {
+        Ok(common) => common,
+        Err(error) if repository_unavailable(&error) => {
+            return Ok(PreviewReview::Unavailable(PreviewUnavailable::Repository));
+        }
+        Err(error) => return Err(error),
+    };
+    service.open_review(&common, repository_text(&path)?, &pull_request_id, &revision).await
+}
+
+pub async fn approve(
+    service: Arc<PreviewService>,
+    dashboard: Arc<DashboardSession>,
+    path: PathBuf,
+    identity: PreviewIdentity,
+    digest: String,
+) -> Result<PreviewReview> {
+    let pull_request_id = identity.pull_request_id.clone();
+    let revision = identity.revision.clone();
+    service.approve(identity, digest)?;
+    open(service, dashboard, path, pull_request_id, revision).await
+}
+
+pub async fn start(
+    service: Arc<PreviewService>,
+    path: PathBuf,
+    identity: PreviewIdentity,
+) -> Result<PreviewSessionOutcome> {
+    let repository_path = repository_text(&path)?.to_owned();
+    Ok(match service.start(StartPreviewRequest { repository_path, identity }).await? {
+        PreviewStartOutcome::Session(session) => PreviewSessionOutcome::Session(session),
+        PreviewStartOutcome::Unavailable(reason) => PreviewSessionOutcome::Unavailable(reason),
+    })
+}
+
+pub async fn stop(
+    service: Arc<PreviewService>,
+    identity: PreviewIdentity,
+    generation: u64,
+) -> Result<PreviewSessionOutcome> {
+    run_blocking(PREVIEW_STOP_OPERATION, move || service.stop(identity, generation)).await
+}
+
+pub async fn session(
+    service: Arc<PreviewService>,
+    identity: PreviewIdentity,
+) -> Result<PreviewSessionOutcome> {
+    run_blocking(PREVIEW_SESSION_OPERATION, move || service.session(identity)).await
+}

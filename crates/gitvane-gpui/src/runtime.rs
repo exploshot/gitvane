@@ -17,6 +17,7 @@ use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -54,6 +55,7 @@ use workspace_runtime::history_reveal::{
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
+use workspace_runtime::preview::PreviewReview;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -62,9 +64,10 @@ use workspace_runtime::workdir_files::{
 };
 
 use crate::model::{
-    FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, RepositoryData,
-    StackOutcome, StackPlan,
+    FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, PreviewTarget,
+    RepositoryData, StackOutcome, StackPlan,
 };
+use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
@@ -81,6 +84,7 @@ const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
+const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configured";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -344,6 +348,7 @@ pub struct RepositoryRuntime {
     issues: Option<Arc<IssueIntake>>,
     providers: Option<RepositoryProviders>,
     dependencies: Option<Arc<DependencySource>>,
+    preview: Option<Arc<PreviewHost>>,
 }
 
 struct DependencySource {
@@ -409,7 +414,15 @@ impl RepositoryWatch {
 
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        Self { handle, session, remote: None, issues: None, providers: None, dependencies: None }
+        Self {
+            handle,
+            session,
+            remote: None,
+            issues: None,
+            providers: None,
+            dependencies: None,
+            preview: None,
+        }
     }
 
     pub fn with_dependency_insights(
@@ -463,6 +476,83 @@ impl RepositoryRuntime {
             let providers = providers?;
             repository_ci_insights(&providers.environment, &providers.cache, repository, number)
                 .await
+        })
+    }
+
+    pub fn with_preview(mut self, store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
+        self.preview = Some(Arc::new(PreviewHost::new(store, directory)));
+        self
+    }
+
+    fn preview_host(&self) -> Result<Arc<PreviewHost>> {
+        self.preview
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn preview_open(
+        &self,
+        path: PathBuf,
+        target: PreviewTarget,
+    ) -> RuntimeFuture<PreviewReview> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::open(service, dashboard, path, target.pull_request_id, target.revision)
+                .await
+        })
+    }
+
+    pub fn preview_approve(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        digest: String,
+    ) -> RuntimeFuture<PreviewReview> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::approve(service, dashboard, path, identity, digest).await
+        })
+    }
+
+    pub fn preview_start(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::start(service, path, identity).await
+        })
+    }
+
+    pub fn preview_stop(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::stop(service, identity, generation).await
+        })
+    }
+
+    pub fn preview_session(
+        &self,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::session(service, identity).await
         })
     }
 

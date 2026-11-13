@@ -8,11 +8,11 @@ use crate::element_ids::{
     REPO_PR_SYNC_ID,
 };
 use crate::model::{
-    CiInsightsBody, LinkedView, LocalRowView, PullRequestRowView, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody,
+    CiInsightsBody, LinkedView, LocalRowView, PreviewPanelView, PullRequestRowView,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody,
 };
 use crate::molecules::{empty_state, pull_request_row};
-use crate::organisms::ci_insights_panel;
+use crate::organisms::{ci_insights_panel, pr_preview_panel};
 use crate::theme;
 
 pub type RepositoryPullRequestsHandler = ActionHandler<RepositoryPullRequestsAction>;
@@ -22,6 +22,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub syncing: bool,
     pub selected: Option<u64>,
     pub ci: Option<&'a CiInsightsBody>,
+    pub preview: Option<&'a PreviewPanelView>,
 }
 
 fn row_list(rows: impl IntoIterator<Item = Div>) -> Div {
@@ -148,4 +149,5 @@ pub fn repository_pull_requests_panel(
         )
         .children(view.body.map(|body| body_content(body, view.selected, on_action)))
         .children(view.selected.and(view.ci).map(|ci| ci_insights_panel(ci, on_action)))
+        .children(view.preview.map(|preview| pr_preview_panel(preview, on_action)))
 }

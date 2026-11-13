@@ -106,6 +106,7 @@ mod integrations;
 mod issues;
 mod management;
 mod operations;
+mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
 mod settings;

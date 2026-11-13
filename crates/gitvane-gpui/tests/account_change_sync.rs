@@ -15,9 +15,11 @@ use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{ManagedCommand, RepositoryPullRequestsBody, RepositorySubview};
+use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{
-    AppShell, DashboardView, ProviderAccountsChanged, RepositoryView, SettingsView,
+    AppShell, DashboardView, ProviderAccountsChanged, PullRequestPanel, RepositoryView,
+    SettingsView,
 };
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
@@ -52,6 +54,9 @@ const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TEST_TOKEN: &str = "test-token-value";
 const LOGIN: &str = "octo";
+const INBOX_OPERATION: &str = "PullRequestInboxPage";
+const AUTHORED_SEARCH_MARKER: &str = "author:@me";
+const VIEWER_ID: u64 = 1;
 
 #[derive(Default)]
 struct GithubDouble {
@@ -87,11 +92,41 @@ fn pull_request_node() -> Value {
     })
 }
 
+fn inbox_node() -> Value {
+    let mut node = pull_request_node();
+    node["__typename"] = json!("PullRequest");
+    node["isDraft"] = json!(false);
+    node["repository"] = json!({ "databaseId": REPOSITORY_ID, "nameWithOwner": "octo/widgets", "isArchived": false });
+    node
+}
+
+fn graphql_data(request: &Request) -> Value {
+    let bytes = request.body().and_then(|body| body.as_bytes()).expect("graphql body");
+    let payload: Value = serde_json::from_slice(bytes).expect("graphql json");
+    let query = payload["query"].as_str().expect("graphql query");
+    if query.contains(INBOX_OPERATION) {
+        let search = payload["variables"]["search"].as_str().expect("inbox search");
+        let nodes =
+            if search.contains(AUTHORED_SEARCH_MARKER) { vec![inbox_node()] } else { Vec::new() };
+        return json!({ "data": {
+            "viewer": { "databaseId": VIEWER_ID, "login": LOGIN },
+            "search": { "nodes": nodes, "pageInfo": { "hasNextPage": false, "endCursor": null } }
+        } });
+    }
+    json!({ "data": { "repository": {
+        "databaseId": REPOSITORY_ID,
+        "pullRequests": {
+            "nodes": [pull_request_node()],
+            "pageInfo": { "hasNextPage": false, "endCursor": null }
+        }
+    } } })
+}
+
 impl HttpTransport for GithubDouble {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
         let path = request.url().path().to_owned();
         let response = if path == USER_PATH {
-            json_response(StatusCode::OK, &json!({ "id": 1, "login": LOGIN }))
+            json_response(StatusCode::OK, &json!({ "id": VIEWER_ID, "login": LOGIN }))
         } else if path == REPOSITORY_PATH {
             json_response(
                 StatusCode::OK,
@@ -105,16 +140,7 @@ impl HttpTransport for GithubDouble {
             )
         } else if path == GRAPHQL_PATH {
             self.graphql_calls.fetch_add(1, Ordering::SeqCst);
-            json_response(
-                StatusCode::OK,
-                &json!({ "data": { "repository": {
-                    "databaseId": REPOSITORY_ID,
-                    "pullRequests": {
-                        "nodes": [pull_request_node()],
-                        "pageInfo": { "hasNextPage": false, "endCursor": null }
-                    }
-                } } }),
-            )
+            json_response(StatusCode::OK, &graphql_data(&request))
         } else {
             json_response(StatusCode::NOT_FOUND, &json!({ "message": "Not Found" }))
         };
@@ -218,6 +244,8 @@ fn mount<'a>(
     );
     let environment =
         Arc::new(ProviderEnvironment::with_provider(Arc::clone(&database), Arc::clone(&provider)));
+    let pull_requests =
+        Arc::new(PullRequestRuntime::new(tokio.handle().clone(), Arc::clone(&environment)));
     let cache = Arc::new(store::open_gui_cache_store(data).expect("cache"));
     let session = Arc::new(
         tokio
@@ -243,7 +271,10 @@ fn mount<'a>(
     );
     let messages = cx.new(|_| MessageCentre::new());
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
-    let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
+    let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
+    let dashboard = cx.new(|cx| {
+        DashboardView::new(dashboard_runtime, messages.clone(), probe, cx).with_pull_requests(panel)
+    });
     let shell_dashboard = dashboard.clone();
     let (shell, window) = cx.add_window_view(move |_, cx| {
         AppShell::new(shell_dashboard, messages, cx)
@@ -294,6 +325,25 @@ fn wait_until(
         sleep(POLL_INTERVAL);
     }
     panic!("state never reached, last body {last:?}");
+}
+
+fn wait_until_panel(
+    window: &mut VisualTestContext,
+    panel: &Entity<PullRequestPanel>,
+    wanted: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let mut last = Vec::new();
+    for _ in 0..POLLS {
+        redraw(window);
+        last = panel.read_with(&*window, |panel, _| {
+            panel.rows().into_iter().map(|row| row.title).collect::<Vec<_>>()
+        });
+        if wanted(&last) {
+            return last;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    panic!("panel never reached the state, last rows {last:?}");
 }
 
 fn is_unconnected(body: &RepositoryPullRequestsBody) -> bool {
@@ -378,16 +428,17 @@ fn signing_out_clears_the_repository_list_and_the_dashboard_panel() {
     wait_until(mounted.window, &mounted.view, is_unconnected);
     let connection_id = sign_in(&mut mounted, &tokio);
     wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
+    let panel = mounted
+        .dashboard
+        .read_with(&*mounted.window, |dashboard, _| dashboard.pull_request_panel().cloned())
+        .expect("panel");
+    let populated = wait_until_panel(mounted.window, &panel, |rows| !rows.is_empty());
+    assert_eq!(populated, vec![PULL_REQUEST_TITLE.to_owned()]);
 
     mounted.settings.update(mounted.window, |settings, cx| {
         settings.run_managed(ManagedCommand::Disconnect(connection_id), cx)
     });
 
     wait_until(mounted.window, &mounted.view, |body| linked_titles(body).is_empty());
-    let panel = mounted
-        .dashboard
-        .read_with(&*mounted.window, |dashboard, _| dashboard.pull_request_panel().cloned())
-        .expect("panel");
-    let remaining = panel.read_with(&*mounted.window, |panel, _| panel.rows().len());
-    assert_eq!(remaining, 0);
+    wait_until_panel(mounted.window, &panel, |rows| rows.is_empty());
 }

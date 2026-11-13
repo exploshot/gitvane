@@ -347,7 +347,9 @@ impl ManagementModel {
     }
 
     pub fn set_leases(&mut self, leases: Listing<Vec<AgentWorktreeLease>>) {
-        self.leases = Some(leases);
+        if !leases.superseded() {
+            self.leases = Some(leases);
+        }
     }
 
     pub fn set_submodules(&mut self, listing: Listing<SubmoduleListing>) {

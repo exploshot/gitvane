@@ -501,10 +501,11 @@ impl RepositoryView {
                     ),
                 ];
                 let repository = Some(self.repository_label.clone());
+                let has_previous = matches!(self.state, RepositoryState::Ready(_));
                 self.messages.update(cx, |messages, cx| {
                     for (group, kind, summary, failure) in listings {
                         match failure {
-                            Some(error) if is_superseded(error) => {}
+                            Some(error) if has_previous && is_superseded(error) => {}
                             Some(error) => {
                                 let key = MessageKey { group: group.to_owned(), kind, code: None };
                                 messages.push_keyed_in(

@@ -39,6 +39,10 @@ impl AccountsState {
         self.form.focus(None);
     }
 
+    pub(super) fn clear_tracker_removal(&mut self) {
+        self.removing_tracker = None;
+    }
+
     pub(super) fn begin_tracker_removal(&mut self, tracker: TrackerConnection) {
         self.removing_tracker = Some(tracker);
     }
@@ -84,7 +88,7 @@ impl SettingsView {
     }
 
     fn cancel_tracker_removal(&mut self, cx: &mut Context<Self>) {
-        self.accounts.removing_tracker = None;
+        self.accounts.clear_tracker_removal();
         cx.notify();
     }
 

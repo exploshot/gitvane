@@ -7,8 +7,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_PANEL_SELECTOR,
-    MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, management_action_id, management_field_id,
-    management_notice_selector, management_row_id, management_tab_id,
+    MANAGEMENT_REFRESH_ID, MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, management_action_id,
+    management_field_id, management_notice_selector, management_row_id, management_tab_id,
 };
 use crate::model::{
     ConsequenceView, ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput,
@@ -86,6 +86,25 @@ pub fn management_panel(
 }
 
 fn management_list(
+    tab: ManagementTab,
+    body: &ManagementBody,
+    on_action: &ManagementHandler,
+) -> Div {
+    let rows = management_rows(tab, body, on_action);
+    if tab != ManagementTab::Submodules {
+        return rows;
+    }
+    div().flex().flex_col().gap_1().child(rows).child(div().flex().justify_end().child(
+        text_action(
+            MANAGEMENT_REFRESH_ID,
+            copy::MANAGEMENT_REFRESH,
+            true,
+            action_click(on_action, ManagementAction::RefreshSubmodules),
+        ),
+    ))
+}
+
+fn management_rows(
     tab: ManagementTab,
     body: &ManagementBody,
     on_action: &ManagementHandler,

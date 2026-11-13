@@ -9,7 +9,8 @@ use shared_types::{
     StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
     SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
     SubmodulePresence, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
-    Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
+    SubtreePushRequest, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -178,6 +179,8 @@ pub enum ManagementAction {
     RemoveSubmodule(usize),
     OpenSubmodule(usize),
     PullSubtree(usize),
+    PushSubtree(usize),
+    RefreshSubmodules,
     AddSubtree,
     Confirm,
     Cancel,
@@ -206,6 +209,7 @@ pub enum ManagementRefusal {
     NoSubtreeRemote,
     SubtreeIndex,
     SubtreeSpec,
+    PushBranchRequired,
     RemoteSpec,
     RemoteName,
     StaleDays,
@@ -222,6 +226,7 @@ impl ManagementRefusal {
             Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
             Self::SubtreeIndex => copy::REFUSAL_SUBTREE_INDEX,
             Self::SubtreeSpec => copy::REFUSAL_SUBTREE_SPEC,
+            Self::PushBranchRequired => copy::REFUSAL_SUBTREE_PUSH_BRANCH,
             Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
             Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
             Self::StaleDays => copy::REFUSAL_STALE_DAYS,
@@ -281,6 +286,13 @@ impl From<ManagementPlan> for ManagementBatch {
     fn from(plan: ManagementPlan) -> Self {
         Self { operations: vec![plan.operation], job: plan.job, failure: plan.failure }
     }
+}
+
+struct SubtreeTarget {
+    prefix: String,
+    remote_url: String,
+    git_ref: String,
+    drafted: bool,
 }
 
 #[derive(Debug)]
@@ -994,19 +1006,24 @@ impl ManagementModel {
             | ManagementAction::InspectSubmodule(_)
             | ManagementAction::OpenSubmodule(_)
             | ManagementAction::PullSubtree(_)
+            | ManagementAction::PushSubtree(_)
+            | ManagementAction::RefreshSubmodules
             | ManagementAction::AddSubtree
             | ManagementAction::Confirm
             | ManagementAction::Cancel => None,
         }
     }
 
-    pub fn subtree_pull_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
-        let entry = self
-            .subtrees
+    fn listed_subtree(&self, index: usize) -> Result<&SubtreeEntry, ManagementRefusal> {
+        self.subtrees
             .as_ref()
             .and_then(Listing::listed)
             .and_then(|listing| listing.entries.get(index))
-            .ok_or(ManagementRefusal::SubtreeIndex)?;
+            .ok_or(ManagementRefusal::SubtreeIndex)
+    }
+
+    fn subtree_target(&self, index: usize) -> Result<SubtreeTarget, ManagementRefusal> {
+        let entry = self.listed_subtree(index)?;
         let drafted = self.drafts[PRIMARY_FIELD].trim() == entry.prefix;
         let repository = self.drafts[SECONDARY_FIELD].trim();
         let remote_url = if drafted && !repository.is_empty() {
@@ -1020,19 +1037,61 @@ impl ManagementModel {
         };
         let git_ref =
             if drafted { ref_word(&self.drafts[TERTIARY_FIELD])? } else { SUBTREE_DEFAULT_REF };
-        let squash = drafted && self.squash;
+        Ok(SubtreeTarget {
+            prefix: entry.prefix.clone(),
+            remote_url,
+            git_ref: git_ref.to_owned(),
+            drafted,
+        })
+    }
+
+    pub fn subtree_pull_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
+        let target = self.subtree_target(index)?;
         Ok(ManagementPlan {
             operation: MutationOperation::PullSubtree {
                 request: SubtreePullRequest {
-                    prefix: entry.prefix.clone(),
-                    remote_url,
-                    git_ref: git_ref.to_owned(),
-                    squash,
+                    prefix: target.prefix,
+                    remote_url: target.remote_url,
+                    git_ref: target.git_ref,
+                    squash: target.drafted && self.squash,
                     configured_remote: None,
                 },
             },
             job: copy::JOB_PULLING_SUBTREE,
             failure: copy::SUBTREE_PULL_FAILED,
+        })
+    }
+
+    pub fn draft_subtree_push(&mut self, index: usize) -> bool {
+        let Ok(entry) = self.listed_subtree(index) else {
+            return false;
+        };
+        if self.drafts[PRIMARY_FIELD].trim() == entry.prefix {
+            return false;
+        }
+        let prefix = entry.prefix.clone();
+        self.clear_drafts();
+        self.drafts[PRIMARY_FIELD] = prefix;
+        self.focus_field(TERTIARY_FIELD);
+        true
+    }
+
+    pub fn subtree_push_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
+        let target = self.subtree_target(index)?;
+        if !target.drafted || self.drafts[TERTIARY_FIELD].trim().is_empty() {
+            return Err(ManagementRefusal::PushBranchRequired);
+        }
+        Ok(ManagementPlan {
+            operation: MutationOperation::PushSubtree {
+                request: SubtreePushRequest {
+                    prefix: target.prefix,
+                    remote_url: target.remote_url,
+                    git_ref: target.git_ref,
+                    configured_remote: None,
+                },
+            },
+            job: copy::JOB_PUSHING_SUBTREE,
+            failure: copy::SUBTREE_PUSH_FAILED,
         })
     }
 
@@ -1133,7 +1192,10 @@ impl ManagementModel {
                 copy::health_selected(selected),
             ]),
             actions: [
-                Some((ManagementAction::Open(ManagementTab::BranchHealth), copy::HEALTH_REFRESH)),
+                Some((
+                    ManagementAction::Open(ManagementTab::BranchHealth),
+                    copy::MANAGEMENT_REFRESH,
+                )),
                 (selected > 0)
                     .then_some((ManagementAction::RemoveSelected, copy::HEALTH_REMOVE_SELECTED)),
             ]
@@ -1500,7 +1562,10 @@ fn subtree_row((index, entry): (usize, &SubtreeEntry)) -> ManagementRow {
             format!("{} {split}", copy::SUBTREE_SPLIT),
             format!("{} {}", copy::SUBTREE_LAST_SYNC, short_oid(&entry.last_sync_commit)),
         ]),
-        actions: vec![(ManagementAction::PullSubtree(index), copy::SUBTREE_PULL)],
+        actions: vec![
+            (ManagementAction::PullSubtree(index), copy::SUBTREE_PULL),
+            (ManagementAction::PushSubtree(index), copy::SUBTREE_PUSH),
+        ],
     }
 }
 

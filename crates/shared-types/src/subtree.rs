@@ -36,6 +36,17 @@ pub struct SubtreeAddRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
+pub struct SubtreePushRequest {
+    pub prefix: String,
+    pub remote_url: String,
+    pub git_ref: String,
+    #[serde(skip)]
+    #[specta(skip)]
+    pub configured_remote: Option<ConfiguredSubtreeRemote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
 pub struct SubtreePullRequest {
     pub prefix: String,
     pub remote_url: String,

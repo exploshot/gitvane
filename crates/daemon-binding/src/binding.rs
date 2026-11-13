@@ -10,7 +10,6 @@ use agents::{
 use agents::{OwnedProcess, start_owned_process_with_start_check};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
-use shared_types::AgentWorktreeLease;
 use shared_types::flow::{FlowExecution, FlowNode};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
@@ -22,6 +21,7 @@ use shared_types::remote_workers::{
     WorkerTaskId, WorkerTaskInput,
 };
 use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::{AgentWorktreeLease, ConfiguredSubtreeRemote};
 use workspace_runtime::agent_leases::{
     break_admitted_lease, list_admitted_leases, list_common_leases,
 };
@@ -1563,26 +1563,25 @@ impl DaemonReadBinding {
     ) -> Result<Option<(GrantOperation, String)>> {
         let url = match operation {
             RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
-                let repository = destination
-                    .admission
-                    .canonical()
-                    .to_str()
-                    .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
-                let source = git_engine::subtree_source(repository, &request.remote_url)?;
-                request.remote_url.clone_from(&source.url);
-                request.configured_remote = source.configured_remote;
-                Some(source.url)
+                Some(subtree_source_url(
+                    destination,
+                    &mut request.remote_url,
+                    &mut request.configured_remote,
+                )?)
             }
             RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
-                let repository = destination
-                    .admission
-                    .canonical()
-                    .to_str()
-                    .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
-                let source = git_engine::subtree_source(repository, &request.remote_url)?;
-                request.remote_url.clone_from(&source.url);
-                request.configured_remote = source.configured_remote;
-                Some(source.url)
+                Some(subtree_source_url(
+                    destination,
+                    &mut request.remote_url,
+                    &mut request.configured_remote,
+                )?)
+            }
+            RepositoryOperation::Mutation(MutationOperation::PushSubtree { request }) => {
+                Some(subtree_source_url(
+                    destination,
+                    &mut request.remote_url,
+                    &mut request.configured_remote,
+                )?)
             }
             RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
                 submodule_path,
@@ -3032,12 +3031,25 @@ impl ReadHandler for DaemonReadBinding {
         if let Some((_, canonical)) = &source_guard {
             match &mut request.params {
                 RepositoryOperation::Mutation(MutationOperation::AddSubtree { request }) => {
-                    request.remote_url.clone_from(canonical);
-                    request.configured_remote = None;
+                    pin_subtree_source(
+                        canonical,
+                        &mut request.remote_url,
+                        &mut request.configured_remote,
+                    )
                 }
                 RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
-                    request.remote_url.clone_from(canonical);
-                    request.configured_remote = None;
+                    pin_subtree_source(
+                        canonical,
+                        &mut request.remote_url,
+                        &mut request.configured_remote,
+                    )
+                }
+                RepositoryOperation::Mutation(MutationOperation::PushSubtree { request }) => {
+                    pin_subtree_source(
+                        canonical,
+                        &mut request.remote_url,
+                        &mut request.configured_remote,
+                    )
                 }
                 RepositoryOperation::Mutation(
                     MutationOperation::UpdateSubmoduleToRecordedCommit { .. },
@@ -3403,6 +3415,31 @@ fn ensure_active(session: &Session) -> Result<()> {
 
 fn session_unavailable() -> Error {
     Error::ProcessStateUnavailable { state: REMOTE_SESSION_STATE, owner: REMOTE_SESSION_OWNER }
+}
+
+fn subtree_source_url(
+    destination: &Grant,
+    remote_url: &mut String,
+    configured_remote: &mut Option<ConfiguredSubtreeRemote>,
+) -> Result<String> {
+    let repository = destination
+        .admission
+        .canonical()
+        .to_str()
+        .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+    let source = git_engine::subtree_source(repository, remote_url)?;
+    remote_url.clone_from(&source.url);
+    *configured_remote = source.configured_remote;
+    Ok(source.url)
+}
+
+fn pin_subtree_source(
+    canonical: &str,
+    remote_url: &mut String,
+    configured_remote: &mut Option<ConfiguredSubtreeRemote>,
+) {
+    *remote_url = canonical.to_owned();
+    *configured_remote = None;
 }
 
 fn grant_unavailable() -> Error {

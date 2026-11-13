@@ -31,7 +31,7 @@ use shared_types::{
     StashSaveRequest,
 };
 use shared_types::{
-    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, WorktreeLockRequest,
+    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, SubtreePushRequest, WorktreeLockRequest,
     WorktreeRemoveWithBranchRequest, WorktreeState,
 };
 use std::path::{Path, PathBuf};
@@ -318,6 +318,9 @@ pub enum MutationOperation {
     PullSubtree {
         request: SubtreePullRequest,
     },
+    PushSubtree {
+        request: SubtreePushRequest,
+    },
 
     SaveStash {
         request: StashSaveRequest,
@@ -421,6 +424,7 @@ pub enum MutationResult {
 
     AddSubtree(SubtreeEntry),
     PullSubtree(SubtreeEntry),
+    PushSubtree(String),
 
     SaveStash(StashEntry),
     ApplyStash(StashListing),
@@ -524,6 +528,7 @@ impl MutationOperation {
             Self::RemoveSubmodule { .. } => "remove_submodule",
             Self::AddSubtree { .. } => "add_subtree",
             Self::PullSubtree { .. } => "pull_subtree",
+            Self::PushSubtree { .. } => "push_subtree",
             Self::SaveStash { .. } => "save_stash",
             Self::ApplyStash { .. } => "apply_stash",
             Self::PopStash { .. } => "pop_stash",
@@ -605,6 +610,7 @@ impl MutationResult {
         into_remove_submodule => RemoveSubmodule: (),
         into_add_subtree => AddSubtree: SubtreeEntry,
         into_pull_subtree => PullSubtree: SubtreeEntry,
+        into_push_subtree => PushSubtree: String,
         into_save_stash => SaveStash: StashEntry,
         into_apply_stash => ApplyStash: StashListing,
         into_pop_stash => PopStash: StashListing,
@@ -717,6 +723,7 @@ impl MutationResult {
                 | (Self::RemoveSubmodule(_), MutationOperation::RemoveSubmodule { .. })
                 | (Self::AddSubtree(_), MutationOperation::AddSubtree { .. })
                 | (Self::PullSubtree(_), MutationOperation::PullSubtree { .. })
+                | (Self::PushSubtree(_), MutationOperation::PushSubtree { .. })
                 | (Self::SaveStash(_), MutationOperation::SaveStash { .. })
                 | (Self::ApplyStash(_), MutationOperation::ApplyStash { .. })
                 | (Self::PopStash(_), MutationOperation::PopStash { .. })
@@ -1395,6 +1402,15 @@ fn dispatch_mutation(
             checkpoint,
         )
         .map(MutationResult::PullSubtree),
+        MutationOperation::PushSubtree { request } => git_engine::push_subtree_with_remote(
+            path,
+            &request.prefix,
+            &request.remote_url,
+            &request.git_ref,
+            request.configured_remote.as_ref(),
+            checkpoint,
+        )
+        .map(MutationResult::PushSubtree),
         MutationOperation::SaveStash { request } => {
             git_engine::save_stash(path, &request).map(MutationResult::SaveStash)
         }

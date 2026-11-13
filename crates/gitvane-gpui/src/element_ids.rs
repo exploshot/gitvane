@@ -1035,6 +1035,7 @@ pub const MANAGEMENT_OVERLAY_ID: &str = "management-overlay";
 pub const MANAGEMENT_INPUT_ID: &str = "management-input";
 pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
 pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
+pub const MANAGEMENT_REFRESH_ID: &str = "management-refresh";
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_SQUASH_ID: &str = "management-squash";
 pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";

@@ -560,6 +560,124 @@ fn pull_subtree_refuses_valid_older_split_after_newer_malformed_trailer() {
 }
 
 #[test]
+fn push_subtree_publishes_split_history_of_the_prefix_only() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "added.txt", "local change\n");
+    main.add_root_file("outside.txt", "outside\n");
+    main.commit_with_message("local change inside and outside the prefix");
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let pushed = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap();
+
+    let tip =
+        destination.find_reference("refs/heads/split-target").unwrap().peel_to_commit().unwrap();
+    assert_eq!(tip.id().to_string(), pushed);
+    let mut walk = destination.revwalk().unwrap();
+    walk.push(tip.id()).unwrap();
+    let published = walk.count();
+    assert!(published >= 2);
+    assert!(tip.tree().unwrap().get_name("added.txt").is_some());
+    assert!(tip.tree().unwrap().get_name("lib.txt").is_some());
+    assert!(tip.tree().unwrap().get_name("outside.txt").is_none());
+}
+
+#[test]
+fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "local.txt", "local edit\n");
+    main.commit_with_message("local edit under the prefix");
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote lib commit v2");
+    git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap();
+
+    let tree =
+        destination.find_reference("refs/heads/split-target").unwrap().peel_to_tree().unwrap();
+    assert!(tree.get_name("local.txt").is_some());
+    let lib = destination.find_blob(tree.get_name("lib.txt").unwrap().id()).unwrap();
+    assert_eq!(lib.content(), b"lib v2\n");
+}
+
+#[test]
+fn push_subtree_without_the_prefix_is_refused() {
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    let destination_directory = tempfile::tempdir().unwrap();
+    Repository::init_bare(destination_directory.path()).unwrap();
+
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/missing",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::SubtreeMutationRefused { reason: SubtreeMutationRefusal::NoPriorSubtree, .. }
+    ));
+}
+
+#[test]
 fn pull_subtree_advances_last_sync_commit() {
     let remote = Fixture::new();
     remote.add_root_file("lib.txt", "lib v1\n");

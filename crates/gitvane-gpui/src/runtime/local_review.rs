@@ -217,8 +217,10 @@ impl RepositoryRuntime {
                 LocalReviewSnapshotRead::Missing => {
                     return Err(refused(copy::LOCAL_REVIEW_MISSING));
                 }
-                LocalReviewSnapshotRead::Unreadable => {
-                    return Err(refused(copy::LOCAL_REVIEW_UNREADABLE));
+                LocalReviewSnapshotRead::Unreadable { cause } => {
+                    return Err(Error::Validation {
+                        reason: format!("{}: {cause}", copy::LOCAL_REVIEW_UNREADABLE),
+                    });
                 }
             };
             let threads = match threads {

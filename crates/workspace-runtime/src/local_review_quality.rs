@@ -292,15 +292,15 @@ pub fn diff(
 pub enum LocalReviewSnapshotRead {
     Found { record: Box<LocalPullRequestRecord>, threads: LocalReviewThreadListOutcome },
     Missing,
-    Unreadable,
+    Unreadable { cause: String },
 }
 
 pub fn read_snapshot(path: &Path, id: &LocalPullRequestId) -> Result<LocalReviewSnapshotRead> {
     let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
     match git_engine::open_local_pull_request(path_str(path)?, &engine_id)? {
         git_engine::OpenLocalPullRequestOutcome::Missing => Ok(LocalReviewSnapshotRead::Missing),
-        git_engine::OpenLocalPullRequestOutcome::Refused(_) => {
-            Ok(LocalReviewSnapshotRead::Unreadable)
+        git_engine::OpenLocalPullRequestOutcome::Refused(value) => {
+            Ok(LocalReviewSnapshotRead::Unreadable { cause: format!("{value:?}") })
         }
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
             let record = record(identity(path)?, &value);

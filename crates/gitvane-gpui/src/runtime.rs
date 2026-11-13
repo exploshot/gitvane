@@ -357,6 +357,22 @@ impl DashboardRuntime {
     }
 }
 
+fn resolve_run_services(
+    cell: &OnceLock<Arc<RunServices>>,
+    session: &DashboardSession,
+) -> Result<Arc<RunServices>> {
+    if let Some(services) = cell.get() {
+        return Ok(Arc::clone(services));
+    }
+    let built = gitvane_core::agent_run_setup::build_local_run_services(
+        session.store(),
+        session.repository_scope(),
+        session.scheduler(),
+        gitvane_core::agent_run_setup::discover_packaged_resource_directory(),
+    )?;
+    Ok(Arc::clone(cell.get_or_init(|| built)))
+}
+
 #[derive(Clone)]
 pub struct RepositoryRuntime {
     handle: Handle,
@@ -445,16 +461,7 @@ impl RepositoryRuntime {
     }
 
     pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {
-        if let Some(services) = self.run_services.get() {
-            return Ok(Arc::clone(services));
-        }
-        let built = gitvane_core::agent_run_setup::build_local_run_services(
-            self.session.store(),
-            self.session.repository_scope(),
-            self.session.scheduler(),
-            gitvane_core::agent_run_setup::discover_packaged_resource_directory(),
-        )?;
-        Ok(Arc::clone(self.run_services.get_or_init(|| built)))
+        resolve_run_services(&self.run_services, &self.session)
     }
 
     pub fn with_dependency_insights(

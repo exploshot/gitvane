@@ -11,14 +11,14 @@ use shared_types::local_agent_review::{
 };
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, DiffFile, GetLatestLocalCheckRunRequest,
-    ListLocalReviewThreadsRequest, LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy,
-    LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal,
-    LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestSource, LocalRepositoryIdentity,
-    LocalReviewAuthor, LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome,
-    LocalReviewThreadRefusal, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
-    ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
-    ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
-    RunLocalChecksRequest,
+    ListLocalReviewThreadsRequest, LocalCheckRun, LocalCheckRunRefusal, LocalMergeRefusal,
+    LocalMergeStrategy, LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal,
+    LocalPullRequestDiffRefusal, LocalPullRequestId, LocalPullRequestRecord,
+    LocalPullRequestSource, LocalRepositoryIdentity, LocalReviewAuthor, LocalReviewThread,
+    LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
+    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome,
+    ReadLocalPullRequestDiffRequest, ReplyLocalReviewThreadRequest,
+    ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::jobs::MutationInterruption;
@@ -129,7 +129,7 @@ fn agent_digest(
             .suggestions
             .into_iter()
             .filter(|suggestion| {
-                suggestion.state == LocalAgentSuggestionState::Pending
+                matches!(suggestion.state, LocalAgentSuggestionState::Pending)
                     && suggestion.source_revision_oid == record.revision_oid
             })
             .map(|suggestion| AgentSuggestionRow {
@@ -157,12 +157,19 @@ fn checks_guest() -> Result<Option<BackendGuest>> {
         .map(BackendGuest::new))
 }
 
+type RawSnapshot = (
+    LocalPullRequestRecord,
+    Vec<LocalReviewThread>,
+    Option<LocalCheckRun>,
+    Vec<LocalAgentReviewReport>,
+);
+
 async fn read_snapshot(
     path: &Path,
     common: &Path,
     store: &store::SqlStore,
     id: &LocalPullRequestId,
-) -> Result<LocalReviewSnapshot> {
+) -> Result<RawSnapshot> {
     let repository = repository_text(path)?;
     let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
     let pull_request = match git_engine::open_local_pull_request(repository, &engine_id)? {
@@ -204,12 +211,12 @@ async fn read_snapshot(
         match local_agent_review::list_admitted_local_agent_reviews(store, repository, id.as_str())
             .await?
         {
-            LocalAgentReviewListOutcome::Available { reports } => agent_digest(reports, &record),
+            LocalAgentReviewListOutcome::Available { reports } => reports,
             LocalAgentReviewListOutcome::Unavailable(reason) => {
                 return Err(refused(availability_text(&reason)));
             }
         };
-    Ok(LocalReviewSnapshot { record, threads, check, agent })
+    Ok((record, threads, check, reports))
 }
 
 fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Option<String> {
@@ -240,11 +247,13 @@ impl RepositoryRuntime {
         let store = session.store();
         run_on(&self.handle, async move {
             let common = session.stack_identity(&path)?;
-            session
+            let (record, threads, check, reports) = session
                 .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
                     block_on(read_snapshot(&canonical, &common, &store, &id))
                 })
-                .await
+                .await?;
+            let agent = agent_digest(reports, &record);
+            Ok(LocalReviewSnapshot { record, threads, check, agent })
         })
     }
 
@@ -253,42 +262,28 @@ impl RepositoryRuntime {
         path: PathBuf,
         record: LocalPullRequestRecord,
     ) -> RuntimeFuture<()> {
-        let runtime = self.clone();
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
-            let services = runtime.agent_run_services()?;
+            let services = super::resolve_run_services(&cell, &session)?;
             if !services.local_reviewer_available()? {
                 return Err(refused(copy::LOCAL_REVIEW_AGENT_RUNTIME));
             }
-            let scope = runtime.session.repository_scope();
-            let admission = scope.admit(&path)?;
-            scope.validate_repository_admission(&admission)?;
+            services.reconcile().await?;
             let request = StartLocalAgentReviewRequest {
-                repository_path: repository_text(admission.canonical())?.to_owned(),
+                repository_path: repository_text(&path)?.to_owned(),
                 local_pull_request_id: record.id,
                 expected_revision_oid: record.revision_oid,
             };
-            services.reconcile().await?;
-            let prepared = admission
-                .with_binding(|| local_agent_review::prepare_local_agent_review(request))?;
-            let prepared = match prepared {
-                Ok(prepared) => prepared,
-                Err(reason) => return Err(refused(availability_text(&reason))),
-            };
-            let reviewed = services.review(prepared.run_request()).await?;
-            let store = runtime.session.store();
-            let outcome = tokio::task::spawn_blocking(move || {
-                scope.validate_repository_admission(&admission)?;
-                admission.with_binding(|| {
-                    block_on(local_agent_review::complete_local_agent_review(
-                        store.as_ref(),
-                        prepared,
-                        Ok(reviewed),
-                    ))
-                })
-            })
-            .await
-            .map_err(|error| Error::Ipc { detail: error.to_string() })??;
-            match outcome {
+            match local_agent_review::start_bound_local_agent_review(
+                session.repository_scope(),
+                &path,
+                services.as_ref(),
+                session.store(),
+                request,
+            )
+            .await?
+            {
                 LocalAgentReviewOutcome::Available(_) => Ok(()),
                 LocalAgentReviewOutcome::Unavailable(reason) => {
                     Err(refused(availability_text(&reason)))

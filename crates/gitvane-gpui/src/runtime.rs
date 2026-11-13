@@ -107,6 +107,7 @@ const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver clos
 const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configured";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
+const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const ISSUE_KEY_SEPARATOR: char = '-';
 const EXPORT_OPERATION: &str = "export_text";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
@@ -130,6 +131,35 @@ fn create_refusal(reason: &LocalPullRequestCreateRefusal) -> &'static str {
     match reason {
         LocalPullRequestCreateRefusal::Busy => crate::copy::REPO_PR_LOCAL_BUSY,
         LocalPullRequestCreateRefusal::AlreadyExists { .. } => crate::copy::REPO_PR_LOCAL_EXISTS,
+    }
+}
+
+async fn open_tracked_issue(
+    issues: Result<Arc<IssueIntake>>,
+    path: PathBuf,
+    issue_id: String,
+    connection: Option<String>,
+) -> Result<()> {
+    let issues = issues?;
+    let repository = repository_text(&path)?;
+    let configured = read_tracker_bindings(&issues, repository).await?;
+    let connection_id = match connection {
+        Some(connection_id) => connection_id,
+        None => key_connection(&configured, &issue_id)?,
+    };
+    issues.open(repository, &connection_id, &issue_id, configured).await
+}
+
+fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Result<String> {
+    let (prefix, _) = issue_id
+        .split_once(ISSUE_KEY_SEPARATOR)
+        .ok_or_else(|| Error::Validation { reason: ISSUE_PREFIX_UNBOUND.to_owned() })?;
+    let mut linked =
+        bindings.iter().filter(|binding| binding.prefixes.iter().any(|known| known == prefix));
+    match (linked.next(), linked.next()) {
+        (Some(binding), None) => Ok(binding.connection_id.clone()),
+        (Some(_), Some(_)) => Err(Error::Validation { reason: ISSUE_PREFIX_AMBIGUOUS.to_owned() }),
+        (None, _) => Err(Error::Validation { reason: ISSUE_PREFIX_UNBOUND.to_owned() }),
     }
 }
 
@@ -736,31 +766,12 @@ impl RepositoryRuntime {
         issue_id: String,
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
-        run_on(&self.handle, async move {
-            let issues = issues?;
-            let repository = repository_text(&path)?;
-            let configured = read_tracker_bindings(&issues, repository).await?;
-            issues.open(repository, &connection_id, &issue_id, configured).await
-        })
+        run_on(&self.handle, open_tracked_issue(issues, path, issue_id, Some(connection_id)))
     }
 
     pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
-        run_on(&self.handle, async move {
-            let issues = issues?;
-            let repository = repository_text(&path)?;
-            let configured = read_tracker_bindings(&issues, repository).await?;
-            let connection_id = issue_id
-                .split_once(ISSUE_KEY_SEPARATOR)
-                .and_then(|(prefix, _)| {
-                    configured
-                        .iter()
-                        .find(|binding| binding.prefixes.iter().any(|known| known == prefix))
-                })
-                .map(|binding| binding.connection_id.clone())
-                .ok_or_else(|| Error::Validation { reason: ISSUE_PREFIX_UNBOUND.to_owned() })?;
-            issues.open(repository, &connection_id, &issue_id, configured).await
-        })
+        run_on(&self.handle, open_tracked_issue(issues, path, issue_id, None))
     }
 
     pub fn export_text(&self, destination: PathBuf, contents: String) -> RuntimeFuture<()> {

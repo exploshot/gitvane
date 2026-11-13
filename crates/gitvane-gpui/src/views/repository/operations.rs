@@ -10,15 +10,15 @@ use shared_types::{BranchIntegrationRequest, BranchIntegrationSession};
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, edited_text, text_input};
 use crate::copy;
-use crate::element_ids::CONFLICT_RESULT_EDITOR_ID;
+use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, RebaseDraft, ResultEditor, UndoOffer, classify_results, finish_plan,
-    mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome, session_rows,
-    submit_plan, undo_offer,
+    OperationRefusal, RebaseDraft, ResultEditor, StepMove, UndoOffer, classify_results,
+    finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome,
+    session_rows, submit_plan, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
@@ -208,6 +208,11 @@ impl RepositoryView {
                     draft.begin_edit(index);
                 }
             }
+            OperationAction::SelectStep(index) => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.select_step(index);
+                }
+            }
             OperationAction::DropStep(from, to) => {
                 if let Some(draft) = self.operations.rebase.as_mut() {
                     draft.reorder(from, to);
@@ -231,6 +236,18 @@ impl RepositoryView {
         let Some(draft) = self.operations.rebase.as_mut() else {
             return;
         };
+        if event.keystroke.modifiers.alt {
+            let direction = match event.keystroke.key.as_str() {
+                KEY_UP => Some(StepMove::Up),
+                KEY_DOWN => Some(StepMove::Down),
+                _ => None,
+            };
+            if let Some(direction) = direction {
+                draft.move_selected(direction);
+                cx.notify();
+                return;
+            }
+        }
         let Some(text) = draft.editing_text() else {
             return;
         };

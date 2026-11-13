@@ -608,12 +608,15 @@ pub fn rebase_panel(
                     copy::REBASE_HEAD_PLACEHOLDER,
                     on_action,
                 ))
-                .child(compact_button(
-                    REBASE_BUILD_ID,
-                    copy::REBASE_BUILD,
-                    true,
-                    action_click(on_action, OperationAction::BuildRebase),
-                )),
+                .child(
+                    compact_button(
+                        REBASE_BUILD_ID,
+                        copy::REBASE_BUILD,
+                        true,
+                        action_click(on_action, OperationAction::BuildRebase),
+                    )
+                    .debug_selector(|| REBASE_BUILD_ID.to_owned()),
+                ),
         )
         .children((draft.page_count() > 1).then(|| step_pager(draft, on_action)))
         .children(draft.rows().iter().map(|row| {
@@ -632,6 +635,10 @@ pub fn rebase_panel(
                         OperationAction::MoveStep(index, StepMove::Down),
                     )),
                     on_edit: Box::new(action_click(on_action, OperationAction::EditStep(index))),
+                    on_select: Box::new(action_click(
+                        on_action,
+                        OperationAction::SelectStep(index),
+                    )),
                     on_drop: Box::new(move |drag, _, cx| {
                         handler(OperationAction::DropStep(drag.index, index), cx)
                     }),
@@ -643,17 +650,23 @@ pub fn rebase_panel(
             div()
                 .flex()
                 .gap_3()
-                .child(primary_button(
-                    REBASE_APPLY_ID,
-                    copy::REBASE_APPLY,
-                    true,
-                    action_click(on_action, OperationAction::ExecuteRebase),
-                ))
-                .child(action_button(
-                    REBASE_CANCEL_ID,
-                    copy::OPS_CANCEL,
-                    true,
-                    action_click(on_action, OperationAction::CancelRebase),
-                )),
+                .child(
+                    primary_button(
+                        REBASE_APPLY_ID,
+                        copy::REBASE_APPLY,
+                        true,
+                        action_click(on_action, OperationAction::ExecuteRebase),
+                    )
+                    .debug_selector(|| REBASE_APPLY_ID.to_owned()),
+                )
+                .child(
+                    action_button(
+                        REBASE_CANCEL_ID,
+                        copy::OPS_CANCEL,
+                        true,
+                        action_click(on_action, OperationAction::CancelRebase),
+                    )
+                    .debug_selector(|| REBASE_CANCEL_ID.to_owned()),
+                ),
         )
 }

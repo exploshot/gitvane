@@ -465,6 +465,8 @@ const POST_REWRITE_FAILED_DETAIL: &str = "configured post-rewrite hook could not
 struct RangeCommit {
     oid: Oid,
     subject: Option<String>,
+    author: String,
+    timestamp: i64,
 }
 
 struct SequencerRepository {
@@ -591,6 +593,8 @@ pub fn build_rebase_plan(
             action: RebaseAction::Pick,
             commit_oid: commit.oid.to_string(),
             message: commit.subject,
+            author: Some(commit.author),
+            timestamp: Some(commit.timestamp),
         })
         .collect();
 
@@ -2188,7 +2192,9 @@ fn commit_range(
         }
         let subject =
             commit.summary_bytes().map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-        range.push(RangeCommit { oid, subject });
+        let author = String::from_utf8_lossy(commit.author().name_bytes()).into_owned();
+        let timestamp = commit.author().when().seconds();
+        range.push(RangeCommit { oid, subject, author, timestamp });
     }
     if range.is_empty() {
         return Err(rebase_error(operation, EMPTY_RANGE_DETAIL));

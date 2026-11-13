@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use chrono::DateTime;
 use shared_types::{RebaseAction, RebasePlan};
 use workspace_runtime::mutations::MutationOperation;
 
@@ -37,6 +38,9 @@ pub struct RebaseRow {
     pub index: usize,
     pub short: String,
     pub subject: Option<String>,
+    pub author: Option<String>,
+    pub when: Option<String>,
+    pub selected: bool,
     pub label: &'static str,
     pub folds: bool,
     pub dropped: bool,
@@ -51,6 +55,7 @@ pub struct RebaseDraft {
     plan: RebasePlan,
     subjects: HashMap<String, Option<String>>,
     editing: Option<usize>,
+    selected: Option<usize>,
     page: usize,
     upstream_text: String,
     head_text: String,
@@ -79,6 +84,11 @@ fn next_action(action: RebaseAction) -> RebaseAction {
     }
 }
 
+fn step_date(timestamp: i64) -> Option<String> {
+    DateTime::from_timestamp(timestamp, 0)
+        .map(|time| time.format(copy::COMMIT_DATE_FORMAT).to_string())
+}
+
 pub fn short_oid(oid: &str) -> String {
     oid.chars().take(theme::SHORT_SHA_LEN).collect()
 }
@@ -96,6 +106,7 @@ impl RebaseDraft {
             plan,
             subjects,
             editing: None,
+            selected: None,
             page: 0,
             upstream_text,
             head_text,
@@ -120,6 +131,7 @@ impl RebaseDraft {
             Some(page) => {
                 self.page = page;
                 self.editing = None;
+                self.selected = None;
                 true
             }
             None => false,
@@ -189,6 +201,9 @@ impl RebaseDraft {
                 index,
                 short: short_oid(&step.commit_oid),
                 subject: self.subjects.get(&step.commit_oid).cloned().flatten(),
+                author: step.author.clone(),
+                when: step.timestamp.and_then(step_date),
+                selected: self.selected == Some(index),
                 label: action_label(step.action),
                 folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
                 dropped: matches!(step.action, RebaseAction::Drop),
@@ -232,7 +247,20 @@ impl RebaseDraft {
         let step = self.plan.steps.remove(from);
         self.plan.steps.insert(to, step);
         self.editing = None;
+        if self.selected == Some(from) {
+            self.selected = Some(to);
+        }
         true
+    }
+
+    pub fn select_step(&mut self, index: usize) {
+        if index < self.plan.steps.len() {
+            self.selected = Some(index);
+        }
+    }
+
+    pub fn move_selected(&mut self, direction: StepMove) -> bool {
+        self.selected.is_some_and(|index| self.move_step(index, direction))
     }
 
     pub fn begin_edit(&mut self, index: usize) -> bool {

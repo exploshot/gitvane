@@ -91,6 +91,7 @@ pub enum OperationAction {
     CloseConflicts,
     CycleStep(usize),
     EditStep(usize),
+    SelectStep(usize),
     DropStep(usize, usize),
     MoveStep(usize, StepMove),
     ExecuteRebase,

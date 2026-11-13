@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity, Window, div};
+use shared_errors::Result;
 use workspace_runtime::mutations::MutationResult;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -12,7 +13,7 @@ use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
     BranchStart, Listing, ManagementAction, ManagementBatch, ManagementInput, ManagementModel,
-    ManagementPlan, ManagementTab, RepositorySettingsTab, RepositorySubview,
+    ManagementPlan, ManagementRefusal, ManagementTab, RepositorySettingsTab, RepositorySubview,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, management_form, management_panel, management_toolbar,
@@ -36,24 +37,16 @@ impl RepositoryView {
                 self.management.close();
                 self.settings.close();
             }
-            ManagementAction::AddWorktree => match self.management.add_worktree(&self.path) {
-                Ok(plan) => self.spawn_management_plan(plan, cx),
-                Err(refusal) => self.refuse_management(refusal.line(), cx),
-            },
-            ManagementAction::CreateBranch => {
-                match self.management.create_branch(self.branch_start()) {
-                    Ok(plan) => self.spawn_management_plan(plan, cx),
-                    Err(refusal) => self.refuse_management(refusal.line(), cx),
-                }
+            ManagementAction::AddWorktree => {
+                self.spawn_or_refuse(self.management.add_worktree(&self.path), cx)
             }
-            ManagementAction::AddRemote => match self.management.add_remote() {
-                Ok(plan) => self.spawn_management_plan(plan, cx),
-                Err(refusal) => self.refuse_management(refusal.line(), cx),
-            },
-            ManagementAction::RenameRemote(index) => match self.management.rename_remote(index) {
-                Ok(plan) => self.spawn_management_plan(plan, cx),
-                Err(refusal) => self.refuse_management(refusal.line(), cx),
-            },
+            ManagementAction::CreateBranch => {
+                self.spawn_or_refuse(self.management.create_branch(self.branch_start()), cx)
+            }
+            ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
+            ManagementAction::RenameRemote(index) => {
+                self.spawn_or_refuse(self.management.rename_remote(index), cx)
+            }
             ManagementAction::RemoveRemote(index) => self.management.request_remote_removal(index),
             ManagementAction::SaveStash => {
                 let plan = self.management.save_stash();
@@ -150,15 +143,13 @@ impl RepositoryView {
                 }
             }
             ManagementAction::PullSubtree(index) => {
-                match self.management.subtree_pull_plan(index) {
-                    Ok(plan) => self.spawn_management_plan(plan, cx),
-                    Err(refusal) => self.refuse_management(refusal.line(), cx),
-                }
+                self.spawn_or_refuse(self.management.subtree_pull_plan(index), cx)
             }
-            ManagementAction::AddSubtree => match self.management.add_subtree() {
-                Ok(plan) => self.spawn_management_plan(plan, cx),
-                Err(refusal) => self.refuse_management(refusal.line(), cx),
-            },
+            ManagementAction::PushSubtree(index) => {
+                self.spawn_or_refuse(self.management.subtree_push_plan(index), cx)
+            }
+            ManagementAction::RefreshSubmodules => self.reload(cx),
+            ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
             ManagementAction::Confirm => {
                 if self.management.pending_blocked() {
                     self.management.cancel();
@@ -253,6 +244,27 @@ impl RepositoryView {
         });
     }
 
+    fn spawn_tracked<T: Send + 'static>(
+        &mut self,
+        job: &'static str,
+        work: RuntimeFuture<T>,
+        finish: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, job, work, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    finish(view, outcome, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn spawn_management_read<T: Send + 'static>(
         &mut self,
         job: &'static str,
@@ -261,67 +273,58 @@ impl RepositoryView {
         apply: fn(&mut ManagementModel, T),
         cx: &mut Context<Self>,
     ) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(value) => apply(&mut view.management, value),
-                        Err(error) => view.report_operation_error(failure, &error, cx),
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            job,
+            reading,
+            move |view, outcome, cx| match outcome {
+                Ok(value) => apply(&mut view.management, value),
+                Err(error) => view.report_operation_error(failure, &error, cx),
+            },
+            cx,
+        );
     }
 
     fn load_leases(&mut self, cx: &mut Context<Self>) {
         let reading = self.runtime.agent_leases(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_LEASES, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(leases) => view.management.set_leases(Listing::Listed(leases)),
-                        Err(error) => {
-                            view.management.set_leases(Listing::Unavailable(error.clone()));
-                            view.report_operation_error(copy::LEASES_LOAD_FAILED, &error, cx);
-                        }
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_LEASES,
+            reading,
+            |view, outcome, cx| match outcome {
+                Ok(leases) => view.management.set_leases(Listing::Listed(leases)),
+                Err(error) => {
+                    view.management.set_leases(Listing::Unavailable(error.clone()));
+                    view.report_operation_error(copy::LEASES_LOAD_FAILED, &error, cx);
+                }
+            },
+            cx,
+        );
     }
 
     fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
         let working = self.runtime.break_agent_lease(self.path.clone(), lease_id);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_BREAKING_LEASE, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(()) => {
-                            view.announce(copy::MANAGEMENT_DONE, cx);
-                            view.load_management(ManagementTab::Worktrees, cx);
-                        }
-                        Err(error) => {
-                            view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx)
-                        }
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_BREAKING_LEASE,
+            working,
+            |view, outcome, cx| match outcome {
+                Ok(()) => {
+                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    view.load_management(ManagementTab::Worktrees, cx);
+                }
+                Err(error) => view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx),
+            },
+            cx,
+        );
+    }
+
+    fn spawn_or_refuse(
+        &mut self,
+        planned: Result<ManagementPlan, ManagementRefusal>,
+        cx: &mut Context<Self>,
+    ) {
+        match planned {
+            Ok(plan) => self.spawn_management_plan(plan, cx),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
     }
 
     fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
@@ -332,38 +335,35 @@ impl RepositoryView {
         let ManagementBatch { operations, job, failure } = batch;
         self.release_shown_stash(&operations);
         let working = self.runtime.mutate_each(self.path.clone(), operations);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    let results = match outcome {
-                        Ok(results) => results,
-                        Err(error) => vec![Err(error)],
-                    };
-                    let mut failed = false;
-                    for error in results.iter().filter_map(|result| result.as_ref().err()) {
-                        failed = true;
-                        view.report_operation_error(failure, error, cx);
+        self.spawn_tracked(
+            job,
+            working,
+            move |view, outcome, cx| {
+                let results = match outcome {
+                    Ok(results) => results,
+                    Err(error) => vec![Err(error)],
+                };
+                let mut failed = false;
+                for error in results.iter().filter_map(|result| result.as_ref().err()) {
+                    failed = true;
+                    view.report_operation_error(failure, error, cx);
+                }
+                if !failed {
+                    if results.iter().flatten().any(left_staged_paths) {
+                        view.refuse_management(copy::WORKTREES_PRUNE_UNRECOVERED, cx);
                     }
-                    if !failed {
-                        if results.iter().flatten().any(left_staged_paths) {
-                            view.refuse_management(copy::WORKTREES_PRUNE_UNRECOVERED, cx);
-                        }
-                        view.announce(copy::MANAGEMENT_DONE, cx);
-                        view.management.clear_drafts();
-                    }
-                    view.reload(cx);
-                    if let Some(tab) =
-                        view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
-                    {
-                        view.load_management(tab, cx);
-                    }
-                });
-            }
-        })
-        .detach();
+                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    view.management.clear_drafts();
+                }
+                view.reload(cx);
+                if let Some(tab) =
+                    view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
+                {
+                    view.load_management(tab, cx);
+                }
+            },
+            cx,
+        );
     }
 
     pub(super) fn management_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {

@@ -50,6 +50,7 @@ use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
+use workspace_runtime::workdir_files::{open_workdir_file, reveal_workdir_file};
 
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, RepositoryData,
@@ -61,6 +62,14 @@ const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
+const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
+const WORKDIR_FILE_NOT_HANDED_OFF: &str = "verified working file path was not produced";
+
+#[derive(Clone, Copy)]
+pub enum WorkdirFileUse {
+    Open,
+    Reveal,
+}
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
@@ -829,6 +838,30 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn verified_workdir_file(
+        &self,
+        path: PathBuf,
+        file: String,
+        usage: WorkdirFileUse,
+    ) -> RuntimeFuture<PathBuf> {
+        run_on(&self.handle, async move {
+            let repository = repository_text(&path)?.to_owned();
+            run_blocking(WORKDIR_FILE_OPERATION, move || {
+                let mut verified = None;
+                let capture = |target: &Path| -> std::result::Result<(), std::convert::Infallible> {
+                    verified = Some(target.to_path_buf());
+                    Ok(())
+                };
+                match usage {
+                    WorkdirFileUse::Open => open_workdir_file(&repository, &file, capture)?,
+                    WorkdirFileUse::Reveal => reveal_workdir_file(&repository, &file, capture)?,
+                }
+                verified.ok_or_else(|| Error::Ipc { detail: WORKDIR_FILE_NOT_HANDED_OFF.to_owned() })
+            })
+            .await
         })
     }
 

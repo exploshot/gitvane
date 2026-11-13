@@ -603,6 +603,7 @@ pub fn inspection_before_id(index: usize) -> SharedString {
 }
 
 pub const WORKING_LIST_ID: &str = "working-list";
+pub const WORKING_HEADER_SELECTOR: &str = "working-column-header";
 pub const WORKING_LIST_SELECTOR: &str = "working-list";
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";
@@ -686,6 +687,9 @@ pub const COMPOSER_AUTHOR_EMAIL_ID: &str = "composer-author-email";
 pub const COMPOSER_AUTHOR_TOGGLE_ID: &str = "composer-author-toggle";
 pub const COMPOSER_AMEND_ID: &str = "composer-amend";
 pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
+pub const COMPOSER_RETARGET_ID: &str = "composer-amend-retarget";
+pub const COMPOSER_STAGED_SELECTOR: &str = "composer-staged-count";
+pub const COMPOSER_GUIDANCE_SELECTOR: &str = "composer-guidance";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";
 pub const DISCARD_CONFIRM_ID: &str = "discard-confirm";
 pub const DISCARD_CANCEL_ID: &str = "discard-cancel";
@@ -1078,6 +1082,11 @@ pub const CONTEXT_SLUG_RESET_SOFT: &str = "reset-soft";
 pub const CONTEXT_SLUG_RESET_MIXED: &str = "reset-mixed";
 pub const CONTEXT_SLUG_RESET_HARD: &str = "reset-hard";
 pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
+pub const CONTEXT_SLUG_OPEN_DIFF: &str = "open-diff";
+pub const CONTEXT_SLUG_COPY_PATH: &str = "copy-path";
+pub const CONTEXT_SLUG_OPEN_DEFAULT: &str = "open-default";
+pub const CONTEXT_SLUG_REVEAL_FILE: &str = "reveal-file";
+pub const CONTEXT_SLUG_PURGE_HISTORY: &str = "purge-history";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))

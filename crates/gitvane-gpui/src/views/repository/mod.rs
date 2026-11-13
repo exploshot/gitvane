@@ -74,7 +74,7 @@ use crate::organisms::{
     DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction,
     LineAction, MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
     SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
     WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
     commit_rows_scope, diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
     repository_toolbar_actions, source_editor, working_tree,
@@ -1965,6 +1965,12 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn retarget_amend(&mut self, cx: &mut Context<Self>) {
+        let head = self.shown().head_sha().map(str::to_owned);
+        self.composer.retarget_amend(head.as_deref());
+        cx.notify();
+    }
+
     fn toggle_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.toggle_author(self.identity.as_ref());
         if self.composer.author_editing() {
@@ -2201,6 +2207,12 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.ignore_working(index, cx));
             })
         };
+        let on_row_context: WorkingRowContext = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_working_menu(index, position, cx));
+            })
+        };
         let on_bulk: WorkingGroupAction = {
             let entity = entity.clone();
             Rc::new(move |group: WorkingGroup, cx: &mut App| {
@@ -2237,6 +2249,7 @@ impl RepositoryView {
                 select: on_select,
                 toggle: on_toggle,
                 ignore: on_ignore,
+                context: on_row_context,
                 bulk: on_bulk,
             },
         );
@@ -2264,6 +2277,7 @@ impl RepositoryView {
         });
         let toggle_author = entity.clone();
         let amend = entity.clone();
+        let retarget = entity.clone();
         let commit = entity;
         let composer = commit_composer(
             summary,
@@ -2271,6 +2285,8 @@ impl RepositoryView {
             author,
             &CommitComposer {
                 amend: self.composer.amend(),
+                amend_state: self.composer.amend_state(self.shown().head_sha()),
+                staged: self.shown().staged_count(),
                 committing: self.shown().committing(),
                 author_editing: self.composer.author_editing(),
                 identity,
@@ -2279,6 +2295,7 @@ impl RepositoryView {
                 toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
             }),
             Box::new(move |_, _, cx| amend.update(cx, |view, cx| view.toggle_amend(cx))),
+            Box::new(move |_, _, cx| retarget.update(cx, |view, cx| view.retarget_amend(cx))),
             Box::new(move |_, _, cx| commit.update(cx, |view, cx| view.submit_commit(cx))),
         );
         div()

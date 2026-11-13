@@ -4,12 +4,16 @@ use gpui::{Div, SharedString, Stateful, div};
 use crate::atoms::{ClickHandler, SurfaceVariant, action_button, muted_text, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
-    COMPOSER_AMEND_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR,
+    COMPOSER_AMEND_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_GUIDANCE_SELECTOR,
+    COMPOSER_RETARGET_ID, COMPOSER_SELECTOR, COMPOSER_STAGED_SELECTOR,
 };
+use crate::model::AmendState;
 use crate::molecules::panel_header;
 
 pub struct CommitComposer {
     pub amend: bool,
+    pub amend_state: AmendState,
+    pub staged: usize,
     pub committing: bool,
     pub author_editing: bool,
     pub identity: Option<SharedString>,
@@ -20,6 +24,17 @@ pub struct AuthorFields {
     pub email: Stateful<Div>,
 }
 
+fn guidance(props: &CommitComposer) -> Option<SharedString> {
+    let line = match props.amend_state {
+        AmendState::Off if props.staged == 0 => copy::COMPOSER_NOTHING_STAGED,
+        AmendState::Off => return None,
+        AmendState::Current => copy::COMPOSER_AMEND_WARNING,
+        AmendState::Unknown => copy::COMPOSER_AMEND_GUIDANCE_UNKNOWN,
+        AmendState::Moved => copy::COMPOSER_AMEND_GUIDANCE_MOVED,
+    };
+    Some(SharedString::from(line))
+}
+
 pub fn commit_composer(
     summary: Stateful<Div>,
     description: Stateful<Div>,
@@ -27,6 +42,7 @@ pub fn commit_composer(
     props: &CommitComposer,
     on_author: ClickHandler,
     on_amend: ClickHandler,
+    on_retarget: ClickHandler,
     on_commit: ClickHandler,
 ) -> Div {
     let mark =
@@ -54,6 +70,24 @@ pub fn commit_composer(
                         .author_editing
                         .then(|| div().flex().gap_2().child(author.name).child(author.email)),
                 )
+                .child(
+                    div()
+                        .debug_selector(|| COMPOSER_STAGED_SELECTOR.to_owned())
+                        .child(muted_text(SharedString::from(copy::staged_count_line(props.staged)))),
+                )
+                .children(guidance(props).map(|line| {
+                    div()
+                        .debug_selector(|| COMPOSER_GUIDANCE_SELECTOR.to_owned())
+                        .child(muted_text(line))
+                }))
+                .children((props.amend_state == AmendState::Moved).then(|| {
+                    text_action(
+                        COMPOSER_RETARGET_ID,
+                        copy::COMPOSER_AMEND_RETARGET,
+                        !props.committing,
+                        move |event, window, cx| on_retarget(event, window, cx),
+                    )
+                }))
                 .children(props.identity.clone().filter(|_| !props.author_editing).map(muted_text))
                 .child(
                     div()

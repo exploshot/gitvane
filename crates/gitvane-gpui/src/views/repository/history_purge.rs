@@ -60,6 +60,15 @@ impl RepositoryView {
         self.history_purge.open();
     }
 
+    pub(super) fn open_history_purge_for_path(&mut self, path: &str, cx: &mut Context<Self>) {
+        if repository_name(&self.path).is_none() {
+            self.refuse_purge(PurgeRefusal::NoName, cx);
+            return;
+        }
+        self.close_panels();
+        self.history_purge.open_with_path(path);
+    }
+
     fn refuse_purge(&mut self, refusal: PurgeRefusal, cx: &mut Context<Self>) {
         self.refuse_management(refusal.line(), cx);
     }

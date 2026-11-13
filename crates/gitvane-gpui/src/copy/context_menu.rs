@@ -16,6 +16,12 @@ pub const MENU_RESET_SOFT: &str = "Reset current branch to this commit (soft)";
 pub const MENU_RESET_MIXED: &str = "Reset current branch to this commit (mixed)";
 pub const MENU_RESET_HARD: &str = "Reset current branch to this commit (hard)";
 pub const MENU_POP_STASH: &str = "Pop stash";
+pub const MENU_OPEN_DIFF: &str = "Open diff";
+pub const MENU_COPY_PATH: &str = "Copy path";
+pub const MENU_OPEN_DEFAULT: &str = "Open in default program";
+pub const MENU_REVEAL_FILE: &str = "Reveal in file manager";
+pub const MENU_PURGE_HISTORY: &str = "Purge from history...";
+pub const WORKDIR_FILE_FAILED: &str = "Could not open the file";
 pub const MENU_CONFIRM_SUFFIX: &str = " \u{2014} click again to confirm";
 
 pub const PROMPT_RENAME: &str = "New branch name";

@@ -182,6 +182,13 @@ impl HistoryPurgeModel {
         self.open = true;
     }
 
+    pub fn open_with_path(&mut self, path: &str) {
+        self.open = true;
+        if !self.busy {
+            self.paths = path.to_owned();
+        }
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         if !self.busy {

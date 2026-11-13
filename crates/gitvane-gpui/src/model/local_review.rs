@@ -3,6 +3,7 @@ use shared_errors::{Error, Result};
 use shared_types::{
     LocalCheckRun, LocalCheckVerdict, LocalPullRequestRecord, LocalReviewAuthor, LocalReviewThread,
 };
+use workspace_runtime::local_agent_review::ReviewCancel;
 
 use super::form_focus::FieldFocus;
 use super::repository::LoadGate;
@@ -78,6 +79,7 @@ pub enum LocalReviewAction {
     SendReply,
     SelectFile(usize),
     ReviseWithAgent,
+    CancelAgentRun,
     SettleSuggestion(usize, bool),
 }
 
@@ -109,6 +111,7 @@ pub struct LocalReviewView<'a> {
     pub pending: Option<MergeChoice>,
     pub agent: Option<&'a AgentReviewDigest>,
     pub busy: bool,
+    pub agent_running: bool,
 }
 
 #[derive(Debug, Default)]
@@ -124,6 +127,7 @@ pub struct LocalReviewModel {
     file: Option<usize>,
     pending: Option<MergeChoice>,
     busy: bool,
+    agent_run: Option<ReviewCancel>,
 }
 
 fn required(text: &str, reason: &'static str) -> Result<String> {
@@ -182,6 +186,7 @@ impl LocalReviewModel {
             gate: std::mem::take(&mut self.gate),
             id: Some(id),
             busy: self.busy,
+            agent_run: self.agent_run.take(),
             ..Self::default()
         };
         generation
@@ -189,7 +194,11 @@ impl LocalReviewModel {
 
     pub fn close(&mut self) {
         self.gate.begin();
-        *self = Self { gate: std::mem::take(&mut self.gate), ..Self::default() };
+        *self = Self {
+            gate: std::mem::take(&mut self.gate),
+            agent_run: self.agent_run.take(),
+            ..Self::default()
+        };
     }
 
     pub fn id(&self) -> Option<&str> {
@@ -232,6 +241,25 @@ impl LocalReviewModel {
 
     pub fn finish_busy(&mut self) {
         self.busy = false;
+    }
+
+    pub fn begin_agent_run(&mut self) -> Option<ReviewCancel> {
+        if self.snapshot.is_none() || self.agent_run.is_some() {
+            return None;
+        }
+        let cancel = ReviewCancel::default();
+        self.agent_run = Some(cancel.clone());
+        Some(cancel)
+    }
+
+    pub fn finish_agent_run(&mut self) {
+        self.agent_run = None;
+    }
+
+    pub fn cancel_agent_run(&self) {
+        if let Some(cancel) = &self.agent_run {
+            cancel.cancel();
+        }
     }
 
     pub fn text(&self, field: LocalReviewField) -> &str {
@@ -363,6 +391,7 @@ impl LocalReviewModel {
             pending: self.pending,
             agent: snapshot.agent.as_ref(),
             busy: self.busy,
+            agent_running: self.agent_run.is_some(),
         })
     }
 }

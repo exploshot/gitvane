@@ -38,6 +38,10 @@ const AGENT_TOOLING_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agen
 const LOCAL_AGENT_REVIEW_SOURCE: &str = "src/local_agent_review_commands.rs";
 const LOCAL_AGENT_REVIEW_START: &str = "start_local_agent_review";
 const LOCAL_AGENT_REVIEW_DELEGATE: &str = "start_admitted_local_agent_review";
+const LOCAL_AGENT_REVIEW_FLOW_MIN_CALLS: usize = 8;
+const LOCAL_AGENT_REVIEW_BOUND_FLOW: &str = "start_bound_local_agent_review";
+const LOCAL_AGENT_REVIEW_RUNTIME_SOURCE: &str =
+    "../crates/workspace-runtime/src/local_agent_review.rs";
 const AGENT_RUN_SCOPED_COMMANDS: [(&str, &str, &str); 5] = [
     (AGENT_RUN_START_COMMAND, AGENT_RUN_CORE_SUBMIT, "admit_queued"),
     ("list_agent_runs", "list", "admit_path"),
@@ -1015,9 +1019,8 @@ fn local_agent_review_commands_admit_payload_repository_paths() {
         EngineScan::of_block(&admission.block).calls.contains("run_repository_workdir_operation")
     );
     let universe = universe();
-    for command in
-        ["start_local_agent_review", "list_local_agent_reviews", "settle_local_agent_suggestion"]
-    {
+    assert!(SCOPED_TARGET_PAYLOAD_COMMANDS.contains(&LOCAL_AGENT_REVIEW_START));
+    for command in ["list_local_agent_reviews", "settle_local_agent_suggestion"] {
         assert!(SCOPED_TARGET_PAYLOAD_COMMANDS.contains(&command));
         let block = local_agent_review_command_block(&universe, command);
         assert!(EngineScan::of_block(&block).calls.contains("admitted_path"));
@@ -1028,7 +1031,6 @@ fn local_agent_review_commands_admit_payload_repository_paths() {
 fn local_agent_review_commands_check_the_grant_before_admitted_runtime_work() {
     let universe = universe();
     for (command, runtime_call) in [
-        (LOCAL_AGENT_REVIEW_START, "prepare_local_agent_review"),
         ("list_local_agent_reviews", "list_admitted_local_agent_reviews"),
         ("settle_local_agent_suggestion", "settle_serialized_local_agent_suggestion"),
     ] {
@@ -1056,50 +1058,47 @@ fn local_agent_review_commands_check_the_grant_before_admitted_runtime_work() {
             .position(|statement| statement.contains(runtime_call))
             .expect("local review runtime call");
         assert!(grant < workdir && workdir < runtime, "{command} must check the grant first");
-        if command != LOCAL_AGENT_REVIEW_START {
-            assert!(
-                !EngineScan::of_block(&block).calls.contains(runtime_call),
-                "{command} must keep the runtime engine call inside a repository chokepoint"
-            );
-        }
+        assert!(
+            !EngineScan::of_block(&block).calls.contains(runtime_call),
+            "{command} must keep the runtime engine call inside a repository chokepoint"
+        );
     }
 }
 
 #[test]
-fn local_agent_review_delegate_checks_preparation_and_completion() {
+fn local_agent_review_delegate_binds_the_shared_flow() {
     let universe = universe();
-    let block = local_agent_review_command_block(&universe, LOCAL_AGENT_REVIEW_START);
-    #[derive(Default)]
-    struct ReviewCalls {
-        all: BTreeSet<String>,
-        checked: BTreeSet<String>,
-    }
-    impl<'ast> Visit<'ast> for ReviewCalls {
-        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-            let name = called_name(&call.func);
-            for required in ["prepare_local_agent_review", "complete_local_agent_review"] {
-                if name.as_deref() == Some(required) {
-                    self.all.insert(required.to_owned());
-                }
-                if name.as_deref() == Some("run_repository_operation")
-                    && let Some(Expr::Closure(closure)) = call.args.last()
-                    && let Expr::Block(body) = closure.body.as_ref()
-                    && history_call_names(&body.block).contains(required)
-                {
-                    self.checked.insert(required.to_owned());
-                }
-            }
-            syn::visit::visit_expr_call(self, call);
+    assert!(local_agent_review_start_is_bound(&universe));
+}
+
+fn local_agent_review_start_is_bound(universe: &Universe) -> bool {
+    let delegate_calls =
+        history_call_names(&local_agent_review_command_block(universe, LOCAL_AGENT_REVIEW_START));
+    let runtime = parse(LOCAL_AGENT_REVIEW_RUNTIME_SOURCE);
+    let functions = free_functions(&runtime);
+    let flow = functions.get(LOCAL_AGENT_REVIEW_BOUND_FLOW).expect("shared bound review flow");
+    let flow_calls = ordered_call_names(&flow.block);
+    let first = |name: &str| flow_calls.iter().position(|call| call == name);
+    let last = |name: &str| flow_calls.iter().rposition(|call| call == name);
+    let ordered = match (
+        first("admit"),
+        first("validate_repository_admission"),
+        first("prepare_bound_review"),
+        last("validate_repository_admission"),
+        first("complete_bound_review"),
+    ) {
+        (Some(admit), Some(first_validate), Some(prepare), Some(last_validate), Some(complete)) => {
+            admit < first_validate
+                && first_validate < prepare
+                && prepare < last_validate
+                && last_validate < complete
         }
-    }
-    let mut calls = ReviewCalls::default();
-    calls.visit_block(&block);
-    let expected = BTreeSet::from([
-        "prepare_local_agent_review".to_owned(),
-        "complete_local_agent_review".to_owned(),
-    ]);
-    assert_eq!(calls.all, expected);
-    assert_eq!(calls.checked, expected);
+        _ => false,
+    };
+    assert!(flow_calls.len() >= LOCAL_AGENT_REVIEW_FLOW_MIN_CALLS);
+    delegate_calls.contains(LOCAL_AGENT_REVIEW_BOUND_FLOW)
+        && delegate_calls.contains("repository_scope_handle")
+        && ordered
 }
 
 fn local_agent_review_command_block(universe: &Universe, command: &str) -> Block {
@@ -3188,7 +3187,7 @@ fn dispatched_commands(universe: &Universe) -> BTreeSet<String> {
         .iter()
         .filter(|(name, (_, block))| {
             if name.as_str() == LOCAL_AGENT_REVIEW_START {
-                EngineScan::of_block(&local_agent_review_command_block(universe, name)).dispatches
+                local_agent_review_start_is_bound(universe)
             } else {
                 EngineScan::of_block(block).dispatches
             }
@@ -4230,7 +4229,10 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
         let scan =
             EngineScan::of_body_with_imports(signature, &command_block, core_imports.clone());
         chokepoint_sites += scan.chokepoint_sites;
-        if scan.dispatches {
+        if scan.dispatches
+            || (name.as_str() == LOCAL_AGENT_REVIEW_START
+                && local_agent_review_start_is_bound(&universe))
+        {
             dispatched.insert(name.clone());
         }
         if scan.engine_sites > 0 && !admitted_identity_core.contains(name) {
@@ -5506,21 +5508,25 @@ fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport(
 }
 
 fn history_call_names(block: &syn::Block) -> BTreeSet<String> {
-    struct Methods(BTreeSet<String>);
+    ordered_call_names(block).into_iter().collect()
+}
+
+fn ordered_call_names(block: &syn::Block) -> Vec<String> {
+    struct Methods(Vec<String>);
     impl<'ast> syn::visit::Visit<'ast> for Methods {
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
             if let Some(name) = called_name(&call.func) {
-                self.0.insert(name);
+                self.0.push(name);
             }
             syn::visit::visit_expr_call(self, call);
         }
 
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            self.0.insert(call.method.to_string());
+            self.0.push(call.method.to_string());
             syn::visit::visit_expr_method_call(self, call);
         }
     }
-    let mut methods = Methods(BTreeSet::new());
+    let mut methods = Methods(Vec::new());
     syn::visit::Visit::visit_block(&mut methods, block);
     methods.0
 }

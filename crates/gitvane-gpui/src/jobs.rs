@@ -227,11 +227,16 @@ pub async fn track<T>(
     let result = work.await;
     let outcome = match &result {
         Ok(_) => JobOutcome::Finished,
-        Err(error) if is_superseded(error) => JobOutcome::Cancelled,
+        Err(error) if is_cancelled(error) => JobOutcome::Cancelled,
         Err(_) => JobOutcome::Failed,
     };
     settle(jobs, messages, id, outcome, cx);
     result
+}
+
+pub fn is_cancelled(error: &Error) -> bool {
+    is_superseded(error)
+        || matches!(error, Error::JobCancelled { cause: JobCancellationCause::RequestedByUser, .. })
 }
 
 pub fn is_superseded(error: &Error) -> bool {

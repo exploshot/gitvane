@@ -7,11 +7,12 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CHECK_SELECTOR, LOCAL_REVIEW_CLOSE_ID,
-    LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_PANEL_SELECTOR,
-    LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID,
-    LOCAL_REVIEW_SQUASH_ID, local_review_accept_id, local_review_field_id, local_review_file_id,
-    local_review_reject_id, local_review_resolve_id, local_review_thread_id,
+    LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CANCEL_AGENT_ID, LOCAL_REVIEW_CHECK_SELECTOR,
+    LOCAL_REVIEW_CLOSE_ID, LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID,
+    LOCAL_REVIEW_PANEL_SELECTOR, LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID,
+    LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID, local_review_accept_id,
+    local_review_field_id, local_review_file_id, local_review_reject_id, local_review_resolve_id,
+    local_review_thread_id,
 };
 use crate::model::{
     AgentReviewDigest, AgentSuggestionRow, LocalReviewAction, LocalReviewField, LocalReviewView,
@@ -257,7 +258,16 @@ fn agent_review(
     div().flex().flex_col().child(section_title(copy::LOCAL_REVIEW_AGENT_TITLE)).child(body)
 }
 
-fn actions(busy: bool, on_action: &LocalReviewHandler) -> Div {
+fn actions(busy: bool, agent_running: bool, on_action: &LocalReviewHandler) -> Div {
+    let agent_button = if agent_running {
+        (
+            LOCAL_REVIEW_CANCEL_AGENT_ID,
+            copy::LOCAL_REVIEW_CANCEL_AGENT,
+            LocalReviewAction::CancelAgentRun,
+        )
+    } else {
+        (LOCAL_REVIEW_REVISE_ID, copy::LOCAL_REVIEW_REVISE, LocalReviewAction::ReviseWithAgent)
+    };
     let buttons = [
         (LOCAL_REVIEW_ADVANCE_ID, copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead),
         (LOCAL_REVIEW_RUN_CHECKS_ID, copy::LOCAL_REVIEW_RUN_CHECKS, LocalReviewAction::RunChecks),
@@ -271,10 +281,11 @@ fn actions(busy: bool, on_action: &LocalReviewHandler) -> Div {
             copy::LOCAL_REVIEW_SQUASH,
             LocalReviewAction::Ask(MergeChoice::Squash),
         ),
-        (LOCAL_REVIEW_REVISE_ID, copy::LOCAL_REVIEW_REVISE, LocalReviewAction::ReviseWithAgent),
+        agent_button,
     ];
     div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
-        action_button(id, label, !busy, action_click(on_action, action))
+        let enabled = !busy || matches!(action, LocalReviewAction::CancelAgentRun);
+        action_button(id, label, enabled, action_click(on_action, action))
             .debug_selector(|| id.to_owned())
     }))
 }
@@ -312,7 +323,7 @@ pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHan
         )
         .child(field(view, 0, LocalReviewField::Head, on_action))
         .child(field(view, 1, LocalReviewField::Target, on_action))
-        .child(actions(view.busy, on_action))
+        .child(actions(view.busy, view.agent_running, on_action))
         .child(files(view, on_action))
         .child(agent_review(view.agent, view.busy, on_action))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))

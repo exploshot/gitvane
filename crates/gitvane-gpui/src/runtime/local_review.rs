@@ -22,7 +22,7 @@ use shared_types::{
 };
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::jobs::MutationInterruption;
-use workspace_runtime::local_agent_review;
+use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCancel};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality;
 
@@ -261,6 +261,7 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         record: LocalPullRequestRecord,
+        cancel: ReviewCancel,
     ) -> RuntimeFuture<()> {
         let session = Arc::clone(&self.session);
         let cell = Arc::clone(&self.run_services);
@@ -275,10 +276,11 @@ impl RepositoryRuntime {
                 local_pull_request_id: record.id,
                 expected_revision_oid: record.revision_oid,
             };
+            let reviewer = CancellableReviewer::new(services, cancel);
             match local_agent_review::start_bound_local_agent_review(
                 session.repository_scope(),
                 &path,
-                services.as_ref(),
+                &reviewer,
                 session.store(),
                 request,
             )

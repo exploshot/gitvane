@@ -481,6 +481,23 @@ impl MessageCentre {
         cx.notify();
     }
 
+    pub fn dismiss_group_except(&mut self, group: &str, code: &str, cx: &mut Context<Self>) {
+        let dismissed = self
+            .entries
+            .iter()
+            .filter(|message| {
+                message
+                    .key
+                    .as_ref()
+                    .is_some_and(|key| key.group == group && key.code.as_deref() != Some(code))
+            })
+            .map(|message| message.id)
+            .collect::<Vec<_>>();
+        self.entries.retain(|message| !dismissed.contains(&message.id));
+        self.forget_toast_entries(&dismissed);
+        cx.notify();
+    }
+
     pub fn dismiss_group(&mut self, group: &str, cx: &mut Context<Self>) {
         let dismissed = self
             .entries

@@ -220,9 +220,7 @@ pub use working_tree::{
     WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;
-pub use worktree_health::{
-    WORKTREE_RETRY_BASE, WORKTREE_RETRY_CAP, WorktreeFailure, WorktreeHealth, retry_delay,
-};
+pub use worktree_health::{RetryTicket, WorktreeFailure, WorktreeHealth};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {

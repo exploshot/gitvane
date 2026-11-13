@@ -10,10 +10,15 @@ use gitvane_gpui::element_ids::{
     uncommitted_counts_selector, uncommitted_row_selector, uncommitted_unavailable_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::WorktreeFailure;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, BackgroundExecutor, Entity, SharedString, TestAppContext, VisualTestContext,
+};
+use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -26,6 +31,11 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TRACKED_FILES: [&str; 2] = ["alpha.txt", "beta.txt"];
 const LINKED_DIRECTORY: &str = "linked";
 const REFRESHES: usize = 12;
+const RETRY_CYCLES: usize = 40;
+const CLOCK_STEP: Duration = Duration::from_secs(120);
+const REPOSITORY_LABEL: &str = "repository";
+const INJECTED_DETAIL: &str = "injected inspection failure";
+const INJECTED_OPERATION: &str = "status";
 const INDEX_FILE: &str = "index";
 const ADMIN_DIRECTORY: &str = ".git/worktrees";
 
@@ -70,11 +80,32 @@ fn fixture() -> Fixture {
 struct Mounted<'a> {
     cx: &'a mut VisualTestContext,
     messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
+    executor: BackgroundExecutor,
 }
 
 impl Mounted<'_> {
     fn redraw(&mut self) {
         support::redraw(self.cx);
+    }
+
+    fn tick(&mut self) {
+        self.executor.advance_clock(CLOCK_STEP);
+        self.redraw();
+        sleep(POLL_INTERVAL);
+    }
+
+    fn started(&mut self) -> u64 {
+        self.jobs.read_with(self.cx, |jobs, _| jobs.started_count())
+    }
+
+    fn toasts(&mut self) -> usize {
+        self.messages.read_with(self.cx, |messages, _| messages.toast_summaries().len())
+    }
+
+    fn entry_ids(&mut self) -> Vec<u64> {
+        self.messages
+            .read_with(self.cx, |messages, _| messages.entries().iter().map(|e| e.id).collect())
     }
 
     fn present(&mut self, selector: &str) -> bool {
@@ -83,22 +114,20 @@ impl Mounted<'_> {
 
     fn wait_for(&mut self, selector: &str) {
         for _ in 0..POLLS {
-            self.redraw();
+            self.tick();
             if self.present(selector) {
                 return;
             }
-            sleep(POLL_INTERVAL);
         }
         panic!("{selector} never appeared");
     }
 
     fn wait_until_absent(&mut self, selector: &str) {
         for _ in 0..POLLS {
-            self.redraw();
+            self.tick();
             if !self.present(selector) {
                 return;
             }
-            sleep(POLL_INTERVAL);
         }
         panic!("{selector} never disappeared");
     }
@@ -109,16 +138,16 @@ impl Mounted<'_> {
 
     fn wait_for_entries(&mut self, expected: usize) {
         for _ in 0..POLLS {
-            self.redraw();
+            self.tick();
             if self.entries() == expected {
                 return;
             }
-            sleep(POLL_INTERVAL);
         }
         panic!("message entries never reached {expected}, now {}", self.entries());
     }
 
-    fn refresh_watch(&mut self, main: &Path) -> usize {
+    fn refresh_watch(&mut self, main: &Path) -> u64 {
+        let before = self.started();
         for round in 0..REFRESHES {
             fs::write(main.join(format!("refresh-{round}.txt")), "tick\n").expect("refresh file");
             for _ in 0..4 {
@@ -126,7 +155,7 @@ impl Mounted<'_> {
                 sleep(POLL_INTERVAL);
             }
         }
-        REFRESHES
+        self.started() - before
     }
 }
 
@@ -149,9 +178,11 @@ fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
         fixture.tokio.block_on(session.open_repository(fixture.main.clone())).expect("canonical");
     let runtime = RepositoryRuntime::new(fixture.tokio.handle().clone(), Arc::clone(&session));
     let dashboard_runtime = DashboardRuntime::from_session(fixture.tokio.handle().clone(), session);
+    let executor = cx.executor();
     let messages = cx.new(|_| MessageCentre::new());
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
+    let jobs = dashboard.read_with(cx, |dashboard, _| dashboard.jobs().clone());
     let shell_dashboard = dashboard.clone();
     let retained = messages.clone();
     let shell_messages = messages;
@@ -159,7 +190,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
         AppShell::new(shell_dashboard, shell_messages, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    Mounted { cx: window_cx, messages: retained }
+    Mounted { cx: window_cx, messages: retained, jobs, executor }
 }
 
 fn linked_index(fixture: &Fixture) -> PathBuf {
@@ -185,13 +216,13 @@ fn an_unreadable_linked_worktree_yields_one_entry_and_an_unavailable_row_then_he
     fs::write(&index, b"corrupt").expect("corrupted index");
 
     let refreshes = mounted.refresh_watch(&fixture.main);
-    assert!(refreshes >= REFRESHES);
+    assert!(refreshes > 0);
     mounted.wait_for(&uncommitted_unavailable_selector(&key));
     mounted.wait_for_entries(1);
     assert!(!mounted.present(&uncommitted_counts_selector(&key)));
     assert!(mounted.present(&uncommitted_row_selector(&key)));
     let later = mounted.refresh_watch(&fixture.main);
-    assert!(later >= REFRESHES);
+    assert!(later > 0);
     assert_eq!(mounted.entries(), 1);
 
     fs::write(&index, &intact).expect("restored index");
@@ -221,4 +252,57 @@ fn a_removed_linked_worktree_loses_its_row_and_leaves_no_entry() {
     mounted.wait_for_entries(0);
     assert!(!mounted.present(&uncommitted_unavailable_selector(&key)));
     assert!(fixture.main.exists());
+}
+
+#[test]
+fn a_dismissed_entry_stays_dismissed_across_retries_and_heals_without_a_new_toast() {
+    let fixture = fixture();
+    let key = linked_key(&fixture);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&uncommitted_counts_selector(&key));
+    let index = linked_index(&fixture);
+    let intact = fs::read(&index).expect("linked index");
+    assert!(!intact.is_empty());
+    fs::write(&index, b"corrupt").expect("corrupted index");
+    mounted.refresh_watch(&fixture.main);
+    mounted.wait_for_entries(1);
+    let ids = mounted.entry_ids();
+    assert_eq!(ids.len(), 1);
+    mounted.messages.update(mounted.cx, |messages, cx| messages.dismiss_entries(&ids, cx));
+    let toasts_before = mounted.toasts();
+
+    let before = mounted.started();
+    for _ in 0..RETRY_CYCLES {
+        mounted.tick();
+    }
+    assert!(mounted.started() > before);
+    assert_eq!(mounted.entries(), 0);
+    assert!(mounted.toasts() <= toasts_before);
+    assert!(mounted.present(&uncommitted_unavailable_selector(&key)));
+
+    fs::write(&index, &intact).expect("restored index");
+    mounted.wait_for(&uncommitted_counts_selector(&key));
+    assert_eq!(mounted.entries(), 0);
+}
+
+#[test]
+fn an_entry_left_by_an_inspection_failure_is_removed_by_the_next_successful_read() {
+    let fixture = fixture();
+    let key = linked_key(&fixture);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&uncommitted_counts_selector(&key));
+    let error = Error::Git { operation: INJECTED_OPERATION, detail: INJECTED_DETAIL.to_owned() };
+    let failure = WorktreeFailure::classify(&error, &fixture.linked);
+    assert!(matches!(failure, WorktreeFailure::Unreadable { .. }));
+    mounted.messages.update(mounted.cx, |messages, cx| {
+        messages.report_worktree_status(SharedString::from(REPOSITORY_LABEL), &key, &failure, cx)
+    });
+    assert_eq!(mounted.entries(), 1);
+
+    let reads = mounted.refresh_watch(&fixture.main);
+    assert!(reads > 0);
+    mounted.wait_for_entries(0);
+    assert!(mounted.present(&uncommitted_counts_selector(&key)));
 }

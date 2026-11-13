@@ -3,8 +3,8 @@ use std::path::Path;
 
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    ChangeCounts, WORKTREE_RETRY_BASE, WORKTREE_RETRY_CAP, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, retry_delay, worktree_rows, worktree_status_targets,
+    ChangeCounts, WorktreeFailure, WorktreeHealth, WorktreeReadout, worktree_rows,
+    worktree_status_targets,
 };
 use gpui::{AppContext, SharedString, TestAppContext};
 use shared_errors::Error;
@@ -14,7 +14,9 @@ const POLLS: usize = 50;
 const REPOSITORY: &str = "repository";
 const CHECKOUT: &str = "/work/main";
 const LINKED: &str = "/work/linked";
+const CHECKOUT_PARENT: &str = "/";
 const DELAY_ATTEMPTS: u32 = 40;
+const GIT_OPERATION: &str = "status";
 const FIRST_DETAIL: &str = "index locked";
 const SECOND_DETAIL: &str = "corrupt object";
 
@@ -34,8 +36,9 @@ fn worktree(path: &str, prunable: bool) -> Worktree {
     }
 }
 
-fn unreadable(code: &'static str, detail: &str) -> WorktreeFailure {
-    WorktreeFailure::Unreadable { code, detail: detail.to_owned() }
+fn git_failure(detail: &str) -> WorktreeFailure {
+    let error = Error::Git { operation: GIT_OPERATION, detail: detail.to_owned() };
+    WorktreeFailure::classify(&error, Path::new(CHECKOUT_PARENT))
 }
 
 #[gpui::test]
@@ -90,21 +93,20 @@ fn an_unreadable_worktree_produces_one_entry_however_many_polls_fail(cx: &mut Te
 }
 
 #[gpui::test]
-fn a_second_distinct_error_replaces_the_first_and_recovery_clears_every_code(
-    cx: &mut TestAppContext,
-) {
+fn a_second_distinct_git_error_replaces_the_first_and_recovery_clears_it(cx: &mut TestAppContext) {
+    let first = git_failure(FIRST_DETAIL);
+    let second = git_failure(SECOND_DETAIL);
+    assert_ne!(first, second);
     let messages = cx.new(|_| MessageCentre::new());
-    let report = |failure: WorktreeFailure, cx: &mut TestAppContext| {
+    let report = |failure: &WorktreeFailure, cx: &mut TestAppContext| {
         messages.update(cx, |messages, cx| {
-            messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, &failure, cx)
+            messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, failure, cx)
         });
     };
-    report(unreadable("git", FIRST_DETAIL), cx);
-    report(unreadable("git", FIRST_DETAIL), cx);
+    report(&first, cx);
+    report(&first, cx);
     assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
-    report(unreadable("repo", SECOND_DETAIL), cx);
-    let entries = messages.read_with(cx, |messages, _| messages.entries().len());
-    assert_eq!(entries, 1);
+    report(&second, cx);
     let details = messages.read_with(cx, |messages, _| {
         messages
             .entries()
@@ -112,14 +114,44 @@ fn a_second_distinct_error_replaces_the_first_and_recovery_clears_every_code(
             .filter_map(|entry| entry.detail.as_ref().map(|detail| detail.to_string()))
             .collect::<Vec<_>>()
     });
-    assert_eq!(details, vec![SECOND_DETAIL.to_owned()]);
+    assert_eq!(details.len(), 1);
+    assert!(details[0].contains(SECOND_DETAIL));
     messages.update(cx, |messages, cx| messages.dismiss_worktree_status(LINKED, cx));
     assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
 }
 
 #[gpui::test]
+fn a_dismissed_entry_stays_dismissed_until_the_failure_changes_or_the_worktree_recovers(
+    cx: &mut TestAppContext,
+) {
+    let first = git_failure(FIRST_DETAIL);
+    let messages = cx.new(|_| MessageCentre::new());
+    let report = |failure: &WorktreeFailure, cx: &mut TestAppContext| {
+        messages.update(cx, |messages, cx| {
+            messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, failure, cx)
+        });
+    };
+    report(&first, cx);
+    let ids = messages
+        .read_with(cx, |messages, _| messages.entries().iter().map(|e| e.id).collect::<Vec<_>>());
+    assert_eq!(ids.len(), 1);
+    messages.update(cx, |messages, cx| messages.dismiss_entries(&ids, cx));
+    for _ in 0..POLLS {
+        report(&first, cx);
+    }
+    assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
+    assert!(messages.read_with(cx, |messages, _| messages.toast_summaries().is_empty()));
+
+    report(&git_failure(SECOND_DETAIL), cx);
+    assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
+    messages.update(cx, |messages, cx| messages.dismiss_worktree_status(LINKED, cx));
+    report(&first, cx);
+    assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
+}
+
+#[gpui::test]
 fn the_entry_clears_after_the_next_successful_read(cx: &mut TestAppContext) {
-    let failure = unreadable("git", FIRST_DETAIL);
+    let failure = git_failure(FIRST_DETAIL);
     let messages = cx.new(|_| MessageCentre::new());
     messages.update(cx, |messages, cx| {
         messages.report_worktree_status(SharedString::from(REPOSITORY), LINKED, &failure, cx)
@@ -127,34 +159,43 @@ fn the_entry_clears_after_the_next_successful_read(cx: &mut TestAppContext) {
     assert_eq!(messages.read_with(cx, |messages, _| messages.entries().len()), 1);
 
     let mut health = WorktreeHealth::default();
-    health.failed(LINKED.to_owned());
-    assert!(health.awaiting_retry(LINKED));
-    assert!(health.recovered(LINKED));
+    assert!(health.begin_read(LINKED));
+    health.finish_read(LINKED);
+    let ticket = health.failed(LINKED.to_owned());
+    assert!(health.retry_due(LINKED, ticket.token));
+    assert!(!health.begin_read(LINKED));
+    health.recovered(LINKED);
+    assert!(health.begin_read(LINKED));
     messages.update(cx, |messages, cx| messages.dismiss_worktree_status(LINKED, cx));
     assert!(messages.read_with(cx, |messages, _| messages.entries().is_empty()));
-    assert!(!health.awaiting_retry(LINKED));
 }
 
 #[test]
-fn failed_reads_retry_with_a_bounded_backoff() {
-    let delays = (1..=DELAY_ATTEMPTS).map(retry_delay).collect::<Vec<_>>();
-    assert_eq!(delays.len(), usize::try_from(DELAY_ATTEMPTS).expect("attempt count"));
-    assert_eq!(delays[0], WORKTREE_RETRY_BASE);
-    assert!(delays.windows(2).all(|pair| pair[0] <= pair[1]));
-    assert!(delays.iter().all(|delay| *delay <= WORKTREE_RETRY_CAP));
-    assert_eq!(delays.last().copied(), Some(WORKTREE_RETRY_CAP));
-    assert!(delays.iter().any(|delay| *delay > WORKTREE_RETRY_BASE));
-
+fn failed_reads_retry_with_a_bounded_backoff_on_one_chain_per_worktree() {
     let mut health = WorktreeHealth::default();
-    assert_eq!(health.retarget(&[CHECKOUT.to_owned(), LINKED.to_owned()]).len(), 0);
+    assert!(health.retarget(&[CHECKOUT.to_owned(), LINKED.to_owned()]).is_empty());
     assert!(health.is_target(LINKED));
-    health.failed(LINKED.to_owned());
-    assert!(health.awaiting_retry(LINKED));
-    assert!(health.retry_due(LINKED));
-    assert!(!health.retry_due(LINKED));
-    assert!(health.awaiting_retry(LINKED));
+    let tickets = (0..DELAY_ATTEMPTS).map(|_| health.failed(LINKED.to_owned())).collect::<Vec<_>>();
+    let delays = tickets.iter().map(|ticket| ticket.delay).collect::<Vec<_>>();
+    assert_eq!(delays.len(), usize::try_from(DELAY_ATTEMPTS).expect("attempt count"));
+    assert!(delays.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(delays[0] < delays[delays.len() - 1]);
+    assert_eq!(delays[delays.len() - 1], delays[delays.len() - 2]);
+    let superseded = tickets.iter().filter(|ticket| health.retry_due(LINKED, ticket.token));
+    assert_eq!(superseded.count(), 1);
+    assert!(health.retry_due(LINKED, tickets[tickets.len() - 1].token));
     assert_eq!(health.retarget(&[CHECKOUT.to_owned()]), vec![LINKED.to_owned()]);
     assert!(!health.is_target(LINKED));
+    assert!(!health.retry_due(LINKED, tickets[tickets.len() - 1].token));
+}
+
+#[test]
+fn a_read_already_in_flight_blocks_a_second_one_for_the_same_worktree() {
+    let mut health = WorktreeHealth::default();
+    assert!(health.begin_read(LINKED));
+    assert!(!health.begin_read(LINKED));
+    health.finish_read(LINKED);
+    assert!(health.begin_read(LINKED));
 }
 
 #[gpui::test]

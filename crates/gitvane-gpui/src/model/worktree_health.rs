@@ -7,14 +7,14 @@ use shared_types::RepositoryUnavailableReason;
 
 use super::unavailable_reason;
 
-pub const WORKTREE_RETRY_BASE: Duration = Duration::from_secs(2);
-pub const WORKTREE_RETRY_CAP: Duration = Duration::from_secs(60);
+const WORKTREE_RETRY_BASE: Duration = Duration::from_secs(2);
+const WORKTREE_RETRY_CAP: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorktreeFailure {
     Gone,
     Unavailable(RepositoryUnavailableReason),
-    Unreadable { code: &'static str, detail: String },
+    Unreadable { detail: String },
 }
 
 impl WorktreeFailure {
@@ -24,7 +24,7 @@ impl WorktreeFailure {
         }
         match unavailable_reason(error) {
             Some(reason) => Self::Unavailable(reason),
-            None => Self::Unreadable { code: error.code(), detail: error.to_string() },
+            None => Self::Unreadable { detail: error.to_string() },
         }
     }
 
@@ -37,66 +37,70 @@ impl WorktreeFailure {
     }
 }
 
-pub fn retry_delay(attempts: u32) -> Duration {
+fn retry_delay(attempts: u32) -> Duration {
     match 1u32.checked_shl(attempts.saturating_sub(1)) {
         Some(multiplier) => WORKTREE_RETRY_BASE.saturating_mul(multiplier).min(WORKTREE_RETRY_CAP),
         None => WORKTREE_RETRY_CAP,
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Failing {
     attempts: u32,
-    retry_pending: bool,
+    token: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryTicket {
+    pub delay: Duration,
+    pub token: u64,
 }
 
 #[derive(Debug, Default)]
 pub struct WorktreeHealth {
     failing: BTreeMap<String, Failing>,
+    reading: BTreeSet<String>,
     targets: BTreeSet<String>,
+    issued: u64,
 }
 
 impl WorktreeHealth {
-    pub fn awaiting_retry(&self, path: &str) -> bool {
-        self.failing.contains_key(path)
-    }
-
     pub fn is_target(&self, path: &str) -> bool {
         self.targets.contains(path)
     }
 
-    pub fn failed(&mut self, path: String) -> Duration {
-        let failing = self.failing.entry(path).or_default();
+    pub fn begin_read(&mut self, path: &str) -> bool {
+        !self.failing.contains_key(path) && self.reading.insert(path.to_owned())
+    }
+
+    pub fn finish_read(&mut self, path: &str) {
+        self.reading.remove(path);
+    }
+
+    pub fn failed(&mut self, path: String) -> RetryTicket {
+        self.issued = self.issued.saturating_add(1);
+        let token = self.issued;
+        let failing = self.failing.entry(path).or_insert(Failing { attempts: 0, token });
         failing.attempts = failing.attempts.saturating_add(1);
-        failing.retry_pending = true;
-        retry_delay(failing.attempts)
+        failing.token = token;
+        RetryTicket { delay: retry_delay(failing.attempts), token }
     }
 
-    pub fn retry_due(&mut self, path: &str) -> bool {
-        match self.failing.get_mut(path) {
-            Some(failing) if failing.retry_pending => {
-                failing.retry_pending = false;
-                true
-            }
-            Some(_) | None => false,
-        }
+    pub fn retry_due(&self, path: &str, token: u64) -> bool {
+        self.failing.get(path).is_some_and(|failing| failing.token == token)
     }
 
-    pub fn recovered(&mut self, path: &str) -> bool {
-        self.failing.remove(path).is_some()
+    pub fn recovered(&mut self, path: &str) {
+        self.failing.remove(path);
     }
 
     pub fn retarget(&mut self, listed: &[String]) -> Vec<String> {
-        self.targets = listed.iter().cloned().collect();
-        let gone = self
-            .failing
-            .keys()
-            .filter(|path| !self.targets.contains(*path))
-            .cloned()
-            .collect::<Vec<_>>();
-        for path in &gone {
+        let current = listed.iter().cloned().collect::<BTreeSet<_>>();
+        let departed = self.targets.difference(&current).cloned().collect::<Vec<_>>();
+        for path in &departed {
             self.failing.remove(path);
         }
-        gone
+        self.targets = current;
+        departed
     }
 }

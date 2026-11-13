@@ -1218,18 +1218,27 @@ impl RepositoryView {
         let targets = worktree_status_targets(&self.path, worktrees);
         self.worktree_counts.retain(|path, _| targets.contains(path));
         let departed = self.worktree_health.retarget(&targets);
-        if !departed.is_empty() {
-            self.messages.update(cx, |messages, cx| {
-                for path in &departed {
-                    messages.dismiss_worktree_status(path, cx);
-                }
-            });
-        }
+        self.dismiss_worktree_messages(&departed, cx);
         for path in targets {
-            if !self.worktree_health.awaiting_retry(&path) {
+            if self.worktree_health.begin_read(&path) {
                 self.read_worktree_status(path, cx);
             }
         }
+    }
+
+    pub fn retire_worktree_messages(&mut self, cx: &mut Context<Self>) {
+        let mut paths = self.worktree_health.retarget(&[]);
+        paths.push(self.path.display().to_string());
+        paths.push(self.shown_path().display().to_string());
+        self.dismiss_worktree_messages(&paths, cx);
+    }
+
+    fn dismiss_worktree_messages(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            for path in paths {
+                messages.dismiss_worktree_status(path, cx);
+            }
+        });
     }
 
     fn read_worktree_status(&mut self, path: String, cx: &mut Context<Self>) {
@@ -1252,6 +1261,7 @@ impl RepositoryView {
         outcome: Result<RepositoryStatus>,
         cx: &mut Context<Self>,
     ) {
+        self.worktree_health.finish_read(&path);
         if !self.worktree_health.is_target(&path) {
             return;
         }
@@ -1259,12 +1269,9 @@ impl RepositoryView {
             Ok(status) => {
                 let readout = WorktreeReadout::Counts(ChangeCounts::of_status(&status));
                 let changed = self.worktree_counts.insert(path.clone(), readout) != Some(readout);
-                let recovered = self.worktree_health.recovered(&path);
-                if recovered {
-                    self.messages
-                        .update(cx, |messages, cx| messages.dismiss_worktree_status(&path, cx));
-                }
-                if changed || recovered {
+                self.worktree_health.recovered(&path);
+                self.dismiss_worktree_messages(std::slice::from_ref(&path), cx);
+                if changed {
                     cx.notify();
                 }
             }
@@ -1289,32 +1296,27 @@ impl RepositoryView {
         match failure {
             WorktreeFailure::Gone => {
                 self.worktree_counts.remove(&path);
-                self.worktree_health.recovered(&path);
             }
-            WorktreeFailure::Unavailable(_) => {
+            WorktreeFailure::Unavailable(_) | WorktreeFailure::Unreadable { .. } => {
                 self.worktree_counts.insert(path.clone(), WorktreeReadout::Unavailable);
-                self.worktree_health.recovered(&path);
-            }
-            WorktreeFailure::Unreadable { .. } => {
-                self.worktree_counts.insert(path.clone(), WorktreeReadout::Unavailable);
-                self.retry_worktree_status(path, cx);
             }
         }
+        self.retry_worktree_status(path, cx);
     }
 
     fn retry_worktree_status(&mut self, path: String, cx: &mut Context<Self>) {
-        let delay = self.worktree_health.failed(path.clone());
+        let ticket = self.worktree_health.failed(path.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(delay).await;
+            cx.background_executor().timer(ticket.delay).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.retry_worktree_due(path, cx));
+                view.update(cx, |view, cx| view.retry_worktree_due(path, ticket.token, cx));
             }
         })
         .detach();
     }
 
-    fn retry_worktree_due(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.worktree_health.retry_due(&path) {
+    fn retry_worktree_due(&mut self, path: String, token: u64, cx: &mut Context<Self>) {
+        if self.worktree_health.retry_due(&path, token) {
             self.read_worktree_status(path, cx);
         }
     }

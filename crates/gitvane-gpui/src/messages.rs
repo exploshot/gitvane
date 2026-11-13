@@ -232,11 +232,18 @@ pub struct MessageCentre {
     toasts: Vec<Toast>,
     next_id: u64,
     open_requested: bool,
+    acknowledged: Vec<MessageKey>,
 }
 
 impl MessageCentre {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), toasts: Vec::new(), next_id: 0, open_requested: false }
+        Self {
+            entries: Vec::new(),
+            toasts: Vec::new(),
+            next_id: 0,
+            open_requested: false,
+            acknowledged: Vec::new(),
+        }
     }
 
     pub fn take_open_request(&mut self) -> bool {
@@ -476,16 +483,16 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         match failure {
-            WorktreeFailure::Unreadable { code, detail } => {
-                self.dismiss_matching(
-                    |key| is_worktree_status(key, path) && key.code.as_deref() != Some(*code),
-                    cx,
-                );
+            WorktreeFailure::Unreadable { detail } => {
                 let key = MessageKey {
                     group: path.to_owned(),
                     kind: MessageKind::WorktreeStatusFailed,
-                    code: Some((*code).to_owned()),
+                    code: Some(detail.clone()),
                 };
+                self.dismiss_matching(|other| is_worktree_status(other, path) && other != &key, cx);
+                if self.acknowledged.contains(&key) {
+                    return;
+                }
                 self.push_keyed_in(
                     key,
                     MessageSeverity::Error,
@@ -510,15 +517,29 @@ impl MessageCentre {
     }
 
     fn dismiss_matching(&mut self, matches: impl Fn(&MessageKey) -> bool, cx: &mut Context<Self>) {
+        self.acknowledged.retain(|key| !matches(key));
         let dismissed = self
             .entries
             .iter()
             .filter(|message| message.key.as_ref().is_some_and(&matches))
             .map(|message| message.id)
             .collect::<Vec<_>>();
+        if dismissed.is_empty() {
+            return;
+        }
         self.entries.retain(|message| !dismissed.contains(&message.id));
         self.forget_toast_entries(&dismissed);
         cx.notify();
+    }
+
+    fn acknowledge_worktree_failures(&mut self, ids: Option<&[u64]>) {
+        let keys = self
+            .entries
+            .iter()
+            .filter(|message| ids.is_none_or(|ids| ids.contains(&message.id)))
+            .filter_map(|message| message.key.clone())
+            .filter(|key| key.kind == MessageKind::WorktreeStatusFailed);
+        self.acknowledged.extend(keys);
     }
 
     fn forget_toast_entries(&mut self, ids: &[u64]) {
@@ -584,12 +605,14 @@ impl MessageCentre {
     }
 
     pub fn dismiss_entries(&mut self, ids: &[u64], cx: &mut Context<Self>) {
+        self.acknowledge_worktree_failures(Some(ids));
         self.entries.retain(|message| !ids.contains(&message.id));
         self.forget_toast_entries(ids);
         cx.notify();
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.acknowledge_worktree_failures(None);
         self.entries.clear();
         self.toasts.clear();
         cx.notify();

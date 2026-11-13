@@ -25,6 +25,7 @@ pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
 const FIRST_PAGE: u32 = 0;
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
+const CANDIDATE_NOT_VISIBLE_STATUS_CODES: [u16; 2] = [403, 404];
 const LOCAL_LIST_OPERATION: &str = "repository_pull_requests_local";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,10 +172,50 @@ async fn link_connected(
     })))
 }
 
+pub fn candidate_not_visible(error: &Error) -> bool {
+    match error {
+        Error::ProviderResponse { status_code, .. } => {
+            CANDIDATE_NOT_VISIBLE_STATUS_CODES.contains(status_code)
+        }
+        Error::ProviderPermissionDenied { .. } => true,
+        _ => false,
+    }
+}
+
+pub fn unverified_candidates(
+    resolution: &ForwardRepositoryLinkResolution,
+) -> Vec<LinkedProviderRepository> {
+    match resolution {
+        ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id: None } => {
+            vec![repository.clone()]
+        }
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => candidates.clone(),
+        _ => Vec::new(),
+    }
+}
+
+async fn is_cached(
+    environment: &ProviderEnvironment,
+    candidate: &LinkedProviderRepository,
+) -> Result<bool> {
+    let account_id = store::RecordId::parse(&candidate.provider_account_id)?;
+    let cached = environment
+        .store()
+        .find_provider_repositories_by_accounts_and_full_path(
+            vec![account_id],
+            candidate.full_path.clone(),
+        )
+        .await?;
+    Ok(!cached.is_empty())
+}
+
 async fn cache_unverified_candidate(
     environment: &ProviderEnvironment,
     candidate: &LinkedProviderRepository,
 ) -> Result<bool> {
+    if is_cached(environment, candidate).await? {
+        return Ok(false);
+    }
     let listing = environment.provider().accounts().await?;
     let Some(account) = listing
         .accounts
@@ -183,15 +224,19 @@ async fn cache_unverified_candidate(
     else {
         return Ok(false);
     };
-    map_provider_repository_and_cache_impl(
+    let mapped = map_provider_repository_and_cache_impl(
         environment.provider().as_ref(),
         environment.store(),
         account.connection_id.clone(),
         candidate.full_path.clone(),
         None,
     )
-    .await?;
-    Ok(true)
+    .await;
+    match mapped {
+        Ok(_) => Ok(true),
+        Err(error) if candidate_not_visible(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 async fn discover(
@@ -205,12 +250,11 @@ async fn discover(
     })
     .await?;
     let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
-    let ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id: None } =
-        &outcome.resolution
-    else {
-        return Ok(outcome.resolution);
-    };
-    if !cache_unverified_candidate(environment, repository).await? {
+    let mut newly_cached = false;
+    for candidate in unverified_candidates(&outcome.resolution) {
+        newly_cached |= cache_unverified_candidate(environment, &candidate).await?;
+    }
+    if !newly_cached {
         return Ok(outcome.resolution);
     }
     Ok(resolve_forward_link(environment.store(), discovery).await?.resolution)

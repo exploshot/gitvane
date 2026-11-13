@@ -22,6 +22,10 @@ impl ProviderEnvironment {
         Ok(Self { store, provider, inbox_gate: Arc::new(PullRequestInboxGate::default()) })
     }
 
+    pub fn with_provider(store: Arc<store::SqlStore>, provider: Arc<ProviderService>) -> Self {
+        Self { store, provider, inbox_gate: Arc::new(PullRequestInboxGate::default()) }
+    }
+
     pub fn store(&self) -> &Arc<store::SqlStore> {
         &self.store
     }

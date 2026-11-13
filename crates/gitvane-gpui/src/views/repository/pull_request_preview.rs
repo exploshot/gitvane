@@ -95,7 +95,9 @@ impl RepositoryView {
             job,
             failure,
             request,
-            |view, opened| view.repository_pull_requests.preview_mut().apply_open(number, opened),
+            move |view, opened| {
+                view.repository_pull_requests.preview_mut().apply_open(number, opened)
+            },
             cx,
         );
     }
@@ -113,7 +115,7 @@ impl RepositoryView {
             job,
             failure,
             request,
-            |view, session| {
+            move |view, session| {
                 view.repository_pull_requests.preview_mut().apply_session(number, session)
             },
             cx,

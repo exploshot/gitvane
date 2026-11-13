@@ -1129,18 +1129,16 @@ impl ManagementModel {
         })
     }
 
-    pub fn draft_subtree_push(&mut self, index: usize) -> bool {
-        let Ok(entry) = self.listed_subtree(index) else {
-            return false;
-        };
+    pub fn draft_subtree_push(&mut self, index: usize) -> Result<bool, ManagementRefusal> {
+        let entry = self.listed_subtree(index)?;
         if self.drafts[PRIMARY_FIELD].trim() == entry.prefix {
-            return false;
+            return Ok(false);
         }
         let prefix = entry.prefix.clone();
         self.clear_drafts();
         self.drafts[PRIMARY_FIELD] = prefix;
         self.focus_field(TERTIARY_FIELD);
-        true
+        Ok(true)
     }
 
     pub fn subtree_push_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {

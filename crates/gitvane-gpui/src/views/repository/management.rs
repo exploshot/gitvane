@@ -135,10 +135,10 @@ impl RepositoryView {
                 self.spawn_or_refuse(self.management.subtree_pull_plan(index), cx)
             }
             ManagementAction::PushSubtree(index) => {
-                if self.management.draft_subtree_push(index) {
-                    cx.notify();
-                } else {
-                    self.spawn_or_refuse(self.management.subtree_push_plan(index), cx);
+                match self.management.draft_subtree_push(index) {
+                    Ok(true) => cx.notify(),
+                    Ok(false) => self.spawn_or_refuse(self.management.subtree_push_plan(index), cx),
+                    Err(refusal) => self.refuse_management(refusal.line(), cx),
                 }
             }
             ManagementAction::RefreshSubmodules => self.reload(cx),

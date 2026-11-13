@@ -29,6 +29,7 @@ pub enum StackAction {
     Submit,
     CheckUpstream,
     ReparentUpstream,
+    SelectUpstreamStack,
     DismissUpstream,
     SetMode(StackMode),
     SelectBranch(usize),
@@ -322,6 +323,7 @@ pub struct StackUpstreamNotice {
     pub line: String,
     pub tone: BadgeTone,
     pub reparent: bool,
+    pub stack_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -845,11 +847,13 @@ fn upstream_notice(check: &StackUpstreamMergeCheck) -> StackUpstreamNotice {
             ),
             tone: BadgeTone::Warning,
             reparent: true,
+            stack_name: Some(banner.stack_name.clone()),
         },
         None => StackUpstreamNotice {
             line: copy::STACK_UPSTREAM_NONE.to_owned(),
             tone: BadgeTone::Success,
             reparent: false,
+            stack_name: None,
         },
     }
 }
@@ -1533,6 +1537,19 @@ impl StackModel {
     pub fn upstream_plan(&self) -> Result<StackPlan, StackRefusal> {
         let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
         Ok(StackPlan::CheckUpstream(data.listing.stacks.clone(), data.summaries.clone()))
+    }
+
+    pub fn upstream_check(&self) -> Option<StackUpstreamMergeCheck> {
+        self.upstream.clone()
+    }
+
+    pub fn upstream_stack_id(&self) -> Result<String, StackRefusal> {
+        let banner = self
+            .upstream
+            .as_ref()
+            .and_then(|check| check.banner.as_ref())
+            .ok_or(StackRefusal::NoUpstream)?;
+        Ok(banner.plan.stack_id.clone())
     }
 
     pub fn reparent_plan(&self) -> Result<StackPlan, StackRefusal> {

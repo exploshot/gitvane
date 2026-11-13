@@ -24,6 +24,17 @@ use crate::organisms::{StackHandler, stack_panel};
 use crate::runtime::{credential_warning_sink, drain_warnings};
 
 impl RepositoryView {
+    fn select_stack(&mut self, selection: Result<String, StackRefusal>, cx: &mut Context<Self>) {
+        match selection {
+            Ok(id) => {
+                self.stack.close_form();
+                self.stack.clear_preview();
+                self.load_stacks(Some(id), cx);
+            }
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
+    }
+
     pub(super) fn stack_action(&mut self, action: StackAction, cx: &mut Context<Self>) {
         match action {
             StackAction::Refresh => {
@@ -31,14 +42,18 @@ impl RepositoryView {
                 let wanted = self.stack.selected_id();
                 self.load_stacks(wanted, cx);
             }
-            StackAction::Select(index) => match self.stack.selection_for(index) {
-                Ok(id) => {
-                    self.stack.close_form();
-                    self.stack.clear_preview();
-                    self.load_stacks(Some(id), cx);
+            StackAction::Select(index) => {
+                let selection = self.stack.selection_for(index);
+                self.select_stack(selection, cx);
+            }
+            StackAction::SelectUpstreamStack => {
+                let check = self.stack.upstream_check();
+                let selection = self.stack.upstream_stack_id();
+                self.select_stack(selection, cx);
+                if let Some(check) = check {
+                    self.stack.set_upstream(check);
                 }
-                Err(refusal) => self.refuse_management(refusal.line(), cx),
-            },
+            }
             StackAction::Preview => self.run_stack(self.stack.preview_plan(), cx),
             StackAction::PreviewSubtree => self.run_stack(self.stack.subtree_plan(), cx),
             StackAction::PreviewSubmission => self.run_stack(self.stack.submission_plan(), cx),

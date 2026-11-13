@@ -197,6 +197,10 @@ pub fn stack_upstream_merged(upstream: &str, child: &str, parent: &str) -> Strin
     format!("{upstream} merged upstream: reparent {child} off {parent}")
 }
 
+pub fn stack_upstream_owner(name: &str) -> String {
+    format!("Stack {name}")
+}
+
 pub fn stack_submission_layer(tip: &str, pull_request: Option<u64>) -> String {
     match pull_request {
         Some(number) => format!("{tip}{STACK_DETAIL_SEPARATOR}#{number}"),

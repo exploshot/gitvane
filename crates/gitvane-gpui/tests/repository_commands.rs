@@ -156,7 +156,7 @@ fn options_panel_edits_a_draft_and_submit_saves_it() {
     commands.toggle(CommandKind::Fetch).unwrap();
     commands.toggle_prune();
     commands.toggle_tags();
-    commands.choose_remote(&remotes(), 0).unwrap();
+    commands.choose_remote(&remotes(), "upstream").unwrap();
     let (saved, plan) = commands.submit(&remotes(), Some(BRANCH)).unwrap().unwrap();
     assert!(saved.fetch_prune);
     assert!(!saved.fetch_tags);

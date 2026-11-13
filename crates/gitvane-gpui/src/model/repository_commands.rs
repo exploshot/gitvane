@@ -303,7 +303,6 @@ pub enum CommandAction {
     Run(CommandKind),
     CancelPull,
     Options(CommandKind),
-    SetRemote(usize),
     TogglePrune,
     ToggleTags,
     SetPolicy(PullPolicy),
@@ -580,8 +579,10 @@ impl CommandsModel {
         Ok(())
     }
 
-    pub fn choose_remote(&mut self, remotes: &[RemoteEntry], index: usize) -> Planned<()> {
-        let name = remotes.get(index).ok_or(CommandRefusal::NoRemote)?.name.clone();
+    pub fn choose_remote(&mut self, remotes: &[RemoteEntry], name: &str) -> Planned<()> {
+        let name =
+            remotes.iter().find(|remote| remote.name == name).ok_or(CommandRefusal::NoRemote)?;
+        let name = name.name.clone();
         match self.open {
             Some(CommandKind::Fetch) => self.draft.fetch_remote = Some(name),
             Some(CommandKind::Push) => self.draft.push_remote = Some(name),

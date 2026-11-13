@@ -12,7 +12,7 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, is_superseded, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
-use crate::organisms::CommandHandler;
+use crate::organisms::{CommandHandler, RemoteHandler};
 use crate::runtime::RepositoryRuntime;
 
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
@@ -70,11 +70,6 @@ impl RepositoryView {
                     self.close_panels();
                 }
                 if let Err(refusal) = self.commands.toggle(kind) {
-                    self.refuse_command(refusal, cx);
-                }
-            }
-            CommandAction::SetRemote(index) => {
-                if let Err(refusal) = self.commands.choose_remote(&remotes, index) {
                     self.refuse_command(refusal, cx);
                 }
             }
@@ -266,6 +261,23 @@ impl RepositoryView {
                 false
             }
         }
+    }
+
+    pub(super) fn choose_remote(&mut self, name: &str, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        if let Err(refusal) = self.commands.choose_remote(&data.remotes, name) {
+            self.refuse_command(refusal, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn remote_handler(&self, cx: &mut Context<Self>) -> RemoteHandler {
+        let entity = cx.entity();
+        Rc::new(move |name: String, cx: &mut App| {
+            entity.update(cx, |view, cx| view.choose_remote(&name, cx))
+        })
     }
 
     pub(super) fn command_handler(&self, cx: &mut Context<Self>) -> CommandHandler {

@@ -1969,6 +1969,7 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.menu_action(action, cx))
         });
         let command = self.command_handler(cx);
+        let remote = self.remote_handler(cx);
         let remotes = self.remotes_switcher(compact, cx);
         let app: &App = cx;
         repository_toolbar_actions(
@@ -1992,7 +1993,7 @@ impl RepositoryView {
                 focus: &self.toolbar_focus,
                 cx: app,
             },
-            &ToolbarHandlers { toolbar: &toolbar, command: &command, menu: &menu },
+            &ToolbarHandlers { toolbar: &toolbar, command: &command, remote: &remote, menu: &menu },
             remotes,
         )
     }
@@ -3008,7 +3009,7 @@ impl RepositoryView {
     ) -> Segment {
         Segment {
             id: id.into(),
-            label,
+            label: label.into(),
             active,
             enabled: matches!(self.state, RepositoryState::Ready(_)),
             focus: self.toolbar_focus.handle(&id.into(), cx),
@@ -3637,14 +3638,6 @@ async fn follow(
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.commands.open().is_some() {
-            let entity = cx.entity();
-            window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
-                if phase.bubble() && event.keystroke.key == KEY_ESCAPE {
-                    entity.update(cx, |view, cx| view.command_action(CommandAction::Close, cx));
-                }
-            });
-        }
         if self.graph_menu.is_some() {
             let entity = cx.entity();
             window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {

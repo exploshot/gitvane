@@ -1293,7 +1293,11 @@ async fn scheduled_preview_source_read_reports_an_unresolvable_revision() {
         .read_configuration(repository_path.to_str().expect("path"), &preview_identity, false)
         .await
         .expect("outcome");
-    assert!(matches!(outcome, PreviewConfigurationOutcome::Unavailable(_)));
+    assert!(matches!(
+        outcome,
+        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository)
+    ));
+    assert!(scheduler.submitted_job_count() > 0);
 }
 
 #[tokio::test]

@@ -6,10 +6,12 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use gitvane_gpui::copy::HISTORY_LOAD_FAILED;
 use gitvane_gpui::element_ids::{
     GRAPH_LIST_SELECTOR, commit_ref_chip_selector, commit_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme::COMMIT_ROW_HEIGHT_PX;
@@ -131,7 +133,9 @@ fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
 }
 
 struct Mounted<'a> {
+    dashboard: Entity<DashboardView>,
     shell: Entity<AppShell>,
+    messages: Entity<MessageCentre>,
     cx: &'a mut VisualTestContext,
 }
 
@@ -162,7 +166,52 @@ impl Mounted<'_> {
             }
             sleep(POLL_INTERVAL);
         }
-        panic!("{what}");
+        panic!("{what}: {}", self.live_state());
+    }
+
+    fn live_state(&mut self) -> String {
+        let repository =
+            self.shell.read_with(&*self.cx, |shell, _| shell.repository_view().cloned());
+        let view_state = match repository {
+            Some(repository) => repository.read_with(&*self.cx, |view, _| {
+                format!(
+                    "selection checks started {}, selected {:?}",
+                    view.selection_checks_started(),
+                    view.selected_commit()
+                )
+            }),
+            None => "no repository view".to_owned(),
+        };
+        let failures = self.history_failures();
+        let failed_jobs = self.failed_jobs();
+        format!(
+            "{view_state}, history failures {failures:?}, recent jobs {:?}, failed {failed_jobs}",
+            self.recent_jobs()
+        )
+    }
+
+    fn recent_jobs(&mut self) -> Vec<String> {
+        self.dashboard.read_with(&*self.cx, |dashboard, cx| {
+            dashboard
+                .jobs()
+                .read(cx)
+                .finished()
+                .iter()
+                .map(|job| format!("{} {:?}", job.label, job.outcome))
+                .collect()
+        })
+    }
+
+    fn failed_jobs(&mut self) -> usize {
+        self.dashboard.read_with(&*self.cx, |dashboard, cx| {
+            dashboard
+                .jobs()
+                .read(cx)
+                .finished()
+                .iter()
+                .filter(|job| job.outcome == JobOutcome::Failed)
+                .count()
+        })
     }
 
     fn wait_retaining(
@@ -193,6 +242,15 @@ impl Mounted<'_> {
     fn scroll_to_row(&mut self, row: usize) {
         let current = f32::from(self.observe(RepositoryView::graph_scroll_offset));
         self.scroll_by(-(row as f32) * COMMIT_ROW_HEIGHT_PX - current);
+    }
+
+    fn history_failures(&mut self) -> Vec<String> {
+        let entries = self.messages.read_with(&*self.cx, |messages, _| messages.entries().to_vec());
+        entries
+            .into_iter()
+            .filter(|entry| entry.summary.as_ref() == HISTORY_LOAD_FAILED)
+            .map(|entry| format!("{:?}", entry.detail))
+            .collect()
     }
 
     fn select(&mut self, sha: &str) {
@@ -260,11 +318,12 @@ fn mount<'a>(
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
+    let messages_for_shell = messages.clone();
     let (shell, window_cx) = cx.add_window_view(move |_, cx| {
-        AppShell::new(shell_dashboard, messages, cx).with_repository(runtime, cx)
+        AppShell::new(shell_dashboard, messages_for_shell, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, cx: window_cx };
+    let mut mounted = Mounted { dashboard, shell, messages, cx: window_cx };
     mounted.wait_until(
         |mounted| {
             mounted.shell.read_with(&*mounted.cx, |shell, cx| {
@@ -337,6 +396,9 @@ fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
     );
     assert_eq!(mounted.observe(|view| view.detail_sha().map(str::to_owned)), None);
     assert!(mounted.observe(RepositoryView::diff_paths).is_empty());
+    assert!(mounted.observe(RepositoryView::selection_checks_started) >= 1);
+    let failures = mounted.history_failures();
+    assert!(failures.is_empty(), "{failures:?}");
 }
 
 #[test]

@@ -606,6 +606,7 @@ pub enum RepositorySurface {
 #[derive(Debug, Default)]
 pub struct LoadGate {
     latest: u64,
+    settled: u64,
 }
 
 impl LoadGate {
@@ -616,6 +617,10 @@ impl LoadGate {
 
     pub fn current(&self) -> u64 {
         self.latest
+    }
+
+    pub fn in_flight(&self) -> bool {
+        self.settled != self.latest
     }
 
     pub fn admits(&self, generation: u64) -> bool {
@@ -630,10 +635,11 @@ impl LoadGate {
         effect.unavailable.filter(|_| self.admits(generation))
     }
 
-    pub fn resolve(&self, generation: u64, outcome: Result<RepositoryData>) -> LoadEffect {
+    pub fn resolve(&mut self, generation: u64, outcome: Result<RepositoryData>) -> LoadEffect {
         if !self.admits(generation) {
             return LoadEffect::Stale;
         }
+        self.settled = generation;
         match outcome {
             Ok(data) => LoadEffect::Ready(Box::new(data)),
             Err(error) => match unavailable_reason(&error) {

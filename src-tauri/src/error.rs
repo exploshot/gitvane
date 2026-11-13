@@ -893,6 +893,12 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::WorktreeRemoveLocked { .. } => {
                 WORKTREE_REMOVE_LOCKED_MESSAGE.to_owned()
             }
+            shared_errors::Error::MicroVmTeardown { session_id, residue } => {
+                let residue_count = residue.len();
+                format!(
+                    "microVM teardown failed for session {session_id}: {residue_count} residual resources remain"
+                )
+            }
             _ => err.to_string(),
         };
         let refusal = refusal::refusal(err);

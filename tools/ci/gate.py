@@ -130,6 +130,16 @@ def bounded_probe_seconds():
 
 
 @contextmanager
+def alarm_blocked():
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextmanager
 def preparation_deadline():
     deadline = SILENCE_DEADLINE.get()
     if deadline is None:
@@ -177,11 +187,8 @@ def start_child(command, **options):
         if sessions is not None:
             command = [sys.executable, str(Path(__file__).resolve()), 'session-exec',
                        '--sessions', sessions, '--', *command]
-        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-        try:
+        with alarm_blocked():
             process = subprocess.Popen(command, start_new_session=True, **options)
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
         return process
     except BaseException:
         if process is not None:
@@ -189,17 +196,29 @@ def start_child(command, **options):
         raise
 
 
+def stop_probe(process, error, outer_limited):
+    try:
+        if isinstance(error, subprocess.TimeoutExpired) and outer_limited:
+            stop(process, deadline=time.monotonic())
+        elif isinstance(error, subprocess.TimeoutExpired) and process.poll() is not None:
+            stop(process, deadline=time.monotonic() + STOP_SECONDS)
+        else:
+            stop(process)
+    finally:
+        if process.stdout is not None:
+            process.stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
+
+
+@alarm_blocked()
 def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                   text=False, check=False):
     process = None
     outer_limited = False
     try:
-        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-        try:
-            process = start_child(command, stdout=stdout, stderr=subprocess.PIPE,
-                                  env=environment, cwd=cwd, text=text)
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        process = start_child(command, stdout=stdout, stderr=subprocess.PIPE,
+                              env=environment, cwd=cwd, text=text)
         timeout, outer_limited = bounded_probe_seconds()
         stdout, stderr = process.communicate(timeout=timeout)
         result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
@@ -213,16 +232,8 @@ def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                     log = SILENCE_LOG.get()
                     if log is not None:
                         verdict(log, RED, 'Gate silence bound expired during preflight')
-                    stop(process, deadline=time.monotonic())
-                elif isinstance(error, subprocess.TimeoutExpired) and process.poll() is not None:
-                    stop(process, deadline=time.monotonic() + STOP_SECONDS)
-                else:
-                    stop(process)
             finally:
-                if process.stdout is not None:
-                    process.stdout.close()
-                if process.stderr is not None:
-                    process.stderr.close()
+                stop_probe(process, error, outer_limited)
         if isinstance(error, subprocess.TimeoutExpired) and (outer_limited or
                 (SILENCE_DEADLINE.get() is not None
                  and time.monotonic() >= SILENCE_DEADLINE.get())):
@@ -770,47 +781,44 @@ def stop_registered_sessions(path, close=False):
                 pass
 
 
+@alarm_blocked()
 def stop(group, deadline=None, red_written=False):
     if deadline is None:
         deadline = SILENCE_DEADLINE.get()
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-    try:
-        grace = (STOP_SECONDS if deadline is None else
-                 min(STOP_SECONDS, max(0, deadline - time.monotonic())))
-        if red_written:
-            grace = max(grace, POST_VERDICT_TERM_SECONDS)
-        if grace > 0:
-            try:
-                os.killpg(group.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                if group.poll() is None:
-                    raise
-            try:
-                group.wait(timeout=grace)
-            except subprocess.TimeoutExpired:
-                pass
-        expired = deadline is not None and time.monotonic() >= deadline
-        log = SILENCE_LOG.get()
-        if expired and log is not None and not red_written:
-            verdict(log, RED, 'Gate silence bound expired during process cleanup')
+    grace = (STOP_SECONDS if deadline is None else
+             min(STOP_SECONDS, max(0, deadline - time.monotonic())))
+    if red_written:
+        grace = max(grace, POST_VERDICT_TERM_SECONDS)
+    if grace > 0:
         try:
-            os.killpg(group.pid, signal.SIGKILL)
+            os.killpg(group.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
         except PermissionError:
             if group.poll() is None:
                 raise
         try:
-            group.wait(timeout=STOP_SECONDS if red_written or deadline is None
-                       else KILL_WAIT_SECONDS)
-        except subprocess.TimeoutExpired as error:
-            raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
-        if expired and not red_written:
-            raise GateSilenceTimeout('Gate silence bound expired during process cleanup')
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+            group.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            pass
+    expired = deadline is not None and time.monotonic() >= deadline
+    log = SILENCE_LOG.get()
+    if expired and log is not None and not red_written:
+        verdict(log, RED, 'Gate silence bound expired during process cleanup')
+    try:
+        os.killpg(group.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        if group.poll() is None:
+            raise
+    try:
+        group.wait(timeout=STOP_SECONDS if red_written or deadline is None
+                   else KILL_WAIT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
+    if expired and not red_written:
+        raise GateSilenceTimeout('Gate silence bound expired during process cleanup')
 
 
 def run_failure(args, message):
@@ -999,8 +1007,7 @@ def run(args):
             if getattr(args, 'managed', False):
                 args.environment = managed_environment(args)
             bounded_seconds()
-            previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-            try:
+            with alarm_blocked():
                 stderr = (subprocess.PIPE if getattr(args, 'preserve_stderr', False)
                           else subprocess.STDOUT)
                 pass_fds = getattr(args, 'pass_fds', ())
@@ -1010,8 +1017,6 @@ def run(args):
                                       record_session=getattr(args, 'record_session', True))
                 args.process = process
                 args.process_pid = process.pid
-            finally:
-                signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
             streams = {readers.enter_context(process.stdout): sys.stdout.buffer}
             if getattr(args, 'preserve_stderr', False):
                 streams[readers.enter_context(process.stderr)] = getattr(

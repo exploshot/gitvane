@@ -22,7 +22,7 @@ use shared_types::{
 };
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::jobs::MutationInterruption;
-use workspace_runtime::local_agent_review::{self, LocalReviewer};
+use workspace_runtime::local_agent_review;
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality;
 
@@ -207,7 +207,7 @@ async fn read_snapshot(
         },
     )
     .await?;
-    let agent =
+    let reports =
         match local_agent_review::list_admitted_local_agent_reviews(store, repository, id.as_str())
             .await?
         {

@@ -37,6 +37,7 @@ mod management;
 mod message_rows;
 mod model_form;
 mod operations;
+mod pull_request_preview;
 mod pull_requests;
 mod rebase;
 mod remote_host;
@@ -171,6 +172,9 @@ pub use operations::{
     block_line, classify_results, finish_plan, integration_commits_line, integration_label,
     integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
     submit_plan, undo_offer,
+};
+pub use pull_request_preview::{
+    PreviewAction, PreviewModel, PreviewOpen, PreviewOpened, PreviewPanelView, PreviewTarget,
 };
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,

@@ -1,12 +1,15 @@
-use gitvane_core::stack_panel::{StackImportOffer, StackPanelData};
+use std::collections::BTreeMap;
+
+use gitvane_core::stack_commands::ReparentStackPlan;
+use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::{
     ForeignStackTool, PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack,
     StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportPreview,
     StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
     StackOperationState, StackPauseReason, StackPreview, StackProvenance, StackRestorePoint,
-    StackRestorePointRefusal, StackRestorePointStatus,
+    StackRestorePointRefusal, StackRestorePointStatus, StackSubmissionPreview,
 };
-use workspace_runtime::graph_rows::RowRail;
+use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -21,6 +24,12 @@ pub enum StackAction {
     Select(usize),
     Preview,
     PreviewSubtree,
+    PreviewSubmission,
+    SubmitSubtree,
+    Submit,
+    CheckUpstream,
+    ReparentUpstream,
+    DismissUpstream,
     SetMode(StackMode),
     SelectBranch(usize),
     WalkPrevious,
@@ -122,6 +131,10 @@ enum OpenForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackPlan {
     Preview(Stack, Option<String>),
+    PreviewSubmission(StackId, Option<String>),
+    Submit(Box<StackSubmissionPreview>),
+    CheckUpstream(Box<Stack>, BTreeMap<String, String>),
+    Reparent(Box<ReparentStackPlan>),
     Apply(Stack, Box<StackPreview>),
     Continue { operation_id: String, branch_name: String },
     Skip { operation_id: String, branch_name: String },
@@ -143,6 +156,10 @@ impl StackPlan {
         match self {
             Self::Preview(_, None) => copy::JOB_PREVIEWING_RESTACK,
             Self::Preview(_, Some(_)) => copy::JOB_PREVIEWING_SUBTREE_RESTACK,
+            Self::PreviewSubmission(..) => copy::JOB_PREVIEWING_SUBMISSION,
+            Self::Submit(_) => copy::JOB_SUBMITTING_STACK,
+            Self::CheckUpstream(..) => copy::JOB_CHECKING_UPSTREAM,
+            Self::Reparent(_) => copy::JOB_REPARENTING_STACK,
             Self::Apply(..) => copy::JOB_APPLYING_RESTACK,
             Self::Continue { .. } => copy::JOB_CONTINUING_RESTACK,
             Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
@@ -159,6 +176,10 @@ impl StackPlan {
     pub fn failure(&self) -> &'static str {
         match self {
             Self::Preview(..) => copy::STACK_PREVIEW_FAILED,
+            Self::PreviewSubmission(..) => copy::STACK_SUBMISSION_PREVIEW_FAILED,
+            Self::Submit(_) => copy::STACK_SUBMIT_FAILED,
+            Self::CheckUpstream(..) => copy::STACK_UPSTREAM_CHECK_FAILED,
+            Self::Reparent(_) => copy::STACK_REPARENT_FAILED,
             Self::Apply(..) => copy::STACK_APPLY_FAILED,
             Self::Continue { .. } => copy::STACK_CONTINUE_FAILED,
             Self::Skip { .. } => copy::STACK_SKIP_FAILED,
@@ -176,6 +197,8 @@ impl StackPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackOutcome {
     Previewed(Box<StackPreview>),
+    SubmissionPreviewed(Box<StackSubmissionPreview>),
+    UpstreamChecked(StackUpstreamMergeCheck),
     Done,
 }
 
@@ -187,6 +210,8 @@ pub enum StackRefusal {
     Create,
     NoPause,
     UnknownRow,
+    NoSubmission,
+    NoUpstream,
 }
 
 impl StackRefusal {
@@ -198,6 +223,8 @@ impl StackRefusal {
             Self::Create => copy::STACK_REFUSAL_CREATE,
             Self::NoPause => copy::STACK_REFUSAL_NO_PAUSE,
             Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
+            Self::NoSubmission => copy::STACK_REFUSAL_NO_SUBMISSION,
+            Self::NoUpstream => copy::STACK_REFUSAL_NO_UPSTREAM,
         }
     }
 }
@@ -256,6 +283,7 @@ pub struct StackModeTab {
 pub struct StackTitle {
     pub name: String,
     pub provenance: StackChip,
+    pub shape: StackChip,
     pub modes: Vec<StackModeTab>,
     pub summary: Vec<StackChip>,
     pub updated: String,
@@ -265,6 +293,7 @@ pub struct StackTitle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackTableRow {
     pub number: String,
+    pub rail: RowRail,
     pub branch: String,
     pub state: StackChip,
     pub pull_request: Option<StackChip>,
@@ -273,6 +302,19 @@ pub struct StackTableRow {
     pub ahead_behind: Option<String>,
     pub focused: bool,
     pub select: StackAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackTrunkRow {
+    pub branch: String,
+    pub rail: RowRail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackUpstreamNotice {
+    pub line: String,
+    pub tone: BadgeTone,
+    pub reparent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,6 +338,9 @@ pub struct StackSections {
     pub mode: StackMode,
     pub stacks: Vec<StackCard>,
     pub table: Vec<StackTableRow>,
+    pub trunk: Option<StackTrunkRow>,
+    pub upstream: Option<StackUpstreamNotice>,
+    pub submission: Vec<StackEntry>,
     pub inspector: Option<StackInspector>,
     pub branches: Vec<StackBranchRow>,
     pub preview: Vec<StackEntry>,
@@ -306,12 +351,12 @@ pub struct StackSections {
     pub restore_points: Vec<StackEntry>,
     pub can_preview: bool,
     pub can_apply: bool,
+    pub can_submit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackBody {
     Idle,
-    Empty,
     Unavailable(RepositoryUnavailableReason),
     Sections(Box<StackSections>),
 }
@@ -321,6 +366,7 @@ enum Pending {
     Apply(Box<Stack>, Box<StackPreview>),
     Abort(String),
     Restore(String, String),
+    Submit(Box<StackSubmissionPreview>),
 }
 
 #[derive(Debug, Default)]
@@ -328,6 +374,8 @@ pub struct StackModel {
     data: Option<StackPanelData>,
     imports: Vec<StackImportOffer>,
     preview: Option<StackPreview>,
+    submission: Option<StackSubmissionPreview>,
+    upstream: Option<StackUpstreamMergeCheck>,
     drafts: [String; FIELD_COUNT],
     form: Option<OpenForm>,
     pending: Option<Pending>,
@@ -679,6 +727,30 @@ fn drifted(outcome: &StackNodeOutcome) -> bool {
     )
 }
 
+fn upstream_notice(check: &StackUpstreamMergeCheck) -> StackUpstreamNotice {
+    match &check.banner {
+        Some(banner) => StackUpstreamNotice {
+            line: copy::stack_upstream_merged(
+                &banner.plan.upstream_branch,
+                &banner.plan.edge.child_branch,
+                &banner.plan.edge.parent_branch,
+            ),
+            tone: BadgeTone::Warning,
+            reparent: true,
+        },
+        None if check.incomplete => StackUpstreamNotice {
+            line: copy::STACK_UPSTREAM_INCOMPLETE.to_owned(),
+            tone: BadgeTone::Warning,
+            reparent: false,
+        },
+        None => StackUpstreamNotice {
+            line: copy::STACK_UPSTREAM_NONE.to_owned(),
+            tone: BadgeTone::Success,
+            reparent: false,
+        },
+    }
+}
+
 fn first_paused_branch(operation: &StackOperation) -> Option<String> {
     match &operation.state {
         StackOperationState::Paused { pauses } => {
@@ -788,6 +860,20 @@ impl StackModel {
 
     pub fn clear_preview(&mut self) {
         self.preview = None;
+        self.submission = None;
+        self.upstream = None;
+    }
+
+    pub fn set_submission(&mut self, preview: StackSubmissionPreview) {
+        self.submission = Some(preview);
+    }
+
+    pub fn set_upstream(&mut self, check: StackUpstreamMergeCheck) {
+        self.upstream = Some(check);
+    }
+
+    pub fn dismiss_upstream(&mut self) {
+        self.upstream = None;
     }
 
     pub fn mode(&self) -> StackMode {
@@ -900,6 +986,12 @@ impl StackModel {
             sections.branches = self.branch_entries(data, selected);
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
+            sections.can_submit = self.submission.is_some();
+            sections.trunk = Some(StackTrunkRow {
+                branch: selected.trunk_branch.clone(),
+                rail: RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
+            });
+            sections.upstream = self.upstream.as_ref().map(upstream_notice);
         }
         if let Some(preview) = &self.preview {
             sections.preview = preview
@@ -912,14 +1004,22 @@ impl StackModel {
                 })
                 .collect();
         }
-        let empty = sections.stacks.is_empty()
-            && sections.candidates.is_empty()
-            && sections.rejected.is_empty()
-            && sections.imports.is_empty()
-            && sections.operations.is_empty()
-            && sections.restore_points.is_empty();
-        if empty {
-            return StackBody::Empty;
+        if let Some(submission) = &self.submission {
+            sections.submission = submission
+                .layers_bottom_to_top
+                .iter()
+                .map(|layer| StackEntry {
+                    label: layer.branch_name.clone(),
+                    detail: copy::stack_submission_layer(
+                        &short_oid(&layer.tip_oid),
+                        layer
+                            .provider_binding
+                            .as_ref()
+                            .map(|binding| binding.change_request_number),
+                    ),
+                    actions: Vec::new(),
+                })
+                .collect();
         }
         StackBody::Sections(Box::new(sections))
     }
@@ -935,6 +1035,7 @@ impl StackModel {
         StackTitle {
             name: stack_title(selected),
             provenance: provenance_chip(selected),
+            shape: shape_chip(selected),
             modes: StackMode::ALL
                 .into_iter()
                 .map(|mode| StackModeTab { mode, selected: mode == self.mode })
@@ -958,10 +1059,10 @@ impl StackModel {
 
     fn table_rows(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackTableRow> {
         let focused = self.focused_index(selected);
-        walk_order(selected)
+        stack_rails(selected)
             .into_iter()
             .enumerate()
-            .map(|(position, index)| {
+            .map(|(position, (index, rail))| {
                 let node = &selected.nodes[index];
                 let summary =
                     data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
@@ -994,6 +1095,7 @@ impl StackModel {
                 });
                 StackTableRow {
                     number: (position + 1).to_string(),
+                    rail,
                     branch: node.branch_name.clone(),
                     state,
                     pull_request,
@@ -1027,10 +1129,12 @@ impl StackModel {
         };
         push(
             copy::STACK_FIELD_PARENT,
-            primary_parent(selected, &node.branch_name).map(|edge| {
-                copy::stack_parent_base(&edge.parent_branch, &short_oid(&edge.fork_oid))
+            Some(match primary_parent(selected, &node.branch_name) {
+                Some(edge) => edge.parent_branch.clone(),
+                None => selected.trunk_branch.clone(),
             }),
         );
+        push(copy::STACK_FIELD_FORK_POINT, fork_point(selected, &node.branch_name));
         push(copy::STACK_FIELD_TIP, Some(short_oid(&node.tip_oid)));
         push(
             copy::STACK_FIELD_CHILDREN,
@@ -1209,6 +1313,12 @@ impl StackModel {
                 confirm: copy::STACK_ACTION_ABORT,
                 subject: id.clone(),
             }),
+            Pending::Submit(preview) => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_SUBMIT_TITLE,
+                warning: copy::STACK_CONFIRM_SUBMIT_WARNING,
+                confirm: copy::STACK_ACTION_SUBMIT,
+                subject: copy::stack_branch_count(preview.layers_bottom_to_top.len()),
+            }),
             Pending::Restore(_, label) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_RESTORE_TITLE,
                 warning: copy::STACK_CONFIRM_RESTORE_WARNING,
@@ -1227,6 +1337,7 @@ impl StackModel {
             Pending::Apply(stack, preview) => Some(StackPlan::Apply(*stack, preview)),
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
             Pending::Restore(id, _) => Some(StackPlan::Restore(id)),
+            Pending::Submit(preview) => Some(StackPlan::Submit(preview)),
         }
     }
 
@@ -1234,6 +1345,12 @@ impl StackModel {
         let preview = self.preview.clone().ok_or(StackRefusal::NoPreview)?;
         let stack = self.selected()?.clone();
         self.pending = Some(Pending::Apply(Box::new(stack), Box::new(preview)));
+        Ok(())
+    }
+
+    pub fn request_submit(&mut self) -> Result<(), StackRefusal> {
+        let preview = self.submission.clone().ok_or(StackRefusal::NoSubmission)?;
+        self.pending = Some(Pending::Submit(Box::new(preview)));
         Ok(())
     }
 
@@ -1255,6 +1372,43 @@ impl StackModel {
 
     pub fn preview_plan(&self) -> Result<StackPlan, StackRefusal> {
         Ok(StackPlan::Preview(self.selected()?.clone(), None))
+    }
+
+    pub fn submission_plan(&self) -> Result<StackPlan, StackRefusal> {
+        Ok(StackPlan::PreviewSubmission(self.selected()?.id.clone(), None))
+    }
+
+    pub fn submit_subtree_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let stack = self.selected()?;
+        let index = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
+        Ok(StackPlan::PreviewSubmission(
+            stack.id.clone(),
+            Some(stack.nodes[index].branch_name.clone()),
+        ))
+    }
+
+    pub fn upstream_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let stack = self.selected()?;
+        let summaries = self.data.iter().flat_map(|data| data.summaries.iter());
+        let mut tips = BTreeMap::new();
+        for summary in summaries {
+            if let Some(tip) = &summary.tip_oid {
+                tips.insert(summary.branch_name.clone(), tip.clone());
+            }
+            if let Some(tip) = &summary.parent_tip_oid {
+                tips.entry(summary.parent_branch.clone()).or_insert_with(|| tip.clone());
+            }
+        }
+        Ok(StackPlan::CheckUpstream(Box::new(stack.clone()), tips))
+    }
+
+    pub fn reparent_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let banner = self
+            .upstream
+            .as_ref()
+            .and_then(|check| check.banner.as_ref())
+            .ok_or(StackRefusal::NoUpstream)?;
+        Ok(StackPlan::Reparent(Box::new(banner.plan.clone())))
     }
 
     pub fn subtree_plan(&self) -> Result<StackPlan, StackRefusal> {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use clap::Subcommand;
-use gitvane_core::cli_provider::{LinkedAccount, resolve_linked_account};
+use gitvane_core::cli_provider::LinkedAccount;
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, list_saved_pr_inbox_filters_impl,
     upsert_saved_pr_inbox_filter_impl,
@@ -12,6 +12,7 @@ use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_view_matches_impl, list_saved_pr_views_impl,
     preview_saved_pr_view_matches_impl, reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
+use gitvane_core::stack_submission_session::resolve_linked_account_blocking;
 use providers::contract::time::SystemClock;
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, OsApiCredentialStore},
@@ -63,12 +64,6 @@ const BROWSER_STARTUP_POLL: Duration = Duration::from_millis(10);
 const BROWSER_LAUNCHER: &str = "open";
 #[cfg(not(target_os = "macos"))]
 const BROWSER_LAUNCHER: &str = "xdg-open";
-
-#[derive(Clone, serde::Serialize)]
-struct LinkedAccountMutation {
-    #[serde(skip)]
-    linked: LinkedAccount,
-}
 
 #[derive(Clone, serde::Serialize)]
 struct ReviewTabLinkMutation {
@@ -750,12 +745,7 @@ pub async fn linked_account(
     let result = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;
-            let discovery = gitvane_core::repository_provider_links::repository_link_discovery(
-                &canonical, &common,
-            )?;
-            let linked =
-                gitvane_core::stack_journal::block_on(resolve_linked_account(&sql, discovery))?;
-            Ok(LinkedAccountMutation { linked })
+            resolve_linked_account_blocking(&sql, &canonical, &common)
         })
         .await?;
     Ok(result.linked)

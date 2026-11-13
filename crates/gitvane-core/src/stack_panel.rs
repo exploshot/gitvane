@@ -1,17 +1,29 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use shared_errors::Result;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackImportOutcome,
-    StackImportPreview, StackListing, StackOperation, StackPreview, StackReconciliation,
-    StackRestorePoint,
+    StackImportPreview, StackListing, StackMergeDetection, StackMergeProviderHint, StackOperation,
+    StackPreview, StackReconciliation, StackRestorePoint, StackSubmissionPreview,
+    StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 
-use crate::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
+use crate::stack_commands::{
+    self, ReparentStackPlan, STACK_SERVICES, STACK_UPSTREAM_MERGE_SCAN_LIMIT, StackExecutionScope,
+};
 use crate::stack_import_binding::ImportProviderObservations;
+use crate::stack_submission::{
+    SubmissionProvider, confirm_stack_submission_impl, preview_stack_submission_impl,
+};
+use crate::stack_submission_session::{
+    CredentialWarningSink, LinkedSubmissionProvider, git_config_credentials,
+    resolve_linked_account_blocking,
+};
 
 const STACK_PANEL_READ: &str = "stack_panel_read";
 const STACK_IMPORT_READ: &str = "stack_import_read";
@@ -343,5 +355,153 @@ pub async fn confirm_import(
                 None,
             )
         })
+        .await
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackUpstreamMergeBanner {
+    pub plan: ReparentStackPlan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackUpstreamMergeCheck {
+    pub banner: Option<StackUpstreamMergeBanner>,
+    pub incomplete: bool,
+}
+
+pub async fn check_upstream_merges(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack: Stack,
+    branch_tips: BTreeMap<String, String>,
+) -> Result<StackUpstreamMergeCheck> {
+    let identity = session.stack_identity(&path)?;
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    run_blocking(STACK_PANEL_READ, move || {
+        let scan = stack_commands::scan_stack_upstream_merges(&stack, &branch_tips);
+        let mut incomplete =
+            scan.unresolved_edges > 0 || scan.probes.len() > STACK_UPSTREAM_MERGE_SCAN_LIMIT;
+        for probe in scan.probes.into_iter().take(STACK_UPSTREAM_MERGE_SCAN_LIMIT) {
+            let detection = stack_commands::detect_stack_merge_impl(
+                &STACK_SERVICES,
+                repo_path.clone(),
+                probe.parent_tip_oid.clone(),
+                probe.fork_oid.clone(),
+                probe.upstream_tip_oid.clone(),
+                StackMergeProviderHint::Unknown,
+                identity.clone(),
+            )?;
+            if detection == StackMergeDetection::NotMerged {
+                continue;
+            }
+            incomplete =
+                incomplete || matches!(detection, StackMergeDetection::PartiallyMerged { .. });
+            return Ok(StackUpstreamMergeCheck {
+                banner: Some(StackUpstreamMergeBanner {
+                    plan: ReparentStackPlan {
+                        stack_id: stack.id.as_str().to_owned(),
+                        edge: probe.edge,
+                        upstream_branch: probe.upstream_branch,
+                        recorded_parent_tip_oid: probe.parent_tip_oid,
+                        detection,
+                    },
+                }),
+                incomplete,
+            });
+        }
+        Ok(StackUpstreamMergeCheck { banner: None, incomplete })
+    })
+    .await
+}
+
+pub async fn reparent_onto_upstream(
+    session: &DashboardSession,
+    path: PathBuf,
+    plan: ReparentStackPlan,
+) -> Result<Stack> {
+    let store = session.store();
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+            stack_commands::reparent_stack_onto_merged_upstream_impl(
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
+                repo_path,
+                plan,
+                None,
+            )
+        })
+        .await
+}
+
+async fn submission_provider(
+    session: &DashboardSession,
+    path: PathBuf,
+    warnings: CredentialWarningSink,
+) -> Result<Arc<dyn SubmissionProvider>> {
+    let store = session.store();
+    let sql = Arc::clone(&store);
+    let common = session.stack_identity(&path)?;
+    let resolved = session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            resolve_linked_account_blocking(&sql, &canonical, &common)
+        })
+        .await?;
+    LinkedSubmissionProvider::open(resolved.linked, &store, None, warnings).await
+}
+
+pub async fn preview_submission(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack_id: String,
+    root_branch: Option<String>,
+    warnings: CredentialWarningSink,
+) -> Result<StackSubmissionPreview> {
+    let store = session.store();
+    let provider = submission_provider(session, path.clone(), warnings).await?;
+    let canonical = session.stack_identity(&path)?;
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    let credentials = git_config_credentials(&path);
+    run_blocking(STACK_PANEL_READ, move || {
+        preview_stack_submission_impl(
+            &store,
+            provider.as_ref(),
+            credentials.as_ref(),
+            &canonical,
+            StackSubmissionPreviewRequest {
+                root_branch,
+                repo_path,
+                stack_id: shared_types::StackId::new(stack_id),
+            },
+        )
+    })
+    .await
+}
+
+pub async fn confirm_submission(
+    session: &DashboardSession,
+    path: PathBuf,
+    preview: StackSubmissionPreview,
+    warnings: CredentialWarningSink,
+) -> Result<StackSubmissionReceipt> {
+    let store = session.store();
+    let provider = submission_provider(session, path.clone(), warnings).await?;
+    let credentials = git_config_credentials(&path);
+    session
+        .stack_mutation(
+            path,
+            MutationInterruption::ResumableAtSafePoint,
+            move |canonical, context| {
+                confirm_stack_submission_impl(
+                    &canonical,
+                    store,
+                    provider,
+                    credentials,
+                    preview,
+                    job(),
+                    &context,
+                )
+            },
+        )
         .await
 }

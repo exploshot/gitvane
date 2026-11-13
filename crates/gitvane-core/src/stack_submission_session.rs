@@ -1,0 +1,105 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use providers::contract::auth::ApiToken;
+use shared_errors::{Error, Result};
+use shared_types::ProviderRepositoryKey;
+use shared_types::provider::{ProviderAccountListing, ProviderAccountView};
+
+use crate::cli_provider::{LinkedAccount, resolve_linked_account};
+use crate::provider_commands::ProviderFuture;
+use crate::repository_provider_links::repository_link_discovery;
+use crate::stack_journal::block_on;
+use crate::stack_submission::{SubmissionConnection, SubmissionProvider};
+
+const CONNECTION_MISMATCH: &str = "stack submission connection names another account";
+
+pub type CredentialWarningSink = Arc<dyn Fn(String) + Send + Sync>;
+
+#[derive(Clone, serde::Serialize)]
+pub struct LinkedAccountMutation {
+    #[serde(skip)]
+    pub linked: LinkedAccount,
+}
+
+pub fn resolve_linked_account_blocking(
+    sql: &Arc<store::SqlStore>,
+    canonical: &Path,
+    common: &Path,
+) -> Result<LinkedAccountMutation> {
+    let discovery = repository_link_discovery(canonical, common)?;
+    let linked = block_on(resolve_linked_account(sql, discovery))?;
+    Ok(LinkedAccountMutation { linked })
+}
+
+pub struct LinkedSubmissionProvider {
+    account: ProviderAccountView,
+    connection: Arc<crate::cli_provider::HeadlessConnection>,
+    repository: ProviderRepositoryKey,
+    warnings: CredentialWarningSink,
+}
+
+impl LinkedSubmissionProvider {
+    pub async fn open(
+        linked: LinkedAccount,
+        store: &Arc<store::SqlStore>,
+        token: Option<ApiToken>,
+        warnings: CredentialWarningSink,
+    ) -> Result<Arc<dyn SubmissionProvider>> {
+        let connection = Arc::new(linked.connect(token)?);
+        let repository = linked.cached_repository(store).await?;
+        let key = ProviderRepositoryKey {
+            provider: linked.profile.account.kind,
+            remote_repository_id: repository.remote_repository_id,
+        };
+        let account =
+            ProviderAccountView::new(linked.profile.account, linked.account.id.as_str().to_owned());
+        Ok(Arc::new(Self { account, connection, repository: key, warnings }))
+    }
+}
+
+impl SubmissionProvider for LinkedSubmissionProvider {
+    fn accounts(&self) -> ProviderFuture<'_, ProviderAccountListing> {
+        Box::pin(async {
+            Ok(ProviderAccountListing {
+                accounts: vec![self.account.clone()],
+                unavailable: Vec::new(),
+            })
+        })
+    }
+
+    fn connection<'a>(&'a self, id: &'a str) -> ProviderFuture<'a, Arc<dyn SubmissionConnection>> {
+        Box::pin(async move {
+            if id != self.account.connection_id {
+                return Err(Error::Validation { reason: CONNECTION_MISMATCH.to_owned() });
+            }
+            let connection: Arc<dyn SubmissionConnection> = self.connection.clone();
+            Ok(connection)
+        })
+    }
+
+    fn report_credential_warning(&self, warning: String) {
+        (self.warnings)(warning);
+    }
+
+    fn creation_target(&self) -> Option<(String, ProviderRepositoryKey)> {
+        Some((self.account.provider_account_id.clone(), self.repository.clone()))
+    }
+}
+
+pub struct SingleSourceCredentials(pub Arc<dyn git_engine::CredentialSource>);
+
+impl git_engine::RepositoryCredentials for SingleSourceCredentials {
+    fn for_repository(&self, _repository: &Path) -> Arc<dyn git_engine::CredentialSource> {
+        Arc::clone(&self.0)
+    }
+}
+
+pub fn git_config_credentials(repository: &Path) -> Arc<dyn git_engine::RepositoryCredentials> {
+    Arc::new(SingleSourceCredentials(Arc::new(
+        providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
+            repository.to_path_buf(),
+            false,
+        ),
+    )))
+}

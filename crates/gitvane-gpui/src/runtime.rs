@@ -11,9 +11,9 @@ use gitvane_core::repository_pull_requests::{
     sync_repository_pull_requests,
 };
 use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
+use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
-use shared_types::CiInsights;
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -31,6 +31,7 @@ use shared_types::{
     RepositorySettings, RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
     WorkingFileSaveRequest,
 };
+use shared_types::{CiInsights, StackSubmissionOutcome};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -71,7 +72,12 @@ const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
+const CREDENTIAL_WARNING_LOG: &str = "credential warning during stack submission";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
+
+fn credential_warning_sink() -> CredentialWarningSink {
+    Arc::new(|warning| tracing::warn!(%warning, "{CREDENTIAL_WARNING_LOG}"))
+}
 
 fn repository_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
@@ -546,6 +552,40 @@ impl RepositoryRuntime {
                     let preview =
                         stack_panel::preview_restack(&session, path, stack, root_branch).await?;
                     return Ok(StackOutcome::Previewed(Box::new(preview)));
+                }
+                StackPlan::PreviewSubmission(stack_id, root_branch) => {
+                    let preview = stack_panel::preview_submission(
+                        &session,
+                        path,
+                        stack_id.as_str().to_owned(),
+                        root_branch,
+                        credential_warning_sink(),
+                    )
+                    .await?;
+                    return Ok(StackOutcome::SubmissionPreviewed(Box::new(preview)));
+                }
+                StackPlan::Submit(preview) => {
+                    let receipt = stack_panel::confirm_submission(
+                        &session,
+                        path,
+                        *preview,
+                        credential_warning_sink(),
+                    )
+                    .await?;
+                    if !matches!(receipt.outcome, StackSubmissionOutcome::Completed) {
+                        return Err(Error::Validation {
+                            reason: crate::copy::STACK_SUBMIT_INCOMPLETE.to_owned(),
+                        });
+                    }
+                }
+                StackPlan::CheckUpstream(stack, branch_tips) => {
+                    let check =
+                        stack_panel::check_upstream_merges(&session, path, *stack, branch_tips)
+                            .await?;
+                    return Ok(StackOutcome::UpstreamChecked(check));
+                }
+                StackPlan::Reparent(plan) => {
+                    stack_panel::reparent_onto_upstream(&session, path, *plan).await?;
                 }
                 StackPlan::Apply(stack, preview) => {
                     stack_panel::apply_restack(&session, path, stack, *preview).await?;

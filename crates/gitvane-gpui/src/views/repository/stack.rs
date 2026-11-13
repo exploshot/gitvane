@@ -35,6 +35,16 @@ impl RepositoryView {
             },
             StackAction::Preview => self.run_stack(self.stack.preview_plan(), cx),
             StackAction::PreviewSubtree => self.run_stack(self.stack.subtree_plan(), cx),
+            StackAction::PreviewSubmission => self.run_stack(self.stack.submission_plan(), cx),
+            StackAction::SubmitSubtree => self.run_stack(self.stack.submit_subtree_plan(), cx),
+            StackAction::Submit => {
+                if let Err(refusal) = self.stack.request_submit() {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::CheckUpstream => self.run_stack(self.stack.upstream_plan(), cx),
+            StackAction::ReparentUpstream => self.run_stack(self.stack.reparent_plan(), cx),
+            StackAction::DismissUpstream => self.stack.dismiss_upstream(),
             StackAction::SetMode(mode) => self.stack.set_mode(mode),
             StackAction::SelectBranch(index) => {
                 if let Err(refusal) = self.stack.focus_branch(index) {
@@ -196,6 +206,16 @@ impl RepositoryView {
                         Ok(StackOutcome::Previewed(preview)) => {
                             if view.stack.admits(generation) {
                                 view.stack.set_preview(*preview);
+                            }
+                        }
+                        Ok(StackOutcome::SubmissionPreviewed(preview)) => {
+                            if view.stack.admits(generation) {
+                                view.stack.set_submission(*preview);
+                            }
+                        }
+                        Ok(StackOutcome::UpstreamChecked(check)) => {
+                            if view.stack.admits(generation) {
+                                view.stack.set_upstream(check);
                             }
                         }
                         Ok(StackOutcome::Done) => {

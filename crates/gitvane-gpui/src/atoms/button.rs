@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Rgba, SharedString,
-    Stateful, Transformation, Window, div, percentage, px, rgb,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, SharedString, Stateful,
+    Transformation, Window, div, percentage, px, rgb,
 };
 
 use crate::atoms::{IconName, IconSize, control_chrome, icon_sized, pressable, text_tooltip};

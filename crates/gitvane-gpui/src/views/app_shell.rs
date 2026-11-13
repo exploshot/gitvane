@@ -952,6 +952,7 @@ impl AppShell {
                 let path = path.clone();
                 this.dashboard.update(cx, |dashboard, cx| dashboard.open_recent(path, cx))
             }
+            RepositoryEvent::AccountsChanged => this.provider_accounts_changed(cx),
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }

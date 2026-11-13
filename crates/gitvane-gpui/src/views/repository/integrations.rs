@@ -8,7 +8,7 @@ use gpui::{
 use shared_errors::Error;
 
 use super::settings::stored;
-use super::{RepositoryState, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, edited_text};
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
@@ -212,6 +212,7 @@ impl RepositoryView {
                         Ok(()) => {
                             on_success(&mut view.integrations.form);
                             view.load_integrations(cx);
+                            cx.emit(RepositoryEvent::AccountsChanged);
                         }
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }

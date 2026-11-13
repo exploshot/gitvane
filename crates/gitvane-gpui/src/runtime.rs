@@ -47,7 +47,7 @@ use shared_types::{
     StashEntry, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
     WorkingFileSaveRequest,
 };
-use shared_types::{AgentWorktreeLease, CiInsights};
+use shared_types::{AgentWorktreeLease, CiInsights, RepositoryTrackerBinding};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;

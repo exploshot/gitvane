@@ -405,6 +405,9 @@ fn resumed_session_persisted_with_the_legacy_reflog_message_writes_the_current_m
     let pause = paused.pause.expect("edit action must return a continuation pause");
     let sequencer =
         Repository::open(&pause.sequencer_path).expect("sequencer must remain openable");
+    let sequencer_workdir = sequencer.workdir().expect("sequencer must have a workdir");
+    write_file(sequencer_workdir, "edited.txt", "amended during edit pause\n");
+    stage_file(&sequencer, "edited.txt");
     let session_path = sequencer.path().join(REBASE_SESSION_FILE);
     let mut session: serde_json::Value =
         serde_json::from_slice(&fs::read(&session_path).expect("session file must exist"))

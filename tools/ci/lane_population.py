@@ -366,7 +366,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents/conflict_delivery': '3ff798f3579c3ab55eb297edce6cb5e6ae7e221c50e67a6bc7086310b75925c8',
     'gitvane-gpui/dashboard_flow': 'eae2cce074104f8e0165ac03dde9b20a6789e62af4c2291d1aaaa6c7bb994e1a',
     'gitvane-gpui/footer_parity': '81151dda4badf9740e897b28d885c47b7258c40f9248b26ff8999e5ee53d018e',
-    'gitvane-gpui/command_palette': '96e19a63e7234b72107f83dacda5412e42beb73212d476f95b3b06411e14df4c',
+    'gitvane-gpui/command_palette': '09dfa8ca922a4078f7432da7ccd785852d354349354766de8643db8a50f6f334',
     'gitvane-gpui/surface_exclusivity': '5196f66b60012d0cb22a9f966efd28a2876c6e78f23c18466f12885673e74421',
     'gitvane-gpui/ref_reveal': '4af4366a0a97e66002ff373737f0a4d0550b86a52741f0a51380d5d6a051ec12',
     'gitvane-gpui/worktree_inspection': '0e1b7e492b8bdc557018e6c1a98af54ce94b89405994c663a2ede60914d89488',

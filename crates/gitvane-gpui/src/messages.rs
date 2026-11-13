@@ -6,7 +6,6 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
-
 use shared_errors::Error;
 
 use crate::atoms::text_action;

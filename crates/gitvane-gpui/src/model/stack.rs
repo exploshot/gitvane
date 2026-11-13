@@ -1,9 +1,10 @@
-use gitvane_core::stack_panel::StackPanelData;
+use gitvane_core::stack_panel::{StackImportOffer, StackPanelData};
 use shared_types::{
-    PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack, StackBranchSummary,
-    StackBranchUnavailable, StackEdge, StackId, StackNodeOutcome, StackNodePreviewVerdict,
-    StackOperation, StackOperationKind, StackOperationState, StackPauseReason, StackPreview,
-    StackProvenance, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
+    ForeignStackTool, PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack,
+    StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportPreview,
+    StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
+    StackOperationState, StackPauseReason, StackPreview, StackProvenance, StackRestorePoint,
+    StackRestorePointRefusal, StackRestorePointStatus,
 };
 use workspace_runtime::graph_rows::RowRail;
 
@@ -31,6 +32,7 @@ pub enum StackAction {
     Abort(usize),
     Restore(usize),
     Adopt(usize),
+    Import(usize),
     OpenRename,
     OpenCreate,
     CloseForm,
@@ -126,6 +128,7 @@ pub enum StackPlan {
     Abort(String),
     Restore(String),
     Adopt(String),
+    Import(ForeignStackTool, Box<StackImportPreview>),
     Rename(Stack, String),
     Create { name: String, trunk_branch: String, initial_branch: String },
     Checkout(String),
@@ -146,6 +149,7 @@ impl StackPlan {
             Self::Abort(_) => copy::JOB_ABORTING_RESTACK,
             Self::Restore(_) => copy::JOB_RESTORING_STACK,
             Self::Adopt(_) => copy::JOB_ADOPTING_STACK,
+            Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
             Self::Create { .. } => copy::JOB_CREATING_STACK,
             Self::Checkout(_) => copy::JOB_CHECKING_OUT_STACK_BRANCH,
@@ -161,6 +165,7 @@ impl StackPlan {
             Self::Abort(_) => copy::STACK_ABORT_FAILED,
             Self::Restore(_) => copy::STACK_RESTORE_FAILED,
             Self::Adopt(_) => copy::STACK_ADOPT_FAILED,
+            Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
             Self::Create { .. } => copy::STACK_CREATE_FAILED,
             Self::Checkout(_) => copy::STACK_CHECKOUT_FAILED,
@@ -297,6 +302,7 @@ pub struct StackSections {
     pub operations: Vec<StackEntry>,
     pub candidates: Vec<StackEntry>,
     pub rejected: Vec<StackEntry>,
+    pub imports: Vec<StackEntry>,
     pub restore_points: Vec<StackEntry>,
     pub can_preview: bool,
     pub can_apply: bool,
@@ -320,6 +326,7 @@ enum Pending {
 #[derive(Debug, Default)]
 pub struct StackModel {
     data: Option<StackPanelData>,
+    imports: Vec<StackImportOffer>,
     preview: Option<StackPreview>,
     drafts: [String; FIELD_COUNT],
     form: Option<OpenForm>,
@@ -719,6 +726,10 @@ impl StackModel {
         }
     }
 
+    pub fn set_imports(&mut self, imports: Vec<StackImportOffer>) {
+        self.imports = imports;
+    }
+
     pub fn selected_id(&self) -> Option<String> {
         let selected = self.data.as_ref()?.selected.as_ref()?;
         Some(selected.id.as_str().to_owned())
@@ -860,6 +871,19 @@ impl StackModel {
                     actions: Vec::new(),
                 })
                 .collect(),
+            imports: self
+                .imports
+                .iter()
+                .enumerate()
+                .map(|(index, offer)| StackEntry {
+                    label: copy::stack_import_label(offer.tool),
+                    detail: copy::stack_import_detail(
+                        offer.preview.stacks.len(),
+                        offer.preview.unimportable.len(),
+                    ),
+                    actions: vec![(StackAction::Import(index), copy::STACK_ACTION_IMPORT)],
+                })
+                .collect(),
             restore_points: data
                 .restore_points
                 .iter()
@@ -891,6 +915,7 @@ impl StackModel {
         let empty = sections.stacks.is_empty()
             && sections.candidates.is_empty()
             && sections.rejected.is_empty()
+            && sections.imports.is_empty()
             && sections.operations.is_empty()
             && sections.restore_points.is_empty();
         if empty {
@@ -1257,6 +1282,11 @@ impl StackModel {
             .and_then(|data| data.listing.candidates.get(index))
             .ok_or(StackRefusal::UnknownRow)?;
         Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned()))
+    }
+
+    pub fn import_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let offer = self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
+        Ok(StackPlan::Import(offer.tool, Box::new(offer.preview.clone())))
     }
 
     pub fn checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {

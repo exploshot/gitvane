@@ -27,6 +27,15 @@ pub const STACK_FORM_CANCEL: &str = "Cancel";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
+pub const STACK_IMPORTS: &str = "Import from another stack tool";
+pub const STACK_ACTION_IMPORT: &str = "Import";
+pub const STACK_TOOL_GH_STACK: &str = "gh-stack";
+pub const STACK_TOOL_GRAPHITE: &str = "Graphite";
+pub const STACK_TOOL_GIT_BUTLER: &str = "GitButler";
+pub const JOB_IMPORTING_STACKS: &str = "Importing stacks";
+pub const JOB_DETECTING_STACK_IMPORTS: &str = "Detecting importable stacks";
+pub const STACK_IMPORT_FAILED: &str = "Could not import the stacks";
+pub const STACK_IMPORT_DETECT_FAILED: &str = "Could not look for importable stacks";
 pub const STACK_REJECTED: &str = "Rejected candidates";
 pub const STACK_MORE_COMMITS: &str = "Older commits are not listed";
 pub const STACK_BRANCH_SEPARATOR: &str = ", ";
@@ -213,6 +222,19 @@ pub fn stack_ahead_behind(ahead: u32, behind: u32) -> String {
 
 pub fn stack_candidate_label(name: &str, branches: usize) -> String {
     format!("{name} ({})", stack_branch_count(branches))
+}
+
+pub fn stack_import_label(tool: shared_types::ForeignStackTool) -> String {
+    let name = match tool {
+        shared_types::ForeignStackTool::GhStack => STACK_TOOL_GH_STACK,
+        shared_types::ForeignStackTool::Graphite => STACK_TOOL_GRAPHITE,
+        shared_types::ForeignStackTool::GitButler => STACK_TOOL_GIT_BUTLER,
+    };
+    format!("{STACK_IMPORTS}: {name}")
+}
+
+pub fn stack_import_detail(stacks: usize, unimportable: usize) -> String {
+    format!("{stacks} importable, {unimportable} not importable")
 }
 
 pub const STACK_DETAIL_SEPARATOR: &str = " · ";

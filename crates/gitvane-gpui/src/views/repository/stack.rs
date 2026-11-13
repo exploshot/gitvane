@@ -7,6 +7,8 @@ use gpui::{
     Window,
 };
 
+use shared_types::StackDiscoveryState;
+
 use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
@@ -49,6 +51,7 @@ impl RepositoryView {
             StackAction::DiscardPreview => self.stack.clear_preview(),
             StackAction::Continue(index) => self.run_stack(self.stack.continue_plan(index), cx),
             StackAction::Skip(index) => self.run_stack(self.stack.skip_plan(index), cx),
+            StackAction::Import(index) => self.run_stack(self.stack.import_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
             StackAction::OpenCreate => self.stack.open_create(),
@@ -114,6 +117,35 @@ impl RepositoryView {
         }
     }
 
+    fn load_stack_imports(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let reading = self.runtime.read_stack_imports(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_DETECTING_STACK_IMPORTS, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if !view.stack.admits(generation) {
+                        return;
+                    }
+                    match outcome {
+                        Ok(offers) => view.stack.set_imports(offers),
+                        Err(error) => {
+                            view.report_operation_error(
+                                copy::STACK_IMPORT_DETECT_FAILED,
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn load_stacks(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
         let generation = self.stack.begin_load();
         let reading = self.runtime.read_stacks(self.path.clone(), wanted);
@@ -127,7 +159,16 @@ impl RepositoryView {
                         return;
                     }
                     match outcome {
-                        Ok(data) => view.stack.set_data(data, epoch_seconds(SystemTime::now())),
+                        Ok(data) => {
+                            let available = !matches!(
+                                data.listing.discovery_state,
+                                StackDiscoveryState::RepositoryUnavailable
+                            );
+                            view.stack.set_data(data, epoch_seconds(SystemTime::now()));
+                            if available {
+                                view.load_stack_imports(generation, cx);
+                            }
+                        }
                         Err(error) => {
                             view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
                         }

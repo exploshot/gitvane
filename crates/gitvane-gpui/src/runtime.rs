@@ -10,7 +10,7 @@ use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
     sync_repository_pull_requests,
 };
-use gitvane_core::stack_panel::{self, StackPanelData};
+use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
@@ -533,6 +533,11 @@ impl RepositoryRuntime {
         )
     }
 
+    pub fn read_stack_imports(&self, path: PathBuf) -> RuntimeFuture<Vec<StackImportOffer>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::read_import_offers(&session, path).await })
+    }
+
     pub fn run_stack_plan(&self, path: PathBuf, plan: StackPlan) -> RuntimeFuture<StackOutcome> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -574,6 +579,9 @@ impl RepositoryRuntime {
                         initial_branch,
                     )
                     .await?;
+                }
+                StackPlan::Import(tool, preview) => {
+                    stack_panel::confirm_import(&session, path, tool, *preview).await?;
                 }
                 StackPlan::Checkout(target) => {
                     session

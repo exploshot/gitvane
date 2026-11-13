@@ -2,16 +2,21 @@ use std::path::PathBuf;
 
 use shared_errors::Result;
 use shared_types::{
-    JobId, Stack, StackBackupRestore, StackBranchSummary, StackListing, StackOperation,
-    StackPreview, StackReconciliation, StackRestorePoint,
+    ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackImportOutcome,
+    StackImportPreview, StackListing, StackOperation, StackPreview, StackReconciliation,
+    StackRestorePoint,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 
 use crate::stack_commands::{self, STACK_SERVICES, StackExecutionScope};
+use crate::stack_import_binding::ImportProviderObservations;
 
 const STACK_PANEL_READ: &str = "stack_panel_read";
+const STACK_IMPORT_READ: &str = "stack_import_read";
+const IMPORT_TOOLS: [ForeignStackTool; 3] =
+    [ForeignStackTool::GhStack, ForeignStackTool::Graphite, ForeignStackTool::GitButler];
 const STACK_PANEL_JOB_KEY: &str = "gitvane-stack-panel";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +27,12 @@ pub struct StackPanelData {
     pub summaries: Vec<StackBranchSummary>,
     pub reconciliations: Vec<StackReconciliation>,
     pub restore_points: Vec<StackRestorePoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackImportOffer {
+    pub tool: ForeignStackTool,
+    pub preview: StackImportPreview,
 }
 
 pub fn selected_stack<'a>(listing: &'a StackListing, wanted: Option<&str>) -> Option<&'a Stack> {
@@ -284,6 +295,52 @@ pub async fn create_named_stack(
                 trunk_branch,
                 initial_branch,
                 &context,
+            )
+        })
+        .await
+}
+
+pub async fn read_import_offers(
+    session: &DashboardSession,
+    path: PathBuf,
+) -> Result<Vec<StackImportOffer>> {
+    let store = session.store();
+    let identity = session.stack_identity(&path)?;
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    run_blocking(STACK_IMPORT_READ, move || {
+        let mut offers = Vec::new();
+        for tool in IMPORT_TOOLS {
+            let preview = stack_commands::preview_stack_import_impl(
+                &STACK_SERVICES,
+                std::sync::Arc::clone(&store),
+                repo_path.clone(),
+                tool,
+                identity.clone(),
+            )?;
+            offers.extend(preview.map(|preview| StackImportOffer { tool, preview }));
+        }
+        Ok(offers)
+    })
+    .await
+}
+
+pub async fn confirm_import(
+    session: &DashboardSession,
+    path: PathBuf,
+    tool: ForeignStackTool,
+    preview: StackImportPreview,
+) -> Result<StackImportOutcome> {
+    let store = session.store();
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+            let choices = preview.membership_choices.clone();
+            stack_commands::confirm_stack_import_impl(
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
+                tool,
+                preview,
+                choices,
+                ImportProviderObservations { observations: Vec::new(), issues: Vec::new() },
+                None,
             )
         })
         .await

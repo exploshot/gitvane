@@ -8,6 +8,7 @@ use subview_population::subviews;
 use tokio::runtime::Runtime;
 
 mod click_support;
+mod git_fixture;
 mod repository_mount;
 mod subview_population;
 mod support;

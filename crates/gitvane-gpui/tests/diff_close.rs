@@ -8,7 +8,7 @@ use git_fixture::git;
 use gitvane_gpui::copy::PANE_LAYOUT_LOAD_FAILED;
 use gitvane_gpui::element_ids::{
     DIFF_CLOSE_ID, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
-    TAB_CLOSE_ID, commit_row_selector, detail_file_selector,
+    commit_row_selector, detail_file_selector, tab_close_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -27,6 +27,7 @@ mod click_support;
 mod git_fixture;
 mod support;
 
+const FIRST_TAB_INDEX: usize = 0;
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TRACKED_FILE: &str = "tracked.txt";
@@ -281,7 +282,7 @@ fn a_reopened_pane_is_saved_even_when_the_repository_tab_closes_during_the_save(
     mounted.click(DIFF_CLOSE_ID.to_owned());
     mounted.click(detail_file_selector(0));
     assert!(mounted.present(DIFF_HEADER_SELECTOR));
-    mounted.click(TAB_CLOSE_ID.to_owned());
+    mounted.click(tab_close_id(FIRST_TAB_INDEX).to_string());
     mounted.wait_until_persisted(&tokio, &repository, false);
 }
 

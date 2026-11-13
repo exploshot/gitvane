@@ -19,10 +19,10 @@ use crate::element_ids::{
 };
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
     ChromeAction, CommandKind, CommandPalette, CommitDrafts, PaletteAction, PaletteEntry,
-    PaletteSources, PaletteStep, PaletteTarget, RepositoryShortcut, RepositoryTarget,
+    PaletteSources, PaletteStep, PaletteTarget, RemoteStep, RepositoryShortcut, RepositoryTarget,
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceForm,
     SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus, palette_entries,
     repository_tab_label, shell_entries,
@@ -35,6 +35,7 @@ use crate::organisms::{
     icon_rail, shortcuts_modal, source_dialog, tab_strip,
 };
 use crate::quit;
+use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CommitStaged, FetchRepository, OpenCommandPalette, OpenShortcuts, Platform,
@@ -47,6 +48,7 @@ use crate::views::{
     RepositoryHeader, RepositoryView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
+use shared_types::remote_connect::{RemoteDirectoryListing, SshConfigHost};
 use shared_types::{WorkspaceSession, WorkspaceTab};
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
@@ -667,15 +669,123 @@ impl AppShell {
             ChromeAction::ToggleTabMenu => self.tab_menu_open = !was_open,
             ChromeAction::DismissTabMenu | ChromeAction::DismissSourceMenu => {}
             ChromeAction::ToggleSourceMenu => self.source_menu_open = !source_was_open,
-            ChromeAction::OpenRemoteConnect => self.open_source_dialog(SourceKind::Remote),
-            ChromeAction::OpenClone => self.open_source_dialog(SourceKind::Clone),
+            ChromeAction::OpenRemoteConnect => self.open_source_dialog(SourceKind::Remote, cx),
+            ChromeAction::OpenClone => self.open_source_dialog(SourceKind::Clone, cx),
         }
         cx.notify();
     }
 
-    fn open_source_dialog(&mut self, kind: SourceKind) {
+    fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
         self.source_dialog = Some(SourceForm::new(kind));
         self.focus_source = true;
+        if kind == SourceKind::Remote {
+            self.load_hosts(cx);
+        }
+    }
+
+    fn remote_runtime(&self) -> Option<Arc<RemoteRuntime>> {
+        self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned()
+    }
+
+    fn load_hosts(&mut self, cx: &mut Context<Self>) {
+        let Some(remote) = self.remote_runtime() else {
+            self.hosts_listed(Vec::new(), cx);
+            return;
+        };
+        let listing = remote.ssh_config_hosts();
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LISTING_HOSTS, listing, cx).await;
+            let hosts = match outcome {
+                Ok(listed) => listed.hosts,
+                Err(error) => {
+                    deliver_from_task(
+                        &messages,
+                        copy::REMOTE_HOSTS_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
+                    Vec::new()
+                }
+            };
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| shell.hosts_listed(hosts, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn hosts_listed(&mut self, hosts: Vec<SshConfigHost>, cx: &mut Context<Self>) {
+        if let Some(form) =
+            self.source_dialog.as_mut().filter(|form| form.kind() == SourceKind::Remote)
+        {
+            form.set_hosts(hosts);
+        }
+        cx.notify();
+    }
+
+    fn list_directory(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        let Some(form) = self.source_dialog.as_ref() else {
+            return;
+        };
+        let path = match path {
+            Some(path) => path,
+            None => form.listing_path().to_owned(),
+        };
+        let request = form.directory_request(&path);
+        let remote = self.remote_runtime().ok_or(Error::RemoteSessionUnavailable);
+        let listing = match (request, remote) {
+            (Ok(request), Ok(remote)) => remote.list_directory(request),
+            (Err(error), _) | (_, Err(error)) => {
+                self.report(copy::REMOTE_DIRECTORY_FAILED, error, cx);
+                return;
+            }
+        };
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            match track(&jobs, &messages, copy::JOB_LISTING_DIRECTORY, listing, cx).await {
+                Ok(listed) => {
+                    if let Some(shell) = this.upgrade() {
+                        shell.update(cx, |shell, cx| shell.directory_listed(listed, cx));
+                    }
+                }
+                Err(error) => deliver_from_task(
+                    &messages,
+                    copy::REMOTE_DIRECTORY_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                ),
+            }
+        })
+        .detach();
+    }
+
+    fn directory_listed(&mut self, listing: RemoteDirectoryListing, cx: &mut Context<Self>) {
+        if let Some(form) =
+            self.source_dialog.as_mut().filter(|form| form.step() == RemoteStep::Details)
+        {
+            form.listed(listing);
+        }
+        cx.notify();
+    }
+
+    fn select_host(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.source_dialog.as_mut().is_some_and(|form| form.select_host(index)) {
+            self.list_directory(None, cx);
+        }
+    }
+
+    fn source_enter(&mut self, cx: &mut Context<Self>) {
+        let choosing_host = self.source_dialog.as_ref().is_some_and(|form| {
+            form.kind() == SourceKind::Remote && form.step() == RemoteStep::Hosts
+        });
+        if choosing_host {
+            self.select_host(0, cx);
+        } else {
+            self.submit_source(cx);
+        }
     }
 
     fn source_action(&mut self, action: SourceDialogAction, cx: &mut Context<Self>) {
@@ -688,6 +798,30 @@ impl AppShell {
             SourceDialogAction::Browse => self.browse_clone_destination(cx),
             SourceDialogAction::Submit => self.submit_source(cx),
             SourceDialogAction::Cancel => self.source_dialog = None,
+            SourceDialogAction::SelectHost(index) => self.select_host(index, cx),
+            SourceDialogAction::EnterManual => {
+                if let Some(form) = self.source_dialog.as_mut() {
+                    form.enter_manual();
+                }
+            }
+            SourceDialogAction::BackToHosts => {
+                if let Some(form) = self.source_dialog.as_mut() {
+                    form.back_to_hosts();
+                }
+            }
+            SourceDialogAction::ListDirectory => self.list_directory(None, cx),
+            SourceDialogAction::OpenDirectory(index) => {
+                let child = self.source_dialog.as_ref().and_then(|form| form.child_path(index));
+                if child.is_some() {
+                    self.list_directory(child, cx);
+                }
+            }
+            SourceDialogAction::ParentDirectory => {
+                let parent = self.source_dialog.as_ref().and_then(SourceForm::parent_path);
+                if parent.is_some() {
+                    self.list_directory(parent, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -698,7 +832,7 @@ impl AppShell {
         };
         match event.keystroke.key.as_str() {
             KEY_ESCAPE => self.source_dialog = None,
-            KEY_ENTER => self.submit_source(cx),
+            KEY_ENTER => self.source_enter(cx),
             KEY_TAB => form.focus_next(),
             _ => {
                 if let Some(field) = form.focused()

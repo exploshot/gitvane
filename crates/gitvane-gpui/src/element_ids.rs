@@ -84,6 +84,12 @@ pub const SOURCE_DIALOG_SELECTOR: &str = "source-dialog";
 pub const SOURCE_SUBMIT_ID: &str = "source-submit";
 pub const SOURCE_DIALOG_CANCEL_ID: &str = "source-dialog-cancel";
 pub const SOURCE_BROWSE_ID: &str = "source-browse";
+pub const SOURCE_MANUAL_ID: &str = "source-manual";
+pub const SOURCE_BACK_ID: &str = "source-back";
+pub const SOURCE_LIST_ID: &str = "source-list";
+pub const SOURCE_EMPTY_SELECTOR: &str = "source-empty";
+pub const SOURCE_PARENT_ID: &str = "source-parent";
+const SOURCE_ROW_PREFIX: &str = "source-row-";
 
 const COLUMN_LABEL_PREFIX: &str = "column-label-";
 const ROW_CELL_PREFIX: &str = "row-cell-";
@@ -994,6 +1000,10 @@ pub fn managed_row_selector(row: &str) -> String {
 
 pub fn account_field_id(label: &str) -> SharedString {
     SharedString::from(format!("{ACCOUNT_FIELD_PREFIX}{label}"))
+}
+
+pub fn source_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{SOURCE_ROW_PREFIX}{index}"))
 }
 
 pub fn source_field_id(slug: &str) -> SharedString {

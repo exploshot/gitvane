@@ -6,7 +6,8 @@ use std::time::Duration;
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
 use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
-    ReleaseTransportInputs, SshProbeFailure, consented_release_transport, discover_ssh_binary,
+    ReleaseTransportInputs, SshConfigListingFailure, SshProbeFailure, consented_release_transport,
+    discover_ssh_binary, list_remote_directory_impl, list_ssh_config_hosts_impl,
     load_packaged_daemon_catalog, remote_host_specs_impl,
 };
 use gitvane_core::remote_consent::{
@@ -21,6 +22,9 @@ use gitvane_core::remote_workers::{
     RemoteWorkerSubscription, SendOutput,
 };
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::remote_connect::{
+    RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHosts,
+};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentList, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
     ResourceBundleStatus,
@@ -35,6 +39,7 @@ use crate::runtime::{RuntimeFuture, run_on};
 
 const PREPARE_TICKETS_UNAVAILABLE: &str = "consent prepare tickets unavailable";
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(150);
+const SSH_CONFIG_TASK_FAILED: &str = "ssh config listing task failed";
 const SHUTDOWN_TIMED_OUT: &str = "remote session shutdown exceeded its budget";
 
 fn preview_failure(failure: ConsentPreviewFailure) -> Error {
@@ -159,6 +164,34 @@ impl RemoteRuntime {
 
     pub fn host_specs(&self, request: RemoteHostSpecsRequest) -> RuntimeFuture<RemoteHostSpecs> {
         run_on(&self.handle, (self.host_specs_probe)(request))
+    }
+
+    pub fn ssh_config_hosts(&self) -> RuntimeFuture<SshConfigHosts> {
+        run_on(&self.handle, async {
+            list_ssh_config_hosts_impl().await.map_err(|failure| {
+                let message = match failure {
+                    SshConfigListingFailure::Task => SSH_CONFIG_TASK_FAILED.to_owned(),
+                    SshConfigListingFailure::Config(error) => error.to_string(),
+                };
+                Error::RemoteConnection { message }
+            })
+        })
+    }
+
+    pub fn list_directory(
+        &self,
+        request: RemoteDirectoryRequest,
+    ) -> RuntimeFuture<RemoteDirectoryListing> {
+        run_on(&self.handle, async move {
+            list_remote_directory_impl(&request, discover_ssh_binary).await.map_err(|failure| {
+                match failure {
+                    SshProbeFailure::Setup(error) => error,
+                    SshProbeFailure::Probe(error) => {
+                        Error::RemoteConnection { message: error.to_string() }
+                    }
+                }
+            })
+        })
     }
 
     pub fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin> {

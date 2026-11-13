@@ -210,7 +210,7 @@ pub use settings::{
 pub use shell_chrome::{ChromeAction, ShellHistory, TabStatus, WindowControlAction};
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use source_dialog::{
-    SourceDialogAction, SourceField, SourceForm, SourceKind, clone_directory_name,
+    RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind, clone_directory_name,
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{

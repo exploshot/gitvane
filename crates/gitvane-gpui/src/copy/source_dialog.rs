@@ -34,6 +34,20 @@ pub const REMOTE_PATH_INVALID: &str =
     "Repository path must be absolute, under 4096 bytes, without \".\" or \"..\" segments.";
 pub const REMOTE_USER_INVALID: &str =
     "User must be 1-64 bytes: letters, digits, \".\", \"_\", \"-\", and must not start with \"-\".";
+pub const REMOTE_SEARCH: &str = "Search hosts";
+pub const REMOTE_SEARCH_PLACEHOLDER: &str = "Search SSH hosts";
+pub const REMOTE_HOSTS_EMPTY: &str = "No hosts found in your SSH config.";
+pub const REMOTE_HOSTS_NO_MATCH: &str = "No host matches your search.";
+pub const REMOTE_MANUAL_ENTRY: &str = "Enter a host manually";
+pub const REMOTE_CHANGE_HOST: &str = "Change host";
+pub const REMOTE_BACK_TO_HOSTS: &str = "Back to hosts";
+pub const REMOTE_BROWSE: &str = "Browse";
+pub const REMOTE_PARENT_DIRECTORY: &str = "..";
+pub const REMOTE_DIRECTORIES_EMPTY: &str = "No subdirectories.";
+pub const REMOTE_HOSTS_FAILED: &str = "Could not read the SSH config hosts.";
+pub const REMOTE_DIRECTORY_FAILED: &str = "Could not list the remote directory.";
+pub const JOB_LISTING_HOSTS: &str = "Reading SSH config hosts";
+pub const JOB_LISTING_DIRECTORY: &str = "Listing remote directory";
 pub const DIALOG_CANCEL: &str = "Cancel";
 
 pub fn clone_failure(failure: CloneFailure) -> &'static str {

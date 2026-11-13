@@ -941,7 +941,12 @@ impl RepositoryScope {
         error: shared_errors::Error,
     ) -> shared_errors::Error {
         match self.is_listed_by_a_granted_repository(path) {
-            Ok(true) => unavailable_at(error, path),
+            Ok(true) if matches!(error, shared_errors::Error::PreviewSourceUnavailable { .. }) => {
+                error
+            }
+            Ok(true) => {
+                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+            }
             Ok(false) => refuse_repository(path),
             Err(error) => error,
         }

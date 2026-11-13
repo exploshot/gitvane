@@ -226,6 +226,7 @@ impl SettingsView {
     pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
         self.repository = repository;
         self.outcome.clear();
+        self.accounts.clear_tracker_removal();
         self.load_signing(cx);
         if self.managed_page() == Some(ManagedPage::EngineRemotes) {
             self.load_managed(ManagedPage::EngineRemotes, cx);
@@ -293,6 +294,7 @@ impl SettingsView {
             return;
         }
         self.outcome.clear();
+        self.accounts.clear_tracker_removal();
         self.accounts.unfocus();
         self.layers.unfocus();
         self.models.unfocus();
@@ -320,7 +322,7 @@ impl SettingsView {
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_MANAGED, loading, cx).await;
             let tracker_outcome = match trackers {
                 Some(listing) => {
-                    Some(track(&jobs, &messages, copy::JOB_LOADING_MANAGED, listing, cx).await)
+                    Some(track(&jobs, &messages, copy::JOB_LOADING_TRACKERS, listing, cx).await)
                 }
                 None => None,
             };
@@ -334,7 +336,7 @@ impl SettingsView {
                     });
                     match tracker_outcome {
                         Some(Ok(tracker_rows)) => rows.extend(tracker_rows),
-                        Some(Err(error)) => report_to(
+                        Some(Err(error)) if view.managed_page() == Some(page) => report_to(
                             &view.messages,
                             copy::MANAGED_LOAD_GROUP,
                             MessageKind::SettingsFailed,
@@ -343,7 +345,7 @@ impl SettingsView {
                             error.to_string(),
                             cx,
                         ),
-                        None => {}
+                        Some(Err(_)) | None => {}
                     }
                     if view.managed_page() == Some(page) {
                         view.managed = Some((page, ManagedState::Loaded(rows)));
@@ -917,6 +919,7 @@ impl SettingsView {
     fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
         self.commit_editing(cx);
         self.change_model(|model| model.select(category), cx);
+        self.accounts.clear_tracker_removal();
         self.accounts.unfocus();
         self.layers.unfocus();
         self.models.unfocus();

@@ -11,6 +11,7 @@ pub const MANAGED_MUTATION_FAILED: &str = "The managed setting could not be chan
 pub const MANAGED_LOAD_GROUP: &str = "settings-managed-load";
 pub const MANAGED_MUTATION_GROUP: &str = "settings-managed-mutation";
 pub const JOB_LOADING_MANAGED: &str = "Loading managed settings";
+pub const JOB_LOADING_TRACKERS: &str = "Loading issue trackers";
 pub const JOB_CHANGING_MANAGED: &str = "Saving managed setting";
 pub const ACTION_DISCONNECT: &str = "Disconnect";
 pub const ACTION_ENABLE: &str = "Enable";

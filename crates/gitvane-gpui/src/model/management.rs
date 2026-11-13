@@ -342,16 +342,16 @@ impl ManagementModel {
     }
 
     pub fn set_worktrees(&mut self, worktrees: Listing<Vec<Worktree>>) {
-        self.worktrees = Some(worktrees);
+        worktrees.settle_into(&mut self.worktrees);
         self.leases = None;
     }
 
     pub fn set_leases(&mut self, leases: Listing<Vec<AgentWorktreeLease>>) {
-        self.leases = Some(leases);
+        leases.settle_into(&mut self.leases);
     }
 
     pub fn set_submodules(&mut self, listing: Listing<SubmoduleListing>) {
-        self.submodules = Some(listing);
+        listing.settle_into(&mut self.submodules);
     }
 
     pub fn set_inspection(&mut self, inspection: SubmoduleInspection) {
@@ -359,7 +359,7 @@ impl ManagementModel {
     }
 
     pub fn set_subtrees(&mut self, listing: Listing<SubtreeListing>) {
-        self.subtrees = Some(listing);
+        listing.settle_into(&mut self.subtrees);
     }
 
     pub fn set_hygiene(&mut self, report: BranchHygieneReport) {

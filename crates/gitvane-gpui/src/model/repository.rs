@@ -182,6 +182,12 @@ impl<T> Listing<T> {
     pub fn superseded(&self) -> bool {
         self.failure().is_some_and(is_superseded)
     }
+
+    pub fn settle_into(self, slot: &mut Option<Self>) {
+        if !self.superseded() {
+            *slot = Some(self);
+        }
+    }
 }
 
 impl<T: Clone> Listing<T> {

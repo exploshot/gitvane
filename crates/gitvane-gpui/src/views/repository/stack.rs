@@ -28,7 +28,7 @@ impl RepositoryView {
         match selection {
             Ok(id) => {
                 self.stack.close_form();
-                self.stack.clear_preview();
+                self.stack.clear_restack_preview();
                 self.load_stacks(Some(id), cx);
             }
             Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -44,15 +44,12 @@ impl RepositoryView {
             }
             StackAction::Select(index) => {
                 let selection = self.stack.selection_for(index);
+                self.stack.dismiss_upstream();
                 self.select_stack(selection, cx);
             }
             StackAction::SelectUpstreamStack => {
-                let check = self.stack.upstream_check();
                 let selection = self.stack.upstream_stack_id();
                 self.select_stack(selection, cx);
-                if let Some(check) = check {
-                    self.stack.set_upstream(check);
-                }
             }
             StackAction::Preview => self.run_stack(self.stack.preview_plan(), cx),
             StackAction::PreviewSubtree => self.run_stack(self.stack.subtree_plan(), cx),

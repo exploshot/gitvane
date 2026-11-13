@@ -358,7 +358,6 @@ pub async fn confirm_import(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackUpstreamMergeBanner {
-    pub stack_name: String,
     pub plan: ReparentStackPlan,
 }
 
@@ -396,10 +395,10 @@ pub async fn check_upstream_merges(
         for stack in &stacks {
             let scan = stack_commands::scan_stack_upstream_merges(stack, &branch_tips);
             unresolved_edges += scan.unresolved_edges;
-            probes.extend(scan.probes.into_iter().map(|probe| (stack, probe)));
+            probes.extend(scan.probes.into_iter().map(|probe| (stack.id.as_str(), probe)));
         }
         let mut incomplete = unresolved_edges > 0 || probes.len() > STACK_UPSTREAM_MERGE_SCAN_LIMIT;
-        for (stack, probe) in probes.into_iter().take(STACK_UPSTREAM_MERGE_SCAN_LIMIT) {
+        for (stack_id, probe) in probes.into_iter().take(STACK_UPSTREAM_MERGE_SCAN_LIMIT) {
             let detection = stack_commands::detect_stack_merge_impl(
                 &STACK_SERVICES,
                 repo_path.clone(),
@@ -416,12 +415,8 @@ pub async fn check_upstream_merges(
                 incomplete || matches!(detection, StackMergeDetection::PartiallyMerged { .. });
             return Ok(StackUpstreamMergeCheck {
                 banner: Some(StackUpstreamMergeBanner {
-                    stack_name: match &stack.display_name {
-                        Some(name) => name.clone(),
-                        None => stack.trunk_branch.clone(),
-                    },
                     plan: ReparentStackPlan {
-                        stack_id: stack.id.as_str().to_owned(),
+                        stack_id: stack_id.to_owned(),
                         edge: probe.edge,
                         upstream_branch: probe.upstream_branch,
                         recorded_parent_tip_oid: probe.parent_tip_oid,

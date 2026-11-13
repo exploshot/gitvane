@@ -1,7 +1,7 @@
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    IssueSort, IssueStateFilter, IssuesAction, IssuesBody, IssuesModel, failure_detail,
+    IssueSort, IssueStateFilter, IssuesAction, IssuesBody, IssuesModel, failure_detail, hover_key,
 };
 use shared_types::{
     BranchCreateRequest, TrackerConnection, TrackerField, TrackerIssueListFailure,
@@ -245,4 +245,20 @@ fn failure_detail_is_user_facing_and_deduplicated() {
     assert!(detail.contains(&copy::issues_failure_field("issues[0]")));
     assert!(!detail.contains("RateLimited"));
     assert!(failure_detail(&[]).is_none());
+}
+
+#[test]
+fn the_same_issue_key_on_two_connections_resolves_to_its_own_row() {
+    let mut incoming = listing(true);
+    let mut twin = issue("NGG-1", "Alpha twin", TrackerStateCategory::Closed, Some(30));
+    twin.connection_id = "jira".to_owned();
+    incoming.issues.push(twin);
+    let mut model = IssuesModel::default();
+    let generation = model.begin_refresh();
+    assert!(model.apply(generation, incoming, false));
+    let first = model.index_of(&hover_key(CONNECTION, "NGG-1"));
+    let second = model.index_of(&hover_key("jira", "NGG-1"));
+    assert!(first.is_some() && second.is_some());
+    assert_ne!(first, second);
+    assert!(model.index_of("NGG-1").is_none());
 }

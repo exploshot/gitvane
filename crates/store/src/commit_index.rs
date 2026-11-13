@@ -27,6 +27,9 @@ const _: () = assert!(
 );
 const MAX_RANGE_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
+const JSON_SEPARATOR_BYTES: usize = 2;
+const JSON_ESCAPE_EXPANSION_FACTOR: usize = 6;
+const JSON_ROW_FIELD_NAME_BYTES: usize = 1024;
 pub const COMMIT_INDEX_MAX_RANGE: u32 = 5_000;
 pub const COMMIT_INDEX_MAX_CHUNK: usize = 10_000;
 const MAX_NODE_BYTES: u64 = 8 * 1024 * 1024;
@@ -135,6 +138,41 @@ impl Write for ByteLimitWriter {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+struct ByteCounter(usize);
+
+impl Write for ByteCounter {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.0 += buffer.len();
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_size<T: serde::Serialize>(value: &T) -> Result<usize, Error> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, value).map_err(failure)?;
+    Ok(counter.0)
+}
+
+fn json_upper_bound(stored_bytes: usize) -> usize {
+    stored_bytes * JSON_ESCAPE_EXPANSION_FACTOR + JSON_ROW_FIELD_NAME_BYTES
+}
+
+fn exact_json_total(
+    envelope_bytes: usize,
+    nodes: &[CommitNode],
+    layout: &[GraphLayoutRow],
+) -> Result<usize, Error> {
+    let mut total = envelope_bytes;
+    for (index, (node, row)) in nodes.iter().zip(layout).enumerate() {
+        total += json_size(node)? + json_size(row)? + JSON_SEPARATOR_BYTES * usize::from(index > 0);
+    }
+    Ok(total)
 }
 
 fn node_json_exceeds_limit(node: &CommitNode) -> Result<bool, Error> {
@@ -1486,6 +1524,16 @@ pub fn get_commit_range(
     start: u64,
     count: u32,
 ) -> Result<CommitRange, Error> {
+    read_commit_range(db, repo_id, snapshot, start, count).map(|(range, _)| range)
+}
+
+fn read_commit_range(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    start: u64,
+    count: u32,
+) -> Result<(CommitRange, Vec<usize>), Error> {
     let key = key(repo_id)?;
     if count == 0 || count > COMMIT_INDEX_MAX_RANGE {
         return Err(failure("commit range must request 1 through 5000 nodes"));
@@ -1508,6 +1556,7 @@ pub fn get_commit_range(
     }
     let mut nodes = Vec::with_capacity(end.saturating_sub(start) as usize);
     let mut layout = Vec::with_capacity(end.saturating_sub(start) as usize);
+    let mut node_stored_bytes = Vec::with_capacity(end.saturating_sub(start) as usize);
     let mut bytes_total = 0_u64;
     let envelope = CommitRange {
         snapshot: status.snapshot.clone(),
@@ -1518,7 +1567,10 @@ pub fn get_commit_range(
         is_complete: status.is_complete,
         layout_pending: false,
     };
-    let mut json_bytes = serde_json::to_vec(&envelope).map_err(failure)?.len();
+    let envelope_json_bytes = json_size(&envelope)?;
+    let mut json_bytes = envelope_json_bytes;
+    let mut bound_bytes = envelope_json_bytes;
+    let mut exact_json = false;
     let mut limited = false;
     if start < end {
         let mut expected = start;
@@ -1537,7 +1589,8 @@ pub fn get_commit_range(
                 .get((key.as_slice(), oid))
                 .map_err(failure)?
                 .ok_or_else(|| failure("commit index node content is missing"))?;
-            bytes_total += node_bytes.value().len() as u64;
+            let node_stored = node_bytes.value().len();
+            bytes_total += node_stored as u64;
             if bytes_total > MAX_BATCH_BYTES {
                 return Err(failure("commit range exceeds byte budget"));
             }
@@ -1546,10 +1599,11 @@ pub fn get_commit_range(
                 return Err(failure("commit index node identity mismatch"));
             }
             let layout_bytes = layouts
-                .get((key.as_slice(), mapping.physical(expected)?))
+                .get((key.as_slice(), ordinal))
                 .map_err(failure)?
                 .ok_or_else(|| failure("commit index layout is missing"))?;
-            bytes_total += layout_bytes.value().len() as u64;
+            let layout_stored = layout_bytes.value().len();
+            bytes_total += layout_stored as u64;
             if bytes_total > MAX_BATCH_BYTES {
                 return Err(failure("commit range exceeds byte budget"));
             }
@@ -1558,13 +1612,31 @@ pub fn get_commit_range(
             if row.sha != node.sha || row.row as u64 != expected {
                 return Err(failure("commit index layout differs from node"));
             }
-            let node_bytes = serde_json::to_vec(&node).map_err(failure)?.len();
-            let layout_json_bytes = serde_json::to_vec(&row).map_err(failure)?.len();
+            let row_bound = json_upper_bound(node_stored + layout_stored);
+            if !exact_json
+                && row_bound <= MAX_NODE_JSON_BYTES
+                && bound_bytes + row_bound + JSON_SEPARATOR_BYTES <= MAX_RANGE_JSON_BYTES
+            {
+                bound_bytes += row_bound + JSON_SEPARATOR_BYTES;
+                nodes.push(node);
+                layout.push(row);
+                node_stored_bytes.push(node_stored);
+                expected += 1;
+                continue;
+            }
+            if !exact_json {
+                json_bytes = exact_json_total(envelope_json_bytes, &nodes, &layout)?;
+                exact_json = true;
+            }
+            let node_bytes = json_size(&node)?;
+            let layout_json_bytes = json_size(&row)?;
             if node_bytes > MAX_NODE_JSON_BYTES {
                 return Err(failure("commit node exceeds JSON byte budget"));
             }
-            let next_bytes =
-                json_bytes + node_bytes + layout_json_bytes + 2 * usize::from(!nodes.is_empty());
+            let next_bytes = json_bytes
+                + node_bytes
+                + layout_json_bytes
+                + JSON_SEPARATOR_BYTES * usize::from(!nodes.is_empty());
             if next_bytes > MAX_RANGE_JSON_BYTES {
                 if nodes.is_empty() {
                     return Err(failure("commit range envelope exceeds byte budget"));
@@ -1575,13 +1647,14 @@ pub fn get_commit_range(
             json_bytes = next_bytes;
             nodes.push(node);
             layout.push(row);
+            node_stored_bytes.push(node_stored);
             expected += 1;
         }
         if expected != end && !limited {
             return Err(failure("commit index row is missing"));
         }
     }
-    Ok(CommitRange {
+    let range = CommitRange {
         snapshot: status.snapshot,
         start,
         nodes,
@@ -1589,7 +1662,8 @@ pub fn get_commit_range(
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
         layout_pending: false,
-    })
+    };
+    Ok((range, node_stored_bytes))
 }
 
 pub fn get_commit_range_with_pin(
@@ -1602,7 +1676,8 @@ pub fn get_commit_range_with_pin(
 ) -> Result<CommitRange, Error> {
     let key = key(repo_id)?;
     let pin_key_bytes = pin_key(snapshot, pin)?;
-    let mut range = get_commit_range(db, repo_id, snapshot, start, count)?;
+    let (mut range, mut node_stored_bytes) =
+        read_commit_range(db, repo_id, snapshot, start, count)?;
     if range.nodes.is_empty() {
         return Ok(range);
     }
@@ -1611,6 +1686,7 @@ pub fn get_commit_range_with_pin(
     range.layout_pending = available < range.nodes.len() || coverage < range.indexed_count;
     range.nodes.truncate(available);
     range.layout.truncate(available);
+    node_stored_bytes.truncate(available);
     if range.nodes.is_empty() {
         return Ok(range);
     }
@@ -1636,17 +1712,22 @@ pub fn get_commit_range_with_pin(
     }
     let layouts = read.open_table(PIN_LAYOUT).map_err(failure)?;
     let mut pinned = Vec::with_capacity(range.nodes.len());
+    let mut bound_bytes = 0usize;
+    let mut bounded = true;
     for (offset, node) in range.nodes.iter().enumerate() {
         let ordinal = start + offset as u64;
         let row_key = pin_row_key(&pin_key_bytes, ordinal);
-        let row: GraphLayoutRow = decode(
-            layouts
-                .get((key.as_slice(), row_key.as_slice()))
-                .map_err(failure)?
-                .ok_or_else(|| failure("pinned layout row is missing"))?
-                .value(),
-            MAX_NODE_BYTES,
-        )?;
+        let stored = layouts
+            .get((key.as_slice(), row_key.as_slice()))
+            .map_err(failure)?
+            .ok_or_else(|| failure("pinned layout row is missing"))?;
+        let node_stored = node_stored_bytes
+            .get(offset)
+            .ok_or_else(|| failure("pinned range byte accounting is missing"))?;
+        let row_bound = json_upper_bound(node_stored + stored.value().len());
+        bounded &= row_bound <= MAX_NODE_JSON_BYTES;
+        bound_bytes += row_bound + JSON_SEPARATOR_BYTES;
+        let row: GraphLayoutRow = decode(stored.value(), MAX_NODE_BYTES)?;
         if row.sha != node.sha || row.row as u64 != ordinal {
             return Err(failure("pinned layout differs from indexed node"));
         }
@@ -1669,11 +1750,15 @@ pub fn get_commit_range_with_pin(
         is_complete: range.is_complete,
         layout_pending: range.layout_pending,
     };
-    let mut json_bytes = serde_json::to_vec(&envelope).map_err(failure)?.len();
+    let envelope_bytes = json_size(&envelope)?;
+    if bounded && envelope_bytes + bound_bytes <= MAX_RANGE_JSON_BYTES {
+        return Ok(range);
+    }
+    let mut json_bytes = envelope_bytes;
     let mut row_bytes = Vec::with_capacity(range.nodes.len());
     for (node, row) in range.nodes.iter().zip(&range.layout) {
-        let node_bytes = serde_json::to_vec(node).map_err(failure)?.len();
-        let layout_bytes = serde_json::to_vec(row).map_err(failure)?.len();
+        let node_bytes = json_size(node)?;
+        let layout_bytes = json_size(row)?;
         let bytes = node_bytes + layout_bytes + 2 * usize::from(!row_bytes.is_empty());
         json_bytes += bytes;
         row_bytes.push(bytes);
@@ -1802,96 +1887,68 @@ pub fn finish_commit_index(
     Ok(status)
 }
 
-pub fn get_commit_position<C>(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitPosition {
+    Found(u64),
+    Absent,
+    NotReady,
+}
+
+pub fn get_commit_position(
     db: &Database,
     repo_id: &str,
     snapshot: &str,
     sha: &str,
-    mut checkpoint: C,
-) -> Result<Option<u64>, Error>
-where
-    C: FnMut() -> Result<(), Error>,
-{
+) -> Result<CommitPosition, Error> {
     if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(failure("invalid commit SHA"));
     }
+    validate_snapshot(snapshot)?;
     let sha = sha.to_ascii_lowercase();
-    checkpoint()?;
     let key = key(repo_id)?;
-    let (candidate, covered, indexed) = {
-        let read = db.begin_read().map_err(failure)?;
-        let metadata = read.open_table(META).map_err(failure)?;
-        let value = metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?;
-        let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
-        require_snapshot(&status, snapshot)?;
-        let mapping = row_order(&read, &key)?;
-        match read.open_table(POSITIONS) {
-            Ok(table) => {
-                let candidate = table
-                    .get((key.as_slice(), sha.as_str()))
-                    .map_err(failure)?
-                    .map(|value| value.value());
-                let covered =
-                    table.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
-                (
-                    candidate.map(|physical| mapping.logical(physical)).transpose()?.flatten(),
-                    covered,
-                    status.indexed_count,
-                )
-            }
-            Err(redb::TableError::TableDoesNotExist(_)) => (None, None, status.indexed_count),
-            Err(error) => return Err(failure(error)),
-        }
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = match read.open_table(META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(CommitPosition::NotReady),
+        Err(error) => return Err(failure(error)),
     };
-    if let Some(position) = candidate.filter(|position| *position < indexed) {
-        checkpoint()?;
-        let range = get_commit_range(db, repo_id, snapshot, position, 1)?;
-        if range.nodes.first().is_some_and(|node| node.sha == sha) {
-            return Ok(Some(position));
-        }
+    let Some(value) = metadata.get(key.as_slice()).map_err(failure)? else {
+        return Ok(CommitPosition::NotReady);
+    };
+    let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+    if status.snapshot != snapshot {
+        return Ok(CommitPosition::NotReady);
     }
-    let mut start = covered.map_or(0, |count| count.min(indexed));
-    while start < indexed {
-        checkpoint()?;
-        let read = db.begin_read().map_err(failure)?;
-        let metadata = read.open_table(META).map_err(failure)?;
-        let value = metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?;
-        let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
-        require_snapshot(&status, snapshot)?;
-        let rows = read.open_table(ROWS).map_err(failure)?;
-        let content = read.open_table(NODES).map_err(failure)?;
-        let mapping = row_order(&read, &key)?;
-        let end = start.saturating_add(u64::from(COMMIT_INDEX_MAX_RANGE)).min(indexed);
-        while start < end {
-            checkpoint()?;
-            let value = rows
-                .get((key.as_slice(), mapping.physical(start)?))
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index row is missing"))?;
+    let table = match read.open_table(POSITIONS) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(CommitPosition::NotReady),
+        Err(error) => return Err(failure(error)),
+    };
+    let mapping = row_order(&read, &key)?;
+    let candidate =
+        table.get((key.as_slice(), sha.as_str())).map_err(failure)?.map(|value| value.value());
+    let position = candidate
+        .map(|physical| mapping.logical(physical))
+        .transpose()?
+        .flatten()
+        .filter(|position| *position < status.indexed_count);
+    let Some(position) = position else {
+        let covered = table.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
+        return Ok(match covered {
+            Some(covered) if covered >= status.indexed_count => CommitPosition::Absent,
+            _ => CommitPosition::NotReady,
+        });
+    };
+    let rows = read.open_table(ROWS).map_err(failure)?;
+    let content = read.open_table(NODES).map_err(failure)?;
+    let held = match rows.get((key.as_slice(), mapping.physical(position)?)).map_err(failure)? {
+        Some(value) => {
             let oid = row_oid(value.value())?;
-            if oid == sha {
-                if content.get((key.as_slice(), oid)).map_err(failure)?.is_none() {
-                    return Err(failure("commit index node content is missing"));
-                }
-                return Ok(Some(start));
-            }
-            start += 1;
+            oid == sha && content.get((key.as_slice(), oid)).map_err(failure)?.is_some()
         }
-        if start != end {
-            return Err(failure("commit index row is missing"));
-        }
-    }
-    checkpoint()?;
-    let current = get_commit_index_status(db, repo_id)?
-        .ok_or_else(|| failure("commit index has not begun"))?;
-    require_snapshot(&current, snapshot)?;
-    Ok(None)
+        None => false,
+    };
+    Ok(if held { CommitPosition::Found(position) } else { CommitPosition::Absent })
 }
 
 pub fn cleanup_commit_index_batch(

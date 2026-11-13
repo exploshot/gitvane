@@ -48,7 +48,7 @@ async fn queued_read_behind_a_stuck_holder_fails_with_a_typed_deadline_error() {
     assert!(matches!(
         failure,
         Error::JobQueueDeadlineExceeded { ref query_key, seconds }
-            if query_key == "deadline-queued" && seconds == READ_QUEUE_DEADLINE.as_secs()
+            if *query_key == queued_id.query_key && seconds == READ_QUEUE_DEADLINE.as_secs()
     ));
     release.send(()).unwrap();
     holder.await.unwrap().unwrap();
@@ -62,20 +62,23 @@ async fn queued_read_behind_a_stuck_holder_fails_with_a_typed_deadline_error() {
 #[tokio::test(start_paused = true)]
 async fn repeated_queue_deadlines_do_not_drain_the_read_pool() {
     let scheduler = single_admission_scheduler();
-    let (entered, started) = tokio::sync::oneshot::channel();
-    let (release, released) = tokio::sync::oneshot::channel::<()>();
-    let holder_scheduler = scheduler.clone();
-    let holder = tokio::spawn(async move {
-        holder_scheduler
-            .run_read_async(named_job("drain-holder").unwrap(), move |_| async move {
-                entered.send(()).unwrap();
-                released.await.unwrap();
-                Ok(())
-            })
-            .await
-    });
-    started.await.unwrap();
     for round in 0..ROUNDS_EXCEEDING_READ_SLOT_CAP {
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let holder_scheduler = scheduler.clone();
+        let holder = tokio::spawn(async move {
+            holder_scheduler
+                .run_read_async(
+                    named_job(&format!("drain-holder-{round}")).unwrap(),
+                    move |_| async move {
+                        entered.send(()).unwrap();
+                        released.await.unwrap();
+                        Ok(())
+                    },
+                )
+                .await
+        });
+        started.await.unwrap();
         let queued_id = named_job(&format!("drain-queued-{round}")).unwrap();
         let queued_scheduler = scheduler.clone();
         let queued_job = queued_id.clone();
@@ -86,9 +89,9 @@ async fn repeated_queue_deadlines_do_not_drain_the_read_pool() {
         tokio::time::advance(READ_QUEUE_DEADLINE + DEADLINE_MARGIN).await;
         let failure = queued.await.unwrap().unwrap_err();
         assert!(matches!(failure, Error::JobQueueDeadlineExceeded { .. }));
+        release.send(()).unwrap();
+        holder.await.unwrap().unwrap();
     }
-    release.send(()).unwrap();
-    holder.await.unwrap().unwrap();
     let later = scheduler
         .run_read_async(named_job("drain-after").unwrap(), |_| async { Ok("served") })
         .await
@@ -113,10 +116,12 @@ async fn background_async_read_outlives_the_run_deadline() {
 async fn running_read_that_never_completes_fails_and_frees_its_admission() {
     let scheduler = single_admission_scheduler();
     let (entered, started) = tokio::sync::oneshot::channel();
+    let stuck_id = named_job("deadline-stuck").unwrap();
+    let stuck_job = stuck_id.clone();
     let stuck_scheduler = scheduler.clone();
     let stuck = tokio::spawn(async move {
         stuck_scheduler
-            .run_read_async(named_job("deadline-stuck").unwrap(), move |_| async move {
+            .run_read_async(stuck_job, move |_| async move {
                 entered.send(()).unwrap();
                 std::future::pending::<()>().await;
                 Ok(())
@@ -137,7 +142,7 @@ async fn running_read_that_never_completes_fails_and_frees_its_admission() {
     assert!(matches!(
         failure,
         Error::JobRunDeadlineExceeded { ref query_key, seconds }
-            if query_key == "deadline-stuck" && seconds == ASYNC_READ_RUN_DEADLINE.as_secs()
+            if *query_key == stuck_id.query_key && seconds == ASYNC_READ_RUN_DEADLINE.as_secs()
     ));
     assert_eq!(waiting.await.unwrap().unwrap(), "admitted");
 }

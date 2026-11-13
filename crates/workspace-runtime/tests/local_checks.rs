@@ -87,6 +87,8 @@ const FLOW_SINGLE_CHECK_FLOOR: usize = 1;
 const FLOW_MIXED_CHECK_FLOOR: usize = 2;
 const FLOW_GATE_VERSION: u32 = 1;
 const FLOW_GATE_TIME: i64 = 1;
+const FLOW_GATE_AUTHOR_ATTEMPT: u32 = 1;
+const FLOW_GATE_AUTHOR_OUTCOME: &str = "completed";
 const FLOW_GATE_WORKERS: usize = 1;
 const FLOW_GATE_TARGET: &str = "HEAD";
 const FLOW_GATE_FAILED: &str = "failed";
@@ -2039,13 +2041,20 @@ async fn failing_flow_gate(
         .expect("author definition")
         .id
         .clone();
-    execution
-        .nodes
-        .iter_mut()
-        .find(|node| node.node_id == author_id)
-        .expect("author state")
-        .local_pull_request_ids
-        .push(PR_ID.to_owned());
+    let author =
+        execution.nodes.iter_mut().find(|node| node.node_id == author_id).expect("author state");
+    author.local_pull_request_ids.push(PR_ID.to_owned());
+    author.state = shared_types::flow::FlowNodeState::Completed;
+    author.attempts = FLOW_GATE_AUTHOR_ATTEMPT;
+    execution.events.push(shared_types::flow::FlowExecutionEvent {
+        sequence: FLOW_GATE_AUTHOR_ATTEMPT,
+        node_id: author_id.clone(),
+        state: shared_types::flow::FlowNodeState::Completed,
+        outcome: Some(FLOW_GATE_AUTHOR_OUTCOME.to_owned()),
+        refusal: None,
+        attempt: FLOW_GATE_AUTHOR_ATTEMPT,
+        at_ms: FLOW_GATE_TIME,
+    });
     let node = execution
         .definition
         .nodes

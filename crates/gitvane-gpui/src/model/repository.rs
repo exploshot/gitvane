@@ -12,6 +12,7 @@ use crate::model::{
 const BRANCH_ID_PREFIX: &str = "branch:";
 const REMOTE_ID_PREFIX: &str = "remote:";
 const TAG_ID_PREFIX: &str = "tag:";
+const TAG_REF_PREFIX: &str = "refs/tags/";
 const STASH_ID_PREFIX: &str = "stash:";
 const WORKTREE_ID_PREFIX: &str = "worktree:";
 const SUBMODULE_ID_PREFIX: &str = "submodule:";
@@ -235,13 +236,27 @@ impl RepositoryData {
             .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == name)
     }
 
-    pub fn ref_target(&self, id: &str) -> Option<&str> {
+    pub fn names_ref(&self, id: &str) -> bool {
+        [TAG_ID_PREFIX, WORKTREE_ID_PREFIX, BRANCH_ID_PREFIX, REMOTE_ID_PREFIX]
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
+    }
+
+    pub fn ref_target(&self, id: &str) -> Option<String> {
+        if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
+            let tags = self.tags.listed()?;
+            return tags.iter().any(|tag| tag == name).then(|| format!("{TAG_REF_PREFIX}{name}"));
+        }
+        if let Some(path) = id.strip_prefix(WORKTREE_ID_PREFIX) {
+            let worktrees = self.worktrees.listed()?;
+            return worktrees.iter().find(|worktree| worktree.path == path)?.head_oid.clone();
+        }
         let full_name =
             id.strip_prefix(BRANCH_ID_PREFIX).or_else(|| id.strip_prefix(REMOTE_ID_PREFIX))?;
         self.branches
             .iter()
             .find(|branch| branch.full_name == full_name)
-            .map(|branch| branch.target_sha.as_str())
+            .map(|branch| branch.target_sha.clone())
     }
 
     pub fn head_branch(&self) -> Option<&BranchRef> {

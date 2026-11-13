@@ -225,6 +225,10 @@ name = "surface_exclusivity"
 path = "tests/surface_exclusivity.rs"
 
 [[test]]
+name = "ref_reveal"
+path = "tests/ref_reveal.rs"
+
+[[test]]
 name = "worktree_inspection"
 path = "tests/worktree_inspection.rs"
 
@@ -235,3 +239,11 @@ path = "tests/dependency_placement.rs"
 [[test]]
 name = "splitter_paint"
 path = "tests/splitter_paint.rs"
+
+[[test]]
+name = "history_load_work"
+path = "tests/history_load_work.rs"
+
+[[test]]
+name = "history_job"
+path = "tests/history_job.rs"

@@ -21,9 +21,9 @@ pub use commit_index::corrupt_commit_index_status_for_test;
 pub use commit_index::{
     COMMIT_INDEX_AGGREGATE_BUDGET_BYTES, COMMIT_INDEX_MAX_BYTES, COMMIT_INDEX_MAX_CHUNK,
     COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE, COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES,
-    CommitIndexTips, CommitIndexUpdate, append_indexed_commits, append_pinned_layout,
-    begin_commit_index, begin_commit_index_with_checkpoint, cleanup_commit_index_batch,
-    commit_index_identity, commit_index_layout_is_complete,
+    CommitIndexTips, CommitIndexUpdate, CommitPosition, append_indexed_commits,
+    append_pinned_layout, begin_commit_index, begin_commit_index_with_checkpoint,
+    cleanup_commit_index_batch, commit_index_identity, commit_index_layout_is_complete,
     commit_index_layout_is_complete_with_reads, evict_pinned_layouts_except_many,
     finish_commit_index, get_commit_index_membership, get_commit_index_order,
     get_commit_index_row_origin, get_commit_index_status, get_commit_index_tips,

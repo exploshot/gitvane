@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,6 +17,7 @@ use shared_types::{
     ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, WorkingFileRead,
     WorkingFileSave, Worktree,
 };
+use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
@@ -38,7 +39,7 @@ use crate::element_ids::{
     SPLIT_HANDLE_ID, STACK_TOGGLE_ID, VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
     hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -50,15 +51,15 @@ use crate::model::{
     GraphModel, GraphRefAction, GraphRefView, GraphStatus, HeadChip, HistoryPurgeModel,
     HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
     LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
-    MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, RowView, SelectionGesture, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect, worktree_rows,
-    worktree_status_targets,
+    MenuAction, MenuChoice, OperationsModel, PageEffect, PageRequest, PurgeAction, RefRowView,
+    RefSectionKind, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, RowView, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, unavailable_reason,
+    watch_start_effect, worktree_rows, worktree_status_targets,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -145,6 +146,9 @@ pub struct RepositoryView {
     selected: Option<String>,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
+    reveal_generation: u64,
+    revealing: Option<String>,
+    history_job: Rc<Cell<Option<u64>>>,
     graph_query: String,
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
@@ -280,6 +284,9 @@ impl RepositoryView {
             selected: None,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
+            reveal_generation: 0,
+            revealing: None,
+            history_job: Rc::default(),
             scroll_anchor: None,
             graph_query: String::new(),
             graph_focus: cx.focus_handle(),
@@ -474,9 +481,7 @@ impl RepositoryView {
                 }
                 if self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
-                    self.graph.begin_reload();
-                    self.load_page(cx);
-                    self.verify_selection(cx);
+                    self.restart_history(cx);
                 }
                 RepositoryState::Ready(data)
             }
@@ -495,8 +500,34 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn restart_history(&mut self, cx: &mut Context<Self>) {
+        self.reveal_generation += 1;
+        let target = self
+            .revealing
+            .take()
+            .or_else(|| self.graph_selected.clone().filter(|_| self.graph.origin() > 0));
+        self.graph.begin_reload();
+        match target {
+            Some(revision) => self.reveal_window(&revision, None, cx),
+            None => {
+                self.load_page(cx);
+                self.verify_selection(cx);
+            }
+        }
+    }
+
     fn load_page(&mut self, cx: &mut Context<Self>) {
-        let request = match self.graph.request() {
+        let request = self.graph.request();
+        self.dispatch_page(request, cx);
+    }
+
+    fn load_before(&mut self, cx: &mut Context<Self>) {
+        let request = self.graph.request_before();
+        self.dispatch_page(request, cx);
+    }
+
+    fn dispatch_page(&mut self, request: Result<Option<PageRequest>>, cx: &mut Context<Self>) {
+        let request = match request {
             Ok(Some(request)) => request,
             Ok(None) => return,
             Err(error) => {
@@ -506,30 +537,83 @@ impl RepositoryView {
         };
         let generation = request.generation;
         let loading = self.runtime.graph_page(self.path.clone(), request);
+        self.history_job_id(cx);
+        let job = Rc::clone(&self.history_job);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_HISTORY, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
+            let outcome = loading.await;
+            match this.upgrade() {
+                Some(view) => {
+                    view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
+                }
+                None => finish_orphaned_history_job(&job, &jobs, &messages, cx),
             }
         })
         .detach();
     }
 
+    fn drop_retired_rows(&mut self, cx: &mut Context<Self>) {
+        if let Some(retired) = self.graph.take_retired() {
+            cx.background_executor().spawn(async move { drop(retired) }).detach();
+        }
+    }
+
+    fn history_job_id(&mut self, cx: &mut Context<Self>) -> u64 {
+        if let Some(id) = self.history_job.get() {
+            return id;
+        }
+        let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_HISTORY, cx));
+        self.history_job.set(Some(id));
+        id
+    }
+
+    fn sync_history_job(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.history_job.get() else {
+            return;
+        };
+        let settled = if self.graph.status() == GraphStatus::Failed {
+            Some(JobOutcome::Failed)
+        } else if self.graph.in_flight() {
+            None
+        } else {
+            Some(JobOutcome::Finished)
+        };
+        if settled.is_some() {
+            self.history_job.set(None);
+        }
+        let progress = match settled {
+            Some(outcome) => self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)),
+            None => self.graph.loaded_count().and_then(|count| {
+                self.jobs.update(cx, |jobs, cx| jobs.report(id, count, None, cx))
+            }),
+        };
+        if let Err(error) = progress {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+            });
+        }
+    }
+
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
-        match self.graph.apply(generation, outcome) {
-            PageEffect::Restart => {
-                self.graph.begin_reload();
-                self.load_page(cx);
-            }
+        let shown_before = self.graph.match_count(&self.graph_query);
+        let effect = self.graph.apply(generation, outcome);
+        self.drop_retired_rows(cx);
+        match effect {
+            PageEffect::Restart => self.restart_history(cx),
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                 self.report_history_failure(detail, cx)
+            }
+            PageEffect::Prepended => {
+                let added = self.graph.match_count(&self.graph_query).saturating_sub(shown_before);
+                let shifted = self.graph_scroll.offset().y - px(row_scroll_offset_px(added));
+                self.graph_scroll.set_offset(gpui::point(px(0.0), shifted));
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => self.restore_scroll(),
             PageEffect::Stale => {}
         }
+        self.sync_history_job(cx);
         cx.notify();
     }
 
@@ -689,18 +773,15 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return;
         };
-        let Some(sha) = data.ref_target(id).map(str::to_owned) else {
+        let Some(revision) = data.ref_target(id) else {
+            if data.names_ref(id) {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::REF_TARGET_UNAVAILABLE, Some(id.to_owned()), cx)
+                });
+            }
             return;
         };
-        let Some((_, parents)) = self.graph.locate(&sha) else {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::REF_COMMIT_NOT_LOADED, Some(id.to_owned()), cx)
-            });
-            return;
-        };
-        if self.select_commit(&sha, parents, SelectionGesture::Replace, cx) {
-            self.scroll_graph_to_sha(&sha);
-        }
+        self.reveal_commit(&revision, cx);
     }
 
     fn scroll_graph_to_sha(&mut self, sha: &str) {
@@ -774,6 +855,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return false;
         }
+        self.supersede_reveal();
         self.close_inspection();
         self.graph_menu = None;
         self.card.dismiss();
@@ -1216,11 +1298,15 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(status) => {
-                self.worktree_counts.insert(path, ChangeCounts::of_status(&status));
+                let counts = ChangeCounts::of_status(&status);
+                if self.worktree_counts.insert(path, counts) != Some(counts) {
+                    cx.notify();
+                }
             }
             Err(error) => match unavailable_reason(&error) {
                 Some(reason) if self.inspects(Path::new(&path)) => {
-                    self.inspected_working.mark_unavailable(reason)
+                    self.inspected_working.mark_unavailable(reason);
+                    cx.notify();
                 }
                 Some(_) => {}
                 None => self.messages.update(cx, |messages, cx| {
@@ -1228,7 +1314,6 @@ impl RepositoryView {
                 }),
             },
         }
-        cx.notify();
     }
 
     fn load_identity(&mut self, cx: &mut Context<Self>) {
@@ -1262,6 +1347,7 @@ impl RepositoryView {
         };
         let side = row.group;
         self.pending_file = Some(row.entry.title.clone());
+        self.supersede_reveal();
         self.clear_selection();
         self.load_working_diff(side, cx);
         cx.notify();
@@ -2195,14 +2281,111 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn reveal_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
-        let Some((_, parents)) = self.graph.locate(sha) else {
-            self.messages
-                .update(cx, |messages, cx| messages.push(copy::CODE_SEARCH_NOT_LOADED, None, cx));
+    fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
+        self.supersede_reveal();
+        if self.show_revealed(revision, cx) {
             return;
+        }
+        let known_snapshot = self.graph.snapshot().map(str::to_owned);
+        self.reveal_window(revision, known_snapshot, cx);
+    }
+
+    fn supersede_reveal(&mut self) {
+        self.reveal_generation += 1;
+        self.revealing = None;
+    }
+
+    fn reveal_window(
+        &mut self,
+        revision: &str,
+        known_snapshot: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.supersede_reveal();
+        let generation = self.reveal_generation;
+        self.revealing = Some(revision.to_owned());
+        let revealing =
+            self.runtime.reveal_commit(self.path.clone(), revision.to_owned(), known_snapshot);
+        let job = Rc::clone(&self.history_job);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        let revision = revision.to_owned();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_REVEALING_COMMIT, revealing, cx).await;
+            match this.upgrade() {
+                Some(view) => {
+                    view.update(cx, |view, cx| {
+                        view.apply_reveal(generation, &revision, outcome, cx)
+                    });
+                }
+                None => finish_orphaned_history_job(&job, &jobs, &messages, cx),
+            }
+        })
+        .detach();
+    }
+
+    fn apply_reveal(
+        &mut self,
+        generation: u64,
+        revision: &str,
+        outcome: Result<(String, RevealOutcome)>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.reveal_generation {
+            if self.revealing.is_none() {
+                if self.graph.staging() {
+                    self.load_page(cx);
+                }
+                self.sync_history_job(cx);
+            }
+            return;
+        }
+        self.revealing = None;
+        match outcome {
+            Ok((sha, RevealOutcome::Window(range))) if self.release_source(cx) => {
+                let effect = self.graph.show_window(range);
+                self.drop_retired_rows(cx);
+                match effect {
+                    PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
+                        self.report_history_failure(detail, cx)
+                    }
+                    PageEffect::Restart => {
+                        self.revealing = Some(revision.to_owned());
+                        self.restart_history(cx)
+                    }
+                    PageEffect::Applied | PageEffect::Stale | PageEffect::Prepended => {
+                        self.show_revealed(&sha, cx);
+                    }
+                }
+            }
+            Ok((_, RevealOutcome::Window(_))) => self.load_page(cx),
+            Ok((_, RevealOutcome::Unreachable)) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::COMMIT_UNREACHABLE, Some(revision.to_owned()), cx)
+                });
+                self.load_page(cx);
+            }
+            Err(error) => {
+                self.report_history_failure(error.to_string(), cx);
+                self.load_page(cx);
+            }
+        }
+        self.sync_history_job(cx);
+        cx.notify();
+    }
+
+    fn show_revealed(&mut self, sha: &str, cx: &mut Context<Self>) -> bool {
+        let Some((_, parents)) = self.graph.locate(sha) else {
+            return false;
         };
-        self.scroll_graph_to_sha(sha);
-        self.select_commit(sha, parents, SelectionGesture::Replace, cx);
+        if self.select_commit(sha, parents, SelectionGesture::Replace, cx) {
+            self.scroll_graph_to_sha(sha);
+        }
+        true
+    }
+
+    pub fn selected_commit(&self) -> Option<&str> {
+        self.graph_selected.as_deref()
     }
 
     fn begin_column_drag(&mut self, column: GraphColumn, pointer_x: f32, cx: &mut Context<Self>) {
@@ -2376,10 +2559,6 @@ impl RepositoryView {
 
     pub fn subview(&self) -> RepositorySubview {
         self.subview
-    }
-
-    pub fn selected_commit(&self) -> Option<&str> {
-        self.graph_selected.as_deref()
     }
 
     pub fn detail_sha(&self) -> Option<&str> {
@@ -3019,6 +3198,20 @@ fn workbench(
     column.child(bar).child(body).child(diff_handle).child(diff.flex_none().h(px(diff_height)))
 }
 
+fn finish_orphaned_history_job(
+    job: &Cell<Option<u64>>,
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    cx: &mut AsyncApp,
+) {
+    let Some(job) = job.take() else {
+        return;
+    };
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(job, JobOutcome::Cancelled, cx)) {
+        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+    }
+}
+
 async fn follow(
     view: &WeakEntity<RepositoryView>,
     messages: &Entity<MessageCentre>,
@@ -3073,6 +3266,8 @@ impl Render for RepositoryView {
             let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
             if self.graph.wants_more(window.end, viewport, &self.graph_query) {
                 self.load_page(cx);
+            } else if self.graph.wants_before(window.start, viewport, &self.graph_query) {
+                self.load_before(cx);
             }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;

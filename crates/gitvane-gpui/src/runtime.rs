@@ -26,10 +26,10 @@ use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    GraphPageRequest, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JobId,
-    JobProgress, MergeConflict, MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry,
-    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, SubmoduleInspection,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JobId, JobProgress, MergeConflict,
+    MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    RepositorySettings, RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -41,6 +41,9 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::history_reveal::{
+    RevealOutcome, index_page, locate_window, unreachable_commits,
+};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
@@ -55,7 +58,6 @@ use crate::model::{
 use crate::remote::RemoteRuntime;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
-const HISTORY_PROGRESS_POLL: std::time::Duration = std::time::Duration::from_millis(25);
 const WATCH_OPERATION: &str = "repository_watch";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
@@ -636,13 +638,24 @@ impl RepositoryRuntime {
     pub fn graph_page(&self, path: PathBuf, request: PageRequest) -> RuntimeFuture<GraphPage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let request = GraphPageRequest {
-                seed_filter: None,
-                pinned_sha: None,
-                cursor: request.cursor,
-                limit: request.limit,
-            };
-            session.read(path, ReadOperation::GraphPage { request }).await?.into_graph_page()
+            let read = |operation| session.read(path.clone(), operation);
+            index_page(&read, request.cursor.as_ref(), request.limit).await
+        })
+    }
+
+    pub fn reveal_commit(
+        &self,
+        path: PathBuf,
+        revision: String,
+        snapshot: Option<String>,
+    ) -> RuntimeFuture<(String, RevealOutcome)> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.read(path.clone(), operation);
+            let sha =
+                read(ReadOperation::ResolveRevision { revision }).await?.into_resolve_revision()?;
+            let outcome = locate_window(&read, snapshot.as_deref(), &sha).await?;
+            Ok((sha, outcome))
         })
     }
 
@@ -653,47 +666,8 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<String>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let started = session
-                .read(
-                    path.clone(),
-                    ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
-                )
-                .await?
-                .into_commit_index_status()?;
-            let mut unreachable = Vec::new();
-            for sha in shas {
-                loop {
-                    let complete = session
-                        .read(
-                            path.clone(),
-                            ReadOperation::CommitIndexProgress {
-                                snapshot: started.snapshot.clone(),
-                            },
-                        )
-                        .await?
-                        .into_commit_index_progress()?
-                        .is_complete;
-                    let position = session
-                        .read(
-                            path.clone(),
-                            ReadOperation::CommitPosition {
-                                snapshot: started.snapshot.clone(),
-                                sha: sha.clone(),
-                            },
-                        )
-                        .await?
-                        .into_commit_position()?;
-                    if position.is_some() {
-                        break;
-                    }
-                    if complete {
-                        unreachable.push(sha);
-                        break;
-                    }
-                    tokio::time::sleep(HISTORY_PROGRESS_POLL).await;
-                }
-            }
-            Ok(unreachable)
+            let read = |operation| session.read(path.clone(), operation);
+            unreachable_commits(&read, &shas).await
         })
     }
 

@@ -24,6 +24,18 @@ fn append_indexed_commits(
     store::append_indexed_commits(db, repo_id, snapshot, start, nodes, &layouts, &[])
 }
 
+fn lookup(db: &redb::Database, repo_id: &str, snapshot: &str, sha: &str) -> store::CommitPosition {
+    store::get_commit_position(db, repo_id, snapshot, sha).expect("position lookup")
+}
+
+fn position(db: &redb::Database, repo_id: &str, snapshot: &str, sha: &str) -> Option<u64> {
+    match lookup(db, repo_id, snapshot, sha) {
+        store::CommitPosition::Found(position) => Some(position),
+        store::CommitPosition::Absent => None,
+        store::CommitPosition::NotReady => panic!("position lookup is not ready"),
+    }
+}
+
 fn node(index: usize) -> CommitNode {
     let author = Signature {
         name: "Author".into(),
@@ -399,7 +411,7 @@ fn seed_complete_history(db: &store::StoreHandle, snapshot: &str, nodes: &[Commi
     }
     store::finish_repository_activity(db, "repo", snapshot, activity.len() as u64, &membership)
         .expect("finish activity");
-    store::begin_repository_activity_lines(db, "repo", snapshot, activity.len() as u64)
+    store::begin_repository_activity_lines(db, "repo", snapshot, activity.len() as u64, || Ok(()))
         .expect("begin lines");
     for (batch, chunk) in activity.chunks(store::COMMIT_INDEX_MAX_CHUNK).enumerate() {
         store::append_repository_activity_lines(
@@ -467,11 +479,7 @@ fn tip_update_keeps_rows_and_activity_records_outside_the_delta() {
     assert_eq!(surviving.nodes.len(), 1);
     assert_eq!(surviving.layout.len(), surviving.nodes.len());
     assert_eq!(surviving.layout[0].row, 1);
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "after", &original[0].sha, || Ok(()))
-            .expect("old tip position"),
-        Some(1)
-    );
+    assert_eq!(position(&db, "repo", "after", &original[0].sha), Some(1));
     assert!(
         store::repository_activity_ready(&db, "repo", "after", updated.len() as u64)
             .expect("activity ready")
@@ -544,11 +552,7 @@ fn rebasing_three_tip_commits_rewrites_only_three_rows() {
     assert_eq!(days[0].commits, updated.len() as u64);
     assert_eq!(days[0].additions, original.len() as u64 + REWRITTEN as u64);
     assert_eq!(days[0].deletions, original.len() as u64 + 2 * REWRITTEN as u64);
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "after", &original[REWRITTEN].sha, || Ok(()))
-            .expect("surviving position"),
-        Some(REWRITTEN as u64)
-    );
+    assert_eq!(position(&db, "repo", "after", &original[REWRITTEN].sha), Some(REWRITTEN as u64));
     let actual = store::get_commit_index_order(&db, "repo", "after").expect("rewritten order");
     assert_eq!(actual.len(), stored.len());
     let rewritten_order = rewritten.iter().map(|node| node.sha.clone()).collect::<Vec<_>>();
@@ -616,11 +620,7 @@ fn middle_inserts_in_large_history_write_only_new_rows_and_activity() {
             get_commit_range(&db, "repo", next_snapshot, ordinal as u64, 1).expect("inserted row");
         assert_eq!(range.nodes.len(), 1);
         assert_eq!(range.nodes[0].sha, inserted.sha);
-        assert_eq!(
-            store::get_commit_position(&db, "repo", next_snapshot, &inserted.sha, || Ok(()))
-                .expect("inserted position"),
-            Some(ordinal as u64)
-        );
+        assert_eq!(position(&db, "repo", next_snapshot, &inserted.sha), Some(ordinal as u64));
         assert!(
             store::repository_activity_ready(&db, "repo", next_snapshot, current.len() as u64)
                 .expect("activity ready")
@@ -928,7 +928,8 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(members.len(), commits.len());
     store::finish_repository_activity(&db, "repo", "first", 2, &members).expect("complete");
     assert_eq!(
-        store::begin_repository_activity_lines(&db, "repo", "first", 2).expect("begin lines"),
+        store::begin_repository_activity_lines(&db, "repo", "first", 2, || Ok(()))
+            .expect("begin lines"),
         (0, false)
     );
     store::append_repository_activity_lines(&db, "repo", "first", 0, &commits)
@@ -936,7 +937,7 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     store::finish_repository_activity_lines(&db, "repo", "first", 2, || Ok(()))
         .expect("finish lines");
     assert_eq!(
-        store::begin_repository_activity(&db, "repo", "first", 2).expect("resume"),
+        store::begin_repository_activity(&db, "repo", "first", 2, || Ok(())).expect("resume"),
         (2, true)
     );
     let (coverage, days) = store::get_repository_activity_days(&db, "repo", "first", 1, 1)
@@ -990,7 +991,8 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(retained.len(), 1);
     store::finish_repository_activity(&db, "repo", "second", 1, &retained)
         .expect("reconcile rewrite");
-    store::begin_repository_activity_lines(&db, "repo", "second", 1).expect("begin second lines");
+    store::begin_repository_activity_lines(&db, "repo", "second", 1, || Ok(()))
+        .expect("begin second lines");
     store::append_repository_activity_lines(&db, "repo", "second", 0, &commits[1..])
         .expect("append second lines");
     store::finish_repository_activity_lines(&db, "repo", "second", 1, || Ok(()))
@@ -1043,7 +1045,8 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(members.len(), 2);
     store::finish_repository_activity(&db, "repo", "third", 2, &members)
         .expect("incremental completion");
-    store::begin_repository_activity_lines(&db, "repo", "third", 2).expect("begin third lines");
+    store::begin_repository_activity_lines(&db, "repo", "third", 2, || Ok(()))
+        .expect("begin third lines");
     store::append_repository_activity_lines(&db, "repo", "third", 0, &commits[1..])
         .expect("append retained lines");
     store::append_repository_activity_lines(&db, "repo", "third", 1, std::slice::from_ref(&third))
@@ -1588,63 +1591,43 @@ fn json_bounded_ranges_return_ordered_prefixes_and_preserve_metadata() {
 }
 
 #[test]
-fn positions_are_snapshot_scoped_and_legacy_fallback_is_cancellable() {
+fn positions_are_snapshot_scoped_and_a_cold_or_legacy_index_is_not_ready_rather_than_an_error() {
     use redb::TableDefinition;
+    use sha2::{Digest, Sha256};
+    const POPULATION: usize = 5_002;
     let directory = tempfile::tempdir().expect("directory");
     let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    let never_begun = lookup(&db, "repo", "one", &node(1).sha);
+    assert_eq!(never_begun, store::CommitPosition::NotReady);
     begin_commit_index(&db, "repo", "one").expect("begin");
-    let nodes: Vec<_> = (0..5_002).map(node).collect();
+    assert_eq!(lookup(&db, "repo", "one", &node(1).sha), store::CommitPosition::Absent);
+    let nodes: Vec<_> = (0..POPULATION).map(node).collect();
+    assert_eq!(nodes.len(), POPULATION);
     append_indexed_commits(&db, "repo", "one", 0, &nodes).expect("append");
-    let mut checks = 0;
     assert_eq!(
-        store::get_commit_position(&db, "repo", "one", &node(5_001).sha, || {
-            checks += 1;
-            Ok(())
-        })
-        .expect("reverse lookup"),
-        Some(5_001)
+        lookup(&db, "repo", "one", &node(POPULATION - 1).sha),
+        store::CommitPosition::Found(POPULATION as u64 - 1)
     );
-    assert!(checks <= 3);
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "one", &node(9_999).sha, || Ok(()))
-            .expect("not indexed"),
-        None
-    );
-    assert!(store::get_commit_position(&db, "repo", "stale", &node(1).sha, || Ok(())).is_err());
+    assert_eq!(lookup(&db, "repo", "one", &node(9_999).sha), store::CommitPosition::Absent);
+    assert_eq!(lookup(&db, "repo", "stale", &node(1).sha), store::CommitPosition::NotReady);
+    let digest = Sha256::digest(b"repo");
+    let positions = TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v3");
+    let write = db.begin_write().expect("uncovered write");
+    {
+        let mut table = write.open_table(positions).expect("positions");
+        table.insert((&digest[..], ""), 0).expect("uncovered sentinel");
+    }
+    write.commit().expect("uncovered fixture");
+    assert_eq!(lookup(&db, "repo", "one", &node(9_999).sha), store::CommitPosition::NotReady);
     let write = db.begin_write().expect("legacy write");
-    write
-        .delete_table(TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v3"))
-        .expect("remove additive table");
+    write.delete_table(positions).expect("remove additive table");
     write.commit().expect("legacy fixture");
-    let mut checkpoints = 0;
-    let cancelled = store::get_commit_position(&db, "repo", "one", &node(5_001).sha, || {
-        checkpoints += 1;
-        if checkpoints == 10 {
-            Err(shared_errors::Error::Validation { reason: "cancel lookup".into() })
-        } else {
-            Ok(())
-        }
-    })
-    .expect_err("cancel legacy scan");
-    assert!(cancelled.to_string().contains("cancel lookup"));
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "one", &node(5_001).sha, || Ok(()))
-            .expect("legacy second chunk"),
-        Some(5_001)
-    );
+    assert_eq!(lookup(&db, "repo", "one", &node(5_001).sha), store::CommitPosition::NotReady);
     begin_commit_index(&db, "repo", "two").expect("reset");
     append_indexed_commits(&db, "repo", "two", 0, &[node(7)]).expect("new generation");
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "two", &node(5_001).sha, || Ok(()))
-            .expect("old SHA absent"),
-        None
-    );
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "two", &node(7).sha, || Ok(()))
-            .expect("new position"),
-        Some(0)
-    );
-    assert!(store::get_commit_position(&db, "repo", "one", &node(7).sha, || Ok(())).is_err());
+    assert_eq!(position(&db, "repo", "two", &node(5_001).sha), None);
+    assert_eq!(position(&db, "repo", "two", &node(7).sha), Some(0));
+    assert_eq!(lookup(&db, "repo", "one", &node(7).sha), store::CommitPosition::NotReady);
 }
 
 #[test]
@@ -1677,15 +1660,8 @@ fn finishing_a_shorter_index_removes_reverse_tail_and_its_byte_charge() {
     write.commit().expect("fixture");
     finish_commit_index(&db, "repo", "s").expect("finish");
     while store::cleanup_commit_index_batch(&db, "repo", "s").expect("bounded cleanup") {}
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "s", &node(2).sha, || Ok(())).expect("tail gone"),
-        None
-    );
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "s", &node(0).sha, || Ok(()))
-            .expect("head remains"),
-        Some(0)
-    );
+    assert_eq!(position(&db, "repo", "s", &node(2).sha), None);
+    assert_eq!(position(&db, "repo", "s", &node(0).sha), Some(0));
     let read = db.begin_read().expect("read");
     let positions = read
         .open_table(TableDefinition::<(&[u8], &str), u64>::new("commit_index_positions_v3"))
@@ -1745,15 +1721,8 @@ fn reset_reuses_physical_rows_and_cleanup_is_bounded_and_restartable() {
     assert!(get_commit_range(&db, "repo", "old", 0, 1).is_err());
     assert!(get_commit_range(&db, "repo", "new", 0, 1).expect("empty generation").nodes.is_empty());
     append_indexed_commits(&db, "repo", "new", 0, &[node(999)]).expect("replace first");
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "new", &node(0).sha, || Ok(())).expect("stale SHA"),
-        None
-    );
-    assert_eq!(
-        store::get_commit_position(&db, "repo", "new", &node(699).sha, || Ok(()))
-            .expect("stale tail"),
-        None
-    );
+    assert_eq!(position(&db, "repo", "new", &node(0).sha), None);
+    assert_eq!(position(&db, "repo", "new", &node(699).sha), None);
     finish_commit_index(&db, "repo", "new").expect("publish completion");
     assert!(store::cleanup_commit_index_batch(&db, "repo", "new").expect("first batch"));
     {

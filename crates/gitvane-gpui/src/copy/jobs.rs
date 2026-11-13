@@ -21,3 +21,7 @@ pub const JOB_QUIT_DRAIN: &str = "Closing GitVane";
 pub const QUIT_DRAIN_FAILED: &str = "GitVane could not finish closing its work";
 pub const QUIT_DEACTIVATE_FAILED: &str = "dashboard deactivation did not complete";
 pub const FORCE_QUIT: &str = "Force quit";
+
+pub fn count_label(completed: u32) -> String {
+    format!("{completed}")
+}

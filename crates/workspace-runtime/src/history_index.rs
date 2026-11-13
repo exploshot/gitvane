@@ -31,6 +31,7 @@ const BATCH_SIZE: usize = 256;
 const LINE_BATCH_SIZE: u32 = 1_024;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
 const INDEX_STOPPED: &str = "history indexing was cancelled";
+const HISTORY_WORKER_PANICKED: &str = "history worker panicked";
 const PIN_WORKER_PANICKED: &str = "pinned layout worker panicked";
 const FAILURE_SEPARATOR: &str = "; ";
 const OWNER_BYTES: usize = 512;
@@ -93,6 +94,13 @@ impl HistoryAdmission {
         scope.validate_repository_admission(&admission)?;
         Ok(Self { scope, admission, owner })
     }
+    pub(crate) fn already_validated(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        owner: HistoryOwner,
+    ) -> Self {
+        Self { scope, admission, owner }
+    }
     pub fn repository_key(&self) -> &std::path::Path {
         self.admission.canonical()
     }
@@ -100,6 +108,26 @@ impl HistoryAdmission {
         self.scope.validate_repository_admission(&self.admission)
     }
 }
+fn drive_history_operation<F>(runtime: &tokio::runtime::Handle, operation: F) -> Option<Result<()>>
+where
+    F: std::future::Future<Output = Result<()>> + Send + 'static,
+{
+    if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread {
+        return Some(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| invalid(error.to_string()))
+                .and_then(|private_runtime| private_runtime.block_on(operation)),
+        );
+    }
+    match runtime.block_on(runtime.spawn(operation)) {
+        Ok(outcome) => Some(outcome),
+        Err(joined) if joined.is_panic() => Some(Err(invalid(HISTORY_WORKER_PANICKED))),
+        Err(_) => None,
+    }
+}
+
 async fn run_history_operation<F>(
     scheduler: &GitScheduler,
     kind: GitOperationKind,
@@ -1607,13 +1635,18 @@ impl HistoryIndexService {
         self.layout_validation_reads.load(Ordering::Acquire)
     }
 
-    fn validate(&self, admission: &HistoryAdmission) -> Result<()> {
+    fn accepts(&self, admission: &HistoryAdmission) -> Result<()> {
         if self.stopped.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
         }
         if !Arc::ptr_eq(&self.scope, &admission.scope) {
             return Err(Error::RepositoryNotInSession { path: None });
         }
+        Ok(())
+    }
+
+    fn validate(&self, admission: &HistoryAdmission) -> Result<()> {
+        self.accepts(admission)?;
         admission.checkpoint()
     }
 
@@ -1791,6 +1824,7 @@ impl HistoryIndexService {
                         }
                     }
                     let worker_cancel = Arc::clone(&cancel);
+                    let operation_cancel = Arc::clone(&cancel);
                     let worker_failure = Arc::clone(&failure);
                     let index_work = IndexWork {
                         snapshot,
@@ -1814,31 +1848,23 @@ impl HistoryIndexService {
                         index_snapshot(index_work, admission, context)
                     };
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let operation = async {
+                        let operation = async move {
                             run_history_operation(
                                 &scheduler,
                                 GitOperationKind::BackgroundRead,
                                 admission,
-                                &worker_cancel,
+                                &operation_cancel,
                                 work,
                             )
                             .await
                         };
-                        if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread
-                        {
-                            tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()
-                                .map_err(|error| invalid(error.to_string()))?
-                                .block_on(operation)
-                        } else {
-                            runtime.block_on(operation)
-                        }
+                        drive_history_operation(&runtime, operation)
                     }));
                     let mut error = match outcome {
-                        Ok(Ok(())) => None,
-                        Ok(Err(error)) => Some(error),
-                        Err(_) => Some(invalid("history worker panicked")),
+                        Ok(Some(Ok(()))) => None,
+                        Ok(Some(Err(error))) => Some(error),
+                        Ok(None) => return,
+                        Err(_) => Some(invalid(HISTORY_WORKER_PANICKED)),
                     };
                     if error.is_some()
                         && let Err(validation_error) = validated_layouts
@@ -2147,7 +2173,7 @@ impl HistoryIndexService {
         }
         let mut entries =
             self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-        self.validate(admission)?;
+        self.accepts(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
         let own_key =
             owned_entry(&entries, admission, &canonical_repo, snapshot)?.store_key.clone();
@@ -2286,7 +2312,6 @@ impl HistoryIndexService {
                 )?
             }
         };
-        entry.authority.checkpoint()?;
         self.validate(admission)?;
         Ok(range)
     }
@@ -2433,36 +2458,26 @@ impl HistoryIndexService {
     where
         C: FnMut() -> Result<()>,
     {
-        self.validate(admission)?;
+        self.accepts(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
         let (key, cancel, authority) = {
             let entries =
                 self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
             let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
-            entry.authority.checkpoint()?;
             if let Some(error) =
                 entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
             {
                 return Err(error.clone());
             }
-            entry.authority.checkpoint()?;
             (entry.store_key.clone(), Arc::clone(&entry.cancel), entry.authority.clone())
         };
-        let mut checks = 0usize;
-        let position = store::get_commit_position(&self.db, &key, snapshot, sha, || {
-            if self.stopped.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
-                return Err(invalid(INDEX_STOPPED));
-            }
-            let validate = checks.is_multiple_of(GRANT_CHECK_INTERVAL);
-            checks = checks.wrapping_add(1);
-            if validate {
-                self.validate(admission)?;
-                authority.checkpoint()?;
-                checkpoint()?;
-            }
-            Ok(())
-        })?;
-        self.validate(admission)?;
+        let position = match store::get_commit_position(&self.db, &key, snapshot, sha)? {
+            store::CommitPosition::Found(position) => Some(position),
+            store::CommitPosition::Absent | store::CommitPosition::NotReady => None,
+        };
+        if cancel.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
         authority.checkpoint()?;
         checkpoint()?;
         Ok(position)

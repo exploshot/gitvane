@@ -193,9 +193,10 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
     let body = if props.model.is_filtered_out(props.query) {
         searched_empty_state(copy::HISTORY_NO_MATCHES, GRAPH_NO_MATCHES_SELECTOR).into_any_element()
     } else if props.model.is_empty() {
-        empty_state(props.model.status().line(), None, GRAPH_EMPTY_SELECTOR)
-            .p_3()
-            .into_any_element()
+        match props.model.status().line() {
+            Some(line) => empty_state(line, None, GRAPH_EMPTY_SELECTOR).p_3().into_any_element(),
+            None => div().flex_1().into_any_element(),
+        }
     } else {
         list(props, handlers).into_any_element()
     };
@@ -208,11 +209,11 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .child(graph_column_header(props.columns, handlers.on_column))
         .children(working)
         .child(body)
-        .child(
+        .children(props.model.status_line(props.query).map(|line| {
             div()
                 .debug_selector(|| GRAPH_STATUS_SELECTOR.to_owned())
                 .px(px(theme::PANEL_PADDING_X_PX))
                 .py_1()
-                .child(muted_text(props.model.status_line(props.query))),
-        )
+                .child(muted_text(line))
+        }))
 }

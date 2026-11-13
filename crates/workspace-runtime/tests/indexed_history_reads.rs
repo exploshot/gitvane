@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{
@@ -13,6 +14,9 @@ use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
+use workspace_runtime::history_reveal::{
+    REVEAL_WINDOW_ROWS, RevealOutcome, locate_window, open_index,
+};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
     ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read, execute_read,
@@ -22,6 +26,12 @@ use workspace_runtime::repository_scope::{
 };
 
 const COMMITS: usize = 12;
+const REVEAL_LATENCY_BUDGET: Duration = Duration::from_millis(10);
+const REVEAL_HISTORY_LENGTHS: [usize; 2] = [10_000, 100_000];
+const INDEX_SETTLE: Duration = Duration::from_secs(300);
+const REVEAL_LATENCY_SAMPLES: usize = 9;
+const REVEAL_READS_PER_LOCATE: usize = 2;
+const LARGE_BASE_TIMESTAMP: u64 = 1_500_000_000;
 const SETTLE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 const ABSENT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -103,14 +113,44 @@ struct Fixture {
 
 impl Fixture {
     fn build() -> Self {
+        Self::assemble(|path| {
+            for index in 0..COMMITS {
+                git(path, &["commit", "--allow-empty", "-m", &format!("commit {index}")]);
+            }
+        })
+    }
+
+    fn build_large(commits: usize) -> Self {
+        Self::assemble(|path| {
+            let mut stream = String::new();
+            for index in 0..commits {
+                let message = format!("commit {index}");
+                stream.push_str(&format!(
+                    "commit refs/heads/main\ncommitter Indexed <indexed@example.test> {} +0000\ndata {}\n{message}\n\n",
+                    LARGE_BASE_TIMESTAMP + index as u64,
+                    message.len()
+                ));
+            }
+            let mut importer = Command::new("git")
+                .arg("-C")
+                .arg(path)
+                .args(["fast-import", "--quiet"])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            importer.stdin.take().unwrap().write_all(stream.as_bytes()).unwrap();
+            assert!(importer.wait().unwrap().success());
+            git(path, &["reset", "--hard", "main"]);
+        })
+    }
+
+    fn assemble(populate: impl FnOnce(&Path)) -> Self {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().canonicalize().unwrap();
         git(&path, &["init", "-b", "main"]);
         git(&path, &["config", "user.name", "Indexed fixture"]);
         git(&path, &["config", "user.email", "indexed@example.test"]);
-        for index in 0..COMMITS {
-            git(&path, &["commit", "--allow-empty", "-m", &format!("commit {index}")]);
-        }
+        populate(&path);
         let scope = Arc::new(RepositoryScope::default());
         scope
             .grant_repository_identity(
@@ -549,7 +589,7 @@ impl Drop for ResumeOnDrop {
 }
 
 async fn local_completed(fixture: &Fixture, snapshot: &str) -> HistoryIndexStatus {
-    let deadline = Instant::now() + SETTLE;
+    let deadline = Instant::now() + INDEX_SETTLE;
     loop {
         let status = fixture
             .read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
@@ -1340,4 +1380,72 @@ async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
         )
         .await;
     assert!(progress.is_ok(), "the prefix-colliding owner keeps its snapshot");
+}
+
+#[tokio::test]
+async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() {
+    let mut measured = Vec::new();
+    for commits in REVEAL_HISTORY_LENGTHS {
+        let fixture = Fixture::build_large(commits);
+        let read = |operation| fixture.read(operation);
+        let snapshot = open_index(&read).await.unwrap();
+        let completed = local_completed(&fixture, &snapshot).await;
+        assert_eq!(completed.indexed_count, commits as u64);
+        let middle = revision_at(&fixture.path, &format!("HEAD~{}", commits / 2));
+        let warm = locate_window(&read, Some(&snapshot), &middle).await.unwrap();
+        assert!(matches!(warm, RevealOutcome::Window(_)));
+        let reads = AtomicUsize::new(0);
+        let counted = |operation| {
+            reads.fetch_add(1, Ordering::SeqCst);
+            fixture.read(operation)
+        };
+        let mut samples = Vec::with_capacity(REVEAL_LATENCY_SAMPLES);
+        let mut outcome = warm;
+        for _ in 0..REVEAL_LATENCY_SAMPLES {
+            let started = Instant::now();
+            let resolved = read(ReadOperation::ResolveRevision { revision: middle.clone() })
+                .await
+                .unwrap()
+                .into_resolve_revision()
+                .unwrap();
+            outcome = locate_window(&counted, Some(&snapshot), &resolved).await.unwrap();
+            samples.push(started.elapsed());
+        }
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            REVEAL_LATENCY_SAMPLES * REVEAL_READS_PER_LOCATE,
+            "a warm reveal reads one position and one window at {commits} commits"
+        );
+        let RevealOutcome::Window(range) = outcome else {
+            panic!("an indexed commit must resolve to a window");
+        };
+        assert_eq!(range.nodes.len(), REVEAL_WINDOW_ROWS as usize, "the window must be full");
+        assert!(range.nodes.iter().any(|node| node.sha == middle));
+        samples.sort();
+        let median = samples[samples.len() / 2];
+        let slowest = samples[samples.len() - 1];
+        assert!(
+            median <= REVEAL_LATENCY_BUDGET && slowest <= REVEAL_LATENCY_BUDGET,
+            "median {median:?} and slowest {slowest:?} of {REVEAL_LATENCY_SAMPLES} resolve plus window reads at {commits} commits, budget {REVEAL_LATENCY_BUDGET:?}"
+        );
+        measured.push(commits);
+    }
+    assert_eq!(measured, REVEAL_HISTORY_LENGTHS, "every history length must be measured");
+}
+
+#[tokio::test]
+async fn revealing_an_absent_commit_over_a_complete_index_is_unreachable() {
+    let fixture = Fixture::build();
+    let read = |operation| fixture.read(operation);
+    let snapshot = open_index(&read).await.unwrap();
+    local_completed(&fixture, &snapshot).await;
+    let outcome = locate_window(&read, Some(&snapshot), ABSENT_SHA).await.unwrap();
+    assert!(matches!(outcome, RevealOutcome::Unreachable));
+}
+
+fn revision_at(path: &Path, revision: &str) -> String {
+    let output =
+        Command::new("git").arg("-C").arg(path).args(["rev-parse", revision]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }

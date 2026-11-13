@@ -58,7 +58,7 @@ use crate::model::{
     ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
     WorkingMutation, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeRowView,
     remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    unavailable_reason, watch_start_effect, worktree_rows, worktree_status_targets,
+    watch_start_effect, worktree_rows, worktree_status_targets,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,

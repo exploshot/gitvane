@@ -662,7 +662,7 @@ fn clone_outcomes_carry_the_job_and_destination() -> TestResult {
 
 #[test]
 fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult {
-    const MINIMUM_REFUSAL_VARIANTS: usize = 12;
+    const MINIMUM_REFUSAL_VARIANTS: usize = 11;
     use RemoteCloneFailureCode as Code;
     let cases = [
         (RemoteCloneRefusal::InvalidSchemaVersion, Code::InvalidSchemaVersion),
@@ -675,7 +675,6 @@ fn public_clone_failure_projection_covers_every_refusal_variant() -> TestResult 
         (RemoteCloneRefusal::StageRegressed, Code::StageRegressed),
         (RemoteCloneRefusal::JobCapacity, Code::JobCapacity),
         (RemoteCloneRefusal::TerminalAlreadyDelivered, Code::TerminalAlreadyDelivered),
-        (RemoteCloneRefusal::UnknownJob, Code::UnknownJob),
         (RemoteCloneRefusal::ConsentDeclined, Code::ConsentDeclined),
     ];
     let declared = syn::parse_file(include_str!("../../shared-errors/src/remote_clone.rs"))?

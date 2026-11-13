@@ -51,10 +51,10 @@ use crate::model::{
     DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn,
     GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus,
     HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
-    InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction,
-    ManagementModel, ManagementTab, MenuAction, MenuChoice, OperationsModel, PageEffect,
-    PageRequest, PurgeAction, RefRowView, RefSectionKind, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewModel,
+    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, OperationsModel,
+    PageEffect, PageRequest, PurgeAction, RefRowView, RefSectionKind, RemoteHostState,
+    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
     SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
@@ -104,6 +104,7 @@ mod host;
 mod insights;
 mod integrations;
 mod issues;
+mod local_review;
 mod management;
 mod operations;
 mod pull_request_preview;
@@ -255,6 +256,7 @@ pub struct RepositoryView {
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
+    local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
@@ -411,6 +413,7 @@ impl RepositoryView {
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx.focus_handle()),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
+            local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
@@ -758,6 +761,7 @@ impl RepositoryView {
         self.issues.close();
         self.stack.close();
         self.repository_pull_requests.close();
+        self.local_review.close();
         self.insights.close();
     }
 

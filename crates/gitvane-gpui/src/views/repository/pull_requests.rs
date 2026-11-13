@@ -48,6 +48,7 @@ impl RepositoryView {
                 self.repository_pull_requests.local_form_mut().focus(Some(field));
             }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
+            RepositoryPullRequestsAction::OpenLocal(index) => self.open_local_review(index, cx),
         }
         cx.notify();
     }
@@ -193,6 +194,9 @@ impl RepositoryView {
     }
 
     fn pull_requests_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.local_review_key(event, cx) {
+            return;
+        }
         let Some(field) = self.repository_pull_requests.local_form().focused() else {
             if event.keystroke.key == KEY_ESCAPE {
                 self.show_history(cx);
@@ -254,6 +258,7 @@ impl RepositoryView {
             },
             &self.pull_requests_handler(cx),
         )
+        .children(self.local_review_panel(cx))
         .track_focus(&self.pull_requests_focus)
         .on_mouse_down(
             MouseButton::Left,

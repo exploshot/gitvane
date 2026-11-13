@@ -722,6 +722,11 @@ pub const DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: DISCARD_CANCEL_ID,
     selector: DISCARD_CONFIRM_SELECTOR,
 };
+pub const LOCAL_REVIEW_MERGE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: LOCAL_REVIEW_MERGE_CONFIRM_ID,
+    cancel_id: LOCAL_REVIEW_MERGE_CANCEL_ID,
+    selector: LOCAL_REVIEW_MERGE_CONFIRM_SELECTOR,
+};
 pub const REBASE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: REBASE_ABORT_CONFIRM_ID,
     cancel_id: REBASE_ABORT_CANCEL_ID,
@@ -1075,6 +1080,22 @@ pub fn local_pull_request_field_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_LOCAL_FIELD_PREFIX}{index}"))
 }
 
+pub fn local_pull_request_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_LOCAL_ROW_PREFIX}{index}"))
+}
+
+pub fn local_review_field_id(index: usize) -> SharedString {
+    SharedString::from(format!("{LOCAL_REVIEW_FIELD_PREFIX}{index}"))
+}
+
+pub fn local_review_thread_id(index: usize) -> SharedString {
+    SharedString::from(format!("{LOCAL_REVIEW_THREAD_PREFIX}{index}"))
+}
+
+pub fn local_review_resolve_id(index: usize) -> SharedString {
+    SharedString::from(format!("{LOCAL_REVIEW_RESOLVE_PREFIX}{index}"))
+}
+
 pub fn layer_field_id(label: &str) -> SharedString {
     SharedString::from(format!("{LAYER_FIELD_PREFIX}{label}"))
 }
@@ -1377,6 +1398,21 @@ const REPO_PR_LOCAL_FIELD_PREFIX: &str = "repo-pr-local-field-";
 pub const PR_SHOW_ALL_ID: &str = "pr-show-all";
 pub const PR_SHOW_ALL_SELECTOR: &str = "pr-show-all";
 pub const REPO_PR_LOCAL_CREATE_SELECTOR: &str = "repo-pr-local-create";
+const REPO_PR_LOCAL_ROW_PREFIX: &str = "repo-pr-local-row-";
+pub const LOCAL_REVIEW_PANEL_SELECTOR: &str = "local-review-panel";
+pub const LOCAL_REVIEW_CHECK_SELECTOR: &str = "local-review-check";
+pub const LOCAL_REVIEW_CLOSE_ID: &str = "local-review-close";
+pub const LOCAL_REVIEW_ADVANCE_ID: &str = "local-review-advance";
+pub const LOCAL_REVIEW_RUN_CHECKS_ID: &str = "local-review-run-checks";
+pub const LOCAL_REVIEW_MERGE_ID: &str = "local-review-merge";
+pub const LOCAL_REVIEW_SQUASH_ID: &str = "local-review-squash";
+pub const LOCAL_REVIEW_SEND_REPLY_ID: &str = "local-review-send-reply";
+pub const LOCAL_REVIEW_MERGE_CONFIRM_SELECTOR: &str = "local-review-merge-confirmation";
+pub const LOCAL_REVIEW_MERGE_CONFIRM_ID: &str = "local-review-merge-confirm";
+pub const LOCAL_REVIEW_MERGE_CANCEL_ID: &str = "local-review-merge-cancel";
+const LOCAL_REVIEW_FIELD_PREFIX: &str = "local-review-field-";
+const LOCAL_REVIEW_THREAD_PREFIX: &str = "local-review-thread-";
+const LOCAL_REVIEW_RESOLVE_PREFIX: &str = "local-review-resolve-";
 pub const PR_PREVIEW_PANEL_SELECTOR: &str = "pr-preview-panel";
 pub const PR_PREVIEW_OPEN_ID: &str = "pr-preview-open";
 pub const PR_PREVIEW_APPROVE_ID: &str = "pr-preview-approve";

@@ -76,6 +76,8 @@ use crate::model::{
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
 
+mod local_review;
+
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";

@@ -2,13 +2,13 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, section_title, text_action,
+    ActionHandler, action_button, action_click, muted_text, pressable, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_CREATE_SELECTOR, REPO_PR_LOCAL_FORM_SELECTOR,
     REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
-    REPO_PR_SYNC_ID, local_pull_request_field_id,
+    REPO_PR_SYNC_ID, local_pull_request_field_id, local_pull_request_row_id,
 };
 use crate::model::{
     CiInsightsBody, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -45,7 +45,21 @@ fn list(
     }))
 }
 
-fn local_row(row: &LocalRowView) -> Div {
+fn local_row(index: usize, row: &LocalRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
+    let id = local_pull_request_row_id(index);
+    let selector = id.clone();
+    div().child(
+        pressable(
+            local_row_body(row),
+            id,
+            true,
+            action_click(on_action, RepositoryPullRequestsAction::OpenLocal(index)),
+        )
+        .debug_selector(move || selector.to_string()),
+    )
+}
+
+fn local_row_body(row: &LocalRowView) -> Div {
     div()
         .flex()
         .flex_col()
@@ -101,7 +115,7 @@ fn local_list(
         .child(if rows.is_empty() {
             empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
         } else {
-            row_list(rows.iter().map(local_row))
+            row_list(rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)))
         })
         .child(local_form(form, on_action))
 }

@@ -79,6 +79,7 @@ pub fn repository_settings_panel(
     tab: RepositorySettingsTab,
     body: Option<&RepositorySettingsBody>,
     confirmation: Option<ManagementConfirmation>,
+    sections: Option<Div>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     let page = div()
@@ -96,7 +97,8 @@ pub fn repository_settings_panel(
                 Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
             )
         }))
-        .children(body.map(|body| section(tab, body, on_action)));
+        .children(body.map(|body| section(tab, body, on_action)))
+        .children(sections);
     settings_shell(
         copy::REPO_SETTINGS_TITLE,
         None::<Vec<AnyElement>>,

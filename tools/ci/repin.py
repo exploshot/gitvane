@@ -35,6 +35,8 @@ REQUIRED_ADDITIONAL_TARGETS = (
     ('agents', 'conflict_delivery'),
     ('gitvane-gpui', 'pull_request_card'),
     ('gitvane-gpui', 'window_placement'),
+    ('gitvane-gpui', 'dependency_placement'),
+    ('gitvane-gpui', 'splitter_paint'),
 )
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',

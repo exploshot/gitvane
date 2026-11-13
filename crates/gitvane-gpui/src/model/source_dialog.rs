@@ -5,7 +5,10 @@ use shared_types::endpoint::{RepositoryEndpoint, repository_endpoint_uri};
 use shared_types::remote_clone::{
     CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
 };
-use shared_types::remote_connect::{USER_BYTES, ssh_label, valid_ssh_host};
+use shared_types::remote_connect::{
+    REMOTE_HOME_ALIAS, RemoteDirectoryEntry, RemoteDirectoryListing, RemoteDirectoryRequest,
+    RemoteEntryKind, SSH_CONFIG_PORT, SshConfigHost, USER_BYTES, ssh_label, valid_ssh_host,
+};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 
 use super::form_focus::FieldFocus;
@@ -21,7 +24,10 @@ const USER_PARAMETER: &str = "?user=";
 const LABEL_PARAMETER: &str = "&label=";
 const PERCENT_PREFIX: char = '%';
 const UNRESERVED: [char; 4] = ['-', '_', '.', '~'];
-const FIELD_COUNT: usize = 7;
+const FIELD_COUNT: usize = 8;
+const HOST_FIELDS: [SourceField; 1] = [SourceField::Search];
+const DETAIL_FIELDS: [SourceField; 2] = [SourceField::Path, SourceField::Label];
+const ROOT_PATH: &str = "/";
 const CLONE_FIELDS: [SourceField; 2] = [SourceField::Url, SourceField::Destination];
 const REMOTE_FIELDS: [SourceField; 5] = [
     SourceField::Host,
@@ -61,6 +67,13 @@ impl SourceKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteStep {
+    Hosts,
+    Details,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceField {
     Url,
     Destination,
@@ -69,6 +82,7 @@ pub enum SourceField {
     Port,
     Path,
     Label,
+    Search,
 }
 
 impl SourceField {
@@ -81,6 +95,7 @@ impl SourceField {
             Self::Port => copy::REMOTE_PORT,
             Self::Path => copy::REMOTE_PATH,
             Self::Label => copy::REMOTE_LABEL,
+            Self::Search => copy::REMOTE_SEARCH,
         }
     }
 
@@ -93,6 +108,7 @@ impl SourceField {
             Self::Port => copy::REMOTE_PORT_PLACEHOLDER,
             Self::Path => copy::REMOTE_PATH_PLACEHOLDER,
             Self::Label => copy::REMOTE_LABEL_PLACEHOLDER,
+            Self::Search => copy::REMOTE_SEARCH_PLACEHOLDER,
         }
     }
 
@@ -105,6 +121,7 @@ impl SourceField {
             Self::Port => "port",
             Self::Path => "path",
             Self::Label => "label",
+            Self::Search => "search",
         }
     }
 }
@@ -115,13 +132,22 @@ pub enum SourceDialogAction {
     Browse,
     Submit,
     Cancel,
+    SelectHost(usize),
+    EnterManual,
+    BackToHosts,
+    ListDirectory,
+    OpenDirectory(usize),
+    ParentDirectory,
 }
 
 #[derive(Debug, Clone)]
 pub struct SourceForm {
     kind: SourceKind,
+    step: RemoteStep,
     focus: FieldFocus<SourceField>,
     texts: [String; FIELD_COUNT],
+    hosts: Option<Vec<SshConfigHost>>,
+    listing: Option<RemoteDirectoryListing>,
 }
 
 fn validation(reason: &str) -> Error {
@@ -151,13 +177,137 @@ pub fn clone_directory_name(url: &str) -> Option<String> {
 
 impl SourceForm {
     pub fn new(kind: SourceKind) -> Self {
-        let mut focus = FieldFocus::default();
-        focus.set(kind.fields().first().copied());
-        Self { kind, focus, texts: Default::default() }
+        let step = match kind {
+            SourceKind::Clone => RemoteStep::Manual,
+            SourceKind::Remote => RemoteStep::Hosts,
+        };
+        let mut form = Self {
+            kind,
+            step,
+            focus: FieldFocus::default(),
+            texts: Default::default(),
+            hosts: None,
+            listing: None,
+        };
+        form.focus.set(form.fields().first().copied());
+        form
     }
 
     pub fn kind(&self) -> SourceKind {
         self.kind
+    }
+
+    pub fn step(&self) -> RemoteStep {
+        self.step
+    }
+
+    pub fn fields(&self) -> &'static [SourceField] {
+        match (self.kind, self.step) {
+            (SourceKind::Remote, RemoteStep::Hosts) => &HOST_FIELDS,
+            (SourceKind::Remote, RemoteStep::Details) => &DETAIL_FIELDS,
+            _ => self.kind.fields(),
+        }
+    }
+
+    pub fn hosts_loaded(&self) -> bool {
+        self.hosts.is_some()
+    }
+
+    pub fn set_hosts(&mut self, hosts: Vec<SshConfigHost>) {
+        self.hosts = Some(hosts);
+    }
+
+    pub fn visible_hosts(&self) -> Vec<&SshConfigHost> {
+        let needle = self.text(SourceField::Search).trim().to_lowercase();
+        self.hosts
+            .iter()
+            .flatten()
+            .filter(|host| {
+                host.alias.to_lowercase().contains(&needle)
+                    || host
+                        .hostname
+                        .as_ref()
+                        .is_some_and(|name| name.to_lowercase().contains(&needle))
+            })
+            .collect()
+    }
+
+    pub fn select_host(&mut self, index: usize) -> bool {
+        let Some(alias) = self.visible_hosts().get(index).map(|host| host.alias.clone()) else {
+            return false;
+        };
+        self.set_text(SourceField::Host, alias);
+        self.set_text(SourceField::User, String::new());
+        self.set_text(SourceField::Port, String::new());
+        self.set_text(SourceField::Path, REMOTE_HOME_ALIAS.to_owned());
+        self.enter(RemoteStep::Details, SourceField::Path);
+        true
+    }
+
+    pub fn enter_manual(&mut self) {
+        self.enter(RemoteStep::Manual, SourceField::Host);
+    }
+
+    pub fn back_to_hosts(&mut self) {
+        self.enter(RemoteStep::Hosts, SourceField::Search);
+    }
+
+    fn enter(&mut self, step: RemoteStep, focus: SourceField) {
+        self.step = step;
+        self.listing = None;
+        self.focus.set(Some(focus));
+    }
+
+    pub fn listing_path(&self) -> &str {
+        match self.text(SourceField::Path).trim() {
+            EMPTY => REMOTE_HOME_ALIAS,
+            path => path,
+        }
+    }
+
+    pub fn directory_request(&self, path: &str) -> Result<RemoteDirectoryRequest> {
+        let user = self.text(SourceField::User).trim();
+        let port = match self.text(SourceField::Port).trim() {
+            EMPTY => SSH_CONFIG_PORT,
+            text => text.parse::<u16>().map_err(|_| validation(copy::REMOTE_PORT_INVALID))?,
+        };
+        RemoteDirectoryRequest::new(
+            self.text(SourceField::Host).trim().to_owned(),
+            (!user.is_empty()).then(|| user.to_owned()),
+            port,
+            path.to_owned(),
+        )
+        .map_err(|error| Error::RemoteConnection { message: error.to_string() })
+    }
+
+    pub fn listed(&mut self, listing: RemoteDirectoryListing) {
+        self.set_text(SourceField::Path, listing.path.clone());
+        self.listing = Some(listing);
+    }
+
+    pub fn directories(&self) -> Vec<&RemoteDirectoryEntry> {
+        self.listing
+            .iter()
+            .flat_map(|listing| listing.entries.iter())
+            .filter(|entry| entry.kind == RemoteEntryKind::Directory)
+            .collect()
+    }
+
+    pub fn has_listing(&self) -> bool {
+        self.listing.is_some()
+    }
+
+    pub fn child_path(&self, index: usize) -> Option<String> {
+        let listing = self.listing.as_ref()?;
+        let name = self.directories().get(index)?.name.clone();
+        Some(format!("{}{PATH_SEPARATOR}{name}", listing.path.trim_end_matches(PATH_SEPARATOR)))
+    }
+
+    pub fn parent_path(&self) -> Option<String> {
+        let listing = self.listing.as_ref()?;
+        let (parent, _) =
+            listing.path.trim_end_matches(PATH_SEPARATOR).rsplit_once(PATH_SEPARATOR)?;
+        Some(if parent.is_empty() { ROOT_PATH.to_owned() } else { parent.to_owned() })
     }
 
     pub fn focused(&self) -> Option<SourceField> {
@@ -169,7 +319,7 @@ impl SourceForm {
     }
 
     pub fn focus_next(&mut self) {
-        self.focus.advance(self.kind.fields());
+        self.focus.advance(self.fields());
     }
 
     pub fn text(&self, field: SourceField) -> &str {

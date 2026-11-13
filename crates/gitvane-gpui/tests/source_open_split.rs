@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    SOURCE_CLONE_ID, SOURCE_DIALOG_CANCEL_ID, SOURCE_DIALOG_SELECTOR, SOURCE_MENU_ID,
-    SOURCE_REMOTE_ID, SOURCE_SUBMIT_ID, STATUS_BAR_SELECTOR, source_field_id,
+    SOURCE_CLONE_ID, SOURCE_DIALOG_CANCEL_ID, SOURCE_DIALOG_SELECTOR, SOURCE_MANUAL_ID,
+    SOURCE_MENU_ID, SOURCE_REMOTE_ID, SOURCE_SUBMIT_ID, STATUS_BAR_SELECTOR, source_field_id,
 };
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{SourceField, SourceForm, SourceKind, clone_directory_name};
@@ -95,6 +95,7 @@ fn the_remote_row_opens_a_five_field_dialog() {
     mounted.click(SOURCE_MENU_ID);
     mounted.click(SOURCE_REMOTE_ID);
     assert!(mounted.present(SOURCE_DIALOG_SELECTOR));
+    mounted.click(SOURCE_MANUAL_ID);
     let remote_fields = SourceKind::Remote.fields();
     assert_eq!(remote_fields.len(), 5);
     assert_eq!(mounted.fields_present(remote_fields), remote_fields.len());
@@ -114,6 +115,7 @@ fn submitting_empty_clone_and_remote_forms_reports_to_the_message_centre() {
     mounted.click(SOURCE_DIALOG_CANCEL_ID);
     mounted.click(SOURCE_MENU_ID);
     mounted.click(SOURCE_REMOTE_ID);
+    mounted.click(SOURCE_MANUAL_ID);
     mounted.click(SOURCE_SUBMIT_ID);
     assert!(mounted.present(SOURCE_DIALOG_SELECTOR));
     assert_eq!(

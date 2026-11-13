@@ -68,8 +68,4 @@ impl RepositoryView {
         self.persist_diff_pane(cx);
         cx.notify();
     }
-
-    pub fn diff_closed(&self) -> bool {
-        self.diff_closed
-    }
 }

@@ -74,7 +74,7 @@ impl RepositoryView {
             }
             (CardKey::Select, Some(sha)) => {
                 if let Some((_, parents)) = self.graph.locate(&sha) {
-                    self.select_commit(&sha, parents, SelectionGesture::Replace, cx);
+                    self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
             }
             (CardKey::Move(movement), _) => {

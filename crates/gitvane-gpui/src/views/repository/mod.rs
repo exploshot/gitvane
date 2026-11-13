@@ -702,7 +702,7 @@ impl RepositoryView {
             });
             return;
         };
-        if self.select_commit(&sha, parents, SelectionGesture::Replace, cx) {
+        if self.choose_commit(&sha, parents, SelectionGesture::Replace, cx) {
             self.scroll_graph_to_sha(&sha);
         }
     }
@@ -768,6 +768,20 @@ impl RepositoryView {
         self.dependencies.clear();
     }
 
+    fn choose_commit(
+        &mut self,
+        sha: &str,
+        parents: Vec<String>,
+        gesture: SelectionGesture,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let selected = self.select_commit(sha, parents, gesture, cx);
+        if selected {
+            self.open_diff(cx);
+        }
+        selected
+    }
+
     fn select_commit(
         &mut self,
         sha: &str,
@@ -778,7 +792,6 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return false;
         }
-        self.open_diff(cx);
         self.close_inspection();
         self.graph_menu = None;
         self.card.dismiss();
@@ -949,7 +962,7 @@ impl RepositoryView {
             DetailIntent::Navigate(sha) => match self.graph.detail(&sha) {
                 Some((node, _)) => {
                     let parents = node.parents.clone();
-                    self.select_commit(&sha, parents, SelectionGesture::Replace, cx);
+                    self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
                 None => {
                     self.detail.inspection_mut().mark_outside_window();
@@ -2210,7 +2223,7 @@ impl RepositoryView {
             return;
         };
         self.scroll_graph_to_sha(sha);
-        self.select_commit(sha, parents, SelectionGesture::Replace, cx);
+        self.choose_commit(sha, parents, SelectionGesture::Replace, cx);
     }
 
     fn begin_column_drag(&mut self, column: GraphColumn, pointer_x: f32, cx: &mut Context<Self>) {
@@ -2650,7 +2663,7 @@ impl RepositoryView {
             Rc::new(
                 move |sha: &str, parents: &[String], gesture: SelectionGesture, cx: &mut App| {
                     entity.update(cx, |view, cx| {
-                        view.select_commit(sha, parents.to_vec(), gesture, cx)
+                        view.choose_commit(sha, parents.to_vec(), gesture, cx)
                     });
                 },
             )

@@ -1,10 +1,10 @@
 use std::path::Path;
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use git_fixture::{git, head};
 use gitvane_gpui::copy::PANE_LAYOUT_LOAD_FAILED;
 use gitvane_gpui::element_ids::{
     DIFF_CLOSE_ID, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
@@ -14,42 +14,20 @@ use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
-use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
+use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 mod click_support;
+mod git_fixture;
 mod support;
 
-const NULL_DEVICE: &str = "/dev/null";
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TRACKED_FILE: &str = "tracked.txt";
 const UNREADABLE_LAYOUT_ROW: &[u8] = &[255];
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
-
-fn head(repository: &Path) -> String {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(repository)
-        .output()
-        .expect("git");
-    String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
-}
 
 fn fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("directory");
@@ -90,25 +68,30 @@ impl Mounted<'_> {
         self.redraw();
     }
 
-    fn repository(&mut self) -> Entity<RepositoryView> {
-        self.shell
-            .read_with(&*self.cx, |shell, _| shell.repository_view().cloned())
-            .expect("repository view")
-    }
-
-    fn diff_closed(&mut self) -> bool {
-        self.repository().read_with(&*self.cx, |view, _| view.diff_closed())
-    }
-
     fn wait_until_diff_closed(&mut self) {
         for _ in 0..READY_POLLS {
             self.redraw();
-            if self.diff_closed() {
+            let centre = self.bounds(REPOSITORY_CENTRE_SELECTOR);
+            let graph = self.bounds(GRAPH_LIST_SELECTOR);
+            if let (Some(centre), Some(graph)) = (centre, graph)
+                && centre.bottom() - graph.bottom() < px(theme::DIFF_MIN_HEIGHT_PX)
+            {
                 return;
             }
             sleep(READY_POLL_INTERVAL);
         }
-        panic!("diff pane state never became closed");
+        panic!("diff pane never closed");
+    }
+
+    fn wait_for_row(&mut self, sha: &str) {
+        for _ in 0..READY_POLLS {
+            self.redraw();
+            if self.present(&commit_row_selector(sha)) {
+                return;
+            }
+            sleep(READY_POLL_INTERVAL);
+        }
+        panic!("reloaded history never listed the new commit");
     }
 
     fn load_failures(&mut self) -> usize {
@@ -216,16 +199,14 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
         open_shortfall = mounted.graph_shortfall();
         assert!(open_shortfall >= px(theme::DIFF_MIN_HEIGHT_PX));
         mounted.click(DIFF_CLOSE_ID.to_owned());
-        assert!(mounted.diff_closed());
         assert!(!mounted.present(DIFF_HEADER_SELECTOR));
         let closed_shortfall = mounted.graph_shortfall();
         assert!(closed_shortfall < px(theme::DIFF_MIN_HEIGHT_PX));
         assert!(closed_shortfall < open_shortfall);
         mounted.click(detail_file_selector(0));
-        assert!(!mounted.diff_closed());
         assert!(mounted.present(DIFF_HEADER_SELECTOR));
         mounted.click(DIFF_CLOSE_ID.to_owned());
-        assert!(mounted.diff_closed());
+        assert!(!mounted.present(DIFF_HEADER_SELECTOR));
         mounted.wait_until_persisted_closed(&tokio, &repository);
         cx.quit();
     }
@@ -276,4 +257,27 @@ fn an_unreadable_saved_layout_is_reported_once_and_the_default_pane_stays_open()
     assert_eq!(mounted.load_failures(), 1);
     assert!(mounted.present(DIFF_HEADER_SELECTOR));
     assert!(mounted.graph_shortfall() >= px(theme::DIFF_MIN_HEIGHT_PX));
+}
+
+#[test]
+fn a_history_reload_never_reopens_a_closed_diff_pane() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    settle_pane(&mut mounted, &sha);
+    assert!(mounted.present(DIFF_HEADER_SELECTOR));
+    mounted.click(DIFF_CLOSE_ID.to_owned());
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    std::fs::write(repository.join(TRACKED_FILE), "alpha\nbeta\ngamma\n").expect("file");
+    git(&repository, &["add", TRACKED_FILE]);
+    git(&repository, &["commit", "--quiet", "-m", "change tracked file"]);
+    let reloaded = head(&repository);
+    assert_ne!(reloaded, sha);
+    mounted.wait_for_row(&reloaded);
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert!(mounted.graph_shortfall() < px(theme::DIFF_MIN_HEIGHT_PX));
 }

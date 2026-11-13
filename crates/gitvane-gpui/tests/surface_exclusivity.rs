@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use git_fixture::git;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::element_ids::{
     COMMIT_CARD_ROOT_SELECTOR, DETAIL_EMPTY_SELECTOR, DETAIL_HEADER_SELECTOR, DIFF_EMPTY_SELECTOR,
@@ -33,9 +34,9 @@ use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 mod click_support;
+mod git_fixture;
 mod support;
 
-const NULL_DEVICE: &str = "/dev/null";
 const TRACKED_FILE: &str = "a.txt";
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -81,19 +82,6 @@ fn subviews() -> [(RepositorySubview, &'static str); 4] {
     assert_eq!(SUBVIEWS.len() + 1, declared_variants("RepositorySubview"));
     assert_eq!(RepositorySubview::default(), RepositorySubview::History);
     SUBVIEWS
-}
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 struct Mounted<'a> {
@@ -251,19 +239,10 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
         })
     });
     assert!(ready, "repository never became ready");
-    let newest = newest_commit(root);
+    let newest = git_fixture::head(&root.path().join("repository"));
     let rows = mounted.settle(|mounted| mounted.present(&commit_row_selector(&newest)));
     assert!(rows, "history rows never rendered");
     mounted
-}
-
-fn newest_commit(root: &tempfile::TempDir) -> String {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(root.path().join("repository"))
-        .output()
-        .expect("git");
-    String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
 }
 
 fn fixture(count: usize) -> (tempfile::TempDir, Runtime) {

@@ -1007,6 +1007,7 @@ pub const JIRA_LINK_PR_ID: &str = "jira-link-pr";
 pub const ISSUES_NOTICE_SELECTOR: &str = "issues-notice";
 pub const MANAGEMENT_BAR_SELECTOR: &str = "management-bar";
 pub const MANAGEMENT_PANEL_SELECTOR: &str = "management-panel";
+pub const MANAGEMENT_OVERLAY_ID: &str = "management-overlay";
 pub const MANAGEMENT_INPUT_ID: &str = "management-input";
 pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
 pub const MANAGEMENT_CLOSE_ID: &str = "management-close";

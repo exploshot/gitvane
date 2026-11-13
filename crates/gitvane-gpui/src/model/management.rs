@@ -296,9 +296,9 @@ impl ManagementModel {
         self.pending = None;
         match tab {
             ManagementTab::Submodules => self.inspection = None,
-            ManagementTab::BranchHealth => self.hygiene = None,
             ManagementTab::Worktrees => self.leases = None,
             ManagementTab::Stashes
+            | ManagementTab::BranchHealth
             | ManagementTab::Subtrees
             | ManagementTab::Branches
             | ManagementTab::Remotes => {}
@@ -312,6 +312,8 @@ impl ManagementModel {
             leases: self.leases.take(),
             submodules: self.submodules.take(),
             subtrees: self.subtrees.take(),
+            hygiene: self.hygiene.take(),
+            health: std::mem::take(&mut self.health),
             ..Self::default()
         };
     }

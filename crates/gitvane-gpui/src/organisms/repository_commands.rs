@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
+use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
@@ -51,8 +51,23 @@ pub struct ToolbarState<'a> {
 }
 
 impl ToolbarState<'_> {
-    fn focusable(&self, button: Stateful<Div>, id: &SharedString) -> Stateful<Div> {
-        self.focus.wrap(button, id, self.cx)
+    fn focusable(&self, button: Stateful<Div>, id: impl Into<SharedString>) -> Stateful<Div> {
+        self.focus.wrap(button, &id.into(), self.cx)
+    }
+
+    fn control(
+        &self,
+        id: SharedString,
+        glyph: IconName,
+        label: Option<SharedString>,
+        tooltip: SharedString,
+        enabled: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let selector = id.clone();
+        let button = control_button(id.clone(), glyph, label, tooltip, enabled, on_click)
+            .debug_selector(move || selector.to_string());
+        self.focusable(button, id)
     }
 }
 
@@ -92,21 +107,15 @@ fn toolbar_button(
     state: &ToolbarState,
     on_action: &ToolbarHandler,
 ) -> Stateful<Div> {
-    let id = toolbar_action_id(action.slug());
     let label = action.label();
-    let button = control_button(
-        id.clone(),
+    state.control(
+        toolbar_action_id(action.slug()),
         toolbar_glyph(action),
         action.labelled(state.compact).then(|| SharedString::from(label)),
         tooltip(label, action.shortcut_id(), state),
         action.enabled(state.readiness),
         action_click(on_action, action),
     )
-    .debug_selector({
-        let id = id.clone();
-        move || id.to_string()
-    });
-    state.focusable(button, &id)
 }
 
 fn command_run_button(
@@ -114,7 +123,6 @@ fn command_run_button(
     state: &ToolbarState,
     on_action: &CommandHandler,
 ) -> Stateful<Div> {
-    let run_id = command_run_id(kind.slug());
     let label = kind.label();
     let cancelling = kind == CommandKind::Pull && state.readiness.running == Some(kind);
     let (glyph, shown, action, enabled) = if cancelling {
@@ -124,41 +132,27 @@ fn command_run_button(
     } else {
         (command_glyph(kind), label, CommandAction::Run(kind), state.readiness.idle())
     };
-    let button = control_button(
-        run_id.clone(),
+    state.control(
+        command_run_id(kind.slug()),
         glyph,
         Some(SharedString::from(shown)),
         tooltip(shown, Some(kind.shortcut_id()), state),
         enabled,
         action_click(on_action, action),
     )
-    .debug_selector({
-        let id = run_id.clone();
-        move || id.to_string()
-    });
-    state.focusable(button, &run_id)
 }
 
 fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHandlers) -> Div {
-    let on_action = handlers.command;
-    let options_id = command_options_id(kind.slug());
-    let options = control_button(
-        options_id.clone(),
+    let options = state.control(
+        command_options_id(kind.slug()),
         IconName::ChevronDown,
         None,
         SharedString::from(copy::command_options_of(kind.label())),
         state.readiness.idle(),
-        action_click(on_action, CommandAction::Options(kind)),
-    )
-    .debug_selector({
-        let id = options_id.clone();
-        move || id.to_string()
-    });
+        action_click(handlers.command, CommandAction::Options(kind)),
+    );
     command_host(
-        ghost_split(
-            command_run_button(kind, state, on_action),
-            state.focusable(options, &options_id),
-        ),
+        ghost_split(command_run_button(kind, state, handlers.command), options),
         state,
         handlers,
         &[kind],
@@ -194,20 +188,14 @@ fn menu_split(
     state: &ToolbarState,
     on_menu: &MenuHandler,
 ) -> Div {
-    let id = toolbar_action_id(menu.slug());
-    let chevron = control_button(
-        id.clone(),
+    let chevron = state.control(
+        toolbar_action_id(menu.slug()),
         IconName::ChevronDown,
         None,
         SharedString::from(menu.label()),
         menu.enabled(state.readiness),
         action_click(on_menu, MenuAction::Toggle(menu)),
-    )
-    .debug_selector({
-        let id = id.clone();
-        move || id.to_string()
-    });
-    let chevron = state.focusable(chevron, &id);
+    );
     let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
@@ -304,23 +292,21 @@ fn command_panel(
     let rows: Vec<Div> = match kind {
         CommandKind::Fetch => vec![
             remote_row,
-            option_row(
+            toggle_row(
                 copy::COMMAND_PRUNE_LABEL,
-                option_toggle(
-                    COMMAND_PRUNE_ID,
-                    draft.fetch_prune,
-                    CommandAction::TogglePrune,
-                    on_action,
-                ),
+                COMMAND_PRUNE_ID,
+                draft.fetch_prune,
+                CommandAction::TogglePrune,
+                state,
+                handlers,
             ),
-            option_row(
+            toggle_row(
                 copy::COMMAND_TAGS_LABEL,
-                option_toggle(
-                    COMMAND_TAGS_ID,
-                    draft.fetch_tags,
-                    CommandAction::ToggleTags,
-                    on_action,
-                ),
+                COMMAND_TAGS_ID,
+                draft.fetch_tags,
+                CommandAction::ToggleTags,
+                state,
+                handlers,
             ),
         ],
         CommandKind::Pull => vec![
@@ -356,29 +342,39 @@ fn command_panel(
             div()
                 .flex()
                 .gap_3()
-                .child(action_button(
+                .child(state.focusable(
+                    action_button(
+                        COMMAND_SUBMIT_ID,
+                        kind.run_label(),
+                        true,
+                        action_click(on_action, CommandAction::Submit),
+                    ),
                     COMMAND_SUBMIT_ID,
-                    kind.run_label(),
-                    true,
-                    action_click(on_action, CommandAction::Submit),
                 ))
-                .child(text_action(
+                .child(state.focusable(
+                    text_action(
+                        COMMAND_CLOSE_ID,
+                        copy::COMMAND_CLOSE,
+                        true,
+                        action_click(on_action, CommandAction::Close),
+                    ),
                     COMMAND_CLOSE_ID,
-                    copy::COMMAND_CLOSE,
-                    true,
-                    action_click(on_action, CommandAction::Close),
                 )),
         )
         .into_any_element()
 }
 
-fn option_toggle(
+fn toggle_row(
+    label: &'static str,
     id: &'static str,
     on: bool,
     action: CommandAction,
-    on_action: &CommandHandler,
-) -> Stateful<Div> {
-    toggle(id, on, true, action_click(on_action, action)).debug_selector(move || id.to_owned())
+    state: &ToolbarState,
+    handlers: &ToolbarHandlers,
+) -> Div {
+    let switch = toggle(id, on, true, action_click(handlers.command, action))
+        .debug_selector(move || id.to_owned());
+    option_row(label, state.focusable(switch, id))
 }
 
 fn choice_group(

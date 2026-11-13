@@ -1855,6 +1855,7 @@ impl RepositoryView {
         match action {
             MenuAction::Toggle(menu) => {
                 self.switcher_menu = None;
+                self.commands.close();
                 self.toolbar_menu = (self.toolbar_menu != Some(menu)).then_some(menu)
             }
             MenuAction::Dismiss => self.toolbar_menu = None,

@@ -235,6 +235,7 @@ struct Record {
     result_notify: Notify,
     submitted_at: Instant,
     epoch: usize,
+    result_bound: AtomicUsize,
 }
 
 struct AdmissionLease {
@@ -295,6 +296,10 @@ pub struct JobContext {
 }
 
 impl JobContext {
+    pub fn declare_result_bound(&self, bound: usize) {
+        self.record.result_bound.store(bound, Ordering::Release);
+    }
+
     pub fn checkpoint(&self) -> Result<(), Error> {
         let mut state = lock(&self.record.state)?;
         if !self.record.kind.is_mutation()
@@ -993,7 +998,7 @@ impl GitScheduler {
             }
             result = bounded_run(&record, policy, operation(context.clone())) => result.and_then(|value| {
                 context.checkpoint()?;
-                check_result(&value, self.inner.limits.result_bytes)?;
+                check_job_result(&record, &value, self.inner.limits.result_bytes)?;
                 Ok(value)
             }),
         };
@@ -1170,7 +1175,7 @@ impl GitScheduler {
                     let serialize_started = Instant::now();
                     let result = result.and_then(|value| {
                         context.checkpoint()?;
-                        check_result(&value, result_bytes)?;
+                        check_job_result(&record, &value, result_bytes)?;
                         Ok(value)
                     });
                     (result, open, compute, serialize_started.elapsed())
@@ -1473,6 +1478,7 @@ impl GitScheduler {
             result_notify: Notify::new(),
             submitted_at,
             epoch,
+            result_bound: AtomicUsize::new(0),
             state: Mutex::new(RecordState {
                 admission: None,
                 admission_queued: false,
@@ -2287,6 +2293,13 @@ impl Write for ResultBudget {
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+fn check_job_result(record: &Record, value: &impl Serialize, maximum: usize) -> Result<(), Error> {
+    match record.result_bound.load(Ordering::Acquire) {
+        0 => check_result(value, maximum),
+        declared if declared <= maximum => Ok(()),
+        _ => check_result(value, maximum),
     }
 }
 fn check_result(value: &impl Serialize, maximum: usize) -> Result<(), Error> {

@@ -930,6 +930,9 @@ async fn execute_read_in_lane_with_hook(
                     })?;
                     authority.scope.validate_repository_admission(&authority.admission)?;
                     context.checkpoint()?;
+                    if matches!(result, ReadResult::CommitRange(_)) {
+                        context.declare_result_bound(store::MAX_RANGE_JSON_BYTES);
+                    }
                     Ok(result)
                 };
                 let result = if automatic_refresh {

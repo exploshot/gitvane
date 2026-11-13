@@ -430,7 +430,7 @@ fn the_inspector_describes_the_focused_branch_and_walks_the_chain() {
         let found = mounted.bounds(&stack_inspector_field_id(slug));
         assert!(found.is_some_and(|field| within(field, panel)), "{slug}");
     }
-    assert!(mounted.present(STACK_RESTACK_SUBTREE_ID));
+    assert!(mounted.settle(|mounted| mounted.present(STACK_RESTACK_SUBTREE_ID)));
     assert!(mounted.present(STACK_WALK_POSITION_SELECTOR));
     let first = inspector.branch.clone();
     mounted.click(STACK_WALK_NEXT_ID);

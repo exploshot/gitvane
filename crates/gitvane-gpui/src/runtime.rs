@@ -43,7 +43,7 @@ use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailu
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::history_reveal::{
-    RevealOutcome, index_page, locate_window, unreachable_commits,
+    RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -764,10 +764,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            let sha =
-                read(ReadOperation::ResolveRevision { revision }).await?.into_resolve_revision()?;
-            let outcome = locate_window(&read, snapshot.as_deref(), &sha).await?;
-            Ok((sha, outcome))
+            reveal_window(&read, snapshot.as_deref(), &revision).await
         })
     }
 

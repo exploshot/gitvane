@@ -46,6 +46,9 @@ use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, locate_window, unreachable_commits,
 };
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
+use workspace_runtime::local_pull_request_create::{
+    LocalPullRequestDraft, create_local_pull_request,
+};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::reads::ReadOperation;
@@ -62,6 +65,7 @@ const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
+const CREATE_LOCAL_PR_OPERATION: &str = "create_local_pull_request";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
@@ -399,6 +403,19 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             load_repository_pull_requests(&providers?.environment, path).await
+        })
+    }
+
+    pub fn create_local_pull_request(
+        &self,
+        path: PathBuf,
+        draft: LocalPullRequestDraft,
+    ) -> RuntimeFuture<git_engine::LocalPullRequest> {
+        run_on(&self.handle, async move {
+            run_blocking(CREATE_LOCAL_PR_OPERATION, move || {
+                create_local_pull_request(repository_text(&path)?, draft)
+            })
+            .await
         })
     }
 

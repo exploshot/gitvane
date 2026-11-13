@@ -1014,6 +1014,10 @@ pub fn source_field_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SOURCE_FIELD_PREFIX}{slug}"))
 }
 
+pub fn local_pull_request_field_id(label: &str) -> SharedString {
+    SharedString::from(format!("{REPO_PR_LOCAL_FIELD_PREFIX}{label}"))
+}
+
 pub fn layer_field_id(label: &str) -> SharedString {
     SharedString::from(format!("{LAYER_FIELD_PREFIX}{label}"))
 }
@@ -1305,6 +1309,10 @@ pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
 pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";
 pub const REPO_PR_ROW_PREFIX: &str = "repo-pr-";
+pub const REPO_PR_LOCAL_CREATE_ID: &str = "repo-pr-local-create";
+pub const REPO_PR_LOCAL_FORM_SELECTOR: &str = "repo-pr-local-form";
+const REPO_PR_LOCAL_FIELD_PREFIX: &str = "repo-pr-local-field-";
+pub const PR_SHOW_ALL_ID: &str = "pr-show-all";
 pub const CI_PANEL_SELECTOR: &str = "ci-insights";
 pub const CI_NOTICE_SELECTOR: &str = "ci-insights-notice";
 pub const CI_REFRESH_ID: &str = "ci-insights-refresh";

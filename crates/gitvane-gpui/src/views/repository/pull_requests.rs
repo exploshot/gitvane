@@ -7,8 +7,9 @@ use gpui::{
 use shared_types::provider::ProviderRepository;
 
 use super::RepositoryView;
+use crate::atoms::edited_text;
 use crate::copy;
-use crate::element_ids::KEY_ESCAPE;
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::{
@@ -42,6 +43,10 @@ impl RepositoryView {
                     self.load_ci_insights(repository, number, cx);
                 }
             }
+            RepositoryPullRequestsAction::FocusLocal(field) => {
+                self.repository_pull_requests.local_form_mut().focus(Some(field));
+            }
+            RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
         }
         cx.notify();
     }
@@ -151,6 +156,54 @@ impl RepositoryView {
         .detach();
     }
 
+    fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {
+        let draft = self.repository_pull_requests.local_form().draft();
+        let creating = self.runtime.create_local_pull_request(self.path.clone(), draft);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_CREATING_LOCAL_PR, creating, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(_) => {
+                            view.repository_pull_requests.local_form_mut().clear();
+                            view.load_repository_pull_requests(false, cx);
+                        }
+                        Err(error) => view.report_operation_error(
+                            copy::REPO_PR_LOCAL_CREATE_FAILED,
+                            &error,
+                            cx,
+                        ),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn pull_requests_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(field) = self.repository_pull_requests.local_form().focused() else {
+            if event.keystroke.key == KEY_ESCAPE {
+                self.show_history(cx);
+            }
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            KEY_ENTER => self.create_local_pull_request(cx),
+            KEY_TAB => self.repository_pull_requests.local_form_mut().focus_next(),
+            KEY_ESCAPE => self.repository_pull_requests.local_form_mut().focus(None),
+            _ => {
+                let form = self.repository_pull_requests.local_form_mut();
+                if let Some(edited) = edited_text(form.text(field), &event.keystroke, false) {
+                    form.set_text(field, edited);
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn load_ci_insights(
         &mut self,
         repository: ProviderRepository,
@@ -186,6 +239,7 @@ impl RepositoryView {
                 syncing: model.syncing(),
                 selected: model.selected(),
                 ci: model.ci(),
+                local_form: model.local_form(),
             },
             &self.pull_requests_handler(cx),
         )
@@ -196,11 +250,9 @@ impl RepositoryView {
                 window.focus(&this.pull_requests_focus, cx)
             }),
         )
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == KEY_ESCAPE {
-                this.show_history(cx);
-            }
-        }))
+        .on_key_down(
+            cx.listener(|this, event: &KeyDownEvent, _, cx| this.pull_requests_key(event, cx)),
+        )
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {

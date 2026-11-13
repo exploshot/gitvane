@@ -10,6 +10,7 @@ use shared_types::pull_request_ipc::{
 use shared_types::{CiInsights, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
+use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::pull_requests::{PillView, PullRequestRowView, decision_pill, updated_ago};
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -113,6 +114,8 @@ pub enum RepositoryPullRequestsAction {
     Sync,
     Select(u64),
     RefreshCi,
+    FocusLocal(LocalPullRequestField),
+    CreateLocal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,9 +161,18 @@ pub struct RepositoryPullRequestsModel {
     resync: bool,
     selected: Option<u64>,
     ci: Option<CiInsightsBody>,
+    local_form: LocalPullRequestForm,
 }
 
 impl RepositoryPullRequestsModel {
+    pub fn local_form(&self) -> &LocalPullRequestForm {
+        &self.local_form
+    }
+
+    pub fn local_form_mut(&mut self) -> &mut LocalPullRequestForm {
+        &mut self.local_form
+    }
+
     pub fn close(&mut self) {
         self.gate.begin();
     }

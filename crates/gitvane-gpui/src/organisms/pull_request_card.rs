@@ -6,8 +6,8 @@ use crate::atoms::ClickHandler;
 use crate::atoms::{BadgeTone, action_button, badge, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
-    PR_CARD_SELECTOR, PR_SYNC_ACTION_ID, PR_SYNC_ACTION_SELECTOR, pull_request_filter_id,
-    pull_request_filter_selector,
+    PR_CARD_SELECTOR, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, PR_SYNC_ACTION_SELECTOR,
+    pull_request_filter_id, pull_request_filter_selector,
 };
 use crate::model::{
     PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
@@ -64,12 +64,22 @@ fn filter_tabs(
 }
 
 fn ready(view: &PullRequestCardView, handlers: &PullRequestCardHandlers<'_>) -> Div {
+    let filtered_empty = view.filter != DashboardPullRequestFilter::All
+        && view.groups.iter().all(|group| group.rows.is_empty());
     div()
         .flex()
         .flex_col()
         .gap_3()
         .child(filter_tabs(view.filter, handlers.on_filter))
         .children(view.groups.iter().map(|view| group(view, handlers.on_row)))
+        .children(filtered_empty.then(|| {
+            action_button(
+                PR_SHOW_ALL_ID,
+                copy::PR_SHOW_ALL,
+                true,
+                (handlers.on_filter)(DashboardPullRequestFilter::All),
+            )
+        }))
 }
 
 pub fn pull_request_card(

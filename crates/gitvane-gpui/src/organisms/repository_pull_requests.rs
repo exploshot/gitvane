@@ -1,17 +1,20 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{ActionHandler, action_button, action_click, muted_text, section_title};
+use crate::atoms::{
+    ActionHandler, action_button, action_click, muted_text, section_title, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
-    REPO_PR_SYNC_ID,
+    REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_SELECTOR,
+    REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SYNC_ID,
+    local_pull_request_field_id,
 };
 use crate::model::{
-    CiInsightsBody, LinkedView, LocalRowView, PullRequestRowView, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody,
+    CiInsightsBody, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
+    PullRequestRowView, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
 };
-use crate::molecules::{empty_state, pull_request_row};
+use crate::molecules::{FIELD_MIN_HEIGHT_PX, empty_state, labeled_input, pull_request_row};
 use crate::organisms::ci_insights_panel;
 use crate::theme;
 
@@ -22,6 +25,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub syncing: bool,
     pub selected: Option<u64>,
     pub ci: Option<&'a CiInsightsBody>,
+    pub local_form: &'a LocalPullRequestForm,
 }
 
 fn row_list(rows: impl IntoIterator<Item = Div>) -> Div {
@@ -55,7 +59,36 @@ fn local_row(row: &LocalRowView) -> Div {
         ))))
 }
 
-fn local_list(rows: &[LocalRowView]) -> Div {
+fn local_form(form: &LocalPullRequestForm, on_action: &RepositoryPullRequestsHandler) -> Div {
+    div()
+        .debug_selector(|| REPO_PR_LOCAL_FORM_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(LocalPullRequestField::ORDERED.map(|field| {
+            labeled_input(
+                local_pull_request_field_id(field.label()),
+                field.label(),
+                form.text(field),
+                field.placeholder(),
+                form.focused() == Some(field),
+                FIELD_MIN_HEIGHT_PX,
+                action_click(on_action, RepositoryPullRequestsAction::FocusLocal(field)),
+            )
+        }))
+        .child(text_action(
+            REPO_PR_LOCAL_CREATE_ID,
+            copy::REPO_PR_LOCAL_CREATE,
+            true,
+            action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
+        ))
+}
+
+fn local_list(
+    rows: &[LocalRowView],
+    form: &LocalPullRequestForm,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
     div()
         .debug_selector(|| REPO_PR_LOCAL_SELECTOR.to_owned())
         .flex()
@@ -67,6 +100,7 @@ fn local_list(rows: &[LocalRowView]) -> Div {
         } else {
             row_list(rows.iter().map(local_row))
         })
+        .child(local_form(form, on_action))
 }
 
 fn linked(
@@ -90,6 +124,7 @@ fn linked(
 fn body_content(
     body: &RepositoryPullRequestsBody,
     selected: Option<u64>,
+    form: &LocalPullRequestForm,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     match body {
@@ -99,7 +134,7 @@ fn body_content(
         RepositoryPullRequestsBody::Notice { line, detail } => div()
             .child(empty_state(line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
-        RepositoryPullRequestsBody::Local(rows) => local_list(rows),
+        RepositoryPullRequestsBody::Local(rows) => local_list(rows, form, on_action),
         RepositoryPullRequestsBody::Linked(view) => linked(view, selected, on_action),
     }
 }
@@ -146,6 +181,8 @@ pub fn repository_pull_requests_panel(
                         })),
                 ),
         )
-        .children(view.body.map(|body| body_content(body, view.selected, on_action)))
+        .children(
+            view.body.map(|body| body_content(body, view.selected, view.local_form, on_action)),
+        )
         .children(view.selected.and(view.ci).map(|ci| ci_insights_panel(ci, on_action)))
 }

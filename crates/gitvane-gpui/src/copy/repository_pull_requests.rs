@@ -69,3 +69,12 @@ pub const CI_UNAVAILABLE_PROVIDER: &str =
 pub const CI_UNAVAILABLE_NO_HISTORY: &str = "No check history is available for this branch.";
 pub const CI_UNAVAILABLE_INCOMPLETE: &str =
     "The available check history is incomplete. Retry later.";
+pub const REPO_PR_LOCAL_BASE: &str = "Base";
+pub const REPO_PR_LOCAL_BASE_PLACEHOLDER: &str = "main";
+pub const REPO_PR_LOCAL_HEAD: &str = "Head";
+pub const REPO_PR_LOCAL_HEAD_PLACEHOLDER: &str = "feature";
+pub const REPO_PR_LOCAL_TITLE_FIELD: &str = "Title";
+pub const REPO_PR_LOCAL_TITLE_PLACEHOLDER: &str = "Describe the change";
+pub const REPO_PR_LOCAL_CREATE: &str = "Create local pull request";
+pub const REPO_PR_LOCAL_CREATE_FAILED: &str = "The local pull request could not be created";
+pub const JOB_CREATING_LOCAL_PR: &str = "Creating local pull request";

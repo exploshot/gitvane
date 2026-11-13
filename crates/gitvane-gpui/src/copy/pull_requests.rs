@@ -15,6 +15,7 @@ pub const PR_FILTER_AUTHORED: &str = "Authored";
 pub const PR_GROUP_REVIEW: &str = "Review requested";
 pub const PR_GROUP_AUTHORED: &str = "Authored";
 pub const PR_GROUP_EMPTY: &str = "Nothing here.";
+pub const PR_SHOW_ALL: &str = "Show all";
 pub const PR_REFRESH: &str = "Sync";
 pub const PR_DRAFT: &str = "Draft";
 pub const PR_APPROVED: &str = "Approved";

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
     CENTRE_TAB_COMMITS_ID, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR,
-    WORKING_TITLE_SELECTOR, uncommitted_row_selector, working_row_selector,
+    WORKING_TITLE_SELECTOR, commit_row_selector, uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -158,6 +158,10 @@ fn main_row(fixture: &Fixture) -> String {
     uncommitted_row_selector(&fixture.main.to_string_lossy())
 }
 
+fn checkout_head_row(fixture: &Fixture) -> String {
+    commit_row_selector(&git(&fixture.main, &["rev-parse", "HEAD"]))
+}
+
 #[test]
 fn switching_to_the_clean_active_checkout_clears_the_inspected_diff() {
     let fixture = fixture();
@@ -170,10 +174,11 @@ fn switching_to_the_clean_active_checkout_clears_the_inspected_diff() {
     mounted.wait_for(DIFF_HEADER_SELECTOR);
     mounted.wait_for(DIFF_HUNK_SELECTOR);
     mounted.click(CENTRE_TAB_COMMITS_ID);
-    mounted.wait_for(&main_row(&fixture));
-    mounted.click(&main_row(&fixture));
-    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
-    assert!(!mounted.present(DIFF_HUNK_SELECTOR));
+    assert!(!mounted.present(&main_row(&fixture)));
+    mounted.wait_for(&checkout_head_row(&fixture));
+    mounted.click(&checkout_head_row(&fixture));
+    assert!(!mounted.present(WORKING_LIST_SELECTOR));
+    assert!(!mounted.present(WORKING_TITLE_SELECTOR));
     assert_eq!(mounted.file_rows(), 0);
 }
 

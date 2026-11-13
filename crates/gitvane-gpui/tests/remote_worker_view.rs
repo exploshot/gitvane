@@ -1448,6 +1448,7 @@ fn the_switcher_tooltips_carry_the_repository_and_branch_identity() {
 
 const LINKED_WORKTREE: &str = "linked";
 const DELETED_WORKTREE: &str = "deleted";
+const DIRTY_FILE: &str = "dirty.txt";
 fn add_worktree(repository: &Path, parent: &Path, name: &str) -> PathBuf {
     let path = parent.join(name);
     let status = Command::new("git")
@@ -1470,6 +1471,7 @@ fn a_deleted_linked_worktree_is_left_out_of_the_graph_and_raises_no_toast() {
     let linked = add_worktree(&repository, &parent_path, LINKED_WORKTREE);
     let deleted = add_worktree(&repository, &parent_path, DELETED_WORKTREE);
     std::fs::remove_dir_all(&deleted).unwrap();
+    std::fs::write(linked.join(DIRTY_FILE), "changed\n").unwrap();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_path_in_window(&mut cx, fixture.runtime.clone(), repository);
     let linked_row = uncommitted_row_selector(linked.to_str().unwrap());

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gitvane_gpui::atoms::{line_background, line_bar, line_foreground};
@@ -10,11 +11,13 @@ use gitvane_gpui::model::{
     changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs, word_emphasis,
 };
 use gitvane_gpui::molecules::GapAction;
-use gitvane_gpui::organisms::{DiffViewer, FocusAction, LayoutAction, LineAction, diff_viewer};
+use gitvane_gpui::organisms::{
+    CloseAction, DiffViewer, FocusAction, LayoutAction, LineAction, diff_viewer,
+};
 use gitvane_gpui::theme;
 use gpui::{
-    Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
-    VisualTestContext, Window, div, point, px, rgb, transparent_black,
+    Context, Entity, FocusHandle, IntoElement, ParentElement, Render, ScrollHandle, Styled,
+    TestAppContext, VisualTestContext, Window, div, point, px, rgb, transparent_black,
 };
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
@@ -259,6 +262,8 @@ struct DiffHost {
     model: DiffModel,
     scroll: ScrollHandle,
     focus: FocusAction,
+    close: CloseAction,
+    close_focus: FocusHandle,
     line: LineAction,
     context: GapAction,
 }
@@ -272,7 +277,8 @@ impl Render for DiffHost {
             line_action: Some(&self.line),
             focused: false,
             on_focus: &self.focus,
-            on_close: &self.focus,
+            on_close: &self.close,
+            close_focus: &self.close_focus,
             on_edit: None,
             on_context: &self.context,
             on_less_all: &self.focus,
@@ -283,18 +289,30 @@ impl Render for DiffHost {
 }
 
 fn mount(cx: &mut TestAppContext, scrolled_rows: f32) -> &mut VisualTestContext {
+    mount_closing(cx, scrolled_rows, Rc::new(|_, _| {})).1
+}
+
+fn mount_closing(
+    cx: &mut TestAppContext,
+    scrolled_rows: f32,
+    close: CloseAction,
+) -> (Entity<DiffHost>, &mut VisualTestContext) {
     let scroll = ScrollHandle::new();
     scroll.set_offset(point(px(0.0), px(-scrolled_rows * theme::DIFF_ROW_HEIGHT_PX)));
-    let host = DiffHost {
-        model: ready(two_hunks()),
-        scroll,
-        focus: Rc::new(|_| {}),
-        line: Rc::new(|_, _| {}),
-        context: Rc::new(|_, _, _, _| {}),
-    };
-    let (_, window) = cx.add_window_view(move |_, _| host);
+    let (host, window) = cx.add_window_view(move |_, cx| {
+        let close_focus = cx.focus_handle().tab_stop(true);
+        DiffHost {
+            model: ready(two_hunks()),
+            scroll,
+            focus: Rc::new(|_| {}),
+            close,
+            close_focus,
+            line: Rc::new(|_, _| {}),
+            context: Rc::new(|_, _, _, _| {}),
+        }
+    });
     support::redraw(window);
-    window
+    (host, window)
 }
 
 fn first_line() -> String {
@@ -376,4 +394,18 @@ fn hunk_header_rows_mount_at_the_vue_row_height() {
     if let Some(found) = found {
         assert_eq!(f32::from(found.size.height), theme::DIFF_ROW_HEIGHT_PX);
     }
+}
+
+#[test]
+fn the_close_control_is_a_tab_stop_that_the_enter_key_activates() {
+    let closes = Rc::new(Cell::new(0usize));
+    let counter = Rc::clone(&closes);
+    let mut cx = TestAppContext::single();
+    let (host, window) =
+        mount_closing(&mut cx, 0.0, Rc::new(move |_, _| counter.set(counter.get() + 1)));
+    let close_focus = host.read_with(&*window, |host, _| host.close_focus.clone());
+    assert!(close_focus.tab_stop);
+    window.update(|window, cx| window.focus(&close_focus, cx));
+    window.simulate_keystrokes("enter");
+    assert_eq!(closes.get(), 1);
 }

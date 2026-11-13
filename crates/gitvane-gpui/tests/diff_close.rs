@@ -15,7 +15,9 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px};
+use gpui::{
+    AppContext, Bounds, Entity, FocusHandle, Pixels, TestAppContext, VisualTestContext, px,
+};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -66,6 +68,10 @@ impl Mounted<'_> {
     fn click(&mut self, selector: String) {
         click_support::click(self.cx, selector);
         self.redraw();
+    }
+
+    fn focused(&mut self) -> Option<FocusHandle> {
+        self.cx.update(|window, cx| window.focused(cx))
     }
 
     fn wait_until_diff_closed(&mut self) {
@@ -280,4 +286,21 @@ fn a_history_reload_never_reopens_a_closed_diff_pane() {
     mounted.wait_for_row(&reloaded);
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert!(mounted.graph_shortfall() < px(theme::DIFF_MIN_HEIGHT_PX));
+}
+
+#[test]
+fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    settle_pane(&mut mounted, &sha);
+    let before = mounted.focused();
+    assert!(before.is_some(), "selecting a commit left nothing focused");
+    mounted.click(DIFF_CLOSE_ID.to_owned());
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert_eq!(mounted.focused(), before);
 }

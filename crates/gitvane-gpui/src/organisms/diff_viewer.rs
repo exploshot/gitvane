@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, Window, div, px, rgb};
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{
-    IconButtonKind, IconName, diff_line, icon_button, muted_text, pressable, scrolled_rows,
-    scrolled_top, text_action, virtual_list,
+    IconButtonKind, IconName, diff_line, focus_ring, icon_button, muted_text, pressable,
+    scrolled_rows, scrolled_top, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -23,6 +23,7 @@ use crate::theme;
 
 pub type LayoutAction = Rc<dyn Fn(DiffLayout, &mut App)>;
 pub type FocusAction = Rc<dyn Fn(&mut App)>;
+pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
 
@@ -33,7 +34,8 @@ pub struct DiffViewer<'a> {
     pub line_action: Option<&'a LineAction>,
     pub focused: bool,
     pub on_focus: &'a FocusAction,
-    pub on_close: &'a FocusAction,
+    pub on_close: &'a CloseAction,
+    pub close_focus: &'a FocusHandle,
     pub on_edit: Option<&'a FocusAction>,
     pub on_context: &'a GapAction,
     pub on_less_all: &'a FocusAction,
@@ -173,12 +175,15 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(icon_button(
-                    DIFF_CLOSE_ID,
-                    IconName::X,
-                    copy::DIFF_CLOSE,
-                    IconButtonKind::Compact { enabled: true },
-                    move |_, _, cx| close(cx),
+                .child(focus_ring(
+                    icon_button(
+                        DIFF_CLOSE_ID,
+                        IconName::X,
+                        copy::DIFF_CLOSE,
+                        IconButtonKind::Compact { enabled: true },
+                        move |_, window, cx| close(window, cx),
+                    ),
+                    props.close_focus,
                 ))
                 .children(model.subject().map(|short| {
                     muted_text(SharedString::from(copy::diff_summary(short, model.file_count())))

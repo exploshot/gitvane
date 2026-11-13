@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
+use shared_types::WorktreeUnavailableReason;
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
@@ -16,6 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ChangeCounts, GraphColumn, GraphColumns, GraphHover, WorktreeReadout, WorktreeRowView,
+    worktree_unavailable_label, worktree_unavailable_line,
 };
 use crate::molecules::{graph_cell, graph_row_states};
 use crate::theme;
@@ -23,6 +25,7 @@ use crate::theme;
 const OPEN_GROUP: &str = "graph-uncommitted-group";
 const REFS_TOOLTIP_ID: &str = "graph-uncommitted-path";
 const NAME_TOOLTIP_ID: &str = "graph-uncommitted-worktree-name";
+const UNAVAILABLE_TOOLTIP_ID: &str = "graph-uncommitted-unavailable";
 
 struct CountEntry {
     symbol: &'static str,
@@ -122,14 +125,20 @@ fn current_marker(path: &str) -> Div {
         .child(SharedString::from(copy::GRAPH_WIP_CURRENT))
 }
 
-fn unavailable_marker(path: &str) -> Div {
+fn unavailable_marker(path: &str, reason: Option<WorktreeUnavailableReason>) -> Stateful<Div> {
     let selector = uncommitted_unavailable_selector(path);
+    let tooltip = match reason {
+        Some(reason) => copy::worktree_tooltip(path, worktree_unavailable_line(reason)),
+        None => path.to_owned(),
+    };
     div()
+        .id(UNAVAILABLE_TOOLTIP_ID)
         .debug_selector(move || selector)
         .truncate()
         .text_size(px(theme::GRAPH_WIP_TEXT_PX))
         .text_color(rgb(theme::palette().warning))
-        .child(SharedString::from(copy::GRAPH_WIP_UNAVAILABLE))
+        .tooltip(text_tooltip(SharedString::from(tooltip)))
+        .child(SharedString::from(worktree_unavailable_label(reason)))
 }
 
 pub struct UncommittedRowHandlers {
@@ -201,8 +210,10 @@ pub fn uncommitted_row(
                 .overflow_hidden()
                 .child(badge(SharedString::from(copy::GRAPH_WIP_LABEL), BadgeTone::Warning))
                 .child(match worktree.readout {
-                    WorktreeReadout::Counts(counts) => counts_cell(path, counts),
-                    WorktreeReadout::Unavailable => unavailable_marker(path),
+                    WorktreeReadout::Counts(counts) => counts_cell(path, counts).into_any_element(),
+                    WorktreeReadout::Unavailable(reason) => {
+                        unavailable_marker(path, reason).into_any_element()
+                    }
                 })
                 .child(action),
         )

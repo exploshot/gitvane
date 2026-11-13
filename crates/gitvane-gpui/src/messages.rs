@@ -501,12 +501,38 @@ impl MessageCentre {
             self.dismiss_worktree_status(path, cx);
             return;
         };
+        self.push_worktree_failure(repository, path, copy::WORKTREE_STATUS_FAILED, detail, cx);
+    }
+
+    pub fn report_worktrees_unavailable(
+        &mut self,
+        repository: SharedString,
+        line: &str,
+        paths: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            self.dismiss_worktree_status(line, cx);
+            return;
+        }
+        let detail = paths.join(copy::WORKTREE_PATH_LIST_SEPARATOR);
+        self.push_worktree_failure(repository, line, line, detail, cx);
+    }
+
+    fn push_worktree_failure(
+        &mut self,
+        repository: SharedString,
+        group: &str,
+        summary: &str,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) {
         let key = MessageKey {
-            group: path.to_owned(),
+            group: group.to_owned(),
             kind: MessageKind::WorktreeStatusFailed,
             code: Some(detail.clone()),
         };
-        self.dismiss_matching(|other| is_worktree_status(other, path) && other != &key, cx);
+        self.dismiss_matching(|other| is_worktree_status(other, group) && other != &key, cx);
         if self.acknowledged.contains(&key) {
             return;
         }
@@ -514,7 +540,7 @@ impl MessageCentre {
             key,
             MessageSeverity::Error,
             Some(repository),
-            copy::WORKTREE_STATUS_FAILED,
+            SharedString::from(summary.to_owned()),
             Some(detail),
             cx,
         );

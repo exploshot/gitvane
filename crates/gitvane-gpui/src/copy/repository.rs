@@ -52,7 +52,6 @@ pub const SECTION_STASHES: &str = "Stashes";
 pub const SECTION_WORKTREES: &str = "Worktrees";
 pub const SECTION_SUBMODULES: &str = "Submodules";
 pub const SECTION_SUBTREES: &str = "Subtrees";
-pub const SIDEBAR_WORKTREE_MISSING: &str = "missing";
 pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter…";
 pub const SIDEBAR_EMPTY: &str = "No matching entries";
 pub const SIDEBAR_EMPTY_DETAIL: &str =
@@ -123,6 +122,9 @@ pub fn relative_elapsed(amount: i64, suffix: &str) -> String {
 pub const GRAPH_WIP_LABEL: &str = "WIP";
 pub const GRAPH_WIP_CURRENT: &str = "Current workspace";
 pub const GRAPH_WIP_UNAVAILABLE: &str = "Unavailable";
+pub const GRAPH_WIP_DENIED: &str = "Permission denied";
+pub const GRAPH_WIP_MISSING: &str = "Missing";
+pub const GRAPH_WIP_INVALID: &str = "Not a repository";
 pub const GRAPH_WIP_CONFLICTED: &str = "!";
 pub const GRAPH_WIP_MODIFIED: &str = "M";
 pub const GRAPH_WIP_ADDED: &str = "+";
@@ -136,6 +138,9 @@ const GRAPH_WIP_PLURAL_SUFFIX: &str = "s";
 pub fn graph_wip_tooltip(count: usize, noun: &str) -> String {
     let suffix = if count == 1 { "" } else { GRAPH_WIP_PLURAL_SUFFIX };
     format!("{count} {noun}{suffix}")
+}
+pub fn worktree_tooltip(path: &str, reason: &str) -> String {
+    format!("{path}\n{reason}")
 }
 pub fn graph_wip_count(symbol: &str, count: usize) -> String {
     format!("{symbol} {count}")

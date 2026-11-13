@@ -1,3 +1,6 @@
+use std::ffi::OsStr;
+use std::path::Path;
+
 use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
@@ -7,6 +10,7 @@ use shared_types::{
 use crate::copy;
 use crate::model::{
     CommandsModel, ContextTarget, HistoryPurgeModel, ManagementModel, OperationsModel,
+    worktree_unavailable_line,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -38,6 +42,7 @@ pub struct RefRowView {
     pub current: bool,
     pub ahead: u32,
     pub behind: u32,
+    pub tooltip: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,6 +314,7 @@ fn branch_row(branch: &BranchRef, label: String, kind: RefRowKind, prefix: &str)
         current: branch.is_head,
         ahead,
         behind,
+        tooltip: None,
     }
 }
 
@@ -384,6 +390,7 @@ fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
                 current: false,
                 ahead: 0,
                 behind: 0,
+                tooltip: None,
             })
             .collect(),
     }
@@ -403,41 +410,30 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
                 current: false,
                 ahead: 0,
                 behind: 0,
+                tooltip: None,
             })
             .collect(),
     }
 }
 
 fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
-    RefRowView { id, kind, label, current: false, ahead: 0, behind: 0 }
-}
-
-enum WorktreeName<'a> {
-    Branch(&'a str),
-    Detached(&'a str),
-}
-
-impl<'a> WorktreeName<'a> {
-    fn of(worktree: &'a Worktree) -> Self {
-        match &worktree.branch_name {
-            Some(branch) => Self::Branch(branch),
-            None => Self::Detached(&worktree.path),
-        }
-    }
-
-    fn text(&self) -> &'a str {
-        match self {
-            Self::Branch(branch) => branch,
-            Self::Detached(path) => path,
-        }
-    }
+    RefRowView { id, kind, label, current: false, ahead: 0, behind: 0, tooltip: None }
 }
 
 fn worktree_label(worktree: &Worktree) -> String {
-    let name = WorktreeName::of(worktree).text();
+    match (&worktree.branch_name, worktree.unavailable_reason) {
+        (Some(branch), None) => branch.clone(),
+        _ => match Path::new(&worktree.path).file_name().and_then(OsStr::to_str) {
+            Some(folder) => folder.to_owned(),
+            None => worktree.path.clone(),
+        },
+    }
+}
+
+fn worktree_tooltip(worktree: &Worktree) -> String {
     match worktree.unavailable_reason {
-        Some(_) => format!("{name} ({})", copy::SIDEBAR_WORKTREE_MISSING),
-        None => name.to_owned(),
+        Some(reason) => copy::worktree_tooltip(&worktree.path, worktree_unavailable_line(reason)),
+        None => worktree.path.clone(),
     }
 }
 
@@ -450,8 +446,9 @@ fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
         rows: worktrees
             .iter()
             .filter(|worktree| matches_query(&worktree.path, query))
-            .map(|worktree| {
-                plain_row(
+            .map(|worktree| RefRowView {
+                tooltip: Some(worktree_tooltip(worktree)),
+                ..plain_row(
                     format!("{WORKTREE_ID_PREFIX}{}", worktree.path),
                     RefRowKind::Worktree,
                     worktree_label(worktree),

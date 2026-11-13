@@ -214,10 +214,10 @@ fn a_failing_worktree_keeps_its_row_in_the_unavailable_state() {
     let mut denied = worktree(LINKED, false);
     denied.unavailable_reason = Some(WorktreeUnavailableReason::PermissionDenied);
     let listing = [worktree(CHECKOUT, false), denied];
-    let loaded = BTreeMap::from([(LINKED.to_owned(), WorktreeReadout::Unavailable)]);
+    let loaded = BTreeMap::from([(LINKED.to_owned(), WorktreeReadout::Unavailable(None))]);
     let rows = worktree_rows(Path::new(CHECKOUT), None, &listing, &loaded);
     assert!(!rows.is_empty());
-    assert!(rows.iter().all(|row| row.readout == WorktreeReadout::Unavailable));
+    assert!(rows.iter().all(|row| row.readout == WorktreeReadout::Unavailable(None)));
     assert_eq!(rows.iter().filter(|row| row.path == LINKED).count(), 1);
     let unloaded = worktree_rows(Path::new(CHECKOUT), None, &listing, &BTreeMap::new());
     assert_eq!(unloaded.len(), rows.len());

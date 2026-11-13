@@ -4,7 +4,7 @@ use gpui::{
     Window, div, px, rgb,
 };
 
-use crate::atoms::{IconSize, icon_sized, pressable, ref_glyph};
+use crate::atoms::{IconSize, icon_sized, pressable, ref_glyph, text_tooltip};
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
 use crate::model::RefRowView;
@@ -92,5 +92,9 @@ pub fn ref_row(
                 .child(SharedString::from(row.label.clone())),
         )
         .child(counters(row));
-    pressable(base, ref_row_id(&row.id), true, on_click).hover(move |style| style.bg(hover_fill))
+    pressable(base, ref_row_id(&row.id), true, on_click)
+        .hover(move |style| style.bg(hover_fill))
+        .when_some(row.tooltip.clone(), |element, tooltip| {
+            element.tooltip(text_tooltip(SharedString::from(tooltip)))
+        })
 }

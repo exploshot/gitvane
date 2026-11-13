@@ -550,7 +550,7 @@ impl GraphModel {
                         let ordinal = self.commit_ordinal(anchor, query)?;
                         Some(WipSlot { ordinal, wip, anchor: Some(anchor) })
                     }
-                    (None, WorktreeReadout::Unavailable) => {
+                    (None, WorktreeReadout::Unavailable(_)) => {
                         Some(WipSlot { ordinal: 0, wip, anchor: None })
                     }
                     (None, WorktreeReadout::Counts(_)) => None,

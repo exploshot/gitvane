@@ -58,10 +58,11 @@ use crate::model::{
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
     SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    watch_start_effect, worktree_rows, worktree_status_targets,
+    ToolbarMenu, ToolbarReadiness, WORKTREE_UNAVAILABLE_REASONS, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label, row_scroll_offset_px,
+    sidebar_sections, unavailable_line, watch_start_effect, worktree_reason, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -1451,11 +1452,32 @@ impl RepositoryView {
         worktree_rows(&self.path, self.working.change_counts(), listing, &self.worktree_counts)
     }
 
+    fn report_unavailable_worktrees(&mut self, rows: &[WorktreeRowView], cx: &mut Context<Self>) {
+        let repository = self.repository_label.clone();
+        self.messages.update(cx, |messages, cx| {
+            for reason in WORKTREE_UNAVAILABLE_REASONS {
+                let paths = rows
+                    .iter()
+                    .filter(|row| row.readout == WorktreeReadout::Unavailable(Some(reason)))
+                    .map(|row| row.path.clone())
+                    .collect::<Vec<_>>();
+                messages.report_worktrees_unavailable(
+                    repository.clone(),
+                    worktree_unavailable_line(reason),
+                    &paths,
+                    cx,
+                );
+            }
+        });
+    }
+
     fn load_worktree_counts(&mut self, worktrees: &[Worktree], cx: &mut Context<Self>) {
         let targets = worktree_status_targets(&self.path, worktrees);
         self.worktree_counts.retain(|path, _| targets.contains(path));
         let departed = self.worktree_health.retarget(&targets);
         self.dismiss_worktree_messages(&departed, cx);
+        let rows = worktree_rows(&self.path, None, worktrees, &self.worktree_counts);
+        self.report_unavailable_worktrees(&rows, cx);
         for path in targets {
             if self.worktree_health.begin_read(&path) {
                 self.read_worktree_status(path, cx);
@@ -1467,6 +1489,9 @@ impl RepositoryView {
         let mut paths = self.worktree_health.retarget(&[]);
         paths.push(self.path.display().to_string());
         paths.push(self.shown_path().display().to_string());
+        paths.extend(
+            WORKTREE_UNAVAILABLE_REASONS.map(|reason| worktree_unavailable_line(reason).to_owned()),
+        );
         self.dismiss_worktree_messages(&paths, cx);
     }
 
@@ -1515,6 +1540,8 @@ impl RepositoryView {
                 let changed = self.worktree_counts.insert(path.clone(), readout) != Some(readout);
                 self.worktree_health.recovered(&path);
                 self.dismiss_worktree_messages(std::slice::from_ref(&path), cx);
+                let rows = self.graph_worktrees();
+                self.report_unavailable_worktrees(&rows, cx);
                 if changed {
                     cx.notify();
                 }
@@ -1528,16 +1555,24 @@ impl RepositoryView {
 
     fn fail_worktree_status(&mut self, path: String, error: &Error, cx: &mut Context<Self>) {
         let failure = WorktreeFailure::classify(error);
-        let repository = self.repository_label.clone();
-        self.messages.update(cx, |messages, cx| {
-            messages.report_worktree_status(repository, &path, &failure, cx)
-        });
-        if let Some(reason) =
-            failure.unavailable_reason().filter(|_| self.inspects(Path::new(&path)))
-        {
+        let reason = failure.unavailable_reason();
+        if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
             self.inspected_working.mark_unavailable(reason);
         }
-        self.worktree_counts.insert(path.clone(), WorktreeReadout::Unavailable);
+        self.worktree_counts
+            .insert(path.clone(), WorktreeReadout::Unavailable(reason.map(worktree_reason)));
+        match reason {
+            Some(_) => {
+                let rows = self.graph_worktrees();
+                self.report_unavailable_worktrees(&rows, cx);
+            }
+            None => {
+                let repository = self.repository_label.clone();
+                self.messages.update(cx, |messages, cx| {
+                    messages.report_worktree_status(repository, &path, &failure, cx)
+                });
+            }
+        }
         self.retry_worktree_status(path, cx);
     }
 

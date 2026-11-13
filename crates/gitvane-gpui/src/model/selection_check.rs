@@ -9,7 +9,7 @@ pub struct SelectionChecks {
     gate: LoadGate,
     rechecks: u32,
     started_at_load: u64,
-    resolved: u32,
+    held: Option<Vec<String>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -17,6 +17,7 @@ pub enum CheckEffect {
     Stale,
     Clear,
     Keep,
+    Defer,
     Recheck,
     Report(String),
 }
@@ -26,13 +27,28 @@ impl SelectionChecks {
         self.rechecks = 0;
     }
 
-    pub fn resolved(&self) -> u32 {
-        self.resolved
+    pub fn started(&self) -> u64 {
+        self.gate.current()
     }
 
     pub fn begin(&mut self, load_generation: u64) -> u64 {
         self.started_at_load = load_generation;
+        self.held = None;
         self.gate.begin()
+    }
+
+    pub fn cancel(&mut self) {
+        self.held = None;
+        self.rechecks = 0;
+        self.gate.begin();
+    }
+
+    pub fn hold(&mut self, members: Vec<String>) {
+        self.held = Some(members);
+    }
+
+    pub fn release(&mut self, current: &[String]) -> bool {
+        self.held.take().is_some_and(|held| held == current)
     }
 
     pub fn resolve(
@@ -45,14 +61,13 @@ impl SelectionChecks {
         if !self.gate.admits(generation) {
             return CheckEffect::Stale;
         }
-        self.resolved += 1;
         match outcome {
             Ok(_) if !members_unchanged => CheckEffect::Recheck,
             Ok(unreachable) if unreachable.is_empty() => {
                 self.rechecks = 0;
                 CheckEffect::Keep
             }
-            Ok(_) if load_generation != self.started_at_load => CheckEffect::Recheck,
+            Ok(_) if load_generation != self.started_at_load => CheckEffect::Defer,
             Ok(_) => {
                 self.rechecks = 0;
                 CheckEffect::Clear

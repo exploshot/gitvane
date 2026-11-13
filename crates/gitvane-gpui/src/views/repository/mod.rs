@@ -141,7 +141,6 @@ pub struct RepositoryView {
     state: RepositoryState,
     loads: LoadGate,
     selection_checks: SelectionChecks,
-    graph_reloads: u32,
     filter: String,
     filter_focus: FocusHandle,
     selected: Option<String>,
@@ -278,7 +277,6 @@ impl RepositoryView {
             state: if remote { RepositoryState::Remote } else { RepositoryState::Loading },
             loads: LoadGate::default(),
             selection_checks: SelectionChecks::default(),
-            graph_reloads: 0,
             filter: String::new(),
             filter_focus: cx.focus_handle(),
             selected: None,
@@ -478,10 +476,11 @@ impl RepositoryView {
                 }
                 if self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
-                    self.graph_reloads += 1;
                     self.graph.begin_reload();
                     self.load_page(cx);
                     self.verify_selection(cx);
+                } else {
+                    self.release_held_clear();
                 }
                 RepositoryState::Ready(data)
             }
@@ -494,10 +493,17 @@ impl RepositoryView {
                 self.messages.update(cx, |messages, cx| {
                     messages.push(copy::REPOSITORY_LOAD_FAILED, Some(detail), cx)
                 });
+                self.release_held_clear();
                 RepositoryState::Failed
             }
         };
         cx.notify();
+    }
+
+    fn release_held_clear(&mut self) {
+        if self.selection_checks.release(self.graph_members.members()) {
+            self.clear_selection();
+        }
     }
 
     fn load_page(&mut self, cx: &mut Context<Self>) {
@@ -579,6 +585,7 @@ impl RepositoryView {
         let unchanged = self.graph_members.members() == checked;
         match self.selection_checks.resolve(generation, self.loads.current(), unchanged, outcome) {
             CheckEffect::Clear => self.clear_selection(),
+            CheckEffect::Defer => self.selection_checks.hold(checked.to_vec()),
             CheckEffect::Recheck => self.check_selection(cx),
             CheckEffect::Report(reason) => self.report_history_failure(reason, cx),
             CheckEffect::Stale | CheckEffect::Keep => {}
@@ -665,6 +672,7 @@ impl RepositoryView {
     }
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
+        self.selection_checks.cancel();
         self.close_panels();
         self.close_subviews();
         self.subview = RepositorySubview::History;
@@ -2412,12 +2420,8 @@ impl RepositoryView {
         self.graph_scroll.offset().y
     }
 
-    pub fn graph_reloads(&self) -> u32 {
-        self.graph_reloads
-    }
-
-    pub fn selection_checks_resolved(&self) -> u32 {
-        self.selection_checks.resolved()
+    pub fn selection_checks_started(&self) -> u64 {
+        self.selection_checks.started()
     }
 
     pub fn graph_len(&self) -> usize {

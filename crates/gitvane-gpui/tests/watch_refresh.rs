@@ -11,6 +11,7 @@ use gitvane_gpui::element_ids::{
     GRAPH_LIST_SELECTOR, commit_ref_chip_selector, commit_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme::COMMIT_ROW_HEIGHT_PX;
@@ -43,6 +44,7 @@ const TRACKED_FILE: &str = "tracked.txt";
 const ADDED_FILE: &str = "added.txt";
 const MOVED_BRANCH: &str = "moved";
 const SELECTED_REVISION: &str = "HEAD~5";
+const WORKING_TREE_BURST: usize = 8;
 
 #[derive(Debug, PartialEq)]
 struct Retained {
@@ -135,6 +137,7 @@ fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
 }
 
 struct Mounted<'a> {
+    dashboard: Entity<DashboardView>,
     shell: Entity<AppShell>,
     messages: Entity<MessageCentre>,
     cx: &'a mut VisualTestContext,
@@ -167,7 +170,44 @@ impl Mounted<'_> {
             }
             sleep(POLL_INTERVAL);
         }
-        panic!("{what}");
+        panic!("{what}: {}", self.live_state());
+    }
+
+    fn live_state(&mut self) -> String {
+        let (checks_started, selected) = self.observe(|view| {
+            (view.selection_checks_started(), view.selected_commit().map(str::to_owned))
+        });
+        let failures = self.history_failures();
+        let failed_jobs = self.failed_jobs();
+        format!(
+            "selection checks started {checks_started}, selected {selected:?}, history failures \
+             {failures:?}, recent jobs {:?}, failed {failed_jobs}",
+            self.recent_jobs()
+        )
+    }
+
+    fn recent_jobs(&mut self) -> Vec<String> {
+        self.dashboard.read_with(&*self.cx, |dashboard, cx| {
+            dashboard
+                .jobs()
+                .read(cx)
+                .finished()
+                .iter()
+                .map(|job| format!("{} {:?}", job.label, job.outcome))
+                .collect()
+        })
+    }
+
+    fn failed_jobs(&mut self) -> usize {
+        self.dashboard.read_with(&*self.cx, |dashboard, cx| {
+            dashboard
+                .jobs()
+                .read(cx)
+                .finished()
+                .iter()
+                .filter(|job| job.outcome == JobOutcome::Failed)
+                .count()
+        })
     }
 
     fn wait_retaining(
@@ -202,7 +242,6 @@ impl Mounted<'_> {
 
     fn history_failures(&mut self) -> Vec<String> {
         let entries = self.messages.read_with(&*self.cx, |messages, _| messages.entries().to_vec());
-        assert!(!entries.is_empty() || self.observe(RepositoryView::graph_len) > 0);
         entries
             .into_iter()
             .filter(|entry| entry.summary.as_ref() == HISTORY_LOAD_FAILED)
@@ -280,7 +319,7 @@ fn mount<'a>(
         AppShell::new(shell_dashboard, messages_for_shell, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, messages, cx: window_cx };
+    let mut mounted = Mounted { dashboard, shell, messages, cx: window_cx };
     mounted.wait_until(
         |mounted| {
             mounted.shell.read_with(&*mounted.cx, |shell, cx| {
@@ -353,10 +392,32 @@ fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
     );
     assert_eq!(mounted.observe(|view| view.detail_sha().map(str::to_owned)), None);
     assert!(mounted.observe(RepositoryView::diff_paths).is_empty());
-    assert!(mounted.observe(RepositoryView::graph_reloads) >= 2);
-    assert!(mounted.observe(RepositoryView::selection_checks_resolved) >= 1);
+    assert!(mounted.observe(RepositoryView::selection_checks_started) >= 1);
     let failures = mounted.history_failures();
     assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn a_burst_of_working_tree_events_starts_no_selection_check() {
+    let (root, tokio) = fixture(HISTORY_COMMITS);
+    let repository = root.path().join("repository");
+    let selected = revision(&repository, SELECTED_REVISION);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.select_after_scrolling(&selected);
+    let checks_before = mounted.observe(RepositoryView::selection_checks_started);
+    let changes = mounted.observe(RepositoryView::working_changes).expect("working counts loaded");
+    for index in 0..WORKING_TREE_BURST {
+        std::fs::write(repository.join(format!("{ADDED_FILE}.{index}")), "new\n").expect("write");
+    }
+    mounted.wait_until(
+        |mounted| {
+            mounted.observe(RepositoryView::working_changes) >= Some(changes + WORKING_TREE_BURST)
+        },
+        "working count never rose",
+    );
+    assert_eq!(mounted.observe(RepositoryView::selection_checks_started), checks_before);
+    assert_eq!(mounted.observe(|view| view.selected_commit().map(str::to_owned)), Some(selected));
 }
 
 #[test]

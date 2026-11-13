@@ -231,3 +231,7 @@ path = "tests/worktree_inspection.rs"
 [[test]]
 name = "dependency_placement"
 path = "tests/dependency_placement.rs"
+
+[[test]]
+name = "splitter_paint"
+path = "tests/splitter_paint.rs"

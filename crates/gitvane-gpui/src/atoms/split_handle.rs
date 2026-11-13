@@ -1,35 +1,44 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Axis, Div, ElementId, Stateful, div, px, rgb};
+use gpui::{AnyElement, Axis, Div, SharedString, Stateful, div, px, rgb};
 
+use crate::element_ids::{split_hit_selector, split_line_selector};
 use crate::theme;
 
-fn handle(
-    id: impl Into<ElementId>,
-    active: bool,
-    axis: Axis,
-    thickness_px: f32,
-    resting: Option<u32>,
-) -> Stateful<Div> {
+const GROUP: &str = "split-handle";
+
+fn handle(id: impl Into<SharedString>, active: bool, axis: Axis, hit_px: f32) -> Stateful<Div> {
     let palette = theme::palette();
-    let handle = div().id(id).flex_none();
-    let handle = match axis {
-        Axis::Horizontal => handle.h_full().w(px(thickness_px)).cursor_col_resize(),
-        Axis::Vertical => handle.w_full().h(px(thickness_px)).cursor_row_resize(),
-    };
-    let handle = match (active, resting) {
-        (true, _) => handle.bg(rgb(palette.accent)),
-        (false, Some(color)) => handle.bg(rgb(color)),
-        (false, None) => handle,
-    };
-    handle.hover(|style| style.bg(rgb(palette.accent)))
+    let id = id.into();
+    let line_selector = split_line_selector(&id);
+    let hit_selector = split_hit_selector(&id);
+    let line_color = if active { palette.accent } else { palette.border };
+    let line = div()
+        .debug_selector(move || line_selector)
+        .bg(rgb(line_color))
+        .group_hover(GROUP, |hover| hover.bg(rgb(palette.accent)));
+    let hit = div().debug_selector(move || hit_selector).id(id).group(GROUP).flex().flex_none();
+    match axis {
+        Axis::Horizontal => hit
+            .h_full()
+            .w(px(hit_px))
+            .justify_center()
+            .cursor_col_resize()
+            .child(line.h_full().w(px(theme::SPLIT_LINE_WIDTH_PX))),
+        Axis::Vertical => hit
+            .w_full()
+            .h(px(hit_px))
+            .items_center()
+            .cursor_row_resize()
+            .child(line.w_full().h(px(theme::SPLIT_LINE_WIDTH_PX))),
+    }
 }
 
-pub fn split_handle(id: impl Into<ElementId>, active: bool, axis: Axis) -> Stateful<Div> {
-    handle(id, active, axis, theme::SPLIT_HANDLE_WIDTH_PX, Some(theme::palette().border))
+pub fn split_handle(id: impl Into<SharedString>, active: bool, axis: Axis) -> Stateful<Div> {
+    handle(id, active, axis, theme::SPLIT_HANDLE_WIDTH_PX)
 }
 
-pub fn gutter_handle(id: impl Into<ElementId>, active: bool, axis: Axis) -> Stateful<Div> {
-    handle(id, active, axis, theme::ISLAND_GAP_PX, None)
+pub fn gutter_handle(id: impl Into<SharedString>, active: bool, axis: Axis) -> Stateful<Div> {
+    handle(id, active, axis, theme::ISLAND_GAP_PX)
 }
 
 pub fn split_gutter(handle: Option<Stateful<Div>>) -> AnyElement {

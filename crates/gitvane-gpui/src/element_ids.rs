@@ -327,6 +327,12 @@ pub const SIDEBAR_FILTER_SELECTOR: &str = "sidebar-filter";
 pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";
 pub const SPLIT_HANDLE_ID: &str = "sidebar-split-handle";
 pub const DIFF_RESIZE_HANDLE_ID: &str = "diff-resize-handle";
+pub fn split_line_selector(handle_id: &str) -> String {
+    format!("{handle_id}-line")
+}
+pub fn split_hit_selector(handle_id: &str) -> String {
+    format!("{handle_id}-hit")
+}
 pub const DIFF_FOCUS_ID: &str = "diff-focus";
 pub const DIFF_EDIT_ID: &str = "diff-edit";
 pub const SOURCE_EDITOR_ID: &str = "source-editor";

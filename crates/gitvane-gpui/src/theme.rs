@@ -542,6 +542,7 @@ pub const COUNT_BADGE_TEXT_PX: f32 = 10.0;
 pub const COUNT_BADGE_RADIUS_PX: f32 = 4.0;
 pub const COUNT_BADGE_PADDING_X_PX: f32 = 4.0;
 pub const SPLIT_HANDLE_WIDTH_PX: f32 = 4.0;
+pub const SPLIT_LINE_WIDTH_PX: f32 = 1.0;
 pub const DIFF_DEFAULT_HEIGHT_PX: f32 = 360.0;
 pub const DIFF_MIN_HEIGHT_PX: f32 = 140.0;
 pub const DIFF_MAX_HEIGHT_PX: f32 = 640.0;

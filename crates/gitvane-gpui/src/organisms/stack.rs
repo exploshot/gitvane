@@ -6,13 +6,12 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_LIST_ID,
-    STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID,
-    STACK_RENAME_ID, stack_branch_action_id, stack_branch_id, stack_candidate_action_id,
-    stack_candidate_id, stack_commit_action_id, stack_commit_id, stack_operation_action_id,
-    stack_operation_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
-    stack_rejected_id, stack_restore_action_id, stack_restore_id, stack_row_action_id,
-    stack_row_id,
+    STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_NOTICE_SELECTOR,
+    STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID, STACK_RENAME_ID,
+    stack_branch_action_id, stack_branch_id, stack_candidate_action_id, stack_candidate_id,
+    stack_commit_action_id, stack_commit_id, stack_operation_action_id, stack_operation_id,
+    stack_preview_action_id, stack_preview_id, stack_rejected_action_id, stack_rejected_id,
+    stack_restore_action_id, stack_restore_id, stack_row_action_id, stack_row_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackEntry, StackSections,
@@ -154,12 +153,9 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
         StackBody::Notice(line) => div().child(empty_state(line, None, STACK_NOTICE_SELECTOR)),
         StackBody::Sections(sections) => div().child(
             div()
-                .id(STACK_LIST_ID)
                 .flex()
                 .flex_col()
                 .gap_2()
-                .max_h(px(theme::STACK_PANEL_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
                 .children(section(
                     copy::STACK_TOGGLE,
                     &sections.stacks,

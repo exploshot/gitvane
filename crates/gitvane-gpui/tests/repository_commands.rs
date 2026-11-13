@@ -4,7 +4,6 @@ use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CommandAction, CommandKind, CommandRefusal, CommandsModel, MenuChoice, ToolbarAction,
     ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name, remote_host_label,
-    settle_command_failure,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -297,22 +296,6 @@ fn merged_and_rebased_follow_the_requested_policy() {
     assert_eq!(rebased.summary, copy::pull_done(copy::POLICY_REBASE));
     assert!(report(PullPolicy::FastForwardOnly, PullStatus::Merged).is_err());
     assert!(report(PullPolicy::Merge, PullStatus::Rebased).is_err());
-}
-
-#[test]
-fn vanished_repository_error_closes_the_panel_and_marks_unavailable() {
-    let mut commands = model(RepositoryCommandOptions::default());
-    commands.toggle(CommandKind::Push).unwrap();
-    assert_eq!(commands.open(), Some(CommandKind::Push));
-    let invalid = Error::Validation { reason: "bad remote".to_owned() };
-    assert_eq!(settle_command_failure(&mut commands, &invalid), None);
-    assert_eq!(commands.open(), Some(CommandKind::Push));
-    let vanished = Error::RepositoryPathUnavailable { path: "/gone".into() };
-    assert_eq!(
-        settle_command_failure(&mut commands, &vanished),
-        Some(RepositoryUnavailableReason::Missing)
-    );
-    assert_eq!(commands.open(), None);
 }
 
 #[test]

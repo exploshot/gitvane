@@ -4,8 +4,8 @@ use gpui::{Div, SharedString, div, px, rgb};
 use crate::atoms::{ActionHandler, action_button, action_click, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_LIST_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR,
-    REPO_PR_REFRESH_ID, REPO_PR_SYNC_ID,
+    REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
+    REPO_PR_SYNC_ID,
 };
 use crate::model::{
     CiInsightsBody, LinkedView, LocalRowView, PullRequestRowView, RepositoryPullRequestsAction,
@@ -24,17 +24,8 @@ pub struct RepositoryPullRequestsView<'a> {
     pub ci: Option<&'a CiInsightsBody>,
 }
 
-fn scroll_list(rows: impl IntoIterator<Item = Div>) -> Div {
-    div().child(
-        div()
-            .id(REPO_PR_LIST_ID)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
-            .children(rows),
-    )
+fn row_list(rows: impl IntoIterator<Item = Div>) -> Div {
+    div().flex().flex_col().gap_1().children(rows)
 }
 
 fn list(
@@ -42,7 +33,7 @@ fn list(
     selected: Option<u64>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    scroll_list(rows.iter().map(|row| {
+    row_list(rows.iter().map(|row| {
         let action = RepositoryPullRequestsAction::Select(row.number);
         pull_request_row(row, true, action_click(on_action, action))
             .when(selected == Some(row.number), |row| row.bg(rgb(theme::palette().surface_raised)))
@@ -74,7 +65,7 @@ fn local_list(rows: &[LocalRowView]) -> Div {
         .child(if rows.is_empty() {
             empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
         } else {
-            scroll_list(rows.iter().map(local_row))
+            row_list(rows.iter().map(local_row))
         })
 }
 

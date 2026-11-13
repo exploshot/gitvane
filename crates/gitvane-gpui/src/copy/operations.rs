@@ -155,11 +155,6 @@ pub fn conflict_hunk_position(position: usize, total: usize) -> String {
     format!("Hunk {position} of {total}")
 }
 
-pub fn conflict_remaining(count: usize) -> String {
-    let noun = if count == 1 { "conflict" } else { "conflicts" };
-    format!("{count} {noun} remaining")
-}
-
 pub fn conflict_progress(resolved: usize, total: usize) -> String {
     format!("{resolved} of {total} resolved")
 }

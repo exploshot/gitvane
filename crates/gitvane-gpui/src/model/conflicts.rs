@@ -140,11 +140,14 @@ impl ResultEditor {
         self.edited.is_some() || (!self.picks.is_empty() && self.picks.iter().all(Option::is_some))
     }
 
-    fn next_unresolved(&self, after: usize) -> Option<usize> {
+    fn cursor_after(&self, resolved: usize) -> usize {
         let total = self.picks.len();
-        (1..total)
-            .map(|offset| (after + offset) % total)
-            .find(|index| matches!(self.picks.get(*index), Some(None)))
+        (1..total).rev().map(|offset| (resolved + offset) % total).fold(
+            resolved,
+            |target, index| {
+                if matches!(self.picks.get(index), Some(None)) { index } else { target }
+            },
+        )
     }
 
     fn pick(&mut self, hunk: usize, side: ConflictSide) -> bool {
@@ -313,10 +316,7 @@ impl ConflictsModel {
         let known = editor.pick(hunk, side);
         if known {
             file.choice = None;
-            file.hunk = match editor.next_unresolved(hunk) {
-                Some(next) => next,
-                None => hunk,
-            };
+            file.hunk = editor.cursor_after(hunk);
         }
         known
     }
@@ -339,19 +339,17 @@ impl ConflictsModel {
         let Some(file) = self.files.get_mut(self.selected) else {
             return false;
         };
-        let Some((position, total)) = file.hunk_position() else {
+        let Some((_, total)) = file.hunk_position() else {
             return false;
         };
-        let target = if forward { position } else { position.wrapping_sub(2) };
-        let known = target < total;
-        if known {
-            file.hunk = target;
+        let target = if forward { file.hunk.checked_add(1) } else { file.hunk.checked_sub(1) };
+        match target {
+            Some(index) if index < total => {
+                file.hunk = index;
+                true
+            }
+            _ => false,
         }
-        known
-    }
-
-    pub fn remaining(&self) -> usize {
-        self.files.len() - self.resolved()
     }
 
     pub fn toggle_ancestor(&mut self) {

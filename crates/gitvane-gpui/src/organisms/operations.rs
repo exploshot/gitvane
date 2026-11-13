@@ -167,7 +167,7 @@ fn case_copy(case: ConflictCase) -> (&'static str, &'static str, BadgeTone) {
 fn case_notice(file: &ConflictFile) -> Div {
     let (label, detail, tone) = case_copy(file.case);
     div()
-        .id(CONFLICT_CASE_SELECTOR)
+        .debug_selector(|| CONFLICT_CASE_SELECTOR.to_owned())
         .flex()
         .items_center()
         .gap_3()
@@ -176,11 +176,7 @@ fn case_notice(file: &ConflictFile) -> Div {
         .children(file.ancestor_present.then(|| muted_text(copy::CONFLICT_ANCESTOR_PRESENT)))
 }
 
-fn hunk_navigation(
-    model: &ConflictsModel,
-    file: &ConflictFile,
-    on_action: &ActionHandler<OperationAction>,
-) -> Div {
+fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationAction>) -> Div {
     let position = file.hunk_position();
     let position_label = match position {
         Some((current, total)) => copy::conflict_hunk_position(current, total),
@@ -205,7 +201,6 @@ fn hunk_navigation(
             action_click(on_action, OperationAction::NextHunk),
         ))
         .child(muted_text(SharedString::from(position_label)))
-        .child(muted_text(SharedString::from(copy::conflict_remaining(model.remaining()))))
 }
 
 fn hunk_state_label(state: HunkState) -> &'static str {
@@ -405,7 +400,7 @@ pub fn conflicts_panel(
         .child(header)
         .child(case_notice(selected))
         .child(div().flex().gap_2().child(files).child(panes))
-        .child(hunk_navigation(model, selected, on_action))
+        .child(hunk_navigation(selected, on_action))
         .children(selected.editor.as_ref().map(|editor| {
             div()
                 .id(CONFLICT_HUNK_LIST_ID)

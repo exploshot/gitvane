@@ -15,6 +15,25 @@ pub enum ConflictSide {
     Theirs,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictCase {
+    BothModified,
+    AddAdd,
+    ModifyDelete,
+    DeleteModify,
+}
+
+impl ConflictCase {
+    fn of(conflict: &MergeConflict) -> Self {
+        match (&conflict.ours, &conflict.theirs, &conflict.ancestor) {
+            (None, _, _) => Self::DeleteModify,
+            (_, None, _) => Self::ModifyDelete,
+            (_, _, None) => Self::AddAdd,
+            _ => Self::BothModified,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConflictScope {
     Repository,
@@ -43,6 +62,9 @@ pub struct ConflictFile {
     pub theirs: PaneText,
     pub choice: Option<ConflictSide>,
     pub editor: Option<ResultEditor>,
+    pub case: ConflictCase,
+    pub ancestor_present: bool,
+    hunk: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +140,16 @@ impl ResultEditor {
         self.edited.is_some() || (!self.picks.is_empty() && self.picks.iter().all(Option::is_some))
     }
 
+    fn cursor_after(&self, resolved: usize) -> usize {
+        let total = self.picks.len();
+        (1..total).rev().map(|offset| (resolved + offset) % total).fold(
+            resolved,
+            |target, index| {
+                if matches!(self.picks.get(index), Some(None)) { index } else { target }
+            },
+        )
+    }
+
     fn pick(&mut self, hunk: usize, side: ConflictSide) -> bool {
         let Some(slot) = self.picks.get_mut(hunk) else {
             return false;
@@ -147,6 +179,15 @@ impl ConflictFile {
             ConflictSide::Ours => &self.ours,
             ConflictSide::Theirs => &self.theirs,
         })
+    }
+
+    pub fn hunk_cursor(&self) -> usize {
+        self.hunk
+    }
+
+    pub fn hunk_position(&self) -> Option<(usize, usize)> {
+        let total = self.editor.as_ref()?.hunks();
+        (total > 0).then_some((self.hunk + 1, total))
     }
 
     pub fn is_resolved(&self) -> bool {
@@ -212,6 +253,9 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         theirs: pane(conflict.theirs.as_ref(), &theirs, DiffLineOrigin::Addition),
         choice: None,
         editor: ResultEditor::new(conflict),
+        case: ConflictCase::of(conflict),
+        ancestor_present: conflict.ancestor.is_some(),
+        hunk: 0,
     }
 }
 
@@ -272,6 +316,7 @@ impl ConflictsModel {
         let known = editor.pick(hunk, side);
         if known {
             file.choice = None;
+            file.hunk = editor.cursor_after(hunk);
         }
         known
     }
@@ -288,6 +333,23 @@ impl ConflictsModel {
             file.choice = None;
         }
         true
+    }
+
+    pub fn step_hunk(&mut self, forward: bool) -> bool {
+        let Some(file) = self.files.get_mut(self.selected) else {
+            return false;
+        };
+        let Some((_, total)) = file.hunk_position() else {
+            return false;
+        };
+        let target = if forward { file.hunk.checked_add(1) } else { file.hunk.checked_sub(1) };
+        match target {
+            Some(index) if index < total => {
+                file.hunk = index;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn toggle_ancestor(&mut self) {

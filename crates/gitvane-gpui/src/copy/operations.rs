@@ -134,6 +134,27 @@ pub fn conflict_hunk_label(index: usize, state: &str) -> String {
     format!("Hunk {}: {state}", index + 1)
 }
 
+pub const CONFLICT_PREVIOUS_HUNK: &str = "Prev hunk";
+pub const CONFLICT_NEXT_HUNK: &str = "Next hunk";
+pub const CONFLICT_WHOLE_FILE: &str = "Whole file";
+pub const CONFLICT_ANCESTOR_PRESENT: &str = "Common ancestor available";
+pub const CONFLICT_CASE_BOTH_MODIFIED: &str = "Both modified";
+pub const CONFLICT_CASE_ADD_ADD: &str = "Added on both sides";
+pub const CONFLICT_CASE_MODIFY_DELETE: &str = "Modified here, deleted incoming";
+pub const CONFLICT_CASE_DELETE_MODIFY: &str = "Deleted here, modified incoming";
+pub const CONFLICT_DETAIL_BOTH_MODIFIED: &str =
+    "Both sides changed this file after the common ancestor.";
+pub const CONFLICT_DETAIL_ADD_ADD: &str =
+    "There is no common ancestor. Each side added this file independently.";
+pub const CONFLICT_DETAIL_MODIFY_DELETE: &str =
+    "The incoming side deleted this file while this side kept changing it.";
+pub const CONFLICT_DETAIL_DELETE_MODIFY: &str =
+    "This side deleted this file while the incoming side kept changing it.";
+
+pub fn conflict_hunk_position(position: usize, total: usize) -> String {
+    format!("Hunk {position} of {total}")
+}
+
 pub fn conflict_progress(resolved: usize, total: usize) -> String {
     format!("{resolved} of {total} resolved")
 }

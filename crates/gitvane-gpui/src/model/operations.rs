@@ -78,6 +78,8 @@ pub enum OperationAction {
     ChooseSide(ConflictSide),
     ChooseHunk(usize, ConflictSide),
     ToggleAncestor,
+    PreviousHunk,
+    NextHunk,
     SubmitConflicts,
     CloseConflicts,
     CycleStep(usize),

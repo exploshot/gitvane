@@ -91,8 +91,8 @@ pub use commit_card::{
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{
-    ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine, PaneText,
-    ResultEditor,
+    ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
+    PaneText, ResultEditor,
 };
 pub use context_menu::{
     ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu, ContextTarget, effect,

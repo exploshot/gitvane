@@ -931,15 +931,7 @@ pub fn rebase_message_id(index: usize) -> SharedString {
 }
 
 pub fn rebase_action_item_id(index: usize, action: RebaseAction) -> SharedString {
-    let slug = match action {
-        RebaseAction::Pick => "pick",
-        RebaseAction::Reword => "reword",
-        RebaseAction::Edit => "edit",
-        RebaseAction::Squash => "squash",
-        RebaseAction::Fixup => "fixup",
-        RebaseAction::Drop => "drop",
-    };
-    SharedString::from(format!("{REBASE_ACTION_ITEM_PREFIX}{index}-{slug}"))
+    SharedString::from(format!("{REBASE_ACTION_ITEM_PREFIX}{index}-{}", action.keyword()))
 }
 
 pub fn rebase_up_id(index: usize) -> SharedString {

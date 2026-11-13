@@ -1,7 +1,7 @@
 use super::{render_table, sanitize};
 use shared_types::{
-    RebaseAction, RebaseAvailability, RebaseExecution, RebasePlan, RebaseRecovery,
-    RebaseRecoveryEntry, RebaseRecoveryListing, RebaseRecoveryPhase, RebaseStep,
+    RebaseAvailability, RebaseExecution, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
+    RebaseRecoveryListing, RebaseRecoveryPhase, RebaseStep,
 };
 
 const PLAN_TITLE: &str = "Rebase plan";
@@ -37,18 +37,7 @@ fn step_row(step: &RebaseStep) -> [String; 3] {
         Some(message) => sanitize(message),
         None => NONE_TEXT.to_owned(),
     };
-    [action_label(step.action).to_owned(), sanitize(&step.commit_oid), message]
-}
-
-fn action_label(action: RebaseAction) -> &'static str {
-    match action {
-        RebaseAction::Pick => "pick",
-        RebaseAction::Reword => "reword",
-        RebaseAction::Edit => "edit",
-        RebaseAction::Squash => "squash",
-        RebaseAction::Fixup => "fixup",
-        RebaseAction::Drop => "drop",
-    }
+    [step.action.keyword().to_owned(), sanitize(&step.commit_oid), message]
 }
 
 pub fn execution(execution: &RebaseExecution) -> String {

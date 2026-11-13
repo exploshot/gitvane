@@ -169,6 +169,13 @@ fn literal_pattern(path: &str) -> String {
         .collect()
 }
 
+pub fn literal_path(path: &str) -> Result<&str, PurgeRefusal> {
+    if path.contains(LINE_BREAK) || path.trim() != path {
+        return Err(PurgeRefusal::PathNotLiteral);
+    }
+    Ok(path)
+}
+
 fn matcher(line: &str) -> PathMatcher {
     if line.contains(GLOB_CHARACTERS) {
         PathMatcher::Glob { pattern: line.as_bytes().to_vec() }
@@ -196,15 +203,11 @@ impl HistoryPurgeModel {
         self.open = true;
     }
 
-    pub fn open_with_path(&mut self, path: &str) -> Result<(), PurgeRefusal> {
-        if path.contains(LINE_BREAK) || path.trim() != path {
-            return Err(PurgeRefusal::PathNotLiteral);
-        }
+    pub fn open_literal(&mut self, path: &str) {
         self.open = true;
         if !self.busy {
             self.paths = literal_pattern(path);
         }
-        Ok(())
     }
 
     pub fn close(&mut self) {

@@ -7,7 +7,7 @@ pub const HISTORY_PURGE_RUN: &str = "Remove from history";
 pub const HISTORY_PURGE_ROTATION: &str = "Rotate any leaked secret. Removing local history does not revoke it. Other clones, forks, provider caches and pull request refs may retain the old objects.";
 pub const HISTORY_PURGE_PATHS: &str = "Paths to remove";
 pub const HISTORY_PURGE_PATHS_PLACEHOLDER: &str = "One path or glob per line";
-pub const HISTORY_PURGE_PATH_HELP: &str = "Enter one repository-relative path per line. Globs such as **/.env and *.pem match paths throughout history. A trailing slash selects a directory.";
+pub const HISTORY_PURGE_PATH_HELP: &str = "Enter one repository-relative path per line. A glob without a slash, such as .env or *.pem, matches that name in every directory. Add a leading directory, such as config/*.pem, to anchor it. A trailing slash selects a directory.";
 pub const HISTORY_PURGE_REFS: &str = "References";
 pub const HISTORY_PURGE_ALL_REFS: &str = "All local branches, tags, stash and notes";
 pub const HISTORY_PURGE_SELECTED_REFS: &str = "Selected references";
@@ -40,6 +40,7 @@ pub const HISTORY_PURGE_DROPPED: &str = "Commits dropped";
 pub const HISTORY_PURGE_REMOVED: &str = "Blobs removed";
 pub const HISTORY_PURGE_REDACTED: &str = "Blobs redacted";
 pub const HISTORY_PURGE_SIGNATURES: &str = "Signatures removed";
+pub const HISTORY_PURGE_MATCHED_PATHS: &str = "Matched paths";
 pub const HISTORY_PURGE_AFFECTED_REFS: &str = "Affected references";
 pub const HISTORY_PURGE_REMOTES: &str = "Remote branches that need a force push";
 pub const HISTORY_PURGE_NO_REMOTES: &str = "No affected remote-tracking branches.";
@@ -113,4 +114,8 @@ pub fn history_purge_remote(remote: &str, branch: &str, oid: &str) -> String {
 
 pub fn history_purge_previous_row(id: &str, refs: usize, timestamp: i64) -> String {
     format!("{id} \u{b7} {refs} refs \u{b7} {timestamp}")
+}
+
+pub fn history_purge_paths_remainder(remaining: usize) -> String {
+    format!("and {remaining} more")
 }

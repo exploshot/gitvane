@@ -1,7 +1,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
@@ -17,8 +17,8 @@ use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::history_purge::{
-    PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest, RefChange, RefScope,
-    RemoteRef, SecretPattern,
+    PURGE_REPORTED_PATH_LIMIT, PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest,
+    RefChange, RefScope, RemoteRef, SecretPattern,
 };
 
 use crate::{
@@ -50,6 +50,7 @@ struct Rewrite<'a> {
     blobs: HashMap<Oid, Oid>,
     commits: HashMap<Oid, Option<Oid>>,
     removed: HashSet<Oid>,
+    removed_paths: BTreeSet<Vec<u8>>,
     redacted: HashSet<Oid>,
     matched_paths: Vec<bool>,
     rewritten: usize,
@@ -146,6 +147,7 @@ fn purge_history_inner(
         blobs: HashMap::new(),
         commits: HashMap::new(),
         removed: HashSet::new(),
+        removed_paths: BTreeSet::new(),
         redacted: HashSet::new(),
         matched_paths: vec![false; request.paths.len()],
         rewritten: EMPTY,
@@ -222,6 +224,13 @@ fn purge_history_inner(
         commits_rewritten: rewrite.rewritten,
         commits_dropped: rewrite.dropped,
         blobs_removed: rewrite.removed.len(),
+        removed_path_count: rewrite.removed_paths.len(),
+        removed_paths: rewrite
+            .removed_paths
+            .iter()
+            .take(PURGE_REPORTED_PATH_LIMIT)
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect(),
         blobs_redacted: rewrite.redacted.len(),
         refs_updated: refs_updated.clone(),
         signatures_dropped: rewrite.unsigned,
@@ -362,6 +371,8 @@ pub fn undo_history_purge(
         commits_rewritten: EMPTY,
         commits_dropped: EMPTY,
         blobs_removed: EMPTY,
+        removed_path_count: EMPTY,
+        removed_paths: Vec::new(),
         blobs_redacted: EMPTY,
         refs_updated: manifest.refs.clone(),
         signatures_dropped: manifest.signed_commit_count,
@@ -1064,6 +1075,7 @@ impl Rewrite<'_> {
                     changed = true;
                 }
             } else if self.matches_path(&path) {
+                self.removed_paths.insert(path);
                 if kind == ObjectType::Blob && self.removed.insert(entry.id()) {
                     self.repo
                         .odb()

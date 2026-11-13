@@ -13,7 +13,9 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{JobOutcome, track};
 use crate::messages::deliver_from_task;
-use crate::model::{PurgeAction, PurgeRefusal, PurgeTarget, purge_job_id, repository_name};
+use crate::model::{
+    PurgeAction, PurgeRefusal, PurgeTarget, literal_path, purge_job_id, repository_name,
+};
 use crate::organisms::{PurgeHandler, history_purge_panel, purge_typed_text};
 use crate::runtime::RuntimeFuture;
 
@@ -56,14 +58,17 @@ impl RepositoryView {
             self.refuse_purge(PurgeRefusal::NoName, cx);
             return;
         }
-        self.close_panels();
-        match path {
-            None => self.history_purge.open(),
-            Some(path) => {
-                if let Err(refusal) = self.history_purge.open_with_path(path) {
-                    self.refuse_purge(refusal, cx);
-                }
+        let literal = match path.map(literal_path).transpose() {
+            Ok(literal) => literal,
+            Err(refusal) => {
+                self.refuse_purge(refusal, cx);
+                return;
             }
+        };
+        self.close_panels();
+        match literal {
+            None => self.history_purge.open(),
+            Some(path) => self.history_purge.open_literal(path),
         }
     }
 

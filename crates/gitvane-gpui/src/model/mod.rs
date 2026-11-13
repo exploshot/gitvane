@@ -136,7 +136,7 @@ pub use graph_worktrees::{
 };
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
-    purge_job_id, repository_name,
+    literal_path, purge_job_id, repository_name,
 };
 pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,

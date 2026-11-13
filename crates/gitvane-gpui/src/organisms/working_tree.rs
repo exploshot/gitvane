@@ -131,12 +131,7 @@ fn column_header() -> AnyElement {
                 .min_w_0()
                 .gap(px(theme::FILE_ROW_GAP_PX))
                 .px(edge)
-                .child(
-                    div()
-                        .w(px(theme::FILE_STATUS_COLUMN_PX))
-                        .flex_none()
-                        .child(muted_text(SharedString::from(copy::WORKING_COLUMN_STATUS))),
-                )
+                .child(div().w(px(theme::FILE_STATUS_COLUMN_PX)).flex_none())
                 .child(
                     div().flex_1().child(muted_text(SharedString::from(copy::WORKING_COLUMN_PATH))),
                 ),

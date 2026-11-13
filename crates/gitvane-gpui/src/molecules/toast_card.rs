@@ -1,12 +1,15 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb,
+};
 
-use crate::atoms::{IconName, IconSize, action_button, icon, icon_sized, pressable, text_tooltip};
+use crate::atoms::{IconName, IconSize, action_button, icon_sized, pressable};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, toast_card_id, toast_details_id,
     toast_details_selector, toast_dismiss_id, toast_dismiss_selector,
 };
+use crate::molecules::{MessageCardProps, message_card, message_detail, message_dismiss};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,11 +44,10 @@ fn technical_details(
     props: &ToastCardProps,
     text: SharedString,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
+) -> AnyElement {
     let color = theme::palette().text_secondary;
     let id = props.id;
     div()
-        .mt(px(theme::TOAST_GAP_PX))
         .flex()
         .flex_col()
         .text_color(rgb(color))
@@ -64,39 +66,14 @@ fn technical_details(
             .debug_selector(move || toast_details_selector(id)),
         )
         .children(props.details_open.then(|| {
-            div()
+            message_detail(text)
                 .id((TOAST_DETAILS_TEXT_ID, props.id as usize))
                 .debug_selector(|| TOAST_DETAILS_TEXT_ID.to_owned())
                 .mt(px(theme::TOAST_GAP_PX))
                 .max_h(px(props.details_max_height_px))
                 .overflow_y_scroll()
-                .font_family(theme::MONO_FONT_FAMILY)
-                .text_size(px(theme::TOAST_DETAILS_TEXT_PX))
-                .child(text)
         }))
-}
-
-fn dismiss_button(
-    id: u64,
-    on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let palette = theme::palette();
-    pressable(
-        div()
-            .size(px(theme::TOAST_DISMISS_SIZE_PX))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme::TOAST_RADIUS_PX))
-            .child(icon(IconName::X, palette.text_secondary)),
-        toast_dismiss_id(id),
-        true,
-        on_dismiss,
-    )
-    .debug_selector(move || toast_dismiss_selector(id))
-    .tooltip(text_tooltip(copy::TOAST_DISMISS))
-    .hover(|hover| hover.bg(rgb(palette.surface_raised)))
+        .into_any_element()
 }
 
 pub fn toast_card(
@@ -105,35 +82,42 @@ pub fn toast_card(
     on_toggle_details: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let details =
-        props.details.clone().map(|text| technical_details(&props, text, on_toggle_details));
-    div()
-        .id(toast_card_id(props.id))
-        .debug_selector(|| MESSAGE_TOAST_SELECTOR.to_owned())
-        .flex()
-        .flex_none()
-        .items_start()
-        .gap(px(theme::TOAST_GAP_PX))
-        .w_full()
-        .p(px(theme::TOAST_PADDING_PX))
-        .rounded(px(theme::TOAST_RADIUS_PX))
-        .border_1()
-        .border_color(rgb(props.kind.border()))
-        .bg(rgb(palette.panel_background))
-        .shadow_lg()
-        .text_size(px(theme::TOAST_TEXT_PX))
-        .text_color(rgb(palette.text))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().child(props.summary))
-                .children(details),
-        )
-        .children(props.action.map(|action| action.flex_none().underline()))
-        .child(dismiss_button(props.id, on_dismiss))
+    let body = props
+        .details
+        .clone()
+        .map(|text| technical_details(&props, text, on_toggle_details))
+        .into_iter()
+        .collect();
+    let header_extra = props
+        .action
+        .map(|action| action.flex_none().underline().into_any_element())
+        .into_iter()
+        .collect();
+    message_card(MessageCardProps {
+        severity_color: props.kind.border(),
+        headline: props.summary,
+        headline_weight: FontWeight::NORMAL,
+        header_extra,
+        dismiss: message_dismiss(
+            toast_dismiss_id(props.id),
+            toast_dismiss_selector(props.id),
+            copy::TOAST_DISMISS,
+            on_dismiss,
+        ),
+        body,
+        footer: None,
+    })
+    .id(toast_card_id(props.id))
+    .debug_selector(|| MESSAGE_TOAST_SELECTOR.to_owned())
+    .flex_none()
+    .p(px(theme::TOAST_PADDING_PX))
+    .rounded(px(theme::TOAST_RADIUS_PX))
+    .border_1()
+    .border_color(rgb(props.kind.border()))
+    .bg(rgb(palette.panel_background))
+    .shadow_lg()
+    .text_size(px(theme::TOAST_TEXT_PX))
+    .text_color(rgb(palette.text))
 }
 
 pub fn toast_overflow(

@@ -7,7 +7,7 @@ use shared_types::{
     CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, RepositoryUnavailableReason,
 };
 
-use super::diff::path_title;
+use super::diff::{current_path, path_title};
 use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
@@ -155,6 +155,7 @@ pub struct StatsTruncation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     pub title: SharedString,
+    pub path: SharedString,
     pub status: StatusCode,
     pub stats: FileStats,
 }
@@ -222,6 +223,7 @@ pub struct DetailModel {
 fn entry(file: &DiffFileSummary) -> FileEntry {
     FileEntry {
         title: SharedString::from(path_title(&file.old_path, &file.new_path)),
+        path: SharedString::from(current_path(&file.old_path, &file.new_path)),
         status: StatusCode::from(file.status),
         stats: FileStats::Pending,
     }

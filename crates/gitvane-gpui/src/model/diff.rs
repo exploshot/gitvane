@@ -171,6 +171,12 @@ pub fn image_preview(read: ImageBlobRead) -> ImagePreview {
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
     match (old_path, new_path) {
         (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::RENAME_ARROW),
+        _ => current_path(old_path, new_path),
+    }
+}
+
+pub(super) fn current_path(old_path: &Option<String>, new_path: &Option<String>) -> String {
+    match (old_path, new_path) {
         (_, Some(path)) | (Some(path), None) => path.clone(),
         (None, None) => String::new(),
     }

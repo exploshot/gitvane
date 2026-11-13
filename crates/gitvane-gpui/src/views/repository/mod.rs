@@ -862,7 +862,7 @@ impl RepositoryView {
 
     fn compare_selected(&mut self, cx: &mut Context<Self>) {
         if let Some((old, new)) = self.compare_order() {
-            self.load_compare(old, new, cx);
+            self.load_short_compare(old, new, cx);
             cx.notify();
         }
     }
@@ -880,12 +880,12 @@ impl RepositoryView {
 
     fn run_compare_form(&mut self, cx: &mut Context<Self>) {
         let Some((old, new)) = self.compare_form.request() else {
+            self.messages
+                .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_REVISIONS, None, cx));
             return;
         };
         let subject = copy::compare_subject(&old, &new);
-        self.dependencies.clear();
-        let loading = self.runtime.compare_diff(self.path.clone(), old, new);
-        self.load_diff_with(&subject, loading, cx);
+        self.load_compare(subject, old, new, cx);
         self.open_diff(cx);
         cx.notify();
     }
@@ -919,10 +919,17 @@ impl RepositoryView {
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == KEY_ENTER {
                     this.run_compare_form(cx);
+                } else if event.keystroke.key == KEY_ESCAPE {
+                    this.compare_form.close();
+                    cx.notify();
                 } else if let Some(text) =
                     edited_query(this.compare_form.text(field), &event.keystroke)
                 {
-                    this.compare_form.edit(field, text);
+                    if !this.compare_form.edit(field, text) {
+                        this.messages.update(cx, |messages, cx| {
+                            messages.push(copy::COMPARE_REVISION_TOO_LONG, None, cx)
+                        });
+                    }
                     cx.notify();
                 }
             }))
@@ -931,7 +938,7 @@ impl RepositoryView {
     fn compare_with_current(&mut self, cx: &mut Context<Self>) {
         let head = self.working.head_sha().map(str::to_owned);
         match (head, self.graph_selected.clone()) {
-            (Some(head), Some(selected)) => self.load_compare(head, selected, cx),
+            (Some(head), Some(selected)) => self.load_short_compare(head, selected, cx),
             _ => self
                 .messages
                 .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx)),
@@ -1008,7 +1015,7 @@ impl RepositoryView {
             return false;
         };
         match self.compare_order() {
-            Some((old, new)) => self.load_compare(old, new, cx),
+            Some((old, new)) => self.load_short_compare(old, new, cx),
             None if end == sha => self.load_diff(sha, parents, cx),
             None => {
                 let end_parents = self.graph.detail(&end).map(|(node, _)| node.parents.clone());
@@ -1029,9 +1036,13 @@ impl RepositoryView {
         Some((old.to_owned(), new.to_owned()))
     }
 
-    fn load_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
+    fn load_short_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         let short = |sha: &str| sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
         let subject = copy::compare_subject(&short(&old), &short(&new));
+        self.load_compare(subject, old, new, cx);
+    }
+
+    fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
         self.dependencies.clear();
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
         self.load_diff_with(&subject, loading, cx);

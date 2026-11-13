@@ -59,7 +59,7 @@ impl RepositoryView {
         let target = self
             .detail
             .file(index)
-            .map(|file| ContextTarget::File { index, path: file.title.to_string() })
+            .map(|file| ContextTarget::File { index, path: file.path.to_string() })
             .ok_or(copy::REFUSAL_TARGET_CHANGED);
         self.open_context_menu(target, position, cx);
     }

@@ -238,7 +238,12 @@ impl Render for RowHost {
 
 fn mount_row(cx: &mut TestAppContext, stats: FileStats, selected: bool) -> &mut VisualTestContext {
     let host = RowHost {
-        entry: FileEntry { title: SharedString::from("a.rs"), status: StatusCode::Modified, stats },
+        entry: FileEntry {
+            title: SharedString::from("a.rs"),
+            path: SharedString::from("a.rs"),
+            status: StatusCode::Modified,
+            stats,
+        },
         selected,
     };
     let (_, window) = cx.add_window_view(move |_, _| host);

@@ -804,6 +804,11 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            let resolve = |revision: String| {
+                session.read(path.clone(), ReadOperation::ResolveRevision { revision })
+            };
+            let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
+            let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             session.read(path, ReadOperation::Diff { target }).await?.into_diff()
         })

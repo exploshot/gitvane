@@ -33,14 +33,15 @@ impl CompareForm {
         }
     }
 
-    pub fn edit(&mut self, field: CompareField, text: String) {
+    pub fn edit(&mut self, field: CompareField, text: String) -> bool {
         if text.len() > theme::COMPARE_MAX_REVISION_BYTES {
-            return;
+            return false;
         }
         match field {
             CompareField::Old => self.old = text,
             CompareField::New => self.new = text,
         }
+        true
     }
 
     pub fn request(&self) -> Option<(String, String)> {

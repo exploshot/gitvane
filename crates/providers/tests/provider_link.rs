@@ -175,16 +175,16 @@ fn github_remote_forms_agree_on_host_and_case_folded_path() {
         "https://GITHUB.COM/octo/widgets.git",
         "git@GitHub.com:Octo/Widgets",
     ];
-    let mut identities = Vec::new();
+    let mut agreed = std::collections::BTreeSet::new();
     for url in FORMS {
         match parse_remote_repository_identity(url) {
-            Ok(identity) => identities.push(identity),
+            Ok(identity) => {
+                agreed.insert((identity.host().to_owned(), identity.full_path().to_lowercase()));
+            }
             Err(error) => panic!("expected {url} to parse, got {error:?}"),
         }
     }
-    assert_eq!(identities.len(), FORMS.len());
-    for identity in &identities {
-        assert_eq!(identity.host(), "github.com");
-        assert_eq!(identity.full_path().to_lowercase(), "octo/widgets");
-    }
+    let expected =
+        std::collections::BTreeSet::from([("github.com".to_owned(), "octo/widgets".to_owned())]);
+    assert_eq!(agreed, expected);
 }

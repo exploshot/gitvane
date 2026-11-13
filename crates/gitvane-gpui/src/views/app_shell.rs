@@ -326,7 +326,10 @@ impl AppShell {
         let Some(settings) = &self.settings else {
             return;
         };
-        let repository = self.open_path().map(Path::to_path_buf);
+        let repository = match &resolved {
+            Ok(RepositoryTarget::Resolved(_)) => self.open_path().map(Path::to_path_buf),
+            _ => None,
+        };
         settings.update(cx, |settings, cx| {
             match resolved {
                 Ok(target) => settings.set_target(target, cx),

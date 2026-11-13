@@ -650,7 +650,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 208] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 213] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -783,6 +783,13 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 208] = [
     ("src/review_analysis_commands.rs", "read_review_image_blob_within"),
     ("../crates/workspace-runtime/src/agent_author.rs", "use"),
     ("../crates/workspace-runtime/src/dashboard_session.rs", "use"),
+    (
+        "../crates/workspace-runtime/src/dashboard_session.rs",
+        "DashboardSession::open_with_restorer",
+    ),
+    ("../crates/workspace-runtime/src/signing_rows.rs", "use"),
+    ("../crates/workspace-runtime/src/signing_rows.rs", "load"),
+    ("../crates/workspace-runtime/src/signing_rows.rs", "save"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open_author_pull_request"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::head"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position_author_worktree"),
@@ -849,6 +856,10 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 208] = [
     ("../crates/workspace-runtime/src/repository_scope.rs", "pin_authorized_directory"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "pin_resolved_common_directory"),
     ("../crates/workspace-runtime/src/repository_scope.rs", "registered_worktree"),
+    (
+        "../crates/workspace-runtime/src/repository_scope.rs",
+        "RepositoryScope::is_listed_by_a_granted_repository",
+    ),
     // see NGG-646
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryAdmission::with_binding"),
     // see NGG-293

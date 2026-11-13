@@ -20,6 +20,7 @@ use gpui::{
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{RepositoryPaneLayout, WorktreeViewPatch};
+use store::SqlStore;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
@@ -41,6 +42,10 @@ fn fixture() -> tempfile::TempDir {
     git(&repository, &["add", TRACKED_FILE]);
     git(&repository, &["commit", "--quiet", "-m", "add tracked file"]);
     root
+}
+
+fn open_store(data: &Path) -> Arc<SqlStore> {
+    Arc::new(store::open_app_sql_store(data).expect("store"))
 }
 
 fn runtime() -> Runtime {
@@ -129,15 +134,14 @@ impl Mounted<'_> {
 fn mount<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
-    data: &Path,
+    database: &Arc<SqlStore>,
     repository: &Path,
 ) -> Mounted<'a> {
-    let database = Arc::new(store::open_app_sql_store(data).expect("store"));
     let session = Arc::new(
         tokio
             .block_on(async {
                 DashboardSession::open(
-                    database,
+                    Arc::clone(database),
                     RecentRepositoryProfile::Development,
                     Arc::new(UnsupportedRemoteReopener),
                 )
@@ -188,10 +192,11 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
     let data = root.path().join("state");
     let sha = git(&repository, &["rev-parse", "HEAD"]);
     let open_shortfall;
+    let database = open_store(&data);
     {
         let tokio = runtime();
         let mut cx = TestAppContext::single();
-        let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+        let mut mounted = mount(&mut cx, &tokio, &database, &repository);
         settle_pane(&mut mounted, &sha);
         assert!(mounted.present(DIFF_HEADER_SELECTOR));
         assert!(mounted.present(DIFF_CLOSE_ID));
@@ -207,12 +212,10 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
         mounted.click(DIFF_CLOSE_ID.to_owned());
         assert!(!mounted.present(DIFF_HEADER_SELECTOR));
         mounted.wait_until_persisted(&tokio, &repository, true);
-        drop(mounted);
-        cx.quit();
     }
     let tokio = runtime();
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
     mounted.wait_until_diff_closed();
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert!(mounted.graph_shortfall() < px(theme::DIFF_MIN_HEIGHT_PX));
@@ -253,9 +256,10 @@ fn an_unreadable_saved_layout_is_reported_once_and_the_default_pane_stays_open()
     let data = root.path().join("state");
     let sha = git(&repository, &["rev-parse", "HEAD"]);
     plant_unreadable_layout(&data, &repository);
+    let database = open_store(&data);
     let tokio = runtime();
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
     mounted
         .wait_until("unreadable layout was never reported", |mounted| mounted.load_failures() > 0);
     settle_pane(&mut mounted, &sha);
@@ -270,9 +274,10 @@ fn a_reopened_pane_is_saved_even_when_the_repository_tab_closes_during_the_save(
     let repository = root.path().join("repository");
     let data = root.path().join("state");
     let sha = git(&repository, &["rev-parse", "HEAD"]);
+    let database = open_store(&data);
     let tokio = runtime();
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
     settle_pane(&mut mounted, &sha);
     mounted.click(DIFF_CLOSE_ID.to_owned());
     mounted.click(detail_file_selector(0));
@@ -288,9 +293,10 @@ fn a_saved_layout_never_overrides_a_pane_the_user_already_acted_on() {
     let data = root.path().join("state");
     let sha = git(&repository, &["rev-parse", "HEAD"]);
     persist_closed(&data, &repository);
+    let database = open_store(&data);
     let tokio = runtime();
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
     settle_pane(&mut mounted, &sha);
     assert!(mounted.present(DIFF_HEADER_SELECTOR));
 }
@@ -301,9 +307,10 @@ fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
     let repository = root.path().join("repository");
     let data = root.path().join("state");
     let sha = git(&repository, &["rev-parse", "HEAD"]);
+    let database = open_store(&data);
     let tokio = runtime();
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    let mut mounted = mount(&mut cx, &tokio, &database, &repository);
     settle_pane(&mut mounted, &sha);
     let before = mounted.focused();
     assert!(before.is_some(), "selecting a commit left nothing focused");

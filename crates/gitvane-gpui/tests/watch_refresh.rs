@@ -267,6 +267,10 @@ impl Mounted<'_> {
     }
 
     fn select_after_scrolling(&mut self, sha: &str) {
+        self.wait_until(
+            |mounted| mounted.present(GRAPH_LIST_SELECTOR.to_owned()),
+            "graph list never mounted",
+        );
         self.scroll_by(SCROLL_PIXELS);
         self.select(sha);
     }

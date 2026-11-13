@@ -76,7 +76,7 @@ fn context<'a>(
 }
 
 fn step(action: RebaseAction, oid: &str) -> RebaseStep {
-    RebaseStep { action, commit_oid: oid.to_owned(), message: None }
+    RebaseStep { action, commit_oid: oid.to_owned(), message: None, author: None, timestamp: None }
 }
 
 fn plan() -> RebasePlan {

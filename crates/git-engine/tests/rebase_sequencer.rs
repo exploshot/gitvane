@@ -121,6 +121,9 @@ fn assert_plan_population(plan: &RebasePlan) {
         population >= MINIMUM_PLAN_POPULATION,
         "expected a non-empty rebase plan, got {population} steps"
     );
+    let attributed =
+        plan.steps.iter().filter(|step| step.author.is_some() && step.timestamp.is_some());
+    assert_eq!(attributed.count(), population);
 }
 
 fn blob_contents(repository: &Repository, commit_oid: Oid, path: &str) -> Vec<u8> {
@@ -755,11 +758,15 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
         action: RebaseAction::Pick,
         commit_oid: side.id().to_string(),
         message: None,
+        author: None,
+        timestamp: None,
     });
     plan.steps.push(shared_types::RebaseStep {
         action: RebaseAction::Drop,
         commit_oid: merge.to_string(),
         message: None,
+        author: None,
+        timestamp: None,
     });
     let error = git_engine::parse_rebase_plan(fixture_path(&fixture), plan).unwrap_err();
     assert!(matches!(error, Error::RebaseRangeContainsMerge { merge_oid }

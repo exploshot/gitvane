@@ -737,6 +737,8 @@ pub struct RebaseStep {
     pub action: RebaseAction,
     pub commit_oid: String,
     pub message: Option<String>,
+    pub author: Option<String>,
+    pub timestamp: Option<i64>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

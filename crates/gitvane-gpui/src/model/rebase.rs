@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use chrono::DateTime;
 use shared_types::{RebaseAction, RebasePlan};
 use workspace_runtime::mutations::MutationOperation;
 
@@ -37,6 +38,10 @@ pub struct RebaseRow {
     pub index: usize,
     pub short: String,
     pub subject: Option<String>,
+    pub preview: String,
+    pub author: Option<String>,
+    pub when: Option<String>,
+    pub selected: bool,
     pub label: &'static str,
     pub folds: bool,
     pub dropped: bool,
@@ -51,6 +56,7 @@ pub struct RebaseDraft {
     plan: RebasePlan,
     subjects: HashMap<String, Option<String>>,
     editing: Option<usize>,
+    selected: Option<usize>,
     page: usize,
     upstream_text: String,
     head_text: String,
@@ -79,6 +85,11 @@ fn next_action(action: RebaseAction) -> RebaseAction {
     }
 }
 
+fn step_date(timestamp: i64) -> Option<String> {
+    DateTime::from_timestamp(timestamp, 0)
+        .map(|time| time.format(copy::COMMIT_DATE_FORMAT).to_string())
+}
+
 pub fn short_oid(oid: &str) -> String {
     oid.chars().take(theme::SHORT_SHA_LEN).collect()
 }
@@ -96,6 +107,7 @@ impl RebaseDraft {
             plan,
             subjects,
             editing: None,
+            selected: None,
             page: 0,
             upstream_text,
             head_text,
@@ -120,6 +132,7 @@ impl RebaseDraft {
             Some(page) => {
                 self.page = page;
                 self.editing = None;
+                self.selected = None;
                 true
             }
             None => false,
@@ -185,17 +198,29 @@ impl RebaseDraft {
             .enumerate()
             .skip(self.page * REBASE_STEP_PAGE_SIZE)
             .take(REBASE_STEP_PAGE_SIZE)
-            .map(|(index, step)| RebaseRow {
-                index,
-                short: short_oid(&step.commit_oid),
-                subject: self.subjects.get(&step.commit_oid).cloned().flatten(),
-                label: action_label(step.action),
-                folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
-                dropped: matches!(step.action, RebaseAction::Drop),
-                message: step.message.clone().filter(|_| step.action == RebaseAction::Reword),
-                editing: self.editing == Some(index),
-                can_up: index > 0,
-                can_down: index < last,
+            .map(|(index, step)| {
+                let short = short_oid(&step.commit_oid);
+                let subject = self.subjects.get(&step.commit_oid).cloned().flatten();
+                let preview = match &subject {
+                    Some(subject) => subject.clone(),
+                    None => short.clone(),
+                };
+                RebaseRow {
+                    index,
+                    short,
+                    subject,
+                    preview,
+                    author: step.author.clone(),
+                    when: step.timestamp.and_then(step_date),
+                    selected: self.selected == Some(index),
+                    label: action_label(step.action),
+                    folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
+                    dropped: matches!(step.action, RebaseAction::Drop),
+                    message: step.message.clone().filter(|_| step.action == RebaseAction::Reword),
+                    editing: self.editing == Some(index),
+                    can_up: index > 0,
+                    can_down: index < last,
+                }
             })
             .collect()
     }
@@ -232,7 +257,35 @@ impl RebaseDraft {
         let step = self.plan.steps.remove(from);
         self.plan.steps.insert(to, step);
         self.editing = None;
+        self.selected = self.selected.map(|selected| {
+            if selected == from {
+                to
+            } else if from < to && selected > from && selected <= to {
+                selected - 1
+            } else if from > to && selected >= to && selected < from {
+                selected + 1
+            } else {
+                selected
+            }
+        });
         true
+    }
+
+    pub fn select_step(&mut self, index: usize) {
+        if index < self.plan.steps.len() {
+            self.selected = Some(index);
+        }
+    }
+
+    pub fn move_selected(&mut self, direction: StepMove) -> bool {
+        if self.editing.is_some() {
+            return false;
+        }
+        let moved = self.selected.is_some_and(|index| self.move_step(index, direction));
+        if let Some(selected) = self.selected.filter(|_| moved) {
+            self.page = selected / REBASE_STEP_PAGE_SIZE;
+        }
+        moved
     }
 
     pub fn begin_edit(&mut self, index: usize) -> bool {

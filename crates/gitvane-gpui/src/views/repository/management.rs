@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
+    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
+    Window,
 };
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -12,8 +13,8 @@ use crate::element_ids::MANAGEMENT_INPUT_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    BranchStart, DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementModel, ManagementPlan,
-    ManagementTab,
+    BranchStart, DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementInput, ManagementModel,
+    ManagementPlan, ManagementTab,
 };
 use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
 use crate::runtime::RuntimeFuture;
@@ -234,29 +235,7 @@ impl RepositoryView {
         };
         let tab = self.management.tab()?;
         let handler = self.management_handler(cx);
-        let input = tab.input().map(|spec| {
-            let focused = self.management_focus.is_focused(window);
-            let field = search_field(
-                MANAGEMENT_INPUT_ID,
-                self.management.draft(),
-                spec.placeholder,
-                focused,
-            )
-            .track_focus(&self.management_focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    window.focus(&this.management_focus, cx)
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if let Some(draft) = edited_query(this.management.draft(), &event.keystroke) {
-                    this.management.set_draft(draft);
-                    cx.notify();
-                }
-            }));
-            (spec, field)
-        });
+        let input = tab.input().map(|spec| self.management_field(spec, window, cx));
         Some(management_panel(
             tab,
             &self.management.body(&data.stashes),
@@ -266,7 +245,32 @@ impl RepositoryView {
         ))
     }
 
-    fn management_handler(&self, cx: &mut Context<Self>) -> ManagementHandler {
+    pub(super) fn management_field(
+        &self,
+        spec: ManagementInput,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (ManagementInput, Stateful<Div>) {
+        let focused = self.management_focus.is_focused(window);
+        let field =
+            search_field(MANAGEMENT_INPUT_ID, self.management.draft(), spec.placeholder, focused)
+                .track_focus(&self.management_focus)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        window.focus(&this.management_focus, cx)
+                    }),
+                )
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if let Some(draft) = edited_query(this.management.draft(), &event.keystroke) {
+                        this.management.set_draft(draft);
+                        cx.notify();
+                    }
+                }));
+        (spec, field)
+    }
+
+    pub(super) fn management_handler(&self, cx: &mut Context<Self>) -> ManagementHandler {
         let entity = cx.entity();
         Rc::new(move |action: ManagementAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.management_action(action, cx))

@@ -619,6 +619,48 @@ impl ManagementModel {
         self.submodules.as_ref()?.listed()?.entries.get(index).map(|entry| entry.path.clone())
     }
 
+    pub fn submodules_body(&self) -> ManagementBody {
+        match &self.submodules {
+            None => ManagementBody::Loading,
+            Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULES_UNAVAILABLE),
+            Some(Listing::Listed(listing)) => {
+                let inspection = self.inspection.as_ref();
+                let entries = listing
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| submodule_row(index, entry, inspection));
+                let issues = listing.issues.iter().map(|issue| ManagementRow {
+                    label: copy::SUBMODULE_ISSUE.to_owned(),
+                    detail: issue.path.clone().into_iter().collect(),
+                    actions: Vec::new(),
+                });
+                let truncated = listing.truncation.iter().map(|_| ManagementRow {
+                    label: copy::SUBMODULE_TRUNCATED.to_owned(),
+                    detail: String::new(),
+                    actions: Vec::new(),
+                });
+                rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY)
+            }
+        }
+    }
+
+    pub fn subtrees_body(&self) -> ManagementBody {
+        match &self.subtrees {
+            None => ManagementBody::Loading,
+            Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREES_UNAVAILABLE),
+            Some(Listing::Listed(listing)) => {
+                let entries = listing.entries.iter().enumerate().map(subtree_row);
+                let incomplete = (!listing.complete).then(|| ManagementRow {
+                    label: copy::SUBTREE_INCOMPLETE.to_owned(),
+                    detail: String::new(),
+                    actions: Vec::new(),
+                });
+                rows_or(entries.chain(incomplete), copy::SUBTREE_EMPTY)
+            }
+        }
+    }
+
     pub fn body(&self, stashes: &[StashEntry]) -> ManagementBody {
         match self.tab {
             None => ManagementBody::Notice(copy::MANAGEMENT_LOADING),
@@ -634,44 +676,8 @@ impl ManagementModel {
             Some(ManagementTab::Stashes) => {
                 rows_or(stashes.iter().enumerate().map(stash_row), copy::STASH_EMPTY)
             }
-            Some(ManagementTab::Submodules) => match &self.submodules {
-                None => ManagementBody::Loading,
-                Some(Listing::Unavailable(_)) => {
-                    ManagementBody::Notice(copy::SUBMODULES_UNAVAILABLE)
-                }
-                Some(Listing::Listed(listing)) => {
-                    let inspection = self.inspection.as_ref();
-                    let entries = listing
-                        .entries
-                        .iter()
-                        .enumerate()
-                        .map(|(index, entry)| submodule_row(index, entry, inspection));
-                    let issues = listing.issues.iter().map(|issue| ManagementRow {
-                        label: copy::SUBMODULE_ISSUE.to_owned(),
-                        detail: issue.path.clone().into_iter().collect(),
-                        actions: Vec::new(),
-                    });
-                    let truncated = listing.truncation.iter().map(|_| ManagementRow {
-                        label: copy::SUBMODULE_TRUNCATED.to_owned(),
-                        detail: String::new(),
-                        actions: Vec::new(),
-                    });
-                    rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY)
-                }
-            },
-            Some(ManagementTab::Subtrees) => match &self.subtrees {
-                None => ManagementBody::Loading,
-                Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREES_UNAVAILABLE),
-                Some(Listing::Listed(listing)) => {
-                    let entries = listing.entries.iter().enumerate().map(subtree_row);
-                    let incomplete = (!listing.complete).then(|| ManagementRow {
-                        label: copy::SUBTREE_INCOMPLETE.to_owned(),
-                        detail: String::new(),
-                        actions: Vec::new(),
-                    });
-                    rows_or(entries.chain(incomplete), copy::SUBTREE_EMPTY)
-                }
-            },
+            Some(ManagementTab::Submodules) => self.submodules_body(),
+            Some(ManagementTab::Subtrees) => self.subtrees_body(),
             Some(ManagementTab::Branches) => ManagementBody::Notice(copy::BRANCH_CREATE_HINT),
             Some(ManagementTab::Remotes) => {
                 rows_or(self.remotes.iter().enumerate().map(remote_row), copy::REMOTES_EMPTY)

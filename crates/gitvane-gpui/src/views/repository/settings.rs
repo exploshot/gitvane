@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, WeakEntity};
+use gpui::{App, AsyncApp, Context, Div, WeakEntity, Window};
 use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    ManagementTab, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsTab,
+    RepositoryHead, RepositorySettingsAction, RepositorySettingsContext, RepositorySettingsModel,
+    RepositorySettingsTab,
 };
 use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
 use crate::runtime::RuntimeFuture;
@@ -89,11 +89,7 @@ impl RepositoryView {
             }
             RepositorySettingsTab::Access => self.load_grants(cx),
             RepositorySettingsTab::Rules => {}
-            RepositorySettingsTab::Submodules => {
-                self.management.open(ManagementTab::Submodules);
-                self.load_management(ManagementTab::Submodules, cx);
-                return;
-            }
+            RepositorySettingsTab::Submodules => {}
         }
         self.management.close();
     }
@@ -159,7 +155,7 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn settings_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn settings_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
@@ -177,6 +173,7 @@ impl RepositoryView {
             tab,
             self.settings.body(context).as_ref(),
             self.settings.confirmation(),
+            self.submodule_sections(window, cx),
             &self.settings_handler(cx),
         ))
     }

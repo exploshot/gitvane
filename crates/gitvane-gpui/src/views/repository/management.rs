@@ -146,8 +146,9 @@ impl RepositoryView {
             ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
             ManagementAction::Confirm => {
                 if self.management.pending_blocked() {
+                    let refusal = self.management.pending_refusal();
                     self.management.cancel();
-                    self.refuse_management(copy::WORKTREE_LEASE_REFUSAL, cx);
+                    self.refuse_management(refusal, cx);
                     cx.notify();
                     return;
                 }
@@ -512,7 +513,7 @@ fn prune_attention(result: &MutationResult) -> Vec<String> {
         .staged_path_outcomes
         .iter()
         .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
-        .map(|outcome| outcome.path.clone());
+        .map(|outcome| outcome.path.escape_debug().to_string());
     let cleanup = pruned
         .cleanup_recovery
         .iter()

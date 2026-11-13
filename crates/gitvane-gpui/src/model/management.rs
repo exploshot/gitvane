@@ -739,8 +739,20 @@ impl ManagementModel {
         self.pending = Some(Pending::RemoveRemote(index));
     }
 
+    pub fn pending_refusal(&self) -> &'static str {
+        match self.pending {
+            Some(
+                Pending::RemoveWorktree(index)
+                | Pending::RemoveWorktreeWithBranch(index)
+                | Pending::BreakLease(index),
+            ) if self.pending_worktree(index).is_none() => copy::WORKTREE_ROW_CHANGED,
+            _ => copy::WORKTREE_LEASE_REFUSAL,
+        }
+    }
+
     pub fn cancel(&mut self) {
         self.pending = None;
+        self.pending_path = None;
         self.consequence = None;
     }
 

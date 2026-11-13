@@ -67,10 +67,6 @@ fn invalid_frame() -> Error {
     refusal(RemoteCloneRefusal::InvalidFrame)
 }
 
-pub fn unknown_clone_job() -> Error {
-    refusal(RemoteCloneRefusal::UnknownJob)
-}
-
 // see NGG-346: refused when the OS-native confirmation dialog is declined
 // or dismissed instead of accepted.
 pub fn consent_declined() -> Error {

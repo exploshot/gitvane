@@ -171,6 +171,7 @@ pub const WORKTREE_REMOVE_WITH_BRANCH_FAILED: &str = "Could not remove the workt
 pub const LEASE_BREAK_FAILED: &str = "Could not stop the agent";
 pub const REFUSAL_START_POINT_INVALID: &str = "The start point must be a single revision";
 pub const REFUSAL_WORKTREE_MISSING: &str = "That worktree is no longer listed";
+pub const WORKTREE_ROW_CHANGED: &str = "The worktree list changed; select the worktree again";
 pub const WORKTREE_LEASE_REFUSAL: &str =
     "The worktree is reserved by an agent or its lease status is unconfirmed";
 pub const LEASES_LOAD_FAILED: &str = "Could not read the agent leases";
@@ -197,12 +198,14 @@ pub fn prune_attention_detail(lines: &[String]) -> String {
 }
 
 pub fn cleanup_recovery_line(path: &str, detail: Option<&str>, recovery: &[String]) -> String {
-    let mut line = path.to_owned();
+    let mut line = path.escape_debug().to_string();
     if let Some(detail) = detail {
-        line = format!("{line}: {detail}");
+        line = format!("{line}: {}", detail.escape_debug());
     }
     if !recovery.is_empty() {
-        line = format!("{line} ({})", recovery.join(" "));
+        let command: Vec<String> =
+            recovery.iter().map(|word| word.escape_debug().to_string()).collect();
+        line = format!("{line} ({})", command.join(" "));
     }
     line
 }

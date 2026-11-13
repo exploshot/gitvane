@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, WeakEntity};
+use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, ParentElement, WeakEntity};
 use shared_errors::Error;
 use shared_types::TrackerConnection;
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};

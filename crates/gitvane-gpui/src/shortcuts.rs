@@ -461,6 +461,12 @@ impl ShortcutRegistry {
         self.platform
     }
 
+    pub fn palette_hint(&self) -> Option<SharedString> {
+        let entry = self.entries.iter().find(|entry| entry.id == OPEN_COMMAND_PALETTE_ID)?;
+        let hint: String = entry.tokens(self.platform).iter().map(ToString::to_string).collect();
+        (!hint.is_empty()).then(|| SharedString::from(hint))
+    }
+
     pub fn entries(&self) -> &[ShortcutEntry] {
         &self.entries
     }

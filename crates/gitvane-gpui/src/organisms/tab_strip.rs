@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Decorations, Div, MouseButton, MouseDownEvent, Pixels, SharedString,
-    Window, div, px, rgb,
+    Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -13,15 +13,16 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID,
-    TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID, TAB_STRIP_SELECTOR,
-    tab_menu_repository_id, tab_repository_id,
+    NAV_BACK_ID, NAV_FORWARD_ID, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID,
+    SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
+    TAB_NEW_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_repository_id,
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
     DropdownAlign, TabRepository, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row,
     perform_window_control, split_button, window_controls, workspace_tab,
 };
+use crate::shortcuts::OpenCommandPalette;
 use crate::theme;
 
 pub struct RepositoryTab {
@@ -43,6 +44,7 @@ pub struct TabStrip<'a> {
     pub can_go_forward: bool,
     pub tab_menu_open: bool,
     pub source_menu_open: bool,
+    pub search_hint: Option<SharedString>,
 }
 
 struct Tab {
@@ -214,6 +216,33 @@ fn open_button(open: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
     )
 }
 
+fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
+    let palette = theme::palette();
+    pressable(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .w(px(theme::SEARCH_TRIGGER_WIDTH_PX))
+            .h(px(theme::CHROME_BUTTON_PX))
+            .rounded(px(theme::CHROME_RADIUS_PX))
+            .bg(rgb(palette.surface_raised))
+            .text_sm()
+            .text_color(rgb(palette.text_secondary))
+            .child(icon(IconName::Search, palette.text_secondary))
+            .child(div().flex_1().min_w_0().truncate().child(copy::SEARCH_TRIGGER))
+            .children(
+                hint.map(|hint| div().flex_none().font_family(theme::MONO_FONT_FAMILY).child(hint)),
+            ),
+        SEARCH_TRIGGER_ID,
+        true,
+        |_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx),
+    )
+    .debug_selector(|| SEARCH_TRIGGER_ID.to_owned())
+    .tooltip(text_tooltip(copy::SEARCH_TRIGGER))
+}
+
 pub fn tab_strip(
     props: TabStrip,
     on_action: &ActionHandler<ChromeAction>,
@@ -281,6 +310,7 @@ pub fn tab_strip(
             IconButtonKind::Chrome { enabled: true },
             action_click(on_action, ChromeAction::OpenRepository),
         )))
+        .child(window_drag_exempt(search_trigger(props.search_hint.clone())))
         .child(window_drag_exempt(open_button(props.source_menu_open, on_action)))
         .children(
             window_controls(props.decorations, props.maximized, on_window).map(window_drag_exempt),

@@ -1,17 +1,62 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
-use crate::atoms::{ActionHandler, IconName, action_click, rail_item};
-use crate::element_ids::{RAIL_DASHBOARD_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID};
-use crate::model::{ShellEntry, ShellEntryKind, ShellPage};
+use crate::atoms::{ActionHandler, IconName, action_click, avatar, pressable, rail_item};
+use crate::copy;
+use crate::element_ids::{
+    ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_DASHBOARD_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID,
+};
+use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
+use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
 use crate::theme;
 
 const RAIL_PADDING_PX: f32 = 8.0;
 
+fn account_menu(open: bool, on_chrome: &ActionHandler<ChromeAction>) -> Div {
+    let trigger = pressable(
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(avatar(copy::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX)),
+        RAIL_ACCOUNT_ID,
+        true,
+        action_click(on_chrome, ChromeAction::ToggleAccountMenu),
+    )
+    .debug_selector(|| RAIL_ACCOUNT_ID.to_owned());
+    let panel = open.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .p(px(theme::MENU_PADDING_PX))
+            .child(div().debug_selector(|| ACCOUNT_MANAGE_ID.to_owned()).child(menu_row(
+                ACCOUNT_MANAGE_ID,
+                copy::ACCOUNT_MANAGE,
+                true,
+                false,
+                action_click(on_chrome, ChromeAction::ManageAccounts),
+            )))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_chrome);
+    dropdown_host(
+        trigger,
+        panel,
+        theme::ACCOUNT_MENU_WIDTH_PX,
+        DropdownAlign::StartAbove,
+        move |_, _, cx| dismiss(ChromeAction::DismissAccountMenu, cx),
+    )
+    .mt_auto()
+}
+
 pub fn icon_rail(
     active: ShellPage,
     entries: &[ShellEntry],
+    account_menu_open: bool,
     on_select: &ActionHandler<ShellPage>,
+    on_chrome: &ActionHandler<ChromeAction>,
 ) -> Div {
     let item = |page: ShellPage, id: &'static str, name: IconName, selected: bool| {
         rail_item(id, name, selected).cursor_pointer().on_click(action_click(on_select, page))
@@ -50,4 +95,5 @@ pub fn icon_rail(
         IconName::Settings,
         active == ShellPage::Settings,
     ))
+    .child(account_menu(account_menu_open, on_chrome))
 }

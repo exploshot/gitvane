@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
@@ -10,13 +11,13 @@ use shared_types::{
     LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid, LocalMergeProjection,
     LocalMergeRefusal, LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal,
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestDiff,
-    LocalPullRequestDiffRefusal, LocalPullRequestProjection, LocalPullRequestRecord,
-    LocalPullRequestRevisionOid, LocalPullRequestSource, LocalPullRequestState,
-    LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewComment,
-    LocalReviewProjectionFailure, LocalReviewThread, LocalReviewThreadListOutcome,
-    LocalReviewThreadListing, LocalReviewThreadMutation, LocalReviewThreadMutationOutcome,
-    LocalReviewThreadRefusal, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
-    ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+    LocalPullRequestDiffRefusal, LocalPullRequestId, LocalPullRequestProjection,
+    LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestSource,
+    LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
+    LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
+    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
+    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, MergeLocalPullRequestOutcome,
+    MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
     ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
     RunLocalChecksRequest,
 };
@@ -31,6 +32,7 @@ use crate::local_checks::{
 use crate::mutations::{
     LocalMergePolicy, merge_local_pull_request_mutation_on_target_with_checkpoint as merge_mutation,
 };
+use crate::reads::{ReadOperation, ReadResult};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 
 const INVALID_PATH: &str = "local review repository path is not UTF-8";
@@ -278,6 +280,67 @@ pub fn diff(
             })
         }
     }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(
+    tag = "outcome",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum LocalReviewSnapshotRead {
+    Found { record: Box<LocalPullRequestRecord>, threads: LocalReviewThreadListOutcome },
+    Missing,
+    Unreadable,
+}
+
+pub fn read_snapshot(path: &Path, id: &LocalPullRequestId) -> Result<LocalReviewSnapshotRead> {
+    let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
+    match git_engine::open_local_pull_request(path_str(path)?, &engine_id)? {
+        git_engine::OpenLocalPullRequestOutcome::Missing => Ok(LocalReviewSnapshotRead::Missing),
+        git_engine::OpenLocalPullRequestOutcome::Refused(_) => {
+            Ok(LocalReviewSnapshotRead::Unreadable)
+        }
+        git_engine::OpenLocalPullRequestOutcome::Found(value) => {
+            let record = record(identity(path)?, &value);
+            let threads = list_threads(
+                path,
+                ListLocalReviewThreadsRequest {
+                    repository_path: path_str(path)?.to_owned(),
+                    local_pull_request_id: id.clone(),
+                    expected_revision_oid: record.revision_oid.clone(),
+                },
+            )?;
+            Ok(LocalReviewSnapshotRead::Found { record: Box::new(record), threads })
+        }
+    }
+}
+
+pub async fn local_review_snapshot<R, F>(
+    read: &R,
+    id: LocalPullRequestId,
+) -> Result<LocalReviewSnapshotRead>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    read(ReadOperation::LocalReviewSnapshot { id }).await?.into_local_review_snapshot()
+}
+
+pub async fn local_review_diff<R, F>(
+    read: &R,
+    id: LocalPullRequestId,
+    expected_revision_oid: LocalPullRequestRevisionOid,
+) -> Result<ReadLocalPullRequestDiffOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let outcome = read(ReadOperation::LocalReviewDiff { id, expected_revision_oid })
+        .await?
+        .into_local_review_diff()?;
+    Ok(*outcome)
 }
 
 pub fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {

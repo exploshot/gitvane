@@ -314,6 +314,8 @@ impl ReadOperation {
             | Self::LogPage { .. }
             | Self::Changelog { .. }
             | Self::HistorySearch { .. }
+            | Self::LocalReviewSnapshot { .. }
+            | Self::LocalReviewDiff { .. }
             | Self::HistoryPurges {}
             | Self::HistorySize { .. } => true,
             Self::ResolveRevision { revision, .. } => {
@@ -716,6 +718,8 @@ impl ReadResult {
                 | Self::StashShowPatch(_)
                 | Self::GraphPage(_)
                 | Self::LogPage { .. }
+                | Self::LocalReviewSnapshot(_)
+                | Self::LocalReviewDiff(_)
                 | Self::HistoryPurges(_),
                 _,
             ) => true,

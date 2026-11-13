@@ -320,6 +320,13 @@ pub enum ReadOperation {
     HistorySearch {
         request: HistorySearchRequest,
     },
+    LocalReviewSnapshot {
+        id: shared_types::LocalPullRequestId,
+    },
+    LocalReviewDiff {
+        id: shared_types::LocalPullRequestId,
+        expected_revision_oid: shared_types::LocalPullRequestRevisionOid,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -409,6 +416,8 @@ pub enum ReadResult {
     GraphRefsPage(GraphRefsPage),
     LogPage { page: GraphPage, text: Option<String> },
     HistorySearch(HistorySearchOutcome),
+    LocalReviewSnapshot(crate::local_review_quality::LocalReviewSnapshotRead),
+    LocalReviewDiff(Box<shared_types::ReadLocalPullRequestDiffOutcome>),
 }
 
 impl shared_types::remote_protocol::RpcOperation for ReadOperation {
@@ -495,6 +504,8 @@ impl ReadOperation {
             Self::LogPage { .. } => "get_log_page",
             Self::Changelog { .. } => "get_changelog",
             Self::HistorySearch { .. } => "search_history",
+            Self::LocalReviewSnapshot { .. } => "read_local_review_snapshot",
+            Self::LocalReviewDiff { .. } => "read_local_review_diff",
         }
     }
 
@@ -578,6 +589,8 @@ impl ReadOperation {
             Self::GraphRefsPage { .. } => GitOperationKind::Read,
             Self::Changelog { .. } => GitOperationKind::HeavyRead,
             Self::HistorySearch { .. } => GitOperationKind::BackgroundRead,
+            Self::LocalReviewSnapshot { .. } => GitOperationKind::Read,
+            Self::LocalReviewDiff { .. } => GitOperationKind::HeavyRead,
         }
     }
 
@@ -658,6 +671,8 @@ impl ReadResult {
         into_graph_page => GraphPage: GraphPage,
         into_graph_refs_page => GraphRefsPage: GraphRefsPage,
         into_changelog => Changelog: crate::changelog::ChangelogReport,
+        into_local_review_snapshot => LocalReviewSnapshot: crate::local_review_quality::LocalReviewSnapshotRead,
+        into_local_review_diff => LocalReviewDiff: Box<shared_types::ReadLocalPullRequestDiffOutcome>,
     );
 
     pub fn coupling_report(
@@ -768,6 +783,8 @@ impl ReadResult {
                 | (Self::GraphRefsPage(_), ReadOperation::GraphRefsPage { .. })
                 | (Self::LogPage { .. }, ReadOperation::LogPage { .. })
                 | (Self::HistorySearch(_), ReadOperation::HistorySearch { .. })
+                | (Self::LocalReviewSnapshot(_), ReadOperation::LocalReviewSnapshot { .. })
+                | (Self::LocalReviewDiff(_), ReadOperation::LocalReviewDiff { .. })
         )
     }
 }
@@ -1104,6 +1121,20 @@ fn dispatch_read(
             let outcome =
                 git_engine::search_history(path, &request, |completed| progress(completed, None))?;
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
+        }
+        ReadOperation::LocalReviewSnapshot { id } => Ok(ReadResult::LocalReviewSnapshot(
+            crate::local_review_quality::read_snapshot(Path::new(path), &id)?,
+        )),
+        ReadOperation::LocalReviewDiff { id, expected_revision_oid } => {
+            let outcome = crate::local_review_quality::diff(
+                Path::new(path),
+                shared_types::ReadLocalPullRequestDiffRequest {
+                    repository_path: path.to_owned(),
+                    id,
+                    expected_revision_oid,
+                },
+            )?;
+            Ok(ReadResult::LocalReviewDiff(Box::new(outcome)))
         }
         ReadOperation::CurrentFileHotspots { since } => {
             let result = history_index(services)?.current_file_hotspots(

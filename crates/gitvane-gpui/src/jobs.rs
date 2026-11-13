@@ -183,7 +183,11 @@ pub async fn track<T>(
 ) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.start(label, cx));
     let result = work.await;
-    let outcome = if result.is_ok() { JobOutcome::Finished } else { JobOutcome::Failed };
+    let outcome = match &result {
+        Ok(_) => JobOutcome::Finished,
+        Err(Error::JobCancelled { .. }) => JobOutcome::Cancelled,
+        Err(_) => JobOutcome::Failed,
+    };
     if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
     }

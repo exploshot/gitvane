@@ -184,7 +184,9 @@ fn commit_date(signature: &Signature) -> Result<String> {
 
 fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
     match error {
-        Error::GraphCursorExpired { .. } | Error::GraphCursorRejected { .. }
+        Error::GraphCursorExpired { .. }
+        | Error::GraphCursorRejected { .. }
+        | Error::JobCancelled { .. }
             if *restarts < SNAPSHOT_RESTART_LIMIT =>
         {
             *restarts += 1;
@@ -196,6 +198,7 @@ fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
             reason: PreviewSourceUnavailableReason::PermissionDenied,
             ..
         } => PageEffect::Unavailable(error.to_string()),
+        Error::JobCancelled { .. } => PageEffect::Stale,
         _ => PageEffect::Failed(error.to_string()),
     }
 }
@@ -400,7 +403,7 @@ impl GraphModel {
             }
             Err(error) => {
                 let effect = classify(&error, &mut self.restarts);
-                self.failed = effect != PageEffect::Restart;
+                self.failed = matches!(effect, PageEffect::Failed(_) | PageEffect::Unavailable(_));
                 effect
             }
         }

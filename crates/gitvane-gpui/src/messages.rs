@@ -7,6 +7,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
 
+use shared_errors::Error;
+
 use crate::atoms::text_action;
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, toast_action_selector};
@@ -379,6 +381,17 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         self.push_severity(MessageSeverity::Error, summary, detail, None, cx);
+    }
+
+    pub fn push_error(
+        &mut self,
+        summary: impl Into<SharedString>,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(error, Error::JobCancelled { .. }) {
+            self.push(summary, Some(error.to_string()), cx);
+        }
     }
 
     pub fn push_severity(

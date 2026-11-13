@@ -69,12 +69,15 @@ impl SelectionChecks {
                 self.rechecks = 0;
                 CheckEffect::Clear
             }
-            Err(Error::Validation { .. } | Error::HistoryIndexRetry { .. })
-                if self.rechecks < SELECTION_RECHECK_LIMIT =>
-            {
+            Err(
+                Error::Validation { .. }
+                | Error::HistoryIndexRetry { .. }
+                | Error::JobCancelled { .. },
+            ) if self.rechecks < SELECTION_RECHECK_LIMIT => {
                 self.rechecks += 1;
                 CheckEffect::Recheck
             }
+            Err(Error::JobCancelled { .. }) => CheckEffect::Stale,
             Err(error) => CheckEffect::Report(error.to_string()),
         }
     }

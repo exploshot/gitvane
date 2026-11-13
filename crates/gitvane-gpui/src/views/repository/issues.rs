@@ -23,6 +23,9 @@ use crate::model::{IssuesAction, IssuesBody, IssuesModel, failure_detail};
 use crate::organisms::{
     CardHover, IssueCard, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
 };
+use crate::runtime::RuntimeFuture;
+
+type JiraWritten = (&'static str, fn(&mut IssuesModel));
 
 struct IssuesInput {
     id: &'static str,
@@ -34,6 +37,9 @@ struct IssuesInput {
 
 impl RepositoryView {
     pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
+        if action.writes() && self.issues.write_busy() {
+            return;
+        }
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::LoadMore => {
@@ -49,31 +55,31 @@ impl RepositoryView {
                 self.issues.select(index);
             }
             IssuesAction::CloseDetail => self.issues.deselect(),
-            IssuesAction::LoadTransitions => self.run_jira(
+            IssuesAction::LoadTransitions => self.start_jira(
                 copy::JOB_LOADING_JIRA_TRANSITIONS,
                 copy::JIRA_TRANSITIONS_FAILED,
                 None,
                 Some(JiraIssueAction::Transitions),
                 cx,
             ),
-            IssuesAction::ApplyTransition(index) => self.run_jira(
+            IssuesAction::ApplyTransition(index) => self.start_jira(
                 copy::JOB_APPLYING_JIRA_TRANSITION,
                 copy::JIRA_TRANSITION_FAILED,
-                Some(copy::JIRA_TRANSITIONED),
+                Some((copy::JIRA_TRANSITIONED, IssuesModel::clear_transitions)),
                 self.issues.transition_id(index).map(JiraIssueAction::Transition),
                 cx,
             ),
-            IssuesAction::PostComment => self.run_jira(
+            IssuesAction::PostComment => self.start_jira(
                 copy::JOB_COMMENTING_JIRA_ISSUE,
                 copy::JIRA_COMMENT_FAILED,
-                Some(copy::JIRA_COMMENTED),
+                Some((copy::JIRA_COMMENTED, IssuesModel::clear_comment)),
                 self.issues.comment_body().map(JiraIssueAction::Comment),
                 cx,
             ),
-            IssuesAction::LinkPullRequest => self.run_jira(
+            IssuesAction::LinkPullRequest => self.start_jira(
                 copy::JOB_LINKING_JIRA_PR,
                 copy::JIRA_LINK_FAILED,
-                Some(copy::JIRA_PR_LINKED),
+                Some((copy::JIRA_PR_LINKED, IssuesModel::clear_pull_request)),
                 self.issues
                     .pull_request_link()
                     .map(|(url, title)| JiraIssueAction::RemotePrLink { url, title }),
@@ -89,8 +95,8 @@ impl RepositoryView {
                     self.spawn_issue_write(
                         copy::JOB_OPENING_ISSUE,
                         copy::ISSUE_OPEN_FAILED,
-                        None,
                         opening,
+                        |_, (), _| {},
                         cx,
                     );
                 }
@@ -109,8 +115,12 @@ impl RepositoryView {
                     self.spawn_issue_write(
                         copy::JOB_LINKING_ISSUES,
                         copy::ISSUES_LINK_FAILED,
-                        Some(copy::ISSUES_LINKED),
                         linking,
+                        |view, (), cx| {
+                            view.announce(copy::ISSUES_LINKED, cx);
+                            view.issues.clear_prefix();
+                            view.refresh_issues(cx);
+                        },
                         cx,
                     );
                 }
@@ -180,39 +190,38 @@ impl RepositoryView {
         });
     }
 
-    fn spawn_issue_write(
+    fn spawn_issue_write<T: 'static>(
         &mut self,
         job: &'static str,
         failure: &'static str,
-        done: Option<&'static str>,
-        working: crate::runtime::RuntimeFuture<()>,
+        working: RuntimeFuture<T>,
+        on_done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.issues.set_write_busy(true);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(()) => {
-                        if let Some(line) = done {
-                            view.announce(line, cx);
-                            view.issues.clear_prefix();
-                            view.refresh_issues(cx);
-                        }
+                view.update(cx, |view, cx| {
+                    view.issues.set_write_busy(false);
+                    match outcome {
+                        Ok(value) => on_done(view, value, cx),
+                        Err(error) => view.report_operation_error(failure, &error, cx),
                     }
-                    Err(error) => view.report_operation_error(failure, &error, cx),
+                    cx.notify();
                 });
             }
         })
         .detach();
     }
 
-    fn run_jira(
+    fn start_jira(
         &mut self,
         job: &'static str,
         failure: &'static str,
-        done: Option<&'static str>,
+        written: Option<JiraWritten>,
         action: Option<JiraIssueAction>,
         cx: &mut Context<Self>,
     ) {
@@ -225,49 +234,36 @@ impl RepositoryView {
             target.issue_id.clone(),
             action,
         );
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, running, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match (outcome, done) {
-                        (Ok(_), Some(line)) => {
-                            view.announce(line, cx);
-                            view.issues.clear_jira_drafts();
-                            view.refresh_issues(cx);
-                        }
-                        (Ok(transitions), None) => {
-                            view.issues.set_transitions(&target, transitions)
-                        }
-                        (Err(error), _) => view.report_operation_error(failure, &error, cx),
+        self.spawn_issue_write(
+            job,
+            failure,
+            running,
+            move |view, transitions, cx| match written {
+                Some((line, clear)) => {
+                    view.announce(line, cx);
+                    if view.issues.selected() == Some(&target) {
+                        clear(&mut view.issues);
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    view.refresh_issues(cx);
+                }
+                None => view.issues.set_transitions(&target, transitions),
+            },
+            cx,
+        );
     }
 
     fn start_issue_work(&mut self, operation: MutationOperation, cx: &mut Context<Self>) {
         let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_STARTING_ISSUE_WORK, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(_) => {
-                        view.announce(copy::ISSUE_BRANCH_CREATED, cx);
-                        view.reload(cx);
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::ISSUE_BRANCH_FAILED, &error, cx)
-                    }
-                });
-            }
-        })
-        .detach();
+        self.spawn_issue_write(
+            copy::JOB_STARTING_ISSUE_WORK,
+            copy::ISSUE_BRANCH_FAILED,
+            working,
+            |view, _, cx| {
+                view.announce(copy::ISSUE_BRANCH_CREATED, cx);
+                view.reload(cx);
+            },
+            cx,
+        );
     }
 
     pub(super) fn issues_panel(
@@ -338,8 +334,8 @@ impl RepositoryView {
         };
         let entity = cx.entity();
         let on_hover: CardHover =
-            Rc::new(move |id: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_issue_card(id, entered, pointer, cx))
+            Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_issue_card(key, entered, pointer, cx))
             });
         issues_panel(props, &self.issues_handler(cx), &on_hover)
     }
@@ -368,6 +364,9 @@ impl RepositoryView {
                     write: IssuesModel::set_pull_request_url,
                 },
             ),
+            busy: self.issues.write_busy(),
+            can_comment: self.issues.comment_body().is_some(),
+            can_link: self.issues.pull_request_link().is_some(),
             pull_request_title: self.issues_input(
                 window,
                 cx,

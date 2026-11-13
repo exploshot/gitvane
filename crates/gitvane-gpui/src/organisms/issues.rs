@@ -27,6 +27,9 @@ pub struct JiraInputs {
     pub comment: Stateful<Div>,
     pub pull_request_url: Stateful<Div>,
     pub pull_request_title: Stateful<Div>,
+    pub busy: bool,
+    pub can_comment: bool,
+    pub can_link: bool,
 }
 
 pub struct IssueDetail<'a> {
@@ -54,8 +57,6 @@ fn issue_rows(
     on_hover: &CardHover,
 ) -> Div {
     div().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
-        let hover = std::rc::Rc::clone(on_hover);
-        let key = entry.label.clone();
         let row = action_row(
             issue_row_id(index),
             &entry.label,
@@ -66,18 +67,24 @@ fn issue_rows(
             false,
         )
         .id(SharedString::from(issue_row_id(index)))
-        .on_hover(move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx));
-        let panel = card.filter(|card| card.index == index).map(|card| {
+        .when_some(entry.hover_key.clone(), |row, key| {
             let hover = std::rc::Rc::clone(on_hover);
-            let key = entry.label.clone();
-            let content = issue_hovercard(
-                card.view,
-                Box::new(move |hovered, window, cx| {
-                    hover(&key, *hovered, window.mouse_position(), cx)
-                }),
-            );
-            hovercard_host(content.into_any_element(), theme::COMMIT_CARD_WIDTH_PX, card.anchor)
+            row.on_hover(move |hovered, window, cx| {
+                hover(&key, *hovered, window.mouse_position(), cx)
+            })
         });
+        let panel = card.filter(|card| card.index == index).zip(entry.hover_key.clone()).map(
+            |(card, key)| {
+                let hover = std::rc::Rc::clone(on_hover);
+                let content = issue_hovercard(
+                    card.view,
+                    Box::new(move |hovered, window, cx| {
+                        hover(&key, *hovered, window.mouse_position(), cx)
+                    }),
+                );
+                hovercard_host(content.into_any_element(), theme::COMMIT_CARD_WIDTH_PX, card.anchor)
+            },
+        );
         div().child(row).children(panel)
     }))
 }
@@ -96,7 +103,8 @@ fn jira_section(
     inputs: JiraInputs,
     on_action: &IssuesHandler,
 ) -> Div {
-    let JiraInputs { comment, pull_request_url, pull_request_title } = inputs;
+    let JiraInputs { comment, pull_request_url, pull_request_title, busy, can_comment, can_link } =
+        inputs;
     div()
         .flex()
         .flex_col()
@@ -105,7 +113,7 @@ fn jira_section(
         .child(text_action(
             JIRA_TRANSITIONS_ID,
             copy::JIRA_LOAD_TRANSITIONS,
-            true,
+            !busy,
             action_click(on_action, IssuesAction::LoadTransitions),
         ))
         .child(div().flex().flex_wrap().gap_2().children(transitions.iter().enumerate().map(
@@ -113,7 +121,7 @@ fn jira_section(
                 text_action(
                     jira_transition_id(index),
                     transition.name.clone(),
-                    true,
+                    !busy,
                     action_click(on_action, IssuesAction::ApplyTransition(index)),
                 )
             },
@@ -122,7 +130,7 @@ fn jira_section(
         .child(text_action(
             JIRA_COMMENT_ID,
             copy::JIRA_COMMENT,
-            true,
+            !busy && can_comment,
             action_click(on_action, IssuesAction::PostComment),
         ))
         .child(pull_request_url)
@@ -130,7 +138,7 @@ fn jira_section(
         .child(text_action(
             JIRA_LINK_PR_ID,
             copy::JIRA_LINK_PR,
-            true,
+            !busy && can_link,
             action_click(on_action, IssuesAction::LinkPullRequest),
         ))
 }

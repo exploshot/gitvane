@@ -48,7 +48,7 @@ impl RepositoryView {
 
     pub(super) fn hover_issue_card(
         &mut self,
-        issue_id: &str,
+        key: &str,
         entered: bool,
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
@@ -56,10 +56,10 @@ impl RepositoryView {
         if entered {
             self.issue_card.track_pointer(pointer);
         }
-        let Some(timer) = self.issue_card.hover(issue_id, entered) else {
+        let Some(timer) = self.issue_card.hover(key, entered) else {
             return;
         };
-        self.spawn_card_timer(|view| &mut view.issue_card, timer, issue_id.to_owned(), cx);
+        self.spawn_card_timer(|view| &mut view.issue_card, timer, key.to_owned(), cx);
     }
 
     fn spawn_card_timer(

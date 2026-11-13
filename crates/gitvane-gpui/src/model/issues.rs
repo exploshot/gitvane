@@ -13,6 +13,11 @@ use super::LoadGate;
 use crate::copy;
 
 const BRANCH_START_POINT: &str = "HEAD";
+const HOVER_KEY_SEPARATOR: char = '\u{1f}';
+
+pub fn hover_key(connection_id: &str, issue_id: &str) -> String {
+    format!("{connection_id}{HOVER_KEY_SEPARATOR}{issue_id}")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IssueStateFilter {
@@ -96,6 +101,18 @@ pub enum IssuesAction {
     LinkPullRequest,
 }
 
+impl IssuesAction {
+    pub fn writes(self) -> bool {
+        matches!(
+            self,
+            Self::LoadTransitions
+                | Self::ApplyTransition(_)
+                | Self::PostComment
+                | Self::LinkPullRequest
+        )
+    }
+}
+
 pub type IssueField = (&'static str, String);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +132,7 @@ pub struct IssueRow {
     pub label: String,
     pub detail: String,
     pub actions: Vec<(IssuesAction, &'static str)>,
+    pub hover_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,6 +170,7 @@ pub struct IssuesModel {
     pull_request_url: String,
     pull_request_title: String,
     status: LoadStatus,
+    write_busy: bool,
     loads: LoadGate,
     listing: Option<IssueListing>,
 }
@@ -381,6 +400,7 @@ impl IssuesModel {
                         label: connection.label.clone(),
                         detail: connection.base_url.clone(),
                         actions: vec![(IssuesAction::Link(index), copy::ISSUE_LINK)],
+                        hover_key: None,
                     })
                     .collect(),
             );
@@ -401,6 +421,7 @@ impl IssuesModel {
                         (IssuesAction::OpenIssue(index), copy::ISSUE_OPEN),
                         (IssuesAction::StartWork(index), copy::ISSUE_START_WORK),
                     ],
+                    hover_key: Some(hover_key(&issue.connection_id, &issue.issue_id)),
                 })
                 .collect(),
         )
@@ -442,8 +463,18 @@ impl IssuesModel {
         self.selected = None;
     }
 
-    pub fn index_of(&self, issue_id: &str) -> Option<usize> {
-        self.visible().iter().position(|issue| issue.issue_id == issue_id)
+    pub fn index_of(&self, key: &str) -> Option<usize> {
+        self.visible()
+            .iter()
+            .position(|issue| hover_key(&issue.connection_id, &issue.issue_id) == key)
+    }
+
+    pub fn write_busy(&self) -> bool {
+        self.write_busy
+    }
+
+    pub fn set_write_busy(&mut self, busy: bool) {
+        self.write_busy = busy;
     }
 
     pub fn selected(&self) -> Option<&IssueTarget> {
@@ -521,10 +552,17 @@ impl IssuesModel {
         self.pull_request_title = title;
     }
 
-    pub fn clear_jira_drafts(&mut self) {
+    pub fn clear_comment(&mut self) {
         self.comment.clear();
+    }
+
+    pub fn clear_pull_request(&mut self) {
         self.pull_request_url.clear();
         self.pull_request_title.clear();
+    }
+
+    pub fn clear_transitions(&mut self) {
+        self.transitions.clear();
     }
 
     pub fn comment_body(&self) -> Option<String> {

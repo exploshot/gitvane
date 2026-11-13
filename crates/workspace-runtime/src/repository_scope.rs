@@ -1031,7 +1031,12 @@ impl RepositoryScope {
 fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     registered_worktree_metadata(common, canonical)?;
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let registered = git_engine::list_worktrees(target)?;
+    let registered = git_engine::list_worktrees(target).map_err(|error| match error {
+        shared_errors::Error::Git { .. } => {
+            shared_errors::Error::RepositoryPathUnavailable { path: canonical.to_path_buf() }
+        }
+        other => other,
+    })?;
     match registered.iter().find(|worktree| Path::new(&worktree.path) == canonical) {
         Some(worktree) if !worktree.prunable => Ok(()),
         Some(_) => {

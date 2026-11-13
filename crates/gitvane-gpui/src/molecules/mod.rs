@@ -87,7 +87,7 @@ pub use insight_charts::{
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use managed_row::managed_row;
-pub use menu_row::{ContextRequest, menu_row};
+pub use menu_row::{ContextRequest, disabled_reason, menu_row, menu_separator, reason_menu_row};
 pub use message_card::{
     MessageCardProps, message_card, message_detail, message_dismiss, message_text,
 };

@@ -28,6 +28,7 @@ pub const PALETTE_ACTION_STASH: &str = "Stash changes";
 pub const PALETTE_ACTION_WORKTREES: &str = "Go to Worktrees";
 pub const PALETTE_ACTION_HISTORY_PURGE: &str = "Purge history";
 pub const PALETTE_ACTION_RELEASE: &str = "View release notes";
+pub const PALETTE_REASON_NO_REPOSITORY: &str = "Open a repository first";
 pub const SHORTCUT_REFRESH_LABEL: &str = "Refresh the repository";
 pub const SHORTCUTS_FILTER_PLACEHOLDER: &str = "Filter shortcuts";
 pub const SHORTCUTS_NO_MATCHES: &str = "No shortcuts match your filter.";

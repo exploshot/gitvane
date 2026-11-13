@@ -10,7 +10,7 @@ use crate::element_ids::{
     palette_row_selector,
 };
 use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
-use crate::molecules::empty_state;
+use crate::molecules::{disabled_reason, empty_state};
 use crate::theme;
 
 pub type PickHandler = Rc<dyn Fn(PaletteTarget, &mut Window, &mut App)>;
@@ -20,6 +20,7 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
     let debug = selector.clone();
     let background =
         if active { theme::palette().surface } else { theme::palette().surface_raised };
+    let enabled = entry.disabled_reason.is_none();
     pressable(
         div()
             .debug_selector(move || debug.to_string())
@@ -36,7 +37,8 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
                     .flex()
                     .gap_2()
                     .child(entry.label.clone())
-                    .children(entry.detail.clone().map(muted_text)),
+                    .children(entry.detail.clone().map(muted_text))
+                    .children(entry.disabled_reason.map(disabled_reason)),
             )
             .child(
                 div()
@@ -52,7 +54,7 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
                     ),
             ),
         selector,
-        true,
+        enabled,
         {
             let on_pick = Rc::clone(on_pick);
             let target = entry.target.clone();

@@ -10,6 +10,11 @@ use crate::theme;
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
 
+fn menu_body(label: impl Into<SharedString>, destructive: bool) -> Div {
+    let color = if destructive { theme::palette().danger } else { theme::palette().text };
+    div().px_3().py_1().text_sm().text_color(rgb(color)).child(label.into())
+}
+
 pub fn menu_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -17,11 +22,29 @@ pub fn menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let color = if destructive { theme::palette().danger } else { theme::palette().text };
+    pressable(menu_body(label, destructive), id, enabled, on_click)
+}
+
+pub fn disabled_reason(reason: impl Into<SharedString>) -> Div {
+    div().text_xs().text_color(rgb(theme::palette().text_secondary)).child(reason.into())
+}
+
+pub fn reason_menu_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    reason: Option<SharedString>,
+    destructive: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let enabled = reason.is_none();
     pressable(
-        div().px_3().py_1().text_sm().text_color(rgb(color)).child(label.into()),
+        menu_body(label, destructive).children(reason.map(disabled_reason)),
         id,
         enabled,
         on_click,
     )
+}
+
+pub fn menu_separator() -> Div {
+    div().my_1().border_t_1().border_color(rgb(theme::palette().border))
 }

@@ -81,6 +81,10 @@ pub const ACCOUNT_CREDENTIAL_SERVICE_MISSING: &str = "No credential service is r
 pub const ACCOUNT_CREDENTIAL_UNRECOGNISED: &str =
     "The credential service failed for an unrecognised reason. Retry saved accounts.";
 
+pub fn account_menu_line(provider: &str, login: &str) -> String {
+    format!("{provider}{ACCOUNT_DETAIL_SEPARATOR}{login}")
+}
+
 pub fn account_field_required(label: &str) -> String {
     format!("{label} is required")
 }

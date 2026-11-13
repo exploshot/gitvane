@@ -61,6 +61,7 @@ pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
 pub const RAIL_REPOSITORY_ID: &str = "rail-repository";
 pub const RAIL_ACCOUNT_ID: &str = "rail-account";
 pub const ACCOUNT_MANAGE_ID: &str = "account-manage";
+const ACCOUNT_LINE_PREFIX: &str = "account-line-";
 pub const SEARCH_TRIGGER_ID: &str = "search-trigger";
 pub const TAB_DASHBOARD_ID: &str = "tab-dashboard";
 const TAB_REPOSITORY_PREFIX: &str = "tab-repository-";
@@ -343,6 +344,10 @@ pub fn job_row_selector(id: u64) -> String {
 
 pub fn shortcut_row_selector(id: &str) -> String {
     format!("{SHORTCUT_ROW_PREFIX}{id}")
+}
+
+pub fn account_line_selector(index: usize) -> String {
+    format!("{ACCOUNT_LINE_PREFIX}{index}")
 }
 
 pub fn palette_row_selector(id: &str) -> String {

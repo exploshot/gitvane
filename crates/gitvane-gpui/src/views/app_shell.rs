@@ -711,6 +711,14 @@ impl AppShell {
         cx.notify();
     }
 
+    fn close_chrome_menus(&mut self) -> bool {
+        let was_open = self.tab_menu_open || self.source_menu_open || self.account_menu_open;
+        self.tab_menu_open = false;
+        self.source_menu_open = false;
+        self.account_menu_open = false;
+        was_open
+    }
+
     fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
         self.source_dialog = Some(SourceForm::new(kind));
         self.focus_source = true;
@@ -1083,6 +1091,7 @@ impl AppShell {
         self.palette_open = !self.palette_open;
         self.palette.clear();
         if self.palette_open {
+            self.close_chrome_menus();
             if self.footer.read(cx).shortcuts_open() {
                 self.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
             }
@@ -1181,8 +1190,11 @@ impl AppShell {
             KEY_UP => self.palette.step(PaletteStep::Previous, entries.len()),
             KEY_DOWN => self.palette.step(PaletteStep::Next, entries.len()),
             KEY_ENTER => {
-                if let Some(entry) =
-                    self.palette.active(entries.len()).and_then(|index| entries.get(index))
+                if let Some(entry) = self
+                    .palette
+                    .active(entries.len())
+                    .and_then(|index| entries.get(index))
+                    .filter(|entry| entry.disabled_reason.is_none())
                 {
                     self.run_target(entry.target.clone(), window, cx);
                 }
@@ -1307,6 +1319,17 @@ impl Render for AppShell {
                 },
             })
             .collect();
+        let account_lines: Vec<String> = match self.account_menu_open {
+            true => self
+                .dashboard
+                .read(cx)
+                .pull_request_panel()
+                .map(|panel| panel.read(cx).account_lines())
+                .into_iter()
+                .flatten()
+                .collect(),
+            false => Vec::new(),
+        };
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_open().then(|| {
             let footer_entity = self.footer.clone();
@@ -1417,6 +1440,9 @@ impl Render for AppShell {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
                     this.cancel_tab_drag(cx);
+                    if this.close_chrome_menus() {
+                        cx.notify();
+                    }
                 }
             }))
             .on_mouse_move(
@@ -1502,6 +1528,7 @@ impl Render for AppShell {
                         self.navigation.page(),
                         &entries,
                         self.account_menu_open,
+                        &account_lines,
                         &on_page,
                         &on_chrome,
                     ))

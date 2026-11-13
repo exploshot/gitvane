@@ -10,7 +10,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID, RAIL_REPOSITORY_ID,
-    RAIL_SETTINGS_ID,
+    RAIL_SETTINGS_ID, account_line_selector,
 };
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
@@ -18,7 +18,7 @@ use crate::theme;
 
 const RAIL_PADDING_PX: f32 = 8.0;
 
-fn account_menu(open: bool, on_chrome: &ActionHandler<ChromeAction>) -> Div {
+fn account_menu(open: bool, accounts: &[String], on_chrome: &ActionHandler<ChromeAction>) -> Div {
     let trigger = control_chrome(
         pressable(
             div()
@@ -40,6 +40,15 @@ fn account_menu(open: bool, on_chrome: &ActionHandler<ChromeAction>) -> Div {
             .flex()
             .flex_col()
             .p(px(theme::MENU_PADDING_PX))
+            .children(accounts.iter().enumerate().map(|(index, line)| {
+                div()
+                    .debug_selector(move || account_line_selector(index))
+                    .px_3()
+                    .py_1()
+                    .text_sm()
+                    .text_color(rgb(theme::palette().text_secondary))
+                    .child(line.clone())
+            }))
             .child(div().debug_selector(|| ACCOUNT_MANAGE_ID.to_owned()).child(menu_row(
                 ACCOUNT_MANAGE_ID,
                 copy::ACCOUNT_MANAGE,
@@ -64,6 +73,7 @@ pub fn icon_rail(
     active: ShellPage,
     entries: &[ShellEntry],
     account_menu_open: bool,
+    accounts: &[String],
     on_select: &ActionHandler<ShellPage>,
     on_chrome: &ActionHandler<ChromeAction>,
 ) -> Div {
@@ -105,5 +115,5 @@ pub fn icon_rail(
         IconName::Settings,
         active == ShellPage::Settings,
     ))
-    .child(account_menu(account_menu_open, on_chrome))
+    .child(account_menu(account_menu_open, accounts, on_chrome))
 }

@@ -214,6 +214,8 @@ impl ContextCommand {
 pub struct ContextItem {
     pub command: ContextCommand,
     pub enabled: bool,
+    pub reason: Option<&'static str>,
+    pub separated: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -230,50 +232,68 @@ pub enum ContextEffect {
 }
 
 fn item(command: ContextCommand, enabled: bool) -> ContextItem {
-    ContextItem { command, enabled }
+    ContextItem { command, enabled, reason: None, separated: false }
+}
+
+fn gated(command: ContextCommand, reason: Option<&'static str>) -> ContextItem {
+    ContextItem { command, enabled: reason.is_none(), reason, separated: false }
+}
+
+fn needs(condition: bool, reason: &'static str) -> Option<&'static str> {
+    (!condition).then_some(reason)
+}
+
+fn split(item: ContextItem) -> ContextItem {
+    ContextItem { separated: true, ..item }
 }
 
 pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
     use ContextCommand as C;
     match target {
         ContextTarget::Branch(branch) => {
-            let elsewhere = !branch.is_head;
+            let elsewhere = needs(!branch.is_head, copy::MENU_REASON_CURRENT_BRANCH);
+            let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
+            let current = needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH);
             vec![
-                item(C::Checkout, elsewhere),
-                item(C::Merge, elsewhere && head.is_some()),
-                item(C::Rebase, elsewhere && head.is_some()),
-                item(C::Rename, true),
-                item(C::Delete, elsewhere),
+                gated(C::Checkout, elsewhere),
+                gated(C::Merge, elsewhere.or(headed)),
+                gated(C::Rebase, elsewhere.or(headed)),
+                split(item(C::Rename, true)),
+                gated(C::Delete, elsewhere),
                 item(C::SetUpstream, true),
-                item(C::Push, branch.is_head),
-                item(C::Pull, branch.is_head),
-                item(C::CreateTag, true),
+                split(gated(C::Push, current)),
+                gated(C::Pull, current),
+                split(item(C::CreateTag, true)),
                 item(C::CopyName, true),
             ]
         }
         ContextTarget::Remote(_) => {
-            vec![item(C::Checkout, true), item(C::CreateTag, true), item(C::CopyName, true)]
+            vec![item(C::Checkout, true), split(item(C::CreateTag, true)), item(C::CopyName, true)]
         }
-        ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), item(C::CopyName, true)],
+        ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), split(item(C::CopyName, true))],
         ContextTarget::Stash(_) => {
             vec![item(C::ApplyStash, true), item(C::PopStash, true), item(C::DropStash, true)]
         }
         ContextTarget::File { .. } => vec![item(C::OpenDiff, true), item(C::CopyPath, true)],
         ContextTarget::Commit { parents, .. } => {
-            let has_head = head.is_some();
-            let linear = has_head && *parents == SINGLE_PARENT_COUNT;
+            let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
+            let linear =
+                headed.or(needs(*parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR));
             vec![
                 item(C::CheckoutCommit, true),
                 item(C::CreateBranch, true),
                 item(C::CreateWorktree, true),
-                item(C::ResetSoft, has_head),
-                item(C::ResetMixed, has_head),
-                item(C::ResetHard, has_head),
-                item(C::EditMessage, has_head),
-                item(C::Revert, *parents > ROOT_PARENT_COUNT),
-                item(C::DropCommit, linear),
-                item(C::MoveDown, linear),
-                item(C::CreateTag, true),
+                split(gated(C::ResetSoft, headed)),
+                gated(C::ResetMixed, headed),
+                gated(C::ResetHard, headed),
+                gated(C::EditMessage, headed),
+                gated(
+                    C::Revert,
+                    needs(*parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
+                ),
+                gated(C::DropCommit, linear),
+                gated(C::MoveDown, linear),
+                split(item(C::CreateTag, true)),
                 item(C::CreateAnnotatedTag, true),
                 item(C::CopySha, true),
             ]
@@ -281,9 +301,9 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         ContextTarget::WorkingFile { .. } => vec![
             item(C::OpenDiff, true),
             item(C::CopyPath, true),
-            item(C::OpenDefault, true),
+            split(item(C::OpenDefault, true)),
             item(C::RevealFile, true),
-            item(C::PurgeHistory, true),
+            split(item(C::PurgeHistory, true)),
         ],
     }
 }

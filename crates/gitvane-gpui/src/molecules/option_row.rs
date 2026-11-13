@@ -4,7 +4,7 @@ use gpui::{AnyElement, Div, SharedString, div};
 use crate::atoms::muted_text;
 
 pub fn option_row(label: impl Into<SharedString>, control: impl IntoElement) -> Div {
-    div().flex().items_center().gap_3().child(muted_text(label)).child(control)
+    div().flex().flex_wrap().items_center().gap_3().child(muted_text(label)).child(control)
 }
 
 pub fn muted_row(line: impl Into<SharedString>) -> Div {

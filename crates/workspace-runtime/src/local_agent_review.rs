@@ -18,6 +18,7 @@ use std::fs::File;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 const MAX_SUGGESTIONS: usize = 64;
@@ -530,6 +531,75 @@ pub async fn start_local_agent_review(
     };
     let reviewed = reviewer.review(prepared.run_request()).await;
     complete_local_agent_review(store, prepared, reviewed).await
+}
+
+pub fn review_unavailability(error: Error) -> Result<LocalAgentReviewAvailability> {
+    match error {
+        Error::LeaseSettlement { primary, cleanup, .. } => {
+            review_unavailability(*primary)?;
+            review_unavailability(*cleanup)
+        }
+        other => admission_unavailability(&other).ok_or(other),
+    }
+}
+
+pub fn prepare_bound_review(
+    admission: &RepositoryAdmission,
+    request: StartLocalAgentReviewRequest,
+) -> Result<std::result::Result<PreparedLocalAgentReview, LocalAgentReviewAvailability>> {
+    match admission.with_binding(|| Ok(prepare_local_agent_review(request))) {
+        Ok(prepared) => Ok(prepared?),
+        Err(error) => Ok(Err(review_unavailability(error)?)),
+    }
+}
+
+pub fn complete_bound_review(
+    admission: &RepositoryAdmission,
+    operation: impl FnOnce() -> Result<LocalAgentReviewOutcome>,
+) -> Result<LocalAgentReviewOutcome> {
+    match admission.with_binding(|| Ok(operation())) {
+        Ok(outcome) => Ok(outcome?),
+        Err(error) => Ok(LocalAgentReviewOutcome::Unavailable(review_unavailability(error)?)),
+    }
+}
+
+pub async fn start_bound_local_agent_review(
+    scope: Arc<RepositoryScope>,
+    path: &Path,
+    reviewer: &dyn LocalReviewer,
+    store: Arc<store::SqlStore>,
+    mut request: StartLocalAgentReviewRequest,
+) -> Result<LocalAgentReviewOutcome> {
+    let unavailable =
+        |error| review_unavailability(error).map(LocalAgentReviewOutcome::Unavailable);
+    let admission = match scope.admit(path) {
+        Ok(admission) => admission,
+        Err(error) => return unavailable(error),
+    };
+    if let Err(error) = scope.validate_repository_admission(&admission) {
+        return unavailable(error);
+    }
+    request.repository_path = admission
+        .canonical()
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: admission.canonical().into() })?
+        .to_owned();
+    let prepared = match prepare_bound_review(&admission, request)? {
+        Ok(prepared) => prepared,
+        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
+    };
+    let reviewed = reviewer.review(prepared.run_request()).await?;
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = scope.validate_repository_admission(&admission) {
+            return review_unavailability(error).map(LocalAgentReviewOutcome::Unavailable);
+        }
+        complete_bound_review(&admission, || {
+            runtime.block_on(complete_local_agent_review(store.as_ref(), prepared, Ok(reviewed)))
+        })
+    })
+    .await
+    .map_err(|error| Error::Ipc { detail: error.to_string() })?
 }
 
 pub async fn list_admitted_local_agent_reviews(

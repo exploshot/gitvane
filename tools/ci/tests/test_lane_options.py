@@ -1,4 +1,5 @@
 import argparse
+from contextlib import chdir
 import importlib.util
 from pathlib import Path
 import re
@@ -23,6 +24,7 @@ REFUSALS = (
 )
 
 sys.path.insert(0, str(ROOT / 'tools/ci'))
+import lane_targets
 import package_test
 
 spec = importlib.util.spec_from_file_location('gate_lane_options', GATE_PATH)
@@ -84,6 +86,38 @@ class LaneOptionTests(unittest.TestCase):
         self.assertIn('--lane-package="$(LANE_PACKAGE)"', forwarded)
         self.assertIn('--lane-tests="$(LANE_TESTS)"', forwarded)
         self.assertGreaterEqual(makefile.count('$(GATE_LANE_ARGS)'), 2)
+
+
+class LaneTargetTests(unittest.TestCase):
+    WORKSPACE = {
+        'gitvane-cli': [{'name': 'gitvane_cli_integration', 'kind': ['test']}, {'name': 'gitvane_cli', 'kind': ['lib']}],
+        'ngg': [{'name': 'ngg_integration', 'kind': ['test']}],
+        'bare': [{'name': 'bare', 'kind': ['bin']}],
+    }
+
+    def refusal(self, package, tests):
+        with chdir(ROOT), self.assertRaises(ValueError) as raised:
+            lane_targets.check(package, tests, self.WORKSPACE)
+        return str(raised.exception)
+
+    def test_unknown_package_is_refused_naming_the_workspace_packages(self):
+        message = self.refusal('missing', ['lib'])
+        for package in self.WORKSPACE:
+            self.assertIn(package, message)
+
+    def test_unknown_target_is_refused_listing_the_valid_targets(self):
+        with chdir(ROOT):
+            valid = lane_targets.valid_targets('ngg', self.WORKSPACE)
+        self.assertGreater(len(valid), len(self.WORKSPACE['ngg']))
+        message = self.refusal('ngg', ['local_command_support'])
+        self.assertIn('local_command_support is not a test target of ngg', message)
+        for target in valid:
+            self.assertIn(target, message)
+
+    def test_lib_and_consolidated_integration_targets_are_accepted(self):
+        with chdir(ROOT):
+            lane_targets.check('gitvane-cli', ['lib', 'gitvane_cli_integration'], self.WORKSPACE)
+        self.assertIn('no test targets', self.refusal('bare', ['lib']))
 
 
 class ZeroTestRefusalTests(unittest.TestCase):

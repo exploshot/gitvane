@@ -265,6 +265,7 @@ const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
 const E2E_FIXTURE_PACKAGE = 'git-engine'
 const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
+const LANE_TARGETS = ['python3', '/src/tools/ci/lane_targets.py']
 const LANE_POPULATION_HEADERS = 'headers'
 const LANE_POPULATION_EXPECTED_TEST_COUNT = 'expected-test-count'
 const REVIEW_SCALE_TEST_COUNT = '1'
@@ -1601,7 +1602,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private repositoryScopeAudit(clippied: Container): Container {
     return this.rustTestContainer(clippied)
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', SCOPE_AUDIT_PACKAGE, '--test', SCOPE_AUDIT_TEST_TARGET, '--', SCOPE_AUDIT_FILTER])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', SCOPE_AUDIT_PACKAGE, '--test', SCOPE_AUDIT_TEST_TARGET, '--no-fail-fast', '--', SCOPE_AUDIT_FILTER])
   }
 
   private laneGateSteps(clippied: Container, lane: LaneGate): Container {
@@ -1625,6 +1626,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
+    if (lane !== undefined) {
+      rust = rust.withExec([...LANE_TARGETS, lane.packageName, ...lane.testTargets])
+    }
+    rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
     let acceptanceBase: Container | undefined

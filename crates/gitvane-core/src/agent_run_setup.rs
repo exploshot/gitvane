@@ -3,7 +3,9 @@ use crate::model_providers::model_provider_profile_root;
 use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliProfileLoader};
 use agents::{ContainedWorkerBackend, LeaseService};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
-use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
 };
@@ -18,7 +20,7 @@ use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::initialize_model_pool;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
-use workspace_runtime::agent_runs::{RunMcpHost, RunServices};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
 use workspace_runtime::isolation_backend::MicroVmDetection;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -488,6 +490,35 @@ fn refusal_for(error: Error) -> MicroVmRefusal {
             MicroVmRefusal::RunnerUnavailable
         }
     }
+}
+
+pub fn build_local_run_services(
+    store: Arc<SqlStore>,
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    resource_dir: Result<Option<PathBuf>>,
+) -> Result<Arc<RunServices>> {
+    let root = workspace_runtime::app_data::app_data_dir()?;
+    let tooling = crate::agent_tooling::tooling_service(Arc::clone(&scope), Arc::clone(&store));
+    let mcp_host = Arc::new(crate::agent_tooling::SharedMcpHost::new(
+        tooling.tooling(),
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&store),
+        None,
+    ));
+    let leases = LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+        .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let (services, _) = initialize_run_services(
+        store,
+        &root,
+        resource_dir,
+        scope,
+        scheduler,
+        Arc::new(leases),
+        RunServiceIntegrations { mcp_host, bus: None, isolation_probe: None },
+    )?;
+    Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }
 
 pub fn initialize_run_services(

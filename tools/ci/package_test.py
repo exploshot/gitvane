@@ -4,15 +4,18 @@ import sys
 from pathlib import Path
 
 import lane_population
+import lane_targets
 
 
 PASSED_RESULT = re.compile(r'^test result: ok\. (\d+) passed', re.MULTILINE)
 MINIMUM_PASSED_TESTS = 1
 SNAPSHOT = Path(__file__).with_name('cargo_test_targets.py')
+LIB_TARGET = lane_targets.LIB_TARGET
 
 
 def test_command(package, target):
-    return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, '--test', target]
+    selector = ['--lib'] if target == LIB_TARGET else ['--test', target]
+    return [sys.executable, str(SNAPSHOT), 'test', '--locked', '-p', package, *selector]
 
 
 def budget_names(package, target, command):

@@ -224,6 +224,10 @@ impl DashboardSession {
         Arc::clone(&self.store)
     }
 
+    pub fn scheduler(&self) -> GitScheduler {
+        self.scheduler.as_ref().clone()
+    }
+
     pub fn repository_scope(&self) -> Arc<RepositoryScope> {
         Arc::clone(&self.scope)
     }

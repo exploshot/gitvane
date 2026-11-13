@@ -100,7 +100,6 @@ pub fn pr_preview_panel(view: &PreviewPanelView, on_action: &RepositoryPullReque
         )
         .children(view.notice.map(muted_text))
         .children(view.phase.map(muted_text))
-        .children(view.failure.map(muted_text))
         .children(view.endpoint.clone().map(|endpoint| {
             muted_text(SharedString::from(format!("{}{}", copy::PREVIEW_ENDPOINT_PREFIX, endpoint)))
         }))

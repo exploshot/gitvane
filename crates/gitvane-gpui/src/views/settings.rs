@@ -357,7 +357,9 @@ impl SettingsView {
                         view.managed = Some((page, ManagedState::Failed));
                     }
                     cx.notify();
-                    if let Some(Err(tracker_error)) = tracker_outcome {
+                    if let Some(Err(tracker_error)) = tracker_outcome
+                        && view.managed_page() == Some(page)
+                    {
                         report_to(
                             &view.messages,
                             copy::MANAGED_LOAD_GROUP,

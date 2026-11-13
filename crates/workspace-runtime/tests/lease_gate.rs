@@ -29,6 +29,8 @@ use workspace_runtime::repository_scope::{
 const REF_ONLY_BRANCH: &str = "ref-only-target";
 const LEASED_SIBLING: &str = "agent-leased-sibling";
 const IDLE_OWN_WORKTREE_BRANCH: &str = "idle-own-worktree";
+use crate::stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
+
 const MINIMUM_WORKTREE_POPULATION: usize = 3;
 const INCUMBENT_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const INCUMBENT_OWNER: &str = "incumbent";
@@ -1622,4 +1624,86 @@ fn run_lease_taken_between_check_and_acquire_is_refused() {
         "a run lease was granted after the live-run check and before the repository lease"
     );
     drop(mutation.unwrap());
+}
+
+const RUN_LEASE_FILE_PREFIX: &str = "gitvane-lease-run-";
+const RUN_LOCK_SUFFIX: &str = ".lock";
+const RUN_CONTROL_SUFFIX: &str = "-control";
+const BACKUP_MARKER: &str = ".backup-";
+const MINIMUM_BACKUPS: usize = 1;
+const LOCK_IDENTITIES_PER_SLOT: usize = 2;
+const HEADER_IDENTITIES: usize = 1;
+
+fn change_run_lease_devices(common: &Path, run_id: &str) {
+    let open = |suffix: &str| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(common.join(format!("{RUN_LEASE_FILE_PREFIX}{run_id}{suffix}")))
+            .unwrap()
+    };
+    let lock = open(RUN_LOCK_SUFFIX);
+    for offset in [0, LOCK_SLOT_SIZE] {
+        rewrite_stored_devices(&lock, offset, LOCK_SLOT_SIZE, LOCK_IDENTITIES_PER_SLOT).unwrap();
+    }
+    let control = open(RUN_CONTROL_SUFFIX);
+    rewrite_stored_devices(&control, 0, CONTROL_HEADER_SIZE, HEADER_IDENTITIES).unwrap();
+}
+
+#[tokio::test]
+async fn prune_from_a_linked_worktree_repairs_run_leases_with_a_stale_stored_device() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().canonicalize().unwrap().join("main");
+    let repository = git2::Repository::init(&main).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let linked = root.path().canonicalize().unwrap().join("linked");
+    repository.worktree("linked", &linked, None).unwrap();
+    let stale = root.path().canonicalize().unwrap().join("stale");
+    repository.worktree("stale", &stale, None).unwrap();
+    std::fs::remove_dir_all(&stale).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&main).unwrap(),
+            &main,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&main).unwrap());
+    let gate = Arc::new(LeaseMutationAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    ));
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+    gate.acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .unwrap()
+        .release()
+        .unwrap();
+    change_run_lease_devices(admission.common(), INCUMBENT_LEASE_ID);
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+
+    let pruned = execute_guarded_mutation(
+        Arc::clone(&scope),
+        &scheduler,
+        linked.clone(),
+        MutationOperation::PruneWorktrees {},
+        None,
+        Arc::clone(&gate) as Arc<dyn MutationAdmission>,
+        git_engine::GitEnvironmentPolicy::HonourCaller,
+    )
+    .await
+    .unwrap()
+    .into_prune_worktrees()
+    .unwrap();
+
+    assert_eq!(pruned.pruned_registrations.len(), 1);
+    let backups = std::fs::read_dir(admission.common())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(RUN_LEASE_FILE_PREFIX) && name.contains(BACKUP_MARKER))
+        .count();
+    assert!(backups >= MINIMUM_BACKUPS);
 }

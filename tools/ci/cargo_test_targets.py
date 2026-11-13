@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import re
 import subprocess
 import sys
 import tomllib
@@ -60,11 +61,21 @@ def declared_test_targets(package):
             for entry in manifest.get('test', [])}
 
 
-def module_exists(package, module):
+CONSOLIDATED_MODULE = re.compile(r'^mod (\w+);$', re.MULTILINE)
+
+
+def consolidated_source(package):
     root, directory, _ = PACKAGES[package]
-    source = Path(root) / 'tests' / directory / 'main.rs'
-    declaration = f'#[path = "../{module}.rs"]\nmod {module};'
-    if declaration not in source.read_text():
+    return Path(root) / 'tests' / directory / 'main.rs'
+
+
+def consolidated_modules(package):
+    return CONSOLIDATED_MODULE.findall(consolidated_source(package).read_text())
+
+
+def module_exists(package, module):
+    if module not in consolidated_modules(package):
+        source = consolidated_source(package)
         raise ValueError(f'{package}: selected test module {module} is absent from {source}')
 
 
@@ -96,8 +107,7 @@ def commands(arguments):
                              *([positional] if positional else []),
                              *(['--', *after] if after else [])])
         else:
-            if not (package == 'ngg' and target == 'mcp_authentication'):
-                module_exists(package, target)
+            module_exists(package, target)
             filters = list(after)
             if positional is not None:
                 before_filter = f'{target}::{positional}'

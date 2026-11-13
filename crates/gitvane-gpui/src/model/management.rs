@@ -4,16 +4,17 @@ use std::path::Path;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
-    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, RefKind, RemoteEntry, StashApplyRequest,
-    StashDropRequest, StashEntry, StashPopRequest, StashSaveRequest, SubmoduleCheckout,
-    SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection,
-    SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeAddRequest,
-    SubtreeEntry, SubtreeListing, SubtreePullRequest, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
+    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, DestructiveOperation, RefKind,
+    RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
+    StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
+    SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
+    SubmodulePresence, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
+    Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::Listing;
+use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
 use crate::copy;
@@ -324,6 +325,7 @@ pub struct ManagementModel {
     health: HealthControls,
     remotes: Vec<RemoteEntry>,
     pending: Option<Pending>,
+    consequence: Option<(String, ConsequenceRead)>,
 }
 
 impl ManagementModel {
@@ -542,8 +544,35 @@ impl ManagementModel {
         self.pending = Some(Pending::RemoveWorktree(index));
     }
 
-    pub fn request_removal_with_branch(&mut self, index: usize) {
+    pub fn request_removal_with_branch(&mut self, index: usize) -> Option<DestructiveOperation> {
         self.pending = Some(Pending::RemoveWorktreeWithBranch(index));
+        self.consequence = None;
+        let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
+        let operation = DestructiveOperation::RemoveWorktreeWithBranch {
+            worktree_path: worktree.path.clone(),
+            branch_name: worktree.branch_name.clone()?,
+        };
+        self.consequence = Some((worktree.path.clone(), ConsequenceRead::Pending));
+        Some(operation)
+    }
+
+    pub fn set_consequence(&mut self, operation: &DestructiveOperation, read: ConsequenceRead) {
+        let DestructiveOperation::RemoveWorktreeWithBranch { worktree_path, .. } = operation else {
+            return;
+        };
+        match self.consequence.as_mut() {
+            Some((pending_path, slot)) if pending_path == worktree_path => *slot = read,
+            _ => {}
+        }
+    }
+
+    pub fn consequence_view(&self) -> ConsequenceView {
+        match (self.pending, &self.consequence) {
+            (Some(Pending::RemoveWorktreeWithBranch(_)), Some((_, read))) => {
+                ConsequenceView::of(read)
+            }
+            _ => ConsequenceView::none(),
+        }
     }
 
     pub fn request_prune(&mut self) {
@@ -568,8 +597,9 @@ impl ManagementModel {
 
     fn blocked(&self, pending: Pending) -> bool {
         match pending {
-            Pending::RemoveWorktree(index) | Pending::RemoveWorktreeWithBranch(index) => {
-                !self.worktree_clear(index)
+            Pending::RemoveWorktree(index) => !self.worktree_clear(index),
+            Pending::RemoveWorktreeWithBranch(index) => {
+                !self.worktree_clear(index) || !self.consequence_view().confirmable
             }
             Pending::Prune => !self.leases_confirmed(),
             Pending::BreakLease(_)

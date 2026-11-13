@@ -13,8 +13,9 @@ use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
-    AccountAction, AccountForm, AccountRequest, ManagedCommand, ManagedPage, ManagedState,
-    ManagementConfirmation, SignInAvailability, sign_in_failure_detail, sign_in_finished,
+    AccountAction, AccountForm, AccountRequest, ConsequenceView, ManagedCommand, ManagedPage,
+    ManagedState, ManagementConfirmation, SignInAvailability, sign_in_failure_detail,
+    sign_in_finished,
 };
 use crate::organisms::{account_connect, confirmation_card};
 
@@ -59,7 +60,8 @@ impl SettingsView {
         let confirmation = self.accounts.removing_tracker.as_ref().map(|tracker| {
             let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
             confirmation_card(
-                ManagementConfirmation::remove_tracker(tracker.label.clone()),
+                &ManagementConfirmation::remove_tracker(tracker.label.clone()),
+                &ConsequenceView::none(),
                 Box::new(move |_, _, cx| {
                     confirm_entity.update(cx, |view, cx| view.confirm_tracker_removal(cx))
                 }),

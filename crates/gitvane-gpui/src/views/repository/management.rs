@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity, Window, div};
+use shared_types::DestructiveOperation;
 use workspace_runtime::mutations::MutationResult;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -11,8 +12,8 @@ use crate::copy;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    BranchStart, Listing, ManagementAction, ManagementBatch, ManagementInput, ManagementModel,
-    ManagementPlan, ManagementTab, RepositorySettingsTab, RepositorySubview,
+    BranchStart, ConsequenceRead, Listing, ManagementAction, ManagementBatch, ManagementInput,
+    ManagementModel, ManagementPlan, ManagementTab, RepositorySettingsTab, RepositorySubview,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, management_form, management_panel, management_toolbar,
@@ -61,7 +62,9 @@ impl RepositoryView {
             }
             ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
             ManagementAction::RemoveWorktreeWithBranch(index) => {
-                self.management.request_removal_with_branch(index)
+                if let Some(operation) = self.management.request_removal_with_branch(index) {
+                    self.load_consequence(operation, cx);
+                }
             }
             ManagementAction::PruneWorktrees => self.management.request_prune(),
             ManagementAction::BreakLease(index) => self.management.request_lease_break(index),
@@ -278,6 +281,29 @@ impl RepositoryView {
         .detach();
     }
 
+    fn load_consequence(&mut self, operation: DestructiveOperation, cx: &mut Context<Self>) {
+        let reading = self.runtime.preview_destructive(self.path.clone(), operation.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_PREVIEWING_REMOVAL, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    let read = match outcome {
+                        Ok(consequence) => ConsequenceRead::Ready(consequence),
+                        Err(error) => {
+                            view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
+                            ConsequenceRead::Failed
+                        }
+                    };
+                    view.management.set_consequence(&operation, read);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn load_leases(&mut self, cx: &mut Context<Self>) {
         let reading = self.runtime.agent_leases(self.path.clone());
         let messages = self.messages.clone();
@@ -384,6 +410,7 @@ impl RepositoryView {
             &self.management.body(&data.stashes),
             form,
             self.management.confirmation(&data.stashes),
+            &self.management.consequence_view(),
             &handler,
         ))
     }

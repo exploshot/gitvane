@@ -9,6 +9,7 @@ mod commit_selection;
 mod compare_form;
 mod composer;
 mod conflicts;
+mod consequence;
 mod context_menu;
 mod coupling;
 mod dependency_insights;
@@ -105,6 +106,7 @@ pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
     PaneText, ResultEditor,
 };
+pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use context_menu::{
     ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu, ContextTarget, effect,
     items, submit,

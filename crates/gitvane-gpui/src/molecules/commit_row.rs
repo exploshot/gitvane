@@ -54,18 +54,30 @@ fn overflow_trigger(
     .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
 }
 
-fn text_cell(
-    columns: &GraphColumns,
-    column: GraphColumn,
-    size: f32,
-    color: u32,
-    text: impl Into<SharedString>,
-) -> Div {
-    graph_cell(columns, column, true)
-        .truncate()
-        .text_size(px(size))
-        .text_color(rgb(color))
-        .child(text.into())
+fn text_cell(cell: Div, size: f32, color: u32, text: impl Into<SharedString>) -> Div {
+    cell.truncate().text_size(px(size)).text_color(rgb(color)).child(text.into())
+}
+
+pub fn message_text(cell: Div, summary: impl Into<SharedString>, selected: bool) -> Div {
+    let weight = if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
+    cell.truncate()
+        .text_size(px(theme::GRAPH_MESSAGE_TEXT_PX))
+        .font_weight(weight)
+        .child(summary.into())
+}
+
+pub fn author_text(cell: Div, author: impl Into<SharedString>) -> Div {
+    text_cell(cell, theme::GRAPH_AUTHOR_TEXT_PX, theme::palette().text_secondary, author)
+}
+
+pub fn when_text(cell: Div, when: impl Into<SharedString>) -> Div {
+    text_cell(cell, theme::GRAPH_WHEN_TEXT_PX, theme::palette().text_muted, when)
+}
+
+pub fn sha_text(cell: Div, sha: impl Into<SharedString>, selected: bool) -> Div {
+    let palette = theme::palette();
+    let color = if selected { palette.accent } else { palette.text_muted };
+    text_cell(cell, theme::GRAPH_SHA_TEXT_PX, color, sha).font_family(theme::MONO_FONT_FAMILY)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -98,8 +110,6 @@ pub fn commit_row(
         )
     });
     let palette = theme::palette();
-    let message_weight = if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
-    let sha_color = if selected { palette.accent } else { palette.text_muted };
     let base = div()
         .debug_selector(move || selector)
         .flex()
@@ -122,37 +132,24 @@ pub fn commit_row(
             view.index,
             hover.cloned(),
         )))
-        .child(
-            graph_cell(columns, GraphColumn::Message, true)
-                .truncate()
-                .text_size(px(theme::GRAPH_MESSAGE_TEXT_PX))
-                .font_weight(message_weight)
-                .child(SharedString::from(view.summary.clone())),
-        )
-        .child(text_cell(
-            columns,
-            GraphColumn::Author,
-            theme::GRAPH_AUTHOR_TEXT_PX,
-            palette.text_secondary,
+        .child(message_text(
+            graph_cell(columns, GraphColumn::Message, true),
+            SharedString::from(view.summary.clone()),
+            selected,
+        ))
+        .child(author_text(
+            graph_cell(columns, GraphColumn::Author, true),
             SharedString::from(view.author.clone()),
         ))
-        .child(text_cell(
-            columns,
-            GraphColumn::When,
-            theme::GRAPH_WHEN_TEXT_PX,
-            palette.text_muted,
+        .child(when_text(
+            graph_cell(columns, GraphColumn::When, true),
             SharedString::from(relative_short(view.timestamp, now)),
         ))
-        .child(
-            text_cell(
-                columns,
-                GraphColumn::Sha,
-                theme::GRAPH_SHA_TEXT_PX,
-                sha_color,
-                SharedString::from(view.short.clone()),
-            )
-            .font_family(theme::MONO_FONT_FAMILY),
-        );
+        .child(sha_text(
+            graph_cell(columns, GraphColumn::Sha, true),
+            SharedString::from(view.short.clone()),
+            selected,
+        ));
     let select = handlers.select;
     let focus = handlers.focus;
     graph_row_states(

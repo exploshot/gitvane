@@ -69,7 +69,9 @@ pub use code_search_hit::code_search_hit;
 pub use commit_hash::HashAction;
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{CommitHovercard, commit_hovercard};
-pub use commit_row::{CommitRowHandlers, CommitRowState, commit_row};
+pub use commit_row::{
+    CommitRowHandlers, CommitRowState, author_text, commit_row, message_text, sha_text, when_text,
+};
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use context_gap::{GapAction, context_gap};
 pub use derivation_editor::derivation_editor;

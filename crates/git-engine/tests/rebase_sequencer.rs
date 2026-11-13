@@ -760,6 +760,7 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
         message: None,
         author: None,
         timestamp: None,
+        offset_minutes: 0,
     });
     plan.steps.push(shared_types::RebaseStep {
         action: RebaseAction::Drop,
@@ -767,6 +768,7 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
         message: None,
         author: None,
         timestamp: None,
+        offset_minutes: 0,
     });
     let error = git_engine::parse_rebase_plan(fixture_path(&fixture), plan).unwrap_err();
     assert!(matches!(error, Error::RebaseRangeContainsMerge { merge_oid }

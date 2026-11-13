@@ -76,7 +76,14 @@ fn context<'a>(
 }
 
 fn step(action: RebaseAction, oid: &str) -> RebaseStep {
-    RebaseStep { action, commit_oid: oid.to_owned(), message: None, author: None, timestamp: None }
+    RebaseStep {
+        action,
+        commit_oid: oid.to_owned(),
+        message: None,
+        author: None,
+        timestamp: None,
+        offset_minutes: 0,
+    }
 }
 
 fn plan() -> RebasePlan {
@@ -456,18 +463,17 @@ fn rebase_draft_cycles_actions_and_reorders_steps() {
     assert!(!rows[0].can_up && rows[0].can_down);
     assert!(rows[2].can_up && !rows[2].can_down);
     assert_eq!(rows[0].short, "aaaaaaa");
-    assert!(draft.cycle_action(1));
+    assert!(draft.set_action(1, RebaseAction::Reword));
     assert_eq!(draft.rows()[1].label, copy::REBASE_REWORD);
-    assert!(draft.cycle_action(1));
+    assert!(draft.set_action(1, RebaseAction::Edit));
     assert_eq!(draft.rows()[1].label, copy::REBASE_EDIT);
-    assert!(draft.cycle_action(1));
+    assert!(draft.set_action(1, RebaseAction::Squash));
     assert!(draft.rows()[1].folds);
-    assert!(draft.cycle_action(1));
-    assert!(draft.cycle_action(1));
+    assert!(draft.set_action(1, RebaseAction::Drop));
     assert!(draft.rows()[1].dropped);
-    assert!(draft.cycle_action(1));
+    assert!(draft.set_action(1, RebaseAction::Pick));
     assert_eq!(draft.rows()[1].label, copy::REBASE_PICK);
-    assert!(!draft.cycle_action(EXPECTED_STEPS));
+    assert!(!draft.set_action(EXPECTED_STEPS, RebaseAction::Pick));
     assert!(draft.move_step(0, StepMove::Down));
     assert_eq!(draft.rows()[0].short, "bbbbbbb");
     assert!(!draft.move_step(0, StepMove::Up));
@@ -482,9 +488,7 @@ fn rebase_draft_builds_the_execute_operation_and_refuses_folding_first() {
         &built.operations[0],
         MutationOperation::ExecuteRebase { plan } if plan.steps.len() == EXPECTED_STEPS
     ));
-    for _ in 0..3 {
-        draft.cycle_action(0);
-    }
+    draft.set_action(0, RebaseAction::Squash);
     assert_eq!(draft.execute().unwrap_err(), OperationRefusal::FirstStepFolds);
     let empty = RebasePlan { steps: Vec::new(), ..plan() };
     assert_eq!(RebaseDraft::new(empty).unwrap_err(), OperationRefusal::EmptyRebase);
@@ -498,7 +502,7 @@ fn reword_steps_edit_their_message_and_restore_it_when_cycled_away() {
     assert!(!draft.begin_edit(1));
     assert!(draft.editing_text().is_none());
     assert!(draft.rows().iter().all(|row| row.message.is_none() && !row.editing));
-    assert!(draft.cycle_action(1));
+    assert!(draft.set_action(1, RebaseAction::Reword));
     assert!(draft.begin_edit(1));
     assert_eq!(draft.editing_text(), Some("original"));
     assert!(draft.set_editing_text("reworded".to_owned()));
@@ -513,7 +517,7 @@ fn reword_steps_edit_their_message_and_restore_it_when_cycled_away() {
             if plan.steps[1].action == RebaseAction::Reword
                 && plan.steps[1].message.as_deref() == Some("reworded")
     ));
-    assert!(draft.cycle_action(1));
+    assert!(draft.set_action(1, RebaseAction::Edit));
     assert!(draft.editing_text().is_none());
     assert!(!draft.set_editing_text("ignored".to_owned()));
     let restored = draft.execute().expect("execute plan");
@@ -527,7 +531,7 @@ fn reword_steps_edit_their_message_and_restore_it_when_cycled_away() {
 #[test]
 fn reword_without_a_message_is_refused() {
     let mut draft = RebaseDraft::new(plan()).expect("draft");
-    assert!(draft.cycle_action(2));
+    assert!(draft.set_action(2, RebaseAction::Reword));
     assert!(draft.begin_edit(2));
     assert_eq!(draft.editing_text(), Some(""));
     assert_eq!(draft.execute().unwrap_err(), OperationRefusal::BlankRewordMessage);
@@ -543,7 +547,7 @@ fn dragging_a_step_reorders_it_and_ends_message_editing() {
     let mut draft = RebaseDraft::new(plan()).expect("draft");
     let before: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
     assert_eq!(before.len(), EXPECTED_STEPS);
-    assert!(draft.cycle_action(0));
+    assert!(draft.set_action(0, RebaseAction::Reword));
     assert!(draft.begin_edit(0));
     assert!(draft.reorder(0, EXPECTED_STEPS - 1));
     let after: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();

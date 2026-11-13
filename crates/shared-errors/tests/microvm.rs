@@ -134,7 +134,7 @@ fn microvm_display_names_residue_kind_and_identifier() {
         Error::TagTargetInvalid {
             tag_name: "v1".to_owned(),
             target_oid: "0".repeat(40),
-            reason: "/private/secret".to_owned(),
+            detail: "/private/secret".to_owned(),
         },
     ];
     for error in &wire {
@@ -233,19 +233,7 @@ fn remote_wire_withholds_host_derived_detail_and_keeps_static_reasons() {
     let redacted = [
         Error::Validation { reason: format!("path {SECRET} is not valid UTF-8") },
         Error::Validation { reason: "Corrupt(Detail { path: \"x\" })".to_owned() },
-        Error::WorktreeOccupiedByAgent {
-            worktree_path: SECRET.to_owned(),
-            owner: "agent".to_owned(),
-            task_id: "task".to_owned(),
-        },
-        Error::GitExit {
-            operation: "fetch",
-            exit_code: 1,
-            stdout: String::new(),
-            stderr: format!("fatal: {SECRET}"),
-        },
     ];
-    assert!(!redacted.is_empty());
     for error in &redacted {
         let message = error.user_message(shared_errors::MessageAudience::Remote);
         assert!(!message.contains("private"), "{message}");

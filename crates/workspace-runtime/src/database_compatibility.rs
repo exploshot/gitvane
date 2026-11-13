@@ -1,8 +1,7 @@
-use shared_errors::{Error, Result};
+use shared_errors::{Error, PEER_DATABASE_NEWER_CODE, Result};
 use shared_types::remote_protocol::{ProtocolText, RpcResponse};
 
 const MAX_BINARY_VERSION_CHARACTERS: usize = 24;
-const PEER_DATABASE_NEWER_CODE: &str = "peer_database_newer";
 const DAEMON_REDEPLOY_REMEDY: &str = "Drain active work; deploy compatible gv + gitvane-daemon; restart daemon. Do not downgrade DB.";
 
 pub fn daemon_database_error(

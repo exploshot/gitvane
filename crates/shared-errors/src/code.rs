@@ -8,6 +8,7 @@ pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
 pub const PROVIDER_NOT_FOUND_CODE: &str = "provider_not_found";
 pub const PROVIDER_NOT_FOUND_STATUS: u16 = 404;
+pub const PEER_DATABASE_NEWER_CODE: &str = "peer_database_newer";
 const REPOSITORY_NOT_FOUND_CODE: &str = "repository_not_found";
 const REPOSITORY_PATH_UNAVAILABLE_CODE: &str = "repository_path_unavailable";
 const MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE: &str = "multiplan_repository_unavailable";
@@ -494,7 +495,7 @@ define_error_codes! {
     Error::StoreReservedKeyspace { .. } => "store_reserved_keyspace", Refused,
     Error::RecordNotFound { .. } => "record_not_found", NotFound,
     Error::Migration { .. } => "migration", Internal,
-    Error::PeerDatabaseNewer { .. } | Error::DaemonDatabaseNewer { .. } => "peer_database_newer", Refused,
+    Error::PeerDatabaseNewer { .. } | Error::DaemonDatabaseNewer { .. } => PEER_DATABASE_NEWER_CODE, Refused,
     Error::Agent { .. } => "agent", Internal,
     Error::Ipc { .. } => "ipc", Internal,
     Error::SchedulerParallelismUnavailable { .. } => "scheduler_parallelism_unavailable", Internal,

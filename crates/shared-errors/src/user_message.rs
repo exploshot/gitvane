@@ -1,4 +1,4 @@
-use crate::{Error, ErrorClass};
+use crate::{Error, ErrorClass, PEER_DATABASE_NEWER_CODE};
 
 const LEASE_SETTLEMENT_MESSAGE: &str = "repository lease settlement failed";
 const WORKTREE_REMOVE_DIRTY_MESSAGE: &str =
@@ -34,6 +34,7 @@ impl Error {
             Self::MicroVmRefused { .. }
             | Self::PeerDatabaseNewer { .. }
             | Self::DaemonDatabaseNewer { .. } => self.to_string(),
+            Self::RemoteCall { code, .. } if *code == PEER_DATABASE_NEWER_CODE => self.to_string(),
             Self::SettingsFile { line: Some(line), .. } if audience == MessageAudience::Remote => {
                 format!("{SETTINGS_FILE_INVALID_MESSAGE} ({}) at line {line}", self.code())
             }

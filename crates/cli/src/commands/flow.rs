@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +12,7 @@ use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowPackage,
 };
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
+use workspace_runtime::flow_library;
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
@@ -230,14 +231,6 @@ pub enum FlowRunCommand {
 
 fn flow_error(reason: FlowRejection) -> Error {
     Error::Flow { reason }
-}
-
-fn read_yaml(path: &Path) -> Result<String, Error> {
-    let bytes = std::fs::read(path).map_err(|error| Error::Ipc { detail: error.to_string() })?;
-    if bytes.len() > flows::MAX_FLOW_YAML_BYTES {
-        return Err(flow_error(FlowRejection::Yaml));
-    }
-    String::from_utf8(bytes).map_err(|_| flow_error(FlowRejection::Yaml))
 }
 
 fn parse_choices(values: &[String]) -> Result<BTreeMap<String, String>, Error> {
@@ -636,7 +629,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
     }
     let command = match command {
         FlowCommand::Validate { path } => {
-            let yaml = read_yaml(&path)?;
+            let yaml = flow_library::read_flow_file(&path)?;
             let definition = flows::import_yaml(&yaml)?;
             return Output::new(
                 FLOW_VALIDATE,
@@ -645,13 +638,13 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             );
         }
         FlowCommand::Parse { path } => {
-            let definition = flows::import_yaml(&read_yaml(&path)?)?;
+            let definition = flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let json = serde_json::to_string_pretty(&definition)
                 .map_err(|error| Error::Ipc { detail: error.to_string() })?;
             return Output::new(FLOW_PARSE, &definition, format!("{json}\n"));
         }
         FlowCommand::Render { path } => {
-            let definition = flows::parse_draft_yaml(&read_yaml(&path)?)?;
+            let definition = flows::parse_draft_yaml(&flow_library::read_flow_file(&path)?)?;
             let yaml = flows::render_draft_yaml(&definition)?;
             return Output::new(FLOW_RENDER, &yaml, yaml.clone());
         }
@@ -681,7 +674,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             Output::new(FLOW_SHOW, &record, text)
         }
         FlowCommand::Create { path } => {
-            let definition = flows::import_yaml(&read_yaml(&path)?)?;
+            let definition = flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.create_flow(definition).await?;
             Output::new(FLOW_CREATE, &record, format!("Created {}\n", record.summary.id))
         }
@@ -703,7 +696,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             Output::new(FLOW_RESTORE, &summary, format!("Restored {}\n", summary.id))
         }
         FlowCommand::SaveDraft { path } => {
-            let definition = flows::parse_draft_yaml(&read_yaml(&path)?)?;
+            let definition = flows::parse_draft_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.save_flow_draft(definition).await?;
             Output::new(FLOW_SAVE_DRAFT, &record, format!("Saved draft {}\n", record.summary.id))
         }
@@ -729,7 +722,8 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             Output::new(FLOW_SIMULATE, &simulation, text)
         }
         FlowCommand::Import { path } => {
-            let definition: FlowDefinition = flows::import_yaml(&read_yaml(&path)?)?;
+            let definition: FlowDefinition =
+                flows::import_yaml(&flow_library::read_flow_file(&path)?)?;
             let record = sql.create_flow(definition).await?;
             Output::new(FLOW_IMPORT, &record, format!("Imported {}\n", record.summary.id))
         }

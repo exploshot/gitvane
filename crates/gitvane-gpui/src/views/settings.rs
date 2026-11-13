@@ -55,7 +55,7 @@ use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
 use shared_types::durable::KeyboardSettings;
 
-fn report_to(
+pub(super) fn report_to(
     messages: &Entity<MessageCentre>,
     group: &'static str,
     kind: MessageKind,

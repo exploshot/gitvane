@@ -1,9 +1,11 @@
+mod agents;
 mod app_shell;
 mod dashboard;
 mod repository;
 mod settings;
 mod status_footer;
 
+pub use agents::AgentsView;
 pub use app_shell::AppShell;
 pub use dashboard::{
     AccountsRestored, ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView,

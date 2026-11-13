@@ -21,6 +21,7 @@ const SEARCH_FIELD_SEPARATOR: &str = "\n";
 pub enum ShellPage {
     Dashboard,
     Workspace,
+    Agents,
     Settings,
 }
 

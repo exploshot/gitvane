@@ -34,6 +34,7 @@ pub mod dispatch_backoff;
 pub mod file_hotspots;
 pub mod file_inspection;
 pub mod flow_execution;
+pub mod flow_library;
 pub mod flow_live;
 pub mod flow_remote;
 pub mod flow_service;
@@ -104,6 +105,7 @@ pub mod history_size;
 pub mod hunk_id;
 pub mod isolation_backend;
 pub mod issue_previews;
+pub mod random_hex;
 pub mod repository_insights;
 
 #[cfg(unix)]

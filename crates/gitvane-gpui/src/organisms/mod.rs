@@ -14,6 +14,7 @@ mod dependency_detail;
 mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;
+mod flow_library;
 mod history_purge;
 mod icon_rail;
 mod insights;
@@ -70,6 +71,7 @@ pub use diff_viewer::{
     CloseAction, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer,
 };
 pub use discard_confirmation::{danger_panel, discard_confirmation};
+pub use flow_library::flow_library;
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
 pub use insights::insights_panel;

@@ -32,6 +32,10 @@ pub enum FlowRejection {
     UnboundedCycle,
     #[error("flow YAML is invalid or exceeds the size limit")]
     Yaml,
+    #[error("flow id randomness is unavailable")]
+    IdUnavailable,
+    #[error("flow file could not be read")]
+    FileUnreadable,
     #[error("flow simulation outcome selection is invalid")]
     SimulationChoice,
     #[error("flow simulation exceeded its step limit")]

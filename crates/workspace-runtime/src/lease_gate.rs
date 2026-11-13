@@ -1,4 +1,5 @@
 use crate::mutations::{HeldPublication, MutationAdmission, MutationGuard, MutationOperation};
+use crate::random_hex::random_hex;
 use crate::repository_leases::{
     HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseAcquisitionBarrier,
     RepositoryLeaseHandoff, RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
@@ -20,6 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+const LEASE_ID_BYTES: usize = 16;
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
 const MUTATION_LEASE_WAIT: Duration = Duration::from_secs(5);
@@ -713,9 +715,8 @@ fn repository_lease_request_at(
     task: &str,
     worktree_path: &Path,
 ) -> Result<RepositoryLeaseAcquire, Error> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| Error::RepositoryLeaseRandomUnavailable)?;
-    let identity = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let identity =
+        random_hex::<LEASE_ID_BYTES>().map_err(|_| Error::RepositoryLeaseRandomUnavailable)?;
     let lease_id =
         LeaseId::from_hex(&identity).map_err(|error| map_lease_error(admission, error))?;
     let holder = RepositoryLeaseHolder::new(lease_id, owner.to_owned(), task.to_owned())

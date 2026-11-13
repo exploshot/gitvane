@@ -9,7 +9,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_DASHBOARD_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID,
+    ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID, RAIL_REPOSITORY_ID,
+    RAIL_SETTINGS_ID,
 };
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
@@ -97,6 +98,7 @@ pub fn icon_rail(
             selected(ShellEntryKind::Repository),
         ))
     })
+    .child(item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents))
     .child(item(
         ShellPage::Settings,
         RAIL_SETTINGS_ID,

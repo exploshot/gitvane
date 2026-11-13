@@ -1801,6 +1801,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "flow_execution_changed" => Ok(IpcErrorCode::FlowExecutionChanged),
         "flow_execution_unavailable" => Ok(IpcErrorCode::FlowExecutionUnavailable),
         "flow_agent_run_failed" => Ok(IpcErrorCode::FlowAgentRunFailed),
+        "flow_id_unavailable" => Ok(IpcErrorCode::FlowIdUnavailable),
+        "flow_file_unreadable" => Ok(IpcErrorCode::FlowFileUnreadable),
         "microvm_refused" => Ok(IpcErrorCode::MicroVmRefused),
         "microvm_host_rejected" => Ok(IpcErrorCode::MicroVmHostRejected),
         "microvm_guest_layer_unavailable" => Ok(IpcErrorCode::MicroVmGuestLayerUnavailable),

@@ -3,7 +3,10 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
-use crate::atoms::{ActionHandler, IconName, action_click, avatar, pressable, rail_item};
+use crate::atoms::{
+    ActionHandler, IconName, action_click, avatar, control_chrome, pressable, rail_item,
+    text_tooltip,
+};
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_DASHBOARD_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID,
@@ -15,17 +18,22 @@ use crate::theme;
 const RAIL_PADDING_PX: f32 = 8.0;
 
 fn account_menu(open: bool, on_chrome: &ActionHandler<ChromeAction>) -> Div {
-    let trigger = pressable(
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(avatar(copy::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX)),
-        RAIL_ACCOUNT_ID,
+    let trigger = control_chrome(
+        pressable(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .child(avatar(copy::ANONYMOUS_INITIALS, theme::ACCOUNT_AVATAR_PX)),
+            RAIL_ACCOUNT_ID,
+            true,
+            action_click(on_chrome, ChromeAction::ToggleAccountMenu),
+        ),
         true,
-        action_click(on_chrome, ChromeAction::ToggleAccountMenu),
     )
-    .debug_selector(|| RAIL_ACCOUNT_ID.to_owned());
+    .debug_selector(|| RAIL_ACCOUNT_ID.to_owned())
+    .tooltip(text_tooltip(copy::ACCOUNT_MENU));
     let panel = open.then(|| {
         div()
             .flex()

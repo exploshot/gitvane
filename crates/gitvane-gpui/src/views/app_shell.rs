@@ -38,9 +38,9 @@ use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
-    APP_SHELL_CONTEXT, CommitStaged, FetchRepository, OpenCommandPalette, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected,
-    TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    APP_SHELL_CONTEXT, CommitStaged, FetchRepository, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette,
+    OpenShortcuts, Platform, PullRepository, PushRepository, RefreshRepositories, ShortcutRegistry,
+    StageSelected, TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -1449,7 +1449,9 @@ impl Render for AppShell {
                     can_go_forward: self.history.can_go_forward(),
                     tab_menu_open: self.tab_menu_open,
                     source_menu_open: self.source_menu_open,
-                    search_hint: cx.global::<ShortcutRegistry>().palette_hint(),
+                    search_hint: cx
+                        .global::<ShortcutRegistry>()
+                        .chord_label(OPEN_COMMAND_PALETTE_ID),
                 },
                 &on_chrome,
                 &on_window,

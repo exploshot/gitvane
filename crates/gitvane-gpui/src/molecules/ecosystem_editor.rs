@@ -19,6 +19,7 @@ pub fn ecosystem_editor(
             [toggle(
                 setting_control_id(key, ecosystem.name()),
                 enabled.contains(&ecosystem),
+                true,
                 action_click(edit, SettingEdit { key, change }),
             )
             .into_any_element()],

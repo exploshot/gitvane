@@ -773,10 +773,12 @@ impl RepositoryScope {
         };
         let prepared = Self::prepare_entry(identity, entry, Some(common.to_path_buf()))?;
         let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
-        let stale_linked = entries
-            .entries
-            .get(&prepared.identity)
-            .is_some_and(|grant| grant.entry.granted == GrantSource::LinkedWorktree);
+        let stale_linked = entries.entries.get(&prepared.identity).is_some_and(|grant| {
+            grant.entry.granted == GrantSource::LinkedWorktree
+                && !(grant.entry.canonical == prepared.entry.canonical
+                    && grant.granted_common == prepared.granted_common
+                    && grant.granted_metadata == prepared.granted_metadata)
+        });
         if stale_linked {
             entries.entries.remove(&prepared.identity);
         }

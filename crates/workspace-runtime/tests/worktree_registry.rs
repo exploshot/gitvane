@@ -564,10 +564,12 @@ async fn linked_worktrees_outside_the_repository_tree_admit_or_fail_by_typed_cau
                 if !readable {
                     assert!(matches!(
                         outcome.err().unwrap(),
-                        Error::PreviewSourceUnavailable {
-                            reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
-                            ..
-                        }
+                        Error::RepositoryPathUnavailable { .. }
+                            | Error::PreviewSourceUnavailable {
+                                reason:
+                                    shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
+                                ..
+                            }
                     ));
                 }
             }

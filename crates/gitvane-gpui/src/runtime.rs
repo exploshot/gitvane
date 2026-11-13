@@ -585,7 +585,11 @@ impl RepositoryRuntime {
             let store = session.store();
             run_blocking(PANE_LAYOUT_OPERATION, move || {
                 let read = store::get_worktree_view_state(&store, &path)?;
-                Ok(read.state.map(|state| state.layout))
+                match (read.state, read.recovery) {
+                    (Some(state), _) => Ok(Some(state.layout)),
+                    (None, Some(unreadable)) => Err(unreadable),
+                    (None, None) => Ok(None),
+                }
             })
             .await
         })

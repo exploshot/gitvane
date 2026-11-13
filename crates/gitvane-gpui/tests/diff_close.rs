@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use gitvane_gpui::copy::PANE_LAYOUT_LOAD_FAILED;
 use gitvane_gpui::element_ids::{
     DIFF_CLOSE_ID, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
     commit_row_selector, detail_file_selector,
@@ -26,6 +27,7 @@ const NULL_DEVICE: &str = "/dev/null";
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TRACKED_FILE: &str = "tracked.txt";
+const UNREADABLE_LAYOUT_ROW: &[u8] = &[255];
 
 fn git(directory: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -66,6 +68,7 @@ fn runtime() -> Runtime {
 struct Mounted<'a> {
     shell: Entity<AppShell>,
     runtime: RepositoryRuntime,
+    messages: Entity<MessageCentre>,
     cx: &'a mut VisualTestContext,
 }
 
@@ -106,6 +109,16 @@ impl Mounted<'_> {
             sleep(READY_POLL_INTERVAL);
         }
         panic!("diff pane state never became closed");
+    }
+
+    fn load_failures(&mut self) -> usize {
+        self.messages.read_with(&*self.cx, |messages, _| {
+            messages
+                .entries()
+                .iter()
+                .filter(|message| message.summary.as_ref() == PANE_LAYOUT_LOAD_FAILED)
+                .count()
+        })
     }
 
     fn wait_until_persisted_closed(&self, tokio: &Runtime, repository: &Path) {
@@ -152,6 +165,7 @@ fn mount<'a>(
     let persisted = runtime.clone();
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let messages = cx.new(|_| MessageCentre::new());
+    let reported = messages.clone();
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
@@ -159,7 +173,7 @@ fn mount<'a>(
         AppShell::new(shell_dashboard, messages, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, runtime: persisted, cx: window_cx };
+    let mut mounted = Mounted { shell, runtime: persisted, messages: reported, cx: window_cx };
     for _ in 0..READY_POLLS {
         mounted.redraw();
         let ready = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
@@ -222,4 +236,44 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert!(mounted.graph_shortfall() < px(theme::DIFF_MIN_HEIGHT_PX));
     assert!(mounted.graph_shortfall() < open_shortfall);
+}
+
+fn plant_unreadable_layout(data: &Path, repository: &Path) {
+    let canonical = std::fs::canonicalize(repository).expect("canonical repository");
+    let key = store::worktree_view_state_key(&canonical).expect("view state key");
+    let database = store::open_app_sql_store(data).expect("store");
+    store::put_raw_durable_blob_for_test(
+        &database,
+        &store::engine::WORKTREE_VIEW_STATE,
+        &store::engine::RecordKey::new().text(&key),
+        &key,
+        UNREADABLE_LAYOUT_ROW,
+    )
+    .expect("unreadable row");
+}
+
+#[test]
+fn an_unreadable_saved_layout_is_reported_once_and_the_default_pane_stays_open() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    plant_unreadable_layout(&data, &repository);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    let mut reported = false;
+    for _ in 0..READY_POLLS {
+        mounted.redraw();
+        if mounted.load_failures() > 0 {
+            reported = true;
+            break;
+        }
+        sleep(READY_POLL_INTERVAL);
+    }
+    assert!(reported, "unreadable layout was never reported");
+    settle_pane(&mut mounted, &sha);
+    assert_eq!(mounted.load_failures(), 1);
+    assert!(mounted.present(DIFF_HEADER_SELECTOR));
+    assert!(mounted.graph_shortfall() >= px(theme::DIFF_MIN_HEIGHT_PX));
 }

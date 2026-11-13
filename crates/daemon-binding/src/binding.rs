@@ -1584,6 +1584,17 @@ impl DaemonReadBinding {
                 request.configured_remote = source.configured_remote;
                 Some(source.url)
             }
+            RepositoryOperation::Mutation(MutationOperation::PushSubtree { request }) => {
+                let repository = destination
+                    .admission
+                    .canonical()
+                    .to_str()
+                    .ok_or_else(|| refusal(REPOSITORY_IDENTITY_ENCODING))?;
+                let source = git_engine::subtree_source(repository, &request.remote_url)?;
+                request.remote_url.clone_from(&source.url);
+                request.configured_remote = source.configured_remote;
+                Some(source.url)
+            }
             RepositoryOperation::Mutation(MutationOperation::UpdateSubmoduleToRecordedCommit {
                 submodule_path,
             }) => {
@@ -3036,6 +3047,10 @@ impl ReadHandler for DaemonReadBinding {
                     request.configured_remote = None;
                 }
                 RepositoryOperation::Mutation(MutationOperation::PullSubtree { request }) => {
+                    request.remote_url.clone_from(canonical);
+                    request.configured_remote = None;
+                }
+                RepositoryOperation::Mutation(MutationOperation::PushSubtree { request }) => {
                     request.remote_url.clone_from(canonical);
                     request.configured_remote = None;
                 }

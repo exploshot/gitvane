@@ -321,6 +321,7 @@ pub mod subtree;
 
 pub use subtree::{
     ConfiguredSubtreeRemote, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
+    SubtreePushRequest,
 };
 
 pub mod stash;

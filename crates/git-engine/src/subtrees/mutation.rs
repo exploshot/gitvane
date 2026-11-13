@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -6,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use git2::build::{CheckoutBuilder, TreeUpdateBuilder};
 use git2::{
-    CertificateCheckStatus, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions, Oid,
-    Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort, StatusOptions, Tree,
+    CertificateCheckStatus, Commit, ErrorCode, FetchOptions, FileMode, Index, MergeOptions,
+    ObjectType, Oid, PushOptions, Reference, RemoteCallbacks, RemoteRedirect, Repository, Sort,
+    StatusOptions, Tree,
 };
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{
@@ -23,6 +25,7 @@ use crate::subtrees::trailers::parse_subtree_trailers;
 
 const ADD_OPERATION: &str = "add_subtree";
 const PULL_OPERATION: &str = "pull_subtree";
+const PUSH_OPERATION: &str = "push_subtree";
 const SOURCE_OPERATION: &str = "subtree_source_url";
 const HEAD_REF: &str = "HEAD";
 // see NGG-193: a private scratch ref namespace; each fetch mints its own
@@ -34,6 +37,13 @@ const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
 const FETCH_TIMED_OUT_REASON: &str = "subtree fetch exceeded its time budget";
 const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
     "anonymous subtree fetch does not support credentials";
+const NO_ANONYMOUS_PUSH_CREDENTIALS_REASON: &str =
+    "anonymous subtree push does not support credentials";
+const PUSH_URL_REWRITTEN_REASON: &str = "subtree push URL was rewritten";
+const SPLIT_ORDER_REASON: &str = "subtree split visited a commit before its parent";
+const SPLIT_MESSAGE_NOT_UTF8_REASON: &str = "subtree split commit message is not UTF-8";
+const SPLIT_REF_REFLOG_MESSAGE: &str = "subtree push split";
+const PLAIN_REFSPEC_SEPARATOR: char = ':';
 const NO_REFLOG_MESSAGE: Option<&str> = None;
 const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &str = "git-subtree-split:";
@@ -254,6 +264,163 @@ pub fn pull_subtree_with_remote(
         remote_hint: url.trailer_hint,
         last_sync_commit: commit_oid.to_string(),
     })
+}
+
+pub fn push_subtree_with_remote(
+    repo_path: &str,
+    prefix: &str,
+    remote_url: &str,
+    git_ref: &str,
+    configured_remote: Option<&ConfiguredSubtreeRemote>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<String, Error> {
+    checkpoint()?;
+    let repo = open_repository(repo_path)?;
+    require_clean_operation(PUSH_OPERATION, prefix, &repo)?;
+    let head = existing_head_commit(PUSH_OPERATION, prefix, &repo)?;
+    let head_tree = head.tree().map_err(|err| git_err(PUSH_OPERATION, err))?;
+    let prefix_path = validated_prefix(PUSH_OPERATION, prefix, &repo)?;
+    require_prefix_present(PUSH_OPERATION, prefix, &head_tree, &prefix_path)?;
+    let url = validated_remote_url(PUSH_OPERATION, prefix, &repo, remote_url, configured_remote)?;
+    let destination = push_destination(PUSH_OPERATION, prefix, git_ref)?;
+    if !matches!(
+        sanitized_url(&url.fetch_url)
+            .map_err(|_| refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlRejected))?
+            .scheme,
+        SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative
+    ) {
+        return Err(Error::Git {
+            operation: PUSH_OPERATION,
+            detail: NO_ANONYMOUS_PUSH_CREDENTIALS_REASON.to_string(),
+        });
+    }
+    let split = split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path)?;
+    checkpoint()?;
+    let scratch = subtree_fetch_ref_name();
+    repo.reference(&scratch, split, true, SPLIT_REF_REFLOG_MESSAGE)
+        .map_err(|err| git_err(PUSH_OPERATION, err))?;
+    let refspec = format!("{scratch}{PLAIN_REFSPEC_SEPARATOR}{destination}");
+    let outcome = push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &refspec, split);
+    let pushed = combine_with_ref_cleanup(PUSH_OPERATION, prefix, &repo, &scratch, outcome)?;
+    checkpoint()?;
+    Ok(pushed.to_string())
+}
+
+fn push_destination(operation: &'static str, prefix: &str, git_ref: &str) -> Result<String, Error> {
+    let validated = validated_git_ref(operation, prefix, git_ref)?;
+    if validated == HEAD_REF || is_hex_object_id(&validated) {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::RefInvalid));
+    }
+    if !validated.starts_with(REFS_PREFIX) {
+        return Ok(format!("{LOCAL_BRANCH_REF_PREFIX}{validated}"));
+    }
+    if validated.starts_with(LOCAL_BRANCH_REF_PREFIX) {
+        return Ok(validated);
+    }
+    Err(refused(operation, prefix, SubtreeMutationRefusal::RefInvalid))
+}
+
+fn push_split_ref(
+    operation: &'static str,
+    repo: &Repository,
+    url: &str,
+    refspec: &str,
+    split: Oid,
+) -> Result<Oid, Error> {
+    let mut remote = repo.remote_anonymous(url).map_err(|err| git_err(operation, err))?;
+    if remote.url().map_err(|err| git_err(operation, err))? != url {
+        return Err(Error::Validation { reason: PUSH_URL_REWRITTEN_REASON.to_string() });
+    }
+    let rejection = Rc::new(Cell::new(None));
+    let reported = Rc::clone(&rejection);
+    let mut callbacks = RemoteCallbacks::new();
+    callbacks.push_update_reference(move |_reference, status| {
+        if let Some(reason) = status {
+            reported.set(Some(reason.to_owned()));
+        }
+        Ok(())
+    });
+    let mut options = PushOptions::new();
+    options.remote_callbacks(callbacks);
+    remote.push(&[refspec], Some(&mut options)).map_err(|err| git_err(operation, err))?;
+    match rejection.take() {
+        Some(detail) => Err(Error::Git { operation, detail }),
+        None => Ok(split),
+    }
+}
+
+fn split_prefix_history(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+    head: &Commit<'_>,
+    prefix_path: &Path,
+) -> Result<Oid, Error> {
+    let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(|err| git_err(operation, err))?;
+    walk.push(head.id()).map_err(|err| git_err(operation, err))?;
+    let mut mapped: HashMap<Oid, Option<Oid>> = HashMap::new();
+    for (visited, step) in walk.enumerate() {
+        if visited >= super::MAX_SUBTREE_WALK_COMMITS {
+            return Err(refused(operation, prefix, SubtreeMutationRefusal::HistoryIncomplete));
+        }
+        let oid = step.map_err(|err| git_err(operation, err))?;
+        let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
+        let split = split_commit(operation, prefix, repo, &commit, prefix_path, &mapped)?;
+        mapped.insert(oid, split);
+    }
+    mapped
+        .get(&head.id())
+        .copied()
+        .flatten()
+        .ok_or_else(|| refused(operation, prefix, SubtreeMutationRefusal::NoPriorSubtree))
+}
+
+fn split_commit(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+    commit: &Commit<'_>,
+    prefix_path: &Path,
+    mapped: &HashMap<Oid, Option<Oid>>,
+) -> Result<Option<Oid>, Error> {
+    let trailers = parse_subtree_trailers(&commit.id().to_string(), commit.message_bytes())?;
+    if let Some(recorded) = trailers
+        .filter(|trailers| trailers.prefix == prefix)
+        .and_then(|trailers| trailers.split_commit)
+    {
+        let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
+        resolve_previous_split_tree(operation, prefix, repo, recorded)?;
+        return Ok(Some(recorded));
+    }
+    let tree_id = match commit.tree().map_err(|err| git_err(operation, err))?.get_path(prefix_path)
+    {
+        Ok(entry) if entry.kind() == Some(ObjectType::Tree) => entry.id(),
+        Ok(_) => return Ok(None),
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+        Err(err) => return Err(git_err(operation, err)),
+    };
+    let mut parents: Vec<Commit<'_>> = Vec::new();
+    for parent in commit.parent_ids() {
+        let split = mapped
+            .get(&parent)
+            .ok_or_else(|| Error::Git { operation, detail: SPLIT_ORDER_REASON.to_string() })?;
+        if let Some(split) = split.filter(|split| parents.iter().all(|kept| kept.id() != *split)) {
+            parents.push(repo.find_commit(split).map_err(|err| git_err(operation, err))?);
+        }
+    }
+    if let Some(unchanged) = parents.iter().find(|parent| parent.tree_id() == tree_id) {
+        return Ok(Some(unchanged.id()));
+    }
+    let message = commit.message().ok_or_else(|| Error::Git {
+        operation,
+        detail: SPLIT_MESSAGE_NOT_UTF8_REASON.to_string(),
+    })?;
+    let tree = repo.find_tree(tree_id).map_err(|err| git_err(operation, err))?;
+    let parent_refs: Vec<&Commit<'_>> = parents.iter().collect();
+    repo.commit(None, &commit.author(), &commit.committer(), message, &tree, &parent_refs)
+        .map(Some)
+        .map_err(|err| git_err(operation, err))
 }
 
 const ADD_SUBJECT_PREFIX: &str = "Add";

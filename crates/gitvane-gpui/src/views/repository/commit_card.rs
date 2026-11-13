@@ -5,7 +5,7 @@ use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEn
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardTimer, CommitCard, CommitCardView, SelectionGesture, cursor_target,
+    CardKey, CardTimer, CommitCard, CommitCardView, SelectionGesture, TokenPointer, cursor_target,
     scroll_into_view,
 };
 use crate::theme;
@@ -37,13 +37,7 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if entered {
-            self.card.track_pointer(pointer);
-        }
-        let Some(timer) = self.card.hover(sha, entered) else {
-            return;
-        };
-        self.spawn_card_timer(|view| &mut view.card, timer, sha.to_owned(), cx);
+        self.hover_card(|view| &mut view.card, sha, entered, pointer, cx);
     }
 
     pub(super) fn hover_issue_card(
@@ -53,13 +47,37 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if entered {
-            self.issue_card.track_pointer(pointer);
-        }
-        let Some(timer) = self.issue_card.hover(key, entered) else {
+        self.hover_card(|view| &mut view.issue_card, key, entered, pointer, cx);
+    }
+
+    pub(super) fn hover_dependency_token(
+        &mut self,
+        token: TokenPointer,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((key, entered)) = self.dependencies.pointer(token) else {
             return;
         };
-        self.spawn_card_timer(|view| &mut view.issue_card, timer, key.to_owned(), cx);
+        self.hover_card(|view| &mut view.dependency_card, &key, entered, pointer, cx);
+    }
+
+    pub(super) fn hover_card(
+        &mut self,
+        slot: fn(&mut Self) -> &mut CommitCard,
+        key: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let card = slot(self);
+        if entered {
+            card.track_pointer(pointer);
+        }
+        let Some(timer) = card.hover(key, entered) else {
+            return;
+        };
+        self.spawn_card_timer(slot, timer, key.to_owned(), cx);
     }
 
     fn spawn_card_timer(

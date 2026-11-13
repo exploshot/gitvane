@@ -77,14 +77,14 @@ use crate::molecules::{
 use crate::organisms::{
     AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommandPanelState, CommitAction,
     CommitComposer, CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect,
-    CompareRun, ComposerHandlers, DetailActions, DetailIntent, DiffViewer, FileAction, FileContext,
-    FocusAction, HunkAction, IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover,
-    SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar,
-    ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
-    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree, WorktreeOpen,
-    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
-    compare_form_panel, diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
-    repository_toolbar_actions, source_editor, working_tree,
+    CompareRun, ComposerHandlers, DependencyLens, DetailActions, DetailIntent, DiffViewer,
+    FileAction, FileContext, FocusAction, HunkAction, IntentAction, LayoutAction, LineAction,
+    MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction,
+    SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
+    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    commit_rows_scope, compare_form_panel, diff_viewer, discard_confirmation, inspector_panel,
+    repository_sidebar, repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -187,6 +187,7 @@ pub struct RepositoryView {
     compare_new_focus: FocusHandle,
     card: CommitCard,
     issue_card: CommitCard,
+    dependency_card: CommitCard,
     rows_focus: FocusHandle,
     graph_menu: Option<String>,
     graph_menu_pinned: bool,
@@ -356,6 +357,7 @@ impl RepositoryView {
             compare_new_focus: cx.focus_handle(),
             card: CommitCard::default(),
             issue_card: CommitCard::default(),
+            dependency_card: CommitCard::default(),
             rows_focus: cx.focus_handle(),
             graph_menu: None,
             graph_menu_pinned: false,
@@ -802,6 +804,7 @@ impl RepositoryView {
 
     fn close_panels(&mut self) {
         self.card.dismiss();
+        self.dismiss_dependency_card();
         self.toolbar_menu = None;
         RepositorySurfaces {
             commands: &mut self.commands,
@@ -1511,6 +1514,7 @@ impl RepositoryView {
     fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
         let short = sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
         self.dependencies.set_commit(sha, &parents);
+        self.dismiss_dependency_card();
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
         self.load_diff_with(&short, loading, DiffSlot::History, cx);
     }
@@ -3229,6 +3233,8 @@ impl RepositoryView {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.less_all_context(cx)))
         };
+        let on_token = self.dependency_token_hover(cx);
+        let dependency_card = history.then(|| self.dependency_card_host(cx)).flatten();
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.shown_diff(),
@@ -3242,9 +3248,12 @@ impl RepositoryView {
                 on_edit: on_edit.as_ref(),
                 on_context: &on_context,
                 on_less_all: &on_less_all,
+                dependencies: history
+                    .then_some(DependencyLens { model: &self.dependencies, on_token: &on_token }),
             },
             &on_layout,
-        );
+        )
+        .children(dependency_card);
         match self.source.path() {
             Some(path) if history && self.source.open_editor() => {
                 let on_save = self.source_action(RepositoryView::save_source, cx);

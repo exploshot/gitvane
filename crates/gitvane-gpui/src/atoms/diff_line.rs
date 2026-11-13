@@ -1,16 +1,25 @@
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Div, HighlightStyle, Hsla, SharedString, StyledText, UnderlineStyle, div, px, rgb,
-    transparent_black,
+    App, Div, HighlightStyle, Hsla, Pixels, Point, SharedString, StyledText, UnderlineStyle, div,
+    px, rgb, transparent_black,
 };
 use shared_types::DiffLineOrigin;
 
 use crate::copy;
-use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR};
-use crate::model::{Emphasis, SyntaxKind, text_runs};
+use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_TOKEN_TEXT_ID};
+use crate::model::{Emphasis, LineToken, SyntaxKind, TokenPointer, text_runs};
 use crate::theme;
+
+pub type TokenHover = Rc<dyn Fn(TokenPointer, Point<Pixels>, &mut App)>;
+
+pub struct LineDecoration<'a> {
+    pub tokens: &'a [LineToken],
+    pub line: u32,
+    pub on_token: &'a TokenHover,
+}
 
 pub fn line_background(origin: Option<DiffLineOrigin>) -> u32 {
     let palette = theme::palette();
@@ -110,6 +119,52 @@ fn gutter(number: Option<u32>) -> Div {
         .children(number.map(|number| SharedString::from(number.to_string())))
 }
 
+fn token_style(token: &LineToken) -> HighlightStyle {
+    HighlightStyle {
+        underline: Some(UnderlineStyle {
+            thickness: px(theme::DEPENDENCY_TOKEN_UNDERLINE_PX),
+            color: Some(rgb(token.tone.color()).into()),
+            wavy: true,
+        }),
+        ..HighlightStyle::default()
+    }
+}
+
+fn with_tokens(
+    marks: Vec<(Range<usize>, HighlightStyle)>,
+    tokens: &[LineToken],
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut bounds: Vec<usize> = marks
+        .iter()
+        .map(|(range, _)| range)
+        .chain(tokens.iter().map(|token| &token.range))
+        .flat_map(|range| [range.start, range.end])
+        .collect();
+    bounds.sort_unstable();
+    bounds.dedup();
+    bounds
+        .windows(2)
+        .filter_map(|pair| {
+            let segment = pair[0]..pair[1];
+            let base = marks.iter().find(|(range, _)| range.contains(&segment.start));
+            let token = token_at(tokens, segment.start);
+            let style = match (base, token) {
+                (None, None) => return None,
+                (Some((_, style)), None) => *style,
+                (None, Some(token)) => token_style(token),
+                (Some((_, style)), Some(token)) => {
+                    HighlightStyle { underline: token_style(token).underline, ..*style }
+                }
+            };
+            Some((segment, style))
+        })
+        .collect()
+}
+
+fn token_at(tokens: &[LineToken], index: usize) -> Option<&LineToken> {
+    tokens.iter().find(|token| token.range.contains(&index))
+}
+
 pub fn diff_line(
     numbers: &[Option<u32>],
     origin: Option<DiffLineOrigin>,
@@ -117,7 +172,53 @@ pub fn diff_line(
     text: SharedString,
     emphasis: &Emphasis,
 ) -> Div {
+    decorated_diff_line(numbers, origin, selected, text, emphasis, None)
+}
+
+pub fn decorated_diff_line(
+    numbers: &[Option<u32>],
+    origin: Option<DiffLineOrigin>,
+    selected: bool,
+    text: SharedString,
+    emphasis: &Emphasis,
+    decoration: Option<LineDecoration>,
+) -> Div {
     let marks = highlights(&text, origin, emphasis);
+    let body = match decoration.filter(|decoration| !decoration.tokens.is_empty()) {
+        Some(decoration) => {
+            let marks = with_tokens(marks, decoration.tokens);
+            let styled = StyledText::new(text).with_highlights(marks);
+            let layout = styled.layout().clone();
+            let tokens = decoration.tokens.to_vec();
+            let on_move = Rc::clone(decoration.on_token);
+            let on_leave = Rc::clone(decoration.on_token);
+            let line = decoration.line;
+            div()
+                .id((DIFF_TOKEN_TEXT_ID, decoration.line as usize))
+                .flex_1()
+                .min_w_0()
+                .on_mouse_move(move |event, _, cx| {
+                    let key = layout
+                        .index_for_position(event.position)
+                        .ok()
+                        .and_then(|index| token_at(&tokens, index))
+                        .map(|token| token.key.as_str());
+                    on_move(TokenPointer::Over(key), event.position, cx)
+                })
+                .on_hover(move |hovered, window, cx| {
+                    if !*hovered {
+                        on_leave(TokenPointer::Left(line), window.mouse_position(), cx)
+                    }
+                })
+                .child(styled)
+                .into_any_element()
+        }
+        None => div()
+            .flex_1()
+            .min_w_0()
+            .child(StyledText::new(text).with_highlights(marks))
+            .into_any_element(),
+    };
     div()
         .flex()
         .flex_1()
@@ -142,5 +243,5 @@ pub fn diff_line(
                 .justify_center()
                 .child(marker(origin)),
         )
-        .child(div().flex_1().min_w_0().child(StyledText::new(text).with_highlights(marks)))
+        .child(body)
 }

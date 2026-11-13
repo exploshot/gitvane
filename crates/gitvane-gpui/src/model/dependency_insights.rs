@@ -8,8 +8,10 @@ use shared_types::{
     ReleaseAvailability, ReleaseState,
 };
 
+use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::times::fetched_label;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyRowView {
@@ -89,9 +91,10 @@ pub struct DependencyInsightsModel {
     detail_for: Option<String>,
     scanned: bool,
     detail: Option<DependencyDetail>,
+    tokens: DependencyTokens,
 }
 
-fn status_copy(status: Option<DependencyInsightStatus>) -> (&'static str, BadgeTone) {
+pub(super) fn status_copy(status: Option<DependencyInsightStatus>) -> (&'static str, BadgeTone) {
     match status {
         Some(DependencyInsightStatus::Clear) => (copy::DEPENDENCY_STATUS_CLEAR, BadgeTone::Accent),
         Some(DependencyInsightStatus::Vulnerable) => {
@@ -170,7 +173,7 @@ fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
     }
 }
 
-fn detail_row(row: &DependencyInsight) -> DependencyDetailRowView {
+pub(super) fn detail_row(row: &DependencyInsight) -> DependencyDetailRowView {
     DependencyDetailRowView {
         name: row.identity.name.clone(),
         versions: copy::dependency_versions(
@@ -214,6 +217,7 @@ fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
             freshness,
             corpus.provenance.bundle_revision_sha256.as_deref(),
         ),
+        copy::dependency_corpus_fetched(&fetched_label(corpus.provenance.fetched_at_millis)),
     ];
     lines.extend(
         corpus
@@ -259,6 +263,7 @@ impl DependencyInsightsModel {
         self.detail_for = None;
         self.scanned = false;
         self.detail = None;
+        self.tokens = DependencyTokens::default();
     }
 
     pub fn detail_open(&self, selected: &str) -> bool {
@@ -289,8 +294,25 @@ impl DependencyInsightsModel {
         if generation != self.detail_generation {
             return false;
         }
+        self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
         self.detail = Some(detail);
         true
+    }
+
+    pub fn line_tokens(&self, path: &str, new_lineno: Option<u32>, text: &str) -> Vec<LineToken> {
+        self.tokens.line_tokens(path, new_lineno, text)
+    }
+
+    pub fn token_card(&self, key: &str) -> Option<&DependencyCardView> {
+        self.tokens.card(key)
+    }
+
+    pub fn pointer(&mut self, pointer: TokenPointer) -> Option<(String, bool)> {
+        self.tokens.pointer(pointer)
+    }
+
+    pub fn clear_token_hover(&mut self) {
+        self.tokens.clear_hover();
     }
 
     pub fn fail_detail(&mut self, generation: u64) -> bool {

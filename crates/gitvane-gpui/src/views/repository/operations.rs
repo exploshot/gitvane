@@ -260,8 +260,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = mutation_unavailable_reason(error) {
-            self.close_panels();
-            self.state = RepositoryState::Unavailable(reason);
+            self.mark_unavailable(reason);
         }
         self.messages
             .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));

@@ -8,12 +8,12 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_FORM_CANCEL_ID,
-    STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_LIST_ID, STACK_NOTICE_SELECTOR,
-    STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID, STACK_RENAME_ID,
-    stack_branch_action_id, stack_branch_id, stack_candidate_action_id, stack_candidate_id,
-    stack_chip_id, stack_commit_action_id, stack_commit_id, stack_operation_action_id,
-    stack_operation_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
-    stack_rejected_id, stack_restore_action_id, stack_restore_id,
+    STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR,
+    STACK_PREVIEW_ID, STACK_REFRESH_ID, STACK_RENAME_ID, stack_branch_action_id, stack_branch_id,
+    stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_commit_action_id,
+    stack_commit_id, stack_operation_action_id, stack_operation_id, stack_preview_action_id,
+    stack_preview_id, stack_rejected_action_id, stack_rejected_id, stack_restore_action_id,
+    stack_restore_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackEntry,
@@ -136,16 +136,13 @@ fn preview_section(sections: &StackSections, on_action: &StackHandler) -> Option
     ))
 }
 
-fn stack_rail(cards: &[StackCard], on_action: &StackHandler) -> Stateful<Div> {
+fn stack_rail(cards: &[StackCard], on_action: &StackHandler) -> Div {
     div()
-        .id(STACK_LIST_ID)
         .flex()
         .flex_col()
         .flex_none()
         .gap_2()
         .w(px(theme::STACK_RAIL_WIDTH_PX))
-        .max_h(px(theme::STACK_PANEL_MAX_HEIGHT_PX))
-        .overflow_y_scroll()
         .child(section_title(copy::STACK_RAIL_TITLE))
         .children(cards.iter().enumerate().map(|(index, card)| stack_card(index, card, on_action)))
 }

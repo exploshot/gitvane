@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
-    WeakEntity, Window,
+    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
+    Window,
 };
 
 use super::RepositoryView;

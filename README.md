@@ -84,7 +84,7 @@ make verify
 
 `verify-fast` runs the fast verification lanes without the full test suite. `verify` runs the full verification gate, including tests.
 
-`make verify-fast LANE_PACKAGE=<package> LANE_TESTS="<target> ..."` also runs the named test targets of one workspace package. Before any build the lane resolves both from `cargo metadata` and the consolidated `main.rs` module lists, and an unknown package or target fails within seconds naming the valid ones. A target is addressed as one of:
+`make verify-fast LANE_PACKAGE=<package> LANE_TESTS="<target> ..."` also runs the named test targets of one workspace package. Before any build the lane resolves both from `cargo metadata` and the consolidated `main.rs` module lists, and an unknown package or target fails the Rust lane before fmt, clippy and any build, naming the valid ones. A target is addressed as one of:
 
 - a `[[test]]` or `tests/*.rs` target name (`gitvane-core` + `issue_tracker_origin`);
 - a module of a consolidated integration binary, by module name (`ngg` + `agent_leases`);

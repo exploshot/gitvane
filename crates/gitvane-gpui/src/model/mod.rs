@@ -166,17 +166,19 @@ pub use management::{
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use operations::{
-    IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,
-    OperationPlan, OperationRefusal, OperationsModel, RecoveryRow, SessionRow, UndoOffer,
-    block_line, classify_results, finish_plan, integration_commits_line, integration_label,
-    integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
-    submit_plan, undo_offer,
+    INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
+    OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
+    OperationsModel, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results, finish_plan,
+    integration_commits_line, integration_label, integration_slug, recovery_plan, recovery_rows,
+    session_from_outcome, session_rows, submit_plan, undo_offer,
 };
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,
 };
-pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid};
+pub use rebase::{
+    BoundsField, PageMove, RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid,
+};
 pub use remote_host::{RemoteHostState, RemoteHostView, remote_host_section};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,

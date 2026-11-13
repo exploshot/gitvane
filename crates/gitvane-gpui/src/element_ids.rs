@@ -705,6 +705,11 @@ pub const DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     cancel_id: DISCARD_CANCEL_ID,
     selector: DISCARD_CONFIRM_SELECTOR,
 };
+pub const REBASE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: REBASE_ABORT_CONFIRM_ID,
+    cancel_id: REBASE_ABORT_CANCEL_ID,
+    selector: REBASE_ABORT_CONFIRM_SELECTOR,
+};
 pub const UNDO_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: UNDO_CONFIRM_ID,
     cancel_id: UNDO_CANCEL_ID,
@@ -790,10 +795,25 @@ pub const CONFLICT_RESULT_EDITOR_ID: &str = "conflict-result-editor";
 pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
 pub const REBASE_APPLY_ID: &str = "rebase-apply";
 pub const REBASE_CANCEL_ID: &str = "rebase-cancel";
+pub const REBASE_PREVIEW_SELECTOR: &str = "rebase-preview";
+pub const REBASE_REPLACEMENT_SELECTOR: &str = "rebase-replacement";
+pub const REBASE_KEEP_ID: &str = "rebase-keep-draft";
+pub const REBASE_REPLACE_ID: &str = "rebase-replace-draft";
+pub const REBASE_PREVIOUS_ID: &str = "rebase-steps-previous";
+pub const REBASE_NEXT_ID: &str = "rebase-steps-next";
+pub const REBASE_UPSTREAM_ID: &str = "rebase-upstream";
+pub const REBASE_HEAD_ID: &str = "rebase-head";
+pub const REBASE_BUILD_ID: &str = "rebase-build";
+pub const REBASE_ABORT_CONFIRM_SELECTOR: &str = "rebase-abort-confirmation";
+pub const REBASE_ABORT_CONFIRM_ID: &str = "rebase-abort-confirm";
+pub const REBASE_ABORT_CANCEL_ID: &str = "rebase-abort-cancel";
+pub const INTEGRATION_MORE_ID: &str = "integration-more-commits";
+pub const INTEGRATION_COMMITS_ID: &str = "integration-moved-commits";
 const OPERATION_BUTTON_PREFIX: &str = "operation-";
 const INTEGRATION_CHOICE_PREFIX: &str = "integration-choice-";
 const RECOVERY_CONTINUE_PREFIX: &str = "recovery-continue-";
 const RECOVERY_ABORT_PREFIX: &str = "recovery-abort-";
+const RECOVERY_CLOSE_PREFIX: &str = "recovery-close-";
 const SESSION_RESUME_PREFIX: &str = "session-resume-";
 const CONFLICT_FILE_PREFIX: &str = "conflict-file-";
 const CONFLICT_PANE_PREFIX: &str = "conflict-pane-";
@@ -818,6 +838,10 @@ pub fn recovery_continue_id(index: usize) -> SharedString {
 
 pub fn recovery_abort_id(index: usize) -> SharedString {
     SharedString::from(format!("{RECOVERY_ABORT_PREFIX}{index}"))
+}
+
+pub fn recovery_close_id(index: usize) -> SharedString {
+    SharedString::from(format!("{RECOVERY_CLOSE_PREFIX}{index}"))
 }
 
 pub fn session_resume_id(index: usize) -> SharedString {

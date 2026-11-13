@@ -65,6 +65,7 @@ fn runtime() -> Runtime {
 
 struct Mounted<'a> {
     shell: Entity<AppShell>,
+    runtime: RepositoryRuntime,
     cx: &'a mut VisualTestContext,
 }
 
@@ -107,6 +108,19 @@ impl Mounted<'_> {
         panic!("diff pane state never became closed");
     }
 
+    fn wait_until_persisted_closed(&self, tokio: &Runtime, repository: &Path) {
+        for _ in 0..READY_POLLS {
+            let layout = tokio
+                .block_on(self.runtime.pane_layout(repository.to_path_buf()))
+                .expect("saved layout");
+            if layout.is_some_and(|layout| layout.diff_closed) {
+                return;
+            }
+            sleep(READY_POLL_INTERVAL);
+        }
+        panic!("closed diff pane was never persisted");
+    }
+
     fn graph_shortfall(&mut self) -> Pixels {
         let centre = self.bounds(REPOSITORY_CENTRE_SELECTOR).expect("centre");
         let graph = self.bounds(GRAPH_LIST_SELECTOR).expect("graph");
@@ -135,6 +149,7 @@ fn mount<'a>(
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
+    let persisted = runtime.clone();
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let messages = cx.new(|_| MessageCentre::new());
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
@@ -144,7 +159,7 @@ fn mount<'a>(
         AppShell::new(shell_dashboard, messages, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, cx: window_cx };
+    let mut mounted = Mounted { shell, runtime: persisted, cx: window_cx };
     for _ in 0..READY_POLLS {
         mounted.redraw();
         let ready = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
@@ -197,7 +212,8 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
         assert!(mounted.present(DIFF_HEADER_SELECTOR));
         mounted.click(DIFF_CLOSE_ID.to_owned());
         assert!(mounted.diff_closed());
-        sleep(READY_POLL_INTERVAL * 8);
+        mounted.wait_until_persisted_closed(&tokio, &repository);
+        cx.quit();
     }
     let tokio = runtime();
     let mut cx = TestAppContext::single();

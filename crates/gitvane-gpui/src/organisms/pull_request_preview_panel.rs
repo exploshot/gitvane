@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, rgb};
 
-use crate::atoms::{action_button, action_click, muted_text, section_title};
+use crate::atoms::{action_click, enabled_action_button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     PR_PREVIEW_APPROVE_ID, PR_PREVIEW_CLOSE_ID, PR_PREVIEW_OPEN_ID, PR_PREVIEW_PANEL_SELECTOR,
@@ -21,10 +21,9 @@ fn control(
     action: PreviewAction,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Stateful<Div> {
-    action_button(
+    enabled_action_button(
         id,
         label,
-        true,
         action_click(on_action, RepositoryPullRequestsAction::Preview(action)),
     )
 }

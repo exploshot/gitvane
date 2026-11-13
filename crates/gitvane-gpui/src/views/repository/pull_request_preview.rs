@@ -168,9 +168,13 @@ impl RepositoryView {
                             }
                         }
                         Err(error) => {
+                            let current =
+                                view.repository_pull_requests.preview().is_current(sequence);
                             view.repository_pull_requests.preview_mut().fail(sequence);
-                            view.sync_preview_message(cx);
-                            view.report_operation_error(failure, &error, cx);
+                            if current {
+                                view.sync_preview_message(cx);
+                                view.report_operation_error(failure, &error, cx);
+                            }
                         }
                     }
                     cx.notify();

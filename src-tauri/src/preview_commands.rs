@@ -1367,10 +1367,16 @@ pub async fn read_preview_configuration_source(
             error => Err(error),
         };
     }
-    match service
-        .read_configuration(&repository_path, &identity, detection_only)
-        .await
-        .map_err(IpcError::from)
+    let path = repository_path.clone();
+    let service = Arc::clone(&service);
+    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
+        gitvane_core::stack_journal::block_on(service.read_configuration(
+            &path,
+            &identity,
+            detection_only,
+        ))
+    })
+    .await
     {
         Err(error) if error.code.is_repository_loss() => {
             Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))

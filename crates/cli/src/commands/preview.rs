@@ -727,6 +727,9 @@ async fn run_pr_configuration(
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
     let source = service.read_configuration(&path, &identity, detection_only).await?;
+    if let PreviewConfigurationOutcome::Unavailable(reason) = &source {
+        return configuration_unavailable(name, export, *reason);
+    }
     if export {
         let outcome = match &source {
             PreviewConfigurationOutcome::Draft(draft) => {

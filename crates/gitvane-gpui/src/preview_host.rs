@@ -56,9 +56,9 @@ impl PreviewHost {
         if let Some(service) = slot.as_ref() {
             return Ok(Arc::clone(service));
         }
-        let resources = match discover_packaged_resource_directory() {
-            Ok(resources) => resources,
-            Err(Error::MicroVmRefused { .. }) => None,
+        let (resources, cacheable) = match discover_packaged_resource_directory() {
+            Ok(resources) => (resources, true),
+            Err(Error::MicroVmRefused { .. }) => (None, false),
             Err(error) => return Err(error),
         };
         let service = Arc::new(
@@ -69,7 +69,9 @@ impl PreviewHost {
             )
             .with_repository_scope(dashboard.repository_scope()),
         );
-        *slot = Some(Arc::clone(&service));
+        if cacheable {
+            *slot = Some(Arc::clone(&service));
+        }
         Ok(service)
     }
 }

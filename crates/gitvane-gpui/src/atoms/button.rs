@@ -48,6 +48,14 @@ pub fn action_button(
     framed_button(id, label, false, enabled, on_click)
 }
 
+pub fn enabled_action_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    framed_button(id, label, false, true, on_click)
+}
+
 pub fn primary_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

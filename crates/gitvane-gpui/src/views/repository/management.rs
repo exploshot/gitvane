@@ -10,8 +10,8 @@ use workspace_runtime::mutations::MutationResult;
 use super::{LEASES_MESSAGE_GROUP, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
 use crate::copy;
-use crate::jobs::{is_superseded, track};
-use crate::messages::{MessageKey, MessageKind, MessageSeverity};
+use crate::jobs::track;
+use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab,
@@ -318,6 +318,7 @@ impl RepositoryView {
 
     fn load_leases(&mut self, cx: &mut Context<Self>) {
         let generation = self.lease_loads.begin();
+        self.management.begin_lease_read();
         let reading = self.runtime.agent_leases(self.path.clone());
         self.spawn_tracked(
             copy::JOB_LOADING_LEASES,
@@ -332,34 +333,21 @@ impl RepositoryView {
     }
 
     fn apply_leases(&mut self, outcome: Result<Vec<AgentWorktreeLease>>, cx: &mut Context<Self>) {
-        match outcome {
-            Ok(leases) => {
-                self.management.set_leases(Listing::Listed(leases));
-                self.messages
-                    .update(cx, |messages, cx| messages.dismiss_group(LEASES_MESSAGE_GROUP, cx));
-            }
-            Err(error) => {
-                self.management.set_leases(Listing::Unavailable(error.clone()));
-                if !is_superseded(&error) {
-                    let key = MessageKey {
-                        group: LEASES_MESSAGE_GROUP.to_owned(),
-                        kind: MessageKind::RepositoryWorktreesFailed,
-                        code: None,
-                    };
-                    let repository = Some(self.repository_label.clone());
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push_keyed_in(
-                            key,
-                            MessageSeverity::Error,
-                            repository,
-                            copy::LEASES_LOAD_FAILED,
-                            Some(error.to_string()),
-                            cx,
-                        )
-                    });
-                }
-            }
+        let listing = Listing::from_read(outcome);
+        if !listing.superseded() {
+            let repository = Some(self.repository_label.clone());
+            self.messages.update(cx, |messages, cx| {
+                messages.report_listing(
+                    LEASES_MESSAGE_GROUP,
+                    MessageKind::RepositoryWorktreesFailed,
+                    repository,
+                    copy::LEASES_LOAD_FAILED,
+                    listing.failure(),
+                    cx,
+                )
+            });
         }
+        self.management.set_leases(listing);
     }
 
     fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
@@ -420,7 +408,7 @@ impl RepositoryView {
                             messages.push_severity(
                                 MessageSeverity::Error,
                                 copy::WORKTREES_PRUNE_UNRECOVERED,
-                                Some(attention.join("\n")),
+                                Some(copy::prune_attention_detail(&attention)),
                                 None,
                                 cx,
                             )
@@ -524,7 +512,7 @@ fn prune_attention(result: &MutationResult) -> Vec<String> {
         .staged_path_outcomes
         .iter()
         .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
-        .map(|outcome| format!("{:?}", outcome.path));
+        .map(|outcome| outcome.path.clone());
     let cleanup = pruned
         .cleanup_recovery
         .iter()
@@ -534,12 +522,5 @@ fn prune_attention(result: &MutationResult) -> Vec<String> {
 }
 
 fn cleanup_line(outcome: &MergeCleanupRecoveryOutcome) -> String {
-    let mut line = format!("{:?}", outcome.path);
-    if let Some(detail) = &outcome.detail {
-        line.push_str(&format!(": {detail:?}"));
-    }
-    if !outcome.recovery_command.is_empty() {
-        line.push_str(&format!(" ({})", outcome.recovery_command.join(" ")));
-    }
-    line
+    copy::cleanup_recovery_line(&outcome.path, outcome.detail.as_deref(), &outcome.recovery_command)
 }

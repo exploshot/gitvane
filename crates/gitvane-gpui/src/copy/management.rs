@@ -190,6 +190,23 @@ pub fn remove_subject(path: &str) -> String {
     format!("{WORKTREE_REMOVE} {path}")
 }
 
+const PRUNE_ATTENTION_SEPARATOR: &str = "\n";
+
+pub fn prune_attention_detail(lines: &[String]) -> String {
+    lines.join(PRUNE_ATTENTION_SEPARATOR)
+}
+
+pub fn cleanup_recovery_line(path: &str, detail: Option<&str>, recovery: &[String]) -> String {
+    let mut line = path.to_owned();
+    if let Some(detail) = detail {
+        line = format!("{line}: {detail}");
+    }
+    if !recovery.is_empty() {
+        line = format!("{line} ({})", recovery.join(" "));
+    }
+    line
+}
+
 pub fn lease_detail(owner: &str, task_id: &str) -> String {
     format!("{owner} / {task_id}")
 }

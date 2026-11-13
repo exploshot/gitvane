@@ -21,7 +21,7 @@ use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
-use shared_errors::{Error, RemoteCloneRefusal, Result};
+use shared_errors::{Error, Result};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
@@ -276,12 +276,7 @@ impl LocalClones {
     }
 
     fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
-        match self.registry.cancel(job_id) {
-            Err(Error::RemoteClone { reason: RemoteCloneRefusal::UnknownJob }) => {
-                Ok(CloneCancelOutcome { job_id: job_id.clone(), accepted: false })
-            }
-            outcome => outcome,
-        }
+        self.registry.cancel(job_id)
     }
 }
 

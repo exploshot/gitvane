@@ -236,13 +236,10 @@ fn runtime_clone_publishes_progress_and_records_cli_grant() {
 }
 
 #[test]
-fn runtime_cancel_unknown_job_is_typed() {
+fn runtime_cancel_unknown_job_is_not_accepted() {
     let registry = LocalCloneRegistry::new(Arc::new(RepositoryScope::default()));
     let unknown = RemoteCloneJobId::try_from("local-clone-does-not-exist".to_owned()).unwrap();
-    assert!(matches!(
-        registry.cancel(&unknown),
-        Err(Error::RemoteClone { reason: RemoteCloneRefusal::UnknownJob })
-    ));
+    assert!(!registry.cancel(&unknown).unwrap().accepted);
 }
 
 #[test]

@@ -493,6 +493,31 @@ impl MessageCentre {
         self.dismiss_matching(|key| key.group == group, cx);
     }
 
+    pub fn report_listing(
+        &mut self,
+        group: &str,
+        kind: MessageKind,
+        repository: Option<SharedString>,
+        summary: &'static str,
+        failure: Option<&Error>,
+        cx: &mut Context<Self>,
+    ) {
+        match failure {
+            Some(error) => {
+                let key = MessageKey { group: group.to_owned(), kind, code: None };
+                self.push_keyed_in(
+                    key,
+                    MessageSeverity::Error,
+                    repository,
+                    summary,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+            None => self.dismiss_group(group, cx),
+        }
+    }
+
     pub fn report_worktree_status(
         &mut self,
         repository: SharedString,

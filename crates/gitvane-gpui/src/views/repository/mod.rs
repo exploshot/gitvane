@@ -44,7 +44,7 @@ use crate::element_ids::{
     hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
@@ -519,20 +519,15 @@ impl RepositoryView {
                 let has_previous = matches!(self.state, RepositoryState::Ready(_));
                 self.messages.update(cx, |messages, cx| {
                     for (group, kind, summary, failure) in listings {
-                        match failure {
-                            Some(error) if has_previous && is_superseded(error) => {}
-                            Some(error) => {
-                                let key = MessageKey { group: group.to_owned(), kind, code: None };
-                                messages.push_keyed_in(
-                                    key,
-                                    MessageSeverity::Error,
-                                    repository.clone(),
-                                    summary,
-                                    Some(error.to_string()),
-                                    cx,
-                                );
-                            }
-                            None => messages.dismiss_group(group, cx),
+                        if !(has_previous && failure.is_some_and(is_superseded)) {
+                            messages.report_listing(
+                                group,
+                                kind,
+                                repository.clone(),
+                                summary,
+                                failure,
+                                cx,
+                            );
                         }
                     }
                 });

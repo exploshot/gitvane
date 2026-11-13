@@ -4,7 +4,7 @@ use std::sync::Arc;
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneCompletion, CloneDestination, CloneStartOutcome, RemoteCloneRequest,
-    consent_declined, unknown_clone_job,
+    consent_declined,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 
@@ -92,8 +92,7 @@ impl LocalCloneRegistry {
 
     // see NGG-346
     pub fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
-        let outcome = self.jobs.cancel(job_id)?;
-        if outcome.accepted { Ok(outcome) } else { Err(unknown_clone_job()) }
+        self.jobs.cancel(job_id)
     }
 
     pub fn active_job_count(&self) -> Result<usize> {

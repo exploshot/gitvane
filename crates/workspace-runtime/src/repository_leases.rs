@@ -986,7 +986,7 @@ fn diagnose_under_arbiter(
         }
         Err(error) => return Err(error),
     };
-    let foreign_lock = state.lock != id(&lock_file)?;
+    let foreign_lock = !state.lock.same_inode(id(&lock_file)?);
     let local_lock = !foreign_lock && lock_stat.st_nlink == 1;
     match &state.stage {
         Stage::NoControl => {
@@ -1002,7 +1002,7 @@ fn diagnose_under_arbiter(
                     regular(control)?;
                     Ok(RepositoryLeaseDiagnosis::Foreign)
                 }
-                Some(control) if local_lock && *expected == id(control)? => {
+                Some(control) if local_lock && expected.same_inode(id(control)?) => {
                     regular(control)?;
                     Ok(if fstat(control).map_err(io)?.st_nlink == 1 {
                         RepositoryLeaseDiagnosis::Healthy
@@ -1067,11 +1067,11 @@ fn diagnose_under_arbiter(
             Some(Err(_)) | None => false,
         }
     };
-    if header.lock != state.lock {
+    if !header.lock.same_inode(state.lock) {
         Ok(RepositoryLeaseDiagnosis::Malformed)
     } else if foreign_lock || !own_repository {
         Ok(RepositoryLeaseDiagnosis::Foreign)
-    } else if *expected_control != id(&control_file)?
+    } else if !expected_control.same_inode(id(&control_file)?)
         || !local_lock
         || fstat(&control_file).map_err(io)?.st_nlink != 1
     {
@@ -1404,7 +1404,7 @@ fn lock_state(
             let file: File = file.into();
             regular(&file)?;
             let state = lock(&file)?;
-            if state.lock != id(&file)? {
+            if !state.lock.same_inode(id(&file)?) {
                 return Err(LeaseError::RepositoryLeaseForeignControlRecord);
             }
             Ok((file.try_clone().map_err(|_| LeaseError::StateUnavailable)?, state))
@@ -1462,7 +1462,7 @@ fn optional_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<Option<(F
     let file: File = file.into();
     regular(&file)?;
     let state = lock(&file)?;
-    if state.lock == id(&file)? {
+    if state.lock.same_inode(id(&file)?) {
         Ok(Some((file, state)))
     } else {
         Err(LeaseError::RepositoryLeaseForeignControlRecord)

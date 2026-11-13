@@ -4,6 +4,7 @@ use agents::{
     RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus, SystemLeaseClock,
     WorkerTiming, start_owned_worker,
 };
+use sha2::Digest;
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
 use shared_types::{BranchHygieneVerdict, BranchRemovalRequest};
@@ -46,6 +47,14 @@ const PUBLICATION_SWAP_TIMEOUT: Duration = Duration::from_secs(5);
 const PUBLICATION_WORKER_TTL: Duration = Duration::from_secs(60);
 const PUBLICATION_HEARTBEAT: Duration = Duration::from_secs(20);
 const PUBLICATION_ADVISORY_FILE: &str = "gitvane-lease.json";
+const RUN_LOCK_FILE_SUFFIX: &str = ".lock";
+const RUN_CONTROL_FILE_SUFFIX: &str = "-control";
+const LOCK_SLOT_BYTES: usize = 2048;
+const HEADER_BYTES: usize = 512;
+const LENGTH_BYTES: usize = size_of::<u32>();
+const DEVICE_FIELD: &str = "dev";
+const INODE_FIELD: &str = "ino";
+const MINIMUM_SHIFTED_FIELDS: usize = 1;
 
 struct PublicationSwapClock {
     calls: AtomicUsize,
@@ -1622,4 +1631,114 @@ fn run_lease_taken_between_check_and_acquire_is_refused() {
         "a run lease was granted after the live-run check and before the repository lease"
     );
     drop(mutation.unwrap());
+}
+
+fn shift_identity_field(value: &mut serde_json::Value, field: &str) -> usize {
+    match value {
+        serde_json::Value::Object(map) => {
+            let own = match map.get_mut(field) {
+                Some(number) => {
+                    *number = serde_json::Value::from(number.as_u64().unwrap() + 1);
+                    1
+                }
+                None => 0,
+            };
+            own + map.values_mut().map(|child| shift_identity_field(child, field)).sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+fn shift_identity_in_slots(file: &Path, slot_bytes: usize, field: &str) -> usize {
+    let mut bytes = std::fs::read(file).unwrap();
+    let mut shifted = 0;
+    for slot in bytes.chunks_mut(slot_bytes).filter(|slot| slot.len() == slot_bytes) {
+        let length = u32::from_be_bytes(slot[..LENGTH_BYTES].try_into().unwrap()) as usize;
+        if length == 0 {
+            continue;
+        }
+        let mut payload: serde_json::Value =
+            serde_json::from_slice(&slot[LENGTH_BYTES..LENGTH_BYTES + length]).unwrap();
+        let count = shift_identity_field(&mut payload, field);
+        if count == 0 {
+            continue;
+        }
+        let payload = serde_json::to_vec(&payload).unwrap();
+        slot.fill(0);
+        slot[..LENGTH_BYTES].copy_from_slice(&u32::try_from(payload.len()).unwrap().to_be_bytes());
+        slot[LENGTH_BYTES..LENGTH_BYTES + payload.len()].copy_from_slice(&payload);
+        let checksum = sha2::Sha256::digest(&payload);
+        slot[LENGTH_BYTES + payload.len()..LENGTH_BYTES + payload.len() + checksum.len()]
+            .copy_from_slice(&checksum);
+        shifted += count;
+    }
+    std::fs::write(file, bytes).unwrap();
+    shifted
+}
+
+fn shift_run_lease_identity(common: &Path, run_id: &str, field: &str) -> usize {
+    let prefix = common.join(format!("gitvane-lease-run-{run_id}"));
+    let lock = PathBuf::from(format!("{}{RUN_LOCK_FILE_SUFFIX}", prefix.display()));
+    let control = PathBuf::from(format!("{}{RUN_CONTROL_FILE_SUFFIX}", prefix.display()));
+    shift_identity_in_slots(&lock, LOCK_SLOT_BYTES, field)
+        + shift_identity_in_slots(&control, HEADER_BYTES, field)
+}
+
+#[tokio::test]
+async fn prune_from_a_linked_worktree_tolerates_renumbered_devices_and_refuses_foreign_records() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().canonicalize().unwrap().join("main");
+    let repository = git2::Repository::init(&main).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let linked = root.path().canonicalize().unwrap().join("linked");
+    repository.worktree("linked", &linked, None).unwrap();
+    let stale = root.path().canonicalize().unwrap().join("stale");
+    repository.worktree("stale", &stale, None).unwrap();
+    std::fs::remove_dir_all(&stale).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&main).unwrap(),
+            &main,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&main).unwrap());
+    let gate = Arc::new(LeaseMutationAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    ));
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+    gate.acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .unwrap()
+        .release()
+        .unwrap();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let prune = || {
+        execute_guarded_mutation(
+            Arc::clone(&scope),
+            &scheduler,
+            linked.clone(),
+            MutationOperation::PruneWorktrees {},
+            None,
+            Arc::clone(&gate) as Arc<dyn MutationAdmission>,
+            git_engine::GitEnvironmentPolicy::HonourCaller,
+        )
+    };
+
+    assert!(
+        shift_run_lease_identity(admission.common(), INCUMBENT_LEASE_ID, DEVICE_FIELD)
+            >= MINIMUM_SHIFTED_FIELDS
+    );
+    let pruned = prune().await.unwrap().into_prune_worktrees().unwrap();
+    assert_eq!(pruned.pruned_registrations.len(), 1);
+
+    assert!(
+        shift_run_lease_identity(admission.common(), INCUMBENT_LEASE_ID, INODE_FIELD)
+            >= MINIMUM_SHIFTED_FIELDS
+    );
+    assert!(matches!(prune().await, Err(Error::RepositoryLeaseForeignControlRecord)));
 }

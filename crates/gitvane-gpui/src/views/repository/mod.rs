@@ -42,7 +42,7 @@ use crate::element_ids::{
     VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
     hunk_unstage_id,
 };
-use crate::jobs::{BackgroundJobs, JobOutcome, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -473,7 +473,7 @@ impl RepositoryView {
     ) {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
-            LoadEffect::Ready(data) => {
+            LoadEffect::Ready(mut data) => {
                 let listings = [
                     (
                         TAGS_MESSAGE_GROUP,
@@ -504,6 +504,7 @@ impl RepositoryView {
                 self.messages.update(cx, |messages, cx| {
                     for (group, kind, summary, failure) in listings {
                         match failure {
+                            Some(error) if is_superseded(error) => {}
                             Some(error) => {
                                 let key = MessageKey { group: group.to_owned(), kind, code: None };
                                 messages.push_keyed_in(
@@ -519,6 +520,9 @@ impl RepositoryView {
                         }
                     }
                 });
+                if let RepositoryState::Ready(previous) = &self.state {
+                    data.keep_superseded_listings(previous);
+                }
                 self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
                 self.management.set_worktrees(data.worktrees.clone());

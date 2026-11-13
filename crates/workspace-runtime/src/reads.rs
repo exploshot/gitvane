@@ -1745,19 +1745,6 @@ fn dispatch_read(
     }
 }
 
-fn rejected_worktree_reason(error: &Error) -> WorktreeUnavailableReason {
-    match error {
-        Error::PreviewSourceUnavailable {
-            reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
-            ..
-        } => WorktreeUnavailableReason::PermissionDenied,
-        Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. } => {
-            WorktreeUnavailableReason::Missing
-        }
-        _ => WorktreeUnavailableReason::InvalidRepository,
-    }
-}
-
 pub fn grant_read_worktree_states(
     scope: &RepositoryScope,
     source: &Path,
@@ -1789,7 +1776,8 @@ pub fn grant_read_worktree_states(
                     _ => return Err(error),
                 };
                 let message = error.to_string();
-                let reason = rejected_worktree_reason(&error);
+                let reason = shared_types::RepositoryUnavailableReason::classify(&error)
+                    .map(WorktreeUnavailableReason::from);
                 for read in states.iter_mut() {
                     if read
                         .state
@@ -1798,7 +1786,7 @@ pub fn grant_read_worktree_states(
                     {
                         read.state = None;
                         read.error = Some(message.clone());
-                        read.unavailable_reason = Some(reason);
+                        read.unavailable_reason = reason;
                     }
                 }
                 linked.retain(|path| path != &rejected);

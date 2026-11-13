@@ -15,7 +15,7 @@ use shared_errors::{Error, Result};
 use shared_types::{
     CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
     ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, WorkingFileRead,
-    WorkingFileSave, Worktree,
+    WorkingFileSave, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
@@ -58,11 +58,10 @@ use crate::model::{
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
     SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, WORKTREE_UNAVAILABLE_REASONS, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, unavailable_line, watch_start_effect, worktree_reason, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -1453,21 +1452,20 @@ impl RepositoryView {
     }
 
     fn report_unavailable_worktrees(&mut self, rows: &[WorktreeRowView], cx: &mut Context<Self>) {
+        let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+        for row in rows {
+            if let WorktreeReadout::Unavailable(Some(reason)) = row.readout {
+                let line = worktree_unavailable_line(reason);
+                match groups.iter_mut().find(|(present, _)| *present == line) {
+                    Some((_, paths)) => paths.push(row.path.clone()),
+                    None => groups.push((line, vec![row.path.clone()])),
+                }
+            }
+        }
+        let scope = self.path.display().to_string();
         let repository = self.repository_label.clone();
         self.messages.update(cx, |messages, cx| {
-            for reason in WORKTREE_UNAVAILABLE_REASONS {
-                let paths = rows
-                    .iter()
-                    .filter(|row| row.readout == WorktreeReadout::Unavailable(Some(reason)))
-                    .map(|row| row.path.clone())
-                    .collect::<Vec<_>>();
-                messages.report_worktrees_unavailable(
-                    repository.clone(),
-                    worktree_unavailable_line(reason),
-                    &paths,
-                    cx,
-                );
-            }
+            messages.report_worktrees_unavailable(&scope, repository, &groups, cx);
         });
     }
 
@@ -1489,10 +1487,8 @@ impl RepositoryView {
         let mut paths = self.worktree_health.retarget(&[]);
         paths.push(self.path.display().to_string());
         paths.push(self.shown_path().display().to_string());
-        paths.extend(
-            WORKTREE_UNAVAILABLE_REASONS.map(|reason| worktree_unavailable_line(reason).to_owned()),
-        );
         self.dismiss_worktree_messages(&paths, cx);
+        self.report_unavailable_worktrees(&[], cx);
     }
 
     fn dismiss_worktree_messages(&mut self, paths: &[String], cx: &mut Context<Self>) {
@@ -1559,8 +1555,10 @@ impl RepositoryView {
         if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
             self.inspected_working.mark_unavailable(reason);
         }
-        self.worktree_counts
-            .insert(path.clone(), WorktreeReadout::Unavailable(reason.map(worktree_reason)));
+        self.worktree_counts.insert(
+            path.clone(),
+            WorktreeReadout::Unavailable(reason.map(WorktreeUnavailableReason::from)),
+        );
         match reason {
             Some(_) => {
                 let rows = self.graph_worktrees();

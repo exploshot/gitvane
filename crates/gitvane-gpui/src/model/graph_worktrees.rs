@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 
-use shared_types::{RepositoryUnavailableReason, Worktree, WorktreeUnavailableReason};
+use shared_types::{Worktree, WorktreeUnavailableReason};
 
 use crate::copy;
-use crate::model::ChangeCounts;
+use crate::model::{ChangeCounts, worktree_unavailable_line};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeReadout {
@@ -13,30 +13,17 @@ pub enum WorktreeReadout {
     Unavailable(Option<WorktreeUnavailableReason>),
 }
 
-pub const WORKTREE_UNAVAILABLE_REASONS: [WorktreeUnavailableReason; 3] = [
-    WorktreeUnavailableReason::PermissionDenied,
-    WorktreeUnavailableReason::Missing,
-    WorktreeUnavailableReason::InvalidRepository,
-];
-
-pub fn worktree_reason(reason: RepositoryUnavailableReason) -> WorktreeUnavailableReason {
+pub fn worktree_unavailable_label(reason: Option<WorktreeUnavailableReason>) -> &'static str {
     match reason {
-        RepositoryUnavailableReason::PermissionDenied => {
-            WorktreeUnavailableReason::PermissionDenied
-        }
-        RepositoryUnavailableReason::Missing => WorktreeUnavailableReason::Missing,
-        RepositoryUnavailableReason::InvalidRepository => {
-            WorktreeUnavailableReason::InvalidRepository
-        }
+        Some(reason) => worktree_unavailable_line(reason),
+        None => copy::GRAPH_WIP_UNAVAILABLE,
     }
 }
 
-pub fn worktree_unavailable_label(reason: Option<WorktreeUnavailableReason>) -> &'static str {
+pub fn worktree_tooltip(path: &str, reason: Option<WorktreeUnavailableReason>) -> String {
     match reason {
-        Some(WorktreeUnavailableReason::PermissionDenied) => copy::GRAPH_WIP_DENIED,
-        Some(WorktreeUnavailableReason::Missing) => copy::GRAPH_WIP_MISSING,
-        Some(WorktreeUnavailableReason::InvalidRepository) => copy::GRAPH_WIP_INVALID,
-        None => copy::GRAPH_WIP_UNAVAILABLE,
+        Some(reason) => copy::worktree_tooltip(path, worktree_unavailable_line(reason)),
+        None => path.to_owned(),
     }
 }
 

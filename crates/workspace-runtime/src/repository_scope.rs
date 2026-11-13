@@ -434,8 +434,8 @@ impl RepositoryScope {
         if entries.entries.values().any(|grant| grant.entry.canonical == path) {
             return Ok(());
         }
-        let identity =
-            RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+        let identity = RepositoryIdentity::from_directory(path)
+            .map_err(|error| refuse_identity_error(path, error))?;
         if entries.entries.contains_key(&identity) {
             return Ok(());
         }
@@ -1088,6 +1088,18 @@ fn unavailable_at(error: shared_errors::Error, path: &Path) -> shared_errors::Er
             shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
         }
         other => other,
+    }
+}
+
+fn refuse_identity_error(path: &Path, error: RepositoryIdentityError) -> shared_errors::Error {
+    match error {
+        RepositoryIdentityError::Metadata { kind, .. } => {
+            match unavailable_path_error(path, kind) {
+                Some(unavailable) => unavailable,
+                None => refuse_repository(path),
+            }
+        }
+        _ => refuse_repository(path),
     }
 }
 

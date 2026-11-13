@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ChangeCounts, GraphColumn, GraphColumns, GraphHover, WorktreeReadout, WorktreeRowView,
-    worktree_unavailable_label, worktree_unavailable_line,
+    worktree_tooltip, worktree_unavailable_label,
 };
 use crate::molecules::{graph_cell, graph_row_states};
 use crate::theme;
@@ -127,10 +127,7 @@ fn current_marker(path: &str) -> Div {
 
 fn unavailable_marker(path: &str, reason: Option<WorktreeUnavailableReason>) -> Stateful<Div> {
     let selector = uncommitted_unavailable_selector(path);
-    let tooltip = match reason {
-        Some(reason) => copy::worktree_tooltip(path, worktree_unavailable_line(reason)),
-        None => path.to_owned(),
-    };
+    let tooltip = worktree_tooltip(path, reason);
     div()
         .id(UNAVAILABLE_TOOLTIP_ID)
         .debug_selector(move || selector)

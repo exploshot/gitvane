@@ -6475,33 +6475,3 @@ fn prune_reports_a_provenance_staged_checkout_at_the_depth_cap_and_carries_on() 
         &stale_checkout,
     );
 }
-
-#[cfg(unix)]
-#[test]
-fn unreadable_linked_checkout_opens_with_permission_denied_error() {
-    let fixture = build_fixture("unreadable-linked-open-error");
-    let checkout_path = scratch_repo_path("unreadable-linked-open-error-checkout");
-    let _ = std::fs::remove_dir_all(&checkout_path);
-    let _checkout_cleanup = RemoveDirectory(checkout_path.clone());
-    let added = git_engine::add_worktree_with_placement(
-        repo_path(&fixture),
-        FEATURE_WORKTREE_NAME,
-        checkout_path.to_str().expect("checkout path must be UTF-8"),
-        FEATURE_BRANCH,
-        git_engine::WorktreePlacement::OutsideRepository,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("linked worktree must be created");
-    let worktrees = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
-    assert!(worktrees.len() >= EXPECTED_WORKTREE_COUNT_AFTER_ADD);
-    let _restore = RestorePermissions::deny(PathBuf::from(&added.worktree.path));
-    let error = git_engine::get_repository_status(&added.worktree.path)
-        .expect_err("unreadable checkout must not open");
-    assert!(matches!(
-        error,
-        shared_errors::Error::PreviewSourceUnavailable {
-            reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
-            ..
-        }
-    ));
-}

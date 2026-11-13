@@ -1,7 +1,4 @@
-use std::ffi::OsStr;
-use std::path::Path;
-
-use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
+use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
@@ -10,7 +7,7 @@ use shared_types::{
 use crate::copy;
 use crate::model::{
     CommandsModel, ContextTarget, HistoryPurgeModel, ManagementModel, OperationsModel,
-    worktree_unavailable_line,
+    worktree_tooltip, worktree_unavailable_line,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -420,20 +417,21 @@ fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
     RefRowView { id, kind, label, current: false, ahead: 0, behind: 0, tooltip: None }
 }
 
-fn worktree_label(worktree: &Worktree) -> String {
-    match (&worktree.branch_name, worktree.unavailable_reason) {
-        (Some(branch), None) => branch.clone(),
-        _ => match Path::new(&worktree.path).file_name().and_then(OsStr::to_str) {
-            Some(folder) => folder.to_owned(),
-            None => worktree.path.clone(),
-        },
+fn worktree_name(worktree: &Worktree) -> &str {
+    match &worktree.branch_name {
+        Some(branch) => branch,
+        None => worktree
+            .path
+            .split(std::path::MAIN_SEPARATOR)
+            .fold(worktree.path.as_str(), |_, segment| segment),
     }
 }
 
-fn worktree_tooltip(worktree: &Worktree) -> String {
+fn worktree_label(worktree: &Worktree) -> String {
+    let name = worktree_name(worktree);
     match worktree.unavailable_reason {
-        Some(reason) => copy::worktree_tooltip(&worktree.path, worktree_unavailable_line(reason)),
-        None => worktree.path.clone(),
+        Some(reason) => copy::worktree_row_label(name, worktree_unavailable_line(reason)),
+        None => name.to_owned(),
     }
 }
 
@@ -447,7 +445,7 @@ fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
             .iter()
             .filter(|worktree| matches_query(&worktree.path, query))
             .map(|worktree| RefRowView {
-                tooltip: Some(worktree_tooltip(worktree)),
+                tooltip: Some(worktree_tooltip(&worktree.path, worktree.unavailable_reason)),
                 ..plain_row(
                     format!("{WORKTREE_ID_PREFIX}{}", worktree.path),
                     RefRowKind::Worktree,
@@ -549,17 +547,7 @@ pub fn mutation_unavailable_reason(error: &Error) -> Option<RepositoryUnavailabl
 }
 
 pub fn unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> {
-    match error {
-        Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. } => {
-            Some(RepositoryUnavailableReason::Missing)
-        }
-        Error::PreviewSourceUnavailable {
-            reason: PreviewSourceUnavailableReason::PermissionDenied,
-            ..
-        } => Some(RepositoryUnavailableReason::PermissionDenied),
-        Error::Validation { .. } => Some(RepositoryUnavailableReason::InvalidRepository),
-        _ => None,
-    }
+    RepositoryUnavailableReason::classify(error)
 }
 
 pub struct RepositorySurfaces<'a> {

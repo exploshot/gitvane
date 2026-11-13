@@ -1139,18 +1139,19 @@ fn directory_identity(path: &Path) -> Result<RepositoryFileIdentity, Error> {
 }
 
 pub(crate) fn repository_directory_error(path: &Path, error: std::io::Error) -> Error {
-    if matches!(
-        error.kind(),
-        std::io::ErrorKind::NotFound
-            | std::io::ErrorKind::NotADirectory
-            | std::io::ErrorKind::PermissionDenied
-    ) {
-        return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
-    }
-    Error::Repo {
-        operation: REPOSITORY_METADATA_OPERATION,
-        path: Some(path.to_path_buf()),
-        detail: error.to_string(),
+    match error.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+            Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+        }
+        std::io::ErrorKind::PermissionDenied => Error::PreviewSourceUnavailable {
+            path: path.to_path_buf(),
+            reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
+        },
+        _ => Error::Repo {
+            operation: REPOSITORY_METADATA_OPERATION,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        },
     }
 }
 

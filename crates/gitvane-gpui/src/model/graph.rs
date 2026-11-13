@@ -5,7 +5,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use chrono::{DateTime, FixedOffset};
-use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
+use shared_errors::{Error, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
 use shared_types::{
     BranchRef, CommitNode, CommitRange, GraphCursor, GraphPage, Signature, Worktree,
@@ -193,12 +193,7 @@ fn classify(error: &Error, restarts: &mut u32, before: bool) -> PageEffect {
             *restarts += 1;
             PageEffect::Restart
         }
-        Error::RepositoryNotFound { .. }
-        | Error::RepositoryPathUnavailable { .. }
-        | Error::PreviewSourceUnavailable {
-            reason: PreviewSourceUnavailableReason::PermissionDenied,
-            ..
-        } => PageEffect::Unavailable(error.to_string()),
+        _ if error.is_repository_unavailable() => PageEffect::Unavailable(error.to_string()),
         _ if is_superseded(error) && *restarts < SUPERSEDED_RETRY_LIMIT => {
             *restarts += 1;
             PageEffect::Retry { before }

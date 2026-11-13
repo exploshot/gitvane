@@ -365,7 +365,7 @@ fn read_source(repository_path: &str, provider_kind: ProviderKind) -> Result<Sou
             Ok(WorkingFileRead::Unavailable { .. }) => {
                 return Ok(SourceRead::Unavailable(UNAVAILABLE_CODEOWNERS));
             }
-            Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+            Err(error) if error.is_repository_unavailable() => {
                 return Ok(SourceRead::RepositoryUnavailable);
             }
             Err(Error::WorkingFile { .. } | Error::WorkingFileUnsupported { .. }) => {
@@ -464,7 +464,7 @@ pub fn from_hotspots(
         FileHotspots::Unavailable { reason } => {
             return match git_engine::repository_metadata(repository_path) {
                 Ok(_) => Ok(OwnershipGaps::Unavailable { reason }),
-                Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+                Err(error) if error.is_repository_unavailable() => {
                     Ok(OwnershipGaps::RepositoryUnavailable {
                         reason: UNAVAILABLE_REPOSITORY.to_owned(),
                     })

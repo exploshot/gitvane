@@ -11,10 +11,8 @@ pub type SharedToolingService = AgentToolingService<WorkspaceToolingSource>;
 
 pub fn redact_agent_tooling_error(error: Error) -> Error {
     match error {
-        Error::AgentTooling { .. }
-        | Error::RepositoryNotInSession { .. }
-        | Error::RepositoryPathUnavailable { .. }
-        | Error::RepositoryNotFound { .. } => error,
+        Error::AgentTooling { .. } | Error::RepositoryNotInSession { .. } => error,
+        _ if error.is_repository_unavailable() => error,
         _ => Error::AgentTooling { reason: shared_errors::AgentToolingRejection::Denied },
     }
 }

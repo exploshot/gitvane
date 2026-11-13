@@ -21,13 +21,8 @@ fn invalid_stats() -> Error {
 }
 
 fn repository_unavailable(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Repo { .. }
-            | Error::RepositoryPathUnavailable { .. }
-            | Error::RepositoryNotFound { .. }
-            | Error::WorktreeNotAWorkingTree { .. }
-    )
+    error.is_repository_unavailable()
+        || matches!(error, Error::Repo { .. } | Error::WorktreeNotAWorkingTree { .. })
 }
 
 fn scope_refusal_or_missing_repository(
@@ -35,7 +30,7 @@ fn scope_refusal_or_missing_repository(
     repository_path: &str,
 ) -> Result<RepositoryAgentRunStatsOutcome> {
     match git_engine::repository_metadata(repository_path) {
-        Err(Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) => {
+        Err(cause) if cause.is_repository_unavailable() => {
             Ok(RepositoryAgentRunStatsOutcome::RepositoryUnavailable)
         }
         _ => Err(error),

@@ -1260,11 +1260,12 @@ async fn review_tab_link_validity(
                     false,
                 )),
                 Err(Error::Repo { .. }) => Ok((false, false)),
-                Err(
-                    Error::RepositoryNotInSession { .. }
-                    | Error::RepositoryPathUnavailable { .. }
-                    | Error::RepositoryNotFound { .. },
-                ) => Ok((false, true)),
+                Err(error)
+                    if error.is_repository_unavailable()
+                        || matches!(error, Error::RepositoryNotInSession { .. }) =>
+                {
+                    Ok((false, true))
+                }
                 Err(error) => Err(error),
             }
         }

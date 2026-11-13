@@ -104,15 +104,14 @@ pub enum ReviewFileRepository {
 }
 
 fn unavailable_linked_repository(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::RepositoryNotInSession { .. }
-            | Error::RepositoryPathUnavailable { .. }
-            | Error::RepositoryNotFound { .. }
-            | Error::Repo { .. }
-            | Error::ReviewRepository { .. }
-            | Error::Validation { .. }
-    )
+    error.is_repository_unavailable()
+        || matches!(
+            error,
+            Error::RepositoryNotInSession { .. }
+                | Error::Repo { .. }
+                | Error::ReviewRepository { .. }
+                | Error::Validation { .. }
+        )
 }
 
 fn admitted_linked_repository(

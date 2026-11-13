@@ -507,7 +507,7 @@ impl HostFailureCause {
             crate::Error::RepositoryMetadataChanged { role, .. } => {
                 HostFailureSource::RepositoryMetadataChanged { role: (*role).to_owned() }
             }
-            crate::Error::RepositoryPathUnavailable { .. } => {
+            error if error.is_repository_unavailable() => {
                 HostFailureSource::RepositoryPathUnavailable
             }
             crate::Error::Git { operation, .. } => {

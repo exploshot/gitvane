@@ -409,8 +409,6 @@ pub fn history_purge_panel(
         .gap_2()
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
-        .max_h(px(theme::PURGE_PANEL_MAX_HEIGHT_PX))
-        .overflow_y_scroll()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(

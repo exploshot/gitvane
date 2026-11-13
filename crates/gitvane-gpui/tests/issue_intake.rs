@@ -84,7 +84,6 @@ fn population(category: Option<TrackerStateCategory>) -> usize {
 
 fn loaded(linked: bool) -> IssuesModel {
     let mut model = IssuesModel::default();
-    model.open();
     let generation = model.begin_refresh();
     assert!(model.apply(generation, listing(linked), false));
     model
@@ -173,11 +172,10 @@ fn unlinked_repository_offers_each_connection_to_link() {
 #[test]
 fn missing_connection_and_loading_have_their_own_notices() {
     let mut model = IssuesModel::default();
-    model.open();
+    let generation = model.begin_refresh();
     assert_eq!(model.body(), IssuesBody::Loading);
     let mut empty = listing(true);
     empty.connections.clear();
-    let generation = model.begin_refresh();
     assert!(model.apply(generation, empty, false));
     assert_eq!(model.body(), IssuesBody::Notice(copy::ISSUES_NO_CONNECTION));
 }
@@ -227,7 +225,6 @@ fn a_page_cannot_start_while_refreshing_and_closing_drops_inflight_results() {
 #[test]
 fn a_failed_first_load_shows_the_failed_notice() {
     let mut model = IssuesModel::default();
-    model.open();
     let generation = model.begin_refresh();
     assert_eq!(model.body(), IssuesBody::Loading);
     assert!(model.apply_failed(generation));

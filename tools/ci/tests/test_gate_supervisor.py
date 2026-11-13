@@ -860,6 +860,77 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.stamp.exists())
 
+    def probe_interrupted_before(self, target):
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        root = Path(temporary)
+        pid = self.term_resistant_git(root)
+        self.addCleanup(self.kill_group, pid)
+        start_child = gate.start_child
+        original = getattr(gate, target)
+
+        def alarm(_signum, _frame):
+            raise gate.GateSilenceTimeout('alarm')
+
+        def start_ready(command, **options):
+            process = start_child(command, **options)
+            ready = time.monotonic() + PROCESS_START_SECONDS
+            while not pid.exists() and time.monotonic() < ready:
+                time.sleep(ARCHIVE_POLL_SECONDS)
+            return process
+
+        def interrupted(*arguments, **options):
+            signal.raise_signal(signal.SIGALRM)
+            return original(*arguments, **options)
+
+        previous_handler = signal.signal(signal.SIGALRM, alarm)
+        log_token = gate.SILENCE_LOG.set(root / 'gate.log')
+        try:
+            with mock.patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH']}):
+                with mock.patch.object(gate, 'start_child', side_effect=start_ready):
+                    with mock.patch.object(gate, 'bounded_probe_seconds', return_value=(0, True)):
+                        with mock.patch.object(gate, target, side_effect=interrupted):
+                            with self.assertRaises(gate.GateSilenceTimeout):
+                                gate.probe_command(['git', 'archive'])
+        finally:
+            gate.SILENCE_LOG.reset(log_token)
+            signal.signal(signal.SIGALRM, previous_handler)
+        self.assertTrue(pid.exists())
+        self.assert_group_stopped(int(pid.read_text()))
+
+
+    def kill_group(self, pid):
+        if pid.exists():
+            try:
+                os.killpg(int(pid.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def test_probe_stops_child_when_preflight_verdict_write_is_interrupted(self):
+        self.probe_interrupted_before('verdict')
+
+    def test_probe_stops_child_when_alarm_lands_before_cleanup_starts(self):
+        self.probe_interrupted_before('stop_probe')
+
+    def test_alarm_blocked_restores_mask_when_handler_raises_while_blocking(self):
+        before = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+        self.assertNotIn(signal.SIGALRM, before)
+        real_mask = signal.pthread_sigmask
+
+        def block_then_raise(how, signals):
+            result = real_mask(how, signals)
+            if signal.SIGALRM in signals and how == signal.SIG_BLOCK:
+                raise gate.GateSilenceTimeout('alarm')
+            return result
+
+        with mock.patch.object(gate.signal, 'pthread_sigmask', side_effect=block_then_raise):
+            with self.assertRaises(gate.GateSilenceTimeout):
+                with gate.alarm_blocked():
+                    self.fail('body must not run')
+        self.assertNotIn(signal.SIGALRM, real_mask(signal.SIG_BLOCK, ()))
+
+    def test_probe_stops_child_when_alarm_lands_before_stop_masks_it(self):
+        self.probe_interrupted_before('stop')
+
     def test_verify_stalled_extraction_fails_before_supervisor(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -5,6 +5,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
+use super::IssueTarget;
 use super::management::{ManagementPlan, apply_stash_plan, drop_stash_plan, pop_stash_plan};
 use super::operations::{OperationPlan, OperationRefusal};
 use super::repository_commands::CommandKind;
@@ -36,7 +37,7 @@ pub enum ContextTarget {
     Commit { sha: String, parents: usize, summary: String, body: Option<String> },
     WorkingFile { path: String, group: WorkingGroup },
     File { index: usize, path: String },
-    Issue { index: usize, key: String },
+    Issue(IssueTarget),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,8 +243,8 @@ pub enum ContextEffect {
     OpenWorkingFile(String),
     RevealWorkingFile(String),
     PurgeFromHistory(String),
-    OpenIssue(usize),
-    StartIssueWork(usize),
+    OpenIssue(IssueTarget),
+    StartIssueWork(IssueTarget),
 }
 
 fn item(command: ContextCommand, enabled: bool) -> ContextItem {
@@ -290,7 +291,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
             vec![item(C::ApplyStash, true), item(C::PopStash, true), item(C::DropStash, true)]
         }
         ContextTarget::File { .. } => vec![item(C::OpenDiff, true), item(C::CopyPath, true)],
-        ContextTarget::Issue { .. } => {
+        ContextTarget::Issue(_) => {
             vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
         }
         ContextTarget::Commit { parents, .. } => {
@@ -387,11 +388,15 @@ pub fn effect(
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
         (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
-        (ContextTarget::Issue { index, .. }, C::OpenIssue) => Ok(ContextEffect::OpenIssue(*index)),
-        (ContextTarget::Issue { index, .. }, C::StartWork) => {
-            Ok(ContextEffect::StartIssueWork(*index))
+        (ContextTarget::Issue(target), C::OpenIssue) => {
+            Ok(ContextEffect::OpenIssue(target.clone()))
         }
-        (ContextTarget::Issue { key, .. }, C::CopyKey) => Ok(ContextEffect::Copy(key.clone())),
+        (ContextTarget::Issue(target), C::StartWork) => {
+            Ok(ContextEffect::StartIssueWork(target.clone()))
+        }
+        (ContextTarget::Issue(target), C::CopyKey) => {
+            Ok(ContextEffect::Copy(target.issue_id.clone()))
+        }
         (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
         (ContextTarget::Branch(branch), C::Merge) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;

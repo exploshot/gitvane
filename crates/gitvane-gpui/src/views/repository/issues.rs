@@ -354,11 +354,10 @@ impl RepositoryView {
     }
 
     fn issues_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let focus = self.issues_list_focus.clone();
-        let target = focus.clone();
+        let target = self.issues_list_focus.clone();
         div()
             .id(ISSUES_LIST_ID)
-            .track_focus(&focus)
+            .track_focus(&self.issues_list_focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),

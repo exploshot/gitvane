@@ -82,14 +82,14 @@ fn issue_rows(
             })
         })
         .when_some(entry.hover_key.clone(), |row, key| {
-            let hover = std::rc::Rc::clone(on_hover);
+            let hover = Rc::clone(on_hover);
             row.on_hover(move |hovered, window, cx| {
                 hover(&key, *hovered, window.mouse_position(), cx)
             })
         });
         let panel = card.filter(|card| card.index == index).zip(entry.hover_key.clone()).map(
             |(card, key)| {
-                let hover = std::rc::Rc::clone(on_hover);
+                let hover = Rc::clone(on_hover);
                 let content = issue_hovercard(
                     card.view,
                     Box::new(move |hovered, window, cx| {

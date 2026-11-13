@@ -15,7 +15,7 @@ use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
 use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
-    CommandAction, ContextAction, ContextEffect, ContextTarget, IssuesAction,
+    CommandAction, ContextAction, ContextEffect, ContextTarget, IssueTarget, IssuesAction,
     items as context_items,
 };
 use crate::organisms::{ContextHandler, ContextMenuView, context_menu};
@@ -113,12 +113,29 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.issue_card.dismiss();
-        let target = self
-            .issues
-            .target(index)
-            .map(|issue| ContextTarget::Issue { index, key: issue.issue_id })
-            .ok_or(copy::REFUSAL_TARGET_CHANGED);
+        let target =
+            self.issues.target(index).map(ContextTarget::Issue).ok_or(copy::REFUSAL_TARGET_CHANGED);
         self.open_context_menu(target, position, cx);
+    }
+
+    fn act_on_issue(
+        &mut self,
+        target: &IssueTarget,
+        action: fn(usize) -> IssuesAction,
+        cx: &mut Context<Self>,
+    ) {
+        match self.issues.position_of(target) {
+            Some(index) => self.issues_action(action(index), cx),
+            None => self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::REFUSAL_TARGET_CHANGED,
+                    None,
+                    None,
+                    cx,
+                )
+            }),
+        }
     }
 
     fn open_context_menu(
@@ -185,11 +202,11 @@ impl RepositoryView {
                 self.open_working_file(path, WorkdirFileAction::Reveal, cx)
             }
             ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
-            ContextEffect::OpenIssue(index) => {
-                self.issues_action(IssuesAction::OpenIssue(index), cx)
+            ContextEffect::OpenIssue(target) => {
+                self.act_on_issue(&target, IssuesAction::OpenIssue, cx)
             }
-            ContextEffect::StartIssueWork(index) => {
-                self.issues_action(IssuesAction::StartWork(index), cx)
+            ContextEffect::StartIssueWork(target) => {
+                self.act_on_issue(&target, IssuesAction::StartWork, cx)
             }
         }
     }

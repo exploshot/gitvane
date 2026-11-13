@@ -324,6 +324,7 @@ impl IssuesModel {
             IssueScope::Open => IssueScope::Assigned,
             IssueScope::Assigned => IssueScope::Open,
         };
+        self.listing = None;
     }
 
     pub fn cycle_source(&mut self) {
@@ -500,20 +501,18 @@ impl IssuesModel {
             .position(|issue| issue.connection_id == connection_id && issue.issue_id == issue_id)
     }
 
+    pub fn position_of(&self, target: &IssueTarget) -> Option<usize> {
+        self.visible().iter().position(|issue| is_target(issue, target))
+    }
+
     pub fn cursor_index(&self) -> Option<usize> {
-        let cursor = self.cursor.as_ref()?;
-        self.visible().iter().position(|issue| is_target(issue, cursor))
+        self.position_of(self.cursor.as_ref()?)
     }
 
     pub fn move_cursor(&mut self, movement: CardMove) {
-        let current = self.cursor_index();
-        let visible = self.visible();
-        let next = cursor_target(movement, current, visible.len())
-            .and_then(|index| visible.get(index))
-            .map(|issue| IssueTarget {
-                connection_id: issue.connection_id.clone(),
-                issue_id: issue.issue_id.clone(),
-            });
+        let total = self.visible().len();
+        let next = cursor_target(movement, self.cursor_index(), total)
+            .and_then(|index| self.target(index));
         if next.is_some() {
             self.cursor = next;
         }
@@ -533,7 +532,7 @@ impl IssuesModel {
 
     pub fn selected_index(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
-        self.visible().iter().position(|issue| is_target(issue, selected))
+        self.position_of(selected)
     }
 
     pub fn view(&self, index: usize, branches: &[String]) -> Option<IssueView> {

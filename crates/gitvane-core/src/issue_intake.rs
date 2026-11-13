@@ -142,26 +142,23 @@ impl IssueIntake {
         };
         for ((connection_id, prefix), offset) in sources(&configured, cursor) {
             let held = configured.clone();
+            let admitted =
+                move |_: Arc<store::SqlStore>, _: String| async move { Ok::<_, Error>(held) };
+            let (repository, connection, key) =
+                (repo_path.to_owned(), connection_id.clone(), prefix.clone());
             let outcome = match scope {
                 IssueScope::Open => {
-                    list_open_admitted(
-                        &self.service,
-                        repo_path.to_owned(),
-                        connection_id.clone(),
-                        prefix.clone(),
-                        offset,
-                        move |_, _| async move { Ok::<_, Error>(held) },
-                    )
-                    .await?
+                    list_open_admitted(&self.service, repository, connection, key, offset, admitted)
+                        .await?
                 }
                 IssueScope::Assigned => {
                     list_assigned_admitted(
                         &self.service,
-                        repo_path.to_owned(),
-                        connection_id.clone(),
-                        prefix.clone(),
+                        repository,
+                        connection,
+                        key,
                         offset,
-                        move |_, _| async move { Ok::<_, Error>(held) },
+                        admitted,
                     )
                     .await?
                 }

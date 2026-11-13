@@ -23,6 +23,7 @@ const PUSH_WALK_CHECKPOINT_LIMIT: usize = 3;
 const PUSH_WALK_EXHAUSTED_REASON: &str = "push walk budget exhausted";
 const SPLIT_TARGET_REF: &str = "refs/heads/split-target";
 const MINIMUM_LEAKED_COMMITS: usize = 2;
+const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -730,7 +731,9 @@ fn push_subtree_refuses_a_split_trailer_whose_history_reaches_the_mainline() {
         .unwrap();
     let mut walk = main.repository.revwalk().unwrap();
     walk.push(forged_split).unwrap();
-    assert!(walk.count() >= MINIMUM_LEAKED_COMMITS);
+    let leaked: Vec<Oid> = walk.map(|step| step.unwrap()).collect();
+    assert!(leaked.len() >= MINIMUM_LEAKED_COMMITS);
+    assert!(leaked.contains(&mainline_root.id()));
     main.add_file_under("vendor/lib", "local.txt", "local\n");
     main.commit_with_message(&format!(
         "innocent change\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: {forged_split}\n"
@@ -751,6 +754,42 @@ fn push_subtree_refuses_a_split_trailer_whose_history_reaches_the_mainline() {
         Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::SplitCommitInvalid, .. }
     ));
     assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
+}
+
+#[test]
+fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    for index in 0..LONG_MAINLINE_COMMITS {
+        main.commit_with_message(&format!("mainline commit {index}"));
+    }
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    let mut walk = main.repository.revwalk().unwrap();
+    walk.push_head().unwrap();
+    assert!(walk.count() > DISCOVERY_LIMIT);
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap();
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_ok());
 }
 
 #[test]

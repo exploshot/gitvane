@@ -362,7 +362,7 @@ fn split_prefix_history(
             continue;
         }
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
-        match split_step(operation, prefix, repo, &commit, prefix_path, &mapped)? {
+        match split_step(operation, prefix, repo, &commit, prefix_path, &mapped, checkpoint)? {
             SplitStep::Done(split) => {
                 mapped.insert(oid, split);
                 pending.pop();
@@ -391,6 +391,7 @@ fn split_step(
     commit: &Commit<'_>,
     prefix_path: &Path,
     mapped: &HashMap<Oid, Option<Oid>>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SplitStep, Error> {
     let tree_id = match commit.tree().map_err(|err| git_err(operation, err))?.get_path(prefix_path)
     {
@@ -407,7 +408,7 @@ fn split_step(
         Some(recorded) => {
             let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
             let recorded_tree = verified_split_tree_id(operation, prefix, repo, commit, recorded)?;
-            require_split_history_off_mainline(operation, prefix, repo, commit, recorded)?;
+            require_split_history_off_mainline(operation, repo, commit, recorded, checkpoint)?;
             if recorded_tree == tree_id {
                 return Ok(SplitStep::Done(Some(recorded)));
             }
@@ -475,38 +476,55 @@ fn forged_split(carrier: &Commit<'_>) -> Error {
     }
 }
 
-fn bounded_history(
+fn history_from(
     operation: &'static str,
-    prefix: &str,
     repo: &Repository,
     start: Oid,
     first_parent_only: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<Oid>, Error> {
     let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
     if first_parent_only {
         walk.simplify_first_parent().map_err(|err| git_err(operation, err))?;
     }
     walk.push(start).map_err(|err| git_err(operation, err))?;
-    let history = walk
-        .take(super::MAX_SUBTREE_WALK_COMMITS + 1)
-        .collect::<Result<Vec<Oid>, git2::Error>>()
-        .map_err(|err| git_err(operation, err))?;
-    if history.len() > super::MAX_SUBTREE_WALK_COMMITS {
-        return Err(refused(operation, prefix, SubtreeMutationRefusal::HistoryIncomplete));
+    let mut history = Vec::new();
+    for step in walk {
+        checkpoint()?;
+        history.push(step.map_err(|err| git_err(operation, err))?);
     }
     Ok(history)
 }
 
+fn shares_history(
+    operation: &'static str,
+    carrier: &Commit<'_>,
+    repo: &Repository,
+    recorded: Oid,
+) -> Result<bool, Error> {
+    let Some(mainline_parent) = carrier.parent_ids().next() else {
+        return Ok(true);
+    };
+    match repo.merge_base(mainline_parent, recorded) {
+        Ok(_) => Ok(true),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
+        Err(err) => Err(git_err(operation, err)),
+    }
+}
+
 fn require_split_history_off_mainline(
     operation: &'static str,
-    prefix: &str,
     repo: &Repository,
     carrier: &Commit<'_>,
     recorded: Oid,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
+    if !shares_history(operation, carrier, repo, recorded)? {
+        return Ok(());
+    }
     let mainline: HashSet<Oid> =
-        bounded_history(operation, prefix, repo, carrier.id(), true)?.into_iter().collect();
-    let publishes_mainline = bounded_history(operation, prefix, repo, recorded, false)?
+        history_from(operation, repo, carrier.id(), true, checkpoint)?.into_iter().collect();
+    let publishes_mainline = history_from(operation, repo, recorded, false, checkpoint)?
         .iter()
         .any(|oid| mainline.contains(oid));
     if publishes_mainline {

@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use shared_types::{
-    BranchCreateRequest, BranchHealthReason, BranchHealthRow, BranchHygieneEntry,
-    BranchHygieneReport, BranchRef, BranchRemovalRequest, RefKind, RemoteEntry, StashApplyRequest,
-    StashDropRequest, StashEntry, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty,
-    SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing,
-    SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeAddRequest, SubtreeEntry,
-    SubtreeListing, SubtreePullRequest, Worktree, WorktreeUnavailableReason,
+    BranchContentVerdict, BranchCreateRequest, BranchHealthReason, BranchHealthRow,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchRef, BranchRemovalRequest,
+    RefKind, RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashSaveRequest,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
+    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
+    SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -15,6 +16,8 @@ use super::Listing;
 use super::rebase::short_oid;
 use crate::copy;
 use crate::element_ids;
+
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 
 pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 const MIN_STALE_AFTER_DAYS: u32 = 1;
@@ -395,16 +398,7 @@ impl ManagementModel {
         let report = self.hygiene.as_ref()?;
         let operations = self
             .selected_entries(report)
-            .map(|entry| {
-                Some(MutationOperation::RemoveBranchAndWorktree {
-                    base_ref: report.base_ref.clone(),
-                    request: BranchRemovalRequest {
-                        branch_name: entry.branch_name.clone(),
-                        observed_tip_oid: entry.tip_oid.clone()?,
-                        observed_verdict: entry.verdict.clone(),
-                    },
-                })
-            })
+            .map(|entry| removal_operation(report, entry))
             .collect::<Option<Vec<_>>>()?;
         Some(ManagementBatch {
             operations,
@@ -527,14 +521,7 @@ impl ManagementModel {
         let row = report.health.as_ref()?.rows.get(index)?;
         let entry = removable_entry(report, row)?;
         Some(ManagementPlan {
-            operation: MutationOperation::RemoveBranchAndWorktree {
-                base_ref: report.base_ref.clone(),
-                request: BranchRemovalRequest {
-                    branch_name: entry.branch_name.clone(),
-                    observed_tip_oid: entry.tip_oid.clone()?,
-                    observed_verdict: entry.verdict.clone(),
-                },
-            },
+            operation: removal_operation(report, entry)?,
             job: copy::JOB_REMOVING_BRANCH,
             failure: copy::BRANCH_REMOVE_FAILED,
         })
@@ -819,7 +806,7 @@ impl ManagementModel {
         ManagementRow {
             label: copy::HEALTH_CONTROLS.to_owned(),
             detail: join([
-                copy::health_base(&report.base_ref_name),
+                copy::health_base(display_base(report)),
                 copy::health_stale_after(self.health.stale_days),
                 copy::health_eligible(eligible),
                 copy::health_selected(selected),
@@ -1130,7 +1117,49 @@ fn removable_entry<'a>(
         return None;
     }
     report.entries.iter().find(|entry| {
-        entry.branch_name == row.branch_name && !entry.is_head && entry.tip_oid.is_some()
+        entry.branch_name == row.branch_name
+            && !entry.is_head
+            && entry.tip_oid.is_some()
+            && entry.worktree.is_none()
+            && entry.worktrees.is_empty()
+            && entry.worktree_path.is_none()
+            && entry.worktree_paths.is_empty()
+            && !is_base(report, &entry.branch_name)
+            && safe_verdict(&entry.verdict)
+    })
+}
+
+fn display_base(report: &BranchHygieneReport) -> &str {
+    report.base_ref_name.strip_prefix(LOCAL_BRANCH_PREFIX).unwrap_or(&report.base_ref_name)
+}
+
+fn is_base(report: &BranchHygieneReport, branch_name: &str) -> bool {
+    display_base(report) == branch_name
+}
+
+fn safe_verdict(verdict: &BranchHygieneVerdict) -> bool {
+    match verdict {
+        BranchHygieneVerdict::Landed { .. } | BranchHygieneVerdict::Superseded { .. } => true,
+        BranchHygieneVerdict::Gone { content, unique_content, .. } => {
+            unique_content.is_none() && matches!(content, BranchContentVerdict::Landed { .. })
+        }
+        BranchHygieneVerdict::Fresh
+        | BranchHygieneVerdict::Diverged { .. }
+        | BranchHygieneVerdict::Unclassified { .. } => false,
+    }
+}
+
+fn removal_operation(
+    report: &BranchHygieneReport,
+    entry: &BranchHygieneEntry,
+) -> Option<MutationOperation> {
+    Some(MutationOperation::RemoveBranchAndWorktree {
+        base_ref: report.base_ref.clone(),
+        request: BranchRemovalRequest {
+            branch_name: entry.branch_name.clone(),
+            observed_tip_oid: entry.tip_oid.clone()?,
+            observed_verdict: entry.verdict.clone(),
+        },
     })
 }
 
@@ -1170,7 +1199,7 @@ fn health_row(
             row.tip_oid
                 .is_some()
                 .then_some((ManagementAction::OpenHealthGraph(index), copy::HEALTH_OPEN_GRAPH)),
-            (report.base_ref_name != row.branch_name)
+            (!is_base(report, &row.branch_name))
                 .then_some((ManagementAction::SetHealthBase(index), copy::HEALTH_SET_BASE)),
             removable.then_some((ManagementAction::RemoveBranch(index), copy::HEALTH_REMOVE)),
         ]

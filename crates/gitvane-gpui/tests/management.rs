@@ -15,12 +15,12 @@ use shared_types::repository_insights::{
     HistorySizeOutcome, HistorySizeReport, HistorySizeUnavailable, LargeHistoryBlob,
 };
 use shared_types::{
-    BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow,
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, RemoteEntry,
-    RepositoryUnavailableReason, StashEntry, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
-    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
-    SubmodulePin, SubmodulePresence, SubtreeEntry, SubtreeListing, Worktree,
-    WorktreeUnavailableReason,
+    BranchContentEquivalence, BranchCreateRequest, BranchHealthReason, BranchHealthReport,
+    BranchHealthRow, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
+    BranchLandedEvidence, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleCheckout,
+    SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection,
+    SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeEntry,
+    SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -252,7 +252,13 @@ fn hygiene_entry(name: &str, is_head: bool) -> BranchHygieneEntry {
         is_head,
         upstream_ref: None,
         last_activity_unix_seconds: None,
-        verdict: BranchHygieneVerdict::Fresh,
+        verdict: BranchHygieneVerdict::Landed {
+            evidence: BranchLandedEvidence {
+                equivalence: BranchContentEquivalence::Reachable,
+                base_tip_oid: OID.to_owned(),
+                matched: Vec::new(),
+            },
+        },
         worktree: None,
         worktrees: Vec::new(),
         worktree_path: None,

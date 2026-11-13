@@ -26,14 +26,6 @@ fn severity_color(severity: MessageSeverity) -> u32 {
     }
 }
 
-fn severity_icon(severity: MessageSeverity) -> IconName {
-    match severity {
-        MessageSeverity::Error => IconName::CircleX,
-        MessageSeverity::Warning => IconName::TriangleAlert,
-        MessageSeverity::Info => IconName::Info,
-    }
-}
-
 fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
     let palette = theme::palette();
     let id = row.head.id;
@@ -107,7 +99,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
         .into_any_element();
     message_card(MessageCardProps {
         severity_color: severity_color(row.head.severity),
-        icon: severity_icon(row.head.severity),
+        icon: row.head.severity.toast_kind().icon(),
         headline: source,
         headline_weight: FontWeight::SEMIBOLD,
         header_extra,

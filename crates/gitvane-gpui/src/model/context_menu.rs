@@ -5,11 +5,11 @@ use shared_types::{
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
-use super::IssueTarget;
 use super::management::{ManagementPlan, apply_stash_plan, drop_stash_plan, pop_stash_plan};
 use super::operations::{OperationPlan, OperationRefusal};
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
+use super::{IssueTarget, IssuesAction};
 use crate::copy;
 use crate::element_ids as ids;
 
@@ -243,8 +243,7 @@ pub enum ContextEffect {
     OpenWorkingFile(String),
     RevealWorkingFile(String),
     PurgeFromHistory(String),
-    OpenIssue(IssueTarget),
-    StartIssueWork(IssueTarget),
+    Issue(IssueTarget, fn(usize) -> IssuesAction),
 }
 
 fn item(command: ContextCommand, enabled: bool) -> ContextItem {
@@ -389,10 +388,10 @@ pub fn effect(
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
         (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
         (ContextTarget::Issue(target), C::OpenIssue) => {
-            Ok(ContextEffect::OpenIssue(target.clone()))
+            Ok(ContextEffect::Issue(target.clone(), IssuesAction::OpenIssue))
         }
         (ContextTarget::Issue(target), C::StartWork) => {
-            Ok(ContextEffect::StartIssueWork(target.clone()))
+            Ok(ContextEffect::Issue(target.clone(), IssuesAction::StartWork))
         }
         (ContextTarget::Issue(target), C::CopyKey) => {
             Ok(ContextEffect::Copy(target.issue_id.clone()))

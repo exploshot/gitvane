@@ -67,7 +67,6 @@ pub use code_search_hit::code_search_hit;
 pub use commit_hash::HashAction;
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{CommitHovercard, commit_hovercard};
-pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use commit_row::{CommitRowHandlers, CommitRowState, commit_row};
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use context_gap::{GapAction, context_gap};
@@ -85,6 +84,7 @@ pub use insight_charts::{
     volume_segments,
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
+pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use managed_row::managed_row;
 pub use menu_row::{ContextRequest, menu_row};
 pub use message_card::{

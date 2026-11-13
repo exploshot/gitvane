@@ -817,13 +817,13 @@ impl AppShell {
             SourceDialogAction::ListDirectory => self.list_current_directory(cx),
             SourceDialogAction::OpenDirectory(index) => {
                 let child = self.source_dialog.as_ref().and_then(|form| form.child_path(index));
-                if child.is_some() {
+                if let Some(child) = child {
                     self.list_directory(child, cx);
                 }
             }
             SourceDialogAction::ParentDirectory => {
                 let parent = self.source_dialog.as_ref().and_then(SourceForm::parent_path);
-                if parent.is_some() {
+                if let Some(parent) = parent {
                     self.list_directory(parent, cx);
                 }
             }

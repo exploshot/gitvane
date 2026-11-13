@@ -52,7 +52,6 @@ pub const SECTION_STASHES: &str = "Stashes";
 pub const SECTION_WORKTREES: &str = "Worktrees";
 pub const SECTION_SUBMODULES: &str = "Submodules";
 pub const SECTION_SUBTREES: &str = "Subtrees";
-pub const SIDEBAR_WORKTREE_MISSING: &str = "missing";
 pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter…";
 pub const SIDEBAR_EMPTY: &str = "No matching entries";
 pub const SIDEBAR_EMPTY_DETAIL: &str =
@@ -136,6 +135,12 @@ const GRAPH_WIP_PLURAL_SUFFIX: &str = "s";
 pub fn graph_wip_tooltip(count: usize, noun: &str) -> String {
     let suffix = if count == 1 { "" } else { GRAPH_WIP_PLURAL_SUFFIX };
     format!("{count} {noun}{suffix}")
+}
+pub fn worktree_tooltip(path: &str, reason: &str) -> String {
+    format!("{path}\n{reason}")
+}
+pub fn worktree_row_label(name: &str, reason: &str) -> String {
+    format!("{name} ({reason})")
 }
 pub fn graph_wip_count(symbol: &str, count: usize) -> String {
     format!("{symbol} {count}")

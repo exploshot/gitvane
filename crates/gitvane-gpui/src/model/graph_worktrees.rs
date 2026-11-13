@@ -4,12 +4,20 @@ use std::path::Path;
 
 use shared_types::{Worktree, WorktreeUnavailableReason};
 
-use crate::model::ChangeCounts;
+use crate::copy;
+use crate::model::{ChangeCounts, worktree_unavailable_line};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeReadout {
     Counts(ChangeCounts),
-    Unavailable,
+    Unavailable(Option<WorktreeUnavailableReason>),
+}
+
+pub fn worktree_tooltip(path: &str, reason: Option<WorktreeUnavailableReason>) -> String {
+    match reason {
+        Some(reason) => copy::worktree_tooltip(path, worktree_unavailable_line(reason)),
+        None => path.to_owned(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +73,9 @@ pub fn worktree_rows(
     let others = other_worktrees(repository, listing).filter_map(|tree| {
         let readout = match loaded.get(&tree.path) {
             Some(readout) => *readout,
-            None if is_listed_unavailable(tree) => WorktreeReadout::Unavailable,
+            None if is_listed_unavailable(tree) => {
+                WorktreeReadout::Unavailable(tree.unavailable_reason)
+            }
             None => return None,
         };
         Some(WorktreeRowView::of(&tree.path, readout, false, Some(tree)))

@@ -5014,15 +5014,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
 }
 
 fn worktree_unavailable_reason(path: &Path) -> WorktreeUnavailableReason {
-    match crate::repository_unavailable_reason(path) {
-        shared_types::RepositoryUnavailableReason::Missing => WorktreeUnavailableReason::Missing,
-        shared_types::RepositoryUnavailableReason::InvalidRepository => {
-            WorktreeUnavailableReason::InvalidRepository
-        }
-        shared_types::RepositoryUnavailableReason::PermissionDenied => {
-            WorktreeUnavailableReason::PermissionDenied
-        }
-    }
+    crate::repository_unavailable_reason(path).into()
 }
 
 fn repository_worktree_state(repo: &Repository, is_current: bool) -> Result<WorktreeState, Error> {

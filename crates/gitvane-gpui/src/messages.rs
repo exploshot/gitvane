@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -514,10 +515,61 @@ impl MessageCentre {
             key,
             MessageSeverity::Error,
             Some(repository),
-            copy::WORKTREE_STATUS_FAILED,
+            SharedString::from(copy::WORKTREE_STATUS_FAILED),
             Some(detail),
             cx,
         );
+    }
+
+    pub fn report_worktrees_unavailable(
+        &mut self,
+        scope: &str,
+        repository: SharedString,
+        groups: &BTreeMap<&str, Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let prefix = format!("{scope}{}", copy::WORKTREE_TITLE_SEPARATOR);
+        self.dismiss_matching(
+            |key| {
+                key.kind == MessageKind::WorktreeStatusFailed
+                    && key
+                        .group
+                        .strip_prefix(&prefix)
+                        .is_some_and(|line| !groups.contains_key(line))
+            },
+            cx,
+        );
+        for (line, paths) in groups {
+            let key = MessageKey {
+                group: format!("{prefix}{line}"),
+                kind: MessageKind::WorktreeStatusFailed,
+                code: None,
+            };
+            let detail = paths.join(copy::WORKTREE_PATH_LIST_SEPARATOR);
+            if self.acknowledged.contains(&key) {
+                continue;
+            }
+            match self.entries.iter_mut().find(|message| message.key.as_ref() == Some(&key)) {
+                Some(message) => {
+                    let detail = SharedString::from(detail);
+                    message.detail = Some(detail.clone());
+                    let id = message.id;
+                    for toast in self.toasts.iter_mut().filter(|toast| toast.entries.contains(&id))
+                    {
+                        toast.details = Some(detail.clone());
+                    }
+                    cx.notify();
+                }
+                None => self.push_keyed_in(
+                    key,
+                    MessageSeverity::Error,
+                    Some(repository.clone()),
+                    SharedString::from((*line).to_owned()),
+                    Some(detail),
+                    cx,
+                ),
+            }
+        }
     }
 
     pub fn dismiss_worktree_status(&mut self, path: &str, cx: &mut Context<Self>) {

@@ -1,5 +1,6 @@
 use shared_types::StashListing;
 use shared_types::SubtreeListing;
+use shared_types::WorktreeUnavailableReason;
 use shared_types::history_purge::{PurgeManifest, RefScope};
 use shared_types::repository_insights::{ActivityQuery, HistorySizeOutcome, RepositoryActivity};
 use shared_types::{BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession};
@@ -1775,6 +1776,8 @@ pub fn grant_read_worktree_states(
                     _ => return Err(error),
                 };
                 let message = error.to_string();
+                let reason = shared_types::RepositoryUnavailableReason::classify(&error)
+                    .map(WorktreeUnavailableReason::from);
                 for read in states.iter_mut() {
                     if read
                         .state
@@ -1783,7 +1786,7 @@ pub fn grant_read_worktree_states(
                     {
                         read.state = None;
                         read.error = Some(message.clone());
-                        read.unavailable_reason = None;
+                        read.unavailable_reason = reason;
                     }
                 }
                 linked.retain(|path| path != &rejected);

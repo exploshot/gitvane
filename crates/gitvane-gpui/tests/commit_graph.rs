@@ -2081,7 +2081,7 @@ fn unavailable_tree(path: &str) -> WorktreeRowView {
     WorktreeRowView {
         path: path.to_owned(),
         name: None,
-        readout: WorktreeReadout::Unavailable,
+        readout: WorktreeReadout::Unavailable(None),
         current: false,
         head: None,
         branch: None,

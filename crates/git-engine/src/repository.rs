@@ -1495,7 +1495,7 @@ fn repository_open_error(
         }
     }
     if error.code() == ErrorCode::NotFound {
-        return Error::RepositoryPathUnavailable { path: path.to_path_buf() };
+        return path_unavailable(path);
     }
     if git_entry.is_file() {
         match std::fs::read_to_string(git_entry) {
@@ -1533,7 +1533,7 @@ pub(crate) fn open_pinned_repository(directory: &std::fs::File) -> Result<Reposi
         RepositoryOpenFlags::NO_SEARCH | RepositoryOpenFlags::NO_DOTGIT,
         &[] as &[&OsStr],
     )
-    .map_err(|_| Error::RepositoryPathUnavailable { path: expected.workdir.clone() })?;
+    .map_err(|_| path_unavailable(&expected.workdir))?;
     let actual = repository_directories(&repository)?;
     verify_pinned_repository_identity(&actual, &expected.metadata)?;
     Ok(repository)
@@ -2164,9 +2164,8 @@ pub(crate) fn with_admitted_worktree<T>(
                 }
             };
             if path == registered && registered == requested {
-                let repository = Repository::open_from_worktree(&worktree).map_err(|_| {
-                    Error::RepositoryPathUnavailable { path: worktree.path().to_path_buf() }
-                })?;
+                let repository = Repository::open_from_worktree(&worktree)
+                    .map_err(|_| path_unavailable(worktree.path()))?;
                 metadata = Some(repository_directories(&repository)?);
                 break;
             }
@@ -2243,9 +2242,8 @@ pub(crate) fn open_repository_from_worktree(
     operation: &'static str,
 ) -> Result<Repository, Error> {
     with_admitted_worktree(worktree.path(), operation, || {
-        let repository = Repository::open_from_worktree(worktree).map_err(|_| {
-            Error::RepositoryPathUnavailable { path: worktree.path().to_path_buf() }
-        })?;
+        let repository = Repository::open_from_worktree(worktree)
+            .map_err(|_| path_unavailable(worktree.path()))?;
         verify_worktree_binding(worktree.path(), &repository)?;
         Ok(repository)
     })
@@ -2364,8 +2362,19 @@ fn core_symlinks_enabled_from_config(
 }
 
 pub(crate) fn open_repository_path(path: &Path) -> Result<Repository, Error> {
-    Repository::open(path)
-        .map_err(|_| Error::RepositoryPathUnavailable { path: path.to_path_buf() })
+    Repository::open(path).map_err(|_| path_unavailable(path))
+}
+
+fn path_unavailable(path: &Path) -> Error {
+    match crate::repository_unavailable::repository_unavailable_reason(path) {
+        shared_types::RepositoryUnavailableReason::PermissionDenied => {
+            Error::PreviewSourceUnavailable {
+                path: path.to_path_buf(),
+                reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
+            }
+        }
+        _ => Error::RepositoryPathUnavailable { path: path.to_path_buf() },
+    }
 }
 
 pub(crate) fn observed_ref_target(

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -208,8 +208,7 @@ pub struct RepositoryView {
     diff_height: f32,
     diff_height_saved: f32,
     diff_pane_touched: bool,
-    diff_pane_saving: bool,
-    diff_pane_save_queued: bool,
+    diff_pane_save: Rc<Cell<diff_pane::DiffPaneSave>>,
     diff_close_focus: FocusHandle,
     diff_focused: bool,
     diff_closed: bool,
@@ -350,8 +349,7 @@ impl RepositoryView {
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_pane_touched: false,
-            diff_pane_saving: false,
-            diff_pane_save_queued: false,
+            diff_pane_save: Rc::default(),
             diff_close_focus: cx.focus_handle().tab_stop(true),
             diff_focused: false,
             diff_closed: false,
@@ -2401,7 +2399,7 @@ impl RepositoryView {
         Rc::new(move |cx: &mut App| entity.update(cx, run))
     }
 
-    fn diff_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn diff_surface(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_layout: LayoutAction = {
             let entity = entity.clone();
@@ -2968,15 +2966,12 @@ impl RepositoryView {
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
         let dock = if self.diff_closed {
             DiffDock::Closed
+        } else if self.diff_focused {
+            DiffDock::Focused
         } else {
-            let diff = self.diff_surface(window, cx);
-            if self.diff_focused {
-                DiffDock::Focused(diff)
-            } else {
-                let handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
-                DiffDock::Docked { height: self.diff_height, diff, handle }
-            }
+            DiffDock::Docked(self.diff_height)
         };
+        let centre = self.workbench(bar, body, dock, window, cx);
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         div()
@@ -2985,7 +2980,7 @@ impl RepositoryView {
             .min_h_0()
             .child(sidebar)
             .child(split_gutter(handle))
-            .child(workbench(bar, body, dock))
+            .child(centre)
             .child(split_gutter(inspector_handle))
             .child(detail)
     }
@@ -3053,21 +3048,33 @@ fn fill_overlay<E: Styled>(panel: E) -> E {
     panel.flex_1()
 }
 
+#[derive(Clone, Copy)]
 enum DiffDock {
     Closed,
-    Focused(Div),
-    Docked { height: f32, diff: Div, handle: Stateful<Div> },
+    Focused,
+    Docked(f32),
 }
 
-fn workbench(bar: Div, body: Div, dock: DiffDock) -> Div {
-    let column = surface(SurfaceVariant::Island)
-        .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
-        .flex_1();
-    match dock {
-        DiffDock::Focused(diff) => column.child(diff),
-        DiffDock::Closed => column.child(bar).child(body),
-        DiffDock::Docked { height, diff, handle } => {
-            column.child(bar).child(body).child(handle).child(diff.flex_none().h(px(height)))
+impl RepositoryView {
+    fn workbench(
+        &self,
+        bar: Div,
+        body: Div,
+        dock: DiffDock,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let column = surface(SurfaceVariant::Island)
+            .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
+            .flex_1();
+        match dock {
+            DiffDock::Focused => column.child(self.diff_surface(window, cx)),
+            DiffDock::Closed => column.child(bar).child(body),
+            DiffDock::Docked(height) => {
+                let diff = self.diff_surface(window, cx);
+                let handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
+                column.child(bar).child(body).child(handle).child(diff.flex_none().h(px(height)))
+            }
         }
     }
 }

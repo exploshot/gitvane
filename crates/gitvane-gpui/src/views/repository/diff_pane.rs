@@ -1,9 +1,23 @@
+use std::rc::Rc;
+
 use gpui::{AsyncApp, Context, WeakEntity, Window};
 
 use super::RepositoryView;
 use crate::copy;
 use crate::model::CentreTab;
 use crate::theme;
+
+#[derive(Clone, Copy)]
+pub(super) struct DiffPaneWrite {
+    height: u32,
+    closed: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct DiffPaneSave {
+    saving: bool,
+    queued: Option<DiffPaneWrite>,
+}
 
 impl RepositoryView {
     pub(super) fn restore_diff_pane(&mut self, cx: &mut Context<Self>) {
@@ -32,45 +46,49 @@ impl RepositoryView {
     }
 
     pub(super) fn persist_diff_pane(&mut self, cx: &mut Context<Self>) {
-        if self.diff_pane_saving {
-            self.diff_pane_save_queued = true;
+        self.diff_height_saved = self.diff_height;
+        let write =
+            DiffPaneWrite { height: self.diff_height.round() as u32, closed: self.diff_closed };
+        let state = self.diff_pane_save.get();
+        if state.saving {
+            self.diff_pane_save.set(DiffPaneSave { queued: Some(write), ..state });
             return;
         }
-        self.diff_pane_saving = true;
-        self.diff_height_saved = self.diff_height;
-        let saving = self.runtime.set_diff_pane(
-            self.path.clone(),
-            self.diff_height.round() as u32,
-            self.diff_closed,
-        );
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = saving.await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                view.diff_pane_saving = false;
+        self.diff_pane_save.set(DiffPaneSave { saving: true, queued: None });
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let messages = self.messages.clone();
+        let save = Rc::clone(&self.diff_pane_save);
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut write = write;
+            loop {
+                let outcome = runtime.set_diff_pane(path.clone(), write.height, write.closed).await;
                 if let Err(error) = outcome {
-                    view.messages.update(cx, |messages, cx| {
+                    messages.update(cx, |messages, cx| {
                         messages.push(copy::PANE_LAYOUT_SAVE_FAILED, Some(error.to_string()), cx)
                     });
                 }
-                if std::mem::take(&mut view.diff_pane_save_queued) {
-                    view.persist_diff_pane(cx);
+                match save.get().queued {
+                    Some(next) => {
+                        save.set(DiffPaneSave { saving: true, queued: None });
+                        write = next;
+                    }
+                    None => {
+                        save.set(DiffPaneSave::default());
+                        return;
+                    }
                 }
-            });
+            }
         })
         .detach();
     }
 
     pub(super) fn close_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.diff_close_focus.is_focused(window) {
-            let target = match self.centre_tab {
-                CentreTab::Changes => &self.working_focus,
-                CentreTab::Commits => &self.rows_focus,
-            };
-            window.focus(target, cx);
-        }
+        let target = match self.centre_tab {
+            CentreTab::Changes => &self.working_focus,
+            CentreTab::Commits => &self.rows_focus,
+        };
+        window.focus(target, cx);
         self.diff_focused = false;
         self.drag = None;
         self.set_diff_closed(true, cx);
@@ -81,11 +99,11 @@ impl RepositoryView {
     }
 
     fn set_diff_closed(&mut self, closed: bool, cx: &mut Context<Self>) {
+        self.diff_pane_touched = true;
         if self.diff_closed == closed {
             return;
         }
         self.diff_closed = closed;
-        self.diff_pane_touched = true;
         self.persist_diff_pane(cx);
         cx.notify();
     }

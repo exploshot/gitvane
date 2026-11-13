@@ -1203,7 +1203,7 @@ pub enum RepositorySurfaceTab {
     Changes,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryPaneLayout {
     pub explorer_width: u32,
@@ -1332,9 +1332,9 @@ struct DiffPaneLayoutPatch {
 impl WorktreeViewPatch {
     pub fn diff_pane(
         worktree_path: String,
-        diff_height: u32,
-        diff_closed: bool,
+        layout: &RepositoryPaneLayout,
     ) -> Result<Self, shared_errors::Error> {
+        let RepositoryPaneLayout { diff_height, diff_closed, .. } = *layout;
         let layout = serde_json::to_value(DiffPaneLayoutPatch { diff_height, diff_closed })
             .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
         Ok(Self {

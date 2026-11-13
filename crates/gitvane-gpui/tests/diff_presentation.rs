@@ -16,8 +16,9 @@ use gitvane_gpui::organisms::{
 };
 use gitvane_gpui::theme;
 use gpui::{
-    Context, Entity, FocusHandle, IntoElement, ParentElement, Render, ScrollHandle, Styled,
-    TestAppContext, VisualTestContext, Window, div, point, px, rgb, transparent_black,
+    Context, Entity, FocusHandle, IntoElement, KeyUpEvent, Keystroke, ParentElement, Render,
+    ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div, point, px, rgb,
+    transparent_black,
 };
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
@@ -406,6 +407,8 @@ fn the_close_control_is_a_tab_stop_that_the_enter_key_activates() {
     let close_focus = host.read_with(&*window, |host, _| host.close_focus.clone());
     assert!(close_focus.tab_stop);
     window.update(|window, cx| window.focus(&close_focus, cx));
+    support::redraw(window);
     window.simulate_keystrokes("enter");
+    window.simulate_event(KeyUpEvent { keystroke: Keystroke::parse("enter").expect("keystroke") });
     assert_eq!(closes.get(), 1);
 }

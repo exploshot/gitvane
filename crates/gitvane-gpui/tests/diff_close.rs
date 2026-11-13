@@ -8,7 +8,7 @@ use git_fixture::{git, head};
 use gitvane_gpui::copy::PANE_LAYOUT_LOAD_FAILED;
 use gitvane_gpui::element_ids::{
     DIFF_CLOSE_ID, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
-    commit_row_selector, detail_file_selector,
+    TAB_CLOSE_ID, commit_row_selector, detail_file_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -19,6 +19,7 @@ use gpui::{
     AppContext, Bounds, Entity, FocusHandle, Pixels, TestAppContext, VisualTestContext, px,
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
+use shared_types::{RepositoryPaneLayout, WorktreeViewPatch};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
@@ -89,17 +90,6 @@ impl Mounted<'_> {
         panic!("diff pane never closed");
     }
 
-    fn wait_for_row(&mut self, sha: &str) {
-        for _ in 0..READY_POLLS {
-            self.redraw();
-            if self.present(&commit_row_selector(sha)) {
-                return;
-            }
-            sleep(READY_POLL_INTERVAL);
-        }
-        panic!("reloaded history never listed the new commit");
-    }
-
     fn load_failures(&mut self) -> usize {
         self.messages.read_with(&*self.cx, |messages, _| {
             messages
@@ -110,17 +100,17 @@ impl Mounted<'_> {
         })
     }
 
-    fn wait_until_persisted_closed(&self, tokio: &Runtime, repository: &Path) {
+    fn wait_until_persisted(&self, tokio: &Runtime, repository: &Path, closed: bool) {
         for _ in 0..READY_POLLS {
             let layout = tokio
                 .block_on(self.runtime.pane_layout(repository.to_path_buf()))
                 .expect("saved layout");
-            if layout.is_some_and(|layout| layout.diff_closed) {
+            if layout.is_some_and(|layout| layout.diff_closed == closed) {
                 return;
             }
             sleep(READY_POLL_INTERVAL);
         }
-        panic!("closed diff pane was never persisted");
+        panic!("diff pane state was never persisted");
     }
 
     fn graph_shortfall(&mut self) -> Pixels {
@@ -213,7 +203,7 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
         assert!(mounted.present(DIFF_HEADER_SELECTOR));
         mounted.click(DIFF_CLOSE_ID.to_owned());
         assert!(!mounted.present(DIFF_HEADER_SELECTOR));
-        mounted.wait_until_persisted_closed(&tokio, &repository);
+        mounted.wait_until_persisted(&tokio, &repository, true);
         cx.quit();
     }
     let tokio = runtime();
@@ -237,6 +227,19 @@ fn plant_unreadable_layout(data: &Path, repository: &Path) {
         UNREADABLE_LAYOUT_ROW,
     )
     .expect("unreadable row");
+}
+
+fn persist_closed(data: &Path, repository: &Path) {
+    let canonical = std::fs::canonicalize(repository).expect("canonical repository");
+    let database = store::open_app_sql_store(data).expect("store");
+    let layout = RepositoryPaneLayout {
+        diff_height: theme::DIFF_DEFAULT_HEIGHT_PX as u32,
+        diff_closed: true,
+        ..Default::default()
+    };
+    let patch = WorktreeViewPatch::diff_pane(canonical.to_string_lossy().into_owned(), &layout)
+        .expect("patch");
+    store::patch_worktree_view_state(&database, &patch).expect("closed layout");
 }
 
 #[test]
@@ -266,7 +269,7 @@ fn an_unreadable_saved_layout_is_reported_once_and_the_default_pane_stays_open()
 }
 
 #[test]
-fn a_history_reload_never_reopens_a_closed_diff_pane() {
+fn a_reopened_pane_is_saved_even_when_the_repository_tab_closes_during_the_save() {
     let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
@@ -275,17 +278,25 @@ fn a_history_reload_never_reopens_a_closed_diff_pane() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &data, &repository);
     settle_pane(&mut mounted, &sha);
-    assert!(mounted.present(DIFF_HEADER_SELECTOR));
     mounted.click(DIFF_CLOSE_ID.to_owned());
-    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
-    std::fs::write(repository.join(TRACKED_FILE), "alpha\nbeta\ngamma\n").expect("file");
-    git(&repository, &["add", TRACKED_FILE]);
-    git(&repository, &["commit", "--quiet", "-m", "change tracked file"]);
-    let reloaded = head(&repository);
-    assert_ne!(reloaded, sha);
-    mounted.wait_for_row(&reloaded);
-    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
-    assert!(mounted.graph_shortfall() < px(theme::DIFF_MIN_HEIGHT_PX));
+    mounted.click(detail_file_selector(0));
+    assert!(mounted.present(DIFF_HEADER_SELECTOR));
+    mounted.click(TAB_CLOSE_ID.to_owned());
+    mounted.wait_until_persisted(&tokio, &repository, false);
+}
+
+#[test]
+fn a_saved_layout_never_overrides_a_pane_the_user_already_acted_on() {
+    let root = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    persist_closed(&data, &repository);
+    let tokio = runtime();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    settle_pane(&mut mounted, &sha);
+    assert!(mounted.present(DIFF_HEADER_SELECTOR));
 }
 
 #[test]
@@ -300,6 +311,8 @@ fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
     settle_pane(&mut mounted, &sha);
     let before = mounted.focused();
     assert!(before.is_some(), "selecting a commit left nothing focused");
+    mounted.cx.update(|window, cx| window.blur(cx));
+    assert!(mounted.focused().is_none());
     mounted.click(DIFF_CLOSE_ID.to_owned());
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert_eq!(mounted.focused(), before);

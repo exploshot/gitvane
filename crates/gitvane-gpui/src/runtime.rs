@@ -600,7 +600,12 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let worktree_path = repository_text(&path)?.to_owned();
             let store = session.store();
-            let patch = shared_types::WorktreeViewPatch::diff_pane(worktree_path, height, closed)?;
+            let layout = shared_types::RepositoryPaneLayout {
+                diff_height: height,
+                diff_closed: closed,
+                ..Default::default()
+            };
+            let patch = shared_types::WorktreeViewPatch::diff_pane(worktree_path, &layout)?;
             run_blocking(PANE_LAYOUT_OPERATION, move || {
                 store::patch_worktree_view_state(&store, &patch)
             })

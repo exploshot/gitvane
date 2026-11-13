@@ -48,17 +48,17 @@ impl PreviewHost {
         Self { store, directory, service: Mutex::new(None) }
     }
 
-    pub fn service(&self, dashboard: &DashboardSession) -> Result<Arc<PreviewService>> {
+    pub fn service(&self, dashboard: &DashboardSession) -> Result<Option<Arc<PreviewService>>> {
         let mut slot = self
             .service
             .lock()
             .map_err(|_| Error::Ipc { detail: PREVIEW_LOCK_POISONED.to_owned() })?;
         if let Some(service) = slot.as_ref() {
-            return Ok(Arc::clone(service));
+            return Ok(Some(Arc::clone(service)));
         }
-        let (resources, cacheable) = match discover_packaged_resource_directory() {
-            Ok(resources) => (resources, true),
-            Err(Error::MicroVmRefused { .. }) => (None, false),
+        let resources = match discover_packaged_resource_directory() {
+            Ok(resources) => resources,
+            Err(Error::MicroVmRefused { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
         let service = Arc::new(
@@ -69,10 +69,8 @@ impl PreviewHost {
             )
             .with_repository_scope(dashboard.repository_scope()),
         );
-        if cacheable {
-            *slot = Some(Arc::clone(&service));
-        }
-        Ok(service)
+        *slot = Some(Arc::clone(&service));
+        Ok(Some(service))
     }
 }
 

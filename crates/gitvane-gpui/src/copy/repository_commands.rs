@@ -38,6 +38,20 @@ pub const PUSH_HINT: &str =
 pub const PULL_UP_TO_DATE: &str = "Already up to date";
 pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
+pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
+pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
+
+pub fn pull_upstream(upstream: &str) -> String {
+    format!("Upstream: {upstream}")
+}
+
+pub fn pull_previous(oid: &str) -> String {
+    format!("Previous: {oid}")
+}
+
+pub fn pull_target(oid: &str) -> String {
+    format!("Target: {oid}")
+}
 pub const PULL_REFUSED: &str = "Pull refused";
 pub const REFUSAL_MISSING_UPSTREAM: &str = "the branch has no upstream";
 pub const REFUSAL_DETACHED_HEAD: &str = "HEAD is detached";

@@ -106,6 +106,7 @@ mod operations;
 mod pull_requests;
 mod ref_menu;
 mod settings;
+mod sidebar;
 mod stack;
 mod submodules;
 mod workers;
@@ -212,6 +213,7 @@ pub struct RepositoryView {
     sidebar: SplitLayout,
     sidebar_scroll: ScrollHandle,
     collapsed_sections: HashSet<RefSectionKind>,
+    collapsed_folders: HashSet<String>,
     inspector: SplitLayout,
     diff_height: f32,
     diff_height_saved: f32,
@@ -358,6 +360,7 @@ impl RepositoryView {
             sidebar: SplitLayout::new(SplitSide::Sidebar),
             sidebar_scroll: ScrollHandle::new(),
             collapsed_sections: HashSet::new(),
+            collapsed_folders: HashSet::new(),
             inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
@@ -3258,6 +3261,7 @@ impl RepositoryView {
         let sections = sidebar_sections(data, &self.filter);
         let new_branch_entity = entity.clone();
         let section_entity = entity.clone();
+        let handlers = self.sidebar_handlers(cx);
         let actions = SidebarActions {
             select: on_select,
             context: on_ref_context,
@@ -3270,6 +3274,10 @@ impl RepositoryView {
             toggle_section: Rc::new(move |kind: RefSectionKind, cx: &mut App| {
                 section_entity.update(cx, |view, cx| view.toggle_section(kind, cx))
             }),
+            toggle_folder: handlers.toggle_folder,
+            fetch_remote: handlers.fetch_remote,
+            fetch_all: handlers.fetch_all,
+            open_settings: handlers.open_settings,
         };
         let chip = HeadChip::of(data, self.working.change_count());
         let name = self.path.file_name().map(|name| name.to_string_lossy());
@@ -3283,6 +3291,9 @@ impl RepositoryView {
                 layout: &self.sidebar,
                 scroll: &self.sidebar_scroll,
                 collapsed_sections: &self.collapsed_sections,
+                collapsed_folders: &self.collapsed_folders,
+                can_fetch: self.can_fetch_remotes(),
+                can_open_settings: true,
             },
             &actions,
         );

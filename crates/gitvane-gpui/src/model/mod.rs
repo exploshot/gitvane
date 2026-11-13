@@ -39,6 +39,7 @@ mod model_form;
 mod operations;
 mod pull_requests;
 mod rebase;
+mod ref_folders;
 mod remote_host;
 mod remote_workers;
 mod repository;
@@ -177,6 +178,7 @@ pub use pull_requests::{
     filter_label, is_browsable, notice_text, updated_ago,
 };
 pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid};
+pub use ref_folders::{RefEntry, RefFolder, fold_rows, folder_scope};
 pub use remote_host::{RemoteHostState, RemoteHostView, remote_host_section};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
@@ -191,7 +193,8 @@ pub use repository::{
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, RepositoryShortcut, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, command_unavailable, default_remote_name, policy_label, remote_host_label,
+    ToolbarReadiness, command_unavailable, default_remote_name, policy_label, pull_job_id,
+    remote_host_label,
 };
 pub use repository_pull_requests::{
     LinkedView, LocalRowView, RepositoryPullRequestsAction, RepositoryPullRequestsBody,

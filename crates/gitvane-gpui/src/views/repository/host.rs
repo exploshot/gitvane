@@ -83,6 +83,10 @@ impl RepositoryView {
                 move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_sidebar(cx))
             }),
             new_branch: Rc::new(|_: &mut App| {}),
+            toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
+            fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
+            fetch_all: Rc::new(|_: &mut App| {}),
+            open_settings: Rc::new(|_: &mut App| {}),
             toggle_section: Rc::new({
                 let entity = entity.clone();
                 move |kind: RefSectionKind, cx: &mut App| {
@@ -102,6 +106,9 @@ impl RepositoryView {
                 layout: &self.sidebar,
                 scroll: &self.sidebar_scroll,
                 collapsed_sections: &self.collapsed_sections,
+                collapsed_folders: &self.collapsed_folders,
+                can_fetch: false,
+                can_open_settings: false,
             },
             &actions,
         );

@@ -13,7 +13,7 @@ use workspace_runtime::profile_writer::derive_profile_writer_state;
 use crate::atoms::edited_query;
 use crate::copy;
 use crate::element_ids::{JOBS_PANEL_SELECTOR, KEY_ESCAPE};
-use crate::jobs::BackgroundJobs;
+use crate::jobs::{BackgroundJobs, JobCanceller};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{group_messages, unread_rows};
 use crate::molecules::{MessagesTrigger, messages_trigger, profile_writer_badge};
@@ -317,9 +317,12 @@ impl Render for StatusFooter {
             )
             .into_any_element(),
         };
+        let jobs_entity = self.jobs.clone();
+        let cancel_job: JobCanceller =
+            Rc::new(move |id, cx: &mut App| jobs_entity.update(cx, |jobs, cx| jobs.cancel(id, cx)));
         let jobs = self.jobs.read(cx);
         let jobs_panel_element = self.jobs_popover.open.then(|| {
-            jobs_panel(jobs)
+            jobs_panel(jobs, &cancel_job)
                 .id(JOBS_PANEL_SELECTOR)
                 .track_focus(&self.jobs_popover.panel_focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {

@@ -105,18 +105,21 @@ fn command_run_button(
 ) -> Stateful<Div> {
     let run_id = command_run_id(kind.slug());
     let label = kind.label();
-    let glyph = if state.readiness.running == Some(kind) {
-        IconName::LoaderCircle
+    let cancelling = kind == CommandKind::Pull && state.readiness.running == Some(kind);
+    let (glyph, shown, action, enabled) = if cancelling {
+        (IconName::X, copy::COMMAND_CANCEL_PULL, CommandAction::CancelPull, true)
+    } else if state.readiness.running == Some(kind) {
+        (IconName::LoaderCircle, label, CommandAction::Run(kind), false)
     } else {
-        command_glyph(kind)
+        (command_glyph(kind), label, CommandAction::Run(kind), state.readiness.idle())
     };
     let button = control_button(
         run_id.clone(),
         glyph,
-        Some(SharedString::from(label)),
-        tooltip(label, Some(kind.shortcut_id()), state),
-        state.readiness.idle(),
-        action_click(on_action, CommandAction::Run(kind)),
+        Some(SharedString::from(shown)),
+        tooltip(shown, Some(kind.shortcut_id()), state),
+        enabled,
+        action_click(on_action, action),
     )
     .debug_selector({
         let id = run_id.clone();

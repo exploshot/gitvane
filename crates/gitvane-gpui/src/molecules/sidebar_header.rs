@@ -3,15 +3,26 @@ use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, px, rgb}
 
 use crate::atoms::{IconButtonKind, IconName, icon_button};
 use crate::copy;
-use crate::element_ids::{SIDEBAR_HEADER_SELECTOR, SIDEBAR_NEW_BRANCH_ID, SIDEBAR_TOGGLE_ID};
+use crate::element_ids::{
+    SIDEBAR_FETCH_ALL_ID, SIDEBAR_HEADER_SELECTOR, SIDEBAR_NEW_BRANCH_ID, SIDEBAR_SETTINGS_ID,
+    SIDEBAR_TOGGLE_ID,
+};
 use crate::theme;
+
+pub type HeaderClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+pub struct HeaderButton {
+    pub enabled: bool,
+    pub on_click: HeaderClick,
+}
 
 pub fn sidebar_header(
     name: Option<&str>,
     collapsed: bool,
-    can_create_branch: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_new_branch: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    new_branch: HeaderButton,
+    fetch_all: HeaderButton,
+    settings: HeaderButton,
 ) -> Div {
     let (chevron, label) = if collapsed {
         (IconName::ChevronRight, copy::SIDEBAR_EXPAND)
@@ -46,12 +57,38 @@ pub fn sidebar_header(
                         .font_weight(FontWeight::SEMIBOLD)
                         .children(name.map(|name| SharedString::from(name.to_owned()))),
                 )
-                .child(icon_button(
+                .child(header_button(
+                    SIDEBAR_FETCH_ALL_ID,
+                    IconName::Download,
+                    copy::SIDEBAR_FETCH_ALL,
+                    fetch_all,
+                ))
+                .child(header_button(
                     SIDEBAR_NEW_BRANCH_ID,
                     IconName::Plus,
                     copy::SIDEBAR_NEW_BRANCH,
-                    IconButtonKind::Compact { enabled: can_create_branch },
-                    on_new_branch,
+                    new_branch,
+                ))
+                .child(header_button(
+                    SIDEBAR_SETTINGS_ID,
+                    IconName::Settings,
+                    copy::SIDEBAR_SETTINGS,
+                    settings,
                 ))
         })
+}
+
+fn header_button(
+    id: &'static str,
+    name: IconName,
+    label: &'static str,
+    button: HeaderButton,
+) -> impl IntoElement {
+    icon_button(
+        id,
+        name,
+        label,
+        IconButtonKind::Compact { enabled: button.enabled },
+        button.on_click,
+    )
 }

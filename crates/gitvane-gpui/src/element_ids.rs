@@ -320,7 +320,16 @@ pub const PALETTE_EMPTY_SELECTOR: &str = "command-palette-empty";
 const PALETTE_ROW_PREFIX: &str = "command-palette-row-";
 const JOB_ROW_PREFIX: &str = "job-row-";
 const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
+const JOB_CANCEL_PREFIX: &str = "job-cancel-";
 const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
+
+pub fn job_cancel_id(id: u64) -> SharedString {
+    SharedString::from(format!("{JOB_CANCEL_PREFIX}{id}"))
+}
+
+pub fn job_cancel_selector(id: u64) -> String {
+    format!("{JOB_CANCEL_PREFIX}{id}")
+}
 
 pub fn job_row_selector(id: u64) -> String {
     format!("{JOB_ROW_PREFIX}{id}")
@@ -1338,4 +1347,25 @@ pub fn commit_card_copy_selector(text: &str) -> String {
 
 pub fn commit_card_ref_selector(id: &str) -> String {
     format!("{COMMIT_CARD_REF_PREFIX}{id}")
+}
+
+const REF_FOLDER_PREFIX: &str = "ref-folder-";
+const REMOTE_FETCH_PREFIX: &str = "remote-fetch-";
+pub const SIDEBAR_FETCH_ALL_ID: &str = "sidebar-fetch-all";
+pub const SIDEBAR_SETTINGS_ID: &str = "sidebar-settings";
+
+pub fn ref_folder_selector(key: &str) -> String {
+    format!("{REF_FOLDER_PREFIX}{key}")
+}
+
+pub fn ref_folder_id(key: &str) -> SharedString {
+    SharedString::from(ref_folder_selector(key))
+}
+
+pub fn remote_fetch_selector(remote: &str) -> String {
+    format!("{REMOTE_FETCH_PREFIX}{remote}")
+}
+
+pub fn remote_fetch_id(remote: &str) -> SharedString {
+    SharedString::from(remote_fetch_selector(remote))
 }

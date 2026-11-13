@@ -1,0 +1,75 @@
+use std::collections::HashSet;
+
+use super::repository::RefRowView;
+
+const FOLDER_SEPARATOR: char = '/';
+const SCOPE_SEPARATOR: &str = "\u{1f}";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefFolder {
+    pub key: String,
+    pub name: String,
+    pub depth: usize,
+    pub expanded: bool,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefEntry {
+    Folder(RefFolder),
+    Leaf { row: RefRowView, depth: usize },
+}
+
+pub fn folder_scope(section: &str, heading: Option<&str>) -> String {
+    format!("{section}{SCOPE_SEPARATOR}{}", heading.unwrap_or_default())
+}
+
+pub fn fold_rows(scope: &str, rows: &[RefRowView], collapsed: &HashSet<String>) -> Vec<RefEntry> {
+    let items: Vec<(&str, &RefRowView)> =
+        rows.iter().map(|row| (row.label.as_str(), row)).collect();
+    let mut entries = Vec::new();
+    fold_level(scope, "", 0, &items, collapsed, &mut entries);
+    entries
+}
+
+fn fold_level(
+    scope: &str,
+    prefix: &str,
+    depth: usize,
+    items: &[(&str, &RefRowView)],
+    collapsed: &HashSet<String>,
+    entries: &mut Vec<RefEntry>,
+) {
+    let mut folders: Vec<(&str, Vec<(&str, &RefRowView)>)> = Vec::new();
+    let mut leaves = Vec::new();
+    for &(rest, row) in items {
+        match rest.split_once(FOLDER_SEPARATOR) {
+            Some((head, tail)) if !head.is_empty() && !tail.is_empty() => {
+                match folders.iter_mut().find(|(name, _)| *name == head) {
+                    Some((_, members)) => members.push((tail, row)),
+                    None => folders.push((head, vec![(tail, row)])),
+                }
+            }
+            _ => leaves.push((rest, row)),
+        }
+    }
+    for (name, members) in folders {
+        let path = format!("{prefix}{name}{FOLDER_SEPARATOR}");
+        let key = format!("{scope}{SCOPE_SEPARATOR}{path}");
+        let expanded = !collapsed.contains(&key);
+        entries.push(RefEntry::Folder(RefFolder {
+            key,
+            name: name.to_owned(),
+            depth,
+            expanded,
+            count: members.len(),
+        }));
+        if expanded {
+            fold_level(scope, &path, depth + 1, &members, collapsed, entries);
+        }
+    }
+    entries.extend(leaves.into_iter().map(|(rest, row)| RefEntry::Leaf {
+        row: RefRowView { label: rest.to_owned(), ..row.clone() },
+        depth,
+    }));
+}

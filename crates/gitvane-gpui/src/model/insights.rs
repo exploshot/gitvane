@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
@@ -12,9 +13,9 @@ use crate::element_ids::{
     INSIGHTS_PRESET_ALL_SLUG,
 };
 use crate::theme;
+use workspace_runtime::repository_insights::{MAX_RANGE_DAYS, period_start};
 
 pub const DAY_SECONDS: i64 = 86_400;
-pub const HISTORY_DAYS: i64 = 36_600;
 pub const CALENDAR_DAYS: i64 = 366;
 pub const CALENDAR_CELLS: usize = CALENDAR_DAYS as usize;
 pub const SELECTION_LIMIT: u32 = 200;
@@ -28,6 +29,7 @@ const WEEK_LAST_OFFSET: i64 = 6;
 const UNIX_EPOCH_DAYS_FROM_CE: i64 = 719_163;
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const QUIET_DAY_COMMITS: u64 = 0;
+const QUIET_PERIOD: (u64, u64, u64) = (0, 0, 0);
 const PRESET_MONTH_DAYS: i64 = 30;
 const PRESET_QUARTER_DAYS: i64 = 90;
 const PRESET_YEAR_DAYS: i64 = 365;
@@ -64,7 +66,7 @@ impl InsightsPreset {
             Self::Month => PRESET_MONTH_DAYS,
             Self::Quarter => PRESET_QUARTER_DAYS,
             Self::Year => PRESET_YEAR_DAYS,
-            Self::All => HISTORY_DAYS,
+            Self::All => MAX_RANGE_DAYS,
         }
     }
 
@@ -119,6 +121,20 @@ enum Range {
     Custom { from: i64, through: i64 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LoadedWindow {
+    from: i64,
+    through: i64,
+    grouping: ActivityGrouping,
+    full_history: bool,
+}
+
+#[derive(Debug)]
+struct Loaded {
+    window: LoadedWindow,
+    activity: RepositoryActivity,
+}
+
 #[derive(Debug)]
 pub struct InsightsModel {
     open: bool,
@@ -129,8 +145,9 @@ pub struct InsightsModel {
     pick: Option<InsightsPick>,
     match_pages: u32,
     largest_limit: usize,
-    activity: Option<RepositoryActivity>,
-    settled: bool,
+    loaded: Option<Loaded>,
+    pending: Option<LoadedWindow>,
+    failed: bool,
     generation: u64,
 }
 
@@ -145,8 +162,9 @@ impl Default for InsightsModel {
             pick: None,
             match_pages: 1,
             largest_limit: LARGEST_INITIAL_LIMIT,
-            activity: None,
-            settled: false,
+            loaded: None,
+            pending: None,
+            failed: false,
             generation: 0,
         }
     }
@@ -172,7 +190,7 @@ pub fn parse_day(text: &str) -> Option<i64> {
     NaiveDate::parse_from_str(text.trim(), DATE_FORMAT).ok().map(day_from_date)
 }
 
-fn period_through(start: i64, grouping: ActivityGrouping) -> Option<i64> {
+pub fn period_through(start: i64, grouping: ActivityGrouping) -> Option<i64> {
     match grouping {
         ActivityGrouping::Day => Some(start),
         ActivityGrouping::Week => Some(start + WEEK_LAST_OFFSET),
@@ -373,7 +391,7 @@ impl InsightsModel {
 
     fn bounds(&self, today: i64) -> (i64, i64) {
         match self.range {
-            Range::Preset(preset) => (today - preset.days(), today),
+            Range::Preset(preset) => (today - preset.days() + 1, today),
             Range::Custom { from, through } => (from, through),
         }
     }
@@ -423,45 +441,70 @@ impl InsightsModel {
         self.open && generation == self.generation
     }
 
-    pub fn begin_load(&mut self) -> u64 {
+    fn window(&self, today: i64) -> LoadedWindow {
+        let (from, through) = self.bounds(today);
+        LoadedWindow {
+            from,
+            through,
+            grouping: self.grouping,
+            full_history: matches!(self.range, Range::Preset(InsightsPreset::All)),
+        }
+    }
+
+    pub fn begin_load(&mut self, today: i64) -> u64 {
         self.generation += 1;
+        self.pending = Some(self.window(today));
         self.generation
     }
 
-    pub fn apply(&mut self, generation: u64, activity: Option<RepositoryActivity>) -> bool {
-        if !self.open || generation != self.generation {
+    pub fn apply(&mut self, generation: u64, activity: RepositoryActivity) -> bool {
+        if !self.is_current(generation) {
             return false;
         }
-        self.activity = activity;
-        self.settled = true;
+        self.loaded = self.pending.map(|window| Loaded { window, activity });
+        self.failed = false;
+        true
+    }
+
+    pub fn fail(&mut self, generation: u64) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        self.loaded = None;
+        self.failed = true;
         true
     }
 
     pub fn needs_poll(&self) -> bool {
         matches!(
-            self.activity,
+            self.loaded.as_ref().map(|loaded| &loaded.activity),
             Some(RepositoryActivity::Building)
                 | Some(RepositoryActivity::Ready { is_complete: false, .. })
         )
     }
 
     pub fn body(&self, today: i64) -> InsightsBody {
-        match &self.activity {
-            None if self.settled => InsightsBody::Notice(copy::INSIGHTS_EMPTY),
-            None | Some(RepositoryActivity::Building) => InsightsBody::Loading,
-            Some(RepositoryActivity::Unavailable { reason }) => {
+        match self.loaded.as_ref() {
+            None if self.failed => InsightsBody::Notice(copy::INSIGHTS_FAILED),
+            None => InsightsBody::Loading,
+            Some(Loaded { activity: RepositoryActivity::Building, .. }) => InsightsBody::Loading,
+            Some(Loaded { activity: RepositoryActivity::Unavailable { reason }, .. }) => {
                 InsightsBody::Notice(unavailable_line(*reason))
             }
-            Some(RepositoryActivity::Ready {
-                indexed_count,
-                is_complete,
-                lines_complete,
-                calendar,
-                punch_card,
-                volume,
-                largest,
-                matches,
-                ..
+            Some(Loaded {
+                window,
+                activity:
+                    RepositoryActivity::Ready {
+                        indexed_count,
+                        is_complete,
+                        lines_complete,
+                        calendar,
+                        punch_card,
+                        volume,
+                        largest,
+                        matches,
+                        ..
+                    },
             }) => {
                 let commits: u64 = calendar.iter().map(|day| day.commits).sum();
                 if commits == 0 && *is_complete {
@@ -470,9 +513,9 @@ impl InsightsModel {
                 InsightsBody::Ready(Box::new(InsightsReady {
                     progress: (!is_complete).then(|| copy::insights_progress(*indexed_count)),
                     stats: stat_tiles(calendar, commits, *lines_complete),
-                    calendar: self.calendar_grid(calendar, today),
+                    calendar: self.calendar_grid(calendar, window),
                     punch: self.punch_cells(punch_card),
-                    volume: self.volume_bars(volume),
+                    volume: self.volume_bars(volume, window),
                     largest: largest.iter().take(self.largest_limit).map(commit_line).collect(),
                     largest_more: largest.len() > self.largest_limit,
                     selection: self.selection_label(today),
@@ -488,9 +531,9 @@ impl InsightsModel {
     fn calendar_grid(
         &self,
         calendar: &[ActivityDay],
-        today: i64,
+        window: &LoadedWindow,
     ) -> Vec<Vec<Option<CalendarCell>>> {
-        let (_, through) = self.bounds(today);
+        let through = window.through;
         let start = through - (CALENDAR_DAYS - 1);
         let peak_day = calendar.iter().map(|day| day.commits).fold(0, u64::max);
         let picked_day = match self.pick {
@@ -544,7 +587,15 @@ impl InsightsModel {
             .collect()
     }
 
-    fn volume_bars(&self, volume: &[ActivityVolume]) -> Vec<BarCell> {
+    fn volume_bars(&self, volume: &[ActivityVolume], window: &LoadedWindow) -> Vec<BarCell> {
+        let LoadedWindow { from, through, grouping, full_history } = *window;
+        let first_day = if full_history {
+            volume.iter().map(|period| period.start_day).min()
+        } else {
+            Some(from)
+        };
+        let by_start: HashMap<i64, &ActivityVolume> =
+            volume.iter().map(|period| (period.start_day, period)).collect();
         let picked_period = match self.pick {
             Some(InsightsPick::Period(start)) => Some(start),
             _ => None,
@@ -552,16 +603,24 @@ impl InsightsModel {
         let peak_commits = volume.iter().map(|period| period.commits).fold(0, u64::max);
         let peak_lines =
             volume.iter().map(|period| period.additions + period.deletions).fold(0, u64::max);
-        volume
-            .iter()
-            .map(|period| BarCell {
-                start_day: period.start_day,
-                commits_fraction: fraction(period.commits, peak_commits),
-                additions_fraction: fraction(period.additions, peak_lines),
-                deletions_fraction: fraction(period.deletions, peak_lines),
-                selected: picked_period == Some(period.start_day),
-            })
-            .collect()
+        std::iter::successors(first_day.map(|day| period_start(day, grouping)), |&start| {
+            period_through(start, grouping).map(|last| last + 1)
+        })
+        .take_while(|&start| start <= through)
+        .map(|start| {
+            let (commits, additions, deletions) = match by_start.get(&start) {
+                Some(period) => (period.commits, period.additions, period.deletions),
+                None => QUIET_PERIOD,
+            };
+            BarCell {
+                start_day: start,
+                commits_fraction: fraction(commits, peak_commits),
+                additions_fraction: fraction(additions, peak_lines),
+                deletions_fraction: fraction(deletions, peak_lines),
+                selected: picked_period == Some(start),
+            }
+        })
+        .collect()
     }
 
     fn selection_label(&self, today: i64) -> Option<String> {

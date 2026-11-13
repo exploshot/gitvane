@@ -69,8 +69,9 @@ impl RepositoryView {
     }
 
     pub(super) fn load_insights(&mut self, tracked: bool, cx: &mut Context<Self>) {
-        let generation = self.insights.begin_load();
-        let query = self.insights.query(epoch_day(SystemTime::now()));
+        let today = epoch_day(SystemTime::now());
+        let generation = self.insights.begin_load(today);
+        let query = self.insights.query(today);
         let reading = self.runtime.activity(self.path.clone(), query);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -95,11 +96,14 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(activity) => {
-                if self.insights.apply(generation, Some(activity)) && self.insights.needs_poll() {
+                if self.insights.apply(generation, activity) && self.insights.needs_poll() {
                     self.schedule_insights_poll(generation, cx);
                 }
             }
-            Err(error) => self.report_operation_error(copy::INSIGHTS_FAILED, &error, cx),
+            Err(error) => {
+                self.insights.fail(generation);
+                self.report_operation_error(copy::INSIGHTS_FAILED, &error, cx);
+            }
         }
         cx.notify();
     }
@@ -138,6 +142,7 @@ impl RepositoryView {
         let FieldSpec { id, placeholder, read, write } = *spec;
         let target = focus.clone();
         search_field(id, read(&self.insights), placeholder, focus.is_focused(window))
+            .debug_selector(move || id.to_owned())
             .track_focus(focus)
             .on_mouse_down(
                 MouseButton::Left,

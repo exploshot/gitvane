@@ -428,10 +428,9 @@ fn split_step(
     if let Some(unchanged) = parents.iter().find(|parent| parent.tree_id() == tree_id) {
         return Ok(SplitStep::Done(Some(unchanged.id())));
     }
-    let message = commit.message().map_err(|_| Error::Git {
-        operation,
-        detail: SPLIT_MESSAGE_NOT_UTF8_REASON.to_string(),
-    })?;
+    let message = commit
+        .message()
+        .map_err(|_| Error::Git { operation, detail: SPLIT_MESSAGE_NOT_UTF8_REASON.to_string() })?;
     let tree = repo.find_tree(tree_id).map_err(|err| git_err(operation, err))?;
     let parent_refs: Vec<&Commit<'_>> = parents.iter().collect();
     repo.commit(None, &commit.author(), &commit.committer(), message, &tree, &parent_refs)

@@ -208,33 +208,33 @@ def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                   text=False, check=False):
     process = None
     outer_limited = False
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
     try:
-        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
         try:
             process = start_child(command, stdout=stdout, stderr=subprocess.PIPE,
                                   env=environment, cwd=cwd, text=text)
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-        timeout, outer_limited = bounded_probe_seconds()
-        stdout, stderr = process.communicate(timeout=timeout)
-        result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
-        if check:
-            result.check_returncode()
-        return result
-    except BaseException as error:
-        if process is not None:
-            try:
-                if isinstance(error, subprocess.TimeoutExpired) and outer_limited:
-                    log = SILENCE_LOG.get()
-                    if log is not None:
-                        verdict(log, RED, 'Gate silence bound expired during preflight')
-            finally:
-                stop_probe(process, error, outer_limited)
-        if isinstance(error, subprocess.TimeoutExpired) and (outer_limited or
-                (SILENCE_DEADLINE.get() is not None
-                 and time.monotonic() >= SILENCE_DEADLINE.get())):
-            raise GateSilenceTimeout('Gate silence bound expired during preflight') from error
-        raise
+            timeout, outer_limited = bounded_probe_seconds()
+            stdout, stderr = process.communicate(timeout=timeout)
+            result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            if check:
+                result.check_returncode()
+            return result
+        except BaseException as error:
+            if process is not None:
+                try:
+                    if isinstance(error, subprocess.TimeoutExpired) and outer_limited:
+                        log = SILENCE_LOG.get()
+                        if log is not None:
+                            verdict(log, RED, 'Gate silence bound expired during preflight')
+                finally:
+                    stop_probe(process, error, outer_limited)
+            if isinstance(error, subprocess.TimeoutExpired) and (outer_limited or
+                    (SILENCE_DEADLINE.get() is not None
+                     and time.monotonic() >= SILENCE_DEADLINE.get())):
+                raise GateSilenceTimeout('Gate silence bound expired during preflight') from error
+            raise
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def dagger_variable(name):

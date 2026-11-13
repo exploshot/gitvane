@@ -267,6 +267,7 @@ impl Mounted<'_> {
     }
 
     fn select_after_scrolling(&mut self, sha: &str) {
+        self.first_page();
         self.scroll_by(SCROLL_PIXELS);
         self.select(sha);
     }

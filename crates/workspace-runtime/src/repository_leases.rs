@@ -352,13 +352,13 @@ impl RepositoryLocalLeaseBackend {
             return Err(LeaseError::AuthorityRefused);
         }
         self.validate()?;
-        self.live_record_under_arbiter()
-    }
-    fn live_record_under_arbiter(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
         let recovery = repair_under_arbiter(self, true)?;
         if let Some(backup) = recovery.backup {
             report_reinitialization(backup);
         }
+        self.live_record_under_arbiter()
+    }
+    fn live_record_under_arbiter(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
         ensure_healthy(self)?;
         let Some((lock, state)) = optional_lock(self)? else {
             return Ok(None);

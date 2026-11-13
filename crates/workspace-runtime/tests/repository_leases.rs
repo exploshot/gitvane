@@ -5,10 +5,8 @@ use agents::{
     RepositoryLeaseHolder, RepositoryLeasePermit,
 };
 #[cfg(feature = "lease-test-support")]
-#[cfg(feature = "lease-test-support")]
 use std::io::BufRead;
 use std::io::{Read, Write};
-#[cfg(feature = "lease-test-support")]
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};

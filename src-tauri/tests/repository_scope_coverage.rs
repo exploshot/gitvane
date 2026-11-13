@@ -5710,6 +5710,43 @@ impl<'ast> Visit<'ast> for OrderedReadCalls {
     }
 }
 
+struct ParameterReadCalls<'variant> {
+    parameters: BTreeSet<String>,
+    variant: &'variant str,
+    found: bool,
+}
+impl<'variant> ParameterReadCalls<'variant> {
+    fn of(signature: &Signature, variant: &'variant str) -> Self {
+        let parameters = signature
+            .inputs
+            .iter()
+            .filter_map(|input| match input {
+                FnArg::Typed(typed) => match typed.pat.as_ref() {
+                    Pat::Ident(ident) => Some(ident.ident.to_string()),
+                    _ => None,
+                },
+                FnArg::Receiver(_) => None,
+            })
+            .collect();
+        Self { parameters, variant, found: false }
+    }
+}
+impl<'ast> Visit<'ast> for ParameterReadCalls<'_> {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(path) = call.func.as_ref()
+            && let Some(callee) = path.path.get_ident()
+            && self.parameters.contains(&callee.to_string())
+        {
+            for argument in &call.args {
+                let mut operation = OrderedReadCalls::default();
+                operation.visit_expr(argument);
+                self.found |= operation.variants.contains(self.variant);
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+}
+
 #[derive(Default)]
 struct ScheduledReadClosures {
     bodies: Vec<syn::Expr>,
@@ -5990,6 +6027,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     assert!(runtime_only.is_subset(&variants));
     assert!(runtime_only.is_disjoint(&operations));
     assert!(runtime_only.is_disjoint(&cli_only));
+    let mut proven_runtime_reads = BTreeSet::new();
     for (variant, command, source, helper) in RUNTIME_ONLY_READ_HELPERS {
         assert_eq!(command_names.get(variant), Some(&command.to_owned()));
         assert!(!covered.contains(command), "{variant} is not a GUI typed read");
@@ -5997,11 +6035,13 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         let reveal_helper = free_functions(&reveal)
             .remove(helper)
             .unwrap_or_else(|| panic!("runtime read helper {helper} missing from {source}"));
-        let mut reveal_calls = OrderedReadCalls::default();
-        reveal_calls.visit_block(&reveal_helper.block);
-        assert!(reveal_calls.variants.contains(variant), "{helper} must read {variant}");
-        assert!(reveal_calls.calls.iter().any(|call| call == "read"), "{helper}");
+        let mut read_calls = ParameterReadCalls::of(&reveal_helper.sig, variant);
+        read_calls.visit_block(&reveal_helper.block);
+        assert!(read_calls.found, "{helper} must call a read parameter with {variant}");
+        proven_runtime_reads.insert(variant);
     }
+    assert!(!proven_runtime_reads.is_empty(), "no runtime read helper was proven");
+    assert_eq!(proven_runtime_reads.len(), runtime_only.len());
     let target = parse("../crates/cli/src/target.rs");
     let local_diff = impl_method(&target, "Local", "read_diff_with_progress");
     assert!(history_call_names(&local_diff.block).contains("execute_read"));

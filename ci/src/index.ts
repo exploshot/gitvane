@@ -69,6 +69,9 @@ const TAURI_LINUX_TARGET_UNSUPPORTED = 'Native Linux Tauri builds support only a
 const TAURI_LINUX_BUNDLES = 'deb,appimage'
 const TAURI_CLI = '/src/node_modules/@tauri-apps/cli/tauri.js'
 const TAURI_STRUCTURAL_HELPER = 'gitvane-structural-helper'
+const SCOPE_AUDIT_PACKAGE = 'ngg'
+const SCOPE_AUDIT_TEST_TARGET = 'ngg_integration'
+const SCOPE_AUDIT_FILTER = 'repository_scope_coverage::'
 const TAURI_STRUCTURAL_HELPER_BUNDLE = `/src/src-tauri/binaries/${TAURI_STRUCTURAL_HELPER}`
 const TAURI_CLI_BUNDLE = `/src/src-tauri/binaries/${CLI_BINARY}`
 const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
@@ -1596,6 +1599,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
   }
 
+  private repositoryScopeAudit(clippied: Container): Container {
+    return this.rustTestContainer(clippied)
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', SCOPE_AUDIT_PACKAGE, '--test', SCOPE_AUDIT_TEST_TARGET, '--', SCOPE_AUDIT_FILTER])
+  }
+
   private laneGateSteps(clippied: Container, lane: LaneGate): Container {
     let steps = this.withStructuralHelper(this.rustTestContainer(clippied))
     for (const target of lane.testTargets) {
@@ -1643,7 +1651,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withEnvVariable('GITVANE_GV_BIN', `/e2e-output/${CLI_BINARY}`)
         .withEnvVariable('GITVANE_DAEMON_BIN', '/e2e-output/gitvane-daemon')
         .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests', pattern='test_gv_*_differential.py'); assert suite.countTestCases() >= 2, 'missing gv differential tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or bool(result.skipped))"])
-      : lane === undefined ? rust : this.laneGateSteps(rust, lane)
+      : lane === undefined ? this.repositoryScopeAudit(rust) : this.laneGateSteps(rust, lane)
     const runRust = async (): Promise<string> => {
       const preparedShards = rustTestShards
       const acceptance = acceptanceBase

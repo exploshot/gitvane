@@ -180,6 +180,7 @@ struct Inner {
     state: Mutex<State>,
     active_mutations: AtomicUsize,
     submitted_jobs: AtomicUsize,
+    read_epoch: AtomicUsize,
     mutations_drained: Notify,
     admission: Arc<Semaphore>,
     background_admission: Arc<Semaphore>,
@@ -233,6 +234,7 @@ struct Record {
     notify: Notify,
     result_notify: Notify,
     submitted_at: Instant,
+    epoch: usize,
 }
 
 struct AdmissionLease {
@@ -424,6 +426,7 @@ impl GitScheduler {
             inner: Arc::new(Inner {
                 active_mutations: AtomicUsize::new(0),
                 submitted_jobs: AtomicUsize::new(0),
+                read_epoch: AtomicUsize::new(0),
                 mutations_drained: Notify::new(),
                 admission: Arc::new(Semaphore::new(limits.admitted)),
                 background_admission: Arc::new(Semaphore::new(background_admission_capacity(
@@ -491,6 +494,10 @@ impl GitScheduler {
         };
         progress.job = job.clone();
         Ok(progress)
+    }
+
+    pub fn invalidate_reads(&self) {
+        self.inner.read_epoch.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn submitted_job_count(&self) -> usize {
@@ -1179,6 +1186,9 @@ impl GitScheduler {
                 };
                 report_slow_job(&record, queued, open, compute, serialize);
                 drop(permits);
+                if kind.is_mutation() {
+                    inner.read_epoch.fetch_add(1, Ordering::AcqRel);
+                }
                 finish(&inner, &record, &result)?;
                 if lock(&record.state)?.detached.contains(&submitted_job) {
                     return Err(cancelled_error(
@@ -1257,6 +1267,7 @@ impl GitScheduler {
     ) -> Result<RegisteredJob, Error> {
         let JobSubmission { kind, lane, interruption, repository, job, submitted_at } = submission;
         let mut state = lock(&self.inner.state)?;
+        let epoch = self.inner.read_epoch.load(Ordering::Acquire);
         if state.closed {
             return Err(ipc(CLOSED));
         }
@@ -1296,7 +1307,8 @@ impl GitScheduler {
                         && existing.repository == repository
                         && existing.kind == kind
                         && existing.result_type == result_type
-                        && existing.lane == lane)
+                        && existing.lane == lane
+                        && existing.epoch == epoch)
                         .then_some(existing)
                         .and_then(|existing| match lock(&existing.state) {
                             Ok(mut guard)
@@ -1460,6 +1472,7 @@ impl GitScheduler {
             notify: Notify::new(),
             result_notify: Notify::new(),
             submitted_at,
+            epoch,
             state: Mutex::new(RecordState {
                 admission: None,
                 admission_queued: false,

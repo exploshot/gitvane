@@ -343,6 +343,10 @@ impl DashboardSession {
             .ok_or_else(|| Error::RepositoryNotInSession { path: Some(path.to_path_buf()) })
     }
 
+    pub fn invalidate_reads(&self) {
+        self.scheduler.invalidate_reads();
+    }
+
     pub async fn read(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {
         execute_read(
             Arc::clone(&self.scope),

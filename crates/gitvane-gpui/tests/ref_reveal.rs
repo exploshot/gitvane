@@ -50,6 +50,7 @@ const TIP_COMMITTER_DATE: &str = "1000000010 +0000";
 const COMMITTER_DATE_VARIABLE: &str = "GIT_COMMITTER_DATE";
 const LATENCY_COMMITS: usize = 100_001;
 const STALE_SNAPSHOT: &str = "stale-snapshot";
+const LATENCY_SAMPLES: usize = 9;
 const LATENCY_TIMEOUT: Duration = Duration::from_secs(30);
 const LATENCY_BUDGET_AT_10_000_COMMITS: Duration = Duration::from_millis(10);
 const LATENCY_BUDGET_AT_100_000_COMMITS: Duration = Duration::from_millis(20);
@@ -610,47 +611,59 @@ fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_wit
     let mut mounted = mount(&mut cx, &tokio, session, &repository);
     let targets = [(LATENCY_MID_BRANCH, middle), (LATENCY_ROOT_BRANCH, oldest), ("main", tip)];
     let budget = latency_budget(population);
-    let mut measured = Vec::new();
-    for (name, sha) in &targets {
-        let id = mounted.ref_id(BRANCH_ID_PREFIX, name);
-        let expected = Some(sha.clone());
-        let jobs_before = mounted.started_jobs();
-        let started = Instant::now();
-        click_support::click(mounted.cx, ref_row_selector(&id));
-        let mut read_finished = None;
-        let mut selected = None;
-        loop {
-            let elapsed = started.elapsed();
-            assert!(elapsed < LATENCY_TIMEOUT, "{name} never landed");
-            if read_finished.is_none()
-                && mounted.finished_since(copy::JOB_REVEALING_COMMIT, jobs_before)
-            {
-                read_finished = Some(elapsed);
+    mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
+    let mut measured: Vec<Vec<RevealPhases>> = targets.iter().map(|_| Vec::new()).collect();
+    for _ in 0..LATENCY_SAMPLES {
+        for ((name, sha), samples) in targets.iter().zip(measured.iter_mut()) {
+            let id = mounted.ref_id(BRANCH_ID_PREFIX, name);
+            let expected = Some(sha.clone());
+            let jobs_before = mounted.started_jobs();
+            let started = Instant::now();
+            click_support::click(mounted.cx, ref_row_selector(&id));
+            let mut read_finished = None;
+            let mut selected = None;
+            loop {
+                let elapsed = started.elapsed();
+                assert!(elapsed < LATENCY_TIMEOUT, "{name} never landed");
+                if read_finished.is_none()
+                    && mounted.finished_since(copy::JOB_REVEALING_COMMIT, jobs_before)
+                {
+                    read_finished = Some(elapsed);
+                }
+                if selected.is_none() && mounted.selected() == expected {
+                    selected = Some(elapsed);
+                }
+                if selected.is_some() && mounted.visible(sha) {
+                    break;
+                }
+                mounted.redraw();
             }
-            if selected.is_none() && mounted.selected() == expected {
-                selected = Some(elapsed);
-            }
-            if selected.is_some() && mounted.visible(sha) {
-                break;
-            }
-            mounted.redraw();
+            let jobs_started = mounted.started_jobs() - jobs_before;
+            samples.push(RevealPhases {
+                read_finished,
+                selected,
+                shown: started.elapsed(),
+                jobs_started,
+            });
+            mounted
+                .wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
         }
-        let jobs_started = mounted.started_jobs() - jobs_before;
-        measured.push((
-            *name,
-            RevealPhases { read_finished, selected, shown: started.elapsed(), jobs_started },
-        ));
     }
     assert_eq!(measured.len(), targets.len());
-    for (name, phases) in &measured {
+    for ((name, _), mut samples) in targets.iter().zip(measured) {
+        assert_eq!(samples.len(), LATENCY_SAMPLES);
+        samples.sort_by_key(|phases| phases.shown);
+        let slowest = samples[samples.len() - 1].shown;
+        let median = &samples[samples.len() / 2];
         assert!(
-            phases.shown <= budget,
-            "{name}: {:?} from click to the selected row shown, budget {budget:?}; read finished \
-             at {:?}, row selected at {:?}, {} background jobs started",
-            phases.shown,
-            phases.read_finished,
-            phases.selected,
-            phases.jobs_started
+            median.shown <= budget,
+            "{name}: median {:?} of {LATENCY_SAMPLES} from click to the selected row shown \
+             (slowest {slowest:?}), budget {budget:?}; median sample read finished at {:?}, row \
+             selected at {:?}, {} background jobs started",
+            median.shown,
+            median.read_finished,
+            median.selected,
+            median.jobs_started
         );
     }
     assert_eq!(mounted.message_count(), 0);

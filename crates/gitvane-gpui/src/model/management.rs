@@ -168,7 +168,8 @@ pub enum ManagementAction {
     DropStash(usize),
     RemoveBranch(usize),
     ToggleHealthSelection(usize),
-    SetHealthBase(usize),
+    SetHealthBaseMenu(bool),
+    PickHealthBase(usize),
     OpenHealthGraph(usize),
     SetStaleDays,
     RemoveSelected,
@@ -300,11 +301,17 @@ struct HealthControls {
     base: Option<String>,
     stale_days: u32,
     selected: BTreeSet<String>,
+    base_menu: Option<Vec<(String, String)>>,
 }
 
 impl Default for HealthControls {
     fn default() -> Self {
-        Self { base: None, stale_days: DEFAULT_STALE_AFTER_DAYS, selected: BTreeSet::new() }
+        Self {
+            base: None,
+            stale_days: DEFAULT_STALE_AFTER_DAYS,
+            selected: BTreeSet::new(),
+            base_menu: None,
+        }
     }
 }
 
@@ -365,6 +372,7 @@ impl ManagementModel {
         self.clear_drafts();
         self.pending = None;
         self.consequence = None;
+        self.health.base_menu = None;
         match tab {
             ManagementTab::Submodules => self.inspection = None,
             ManagementTab::Worktrees => self.leases = None,
@@ -387,6 +395,7 @@ impl ManagementModel {
             hygiene: self.hygiene.take(),
             health: HealthControls {
                 selected: BTreeSet::new(),
+                base_menu: None,
                 ..std::mem::take(&mut self.health)
             },
             ..Self::default()
@@ -489,19 +498,43 @@ impl ManagementModel {
         Ok(())
     }
 
-    pub fn choose_base(&mut self, index: usize, branches: &[BranchRef]) -> bool {
-        let name = self.health_row_at(index).map(|row| row.branch_name.as_str());
-        let full_name = branches
-            .iter()
-            .find(|branch| {
-                matches!(branch.kind, RefKind::LocalBranch) && Some(branch.name.as_str()) == name
-            })
-            .map(|branch| branch.full_name.clone());
-        let chosen = full_name.is_some();
-        if chosen {
-            self.health.base = full_name;
+    pub fn base_choices(&self) -> Option<Vec<&str>> {
+        let menu = self.health.base_menu.as_ref()?;
+        Some(menu.iter().map(|(name, _)| name.as_str()).collect())
+    }
+
+    pub fn open_base_menu(&mut self, branches: &[BranchRef]) {
+        self.health.base_menu = Some(
+            local_branches(branches)
+                .map(|branch| (branch.name.clone(), branch.full_name.clone()))
+                .collect(),
+        );
+    }
+
+    pub fn close_base_menu(&mut self) {
+        self.health.base_menu = None;
+    }
+
+    pub fn base_menu_is_open(&self) -> bool {
+        self.health.base_menu.is_some()
+    }
+
+    pub fn base_label(&self) -> Option<String> {
+        self.hygiene.as_ref().map(|report| copy::health_base(&report.base_ref_name))
+    }
+
+    pub fn choose_base(&mut self, index: usize) -> bool {
+        let chosen = self
+            .health
+            .base_menu
+            .as_ref()
+            .and_then(|menu| menu.get(index))
+            .map(|(_, full_name)| full_name.clone());
+        let found = chosen.is_some();
+        if found {
+            self.health.base = chosen;
         }
-        chosen
+        found
     }
 
     pub fn health_tip(&self, index: usize) -> Option<String> {
@@ -998,7 +1031,8 @@ impl ManagementModel {
             | ManagementAction::DropStash(_)
             | ManagementAction::RemoveBranch(_)
             | ManagementAction::ToggleHealthSelection(_)
-            | ManagementAction::SetHealthBase(_)
+            | ManagementAction::SetHealthBaseMenu(_)
+            | ManagementAction::PickHealthBase(_)
             | ManagementAction::OpenHealthGraph(_)
             | ManagementAction::SetStaleDays
             | ManagementAction::RemoveSelected
@@ -1185,7 +1219,6 @@ impl ManagementModel {
         ManagementRow {
             label: copy::HEALTH_CONTROLS.to_owned(),
             detail: join([
-                copy::health_base(&report.base_ref_name),
                 copy::health_stale_after(self.health.stale_days),
                 copy::health_eligible(eligible),
                 copy::health_selected(selected),
@@ -1568,6 +1601,10 @@ fn subtree_row((index, entry): (usize, &SubtreeEntry)) -> ManagementRow {
     }
 }
 
+fn local_branches(branches: &[BranchRef]) -> impl Iterator<Item = &BranchRef> {
+    branches.iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+}
+
 fn reason_line(reason: BranchHealthReason) -> &'static str {
     match reason {
         BranchHealthReason::Unknown => copy::HEALTH_UNKNOWN,
@@ -1664,8 +1701,6 @@ fn health_row(
             row.tip_oid
                 .is_some()
                 .then_some((ManagementAction::OpenHealthGraph(index), copy::HEALTH_OPEN_GRAPH)),
-            (!is_base(report, &row.branch_name))
-                .then_some((ManagementAction::SetHealthBase(index), copy::HEALTH_SET_BASE)),
             removable.then_some((ManagementAction::RemoveBranch(index), copy::HEALTH_REMOVE)),
         ]
         .into_iter()

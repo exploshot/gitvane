@@ -1,7 +1,5 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ClickHandler, action_button, action_click, muted_text, pressable, section_title,
@@ -95,14 +93,14 @@ fn files(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
                 .is_some_and(Vec::is_empty)
                 .then(|| muted_text(copy::LOCAL_REVIEW_FILES_EMPTY)),
         )
-        .children(view.files.as_ref().map(|titles| {
-            let on_select: ActionHandler<usize> = {
-                let on_action = Rc::clone(on_action);
-                Rc::new(move |index: usize, cx: &mut App| {
-                    on_action(LocalReviewAction::SelectFile(index), cx)
-                })
-            };
-            file_selector(titles, view.selected_file, local_review_file_id, &on_select)
+        .children(view.files.as_ref().filter(|titles| !titles.is_empty()).map(|titles| {
+            file_selector(
+                titles.iter(),
+                view.selected_file,
+                local_review_file_id,
+                LocalReviewAction::SelectFile,
+                on_action,
+            )
         }))
 }
 

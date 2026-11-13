@@ -52,7 +52,7 @@ impl RepositoryView {
     }
 
     fn select_local_review_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(title) = self.review_diff.file_titles().get(index).cloned() else {
+        let Some(title) = self.review_diff.file_titles().nth(index).cloned() else {
             let error = Error::Validation { reason: copy::LOCAL_REVIEW_FILE_MISSING.to_owned() };
             self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
             return;
@@ -335,7 +335,7 @@ impl RepositoryView {
 
     pub(super) fn local_review_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let files = (self.review_diff.status() == DiffStatus::Ready)
-            .then(|| self.review_diff.file_titles());
+            .then(|| self.review_diff.file_titles().cloned().collect());
         let view = self.local_review.view(files)?;
         Some(local_review_panel(&view, &self.local_review_handler(cx)))
     }

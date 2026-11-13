@@ -18,7 +18,8 @@ use crate::model::{
     RepositorySettingsTab, RepositorySubview,
 };
 use crate::organisms::{
-    ManagementForm, ManagementHandler, management_form, management_panel, management_toolbar,
+    ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
+    management_toolbar,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
@@ -81,18 +82,16 @@ impl RepositoryView {
                 Some(oid) => self.reveal_commit(&oid, cx),
                 None => self.refuse_management(copy::HEALTH_NO_TIP, cx),
             },
-            ManagementAction::SetHealthBase(index) => {
-                let chosen = match &self.state {
-                    RepositoryState::Ready(data) => {
-                        Some(self.management.choose_base(index, &data.branches))
-                    }
-                    _ => None,
-                };
-                if chosen.is_none() {
-                    self.refuse_management(copy::DETAIL_REPOSITORY_UNAVAILABLE, cx);
-                } else if chosen == Some(true) {
-                    self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx);
+            ManagementAction::SetHealthBaseMenu(true) => match &self.state {
+                RepositoryState::Ready(data) => self.management.open_base_menu(&data.branches),
+                _ => self.refuse_management(copy::DETAIL_REPOSITORY_UNAVAILABLE, cx),
+            },
+            ManagementAction::SetHealthBaseMenu(false) => self.management.close_base_menu(),
+            ManagementAction::PickHealthBase(index) => {
+                if self.management.choose_base(index) {
+                    self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx)
                 } else {
+                    self.management.close_base_menu();
                     self.refuse_management(copy::HEALTH_BASE_UNKNOWN, cx);
                 }
             }
@@ -451,7 +450,18 @@ impl RepositoryView {
         };
         let tab = self.management.tab()?;
         let handler = self.management_handler(cx);
+        let picker = self
+            .management
+            .base_label()
+            .filter(|_| tab == ManagementTab::BranchHealth)
+            .map(|label| health_base_picker(label, self.management.base_choices(), &handler));
         let form = self.management_form(window, cx);
+        let form = match picker {
+            Some(picker) => {
+                Some(div().flex().flex_col().min_w_0().gap_2().child(picker).children(form))
+            }
+            None => form,
+        };
         Some(management_panel(
             tab,
             &self.management.body(&data.stashes),

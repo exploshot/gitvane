@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FocusHandle, SharedString, Window, div, px, rgb};
 
@@ -6,15 +8,19 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_PANEL_SELECTOR,
-    MANAGEMENT_REFRESH_ID, MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, management_action_id,
-    management_field_id, management_notice_selector, management_row_id, management_tab_id,
+    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
+    MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID,
+    MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, management_action_id, management_field_id,
+    management_health_base_item_id, management_notice_selector, management_row_id,
+    management_tab_id,
 };
 use crate::model::{
     ConsequenceView, ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput,
     ManagementTab,
 };
-use crate::molecules::{action_row, empty_state, field_row, option_row};
+use crate::molecules::{
+    DropdownAlign, action_row, dropdown_host, empty_state, field_row, menu_row, option_row,
+};
 use crate::organisms::{consequence_confirmation, settings_card};
 use crate::theme;
 
@@ -134,6 +140,46 @@ fn management_rows(
             }),
         ),
     }
+}
+
+pub fn health_base_picker(
+    label: String,
+    choices: Option<Vec<&str>>,
+    on_action: &ManagementHandler,
+) -> Div {
+    let open = choices.is_some();
+    let trigger = action_button(
+        MANAGEMENT_HEALTH_BASE_ID,
+        label,
+        true,
+        action_click(on_action, ManagementAction::SetHealthBaseMenu(!open)),
+    );
+    let panel = choices.map(|choices| {
+        div()
+            .id(MANAGEMENT_HEALTH_BASE_ROWS_ID)
+            .flex()
+            .flex_col()
+            .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .children(choices.into_iter().enumerate().map(|(index, name)| {
+                menu_row(
+                    management_health_base_item_id(index),
+                    SharedString::from(name.to_owned()),
+                    true,
+                    false,
+                    action_click(on_action, ManagementAction::PickHealthBase(index)),
+                )
+            }))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_action);
+    div().flex().min_w_0().child(dropdown_host(
+        trigger,
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(ManagementAction::SetHealthBaseMenu(false), cx),
+    ))
 }
 
 pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementHandler) -> Div {

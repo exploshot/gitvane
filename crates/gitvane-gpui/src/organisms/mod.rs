@@ -81,8 +81,8 @@ pub use issues::{
 pub use layer_build::layer_build;
 pub use local_review::{LocalReviewHandler, local_review_panel};
 pub use management::{
-    ManagementForm, ManagementHandler, confirmation_card, management_form, management_page,
-    management_panel, management_toolbar,
+    ManagementForm, ManagementHandler, confirmation_card, health_base_picker, management_form,
+    management_page, management_panel, management_toolbar,
 };
 pub use message_list::message_list;
 pub use model_provider_form::model_provider_form;

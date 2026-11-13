@@ -132,6 +132,10 @@ fn no_other_subview_shows_the_strip() {
         .read_with(&*window, |view, _| view.palette_refs().into_iter().next())
         .expect("a reference");
     view.update(window, |view, cx| view.select(&reference.id, cx));
+    repository_mount::wait_until(window, "the changed files never listed", |window| {
+        present(window, detail_file_selector(MANIFESTS))
+    });
+    click_support::click(window, detail_file_selector(0));
     repository_mount::wait_until(window, "the strip never appeared", |window| {
         present(window, DEPENDENCY_BANNER_SELECTOR.to_owned())
     });

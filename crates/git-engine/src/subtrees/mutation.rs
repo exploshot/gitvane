@@ -22,7 +22,7 @@ use crate::remotes::classify_remote_url;
 use crate::repository::{git_err, open_repository};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
 use crate::submodules::gitmodules::sanitized_url;
-use crate::subtrees::trailers::{SubtreeTrailers, parse_subtree_trailers};
+use crate::subtrees::trailers::parse_subtree_trailers;
 
 const ADD_OPERATION: &str = "add_subtree";
 const PULL_OPERATION: &str = "pull_subtree";
@@ -400,23 +400,19 @@ fn split_step(
         Err(err) => return Err(git_err(operation, err)),
     };
     let trailers = parse_subtree_trailers(&commit.id().to_string(), commit.message_bytes())?;
-    let recorded = match trailers.filter(|trailers| trailers.prefix == prefix) {
-        Some(SubtreeTrailers { split_commit: Some(recorded), mainline_commit, .. }) => {
+    let recorded = match trailers
+        .filter(|trailers| trailers.prefix == prefix)
+        .and_then(|trailers| trailers.split_commit)
+    {
+        Some(recorded) => {
             let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
-            let recorded_tree = verified_split_tree_id(
-                operation,
-                prefix,
-                repo,
-                commit,
-                mainline_commit.as_deref(),
-                recorded,
-            )?;
+            let recorded_tree = verified_split_tree_id(operation, prefix, repo, commit, recorded)?;
             if recorded_tree == tree_id {
                 return Ok(SplitStep::Done(Some(recorded)));
             }
             Some(recorded)
         }
-        _ => None,
+        None => None,
     };
     let unmapped: Vec<Oid> = commit
         .parent_ids()
@@ -454,7 +450,6 @@ fn verified_split_tree_id(
     prefix: &str,
     repo: &Repository,
     carrier: &Commit<'_>,
-    mainline: Option<&str>,
     recorded: Oid,
 ) -> Result<Oid, Error> {
     let forged = || Error::SubtreeTrailerMalformed {
@@ -469,12 +464,7 @@ fn verified_split_tree_id(
         Err(err) => return Err(git_err(operation, err)),
     };
     let split = object.into_commit().map_err(|_| forged())?;
-    let first_parent = carrier.parent_ids().next();
-    let mainline_mismatch = match mainline {
-        Some(mainline) => Some(Oid::from_str(mainline).map_err(|_| forged())?) != first_parent,
-        None => false,
-    };
-    if first_parent == Some(recorded) || mainline_mismatch {
+    if carrier.parent_ids().next() == Some(recorded) {
         return Err(forged());
     }
     Ok(split.tree_id())

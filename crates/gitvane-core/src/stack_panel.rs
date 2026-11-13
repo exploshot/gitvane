@@ -367,19 +367,38 @@ pub struct StackUpstreamMergeCheck {
     pub incomplete: bool,
 }
 
+fn branch_tip_map(summaries: &[StackBranchSummary]) -> BTreeMap<String, String> {
+    let mut tips = BTreeMap::new();
+    for summary in summaries {
+        if let Some(tip) = &summary.tip_oid {
+            tips.insert(summary.branch_name.clone(), tip.clone());
+        }
+        if let Some(tip) = &summary.parent_tip_oid {
+            tips.entry(summary.parent_branch.clone()).or_insert_with(|| tip.clone());
+        }
+    }
+    tips
+}
+
 pub async fn check_upstream_merges(
     session: &DashboardSession,
     path: PathBuf,
-    stack: Stack,
-    branch_tips: BTreeMap<String, String>,
+    stacks: Vec<Stack>,
+    summaries: Vec<StackBranchSummary>,
 ) -> Result<StackUpstreamMergeCheck> {
     let identity = session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
     run_blocking(STACK_PANEL_READ, move || {
-        let scan = stack_commands::scan_stack_upstream_merges(&stack, &branch_tips);
-        let mut incomplete =
-            scan.unresolved_edges > 0 || scan.probes.len() > STACK_UPSTREAM_MERGE_SCAN_LIMIT;
-        for probe in scan.probes.into_iter().take(STACK_UPSTREAM_MERGE_SCAN_LIMIT) {
+        let branch_tips = branch_tip_map(&summaries);
+        let mut unresolved_edges = 0;
+        let mut probes = Vec::new();
+        for stack in &stacks {
+            let scan = stack_commands::scan_stack_upstream_merges(stack, &branch_tips);
+            unresolved_edges += scan.unresolved_edges;
+            probes.extend(scan.probes.into_iter().map(|probe| (stack.id.as_str(), probe)));
+        }
+        let mut incomplete = unresolved_edges > 0 || probes.len() > STACK_UPSTREAM_MERGE_SCAN_LIMIT;
+        for (stack_id, probe) in probes.into_iter().take(STACK_UPSTREAM_MERGE_SCAN_LIMIT) {
             let detection = stack_commands::detect_stack_merge_impl(
                 &STACK_SERVICES,
                 repo_path.clone(),
@@ -397,7 +416,7 @@ pub async fn check_upstream_merges(
             return Ok(StackUpstreamMergeCheck {
                 banner: Some(StackUpstreamMergeBanner {
                     plan: ReparentStackPlan {
-                        stack_id: stack.id.as_str().to_owned(),
+                        stack_id: stack_id.to_owned(),
                         edge: probe.edge,
                         upstream_branch: probe.upstream_branch,
                         recorded_parent_tip_oid: probe.parent_tip_oid,

@@ -21,11 +21,13 @@ use crate::model::{
     submission_notice,
 };
 use crate::organisms::{StackHandler, stack_panel};
+use crate::runtime::{credential_warning_sink, drain_warnings};
 
 impl RepositoryView {
     pub(super) fn stack_action(&mut self, action: StackAction, cx: &mut Context<Self>) {
         match action {
             StackAction::Refresh => {
+                self.stack.forget_imports();
                 let wanted = self.stack.selected_id();
                 self.load_stacks(wanted, cx);
             }
@@ -184,7 +186,7 @@ impl RepositoryView {
                                 StackDiscoveryState::RepositoryUnavailable
                             );
                             view.stack.set_data(data, epoch_seconds(SystemTime::now()));
-                            if available {
+                            if available && !view.stack.imports_detected() {
                                 view.load_stack_imports(generation, cx);
                             }
                         }
@@ -206,21 +208,22 @@ impl RepositoryView {
         let closes_form = plan.closes_form();
         let reloads_on_failure =
             matches!(plan, StackPlan::Submit(_) | StackPlan::RecoverSubmission(_));
-        let working = self.runtime.run_stack_plan(self.path.clone(), plan);
+        let (sink, warnings) = credential_warning_sink();
+        let working = self.runtime.run_stack_plan(self.path.clone(), plan, sink);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    view.warn_credentials(drain_warnings(warnings), cx);
                     match outcome {
                         Ok(StackOutcome::Previewed(preview)) => {
                             if view.stack.admits(generation) {
                                 view.stack.set_preview(*preview);
                             }
                         }
-                        Ok(StackOutcome::SubmissionPreviewed(preview, warnings)) => {
-                            view.warn_credentials(warnings, cx);
+                        Ok(StackOutcome::SubmissionPreviewed(preview)) => {
                             if view.stack.admits(generation) {
                                 view.stack.set_submission(*preview);
                             }
@@ -233,8 +236,7 @@ impl RepositoryView {
                                 view.stack.set_upstream(*check);
                             }
                         }
-                        Ok(StackOutcome::Submitted(receipt, warnings)) => {
-                            view.warn_credentials(warnings, cx);
+                        Ok(StackOutcome::Submitted(receipt)) => {
                             match submission_notice(&receipt) {
                                 Some((line, detail)) => view.warn_stack(line, Some(detail), cx),
                                 None => view.announce(copy::STACK_DONE, cx),
@@ -242,17 +244,19 @@ impl RepositoryView {
                             view.stack.clear_preview();
                             view.reload(cx);
                         }
-                        Ok(StackOutcome::Recovered(warnings)) => {
-                            view.warn_credentials(warnings, cx);
+                        Ok(StackOutcome::Recovered) => {
                             view.announce(copy::STACK_RECOVERED, cx);
                             view.stack.clear_preview();
                             view.reload(cx);
                         }
                         Ok(StackOutcome::Imported(imported)) => {
-                            if let Some(detail) = import_issues(&imported) {
-                                view.warn_stack(copy::STACK_IMPORT_UNVERIFIED, Some(detail), cx);
+                            match import_issues(&imported) {
+                                Some(detail) => {
+                                    view.warn_stack(copy::STACK_IMPORT_UNVERIFIED, Some(detail), cx)
+                                }
+                                None => view.announce(copy::STACK_DONE, cx),
                             }
-                            view.announce(copy::STACK_DONE, cx);
+                            view.stack.forget_imports();
                             view.stack.clear_preview();
                             view.reload(cx);
                         }

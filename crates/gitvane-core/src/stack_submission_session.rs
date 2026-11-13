@@ -17,6 +17,8 @@ use crate::stack_submission::{SubmissionConnection, SubmissionProvider};
 use crate::stack_submission_recovery;
 
 const UNCERTAIN_SUBMISSION_MISSING: &str = "no uncertain submission exists for this stack";
+const UNCERTAIN_SUBMISSION_AMBIGUOUS: &str =
+    "more than one uncertain submission exists for this stack";
 const CONNECTION_MISMATCH: &str = "stack submission connection names another account";
 
 pub type CredentialWarningSink = Arc<dyn Fn(String) + Send + Sync>;
@@ -144,7 +146,7 @@ pub async fn find_uncertain_submission(
         .next()
         .ok_or_else(|| Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() })?;
     if matching.next().is_some() {
-        return Err(Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() });
+        return Err(Error::Validation { reason: UNCERTAIN_SUBMISSION_AMBIGUOUS.to_owned() });
     }
     let step = candidate
         .operation

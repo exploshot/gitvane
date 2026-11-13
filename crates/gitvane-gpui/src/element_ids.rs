@@ -1263,6 +1263,7 @@ pub const STACK_PANEL_SELECTOR: &str = "stack-panel";
 pub const STACK_EMPTY_SELECTOR: &str = "stack-empty";
 pub const STACK_UNAVAILABLE_SELECTOR: &str = "stack-unavailable";
 pub const STACK_RAIL_SELECTOR: &str = "stack-rail";
+pub const STACK_RAIL_EMPTY_SELECTOR: &str = "stack-rail-empty";
 pub const STACK_TITLE_SELECTOR: &str = "stack-title";
 pub const STACK_PROVENANCE_SELECTOR: &str = "stack-provenance";
 pub const STACK_SUBTITLE_SELECTOR: &str = "stack-subtitle";
@@ -1337,65 +1338,39 @@ const STACK_RESTORE_PREFIX: &str = "stack-restore-";
 const STACK_IMPORT_PREFIX: &str = "stack-import-";
 const STACK_REJECTED_PREFIX: &str = "stack-rejected-";
 const STACK_COMMIT_PREFIX: &str = "stack-commit-";
+macro_rules! indexed_stack_ids {
+    ($($id:ident, $action:ident, $prefix:expr;)*) => {
+        $(
+            pub fn $id(index: usize) -> String {
+                format!("{}{index}", $prefix)
+            }
+            pub fn $action(index: usize, slug: &str) -> SharedString {
+                SharedString::from(format!("{}{index}-{slug}", $prefix))
+            }
+        )*
+    };
+}
+indexed_stack_ids! {
+    stack_branch_id, stack_branch_action_id, STACK_BRANCH_PREFIX;
+    stack_preview_id, stack_preview_action_id, STACK_PREVIEW_PREFIX;
+    stack_submission_id, stack_submission_action_id, STACK_SUBMISSION_PREFIX;
+    stack_operation_id, stack_operation_action_id, STACK_OPERATION_PREFIX;
+    stack_candidate_id, stack_candidate_action_id, STACK_CANDIDATE_PREFIX;
+    stack_import_id, stack_import_action_id, STACK_IMPORT_PREFIX;
+    stack_rejected_id, stack_rejected_action_id, STACK_REJECTED_PREFIX;
+    stack_restore_id, stack_restore_action_id, STACK_RESTORE_PREFIX;
+}
 pub fn stack_row_id(index: usize) -> String {
     format!("{STACK_ROW_PREFIX}{index}")
 }
-pub fn stack_branch_id(index: usize) -> String {
-    format!("{STACK_BRANCH_PREFIX}{index}")
-}
 pub fn stack_chip_id(branch: usize, chip: usize) -> String {
     format!("{STACK_BRANCH_PREFIX}{branch}-chip-{chip}")
-}
-pub fn stack_branch_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_BRANCH_PREFIX}{index}-{slug}"))
-}
-pub fn stack_preview_id(index: usize) -> String {
-    format!("{STACK_PREVIEW_PREFIX}{index}")
-}
-pub fn stack_preview_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_PREVIEW_PREFIX}{index}-{slug}"))
-}
-pub fn stack_submission_id(index: usize) -> String {
-    format!("{STACK_SUBMISSION_PREFIX}{index}")
-}
-pub fn stack_submission_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_SUBMISSION_PREFIX}{index}-{slug}"))
-}
-pub fn stack_operation_id(index: usize) -> String {
-    format!("{STACK_OPERATION_PREFIX}{index}")
-}
-pub fn stack_operation_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_OPERATION_PREFIX}{index}-{slug}"))
-}
-pub fn stack_candidate_id(index: usize) -> String {
-    format!("{STACK_CANDIDATE_PREFIX}{index}")
-}
-pub fn stack_candidate_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_CANDIDATE_PREFIX}{index}-{slug}"))
-}
-pub fn stack_import_id(index: usize) -> String {
-    format!("{STACK_IMPORT_PREFIX}{index}")
-}
-pub fn stack_import_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_IMPORT_PREFIX}{index}-{slug}"))
-}
-pub fn stack_rejected_id(index: usize) -> String {
-    format!("{STACK_REJECTED_PREFIX}{index}")
-}
-pub fn stack_rejected_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_REJECTED_PREFIX}{index}-{slug}"))
 }
 pub fn stack_commit_id(branch: usize, commit: usize) -> String {
     format!("{STACK_COMMIT_PREFIX}{branch}-{commit}")
 }
 pub fn stack_commit_action_id(branch: usize, commit: usize) -> SharedString {
     SharedString::from(format!("{STACK_COMMIT_PREFIX}{branch}-{commit}-open"))
-}
-pub fn stack_restore_id(index: usize) -> String {
-    format!("{STACK_RESTORE_PREFIX}{index}")
-}
-pub fn stack_restore_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_RESTORE_PREFIX}{index}-{slug}"))
 }
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";

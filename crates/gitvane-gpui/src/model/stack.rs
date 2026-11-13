@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use gitvane_core::stack_commands::ReparentStackPlan;
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::{
@@ -8,8 +6,8 @@ use shared_types::{
     StackImportPreview, StackMembershipKeep, StackNodeOutcome, StackNodePreviewVerdict,
     StackOperation, StackOperationKind, StackOperationState, StackPauseReason, StackPreview,
     StackProvenance, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
-    StackStepState, StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview,
-    StackSubmissionReceipt, StackSubmissionRejection,
+    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
+    StackSubmissionPreview, StackSubmissionReceipt, StackSubmissionRejection,
 };
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
@@ -136,7 +134,7 @@ pub enum StackPlan {
     Preview(Stack, Option<String>),
     PreviewSubmission(StackId, Option<String>),
     Submit(Box<StackSubmissionPreview>),
-    CheckUpstream(Box<Stack>, BTreeMap<String, String>),
+    CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>),
     Reparent(Box<ReparentStackPlan>),
     Apply(Stack, Box<StackPreview>),
     Continue { operation_id: String, branch_name: String },
@@ -203,9 +201,9 @@ impl StackPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackOutcome {
     Previewed(Box<StackPreview>),
-    SubmissionPreviewed(Box<StackSubmissionPreview>, Vec<String>),
-    Submitted(Box<StackSubmissionReceipt>, Vec<String>),
-    Recovered(Vec<String>),
+    SubmissionPreviewed(Box<StackSubmissionPreview>),
+    Submitted(Box<StackSubmissionReceipt>),
+    Recovered,
     Imported(Box<StackImportOutcome>),
     UpstreamChecked(Box<StackUpstreamMergeCheck>),
     Done,
@@ -383,6 +381,7 @@ enum Pending {
 pub struct StackModel {
     data: Option<StackPanelData>,
     imports: Vec<StackImportOffer>,
+    imports_detected: bool,
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
     upstream: Option<StackUpstreamMergeCheck>,
@@ -644,7 +643,7 @@ fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
         }
         StackOperationState::Completed | StackOperationState::Aborted => {}
     }
-    if has_uncertain_submission(operation) {
+    if has_recoverable_submission(operation) {
         actions.push((StackAction::Recover(index), copy::STACK_ACTION_RECOVER));
     }
     StackEntry {
@@ -654,9 +653,21 @@ fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
     }
 }
 
-fn has_uncertain_submission(operation: &StackOperation) -> bool {
-    operation.kind == StackOperationKind::Submit
-        && operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
+fn has_recoverable_submission(operation: &StackOperation) -> bool {
+    let mut uncertain =
+        operation.steps.iter().filter(|step| step.state == StackStepState::Uncertain);
+    let recoverable = matches!(
+        uncertain.next().map(|step| &step.action),
+        Some(
+            StackStepAction::LeasePush { .. }
+                | StackStepAction::CreateChangeRequest { .. }
+                | StackStepAction::SubmissionRetargetBase { .. }
+        )
+    );
+    recoverable
+        && uncertain.next().is_none()
+        && operation.kind == StackOperationKind::Submit
+        && matches!(operation.state, StackOperationState::Failed { .. })
 }
 
 fn action_branch(action: &StackSubmissionAction) -> &str {
@@ -857,6 +868,7 @@ impl StackModel {
         self.expanded.clear();
         self.preview = None;
         self.pending = None;
+        self.imports_detected = false;
         self.gate.begin();
     }
 
@@ -892,6 +904,15 @@ impl StackModel {
 
     pub fn set_imports(&mut self, imports: Vec<StackImportOffer>) {
         self.imports = imports;
+        self.imports_detected = true;
+    }
+
+    pub fn imports_detected(&self) -> bool {
+        self.imports_detected
+    }
+
+    pub fn forget_imports(&mut self) {
+        self.imports_detected = false;
     }
 
     pub fn selected_id(&self) -> Option<String> {
@@ -1510,18 +1531,8 @@ impl StackModel {
     }
 
     pub fn upstream_plan(&self) -> Result<StackPlan, StackRefusal> {
-        let stack = self.selected()?;
-        let summaries = self.data.iter().flat_map(|data| data.summaries.iter());
-        let mut tips = BTreeMap::new();
-        for summary in summaries {
-            if let Some(tip) = &summary.tip_oid {
-                tips.insert(summary.branch_name.clone(), tip.clone());
-            }
-            if let Some(tip) = &summary.parent_tip_oid {
-                tips.entry(summary.parent_branch.clone()).or_insert_with(|| tip.clone());
-            }
-        }
-        Ok(StackPlan::CheckUpstream(Box::new(stack.clone()), tips))
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        Ok(StackPlan::CheckUpstream(data.listing.stacks.clone(), data.summaries.clone()))
     }
 
     pub fn reparent_plan(&self) -> Result<StackPlan, StackRefusal> {

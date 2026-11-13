@@ -12,18 +12,18 @@ use crate::element_ids::{
     STACK_EMPTY_CREATE_ID, STACK_EMPTY_SELECTOR, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR,
     STACK_FORM_SUBMIT_ID, STACK_INSPECTOR_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_COLUMN_ID,
-    STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID, STACK_REPARENT_ID,
-    STACK_RESTACK_SUBTREE_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMIT_ID, STACK_SUBMIT_SUBTREE_ID,
-    STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR,
-    STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
-    STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR, STACK_WALK_NEXT_ID,
-    STACK_WALK_POSITION_SELECTOR, STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id,
-    stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_commit_action_id,
-    stack_commit_id, stack_import_action_id, stack_import_id, stack_inspector_field_id,
-    stack_mode_id, stack_operation_action_id, stack_operation_id, stack_preview_action_id,
-    stack_preview_id, stack_rejected_action_id, stack_rejected_id, stack_restore_action_id,
-    stack_restore_id, stack_submission_action_id, stack_submission_id, stack_table_cell_id,
-    stack_table_row_id,
+    STACK_RAIL_EMPTY_SELECTOR, STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID,
+    STACK_REPARENT_ID, STACK_RESTACK_SUBTREE_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMIT_ID,
+    STACK_SUBMIT_SUBTREE_ID, STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR,
+    STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR,
+    STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR,
+    STACK_WALK_NEXT_ID, STACK_WALK_POSITION_SELECTOR, STACK_WALK_PREVIOUS_ID,
+    stack_branch_action_id, stack_branch_id, stack_candidate_action_id, stack_candidate_id,
+    stack_chip_id, stack_commit_action_id, stack_commit_id, stack_import_action_id,
+    stack_import_id, stack_inspector_field_id, stack_mode_id, stack_operation_action_id,
+    stack_operation_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
+    stack_rejected_id, stack_restore_action_id, stack_restore_id, stack_submission_action_id,
+    stack_submission_id, stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
@@ -205,6 +205,11 @@ fn stack_rail(cards: &[StackCard], on_action: &StackHandler) -> Stateful<Div> {
         .flex_none()
         .w(px(theme::STACK_RAIL_WIDTH_PX))
         .child(section_title(copy::STACK_RAIL_TITLE))
+        .children(
+            cards
+                .is_empty()
+                .then(|| empty_state(copy::STACK_EMPTY_TITLE, None, STACK_RAIL_EMPTY_SELECTOR)),
+        )
         .children(cards.iter().enumerate().map(|(index, card)| stack_card(index, card, on_action)))
 }
 
@@ -438,35 +443,24 @@ fn inspector_panel(inspector: &StackInspector, on_action: &StackHandler) -> Div 
         )
 }
 
+const PREVIEW_ACTIONS: [(&str, &str, StackAction); 3] = [
+    (STACK_PREVIEW_ID, copy::STACK_ACTION_PREVIEW, StackAction::Preview),
+    (
+        STACK_PREVIEW_SUBMISSION_ID,
+        copy::STACK_ACTION_PREVIEW_SUBMISSION,
+        StackAction::PreviewSubmission,
+    ),
+    (STACK_CHECK_UPSTREAM_ID, copy::STACK_ACTION_CHECK_UPSTREAM, StackAction::CheckUpstream),
+];
+
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
     div()
         .flex()
         .items_center()
         .gap_2()
-        .children(sections.can_preview.then(|| {
-            stack_button(
-                STACK_PREVIEW_ID,
-                copy::STACK_ACTION_PREVIEW,
-                true,
-                action_click(on_action, StackAction::Preview),
-            )
-        }))
-        .children(sections.can_preview.then(|| {
-            stack_button(
-                STACK_PREVIEW_SUBMISSION_ID,
-                copy::STACK_ACTION_PREVIEW_SUBMISSION,
-                true,
-                action_click(on_action, StackAction::PreviewSubmission),
-            )
-        }))
-        .children(sections.can_preview.then(|| {
-            stack_button(
-                STACK_CHECK_UPSTREAM_ID,
-                copy::STACK_ACTION_CHECK_UPSTREAM,
-                true,
-                action_click(on_action, StackAction::CheckUpstream),
-            )
-        }))
+        .children(sections.can_preview.then_some(PREVIEW_ACTIONS).into_iter().flatten().map(
+            |(id, label, action)| stack_button(id, label, true, action_click(on_action, action)),
+        ))
         .children(sections.can_submit.then(|| {
             stack_button(
                 STACK_SUBMIT_ID,
@@ -483,7 +477,7 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                 action_click(on_action, StackAction::Apply),
             )
         }))
-        .children(sections.can_apply.then(|| {
+        .children((sections.can_apply || sections.can_submit).then(|| {
             action_button(
                 STACK_DISCARD_ID,
                 copy::STACK_ACTION_DISCARD,

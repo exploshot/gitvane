@@ -98,7 +98,7 @@ const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
-fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<String>) {
+pub fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<String>) {
     let (sender, receiver) = mpsc::unbounded_channel();
     let sink: CredentialWarningSink = Arc::new(move |warning| {
         if let Err(error) = sender.send(warning) {
@@ -108,7 +108,7 @@ fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<
     (sink, receiver)
 }
 
-fn drain_warnings(mut receiver: mpsc::UnboundedReceiver<String>) -> Vec<String> {
+pub fn drain_warnings(mut receiver: mpsc::UnboundedReceiver<String>) -> Vec<String> {
     std::iter::from_fn(|| receiver.try_recv().ok()).collect()
 }
 
@@ -763,7 +763,12 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { stack_panel::read_import_offers(&session, path).await })
     }
 
-    pub fn run_stack_plan(&self, path: PathBuf, plan: StackPlan) -> RuntimeFuture<StackOutcome> {
+    pub fn run_stack_plan(
+        &self,
+        path: PathBuf,
+        plan: StackPlan,
+        sink: CredentialWarningSink,
+    ) -> RuntimeFuture<StackOutcome> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             match plan {
@@ -773,7 +778,6 @@ impl RepositoryRuntime {
                     return Ok(StackOutcome::Previewed(Box::new(preview)));
                 }
                 StackPlan::PreviewSubmission(stack_id, root_branch) => {
-                    let (sink, warnings) = credential_warning_sink();
                     let preview = stack_panel::preview_submission(
                         &session,
                         path,
@@ -782,28 +786,20 @@ impl RepositoryRuntime {
                         sink,
                     )
                     .await?;
-                    return Ok(StackOutcome::SubmissionPreviewed(
-                        Box::new(preview),
-                        drain_warnings(warnings),
-                    ));
+                    return Ok(StackOutcome::SubmissionPreviewed(Box::new(preview)));
                 }
                 StackPlan::Submit(preview) => {
-                    let (sink, warnings) = credential_warning_sink();
                     let receipt =
                         stack_panel::confirm_submission(&session, path, *preview, sink).await?;
-                    return Ok(StackOutcome::Submitted(
-                        Box::new(receipt),
-                        drain_warnings(warnings),
-                    ));
+                    return Ok(StackOutcome::Submitted(Box::new(receipt)));
                 }
                 StackPlan::RecoverSubmission(stack_id) => {
-                    let (sink, warnings) = credential_warning_sink();
                     stack_panel::recover_submission(&session, path, stack_id, sink).await?;
-                    return Ok(StackOutcome::Recovered(drain_warnings(warnings)));
+                    return Ok(StackOutcome::Recovered);
                 }
-                StackPlan::CheckUpstream(stack, branch_tips) => {
+                StackPlan::CheckUpstream(stacks, summaries) => {
                     let check =
-                        stack_panel::check_upstream_merges(&session, path, *stack, branch_tips)
+                        stack_panel::check_upstream_merges(&session, path, stacks, summaries)
                             .await?;
                     return Ok(StackOutcome::UpstreamChecked(Box::new(check)));
                 }

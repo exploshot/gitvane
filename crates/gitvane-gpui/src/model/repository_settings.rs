@@ -139,7 +139,7 @@ pub struct RepositorySettingsModel {
     accounts: Option<Vec<ProviderAccount>>,
     trackers: Vec<TrackerConnection>,
     grants: Option<Vec<GrantEntry>>,
-    pending_revoke: Option<PendingChange>,
+    pending_change: Option<PendingChange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,12 +227,12 @@ impl RepositorySettingsModel {
 
     pub fn open(&mut self, tab: RepositorySettingsTab) {
         self.tab = Some(tab);
-        self.pending_revoke = None;
+        self.pending_change = None;
     }
 
     pub fn close(&mut self) {
         self.tab = None;
-        self.pending_revoke = None;
+        self.pending_change = None;
     }
 
     pub fn set_settings(&mut self, settings: RepositorySettings) {
@@ -285,7 +285,7 @@ impl RepositorySettingsModel {
 
     pub fn set_grants(&mut self, grants: RepositoryGrantList) -> Result<()> {
         let entries = grants.grants.iter().map(grant_entry).collect::<Result<Vec<_>>>()?;
-        self.pending_revoke = None;
+        self.pending_change = None;
         self.grants = Some(entries);
         Ok(())
     }
@@ -323,32 +323,40 @@ impl RepositorySettingsModel {
         if entry.path == open_path {
             return Err(RevokeRefusal::OpenRepository);
         }
-        self.pending_revoke = Some(PendingChange::Revoke(identity.to_owned()));
+        self.pending_change = Some(PendingChange::Revoke(identity.to_owned()));
         Ok(())
     }
 
     pub fn request_disconnect(&mut self, remote: &str) {
-        self.pending_revoke = Some(PendingChange::Disconnect(remote.to_owned()));
+        self.pending_change = Some(PendingChange::Disconnect(remote.to_owned()));
     }
 
     pub fn request_tracker_removal(&mut self, connection_id: &str) {
-        self.pending_revoke = Some(PendingChange::RemoveTracker(connection_id.to_owned()));
+        self.pending_change = Some(PendingChange::RemoveTracker(connection_id.to_owned()));
     }
 
     pub fn cancel_revoke(&mut self) {
-        self.pending_revoke = None;
+        self.pending_change = None;
     }
 
-    pub fn confirm_revoke(&mut self) -> Option<PendingChange> {
-        self.pending_revoke.take().filter(|change| match change {
+    pub fn confirm_revoke(&mut self) -> Result<Option<PendingChange>> {
+        let Some(change) = self.pending_change.take() else {
+            return Ok(None);
+        };
+        let present = match &change {
             PendingChange::Revoke(identity) => self.grant(identity).is_some(),
             PendingChange::Disconnect(_) => true,
             PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
-        })
+        };
+        if present {
+            Ok(Some(change))
+        } else {
+            Err(Error::Validation { reason: copy::REPO_SETTINGS_TARGET_VANISHED.to_owned() })
+        }
     }
 
     pub fn confirmation(&self) -> Option<ManagementConfirmation> {
-        match self.pending_revoke.as_ref()? {
+        match self.pending_change.as_ref()? {
             PendingChange::Revoke(identity) => Some(ManagementConfirmation {
                 title: copy::REPO_SETTINGS_REVOKE_TITLE,
                 warning: copy::REPO_SETTINGS_REVOKE_WARNING,

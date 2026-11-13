@@ -242,9 +242,12 @@ fn revoke_asks_for_confirmation_and_refuses_open_or_stale_grants() {
     assert_eq!(model.request_revoke("b", PATH), Ok(()));
     assert_eq!(model.confirmation().map(|text| text.subject), Some("/work/b".to_owned()));
     model.cancel_revoke();
-    assert_eq!(model.confirm_revoke(), None);
+    assert!(matches!(model.confirm_revoke(), Ok(None)));
     assert_eq!(model.request_revoke("b", PATH), Ok(()));
-    assert_eq!(model.confirm_revoke(), Some(PendingChange::Revoke("b".to_owned())));
+    assert_eq!(
+        model.confirm_revoke().expect("pending"),
+        Some(PendingChange::Revoke("b".to_owned()))
+    );
     assert_eq!(model.confirmation(), None);
 }
 

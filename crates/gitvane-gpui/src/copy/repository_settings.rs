@@ -67,6 +67,8 @@ pub const TRACKER_EMAIL_REQUIRED: &str = "Jira needs an account email";
 pub const REPO_SETTINGS_DISCONNECT_TITLE: &str = "Disconnect this account?";
 pub const REPO_SETTINGS_DISCONNECT_WARNING: &str =
     "The account is removed from GitVane for every repository, not only this one.";
+pub const REPO_SETTINGS_TARGET_VANISHED: &str = "The item no longer exists; nothing was changed.";
+pub const REPO_SETTINGS_CHANGE_FAILED: &str = "The confirmed change could not be applied";
 pub const REPO_SETTINGS_REMOVE_TRACKER_TITLE: &str = "Remove this issue tracker?";
 pub const REPO_SETTINGS_REMOVE_TRACKER_WARNING: &str =
     "The stored credential is deleted and the tracker is removed for every repository.";

@@ -9,6 +9,10 @@ const TRACKER_CONNECTION_LABEL_LIMIT: usize = 128;
 const TRACKER_CONNECTION_URL_LIMIT: usize = 2048;
 const JIRA_CLOUD_HOST_SUFFIX: &str = ".atlassian.net";
 const INVALID_TRACKER_CONNECTION: &str = "invalid issue tracker connection";
+const TRACKER_ADDRESS_TOO_LONG: &str = "issue tracker address is too long";
+const TRACKER_ID_SEPARATOR: char = '-';
+const TRACKER_SCHEME_PREFIX: &str = "https://";
+const TRACKER_PLACEHOLDER: &str = "x";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +90,53 @@ pub fn validate_tracker_connection(connection: &TrackerConnection) -> Result<Url
         return Err(invalid_tracker_connection());
     }
     Ok(base)
+}
+
+impl TrackerSource {
+    fn id_prefix(self) -> &'static str {
+        match self {
+            Self::YouTrack => "youtrack",
+            Self::Jira => "jira",
+        }
+    }
+}
+
+pub fn derive_tracker_connection(
+    source: TrackerSource,
+    base_url: &str,
+) -> Result<TrackerConnection> {
+    let provisional = TrackerConnection {
+        connection_id: TRACKER_PLACEHOLDER.to_owned(),
+        base_url: base_url.to_owned(),
+        label: TRACKER_PLACEHOLDER.to_owned(),
+        source,
+    };
+    let base = validate_tracker_connection(&provisional)?;
+    let canonical = base.as_str();
+    let label = canonical
+        .strip_prefix(TRACKER_SCHEME_PREFIX)
+        .ok_or_else(invalid_tracker_connection)?
+        .trim_end_matches('/');
+    let slug: String = label
+        .chars()
+        .map(
+            |character| {
+                if character.is_ascii_alphanumeric() { character } else { TRACKER_ID_SEPARATOR }
+            },
+        )
+        .collect();
+    let connection = TrackerConnection {
+        connection_id: format!("{}{TRACKER_ID_SEPARATOR}{slug}", source.id_prefix()),
+        base_url: canonical.to_owned(),
+        label: label.to_owned(),
+        source,
+    };
+    if connection.connection_id.len() > TRACKER_CONNECTION_ID_LIMIT
+        || connection.label.len() > TRACKER_CONNECTION_LABEL_LIMIT
+    {
+        return Err(Error::Validation { reason: TRACKER_ADDRESS_TOO_LONG.to_owned() });
+    }
+    Ok(connection)
 }
 
 fn invalid_tracker_connection() -> Error {

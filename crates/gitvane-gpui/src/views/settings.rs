@@ -303,6 +303,12 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub fn reload_accounts(&mut self, cx: &mut Context<Self>) {
+        if self.managed_page() == Some(ManagedPage::GitAccounts) {
+            self.load_managed(ManagedPage::GitAccounts, cx);
+        }
+    }
+
     fn load_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             return;

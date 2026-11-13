@@ -54,10 +54,15 @@ impl RepositoryView {
                 }
             }
             RepositorySettingsAction::ConfirmRevoke => match self.settings.confirm_revoke() {
-                Some(PendingChange::Revoke(identity)) => self.spawn_grant_revocation(identity, cx),
-                Some(PendingChange::Disconnect(remote)) => self.disconnect_remote(&remote, cx),
-                Some(PendingChange::RemoveTracker(id)) => self.remove_tracker(&id, cx),
-                None => {}
+                Ok(Some(PendingChange::Revoke(identity))) => {
+                    self.spawn_grant_revocation(identity, cx)
+                }
+                Ok(Some(PendingChange::Disconnect(remote))) => self.disconnect_remote(&remote, cx),
+                Ok(Some(PendingChange::RemoveTracker(id))) => self.remove_tracker(&id, cx),
+                Ok(None) => {}
+                Err(error) => {
+                    self.report_operation_error(copy::REPO_SETTINGS_CHANGE_FAILED, &error, cx)
+                }
             },
             RepositorySettingsAction::CancelRevoke => self.settings.cancel_revoke(),
             RepositorySettingsAction::ConnectRemote(remote) => self.connect_remote(&remote, cx),

@@ -13,7 +13,8 @@ use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP};
 use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::{
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySubview, sync_outcome,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySettingsTab,
+    RepositorySubview, sync_outcome,
 };
 use crate::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
@@ -63,6 +64,9 @@ impl RepositoryView {
             self.load_repository_pull_requests(true, cx);
         } else {
             self.repository_pull_requests.clear();
+        }
+        if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
+            self.load_integrations(cx);
         }
         cx.notify();
     }

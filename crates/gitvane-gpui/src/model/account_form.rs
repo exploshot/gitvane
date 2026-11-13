@@ -1,19 +1,12 @@
 use providers::oauth::config::{OAuthClientConfig, api_origin, web_origin};
+use shared_types::TrackerSource;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
-use shared_types::{TrackerConnection, TrackerSource};
 
 use crate::copy;
 use crate::model::form_focus::FieldFocus;
-
-const TRACKER_ID_LIMIT: usize = 64;
-const TRACKER_LABEL_LIMIT: usize = 128;
-const TRACKER_SCHEME: &str = "https://";
-const TRACKER_ID_SEPARATOR: char = '-';
-const YOUTRACK_ID_PREFIX: &str = "youtrack";
-const JIRA_ID_PREFIX: &str = "jira";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegrationKind {
@@ -78,7 +71,8 @@ impl IntegrationKind {
 }
 
 pub struct TrackerRequest {
-    pub connection: TrackerConnection,
+    pub source: TrackerSource,
+    pub base_url: String,
     pub email: Option<String>,
     pub token: String,
 }
@@ -86,31 +80,6 @@ pub struct TrackerRequest {
 pub enum AccountRequest {
     Provider(ProviderConnectRequest),
     Tracker(TrackerRequest),
-}
-
-fn tracker_connection(source: TrackerSource, base_url: &str) -> TrackerConnection {
-    let host = base_url.trim_start_matches(TRACKER_SCHEME);
-    let prefix = match source {
-        TrackerSource::YouTrack => YOUTRACK_ID_PREFIX,
-        TrackerSource::Jira => JIRA_ID_PREFIX,
-    };
-    let slug: String = host
-        .chars()
-        .map(
-            |character| {
-                if character.is_ascii_alphanumeric() { character } else { TRACKER_ID_SEPARATOR }
-            },
-        )
-        .collect();
-    TrackerConnection {
-        connection_id: format!("{prefix}{TRACKER_ID_SEPARATOR}{slug}")
-            .chars()
-            .take(TRACKER_ID_LIMIT)
-            .collect(),
-        base_url: base_url.to_owned(),
-        label: host.chars().take(TRACKER_LABEL_LIMIT).collect(),
-        source,
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -388,7 +357,8 @@ impl AccountForm {
                 trusted_root_pem: optional(&self.trusted_root),
             }),
             IntegrationTarget::Tracker(source) => AccountRequest::Tracker(TrackerRequest {
-                connection: tracker_connection(source, self.base_url.trim()),
+                source,
+                base_url: self.base_url.trim().to_owned(),
                 email: optional(&self.email),
                 token: self.token.trim().to_owned(),
             }),

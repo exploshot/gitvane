@@ -60,8 +60,8 @@ use crate::model::{
     SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
     ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    watch_start_effect, worktree_rows, worktree_status_targets,
+    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, stash_label,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -154,6 +154,7 @@ pub struct RepositoryView {
     filter: String,
     filter_focus: FocusHandle,
     selected: Option<String>,
+    shown_stash: Option<String>,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
     reveal_generation: u64,
@@ -309,6 +310,7 @@ impl RepositoryView {
             filter: String::new(),
             filter_focus: cx.focus_handle(),
             selected: None,
+            shown_stash: None,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
             reveal_generation: 0,
@@ -507,6 +509,7 @@ impl RepositoryView {
                         }
                     }
                 });
+                self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
                 self.management.set_worktrees(data.worktrees.clone());
                 self.management.set_submodules(data.submodules.clone());
@@ -843,6 +846,29 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn sync_shown_stash(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
+        let Some(oid) = self.shown_stash.clone() else {
+            return;
+        };
+        match data.stash_id_for_oid(&oid) {
+            Some(id) => self.selected = Some(id),
+            None => {
+                self.shown_stash = None;
+                self.selected = None;
+                self.clear_selection();
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_severity(
+                        MessageSeverity::Warning,
+                        copy::REFUSAL_STASH_GONE,
+                        None,
+                        None,
+                        cx,
+                    )
+                });
+            }
+        }
+    }
+
     fn show_stash(&mut self, stash: Option<StashEntry>, cx: &mut Context<Self>) {
         let Some(stash) = stash else {
             self.messages.update(cx, |messages, cx| {
@@ -862,8 +888,9 @@ impl RepositoryView {
         self.supersede_reveal();
         self.close_inspection();
         self.clear_selection();
+        self.shown_stash = Some(stash.oid.clone());
         let loading = self.runtime.stash_diff(self.path.clone(), &stash);
-        self.load_diff_with(&copy::stash_label(stash.index, &stash.message), loading, cx);
+        self.load_diff_with(&stash_label(&stash), loading, cx);
         self.open_diff(cx);
     }
 
@@ -1037,6 +1064,7 @@ impl RepositoryView {
         }
         self.supersede_reveal();
         self.close_inspection();
+        self.shown_stash = None;
         self.graph_menu = None;
         self.card.dismiss();
         self.card.set_cursor(Some(sha.to_owned()));

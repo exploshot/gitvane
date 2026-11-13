@@ -70,4 +70,5 @@ pub const REFUSAL_EMPTY_NAME: &str = "Enter a name first";
 pub const REFUSAL_ROOT_REVERT: &str = "A root commit has no parent to revert onto";
 pub const REFUSAL_INVALID_MAINLINE: &str = "That is not a parent number of this merge commit";
 pub const REFUSAL_COMMIT_UNKNOWN: &str = "That commit is outside the loaded history";
+pub const REFUSAL_STASH_GONE: &str = "The selected stash no longer exists";
 pub const REFUSAL_TARGET_CHANGED: &str = "The repository changed; open the menu again";

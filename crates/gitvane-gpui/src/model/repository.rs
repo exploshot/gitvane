@@ -293,6 +293,10 @@ impl RepositoryData {
         id.starts_with(STASH_ID_PREFIX)
     }
 
+    pub fn stash_id_for_oid(&self, oid: &str) -> Option<String> {
+        self.stashes.iter().find(|stash| stash.oid == oid).map(stash_row_id)
+    }
+
     pub fn stash_entry(&self, id: &str) -> Option<&StashEntry> {
         let index = id.strip_prefix(STASH_ID_PREFIX)?.parse::<usize>().ok()?;
         self.stashes.iter().find(|stash| stash.index == index)
@@ -397,6 +401,10 @@ fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
     }
 }
 
+fn stash_row_id(stash: &StashEntry) -> String {
+    format!("{}{}", STASH_ID_PREFIX, stash.index)
+}
+
 fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
     RefGroup {
         heading: None,
@@ -405,7 +413,7 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
             .iter()
             .filter(|stash| matches_query(&stash.message, query))
             .map(|stash| RefRowView {
-                id: format!("{}{}", STASH_ID_PREFIX, stash.index),
+                id: stash_row_id(stash),
                 kind: RefRowKind::Stash,
                 label: stash.message.clone(),
                 current: false,

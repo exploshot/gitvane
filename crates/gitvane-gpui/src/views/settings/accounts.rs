@@ -5,7 +5,7 @@ use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, WeakEntity};
 use shared_errors::Error;
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
-use super::{SettingsView, report_to};
+use super::{ProviderAccountsChanged, SettingsView, report_to};
 use crate::atoms::{ActionHandler, edited_text};
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
@@ -245,6 +245,7 @@ impl SettingsView {
             messages.dismiss_group(copy::ACCOUNT_FORM_GROUP, cx);
         });
         self.accounts.form.toggle(true);
+        cx.emit(ProviderAccountsChanged);
         if self.managed_page() == Some(ManagedPage::GitAccounts) {
             self.load_managed(ManagedPage::GitAccounts, cx);
         }

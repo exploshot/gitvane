@@ -152,6 +152,10 @@ impl ManagedCommand {
         }
     }
 
+    pub fn changes_provider_accounts(&self) -> bool {
+        matches!(self, Self::Disconnect(_))
+    }
+
     pub fn builds_layer(&self) -> bool {
         matches!(self, Self::BuildLayer { .. })
     }

@@ -35,8 +35,8 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    DashboardEvent, DashboardView, RepositoryEvent, RepositoryHeader, RepositoryView,
-    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    DashboardEvent, DashboardView, ProviderAccountsChanged, RepositoryEvent, RepositoryHeader,
+    RepositoryView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use store::SqlStore;
@@ -154,6 +154,12 @@ impl AppShell {
         });
         cx.subscribe(&settings, move |this, _, _: &SettingsApplied, cx| {
             this.apply_settings(&applied_store, cx)
+        })
+        .detach();
+        cx.subscribe(&settings, |this, _, _: &ProviderAccountsChanged, cx| {
+            if let Some(open) = &this.repository {
+                open.view.update(cx, |view, cx| view.provider_accounts_changed(cx));
+            }
         })
         .detach();
         cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {

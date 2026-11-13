@@ -1,0 +1,74 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use gitvane_gpui::pull_requests::{PollBackoff, PollHealth, poll_with_backoff};
+use shared_errors::Error;
+use tokio::sync::mpsc::unbounded_channel;
+use tokio::time::timeout;
+
+const INITIAL: Duration = Duration::from_millis(1);
+const MAX: Duration = Duration::from_millis(4);
+const HEALTHY_DELAY: Duration = Duration::from_millis(1);
+const MIN_FAILED_POLLS: usize = 3;
+const MIN_HEALTHY_POLLS: usize = 3;
+const WAIT: Duration = Duration::from_secs(10);
+const MISSING_REVISION: &str = "pull request cache revision is not recorded";
+
+#[test]
+fn backoff_doubles_and_never_exceeds_the_maximum() {
+    let backoff = PollBackoff { initial: INITIAL, max: MAX };
+    let mut delays = vec![backoff.initial];
+    for _ in 0..8 {
+        let next = backoff.next(delays[delays.len() - 1]);
+        delays.push(next);
+    }
+    assert!(delays.len() > 1);
+    assert_eq!(delays[1], INITIAL * 2);
+    assert!(delays.iter().all(|delay| *delay <= MAX));
+    assert_eq!(delays[delays.len() - 1], MAX);
+}
+
+#[test]
+fn the_updater_reports_once_then_recovers_after_the_revision_is_recorded() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("rt");
+    let recorded = Arc::new(AtomicBool::new(false));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let (health, mut observed) = unbounded_channel();
+    let poll_recorded = Arc::clone(&recorded);
+    let poll_count = Arc::clone(&polls);
+    let handle = runtime.spawn(poll_with_backoff(
+        PollBackoff { initial: INITIAL, max: MAX },
+        health,
+        move || {
+            let recorded = Arc::clone(&poll_recorded);
+            let polls = Arc::clone(&poll_count);
+            async move {
+                polls.fetch_add(1, Ordering::SeqCst);
+                if recorded.load(Ordering::SeqCst) {
+                    Ok(HEALTHY_DELAY)
+                } else {
+                    Err(Error::Validation { reason: MISSING_REVISION.to_owned() })
+                }
+            }
+        },
+    ));
+    runtime.block_on(async {
+        let first = timeout(WAIT, observed.recv()).await.expect("failure reported");
+        assert!(matches!(first, Some(PollHealth::Failed(_))));
+        while polls.load(Ordering::SeqCst) < MIN_FAILED_POLLS {
+            tokio::time::sleep(INITIAL).await;
+        }
+        assert!(observed.try_recv().is_err());
+        recorded.store(true, Ordering::SeqCst);
+        let second = timeout(WAIT, observed.recv()).await.expect("recovery reported");
+        assert!(matches!(second, Some(PollHealth::Recovered)));
+        let after_recovery = polls.load(Ordering::SeqCst);
+        while polls.load(Ordering::SeqCst) < after_recovery + MIN_HEALTHY_POLLS {
+            tokio::time::sleep(INITIAL).await;
+        }
+        assert!(observed.try_recv().is_err());
+        assert!(!handle.is_finished());
+        handle.abort();
+    });
+}

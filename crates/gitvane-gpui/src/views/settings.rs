@@ -98,6 +98,10 @@ pub struct SettingsApplied;
 
 impl EventEmitter<SettingsApplied> for SettingsView {}
 
+pub struct ProviderAccountsChanged;
+
+impl EventEmitter<ProviderAccountsChanged> for SettingsView {}
+
 pub struct SettingsClosed;
 
 impl EventEmitter<SettingsClosed> for SettingsView {}
@@ -364,6 +368,9 @@ impl SettingsView {
                     });
                     if let Some(engine) = engine {
                         view.show_engine_outcome(engine, cx);
+                    }
+                    if command.changes_provider_accounts() {
+                        cx.emit(ProviderAccountsChanged);
                     }
                     if command.builds_layer() {
                         view.layers.form.clear();

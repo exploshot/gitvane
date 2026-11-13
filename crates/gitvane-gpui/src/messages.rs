@@ -44,6 +44,7 @@ pub enum MessageKind {
     RemoteWorkerProfilesFailed,
     RemoteWorkerAcknowledgeFailed,
     CouplingWarning,
+    PullRequestPollFailed,
 }
 
 impl MessageKind {
@@ -57,7 +58,8 @@ impl MessageKind {
             | Self::RepositorySubtreesFailed
             | Self::RemoteWorkerProfilesFailed
             | Self::RemoteWorkerAcknowledgeFailed
-            | Self::CouplingWarning => copy::MESSAGE_SOURCE_OPERATION,
+            | Self::CouplingWarning
+            | Self::PullRequestPollFailed => copy::MESSAGE_SOURCE_OPERATION,
             Self::ProfileWriterRefreshFailed
             | Self::ProfileWriterTransition
             | Self::CopyUnavailable

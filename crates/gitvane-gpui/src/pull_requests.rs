@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +17,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::runtime::{RuntimeFuture, run_on};
 
-const POLL_RETRY_SECONDS: u64 = 60;
+const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
+const POLL_RETRY_MAX_SECONDS: u64 = 60;
+const POLL_RETRY_FACTOR: u32 = 2;
 const REFRESH_CHANNEL_CLOSED: &str = "pull request refresh channel closed";
 
 pub fn now_seconds() -> Result<i64> {
@@ -85,31 +88,79 @@ impl PullRequestRuntime {
         self.changes.clone()
     }
 
-    pub fn start_polling(&self, failures: UnboundedSender<Error>) {
+    pub fn start_polling(&self, health: UnboundedSender<PollHealth>) {
         let environment = Arc::clone(&self.environment);
         let sink = Arc::clone(&self.sink);
         let emitter = Arc::clone(&self.emitter);
-        self.handle.spawn(async move {
-            let mut reported = false;
-            loop {
-                let delay =
-                    match poll_dashboard_pull_requests(&environment, &sink, Arc::clone(&emitter))
-                        .await
-                    {
-                        Ok(outcome) => {
-                            reported = false;
-                            u64::from(outcome.next_poll_after_seconds)
-                        }
-                        Err(error) => {
-                            if !reported && failures.send(error).is_err() {
-                                break;
-                            }
-                            reported = true;
-                            POLL_RETRY_SECONDS
-                        }
-                    };
-                tokio::time::sleep(Duration::from_secs(delay)).await;
+        self.handle.spawn(poll_with_backoff(PollBackoff::DEFAULT, health, move || {
+            let environment = Arc::clone(&environment);
+            let sink = Arc::clone(&sink);
+            let emitter = Arc::clone(&emitter);
+            async move {
+                poll_dashboard_pull_requests(&environment, &sink, emitter)
+                    .await
+                    .map(|outcome| Duration::from_secs(u64::from(outcome.next_poll_after_seconds)))
             }
-        });
+        }));
+    }
+}
+
+pub enum PollHealth {
+    Failed(Error),
+    Recovered,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PollBackoff {
+    pub initial: Duration,
+    pub max: Duration,
+}
+
+impl PollBackoff {
+    pub const DEFAULT: Self = Self {
+        initial: Duration::from_secs(POLL_RETRY_INITIAL_SECONDS),
+        max: Duration::from_secs(POLL_RETRY_MAX_SECONDS),
+    };
+
+    pub fn next(&self, current: Duration) -> Duration {
+        current.saturating_mul(POLL_RETRY_FACTOR).min(self.max)
+    }
+}
+
+pub async fn poll_with_backoff<Poll, Polling>(
+    backoff: PollBackoff,
+    health: UnboundedSender<PollHealth>,
+    mut poll: Poll,
+) where
+    Poll: FnMut() -> Polling,
+    Polling: Future<Output = Result<Duration>>,
+{
+    let mut failing = false;
+    let mut retry = backoff.initial;
+    loop {
+        let delay = match poll().await {
+            Ok(next) => {
+                if failing {
+                    failing = false;
+                    if health.send(PollHealth::Recovered).is_err() {
+                        return;
+                    }
+                }
+                retry = backoff.initial;
+                next
+            }
+            Err(error) => {
+                if !failing {
+                    failing = true;
+                    if health.send(PollHealth::Failed(error)).is_err() {
+                        return;
+                    }
+                }
+                let wait = retry;
+                retry = backoff.next(retry);
+                wait
+            }
+        };
+        tokio::time::sleep(delay).await;
     }
 }

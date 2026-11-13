@@ -162,3 +162,29 @@ fn rejects_percent_encoded_traversal_segments_as_a_traversal_error() {
         }
     }
 }
+
+#[test]
+fn github_remote_forms_agree_on_host_and_case_folded_path() {
+    const FORMS: [&str; 8] = [
+        "git@github.com:Octo/Widgets.git",
+        "git@github.com:octo/widgets",
+        "ssh://git@github.com/Octo/Widgets.git",
+        "ssh://git@github.com/octo/widgets",
+        "https://github.com/Octo/Widgets.git",
+        "https://github.com/OCTO/WIDGETS",
+        "https://GITHUB.COM/octo/widgets.git",
+        "git@GitHub.com:Octo/Widgets",
+    ];
+    let mut identities = Vec::new();
+    for url in FORMS {
+        match parse_remote_repository_identity(url) {
+            Ok(identity) => identities.push(identity),
+            Err(error) => panic!("expected {url} to parse, got {error:?}"),
+        }
+    }
+    assert_eq!(identities.len(), FORMS.len());
+    for identity in &identities {
+        assert_eq!(identity.host(), "github.com");
+        assert_eq!(identity.full_path().to_lowercase(), "octo/widgets");
+    }
+}

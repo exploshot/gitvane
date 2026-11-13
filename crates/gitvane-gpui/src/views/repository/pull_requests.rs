@@ -11,7 +11,9 @@ use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
-use crate::model::{RepositoryPullRequestsAction, RepositorySubview, sync_outcome};
+use crate::model::{
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySubview, sync_outcome,
+};
 use crate::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
@@ -42,6 +44,14 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    pub fn pull_requests_body(&self) -> Option<&RepositoryPullRequestsBody> {
+        self.repository_pull_requests.body()
+    }
+
+    pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        self.load_repository_pull_requests(cx);
     }
 
     pub(super) fn load_repository_pull_requests(&mut self, cx: &mut Context<Self>) {

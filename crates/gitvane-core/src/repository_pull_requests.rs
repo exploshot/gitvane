@@ -14,7 +14,8 @@ use workspace_runtime::blocking::run_blocking;
 
 use crate::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter};
 use crate::provider_commands::{
-    LinkedRepositoryRequest, map_linked_provider_repository_impl, repository_identity,
+    LinkedRepositoryRequest, map_linked_provider_repository_impl,
+    map_provider_repository_and_cache_impl, repository_identity,
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_requests::list_cached_pull_requests_for_scope;
@@ -170,18 +171,56 @@ async fn link_connected(
     })))
 }
 
-async fn resolve(
+async fn cache_unverified_candidate(
     environment: &ProviderEnvironment,
-    path: PathBuf,
-) -> Result<RepositoryPullRequests> {
-    let discovered = path.clone();
+    candidate: &LinkedProviderRepository,
+) -> Result<bool> {
+    let listing = environment.provider().accounts().await?;
+    let Some(account) = listing
+        .accounts
+        .iter()
+        .find(|view| view.provider_account_id == candidate.provider_account_id)
+    else {
+        return Ok(false);
+    };
+    map_provider_repository_and_cache_impl(
+        environment.provider().as_ref(),
+        environment.store(),
+        account.connection_id.clone(),
+        candidate.full_path.clone(),
+        None,
+    )
+    .await?;
+    Ok(true)
+}
+
+async fn discover(
+    environment: &ProviderEnvironment,
+    path: &Path,
+) -> Result<ForwardRepositoryLinkResolution> {
+    let discovered = path.to_path_buf();
     let discovery = run_blocking(LINK_DISCOVERY_OPERATION, move || {
         let identity = git_engine::repository_identity(utf8(&discovered)?)?;
         repository_link_discovery(&discovered, &identity)
     })
     .await?;
-    let outcome = resolve_forward_link(environment.store(), discovery).await?;
-    match plan_link(outcome.resolution) {
+    let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
+    let ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id: None } =
+        &outcome.resolution
+    else {
+        return Ok(outcome.resolution);
+    };
+    if !cache_unverified_candidate(environment, repository).await? {
+        return Ok(outcome.resolution);
+    }
+    Ok(resolve_forward_link(environment.store(), discovery).await?.resolution)
+}
+
+async fn resolve(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<RepositoryPullRequests> {
+    match plan_link(discover(environment, &path).await?) {
         LinkPlan::NotLinked(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
         LinkPlan::Local => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
         LinkPlan::Ambiguous(candidates) => Ok(RepositoryPullRequests::Ambiguous(candidates)),

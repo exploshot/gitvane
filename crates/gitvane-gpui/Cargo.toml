@@ -227,3 +227,11 @@ path = "tests/surface_exclusivity.rs"
 [[test]]
 name = "worktree_inspection"
 path = "tests/worktree_inspection.rs"
+
+[[test]]
+name = "account_change_pull_requests"
+path = "tests/account_change_pull_requests.rs"
+
+[[test]]
+name = "pull_request_poll_backoff"
+path = "tests/pull_request_poll_backoff.rs"

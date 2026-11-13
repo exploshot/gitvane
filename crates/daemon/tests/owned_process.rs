@@ -33,6 +33,7 @@ const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(10);
 const OUTPUT_LIMIT: u64 = 4097;
+const CACHE_ENGINE_PEERS_NAME: &str = "cache.engine.peers";
 const MISSING_TAG: &str = "missing-tag";
 const FLOODED_TAG: &str = "flooded-tag";
 const FLOODED_HOOK_EXIT_CODE: u8 = 128;
@@ -436,7 +437,16 @@ impl Fixture {
             .collect();
         assert_eq!(cache_names.len(), 1);
         let cache_name = cache_names[0];
-        assert_eq!(names, [cache_name.as_str(), "config.json", "token"]);
+        assert_eq!(
+            names,
+            [
+                cache_name.as_str(),
+                CACHE_ENGINE_PEERS_NAME,
+                store::CACHE_ENGINE_FILE_NAME,
+                "config.json",
+                "token"
+            ]
+        );
         let identifier =
             cache_name.strip_prefix("cache-daemon-").unwrap().strip_suffix(".redb").unwrap();
         assert_eq!(identifier.len(), 32);

@@ -14,7 +14,7 @@ use crate::element_ids::{
 use crate::model::{
     ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementTab,
 };
-use crate::molecules::{action_row, empty_state};
+use crate::molecules::{action_row, empty_state, stacked_action_row};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -52,7 +52,7 @@ pub fn management_panel(
     confirmation: Option<ManagementConfirmation>,
     on_action: &ManagementHandler,
 ) -> Div {
-    let list = management_list(body, on_action);
+    let list = management_list(tab, body, on_action);
     div()
         .debug_selector(|| MANAGEMENT_PANEL_SELECTOR.to_owned())
         .flex()
@@ -77,7 +77,11 @@ pub fn management_panel(
         .child(list)
 }
 
-fn management_list(body: &ManagementBody, on_action: &ManagementHandler) -> Div {
+fn management_list(
+    tab: ManagementTab,
+    body: &ManagementBody,
+    on_action: &ManagementHandler,
+) -> Div {
     match body {
         ManagementBody::Loading => {
             div().child(empty_state(copy::MANAGEMENT_PLACEHOLDER, None, MANAGEMENT_NOTICE_SELECTOR))
@@ -87,14 +91,27 @@ fn management_list(body: &ManagementBody, on_action: &ManagementHandler) -> Div 
         }
         ManagementBody::Rows(rows) => div().flex().flex_col().gap_1().children(
             rows.iter().enumerate().map(|(index, entry)| {
-                action_row(
-                    management_row_id(index),
-                    &entry.label,
-                    &entry.detail,
-                    &entry.actions,
-                    |label| management_action_id(index, label),
-                    on_action,
-                )
+                let selector = management_row_id(index);
+                let action_id = |label| management_action_id(index, label);
+                if matches!(tab, ManagementTab::BranchHealth) {
+                    stacked_action_row(
+                        selector,
+                        &entry.label,
+                        &entry.detail,
+                        &entry.actions,
+                        action_id,
+                        on_action,
+                    )
+                } else {
+                    action_row(
+                        selector,
+                        &entry.label,
+                        &entry.detail,
+                        &entry.actions,
+                        action_id,
+                        on_action,
+                    )
+                }
             }),
         ),
     }
@@ -157,7 +174,7 @@ pub fn management_section(
         .gap_2()
         .child(heading(tab.label()))
         .children(input.map(|(spec, field)| management_input(spec, field, on_action)))
-        .child(management_list(body, on_action))
+        .child(management_list(tab, body, on_action))
 }
 
 pub fn management_sections(

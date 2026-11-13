@@ -1454,6 +1454,18 @@ pub const CI_NOTICE_SELECTOR: &str = "ci-insights-notice";
 pub const CI_REFRESH_ID: &str = "ci-insights-refresh";
 pub const CI_CHECK_SELECTOR: &str = "ci-insights-check";
 pub const CI_SLOW_SELECTOR: &str = "ci-insights-slow";
+pub const RELEASE_PANEL_SELECTOR: &str = "release-panel";
+pub const RELEASE_CLOSE_ID: &str = "release-close";
+pub const RELEASE_BUILD_ID: &str = "release-build";
+pub const RELEASE_COPY_ID: &str = "release-copy";
+pub const RELEASE_NO_TAGS_SELECTOR: &str = "release-no-tags";
+pub const RELEASE_EMPTY_SELECTOR: &str = "release-empty";
+pub const RELEASE_SLUG_FROM: &str = "from";
+pub const RELEASE_SLUG_TO: &str = "to";
+const RELEASE_PICK_PREFIX: &str = "release-pick-";
+pub fn release_pick_id(end_slug: &str, index: usize) -> SharedString {
+    SharedString::from(format!("{RELEASE_PICK_PREFIX}{end_slug}-{index}"))
+}
 pub const PURGE_PANEL_SELECTOR: &str = "history-purge-panel";
 pub const PURGE_CLOSE_ID: &str = "history-purge-close";
 pub const PURGE_PREVIEW_ID: &str = "history-purge-preview";

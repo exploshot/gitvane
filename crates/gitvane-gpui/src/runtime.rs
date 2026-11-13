@@ -1382,6 +1382,21 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn changelog(
+        &self,
+        path: PathBuf,
+        from_ref: String,
+        to_ref: String,
+    ) -> RuntimeFuture<shared_types::ChangelogReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::Changelog { from_ref, to_ref })
+                .await?
+                .into_changelog()
+        })
+    }
+
     pub fn history_purges(&self, path: PathBuf) -> RuntimeFuture<Vec<PurgeManifest>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {

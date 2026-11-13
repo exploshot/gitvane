@@ -1,12 +1,13 @@
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus, RebaseRecoveryEntry,
+    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus, RebaseRecovery,
+    RebaseRecoveryEntry, RebaseRecoveryPhase,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel};
-use super::rebase::{RebaseDraft, StepMove, short_oid};
+use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove, short_oid};
 use super::repository::{OperationKind, RepositoryData};
 use crate::copy;
 
@@ -24,6 +25,8 @@ pub enum OperationRefusal {
     RecoveryUnavailable,
     Unresolved,
     EmptyRebase,
+    EmptyRebaseBounds,
+    StaleRebaseBounds,
     FirstStepFolds,
     BlankRewordMessage,
     ActionUnsupported,
@@ -47,6 +50,8 @@ impl OperationRefusal {
             Self::RecoveryUnavailable => copy::REFUSAL_RECOVERY_UNAVAILABLE,
             Self::Unresolved => copy::REFUSAL_UNRESOLVED,
             Self::EmptyRebase => copy::REFUSAL_EMPTY_REBASE,
+            Self::EmptyRebaseBounds => copy::REFUSAL_EMPTY_BOUNDS,
+            Self::StaleRebaseBounds => copy::REFUSAL_STALE_BOUNDS,
             Self::FirstStepFolds => copy::REFUSAL_FIRST_STEP_FOLDS,
             Self::BlankRewordMessage => copy::REFUSAL_BLANK_REWORD_MESSAGE,
             Self::ActionUnsupported => copy::REFUSAL_ACTION_UNSUPPORTED,
@@ -90,6 +95,15 @@ pub enum OperationAction {
     MoveStep(usize, StepMove),
     ExecuteRebase,
     CancelRebase,
+    PageSteps(PageMove),
+    EditBounds(BoundsField),
+    BuildRebase,
+    KeepDraft,
+    ReplaceDraft,
+    ConfirmRecoverAbort,
+    CancelRecoverAbort,
+    CloseRecovery(usize),
+    MoreCommits,
 }
 
 #[derive(Debug, Clone)]
@@ -172,7 +186,18 @@ pub struct IntegrationOption {
 pub struct IntegrationDialog {
     preview: BranchIntegrationPreview,
     chosen: Option<BranchIntegrationOperation>,
+    moved: Vec<String>,
+    loading: bool,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedCommitsPage {
+    pub source_oid: String,
+    pub target_oid: String,
+    pub offset: u32,
+}
+
+pub const INTEGRATION_COMMIT_PAGE_SIZE: u32 = 256;
 
 pub fn block_line(reason: &BranchIntegrationBlockReason) -> String {
     match reason {
@@ -217,7 +242,49 @@ impl IntegrationDialog {
         if preview.candidates.is_empty() {
             return Err(OperationRefusal::NoCandidate);
         }
-        Ok(Self { preview, chosen: None })
+        let moved = preview.candidates[0].moved_commit_ids.clone();
+        Ok(Self { preview, chosen: None, moved, loading: false })
+    }
+
+    pub fn moved_commits(&self) -> &[String] {
+        &self.moved
+    }
+
+    pub fn remaining_commits(&self) -> u32 {
+        match self.candidate() {
+            Some(candidate) => {
+                candidate.source_commit_count.saturating_sub(self.moved.len() as u32)
+            }
+            None => 0,
+        }
+    }
+
+    pub fn begin_page_load(&mut self) -> Option<MovedCommitsPage> {
+        if self.loading || self.remaining_commits() == 0 {
+            return None;
+        }
+        let page = MovedCommitsPage {
+            source_oid: self.preview.source_oid.clone(),
+            target_oid: self.candidate()?.target_oid.clone(),
+            offset: self.moved.len() as u32,
+        };
+        self.loading = true;
+        Some(page)
+    }
+
+    pub fn finish_page_load(&mut self, page: &MovedCommitsPage, commits: Option<Vec<String>>) {
+        let current = self.candidate().is_some_and(|candidate| {
+            self.preview.source_oid == page.source_oid
+                && candidate.target_oid == page.target_oid
+                && self.moved.len() as u32 == page.offset
+        });
+        if !current {
+            return;
+        }
+        self.loading = false;
+        if let Some(commits) = commits {
+            self.moved.extend(commits);
+        }
     }
 
     pub fn candidate(&self) -> Option<&BranchIntegrationCandidate> {
@@ -308,8 +375,37 @@ pub fn session_rows(sessions: &[BranchIntegrationSession]) -> Vec<SessionRow> {
 pub struct RecoveryRow {
     pub index: usize,
     pub label: String,
+    pub details: Vec<String>,
     pub can_continue: bool,
     pub can_abort: bool,
+    pub aborted: bool,
+}
+
+fn phase_label(phase: RebaseRecoveryPhase) -> &'static str {
+    match phase {
+        RebaseRecoveryPhase::Replay => copy::RECOVERY_PHASE_REPLAY,
+        RebaseRecoveryPhase::Applying => copy::RECOVERY_PHASE_APPLYING,
+        RebaseRecoveryPhase::Committing => copy::RECOVERY_PHASE_COMMITTING,
+        RebaseRecoveryPhase::Conflict => copy::RECOVERY_PHASE_CONFLICT,
+        RebaseRecoveryPhase::Edit => copy::RECOVERY_PHASE_EDIT,
+        RebaseRecoveryPhase::Publishing => copy::RECOVERY_PHASE_PUBLISHING,
+        RebaseRecoveryPhase::Aborted => copy::RECOVERY_PHASE_ABORTED,
+    }
+}
+
+fn sequencer_details(recovery: &RebaseRecovery) -> Vec<String> {
+    let execution = &recovery.execution;
+    let mut details = vec![
+        phase_label(recovery.phase).to_owned(),
+        copy::recovery_sequencer_head(&execution.sequencer_head_oid),
+        copy::recovery_applied(execution.applied_step_count),
+    ];
+    if let Some(pause) = &execution.pause {
+        details.push(copy::recovery_sequencer_path(&pause.sequencer_path));
+        details.push(copy::recovery_stopped(&pause.edit_commit_oid));
+        details.push(copy::recovery_next(pause.next_step_index));
+    }
+    details
 }
 
 pub fn recovery_rows(entries: &[RebaseRecoveryEntry]) -> Vec<RecoveryRow> {
@@ -320,14 +416,18 @@ pub fn recovery_rows(entries: &[RebaseRecoveryEntry]) -> Vec<RecoveryRow> {
             RebaseRecoveryEntry::Available(recovery) => RecoveryRow {
                 index,
                 label: recovery.detail.clone(),
+                details: sequencer_details(recovery),
                 can_continue: recovery.can_continue,
                 can_abort: recovery.can_abort,
+                aborted: recovery.phase == RebaseRecoveryPhase::Aborted,
             },
             RebaseRecoveryEntry::Unavailable(unavailable) => RecoveryRow {
                 index,
                 label: unavailable.detail.clone(),
+                details: vec![copy::recovery_sequencer_path(&unavailable.sequencer_path)],
                 can_continue: false,
                 can_abort: false,
+                aborted: false,
             },
         })
         .collect()
@@ -600,6 +700,9 @@ pub struct OperationsModel {
     pub undo: Option<UndoOffer>,
     pub conflicts: Option<ConflictsModel>,
     pub rebase: Option<RebaseDraft>,
+    pub replacement: Option<RebaseDraft>,
+    pub abort_confirmation: Option<usize>,
+    pub build_epoch: u32,
 }
 
 impl OperationsModel {
@@ -610,7 +713,14 @@ impl OperationsModel {
     pub fn close_all(&mut self) {
         self.dialog = None;
         self.conflicts = None;
-        self.rebase = None;
+        self.abort_confirmation = None;
         self.undo = None;
+        self.discard_rebase();
+    }
+
+    pub fn discard_rebase(&mut self) {
+        self.rebase = None;
+        self.replacement = None;
+        self.build_epoch = self.build_epoch.wrapping_add(1);
     }
 }

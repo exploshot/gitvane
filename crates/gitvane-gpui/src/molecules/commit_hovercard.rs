@@ -19,7 +19,7 @@ pub struct CommitHovercard<'a> {
     pub on_hover: HoverHandler,
 }
 
-fn field(label: &'static str) -> Div {
+pub(super) fn field(label: &'static str) -> Div {
     div().flex().flex_col().gap(px(theme::COMMIT_CARD_FIELD_GAP_PX)).child(
         div()
             .text_size(px(theme::COMMIT_CARD_LABEL_TEXT_PX))

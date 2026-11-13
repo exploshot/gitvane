@@ -4990,13 +4990,15 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
     } else {
         match open_admitted_linked_worktree(&canonical, STATE_OPERATION) {
             Ok(_) => None,
-            Err(
-                Error::Repo { .. }
-                | Error::RepositoryNotFound { .. }
-                | Error::RepositoryPathUnavailable { .. }
-                | Error::Validation { .. }
-                | Error::Git { .. },
-            ) => Some(worktree_unavailable_reason(worktree.path())),
+            Err(error)
+                if error.is_repository_unavailable()
+                    || matches!(
+                        error,
+                        Error::Repo { .. } | Error::Validation { .. } | Error::Git { .. }
+                    ) =>
+            {
+                Some(worktree_unavailable_reason(worktree.path()))
+            }
             Err(error) => return Err(error),
         }
     };

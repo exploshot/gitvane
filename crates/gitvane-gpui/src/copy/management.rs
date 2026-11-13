@@ -44,11 +44,19 @@ pub const WORKTREE_DETACHED: &str = "Detached";
 pub const WORKTREE_MISSING: &str = "Unavailable: the worktree path no longer exists";
 pub const WORKTREE_DENIED: &str = "Unavailable: permission denied";
 pub const WORKTREE_INVALID: &str = "Unavailable: not a Git repository";
+pub const WORKTREE_LOCK: &str = "Lock";
+pub const WORKTREE_UNLOCK: &str = "Unlock";
+pub const WORKTREE_REMOVE_WITH_BRANCH: &str = "Remove with branch";
+pub const WORKTREES_PRUNE: &str = "Prune worktrees";
+pub const WORKTREES_PRUNE_LABEL: &str = "Stale worktree registrations";
+pub const LEASE_BREAK: &str = "Stop agent";
+pub const LEASE_UNCONFIRMED: &str = "Agent lease status could not be confirmed";
 pub const WORKTREE_EMPTY: &str = "This repository has no worktrees";
 
 pub const STASH_SAVE: &str = "Save stash";
 pub const STASH_MESSAGE_PLACEHOLDER: &str = "Stash message";
 pub const STASH_APPLY: &str = "Apply";
+pub const STASH_POP: &str = "Pop";
 pub const STASH_DROP: &str = "Drop";
 pub const STASH_EMPTY: &str = "There are no stashes";
 pub const STASH_NO_MESSAGE: &str = "WIP";
@@ -132,6 +140,12 @@ pub const JOB_INSPECTING_SUBMODULE: &str = "Inspecting submodule";
 pub const JOB_LOADING_BRANCH_HEALTH: &str = "Loading branch health";
 pub const JOB_ADDING_WORKTREE: &str = "Adding worktree";
 pub const JOB_REMOVING_WORKTREE: &str = "Removing worktree";
+pub const JOB_LOCKING_WORKTREE: &str = "Locking worktree";
+pub const JOB_UNLOCKING_WORKTREE: &str = "Unlocking worktree";
+pub const JOB_PRUNING_WORKTREES: &str = "Pruning worktrees";
+pub const JOB_REMOVING_WORKTREE_WITH_BRANCH: &str = "Removing worktree and branch";
+pub const JOB_BREAKING_LEASE: &str = "Stopping agent";
+pub const JOB_LOADING_LEASES: &str = "Loading agent leases";
 pub const JOB_SAVING_STASH: &str = "Saving stash";
 pub const JOB_APPLYING_STASH: &str = "Applying stash";
 pub const JOB_DROPPING_STASH: &str = "Dropping stash";
@@ -140,6 +154,16 @@ pub const SUBMODULE_INSPECT_FAILED: &str = "Could not inspect the submodule";
 pub const BRANCH_HEALTH_LOAD_FAILED: &str = "Could not load branch health";
 pub const WORKTREE_ADD_FAILED: &str = "Could not add the worktree";
 pub const WORKTREE_REMOVE_FAILED: &str = "Could not remove the worktree";
+pub const WORKTREE_LOCK_FAILED: &str = "Could not lock the worktree";
+pub const WORKTREE_UNLOCK_FAILED: &str = "Could not unlock the worktree";
+pub const WORKTREES_PRUNE_FAILED: &str = "Could not prune the worktrees";
+pub const WORKTREES_PRUNE_UNRECOVERED: &str =
+    "Pruning left staged changes that could not be recovered";
+pub const WORKTREE_REMOVE_WITH_BRANCH_FAILED: &str = "Could not remove the worktree and branch";
+pub const LEASE_BREAK_FAILED: &str = "Could not stop the agent";
+pub const WORKTREE_LEASE_REFUSAL: &str =
+    "The worktree is reserved by an agent or its lease status is unconfirmed";
+pub const LEASES_LOAD_FAILED: &str = "Could not read the agent leases";
 pub const STASH_SAVE_FAILED: &str = "Could not save the stash";
 pub const STASH_APPLY_FAILED: &str = "Could not apply the stash";
 pub const STASH_DROP_FAILED: &str = "Could not drop the stash";
@@ -156,6 +180,10 @@ pub fn remove_subject(path: &str) -> String {
     format!("{WORKTREE_REMOVE} {path}")
 }
 
+pub fn lease_detail(owner: &str, task_id: &str) -> String {
+    format!("{owner} / {task_id}")
+}
+
 pub fn ahead_behind(ahead: usize, behind: usize) -> String {
     format!("+{ahead} -{behind}")
 }
@@ -165,11 +193,59 @@ pub fn age_days(days: u64) -> String {
 }
 
 pub const HEALTH_REMOVE: &str = "Remove branch";
+pub const HEALTH_REMOVE_SELECTED: &str = "Remove selected";
+pub const HEALTH_SELECT: &str = "Select";
+pub const HEALTH_DESELECT: &str = "Deselect";
+pub const HEALTH_SELECTED: &str = "Selected";
+pub const HEALTH_OPEN_GRAPH: &str = "Open in graph";
+pub const HEALTH_SET_BASE: &str = "Use as base";
+pub const HEALTH_NO_TIP: &str = "This branch has no tip commit to show";
+pub const HEALTH_BASE_UNKNOWN: &str = "The base branch is not a local branch";
+pub const HEALTH_REFRESH: &str = "Refresh";
+pub const HEALTH_CONTROLS: &str = "Cleanup";
+pub const HEALTH_DAYS_PLACEHOLDER: &str = "Stale after days (1-3650)";
+pub const HEALTH_DAYS_APPLY: &str = "Set stale days";
+pub const REFUSAL_NO_REMOVABLE_SELECTION: &str = "No selected branch can be removed any more";
+pub const REFUSAL_STALE_DAYS: &str = "Enter a whole number of days from 1 to 3650";
+pub const REMOVE_BRANCHES_TITLE: &str = "Remove the selected branches?";
+
+pub fn health_base(name: &str) -> String {
+    format!("Base {name}")
+}
+
+pub fn health_stale_after(days: u32) -> String {
+    format!("Stale after {days}d")
+}
+
+pub fn health_eligible(count: usize) -> String {
+    format!("{count} eligible")
+}
+
+pub fn health_selected(count: usize) -> String {
+    format!("{count} selected")
+}
+
+pub fn health_debt(value: &str) -> String {
+    format!("Debt {value}")
+}
+
+pub fn remove_branches_subject(count: usize) -> String {
+    format!("{HEALTH_REMOVE_SELECTED} ({count})")
+}
 pub const JOB_REMOVING_BRANCH: &str = "Removing branch";
 pub const BRANCH_REMOVE_FAILED: &str = "Could not remove the branch";
 pub const REMOVE_WORKTREE_TITLE: &str = "Remove this worktree?";
 pub const REMOVE_WORKTREE_WARNING: &str =
     "The worktree directory is deleted. Uncommitted changes in it are lost.";
+pub const REMOVE_WORKTREE_BRANCH_TITLE: &str = "Remove this worktree and its branch?";
+pub const REMOVE_WORKTREE_BRANCH_WARNING: &str =
+    "The worktree directory and its branch are deleted. Uncommitted changes in it are lost.";
+pub const PRUNE_TITLE: &str = "Prune stale worktree registrations?";
+pub const PRUNE_WARNING: &str =
+    "Pruning applies to all stale registrations in the repository. Eligible paths:";
+pub const LEASE_BREAK_TITLE: &str = "Stop this agent?";
+pub const LEASE_BREAK_WARNING: &str =
+    "The agent is fenced from the worktree. The worktree stays reserved until the lease ends.";
 pub const DROP_STASH_TITLE: &str = "Drop this stash?";
 pub const DROP_STASH_WARNING: &str = "The stash entry is deleted and cannot be restored.";
 pub const REMOVE_BRANCH_TITLE: &str = "Remove this branch?";

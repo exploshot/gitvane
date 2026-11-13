@@ -935,11 +935,13 @@ impl RepositoryScope {
         Ok(false)
     }
 
-    fn listed_worktree_unavailable(&self, path: &Path) -> shared_errors::Error {
+    fn listed_worktree_failure(
+        &self,
+        path: &Path,
+        error: shared_errors::Error,
+    ) -> shared_errors::Error {
         match self.is_listed_by_a_granted_repository(path) {
-            Ok(true) => {
-                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
-            }
+            Ok(true) => unavailable_at(error, path),
             Ok(false) => refuse_repository(path),
             Err(error) => error,
         }
@@ -954,7 +956,7 @@ impl RepositoryScope {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
         let common = git_engine::repository_identity(target)
-            .map_err(|_| self.listed_worktree_unavailable(&canonical))?;
+            .map_err(|error| self.listed_worktree_failure(&canonical, error))?;
         let mut lookup_error = None;
         for (identity, entry) in self.list()? {
             let current = match RepositoryIdentity::from_directory(&entry.canonical) {
@@ -1067,6 +1069,16 @@ fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_error
         return Err(refuse_repository(canonical));
     }
     Ok(())
+}
+
+fn unavailable_at(error: shared_errors::Error, path: &Path) -> shared_errors::Error {
+    match error {
+        shared_errors::Error::RepositoryNotFound { .. }
+        | shared_errors::Error::RepositoryPathUnavailable { .. } => {
+            shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+        }
+        other => other,
+    }
 }
 
 fn refuse_repository(path: &Path) -> shared_errors::Error {
@@ -1305,13 +1317,8 @@ impl RepositoryScope {
         let text = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let metadata = git_engine::repository_metadata(text).map_err(|error| {
-            if shared_errors::is_repository_unavailable_code(error.code()) {
-                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
-            } else {
-                error
-            }
-        })?;
+        let metadata =
+            git_engine::repository_metadata(text).map_err(|error| unavailable_at(error, path))?;
         metadata_checkpoint();
         #[cfg(unix)]
         let (directory_identity, directory_pin) =
@@ -1419,13 +1426,8 @@ impl RepositoryScope {
         let current = admission.local.canonicalize().map_err(|error| {
             classify_registered_repository_metadata_error(&admission.local, error, true)
         })?;
-        let metadata = git_engine::repository_metadata(text).map_err(|error| {
-            if shared_errors::is_repository_unavailable_code(error.code()) {
-                shared_errors::Error::RepositoryPathUnavailable { path: admission.local.clone() }
-            } else {
-                error
-            }
-        })?;
+        let metadata = git_engine::repository_metadata(text)
+            .map_err(|error| unavailable_at(error, &admission.local))?;
         let directory_identity = RepositoryIdentity::from_directory(&admission.canonical)
             .map_err(map_repository_identity_error)?;
         if current != admission.canonical

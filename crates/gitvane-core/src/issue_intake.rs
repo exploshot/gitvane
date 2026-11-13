@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::{
-    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome,
-    TrackerIssuePreview, TrackerProjectLookupFailure,
+    JiraTransition, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
+    TrackerIssueListOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
 };
 
 use crate::issue_trackers::{
-    TrackerService, list_connections_impl, list_open_admitted, open_issue_admitted,
+    JiraIssueAction, TrackerService, jira_action_admitted, list_connections_impl, list_open_admitted, open_issue_admitted,
     put_binding_impl,
 };
 
@@ -154,6 +154,24 @@ impl IssueIntake {
                     reason: format!("{OPEN_FAILED}: {error}"),
                 })
             },
+        )
+        .await
+    }
+
+    pub async fn jira(
+        &self,
+        repo_path: &str,
+        connection_id: &str,
+        issue_id: &str,
+        action: JiraIssueAction,
+    ) -> Result<Vec<JiraTransition>> {
+        jira_action_admitted(
+            &self.service,
+            repo_path.to_owned(),
+            connection_id.to_owned(),
+            issue_id.to_owned(),
+            action,
+            bindings,
         )
         .await
     }

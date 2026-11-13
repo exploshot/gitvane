@@ -6,6 +6,7 @@ mod code_search;
 mod command_palette;
 mod commit_card;
 mod commit_selection;
+mod compare_form;
 mod composer;
 mod conflicts;
 mod context_menu;
@@ -38,8 +39,10 @@ mod management;
 mod message_rows;
 mod model_form;
 mod operations;
+mod pull_request_preview;
 mod pull_requests;
 mod rebase;
+mod ref_folders;
 mod remote_host;
 mod remote_workers;
 mod repository;
@@ -90,7 +93,10 @@ pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, scroll_into_view,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
-pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
+pub use compare_form::{CompareField, CompareForm};
+pub use composer::{
+    AmendState, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
+};
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
     PaneText, ResultEditor,
@@ -131,7 +137,7 @@ pub use graph_worktrees::{
 };
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
-    purge_job_id, repository_name,
+    literal_path, purge_job_id, repository_name,
 };
 pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
@@ -145,8 +151,8 @@ pub use inspection::{
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issues::{
-    IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssuesAction, IssuesBody, IssuesModel,
-    failure_detail,
+    IssueField, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView, IssuesAction,
+    IssuesBody, IssuesModel, failure_detail,
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
@@ -163,24 +169,28 @@ pub use managed::{
     guest_layer_rows, layer_rows, model_provider_rows,
 };
 pub use management::{
-    BranchStart, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, ManagementAction, ManagementBody,
-    ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementRow, ManagementTab, remove_worktree_plan, stash_label,
+    BranchStart, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, ManagementAction, ManagementBatch,
+    ManagementBody, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
+    ManagementRefusal, ManagementRow, ManagementTab, remove_worktree_plan, stash_label,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use operations::{
-    IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,
-    OperationPlan, OperationRefusal, OperationsModel, RecoveryRow, SessionRow, UndoOffer,
-    block_line, classify_results, finish_plan, integration_commits_line, integration_label,
-    integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
-    submit_plan, undo_offer,
+    INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
+    OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
+    OperationsModel, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results, finish_plan,
+    integration_commits_line, integration_label, integration_slug, recovery_plan, recovery_rows,
+    session_from_outcome, session_rows, submit_plan, undo_offer,
 };
+pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,
 };
-pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid};
+pub use rebase::{
+    BoundsField, PageMove, RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid,
+};
+pub use ref_folders::{RefEntry, RefFolder, fold_rows, folder_scope};
 pub use remote_host::{RemoteHostState, RemoteHostView, remote_host_section};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,

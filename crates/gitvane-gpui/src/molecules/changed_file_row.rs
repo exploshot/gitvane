@@ -65,6 +65,8 @@ pub fn changed_file_row(
             .when_some(file_row_fill(selected), |row, fill| row.bg(fill.rgba()))
             .child(
                 div()
+                    .w(px(theme::FILE_STATUS_COLUMN_PX))
+                    .flex_none()
                     .debug_selector(|| CHANGED_FILE_STATUS_SELECTOR.to_owned())
                     .child(status_code(file.status)),
             )

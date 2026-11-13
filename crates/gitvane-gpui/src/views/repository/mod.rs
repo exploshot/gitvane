@@ -27,9 +27,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_AUTHOR_EMAIL_ID,
-    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID,
-    DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_ID,
+    BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPARE_NEW_INPUT_ID,
+    COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
+    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
+    GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
     KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
     REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
@@ -45,22 +46,22 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
     CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
-    ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
-    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
-    DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
-    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
-    LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
-    MenuAction, MenuChoice, OperationsModel, PageEffect, PageRequest, PurgeAction, RefRowView,
-    RefSectionKind, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, RowView, SelectionChecks,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
-    WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label,
-    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets,
+    CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ContextIntent,
+    ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect,
+    DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn,
+    GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus,
+    HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
+    InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction,
+    ManagementModel, ManagementTab, MenuAction, MenuChoice, OperationsModel, PageEffect,
+    PageRequest, PurgeAction, RefRowView, RefSectionKind, RemoteHostState, RepositoryData,
+    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
+    RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
+    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    watch_start_effect, worktree_rows, worktree_status_targets,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -70,13 +71,14 @@ use crate::molecules::{
 };
 use crate::organisms::{
     AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommitAction, CommitComposer,
-    CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, DetailActions,
-    DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction,
-    LineAction, MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
-    SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
+    CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, CompareRun,
+    ComposerHandlers, DetailActions, DetailIntent, DiffViewer, FileAction, FileContext,
+    FocusAction, HunkAction, IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover,
+    SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar,
+    ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree, WorktreeOpen,
+    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
+    compare_form_panel, diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
     repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
@@ -104,9 +106,11 @@ mod integrations;
 mod issues;
 mod management;
 mod operations;
+mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
 mod settings;
+mod sidebar;
 mod stack;
 mod submodules;
 mod workers;
@@ -162,7 +166,11 @@ pub struct RepositoryView {
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
+    compare_form: CompareForm,
+    compare_old_focus: FocusHandle,
+    compare_new_focus: FocusHandle,
     card: CommitCard,
+    issue_card: CommitCard,
     rows_focus: FocusHandle,
     graph_menu: Option<String>,
     graph_menu_pinned: bool,
@@ -215,6 +223,7 @@ pub struct RepositoryView {
     sidebar: SplitLayout,
     sidebar_scroll: ScrollHandle,
     collapsed_sections: HashSet<RefSectionKind>,
+    collapsed_folders: HashSet<String>,
     inspector: SplitLayout,
     diff_height: f32,
     diff_height_saved: f32,
@@ -240,6 +249,9 @@ pub struct RepositoryView {
     issues: IssuesModel,
     issues_focus: FocusHandle,
     issues_prefix_focus: FocusHandle,
+    issue_comment_focus: FocusHandle,
+    issue_pull_request_url_focus: FocusHandle,
+    issue_pull_request_title_focus: FocusHandle,
     settings: RepositorySettingsModel,
     integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
@@ -310,7 +322,11 @@ impl RepositoryView {
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
+            compare_form: CompareForm::default(),
+            compare_old_focus: cx.focus_handle(),
+            compare_new_focus: cx.focus_handle(),
             card: CommitCard::default(),
+            issue_card: CommitCard::default(),
             rows_focus: cx.focus_handle(),
             graph_menu: None,
             graph_menu_pinned: false,
@@ -363,6 +379,7 @@ impl RepositoryView {
             sidebar: SplitLayout::new(SplitSide::Sidebar),
             sidebar_scroll: ScrollHandle::new(),
             collapsed_sections: HashSet::new(),
+            collapsed_folders: HashSet::new(),
             inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
@@ -388,6 +405,9 @@ impl RepositoryView {
             issues: IssuesModel::default(),
             issues_focus: cx.focus_handle(),
             issues_prefix_focus: cx.focus_handle(),
+            issue_comment_focus: cx.focus_handle(),
+            issue_pull_request_url_focus: cx.focus_handle(),
+            issue_pull_request_title_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
             integrations: integrations::IntegrationsState::new(cx.focus_handle()),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
@@ -491,6 +511,9 @@ impl RepositoryView {
                 self.management.set_worktrees(data.worktrees.clone());
                 self.management.set_submodules(data.submodules.clone());
                 self.management.set_subtrees(data.subtrees.clone());
+                if self.management.tab() == Some(ManagementTab::Worktrees) {
+                    self.load_management(ManagementTab::Worktrees, cx);
+                }
                 if self.subview == RepositorySubview::Stacks {
                     let wanted = self.stack.selected_id();
                     self.load_stacks(wanted, cx);
@@ -855,15 +878,83 @@ impl RepositoryView {
 
     fn compare_selected(&mut self, cx: &mut Context<Self>) {
         if let Some((old, new)) = self.compare_order() {
-            self.load_compare(old, new, cx);
+            self.load_short_compare(old, new, cx);
             cx.notify();
         }
+    }
+
+    fn open_compare_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_menu_open = false;
+        if self.compare_form.is_open() {
+            self.compare_form.close();
+        } else {
+            self.compare_form.open();
+            window.focus(&self.compare_old_focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn run_compare_form(&mut self, cx: &mut Context<Self>) {
+        let Some((old, new)) = self.compare_form.request() else {
+            self.messages
+                .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_REVISIONS, None, cx));
+            return;
+        };
+        let subject = copy::compare_subject(&old, &new);
+        self.load_compare(subject, old, new, cx);
+        self.open_diff(cx);
+        cx.notify();
+    }
+
+    fn compare_input(
+        &self,
+        field: CompareField,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (id, placeholder, focus) = match field {
+            CompareField::Old => {
+                (COMPARE_OLD_INPUT_ID, copy::COMPARE_OLD_PLACEHOLDER, &self.compare_old_focus)
+            }
+            CompareField::New => {
+                (COMPARE_NEW_INPUT_ID, copy::COMPARE_NEW_PLACEHOLDER, &self.compare_new_focus)
+            }
+        };
+        search_field(id, self.compare_form.text(field), placeholder, focus.is_focused(window))
+            .track_focus(focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    let target = match field {
+                        CompareField::Old => &this.compare_old_focus,
+                        CompareField::New => &this.compare_new_focus,
+                    };
+                    window.focus(target, cx)
+                }),
+            )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ENTER {
+                    this.run_compare_form(cx);
+                } else if event.keystroke.key == KEY_ESCAPE {
+                    this.compare_form.close();
+                    cx.notify();
+                } else if let Some(text) =
+                    edited_query(this.compare_form.text(field), &event.keystroke)
+                {
+                    if !this.compare_form.edit(field, text) {
+                        this.messages.update(cx, |messages, cx| {
+                            messages.push(copy::COMPARE_REVISION_TOO_LONG, None, cx)
+                        });
+                    }
+                    cx.notify();
+                }
+            }))
     }
 
     fn compare_with_current(&mut self, cx: &mut Context<Self>) {
         let head = self.working.head_sha().map(str::to_owned);
         match (head, self.graph_selected.clone()) {
-            (Some(head), Some(selected)) => self.load_compare(head, selected, cx),
+            (Some(head), Some(selected)) => self.load_short_compare(head, selected, cx),
             _ => self
                 .messages
                 .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx)),
@@ -940,7 +1031,7 @@ impl RepositoryView {
             return false;
         };
         match self.compare_order() {
-            Some((old, new)) => self.load_compare(old, new, cx),
+            Some((old, new)) => self.load_short_compare(old, new, cx),
             None if end == sha => self.load_diff(sha, parents, cx),
             None => {
                 let end_parents = self.graph.detail(&end).map(|(node, _)| node.parents.clone());
@@ -961,9 +1052,13 @@ impl RepositoryView {
         Some((old.to_owned(), new.to_owned()))
     }
 
-    fn load_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
+    fn load_short_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         let short = |sha: &str| sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
         let subject = copy::compare_subject(&short(&old), &short(&new));
+        self.load_compare(subject, old, new, cx);
+    }
+
+    fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
         self.dependencies.clear();
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
         self.load_diff_with(&subject, loading, cx);
@@ -1976,6 +2071,12 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn retarget_amend(&mut self, cx: &mut Context<Self>) {
+        let head = self.shown().head_sha().map(str::to_owned);
+        self.composer.retarget_amend(head.as_deref());
+        cx.notify();
+    }
+
     fn toggle_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.toggle_author(self.identity.as_ref());
         if self.composer.author_editing() {
@@ -2212,6 +2313,12 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.ignore_working(index, cx));
             })
         };
+        let on_row_context: WorkingRowContext = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_working_menu(index, position, cx));
+            })
+        };
         let on_bulk: WorkingGroupAction = {
             let entity = entity.clone();
             Rc::new(move |group: WorkingGroup, cx: &mut App| {
@@ -2249,6 +2356,7 @@ impl RepositoryView {
                 select: on_select,
                 toggle: on_toggle,
                 ignore: on_ignore,
+                context: on_row_context,
                 bulk: on_bulk,
             },
         );
@@ -2276,22 +2384,35 @@ impl RepositoryView {
         });
         let toggle_author = entity.clone();
         let amend = entity.clone();
+        let retarget = entity.clone();
         let commit = entity;
+        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
         let composer = commit_composer(
             summary,
             description,
             author,
             &CommitComposer {
                 amend: self.composer.amend(),
+                amend_state: self.composer.amend_state(self.shown().head_sha()),
+                staged: self.shown().staged_count(),
                 committing: self.shown().committing(),
                 author_editing: self.composer.author_editing(),
                 identity,
             },
-            Box::new(move |_, window, cx| {
-                toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
-            }),
-            Box::new(move |_, _, cx| amend.update(cx, |view, cx| view.toggle_amend(cx))),
-            Box::new(move |_, _, cx| commit.update(cx, |view, cx| view.submit_commit(cx))),
+            ComposerHandlers {
+                on_author: Box::new(move |_, window, cx| {
+                    toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
+                }),
+                on_amend: Box::new(move |_, _, cx| {
+                    amend.update(cx, |view, cx| view.toggle_amend(cx))
+                }),
+                on_retarget: Box::new(move |_, _, cx| {
+                    retarget.update(cx, |view, cx| view.retarget_amend(cx))
+                }),
+                on_commit: Box::new(move |_, _, cx| {
+                    commit.update(cx, |view, cx| view.submit_commit(cx))
+                }),
+            },
         );
         div()
             .debug_selector(|| WORKING_PANEL_SELECTOR.to_owned())
@@ -2302,7 +2423,7 @@ impl RepositoryView {
             .min_h_0()
             .child(tree)
             .children(confirmation)
-            .child(composer)
+            .children(composer_available.then_some(composer))
     }
 
     fn centre_bar(
@@ -2344,7 +2465,16 @@ impl RepositoryView {
                 this.purge_action(PurgeAction::Open, cx);
             }),
         );
-        let panel = self.history_menu_open.then(|| purge.into_any_element());
+        let compare_form = menu_row(
+            HISTORY_COMPARE_FORM_MENU_ID,
+            copy::COMPARE_FORM_ACTION,
+            true,
+            false,
+            cx.listener(|this, _: &ClickEvent, window, cx| this.open_compare_form(window, cx)),
+        );
+        let panel = self
+            .history_menu_open
+            .then(|| div().flex().flex_col().child(compare_form).child(purge).into_any_element());
         let menu = dropdown_host(
             icon_button(
                 HISTORY_ACTIONS_ID,
@@ -3159,6 +3289,18 @@ impl RepositoryView {
             .code_search
             .is_open()
             .then(|| code_search_panel(div().child(code_input), &self.code_search, &code_handlers));
+        let compare_run: CompareRun = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.run_compare_form(cx)))
+        };
+        let compare_panel = self.compare_form.is_open().then(|| {
+            compare_form_panel(
+                self.compare_input(CompareField::Old, window, cx),
+                self.compare_input(CompareField::New, window, cx),
+                &self.compare_form,
+                &compare_run,
+            )
+        });
         let toggle = icon_button(
             CODE_SEARCH_TOGGLE_ID,
             IconName::Search,
@@ -3235,13 +3377,26 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        let history =
-            div().flex().flex_col().flex_1().min_w_0().min_h_0().children(code_panel).child(rows);
+        let history = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .children(code_panel)
+            .children(compare_panel)
+            .child(rows);
         let bar = self.centre_bar(toggle, search, cx);
         let on_file: FileAction = {
             let entity = entity.clone();
             Rc::new(move |index: usize, cx: &mut App| {
                 entity.update(cx, |view, cx| view.select_file(index, cx));
+            })
+        };
+        let on_file_context: FileContext = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_file_menu(index, position, cx));
             })
         };
         let on_intent: IntentAction = {
@@ -3265,7 +3420,7 @@ impl RepositoryView {
                     inspection_scroll: &self.inspection_scroll,
                     layout: &self.inspector,
                 },
-                &DetailActions { on_file, on_intent },
+                &DetailActions { on_file, on_file_context, on_intent },
             )
         };
         let body = match self.centre_tab {
@@ -3276,6 +3431,7 @@ impl RepositoryView {
         let sections = sidebar_sections(data, &self.filter);
         let new_branch_entity = entity.clone();
         let section_entity = entity.clone();
+        let handlers = self.sidebar_handlers(cx);
         let actions = SidebarActions {
             select: on_select,
             context: on_ref_context,
@@ -3288,6 +3444,10 @@ impl RepositoryView {
             toggle_section: Rc::new(move |kind: RefSectionKind, cx: &mut App| {
                 section_entity.update(cx, |view, cx| view.toggle_section(kind, cx))
             }),
+            toggle_folder: handlers.toggle_folder,
+            fetch_remote: handlers.fetch_remote,
+            fetch_all: handlers.fetch_all,
+            open_settings: handlers.open_settings,
         };
         let chip = HeadChip::of(data, self.working.change_count());
         let name = self.path.file_name().map(|name| name.to_string_lossy());
@@ -3301,6 +3461,9 @@ impl RepositoryView {
                 layout: &self.sidebar,
                 scroll: &self.sidebar_scroll,
                 collapsed_sections: &self.collapsed_sections,
+                collapsed_folders: &self.collapsed_folders,
+                can_fetch: self.can_fetch_remotes(),
+                can_open_settings: true,
             },
             &actions,
         );
@@ -3355,7 +3518,7 @@ impl RepositoryView {
                         .into_any_element()
                 }
                 RepositorySubview::Issues => {
-                    Self::subview_body(self.subview, self.issues_panel(window, cx))
+                    Self::subview_body(self.subview, self.issues_panel(&data.branches, window, cx))
                         .into_any_element()
                 }
                 RepositorySubview::Insights => {

@@ -7,6 +7,7 @@ use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::operations::{OperationPlan, OperationRefusal};
 use super::repository_commands::CommandKind;
+use super::working_tree::WorkingGroup;
 use crate::copy;
 use crate::element_ids as ids;
 
@@ -32,6 +33,8 @@ pub enum ContextTarget {
     Tag(String),
     Stash(StashEntry),
     Commit { sha: String, parents: usize, summary: String, body: Option<String> },
+    WorkingFile { path: String, group: WorkingGroup },
+    File { index: usize, path: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +63,11 @@ pub enum ContextCommand {
     ResetMixed,
     ResetHard,
     PopStash,
+    OpenDiff,
+    CopyPath,
+    OpenDefault,
+    RevealFile,
+    PurgeHistory,
 }
 
 impl ContextCommand {
@@ -89,6 +97,11 @@ impl ContextCommand {
             Self::ResetMixed => copy::MENU_RESET_MIXED,
             Self::ResetHard => copy::MENU_RESET_HARD,
             Self::PopStash => copy::MENU_POP_STASH,
+            Self::OpenDiff => copy::MENU_OPEN_DIFF,
+            Self::CopyPath => copy::MENU_COPY_PATH,
+            Self::OpenDefault => copy::MENU_OPEN_DEFAULT,
+            Self::RevealFile => copy::MENU_REVEAL_FILE,
+            Self::PurgeHistory => copy::MENU_PURGE_HISTORY,
         }
     }
 
@@ -118,6 +131,11 @@ impl ContextCommand {
             Self::ResetMixed => ids::CONTEXT_SLUG_RESET_MIXED,
             Self::ResetHard => ids::CONTEXT_SLUG_RESET_HARD,
             Self::PopStash => ids::CONTEXT_SLUG_POP_STASH,
+            Self::OpenDiff => ids::CONTEXT_SLUG_OPEN_DIFF,
+            Self::CopyPath => ids::CONTEXT_SLUG_COPY_PATH,
+            Self::OpenDefault => ids::CONTEXT_SLUG_OPEN_DEFAULT,
+            Self::RevealFile => ids::CONTEXT_SLUG_REVEAL_FILE,
+            Self::PurgeHistory => ids::CONTEXT_SLUG_PURGE_HISTORY,
         }
     }
 
@@ -164,7 +182,16 @@ impl ContextCommand {
             }
             Self::PopStash => Some((copy::JOB_CONTEXT_STASH, copy::STASH_POP_FAILED)),
             Self::Merge => Some((copy::JOB_MERGING, copy::MERGE_FAILED)),
-            Self::Rebase | Self::Push | Self::Pull | Self::CopyName | Self::CopySha => None,
+            Self::Rebase
+            | Self::Push
+            | Self::Pull
+            | Self::CopyName
+            | Self::CopySha
+            | Self::OpenDiff
+            | Self::CopyPath
+            | Self::OpenDefault
+            | Self::RevealFile
+            | Self::PurgeHistory => None,
         }
     }
 }
@@ -179,8 +206,13 @@ pub struct ContextItem {
 pub enum ContextEffect {
     Plan(OperationPlan),
     Copy(String),
+    OpenFile(usize),
     Rebase { upstream: String, head: String },
     Run(CommandKind),
+    SelectWorkingFile { path: String, group: WorkingGroup },
+    OpenWorkingFile(String),
+    RevealWorkingFile(String),
+    PurgeFromHistory(String),
 }
 
 fn item(command: ContextCommand, enabled: bool) -> ContextItem {
@@ -210,6 +242,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         }
         ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), item(C::CopyName, true)],
         ContextTarget::Stash(_) => vec![item(C::PopStash, true)],
+        ContextTarget::File { .. } => vec![item(C::OpenDiff, true), item(C::CopyPath, true)],
         ContextTarget::Commit { parents, .. } => {
             let has_head = head.is_some();
             let linear = has_head && *parents == SINGLE_PARENT_COUNT;
@@ -229,6 +262,13 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 item(C::CopySha, true),
             ]
         }
+        ContextTarget::WorkingFile { .. } => vec![
+            item(C::OpenDiff, true),
+            item(C::CopyPath, true),
+            item(C::OpenDefault, true),
+            item(C::RevealFile, true),
+            item(C::PurgeHistory, true),
+        ],
     }
 }
 
@@ -284,6 +324,8 @@ pub fn effect(
             Ok(ContextEffect::Copy(branch.name.clone()))
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
+        (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
+        (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
         (ContextTarget::Branch(branch), C::Merge) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;
             plan(
@@ -328,6 +370,21 @@ pub fn effect(
                 },
             },
         ),
+        (ContextTarget::WorkingFile { path, group }, C::OpenDiff) => {
+            Ok(ContextEffect::SelectWorkingFile { path: path.clone(), group: *group })
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::CopyPath) => {
+            Ok(ContextEffect::Copy(path.clone()))
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::OpenDefault) => {
+            Ok(ContextEffect::OpenWorkingFile(path.clone()))
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::RevealFile) => {
+            Ok(ContextEffect::RevealWorkingFile(path.clone()))
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::PurgeHistory) => {
+            Ok(ContextEffect::PurgeFromHistory(path.clone()))
+        }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
             plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
         }

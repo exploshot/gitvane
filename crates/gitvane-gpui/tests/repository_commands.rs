@@ -196,7 +196,7 @@ fn push_warnings_map_to_the_legacy_copy() {
     let report = plan.report(TransportResult::Push(outcome)).unwrap();
     assert_eq!(report.tone, MessageSeverity::Warning);
     assert_eq!(
-        report.warnings,
+        report.details,
         [
             "The 'pre-push' hook was ignored because it's not set as executable.".to_owned(),
             copy::PUSH_TRACKING_REF_STALE.to_owned(),
@@ -204,7 +204,7 @@ fn push_warnings_map_to_the_legacy_copy() {
     );
     let clean = plan.report(TransportResult::Push(push_outcome(Vec::new()))).unwrap();
     assert_eq!(clean.tone, MessageSeverity::Info);
-    assert!(clean.warnings.is_empty());
+    assert!(clean.details.is_empty());
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, RepositoryPullRequests,
@@ -11,6 +13,7 @@ use shared_types::{CiInsights, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
+use super::pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, preview_targets};
 use super::pull_requests::{PillView, PullRequestRowView, decision_pill, updated_ago};
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -116,6 +119,7 @@ pub enum RepositoryPullRequestsAction {
     RefreshCi,
     FocusLocal(LocalPullRequestField),
     CreateLocal,
+    Preview(PreviewAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +166,7 @@ pub struct RepositoryPullRequestsModel {
     selected: Option<u64>,
     ci: Option<CiInsightsBody>,
     local_form: LocalPullRequestForm,
+    preview: PreviewModel,
 }
 
 impl RepositoryPullRequestsModel {
@@ -171,6 +176,14 @@ impl RepositoryPullRequestsModel {
 
     pub fn local_form_mut(&mut self) -> &mut LocalPullRequestForm {
         &mut self.local_form
+    }
+
+    pub fn preview_mut(&mut self) -> &mut PreviewModel {
+        &mut self.preview
+    }
+
+    pub fn preview_panel(&self) -> Option<PreviewPanelView> {
+        self.preview.panel(self.selected)
     }
 
     pub fn close(&mut self) {
@@ -230,6 +243,7 @@ impl RepositoryPullRequestsModel {
         self.resync = false;
         self.selected = None;
         self.ci = None;
+        self.preview.set_targets(HashMap::new());
     }
 
     pub fn finish_sync(&mut self) -> Option<ProviderRepository> {
@@ -259,6 +273,9 @@ impl RepositoryPullRequestsModel {
         }
         self.repository = None;
         self.sync_wanted = false;
+        if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
+            self.preview.set_targets(HashMap::new());
+        }
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
                 line: copy::REPO_PR_NOT_LINKED,
@@ -291,6 +308,7 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| linked_row(item, &linked.repository, now_seconds))
             .collect::<Result<Vec<_>>>()?;
+        self.preview.set_targets(preview_targets(&linked.page.items)?);
         self.repository = Some(linked.repository.clone());
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(LinkedView {

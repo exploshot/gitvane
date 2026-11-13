@@ -494,10 +494,7 @@ fn run_land(
                 recoverable |= completed.state == StackLandState::NotMerged;
                 results_bottom_to_top.push(completed);
             }
-            Err(
-                error
-                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
-            ) => {
+            Err(error) if error.is_repository_unavailable() => {
                 return Err(error);
             }
             Err(error) => {

@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use gitvane_core::issue_intake::{IssueCursor, IssueListing, key_prefix, work_branch_name};
 use shared_errors::Result;
 use shared_types::{
-    BranchCreateRequest, TrackerIssueListFailure, TrackerIssuePreview, TrackerStateCategory,
+    BranchCreateRequest, JiraTransition, TrackerIssueListFailure, TrackerIssuePreview,
+    TrackerSource, TrackerStateCategory,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -82,10 +83,31 @@ pub enum IssuesAction {
     Refresh,
     CycleState,
     CycleSort,
+    CycleSource,
     LoadMore,
     OpenIssue(usize),
     StartWork(usize),
     Link(usize),
+    SelectIssue(usize),
+    CloseDetail,
+    LoadTransitions,
+    ApplyTransition(usize),
+    PostComment,
+    LinkPullRequest,
+}
+
+pub type IssueField = (&'static str, String);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct IssueView {
+    pub id: String,
+    pub summary: String,
+    pub fields: Vec<IssueField>,
+    pub description: Option<String>,
+    pub labels: Vec<String>,
+    pub linked: Vec<String>,
+    pub branches: Vec<String>,
+    pub jira: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +145,12 @@ pub struct IssuesModel {
     prefix: String,
     state: IssueStateFilter,
     sort: IssueSort,
+    source: Option<TrackerSource>,
+    selected: Option<IssueTarget>,
+    transitions: Vec<JiraTransition>,
+    comment: String,
+    pull_request_url: String,
+    pull_request_title: String,
     status: LoadStatus,
     loads: LoadGate,
     listing: Option<IssueListing>,
@@ -166,6 +194,45 @@ fn detail(issue: &TrackerIssuePreview) -> String {
     [issue.summary.as_str(), state, assignee].join(copy::ISSUE_DETAIL_SEPARATOR)
 }
 
+fn source_of(listing: &IssueListing, connection_id: &str) -> Option<TrackerSource> {
+    listing
+        .connections
+        .iter()
+        .find(|connection| connection.connection_id == connection_id)
+        .map(|connection| connection.source)
+}
+
+fn mentions(branch: &str, key: &str) -> bool {
+    let branch = branch.to_ascii_uppercase();
+    let key = key.to_ascii_uppercase();
+    branch.match_indices(&key).any(|(start, found)| {
+        let before = branch[..start].chars().next_back();
+        let after = branch[start + found.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(|c| c.is_ascii_digit())
+    })
+}
+
+fn fields(issue: &TrackerIssuePreview) -> Vec<IssueField> {
+    let assignees = (!issue.assignees.is_empty()).then(|| {
+        issue
+            .assignees
+            .iter()
+            .map(|assignee| assignee.login.as_str())
+            .collect::<Vec<_>>()
+            .join(copy::ISSUE_LIST_SEPARATOR)
+    });
+    let optional = [
+        (copy::ISSUE_FIELD_STATE, issue.state.as_ref().map(|field| field.name.clone())),
+        (copy::ISSUE_FIELD_TYPE, issue.issue_type.as_ref().map(|field| field.name.clone())),
+        (copy::ISSUE_FIELD_PRIORITY, issue.priority.as_ref().map(|field| field.name.clone())),
+        (copy::ISSUE_FIELD_REPORTER, issue.reporter.as_ref().map(|user| user.login.clone())),
+        (copy::ISSUE_FIELD_ASSIGNEES, assignees),
+    ];
+    let mut fields = vec![(copy::ISSUE_FIELD_PROJECT, issue.project.name.clone())];
+    fields.extend(optional.into_iter().filter_map(|(label, value)| Some((label, value?))));
+    fields
+}
+
 impl IssuesModel {
     pub fn close(&mut self) {
         self.status = LoadStatus::Idle;
@@ -202,6 +269,22 @@ impl IssuesModel {
 
     pub fn sort(&self) -> IssueSort {
         self.sort
+    }
+
+    pub fn source_label(&self) -> &'static str {
+        match self.source {
+            None => copy::ISSUES_SOURCE_ALL,
+            Some(TrackerSource::YouTrack) => copy::ISSUES_SOURCE_YOUTRACK,
+            Some(TrackerSource::Jira) => copy::ISSUES_SOURCE_JIRA,
+        }
+    }
+
+    pub fn cycle_source(&mut self) {
+        self.source = match self.source {
+            None => Some(TrackerSource::YouTrack),
+            Some(TrackerSource::YouTrack) => Some(TrackerSource::Jira),
+            Some(TrackerSource::Jira) => None,
+        };
     }
 
     pub fn cycle_state(&mut self) {
@@ -261,6 +344,10 @@ impl IssuesModel {
             .iter()
             .filter(|issue| self.state.admits(issue.state_category))
             .filter(|issue| {
+                self.source
+                    .is_none_or(|wanted| source_of(listing, &issue.connection_id) == Some(wanted))
+            })
+            .filter(|issue| {
                 needle.is_empty()
                     || issue.issue_id.to_lowercase().contains(&needle)
                     || issue.summary.to_lowercase().contains(&needle)
@@ -310,6 +397,7 @@ impl IssuesModel {
                     label: issue.issue_id.clone(),
                     detail: detail(issue),
                     actions: vec![
+                        (IssuesAction::SelectIssue(index), copy::ISSUE_DETAILS),
                         (IssuesAction::OpenIssue(index), copy::ISSUE_OPEN),
                         (IssuesAction::StartWork(index), copy::ISSUE_START_WORK),
                     ],
@@ -340,5 +428,113 @@ impl IssuesModel {
     pub fn link_target(&self, index: usize) -> Option<Result<(String, String)>> {
         let connection = self.listing.as_ref()?.connections.get(index)?;
         Some(key_prefix(&self.prefix).map(|prefix| (connection.connection_id.clone(), prefix)))
+    }
+
+    pub fn select(&mut self, index: usize) {
+        self.selected = self.target(index);
+        self.transitions.clear();
+        self.comment.clear();
+        self.pull_request_url.clear();
+        self.pull_request_title.clear();
+    }
+
+    pub fn deselect(&mut self) {
+        self.selected = None;
+    }
+
+    pub fn index_of(&self, issue_id: &str) -> Option<usize> {
+        self.visible().iter().position(|issue| issue.issue_id == issue_id)
+    }
+
+    pub fn selected(&self) -> Option<&IssueTarget> {
+        self.selected.as_ref()
+    }
+
+    pub fn selected_index(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.visible().iter().position(|issue| {
+            issue.connection_id == selected.connection_id && issue.issue_id == selected.issue_id
+        })
+    }
+
+    pub fn view(&self, index: usize, branches: &[String]) -> Option<IssueView> {
+        let issue = *self.visible().get(index)?;
+        let listing = self.listing.as_ref()?;
+        Some(IssueView {
+            id: issue.issue_id.clone(),
+            summary: issue.summary.clone(),
+            fields: fields(issue),
+            description: issue.description_excerpt.clone(),
+            labels: issue.labels.clone(),
+            linked: issue
+                .linked_issues
+                .iter()
+                .map(|linked| {
+                    [linked.link_type.as_str(), linked.issue_id.as_str(), linked.summary.as_str()]
+                        .join(copy::ISSUE_DETAIL_SEPARATOR)
+                })
+                .collect(),
+            branches: branches
+                .iter()
+                .filter(|branch| mentions(branch, &issue.issue_id))
+                .cloned()
+                .collect(),
+            jira: source_of(listing, &issue.connection_id) == Some(TrackerSource::Jira),
+        })
+    }
+
+    pub fn transitions(&self) -> &[JiraTransition] {
+        &self.transitions
+    }
+
+    pub fn set_transitions(&mut self, target: &IssueTarget, transitions: Vec<JiraTransition>) {
+        if self.selected.as_ref() == Some(target) {
+            self.transitions = transitions;
+        }
+    }
+
+    pub fn transition_id(&self, index: usize) -> Option<String> {
+        self.transitions.get(index).map(|transition| transition.id.clone())
+    }
+
+    pub fn comment(&self) -> &str {
+        &self.comment
+    }
+
+    pub fn set_comment(&mut self, comment: String) {
+        self.comment = comment;
+    }
+
+    pub fn pull_request_url(&self) -> &str {
+        &self.pull_request_url
+    }
+
+    pub fn set_pull_request_url(&mut self, url: String) {
+        self.pull_request_url = url;
+    }
+
+    pub fn pull_request_title(&self) -> &str {
+        &self.pull_request_title
+    }
+
+    pub fn set_pull_request_title(&mut self, title: String) {
+        self.pull_request_title = title;
+    }
+
+    pub fn clear_jira_drafts(&mut self) {
+        self.comment.clear();
+        self.pull_request_url.clear();
+        self.pull_request_title.clear();
+    }
+
+    pub fn comment_body(&self) -> Option<String> {
+        let body = self.comment.trim();
+        (!body.is_empty()).then(|| body.to_owned())
+    }
+
+    pub fn pull_request_link(&self) -> Option<(String, String)> {
+        let url = self.pull_request_url.trim();
+        let title = self.pull_request_title.trim();
+        (!url.is_empty() && !title.is_empty()).then(|| (url.to_owned(), title.to_owned()))
     }
 }

@@ -1064,6 +1064,18 @@ pub enum Error {
 }
 
 impl Error {
+    pub const fn is_repository_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::RepositoryNotFound { .. }
+                | Self::RepositoryPathUnavailable { .. }
+                | Self::PreviewSourceUnavailable {
+                    reason: PreviewSourceUnavailableReason::PermissionDenied,
+                    ..
+                }
+        )
+    }
+
     pub const fn invalid_agent_run(site: InvalidRequestSite) -> Self {
         Self::AgentRun { reason: AgentRunError::InvalidRequest { site } }
     }

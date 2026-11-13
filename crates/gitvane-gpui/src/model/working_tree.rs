@@ -237,6 +237,7 @@ fn row(
         path: path.to_owned(),
         entry: FileEntry {
             title: SharedString::from(path_title(orig_path, &Some(path.to_owned()))),
+            path: SharedString::from(path.to_owned()),
             status,
             stats: FileStats::Absent,
         },
@@ -485,6 +486,15 @@ impl WorkingTreeModel {
 
     pub fn items(&self) -> &[WorkingItem] {
         &self.items
+    }
+
+    pub fn index_of(&self, path: &str, group: WorkingGroup) -> Option<usize> {
+        self.items().iter().find_map(|item| match item {
+            WorkingItem::File { index, row } if row.path == path && row.group == group => {
+                Some(*index)
+            }
+            _ => None,
+        })
     }
 
     pub fn row(&self, index: usize) -> Option<&WorkingRow> {

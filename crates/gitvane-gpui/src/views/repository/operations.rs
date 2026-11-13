@@ -14,9 +14,9 @@ use crate::element_ids::CONFLICT_RESULT_EDITOR_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    ConflictFile, ConflictScope, ConflictsModel, IntegrationDialog, OperationAction,
-    OperationContext, OperationKind, OperationOutcome, OperationPlan, OperationRefusal,
-    RebaseDraft, ResultEditor, UndoOffer, classify_results, finish_plan,
+    ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
+    OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
+    OperationRefusal, RebaseDraft, ResultEditor, UndoOffer, classify_results, finish_plan,
     mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome, session_rows,
     submit_plan, undo_offer,
 };
@@ -59,6 +59,7 @@ impl RepositoryView {
                 view.update(cx, |view, cx| match outcome {
                     Ok(recoveries) => {
                         view.operations.recoveries = recoveries;
+                        view.operations.abort_confirmation = None;
                         cx.notify();
                     }
                     Err(error) => {
@@ -91,9 +92,51 @@ impl RepositoryView {
                 self.run_plan(Some(plan), cx);
             }
             OperationAction::RecoverAbort(index) => {
-                let plan =
-                    recovery_plan(&self.operations.recoveries, index, OperationAction::Abort);
-                self.run_plan(Some(plan), cx);
+                self.operations.abort_confirmation = Some(index)
+            }
+            OperationAction::CancelRecoverAbort => self.operations.abort_confirmation = None,
+            OperationAction::ConfirmRecoverAbort => {
+                if let Some(index) = self.operations.abort_confirmation.take() {
+                    let plan =
+                        recovery_plan(&self.operations.recoveries, index, OperationAction::Abort);
+                    self.run_plan(Some(plan), cx);
+                }
+            }
+            OperationAction::CloseRecovery(index) => {
+                if index < self.operations.recoveries.len() {
+                    self.operations.recoveries.remove(index);
+                }
+                self.operations.abort_confirmation = None;
+            }
+            OperationAction::MoreCommits => self.spawn_more_commits(cx),
+            OperationAction::PageSteps(direction) => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.move_page(direction);
+                }
+            }
+            OperationAction::EditBounds(field) => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.begin_bounds_edit(field);
+                }
+            }
+            OperationAction::BuildRebase => {
+                let bounds = self.operations.rebase.as_ref().map(RebaseDraft::bounds);
+                match bounds {
+                    Some(Ok((upstream, head))) => self.spawn_rebase_build(upstream, head, cx),
+                    Some(Err(refusal)) => self.refuse_operation(refusal, cx),
+                    None => {}
+                }
+            }
+            OperationAction::KeepDraft => {
+                self.operations.replacement = None;
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.reanchor_bounds();
+                }
+            }
+            OperationAction::ReplaceDraft => {
+                if let Some(draft) = self.operations.replacement.take() {
+                    self.operations.rebase = Some(draft);
+                }
             }
             OperationAction::UndoIntegration => {
                 if let Some(offer) = self.operations.undo.as_mut() {
@@ -179,7 +222,7 @@ impl RepositoryView {
                 let plan = self.operations.rebase.as_ref().map(RebaseDraft::execute);
                 self.run_plan(plan, cx);
             }
-            OperationAction::CancelRebase => self.operations.rebase = None,
+            OperationAction::CancelRebase => self.operations.discard_rebase(),
         }
         cx.notify();
     }
@@ -191,7 +234,7 @@ impl RepositoryView {
         let Some(text) = draft.editing_text() else {
             return;
         };
-        if let Some(edited) = edited_text(text, &event.keystroke, true) {
+        if let Some(edited) = edited_text(text, &event.keystroke, draft.editing_multiline()) {
             draft.set_editing_text(edited);
             cx.notify();
         }
@@ -249,7 +292,9 @@ impl RepositoryView {
             }
             OperationAction::Rebase => match context.rebase_bounds() {
                 Ok((upstream, head)) => {
-                    self.close_panels();
+                    if self.operations.rebase.is_none() {
+                        self.close_panels();
+                    }
                     self.spawn_rebase_build(upstream, head, cx)
                 }
                 Err(refusal) => self.refuse_operation(refusal, cx),
@@ -463,20 +508,61 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let loading = self.runtime.rebase_plan(self.path.clone(), upstream, head);
+        let epoch = self.operations.build_epoch;
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_BUILDING_REBASE, loading, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    if view.operations.build_epoch != epoch {
+                        return;
+                    }
                     match outcome {
                         Ok(plan) => match RebaseDraft::new(plan) {
+                            Ok(draft) if view.operations.rebase.is_some() => {
+                                view.operations.replacement = Some(draft)
+                            }
                             Ok(draft) => view.operations.rebase = Some(draft),
                             Err(refusal) => view.refuse_operation(refusal, cx),
                         },
                         Err(error) => {
                             view.report_operation_error(copy::REBASE_BUILD_FAILED, &error, cx)
                         }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_more_commits(&mut self, cx: &mut Context<Self>) {
+        let Some(page) =
+            self.operations.dialog.as_mut().and_then(IntegrationDialog::begin_page_load)
+        else {
+            return;
+        };
+        let loading = self.runtime.integration_moved_commits(
+            self.path.clone(),
+            page.source_oid.clone(),
+            page.target_oid.clone(),
+            page.offset,
+            INTEGRATION_COMMIT_PAGE_SIZE,
+        );
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_MOVED_COMMITS, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    let loaded = outcome.as_ref().ok().cloned();
+                    if let Some(dialog) = view.operations.dialog.as_mut() {
+                        dialog.finish_page_load(&page, loaded);
+                    }
+                    if let Err(error) = outcome {
+                        view.report_operation_error(copy::INTEGRATION_COMMITS_FAILED, &error, cx);
                     }
                     cx.notify();
                 });
@@ -552,7 +638,7 @@ impl RepositoryView {
             ));
         }
         if let Some(draft) = &self.operations.rebase {
-            let panel = rebase_panel(draft, &handler)
+            let panel = rebase_panel(draft, self.operations.replacement.is_some(), &handler)
                 .track_focus(&self.rebase_focus)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -569,7 +655,11 @@ impl RepositoryView {
             panels.push(integration_undo(offer, &handler));
         }
         if !self.operations.recoveries.is_empty() {
-            panels.push(paused_rebases(&recovery_rows(&self.operations.recoveries), &handler));
+            panels.push(paused_rebases(
+                &recovery_rows(&self.operations.recoveries),
+                self.operations.abort_confirmation,
+                &handler,
+            ));
         }
         if !self.operations.sessions.is_empty() {
             panels.push(recovered_sessions(&session_rows(&self.operations.sessions), &handler));

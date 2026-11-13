@@ -493,6 +493,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::CommitIndexProgress(_)
             | ReadResult::CommitRange(_)
             | ReadResult::CommitPosition(_)
+            | ReadResult::RevealCommit(_)
             | ReadResult::RepositoryActivity(_)
             | ReadResult::Stashes(_)
             | ReadResult::HistoryPurges(_)

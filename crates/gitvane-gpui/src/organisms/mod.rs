@@ -7,6 +7,7 @@ mod command_palette;
 mod commit_composer;
 mod commit_detail;
 mod commit_graph;
+mod compare_form;
 mod consent_dialog;
 mod context_menu;
 mod dependency_insights;
@@ -22,6 +23,7 @@ mod message_list;
 mod model_provider_form;
 mod operations;
 mod pull_request_card;
+mod pull_request_preview_panel;
 mod remote_worker_panel;
 mod repository_commands;
 mod repository_pull_requests;
@@ -47,15 +49,16 @@ pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use ci_insights::ci_insights_panel;
 pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use command_palette::{PickHandler, command_palette};
-pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
+pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
-    CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
-    inspector_panel,
+    CommitDetail, DetailActions, DetailIntent, FileAction, FileContext, IntentAction,
+    commit_detail, inspector_panel,
 };
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct,
     RefHover, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
 };
+pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
 pub use dependency_insights::dependency_banner;
@@ -66,7 +69,7 @@ pub use discard_confirmation::discard_confirmation;
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
 pub use insights::insights_panel;
-pub use issues::{IssuesHandler, issues_panel};
+pub use issues::{IssueCard, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel};
 pub use layer_build::layer_build;
 pub use management::{
     ManagementHandler, management_panel, management_section, management_sections,
@@ -79,6 +82,7 @@ pub use operations::{
     rebase_panel, recovered_sessions,
 };
 pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
+pub use pull_request_preview_panel::pr_preview_panel;
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 pub use repository_commands::{
     CommandHandler, MenuHandler, ToolbarHandler, ToolbarHandlers, ToolbarState,
@@ -90,7 +94,8 @@ pub use repository_pull_requests::{
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{RepositorySettingsHandler, repository_settings_panel};
 pub use repository_sidebar::{
-    SelectRef, SidebarActions, SidebarFrame, ToggleSection, ToggleSidebar, repository_sidebar,
+    FetchRemote, SelectRef, SidebarActions, SidebarFrame, ToggleFolder, ToggleSection,
+    ToggleSidebar, repository_sidebar,
 };
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,
@@ -106,5 +111,6 @@ pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar
 pub use summary_tabs::summary_tabs;
 pub use tab_strip::{RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, tab_strip};
 pub use working_tree::{
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, working_tree,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
+    working_tree,
 };

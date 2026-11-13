@@ -1185,12 +1185,9 @@ pub fn open_unavailable(
     remote: bool,
 ) -> Result<PreviewMappingUnavailable, Failure> {
     let reason = match (remote, &error) {
-        (
-            false,
-            Failure::Local(
-                Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. },
-            ),
-        ) => PreviewMappingUnavailable::Repository,
+        (false, Failure::Local(local)) if local.is_repository_unavailable() => {
+            PreviewMappingUnavailable::Repository
+        }
         (false, Failure::Local(Error::Store { .. })) => PreviewMappingUnavailable::Initialization,
         (
             true,

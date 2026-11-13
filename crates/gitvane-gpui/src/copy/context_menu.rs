@@ -21,6 +21,12 @@ pub const MENU_EDIT_MESSAGE: &str = "Edit commit message";
 pub const MENU_DROP_COMMIT: &str = "Drop commit";
 pub const MENU_MOVE_DOWN: &str = "Move commit down";
 pub const MENU_POP_STASH: &str = "Pop stash";
+pub const MENU_OPEN_DIFF: &str = "Open diff";
+pub const MENU_COPY_PATH: &str = "Copy path";
+pub const MENU_OPEN_DEFAULT: &str = "Open in default program";
+pub const MENU_REVEAL_FILE: &str = "Reveal in file manager";
+pub const MENU_PURGE_HISTORY: &str = "Purge from history...";
+pub const WORKDIR_FILE_FAILED: &str = "Could not open the file";
 pub const MENU_CONFIRM_SUFFIX: &str = " \u{2014} click again to confirm";
 
 pub const PROMPT_RENAME: &str = "New branch name";

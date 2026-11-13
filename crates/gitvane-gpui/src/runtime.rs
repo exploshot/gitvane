@@ -4,8 +4,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use git_engine::GitEnvironmentPolicy;
+use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_local::{DependencyDiffSummary, configured_settings, diff_summary};
 use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing};
+use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
@@ -16,28 +18,34 @@ use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
-use shared_types::CiInsights;
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
-use shared_types::remote_clone::{CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest};
+use shared_types::remote_clone::{
+    CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
+};
 use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::{AgentWorktreeLease, CiInsights};
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity,
     CreateLocalPullRequestRequest, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary,
     DiffLine, DiffTarget, GraphPage, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead,
-    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken, RebasePlan,
-    RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    SubmoduleInspection, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    JiraTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
+    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
+    MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    RepositorySettings, RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use workspace_runtime::agent_leases::parse_agent_lease_id;
+use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::commit_diff::commit_diff_target;
@@ -46,21 +54,26 @@ use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailu
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::history_reveal::{
-    RevealOutcome, index_page, locate_window, unreachable_commits,
+    RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
+use workspace_runtime::preview::PreviewReview;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
+use workspace_runtime::workdir_files::{
+    WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
+};
 
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, LocalPullRequestDraft, PageRequest,
-    RepositoryData, StackOutcome, StackPlan,
+    PreviewTarget, RepositoryData, StackOutcome, StackPlan,
 };
+use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
@@ -68,6 +81,7 @@ const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
+const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
@@ -77,6 +91,7 @@ const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
+const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configured";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -146,6 +161,24 @@ pub fn run_on<T: Send + 'static>(
     })
 }
 
+async fn discover_lease_host() -> Result<Option<HostClient>> {
+    HostClient::discover(app_data_dir()?).await
+}
+
+async fn read_agent_leases(path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
+    match discover_lease_host().await? {
+        Some(host) => host.agent_leases(path).await.map_err(lease_host_error),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn lease_host_error(error: HostDispatchError) -> Error {
+    match error {
+        HostDispatchError::Unavailable(error) => error,
+        HostDispatchError::Failure(failure) => Error::Validation { reason: failure.message },
+    }
+}
+
 async fn with_configured_refspecs(
     session: &DashboardSession,
     path: &Path,
@@ -196,6 +229,10 @@ impl LocalClones {
         )?;
         Ok((started, receiver))
     }
+
+    fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
+        self.registry.cancel(job_id)
+    }
 }
 
 #[derive(Clone)]
@@ -231,6 +268,15 @@ impl DashboardRuntime {
             clones
                 .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
                 .start(request)
+        })
+    }
+
+    pub fn cancel_clone(&self, job_id: RemoteCloneJobId) -> RuntimeFuture<CloneCancelOutcome> {
+        let clones = self.clones.clone();
+        self.run(async move {
+            clones
+                .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
+                .cancel(&job_id)
         })
     }
 
@@ -316,6 +362,7 @@ pub struct RepositoryRuntime {
     issues: Option<Arc<IssueIntake>>,
     providers: Option<RepositoryProviders>,
     dependencies: Option<Arc<DependencySource>>,
+    preview: Option<Arc<PreviewHost>>,
 }
 
 struct DependencySource {
@@ -381,7 +428,15 @@ impl RepositoryWatch {
 
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        Self { handle, session, remote: None, issues: None, providers: None, dependencies: None }
+        Self {
+            handle,
+            session,
+            remote: None,
+            issues: None,
+            providers: None,
+            dependencies: None,
+            preview: None,
+        }
     }
 
     pub fn with_dependency_insights(
@@ -476,6 +531,83 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn with_preview(mut self, store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
+        self.preview = Some(Arc::new(PreviewHost::new(store, directory)));
+        self
+    }
+
+    fn preview_host(&self) -> Result<Arc<PreviewHost>> {
+        self.preview
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn preview_open(
+        &self,
+        path: PathBuf,
+        target: PreviewTarget,
+    ) -> RuntimeFuture<PreviewReview> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::open(service, dashboard, path, target.pull_request_id, target.revision)
+                .await
+        })
+    }
+
+    pub fn preview_approve(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        digest: String,
+    ) -> RuntimeFuture<PreviewReview> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::approve(service, dashboard, path, identity, digest).await
+        })
+    }
+
+    pub fn preview_start(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::start(service, path, identity).await
+        })
+    }
+
+    pub fn preview_stop(
+        &self,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::stop(service, identity, generation).await
+        })
+    }
+
+    pub fn preview_session(
+        &self,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::session(service, identity).await
+        })
+    }
+
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
         self.remote = Some(remote);
         self
@@ -506,6 +638,19 @@ impl RepositoryRuntime {
         let issues = self.issue_intake();
         run_on(&self.handle, async move {
             issues?.open(repository_text(&path)?, &connection_id, &issue_id).await
+        })
+    }
+
+    pub fn jira_action(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        issue_id: String,
+        action: JiraIssueAction,
+    ) -> RuntimeFuture<Vec<JiraTransition>> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            issues?.jira(repository_text(&path)?, &connection_id, &issue_id, action).await
         })
     }
 
@@ -790,12 +935,18 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         operation: TransportOperation,
+        job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let operation = with_configured_refspecs(&session, &path, operation).await?;
-            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials)).await)
+            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials), job).await)
         })
+    }
+
+    pub fn cancel_job(&self, job: JobId) -> RuntimeFuture<JobProgress> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.cancel_job(job) })
     }
 
     pub fn graph_page(&self, path: PathBuf, request: PageRequest) -> RuntimeFuture<GraphPage> {
@@ -815,10 +966,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            let sha =
-                read(ReadOperation::ResolveRevision { revision }).await?.into_resolve_revision()?;
-            let outcome = locate_window(&read, snapshot.as_deref(), &sha).await?;
-            Ok((sha, outcome))
+            reveal_window(&read, snapshot.as_deref(), &revision).await
         })
     }
 
@@ -855,6 +1003,11 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            let resolve = |revision: String| {
+                session.read(path.clone(), ReadOperation::ResolveRevision { revision })
+            };
+            let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
+            let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
             session.read(path, ReadOperation::Diff { target }).await?.into_diff()
         })
@@ -947,6 +1100,24 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn open_workdir_file(
+        &self,
+        path: PathBuf,
+        file: String,
+        action: WorkdirFileAction,
+    ) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            let repository = repository_text(&path)?.to_owned();
+            run_blocking(WORKDIR_FILE_OPERATION, move || match action {
+                WorkdirFileAction::Open => open_workdir_file(&repository, &file, open_in_system),
+                WorkdirFileAction::Reveal => {
+                    reveal_workdir_file(&repository, &file, reveal_in_system)
+                }
+            })
+            .await
+        })
+    }
+
     pub fn commit_identity(&self, path: PathBuf) -> RuntimeFuture<Option<CommitIdentity>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -979,6 +1150,31 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::BranchIntegrationSessions {})
                 .await?
                 .into_branch_integration_sessions()
+        })
+    }
+
+    pub fn integration_moved_commits(
+        &self,
+        path: PathBuf,
+        source_oid: String,
+        target_oid: String,
+        offset: u32,
+        limit: u32,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(
+                    path,
+                    ReadOperation::BranchIntegrationMovedCommits {
+                        source_oid,
+                        target_oid,
+                        offset,
+                        limit,
+                    },
+                )
+                .await?
+                .into_branch_integration_moved_commits()
         })
     }
 
@@ -1205,6 +1401,18 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn agent_leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
+        run_on(&self.handle, read_agent_leases(path))
+    }
+
+    pub fn break_agent_lease(&self, path: PathBuf, lease_id: String) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            parse_agent_lease_id(&lease_id)?;
+            let host = discover_lease_host().await?.ok_or(Error::AgentLeaseOwnerStale)?;
+            host.break_agent_lease(path, lease_id).await.map_err(lease_host_error)
+        })
+    }
+
     pub fn mutate_all(
         &self,
         path: PathBuf,
@@ -1215,6 +1423,21 @@ impl RepositoryRuntime {
             let mut results = Vec::with_capacity(operations.len());
             for operation in operations {
                 results.push(session.mutate(path.clone(), operation).await?);
+            }
+            Ok(results)
+        })
+    }
+
+    pub fn mutate_each(
+        &self,
+        path: PathBuf,
+        operations: Vec<MutationOperation>,
+    ) -> RuntimeFuture<Vec<Result<MutationResult>>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let mut results = Vec::with_capacity(operations.len());
+            for operation in operations {
+                results.push(session.mutate(path.clone(), operation).await);
             }
             Ok(results)
         })

@@ -5,7 +5,8 @@ use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEn
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardTimer, CommitCardView, SelectionGesture, cursor_target, scroll_into_view,
+    CardKey, CardTimer, CommitCard, CommitCardView, SelectionGesture, cursor_target,
+    scroll_into_view,
 };
 use crate::theme;
 
@@ -42,17 +43,39 @@ impl RepositoryView {
         let Some(timer) = self.card.hover(sha, entered) else {
             return;
         };
-        self.spawn_card_timer(timer, sha.to_owned(), cx);
+        self.spawn_card_timer(|view| &mut view.card, timer, sha.to_owned(), cx);
     }
 
-    fn spawn_card_timer(&mut self, timer: CardTimer, sha: String, cx: &mut Context<Self>) {
+    pub(super) fn hover_issue_card(
+        &mut self,
+        issue_id: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if entered {
+            self.issue_card.track_pointer(pointer);
+        }
+        let Some(timer) = self.issue_card.hover(issue_id, entered) else {
+            return;
+        };
+        self.spawn_card_timer(|view| &mut view.issue_card, timer, issue_id.to_owned(), cx);
+    }
+
+    fn spawn_card_timer(
+        &mut self,
+        slot: fn(&mut Self) -> &mut CommitCard,
+        timer: CardTimer,
+        sha: String,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(Duration::from_millis(timer.delay_ms)).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
             view.update(cx, |view, cx| {
-                view.card.settle(timer, sha);
+                slot(view).settle(timer, sha);
                 cx.notify();
             });
         })

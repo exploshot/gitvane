@@ -13,7 +13,9 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{JobOutcome, track};
 use crate::messages::deliver_from_task;
-use crate::model::{PurgeAction, PurgeRefusal, PurgeTarget, purge_job_id, repository_name};
+use crate::model::{
+    PurgeAction, PurgeRefusal, PurgeTarget, literal_path, purge_job_id, repository_name,
+};
 use crate::organisms::{PurgeHandler, history_purge_panel, purge_typed_text};
 use crate::runtime::RuntimeFuture;
 
@@ -22,7 +24,7 @@ const PURGE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 impl RepositoryView {
     pub(super) fn purge_action(&mut self, action: PurgeAction, cx: &mut Context<Self>) {
         match action {
-            PurgeAction::Open => self.open_history_purge(cx),
+            PurgeAction::Open => self.open_history_purge(None, cx),
             PurgeAction::Close => self.history_purge.close(),
             PurgeAction::Focus(field) => self.history_purge.focus(Some(field)),
             PurgeAction::ToggleAllRefs => self.history_purge.toggle_all_refs(),
@@ -51,13 +53,23 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn open_history_purge(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_history_purge(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
         if repository_name(&self.path).is_none() {
             self.refuse_purge(PurgeRefusal::NoName, cx);
             return;
         }
+        let literal = match path.map(literal_path).transpose() {
+            Ok(literal) => literal,
+            Err(refusal) => {
+                self.refuse_purge(refusal, cx);
+                return;
+            }
+        };
         self.close_panels();
-        self.history_purge.open();
+        match literal {
+            None => self.history_purge.open(),
+            Some(path) => self.history_purge.open_literal(path),
+        }
     }
 
     fn refuse_purge(&mut self, refusal: PurgeRefusal, cx: &mut Context<Self>) {

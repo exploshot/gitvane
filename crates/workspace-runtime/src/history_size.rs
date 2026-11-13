@@ -17,12 +17,10 @@ pub fn audit(
     let snapshot =
         match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
             Ok(snapshot) => snapshot,
-            Err(
-                Error::Git { .. }
-                | Error::Repo { .. }
-                | Error::RepositoryNotFound { .. }
-                | Error::RepositoryPathUnavailable { .. },
-            ) => {
+            Err(error)
+                if error.is_repository_unavailable()
+                    || matches!(error, Error::Git { .. } | Error::Repo { .. }) =>
+            {
                 return Ok(HistorySizeOutcome::Unavailable {
                     reason: HistorySizeUnavailable::Repository,
                 });
@@ -95,12 +93,10 @@ pub fn audit(
     let current =
         match git_engine::history_blob_headers::capture_history_blob_snapshot(repo_path, scope) {
             Ok(snapshot) => snapshot,
-            Err(
-                Error::Git { .. }
-                | Error::Repo { .. }
-                | Error::RepositoryNotFound { .. }
-                | Error::RepositoryPathUnavailable { .. },
-            ) => {
+            Err(error)
+                if error.is_repository_unavailable()
+                    || matches!(error, Error::Git { .. } | Error::Repo { .. }) =>
+            {
                 return Ok(HistorySizeOutcome::Unavailable {
                     reason: HistorySizeUnavailable::Repository,
                 });

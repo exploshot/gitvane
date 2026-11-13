@@ -38,6 +38,20 @@ pub const PUSH_HINT: &str =
 pub const PULL_UP_TO_DATE: &str = "Already up to date";
 pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
+pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
+pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
+
+pub fn pull_upstream(upstream: &str) -> String {
+    format!("Upstream: {upstream}")
+}
+
+pub fn pull_previous(oid: &str) -> String {
+    format!("Previous: {oid}")
+}
+
+pub fn pull_target(oid: &str) -> String {
+    format!("Target: {oid}")
+}
 pub const PULL_REFUSED: &str = "Pull refused";
 pub const REFUSAL_MISSING_UPSTREAM: &str = "the branch has no upstream";
 pub const REFUSAL_DETACHED_HEAD: &str = "HEAD is detached";
@@ -55,6 +69,10 @@ pub fn pull_done(status: &str) -> String {
 
 pub fn pull_refusal(reason: &str) -> String {
     format!("{PULL_REFUSED}: {reason}")
+}
+
+pub fn remote_failure_detail(remote: &str, error: &impl std::fmt::Display) -> String {
+    format!("{remote}: {error}")
 }
 
 pub fn fetch_done(remote: &str, updates: usize) -> String {
@@ -87,6 +105,8 @@ pub const NETWORK_MENU: &str = "Remote repository actions";
 pub const MENU_NEW_BRANCH: &str = "New branch…";
 pub const MENU_REBASE_INTERACTIVE: &str = "Rebase interactively…";
 pub const MENU_COMPARE_WITH_CURRENT: &str = "Compare with current…";
+pub const COMPARE_NEEDS_REVISIONS: &str = "Enter both revisions to compare";
+pub const COMPARE_REVISION_TOO_LONG: &str = "That revision is too long";
 pub const COMPARE_NEEDS_COMMIT: &str = "Select a commit to compare with the current HEAD";
 pub const MENU_DELETE_BRANCH: &str = "Delete branch…";
 pub const VIEW_HISTORY: &str = "History";

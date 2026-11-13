@@ -391,7 +391,7 @@ async fn runner_for_execution_path(
 ) -> Result<Arc<dyn FlowNodeRunner>, Failure> {
     match git_engine::repository_metadata(repository_path) {
         Ok(_) => live_runner(store, repository_path).await,
-        Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
+        Err(error) if error.is_repository_unavailable() => {
             Ok(Arc::new(UnavailableRunner { repository_missing: true }))
         }
         Err(error) => Err(error.into()),

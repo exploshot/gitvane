@@ -89,7 +89,11 @@ struct Host {
 
 impl Render for Host {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let actions = DetailActions { on_file: Rc::new(|_, _| {}), on_intent: Rc::new(|_, _| {}) };
+        let actions = DetailActions {
+            on_file: Rc::new(|_, _| {}),
+            on_file_context: Rc::new(|_, _, _| {}),
+            on_intent: Rc::new(|_, _| {}),
+        };
         commit_detail(
             &CommitDetail {
                 model: &self.detail,
@@ -234,7 +238,12 @@ impl Render for RowHost {
 
 fn mount_row(cx: &mut TestAppContext, stats: FileStats, selected: bool) -> &mut VisualTestContext {
     let host = RowHost {
-        entry: FileEntry { title: SharedString::from("a.rs"), status: StatusCode::Modified, stats },
+        entry: FileEntry {
+            title: SharedString::from("a.rs"),
+            path: SharedString::from("a.rs"),
+            status: StatusCode::Modified,
+            stats,
+        },
         selected,
     };
     let (_, window) = cx.add_window_view(move |_, _| host);

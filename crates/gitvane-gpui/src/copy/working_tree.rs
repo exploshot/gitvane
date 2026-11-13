@@ -8,6 +8,7 @@ pub const JOB_LOADING_WORKING: &str = "Loading working tree";
 pub const JOB_LOADING_WORKTREE_STATUS: &str = "Loading worktree status";
 pub const WORKTREE_STATUS_FAILED: &str = "Could not load a worktree status";
 pub const JOB_LOADING_WORKING_DIFF: &str = "Loading working tree diff";
+pub const JOB_OPENING_WORKING_FILE: &str = "Opening working file";
 pub const WORKING_DIFF_SUBJECT: &str = "working tree";
 pub const GROUP_CONFLICTED: &str = "Conflicted";
 pub const GROUP_STAGED: &str = "Staged";
@@ -47,6 +48,12 @@ pub const DISCARD_TITLE: &str = "Discard this hunk?";
 pub const DISCARD_WARNING: &str =
     "The changes in this hunk are removed from the working tree and cannot be recovered.";
 pub const COMPOSER_TITLE: &str = "Commit";
+pub const WORKING_COLUMN_PATH: &str = "Path";
+pub const WORKING_COLUMN_ACTION: &str = "Action";
+pub const COMPOSER_AMEND_WARNING: &str = "Amending rewrites the previous commit";
+pub const COMPOSER_AMEND_RETARGET: &str = "Target current HEAD";
+pub const COMPOSER_AMEND_GUIDANCE_UNKNOWN: &str = "The commit to amend is unknown";
+pub const COMPOSER_AMEND_GUIDANCE_MOVED: &str = "HEAD moved since amend was enabled";
 pub const COMPOSER_SUMMARY_PLACEHOLDER: &str = "Summary";
 pub const COMPOSER_DESCRIPTION_PLACEHOLDER: &str = "Description";
 pub const COMPOSER_AMEND: &str = "Amend previous commit";
@@ -62,6 +69,10 @@ pub const COMPOSER_AUTHOR_EDIT: &str = "Edit author";
 pub const COMPOSER_AUTHOR_RESET: &str = "Use configured author";
 pub const IDENTITY_LOAD_FAILED: &str = "Could not read the commit identity";
 pub const JOB_LOADING_IDENTITY: &str = "Loading commit identity";
+
+pub fn staged_count_line(count: usize) -> String {
+    if count == 1 { format!("{count} file staged") } else { format!("{count} files staged") }
+}
 
 pub fn group_count(label: &str, count: usize) -> String {
     format!("{label} ({count})")

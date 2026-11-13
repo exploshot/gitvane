@@ -1,6 +1,12 @@
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
 pub const SIDEBAR_EXPAND: &str = "Expand Explorer";
 pub const SIDEBAR_NEW_BRANCH: &str = "New branch";
+pub const SIDEBAR_FETCH_ALL: &str = "Fetch all remotes";
+pub const SIDEBAR_SETTINGS: &str = "Repository settings";
+
+pub fn sidebar_fetch_remote(remote: &str) -> String {
+    format!("Fetch {remote}")
+}
 pub const SIDEBAR_HEAD_CLEAN: &str = "Clean";
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_REMOTE_HOST: &str = "Remote host";
@@ -67,6 +73,10 @@ pub const CENTRE_TAB_COMMITS: &str = "Commits";
 pub const CENTRE_TAB_CHANGES: &str = "Working changes";
 pub const HISTORY_ACTIONS: &str = "History actions";
 pub const COMPARE_ACTION: &str = "Compare";
+pub const COMPARE_FORM_ACTION: &str = "Compare revisions…";
+pub const COMPARE_LOAD: &str = "Load";
+pub const COMPARE_OLD_PLACEHOLDER: &str = "Old SHA or ref";
+pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
 pub const HISTORY_NO_MATCHES: &str = "No matches";
 pub const HISTORY_SEARCH_PLACEHOLDER: &str = "Search commits";
 pub const HISTORY_EMPTY: &str = "No commits yet";

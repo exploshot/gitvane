@@ -874,7 +874,12 @@ impl Render for SidebarHost {
             toggle_section: Rc::new(move |kind: RefSectionKind, _: &mut App| {
                 toggled.borrow_mut().push(kind)
             }),
+            toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
+            fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
+            fetch_all: Rc::new(|_: &mut App| {}),
+            open_settings: Rc::new(|_: &mut App| {}),
         };
+        let collapsed_folders = HashSet::new();
         div().size_full().child(repository_sidebar(
             div(),
             &SidebarFrame {
@@ -885,6 +890,9 @@ impl Render for SidebarHost {
                 layout: &self.layout,
                 scroll: &self.scroll,
                 collapsed_sections: &self.collapsed,
+                collapsed_folders: &collapsed_folders,
+                can_fetch: false,
+                can_open_settings: false,
             },
             &actions,
         ))

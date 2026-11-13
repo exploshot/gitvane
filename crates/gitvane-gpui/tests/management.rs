@@ -15,12 +15,12 @@ use shared_types::repository_insights::{
     HistorySizeOutcome, HistorySizeReport, HistorySizeUnavailable, LargeHistoryBlob,
 };
 use shared_types::{
-    BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow,
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, RemoteEntry,
-    RepositoryUnavailableReason, StashEntry, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
-    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
-    SubmodulePin, SubmodulePresence, SubtreeEntry, SubtreeListing, Worktree,
-    WorktreeUnavailableReason,
+    BranchContentEquivalence, BranchCreateRequest, BranchHealthReason, BranchHealthReport,
+    BranchHealthRow, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
+    BranchLandedEvidence, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleCheckout,
+    SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection,
+    SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeEntry,
+    SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -30,6 +30,7 @@ const EXPECTED_WORKTREES: usize = 3;
 const EXPECTED_STASHES: usize = 2;
 const EXPECTED_HEALTH_ROWS: usize = 2;
 const EXPECTED_REMOVABLE: usize = 1;
+const HEALTH_CONTROL_ROWS: usize = 1;
 const SUBMODULE_PATH: &str = "vendor/lib";
 const SUBMODULE_WORKDIR: &str = "/work/repo/vendor/lib";
 const SUBTREE_PREFIX: &str = "vendor/tool";
@@ -77,10 +78,14 @@ fn worktree_rows_offer_removal_except_locked() {
         worktree("/work/b", true, false, false),
         worktree("/work/c", false, false, true),
     ]));
+    model.set_leases(Listing::Listed(Vec::new()));
     let rows = rows(model.body(&[]));
     assert_eq!(rows.len(), EXPECTED_WORKTREES);
-    assert_eq!(rows[0].actions.len(), 1);
-    assert!(rows[1].actions.is_empty());
+    assert_eq!(rows[0].actions[0].1, copy::WORKTREE_REMOVE);
+    assert_eq!(
+        rows[1].actions,
+        vec![(ManagementAction::SetWorktreeLock(1, false), copy::WORKTREE_UNLOCK)]
+    );
     assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
     assert_eq!(
         rows[2].detail,
@@ -103,6 +108,7 @@ fn removal_needs_confirmation() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
     model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
+    model.set_leases(Listing::Listed(Vec::new()));
     assert!(model.confirmation(&[]).is_none());
     model.request_removal(0);
     assert!(model.confirmation(&[]).is_some());
@@ -218,10 +224,13 @@ fn branch_health_rows_map_report() {
         }),
     });
     let listed = rows(model.body(&[]));
-    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
-    assert!(listed[0].detail.contains(copy::HEALTH_STALE));
-    assert!(listed[1].detail.contains(copy::HEALTH_PROTECTED));
-    assert!(listed.iter().all(|row| row.actions.is_empty()));
+    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS + HEALTH_CONTROL_ROWS);
+    assert!(listed[1].detail.contains(copy::HEALTH_STALE));
+    assert!(listed[2].detail.contains(copy::HEALTH_PROTECTED));
+    assert!(!listed.iter().flat_map(|row| &row.actions).any(|(action, _)| matches!(
+        action,
+        ManagementAction::RemoveBranch(_) | ManagementAction::ToggleHealthSelection(_)
+    )));
 }
 
 #[test]
@@ -248,7 +257,13 @@ fn hygiene_entry(name: &str, is_head: bool) -> BranchHygieneEntry {
         is_head,
         upstream_ref: None,
         last_activity_unix_seconds: None,
-        verdict: BranchHygieneVerdict::Fresh,
+        verdict: BranchHygieneVerdict::Landed {
+            evidence: BranchLandedEvidence {
+                equivalence: BranchContentEquivalence::Reachable,
+                base_tip_oid: OID.to_owned(),
+                matched: Vec::new(),
+            },
+        },
         worktree: None,
         worktrees: Vec::new(),
         worktree_path: None,
@@ -285,10 +300,22 @@ fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
         }),
     });
     let listed = rows(model.body(&[]));
-    let removable: Vec<_> = listed.iter().filter(|row| !row.actions.is_empty()).collect();
-    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
+    let removable: Vec<_> = listed
+        .iter()
+        .filter(|row| {
+            row.actions
+                .iter()
+                .any(|(action, _)| matches!(action, ManagementAction::RemoveBranch(_)))
+        })
+        .collect();
+    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS + HEALTH_CONTROL_ROWS);
     assert_eq!(removable.len(), EXPECTED_REMOVABLE);
-    assert!(matches!(removable[0].actions[0].0, ManagementAction::RemoveBranch(0)));
+    assert!(
+        removable[0]
+            .actions
+            .iter()
+            .any(|(action, _)| matches!(action, ManagementAction::RemoveBranch(0)))
+    );
     model.request_branch_removal(0);
     let confirmation = model.confirmation(&[]);
     assert_eq!(confirmation.map(|text| text.title), Some(copy::REMOVE_BRANCH_TITLE));
@@ -756,6 +783,8 @@ fn purge_report(fingerprint: Option<&str>) -> PurgeReport {
         commits_rewritten: 4,
         commits_dropped: 1,
         blobs_removed: 2,
+        removed_path_count: 0,
+        removed_paths: Vec::new(),
         blobs_redacted: 0,
         refs_updated: Vec::new(),
         signatures_dropped: 0,

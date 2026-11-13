@@ -38,6 +38,7 @@ impl RepositoryView {
                     self.load_ci_insights(repository, number, cx);
                 }
             }
+            RepositoryPullRequestsAction::Preview(action) => self.preview_action(action, cx),
             RepositoryPullRequestsAction::RefreshCi => {
                 if let Some((repository, number)) = self.repository_pull_requests.refresh_ci() {
                     self.load_ci_insights(repository, number, cx);
@@ -241,6 +242,7 @@ impl RepositoryView {
 
     pub(super) fn pull_requests_panel(&self, cx: &mut Context<Self>) -> Div {
         let model = &self.repository_pull_requests;
+        let preview = model.preview_panel();
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
                 body: model.body(),
@@ -248,6 +250,7 @@ impl RepositoryView {
                 selected: model.selected(),
                 ci: model.ci(),
                 local_form: model.local_form(),
+                preview: preview.as_ref(),
             },
             &self.pull_requests_handler(cx),
         )

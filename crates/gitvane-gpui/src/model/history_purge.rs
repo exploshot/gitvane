@@ -73,6 +73,7 @@ pub enum PurgeRefusal {
     NameMismatch,
     NotConfirmed,
     NoPurge,
+    PathNotLiteral,
 }
 
 impl PurgeRefusal {
@@ -86,6 +87,7 @@ impl PurgeRefusal {
             Self::NameMismatch => copy::REFUSAL_PURGE_NAME_MISMATCH,
             Self::NotConfirmed => copy::REFUSAL_PURGE_NOT_CONFIRMED,
             Self::NoPurge => copy::REFUSAL_PURGE_NO_PURGE,
+            Self::PathNotLiteral => copy::REFUSAL_PURGE_PATH_NOT_LITERAL,
         }
     }
 }
@@ -155,6 +157,25 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.split(LINE_BREAK).map(str::trim).filter(|line| !line.is_empty())
 }
 
+fn literal_pattern(path: &str) -> String {
+    path.chars()
+        .map(|character| {
+            if GLOB_CHARACTERS.contains(&character) {
+                format!("[{character}]")
+            } else {
+                character.to_string()
+            }
+        })
+        .collect()
+}
+
+pub fn literal_path(path: &str) -> Result<&str, PurgeRefusal> {
+    if path.contains(LINE_BREAK) || path.trim() != path {
+        return Err(PurgeRefusal::PathNotLiteral);
+    }
+    Ok(path)
+}
+
 fn matcher(line: &str) -> PathMatcher {
     if line.contains(GLOB_CHARACTERS) {
         PathMatcher::Glob { pattern: line.as_bytes().to_vec() }
@@ -180,6 +201,13 @@ impl HistoryPurgeModel {
 
     pub fn open(&mut self) {
         self.open = true;
+    }
+
+    pub fn open_literal(&mut self, path: &str) {
+        self.open = true;
+        if !self.busy {
+            self.paths = literal_pattern(path);
+        }
     }
 
     pub fn close(&mut self) {

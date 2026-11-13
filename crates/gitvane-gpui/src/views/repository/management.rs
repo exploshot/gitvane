@@ -5,6 +5,7 @@ use gpui::{
     App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
     Window,
 };
+use workspace_runtime::mutations::MutationResult;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
@@ -13,7 +14,7 @@ use crate::element_ids::MANAGEMENT_INPUT_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    BranchStart, DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementInput, ManagementModel,
+    BranchStart, Listing, ManagementAction, ManagementBatch, ManagementInput, ManagementModel,
     ManagementPlan, ManagementTab,
 };
 use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
@@ -58,8 +59,57 @@ impl RepositoryView {
                 self.spawn_management_plan(plan, cx);
             }
             ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
+            ManagementAction::RemoveWorktreeWithBranch(index) => {
+                self.management.request_removal_with_branch(index)
+            }
+            ManagementAction::PruneWorktrees => self.management.request_prune(),
+            ManagementAction::BreakLease(index) => self.management.request_lease_break(index),
+            ManagementAction::SetWorktreeLock(index, locked) => {
+                match self.management.lock_plan(index, locked) {
+                    Some(plan) => self.spawn_management_plan(plan, cx),
+                    None => self.refuse_management(copy::WORKTREE_LEASE_REFUSAL, cx),
+                }
+            }
             ManagementAction::DropStash(index) => self.management.request_drop(index),
             ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
+            ManagementAction::PopStash(index) => {
+                let plan = match &self.state {
+                    RepositoryState::Ready(data) => {
+                        ManagementModel::pop_stash(&data.stashes, index)
+                    }
+                    _ => None,
+                };
+                if let Some(plan) = plan {
+                    self.spawn_management_plan(plan, cx);
+                }
+            }
+            ManagementAction::ToggleHealthSelection(index) => {
+                self.management.toggle_health_selection(index)
+            }
+            ManagementAction::RemoveSelected => self.management.request_selected_removal(),
+            ManagementAction::OpenHealthGraph(index) => match self.management.health_tip(index) {
+                Some(oid) => self.reveal_commit(&oid, cx),
+                None => self.refuse_management(copy::HEALTH_NO_TIP, cx),
+            },
+            ManagementAction::SetHealthBase(index) => {
+                let chosen = match &self.state {
+                    RepositoryState::Ready(data) => {
+                        self.management.choose_base(index, &data.branches)
+                    }
+                    _ => false,
+                };
+                if chosen {
+                    self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx);
+                } else {
+                    self.refuse_management(copy::HEALTH_BASE_UNKNOWN, cx);
+                }
+            }
+            ManagementAction::SetStaleDays => match self.management.apply_stale_days() {
+                Ok(()) => {
+                    self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx)
+                }
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             ManagementAction::ApplyStash(index) => {
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => {
@@ -109,12 +159,30 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::Confirm => {
-                let plan = match &self.state {
-                    RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
-                    _ => None,
-                };
-                if let Some(plan) = plan {
-                    self.spawn_management_plan(plan, cx);
+                if self.management.pending_blocked() {
+                    self.management.cancel();
+                    self.refuse_management(copy::WORKTREE_LEASE_REFUSAL, cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(lease_id) = self.management.take_lease_break() {
+                    self.spawn_lease_break(lease_id, cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(selected) = self.management.confirm_selected_removal() {
+                    match selected {
+                        Ok(batch) => self.spawn_management_batch(batch, cx),
+                        Err(refusal) => self.refuse_management(refusal.line(), cx),
+                    }
+                } else {
+                    let plan = match &self.state {
+                        RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
+                        _ => None,
+                    };
+                    if let Some(plan) = plan {
+                        self.spawn_management_plan(plan, cx);
+                    }
                 }
             }
             ManagementAction::Cancel => self.management.cancel(),
@@ -124,17 +192,19 @@ impl RepositoryView {
 
     pub(super) fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
         match tab {
+            ManagementTab::Worktrees => self.load_leases(cx),
             ManagementTab::Stashes
-            | ManagementTab::Worktrees
             | ManagementTab::Submodules
             | ManagementTab::Subtrees
             | ManagementTab::Branches
             | ManagementTab::Remotes => {}
             ManagementTab::BranchHealth => {
                 let base = match &self.state {
-                    RepositoryState::Ready(data) => {
-                        data.head_branch().map(|branch| branch.full_name.clone())
-                    }
+                    RepositoryState::Ready(data) => self
+                        .management
+                        .health_base()
+                        .map(str::to_owned)
+                        .or_else(|| data.head_branch().map(|branch| branch.full_name.clone())),
                     _ => None,
                 };
                 match base {
@@ -142,7 +212,7 @@ impl RepositoryView {
                         let reading = self.runtime.branch_hygiene(
                             self.path.clone(),
                             base_ref,
-                            DEFAULT_STALE_AFTER_DAYS,
+                            self.management.stale_after_days(),
                         );
                         self.spawn_management_read(
                             copy::JOB_LOADING_BRANCH_HEALTH,
@@ -199,24 +269,87 @@ impl RepositoryView {
         .detach();
     }
 
+    fn load_leases(&mut self, cx: &mut Context<Self>) {
+        let reading = self.runtime.agent_leases(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_LEASES, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(leases) => view.management.set_leases(Listing::Listed(leases)),
+                        Err(error) => {
+                            view.management.set_leases(Listing::Unavailable(error.clone()));
+                            view.report_operation_error(copy::LEASES_LOAD_FAILED, &error, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
+        let working = self.runtime.break_agent_lease(self.path.clone(), lease_id);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_BREAKING_LEASE, working, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(()) => {
+                            view.announce(copy::MANAGEMENT_DONE, cx);
+                            view.load_management(ManagementTab::Worktrees, cx);
+                        }
+                        Err(error) => {
+                            view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx)
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
-        let ManagementPlan { operation, job, failure } = plan;
-        let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
+        self.spawn_management_batch(plan.into(), cx);
+    }
+
+    fn spawn_management_batch(&mut self, batch: ManagementBatch, cx: &mut Context<Self>) {
+        let ManagementBatch { operations, job, failure } = batch;
+        let working = self.runtime.mutate_each(self.path.clone(), operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(_) => {
+                view.update(cx, |view, cx| {
+                    let results = match outcome {
+                        Ok(results) => results,
+                        Err(error) => vec![Err(error)],
+                    };
+                    let mut failed = false;
+                    for error in results.iter().filter_map(|result| result.as_ref().err()) {
+                        failed = true;
+                        view.report_operation_error(failure, error, cx);
+                    }
+                    if !failed {
+                        if results.iter().flatten().any(left_staged_paths) {
+                            view.refuse_management(copy::WORKTREES_PRUNE_UNRECOVERED, cx);
+                        }
                         view.announce(copy::MANAGEMENT_DONE, cx);
                         view.management.set_draft(String::new());
-                        view.reload(cx);
-                        if let Some(tab) = view.management.tab() {
-                            view.load_management(tab, cx);
-                        }
                     }
-                    Err(error) => view.report_operation_error(failure, &error, cx),
+                    view.reload(cx);
+                    if let Some(tab) =
+                        view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
+                    {
+                        view.load_management(tab, cx);
+                    }
                 });
             }
         })
@@ -276,4 +409,8 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.management_action(action, cx))
         })
     }
+}
+
+fn left_staged_paths(result: &MutationResult) -> bool {
+    matches!(result, MutationResult::PruneWorktrees(pruned) if !pruned.unrecovered_staged_paths.is_empty())
 }

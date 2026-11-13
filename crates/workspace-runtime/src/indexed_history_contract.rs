@@ -52,6 +52,39 @@ fn sha(value: &str) -> bool {
     SHA_LENGTHS.contains(&value.len())
         && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
+fn commit_range(
+    value: &shared_types::CommitRange,
+    snapshot: &str,
+    start: u64,
+    count: u32,
+    pinned: bool,
+) -> bool {
+    let expected = value.indexed_count.saturating_sub(start).min(u64::from(count));
+    value.snapshot == snapshot
+        && value.start == start
+        && value.nodes.len() as u64 <= expected
+        && (!value.layout_pending || pinned)
+        && (expected == 0 || value.layout_pending || !value.nodes.is_empty())
+        && value
+            .nodes
+            .iter()
+            .all(|node| sha(&node.sha) && node.parents.iter().all(|parent| sha(parent)))
+        && value.nodes.iter().map(|node| &node.sha).collect::<std::collections::HashSet<_>>().len()
+            == value.nodes.len()
+        && value.layout.len() == value.nodes.len()
+        && value.layout.iter().zip(&value.nodes).enumerate().all(|(offset, (row, node))| {
+            row.sha == node.sha
+                && row.row as u64 == value.start + offset as u64
+                && row.lane as u64 <= value.indexed_count
+                && row.edges.iter().all(|edge| {
+                    sha(&edge.parent_sha)
+                        && node.parents.contains(&edge.parent_sha)
+                        && edge.parent_row > row.row
+                        && (edge.parent_row as u64) < value.indexed_count
+                        && (edge.parent_lane as u64) <= value.indexed_count
+                })
+        })
+}
 fn status(value: &HistoryIndexStatus) -> bool {
     snapshot(&value.snapshot)
         && value.total_count.is_none_or(|total| total >= value.indexed_count)
@@ -180,6 +213,12 @@ impl ReadOperation {
                         .is_none_or(|value| crate::graph_layout::valid_pinned_sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
+            Self::RevealCommit { snapshot: value, revision } => {
+                snapshot(value)
+                    && !revision.is_empty()
+                    && revision.len() <= REVISION_BYTES
+                    && !revision.chars().any(char::is_control)
+            }
             Self::RepositoryActivity { snapshot: value, query } => {
                 snapshot(value) && crate::repository_insights::validate_query(query).is_ok()
             }
@@ -441,41 +480,20 @@ impl ReadResult {
             (
                 Self::CommitRange(value),
                 ReadOperation::CommitRange { snapshot, start, count, pinned_sha },
-            ) => {
-                let expected = value.indexed_count.saturating_sub(*start).min(u64::from(*count));
-                value.snapshot == *snapshot
-                    && value.start == *start
-                    && value.nodes.len() as u64 <= expected
-                    && (!value.layout_pending || pinned_sha.is_some())
-                    && (expected == 0 || value.layout_pending || !value.nodes.is_empty())
-                    && value
-                        .nodes
-                        .iter()
-                        .all(|node| sha(&node.sha) && node.parents.iter().all(|parent| sha(parent)))
-                    && value
-                        .nodes
-                        .iter()
-                        .map(|node| &node.sha)
-                        .collect::<std::collections::HashSet<_>>()
-                        .len()
-                        == value.nodes.len()
-                    && value.layout.len() == value.nodes.len()
-                    && value.layout.iter().zip(&value.nodes).enumerate().all(
-                        |(offset, (row, node))| {
-                            row.sha == node.sha
-                                && row.row as u64 == value.start + offset as u64
-                                && row.lane as u64 <= value.indexed_count
-                                && row.edges.iter().all(|edge| {
-                                    sha(&edge.parent_sha)
-                                        && node.parents.contains(&edge.parent_sha)
-                                        && edge.parent_row > row.row
-                                        && (edge.parent_row as u64) < value.indexed_count
-                                        && (edge.parent_lane as u64) <= value.indexed_count
-                                })
-                        },
-                    )
-            }
+            ) => commit_range(value, snapshot, *start, *count, pinned_sha.is_some()),
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
+            (Self::RevealCommit(value), ReadOperation::RevealCommit { snapshot, .. }) => {
+                sha(&value.sha)
+                    && value.range.as_ref().is_none_or(|range| {
+                        commit_range(
+                            range,
+                            snapshot,
+                            range.start,
+                            crate::history_reveal::REVEAL_WINDOW_ROWS,
+                            false,
+                        )
+                    })
+            }
             (
                 Self::RepositoryActivity(RepositoryActivity::Ready {
                     snapshot: actual,

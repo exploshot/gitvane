@@ -467,22 +467,25 @@ impl FlowService {
     ) -> Result<FlowExecution> {
         let execution = match driven {
             Ok(()) => execution,
-            Err(
-                error
-                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
-            ) => self.unavailable_execution(execution.id, &error).await?,
+            Err(error) if error.is_repository_unavailable() => {
+                self.unavailable_execution(execution.id, &error).await?
+            }
             Err(error @ Error::Flow { reason: FlowRejection::ExecutionChanged }) => {
                 if self.runner.cancel_requested() {
                     self.unavailable_execution(execution.id, &error).await?
                 } else {
                     match self.runner.admit_repository(&execution.package.repository_path) {
                         Ok(()) => return Err(rejected(FlowRejection::ExecutionChanged)),
-                        Err(
-                            cause @ (Error::RepositoryPathUnavailable { .. }
-                            | Error::RepositoryNotFound { .. }
-                            | Error::RepositoryNotInSession { .. }
-                            | Error::RemoteGrantRevoked),
-                        ) => self.unavailable_execution(execution.id, &cause).await?,
+                        Err(cause)
+                            if cause.is_repository_unavailable()
+                                || matches!(
+                                    cause,
+                                    Error::RepositoryNotInSession { .. }
+                                        | Error::RemoteGrantRevoked
+                                ) =>
+                        {
+                            self.unavailable_execution(execution.id, &cause).await?
+                        }
                         Err(error) => return Err(error),
                     }
                 }
@@ -541,7 +544,7 @@ impl FlowService {
         crate::multiplan::require_flow_package(self.store.as_ref(), &package).await?;
         let repository_missing = match self.runner.admit_repository(&package.repository_path) {
             Ok(()) => false,
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,
+            Err(error) if error.is_repository_unavailable() => true,
             Err(error) => return Err(error),
         };
         let synchronize = definition.is_some();
@@ -781,10 +784,7 @@ impl FlowService {
         }
         match self.runner.admit_repository(&pending.package.repository_path) {
             Ok(()) => {}
-            Err(
-                error
-                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
-            ) => {
+            Err(error) if error.is_repository_unavailable() => {
                 return self.unavailable_execution(id, &error).await;
             }
             Err(error) => return Err(error),
@@ -956,10 +956,7 @@ impl FlowService {
         }
         match self.runner.admit_repository(&execution.package.repository_path) {
             Ok(()) => {}
-            Err(
-                error
-                @ (Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }),
-            ) => {
+            Err(error) if error.is_repository_unavailable() => {
                 return self.unavailable_execution(execution.id, &error).await;
             }
             Err(error) => return Err(error),

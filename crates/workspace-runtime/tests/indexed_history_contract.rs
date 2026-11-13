@@ -17,7 +17,7 @@ use workspace_runtime::branch_hygiene::{
     MIN_STALE_AFTER_DAYS,
 };
 use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult, RevealRead};
 
 const CURRENT_HOTSPOT_SINCE: i64 = 42;
 const MISMATCHED_HOTSPOT_SINCE: i64 = CURRENT_HOTSPOT_SINCE + 1;
@@ -1018,6 +1018,35 @@ fn remote_range_rejects_forged_parent_rows_and_unrelated_edges() {
     range.layout[0].edges[0].parent_row = 1;
     range.layout[0].edges[0].parent_sha = node(99).sha;
     assert!(ReadResult::CommitRange(range).validate_indexed_history(&request).is_err());
+}
+
+#[test]
+fn reveal_result_refuses_a_window_from_another_snapshot_or_with_duplicate_rows() {
+    let (range_request, result) = cases()
+        .into_iter()
+        .find(|(operation, _)| matches!(operation, ReadOperation::CommitRange { .. }))
+        .expect("range case");
+    let ReadResult::CommitRange(range) = result else { panic!("range result") };
+    assert!(!range.nodes.is_empty());
+    let ReadOperation::CommitRange { snapshot, .. } = range_request else {
+        panic!("range request")
+    };
+    let request = ReadOperation::RevealCommit { snapshot, revision: "HEAD".into() };
+    let reveal = |range: CommitRange| {
+        ReadResult::RevealCommit(RevealRead { sha: range.nodes[0].sha.clone(), range: Some(range) })
+    };
+    assert!(reveal(range.clone()).validate_indexed_history(&request).is_ok());
+    let mut foreign = range.clone();
+    foreign.snapshot = "other-snapshot".into();
+    let mut duplicated = range.clone();
+    duplicated.nodes.push(duplicated.nodes[0].clone());
+    duplicated.layout.push(duplicated.layout[0].clone());
+    let refused: Vec<_> = [foreign, duplicated]
+        .into_iter()
+        .map(|bad| reveal(bad).validate_indexed_history(&request))
+        .collect();
+    assert_eq!(refused.len(), 2);
+    assert!(refused.iter().all(Result::is_err));
 }
 
 #[test]

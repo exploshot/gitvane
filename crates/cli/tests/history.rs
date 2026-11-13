@@ -209,6 +209,8 @@ fn purge_force_push_hint_shell_quotes_remote_arguments() {
         commits_rewritten: 0,
         commits_dropped: 0,
         blobs_removed: 0,
+        removed_path_count: 0,
+        removed_paths: Vec::new(),
         blobs_redacted: 0,
         refs_updated: Vec::new(),
         signatures_dropped: 0,

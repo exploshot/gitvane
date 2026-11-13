@@ -122,7 +122,10 @@ impl ContextCommand {
     }
 
     pub fn destructive(self) -> bool {
-        matches!(self, Self::Delete | Self::DeleteTag | Self::ResetHard | Self::DropCommit)
+        matches!(
+            self,
+            Self::Delete | Self::DeleteTag | Self::ResetHard | Self::DropCommit | Self::Revert
+        )
     }
 
     fn prompt_stages(self) -> &'static [&'static str] {

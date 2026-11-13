@@ -55,7 +55,6 @@ pub const TAG_FAILED: &str = "Could not create the tag";
 pub const BRANCH_FAILED: &str = "Could not create the branch";
 pub const REVERT_FAILED: &str = "Could not revert the commit";
 pub const RESET_FAILED: &str = "Could not reset the branch";
-pub const WORKTREE_ADD_FAILED: &str = "Could not add the worktree";
 pub const HISTORY_EDIT_FAILED: &str = "Could not rewrite the history";
 pub const STASH_POP_FAILED: &str = "Could not pop the stash";
 

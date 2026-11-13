@@ -619,11 +619,12 @@ impl GraphModel {
         let end = window.end.min(total);
         let placed: Vec<Placed> =
             (window.start.min(end)..end).map(|display| place(&slots, display)).collect();
-        let ordinals = placed.iter().filter_map(|placed| match placed {
+        let mut ordinals = placed.iter().filter_map(|placed| match placed {
             Placed::Commit(ordinal) => Some(*ordinal),
             Placed::Wip(_) => None,
         });
-        let (first, last) = (ordinals.clone().next(), ordinals.last());
+        let first = ordinals.next();
+        let last = ordinals.next_back().or(first);
         let mut commits = match first.zip(last) {
             Some((first, last)) => self.visible(first..last + 1, query),
             None => Vec::new(),

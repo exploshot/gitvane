@@ -71,8 +71,8 @@ use workspace_runtime::dashboard_filter::{
 use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use account_form::{
-    AccountAction, AccountField, AccountForm, SignInAvailability, sign_in_failure_detail,
-    sign_in_finished, sign_in_line,
+    AccountAction, AccountField, AccountForm, AccountRequest, IntegrationKind, SignInAvailability,
+    TrackerRequest, sign_in_failure_detail, sign_in_finished, sign_in_line,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use centre_tab::CentreTab;
@@ -198,8 +198,9 @@ pub use repository_pull_requests::{
     RepositoryPullRequestsModel, SyncOutcome, needs_sync, sync_outcome,
 };
 pub use repository_settings::{
-    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
+    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsRow,
+    RepositorySettingsTab, RevokeRefusal,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};

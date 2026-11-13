@@ -100,6 +100,7 @@ mod diff_pane;
 mod history_purge;
 mod host;
 mod insights;
+mod integrations;
 mod issues;
 mod management;
 mod operations;
@@ -129,6 +130,7 @@ pub enum RepositoryEvent {
     Open(PathBuf),
     OpenRecent(String),
     PickRepository,
+    AccountsChanged,
 }
 
 struct ScrollAnchor {
@@ -239,6 +241,7 @@ pub struct RepositoryView {
     issues_focus: FocusHandle,
     issues_prefix_focus: FocusHandle,
     settings: RepositorySettingsModel,
+    integrations: integrations::IntegrationsState,
     repository_pull_requests: RepositoryPullRequestsModel,
     pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
@@ -386,6 +389,7 @@ impl RepositoryView {
             issues_focus: cx.focus_handle(),
             issues_prefix_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
+            integrations: integrations::IntegrationsState::new(cx.focus_handle()),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),

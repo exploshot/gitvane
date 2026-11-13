@@ -1,8 +1,8 @@
 use gitvane_core::remote_integrations::{RemoteIntegrationStatus, remote_integrations};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsTab, RevokeRefusal,
+    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab, RevokeRefusal,
 };
 use shared_types::RemoteEntry;
 use shared_types::provider::{ProviderAccount, ProviderDeployment, ProviderKind};
@@ -244,7 +244,7 @@ fn revoke_asks_for_confirmation_and_refuses_open_or_stale_grants() {
     model.cancel_revoke();
     assert_eq!(model.confirm_revoke(), None);
     assert_eq!(model.request_revoke("b", PATH), Ok(()));
-    assert_eq!(model.confirm_revoke(), Some("b".to_owned()));
+    assert_eq!(model.confirm_revoke(), Some(PendingChange::Revoke("b".to_owned())));
     assert_eq!(model.confirmation(), None);
 }
 

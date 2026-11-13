@@ -53,3 +53,27 @@ pub const ACCOUNTS_LOAD_FAILED: &str = "Could not load provider accounts";
 pub const GRANTS_LOAD_FAILED: &str = "Could not load repository access";
 pub const SETTING_SAVE_FAILED: &str = "Could not save the repository setting";
 pub const GRANT_REVOKE_FAILED: &str = "Could not revoke repository access";
+pub const REPO_SETTINGS_CONNECT: &str = "Connect";
+pub const REPO_SETTINGS_DISCONNECT: &str = "Disconnect";
+pub const REPO_SETTINGS_REMOVE: &str = "Remove";
+pub const JOB_LOADING_TRACKERS: &str = "Loading issue trackers";
+pub const JOB_DISCONNECTING_ACCOUNT: &str = "Disconnecting Git host account";
+pub const JOB_REMOVING_TRACKER: &str = "Removing issue tracker";
+pub const TRACKERS_LOAD_FAILED: &str = "Could not load issue trackers";
+pub const ACCOUNT_DISCONNECT_FAILED: &str = "The account could not be disconnected";
+pub const TRACKER_REMOVE_FAILED: &str = "The issue tracker could not be removed";
+pub const TRACKER_CONNECT_FAILED: &str = "The issue tracker could not be connected";
+pub const TRACKER_EMAIL_REQUIRED: &str = "Jira needs an account email";
+pub const REPO_SETTINGS_DISCONNECT_TITLE: &str = "Disconnect this account?";
+pub const REPO_SETTINGS_DISCONNECT_WARNING: &str =
+    "The account is removed from GitVane for every repository, not only this one.";
+pub const REPO_SETTINGS_REMOVE_TRACKER_TITLE: &str = "Remove this issue tracker?";
+pub const REPO_SETTINGS_REMOVE_TRACKER_WARNING: &str =
+    "The stored credential is deleted and the tracker is removed for every repository.";
+pub const REMOTE_NOT_CONNECTED_PREFIX: &str = "No connected account found for remote ";
+pub const CONNECT_REMOTE_UNAVAILABLE: &str = "This remote cannot be connected";
+pub const INTEGRATIONS_UNAVAILABLE: &str = "Integrations are unavailable in this session";
+
+pub fn remote_not_connected(remote: &str) -> String {
+    format!("{REMOTE_NOT_CONNECTED_PREFIX}{remote}")
+}

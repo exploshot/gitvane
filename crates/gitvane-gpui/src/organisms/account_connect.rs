@@ -120,10 +120,11 @@ fn sign_in_panel(
 pub fn account_connect(
     form: &AccountForm,
     visible: bool,
-    sign_in: Option<&ProviderSignInStatus>,
-    availability: SignInAvailability,
+    sign_in: Option<(Option<&ProviderSignInStatus>, SignInAvailability)>,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
+    let panel =
+        sign_in.map(|(status, availability)| sign_in_panel(form, status, availability, on_action));
     let toggle = text_action(
         ACCOUNT_TOGGLE_ID,
         if visible { copy::ACCOUNT_CLOSE_FORM } else { copy::ACCOUNT_ADD },
@@ -132,6 +133,23 @@ pub fn account_connect(
     );
     let header = label_actions_row(copy::ACCOUNT_ADVANCED, [toggle.into_any_element()]);
     let body = visible.then(|| -> AnyElement {
+        let provider = !form.integration().is_tracker();
+        let hosting = provider.then(|| {
+            cycle_row(
+                ACCOUNT_DEPLOYMENT_ID,
+                copy::ACCOUNT_HOSTING,
+                form.deployment_label(),
+                action_click(on_action, AccountAction::CycleDeployment),
+            )
+        });
+        let token_kind = provider.then(|| {
+            cycle_row(
+                ACCOUNT_TOKEN_KIND_ID,
+                copy::ACCOUNT_TOKEN_KIND,
+                form.token_kind_label(),
+                action_click(on_action, AccountAction::CycleTokenKind),
+            )
+        });
         div()
             .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())
             .flex()
@@ -143,19 +161,11 @@ pub fn account_connect(
                 form.kind_label(),
                 action_click(on_action, AccountAction::CycleKind),
             ))
-            .child(cycle_row(
-                ACCOUNT_DEPLOYMENT_ID,
-                copy::ACCOUNT_HOSTING,
-                form.deployment_label(),
-                action_click(on_action, AccountAction::CycleDeployment),
-            ))
-            .child(cycle_row(
-                ACCOUNT_TOKEN_KIND_ID,
-                copy::ACCOUNT_TOKEN_KIND,
-                form.token_kind_label(),
-                action_click(on_action, AccountAction::CycleTokenKind),
-            ))
-            .children(AccountField::ALL.map(|field| field_row(form, field, on_action)))
+            .children(hosting)
+            .children(token_kind)
+            .children(
+                form.integration().fields().iter().map(|field| field_row(form, *field, on_action)),
+            )
             .child(muted_text(copy::ACCOUNT_TOKEN_HELP))
             .child(text_action(
                 ACCOUNT_SUBMIT_ID,
@@ -165,12 +175,5 @@ pub fn account_connect(
             ))
             .into_any_element()
     });
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pb_4()
-        .child(sign_in_panel(form, sign_in, availability, on_action))
-        .child(header)
-        .children(body)
+    div().flex().flex_col().gap_3().pb_4().children(panel).child(header).children(body)
 }

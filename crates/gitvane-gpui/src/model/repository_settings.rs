@@ -3,9 +3,9 @@ use gitvane_core::remote_integrations::{
     RemoteIntegration, RemoteIntegrationStatus, remote_integrations,
 };
 use shared_errors::{Error, Result};
-use shared_types::RemoteEntry;
 use shared_types::provider::{ProviderAccount, ProviderKind};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
+use shared_types::{RemoteEntry, TrackerConnection, TrackerSource};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 use crate::copy;
@@ -65,6 +65,9 @@ pub enum RepositorySettingsAction {
     RevokeGrant(String),
     ConfirmRevoke,
     CancelRevoke,
+    ConnectRemote(String),
+    DisconnectRemote(String),
+    RemoveTracker(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,8 +137,16 @@ pub struct RepositorySettingsModel {
     tab: Option<RepositorySettingsTab>,
     settings: Option<RepositorySettings>,
     accounts: Option<Vec<ProviderAccount>>,
+    trackers: Vec<TrackerConnection>,
     grants: Option<Vec<GrantEntry>>,
-    pending_revoke: Option<String>,
+    pending_revoke: Option<PendingChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingChange {
+    Revoke(String),
+    Disconnect(String),
+    RemoveTracker(String),
 }
 
 #[derive(Debug)]
@@ -149,6 +160,13 @@ fn provider_label(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::GitHub => copy::REPO_SETTINGS_PROVIDER_GITHUB,
         ProviderKind::GitLab => copy::REPO_SETTINGS_PROVIDER_GITLAB,
+    }
+}
+
+fn tracker_label(source: TrackerSource) -> &'static str {
+    match source {
+        TrackerSource::YouTrack => copy::ACCOUNT_YOUTRACK,
+        TrackerSource::Jira => copy::ACCOUNT_JIRA,
     }
 }
 
@@ -225,6 +243,46 @@ impl RepositorySettingsModel {
         self.accounts = Some(accounts);
     }
 
+    pub fn set_trackers(&mut self, trackers: Vec<TrackerConnection>) {
+        self.trackers = trackers;
+    }
+
+    pub fn tracker(&self, connection_id: &str) -> Option<&TrackerConnection> {
+        self.trackers.iter().find(|tracker| tracker.connection_id == connection_id)
+    }
+
+    pub fn disconnect_targets(&self, remotes: &[RemoteEntry], remote: &str) -> Result<Vec<String>> {
+        let not_connected = || Error::Validation { reason: copy::remote_not_connected(remote) };
+        let integration = self
+            .integrations(remotes)
+            .into_iter()
+            .find(|integration| integration.name == remote)
+            .ok_or_else(not_connected)?;
+        let RemoteIntegrationStatus::Connected { kind, logins } = integration.status else {
+            return Err(not_connected());
+        };
+        let targets: Vec<String> = self
+            .accounts
+            .iter()
+            .flatten()
+            .filter(|account| account.kind == kind && logins.contains(&account.login))
+            .map(|account| account.connection_id.clone())
+            .collect();
+        if targets.is_empty() {
+            return Err(not_connected());
+        }
+        Ok(targets)
+    }
+
+    pub fn connect_kind(&self, remotes: &[RemoteEntry], remote: &str) -> Option<ProviderKind> {
+        self.integrations(remotes).into_iter().find_map(|integration| {
+            match (integration.name == remote, integration.status) {
+                (true, RemoteIntegrationStatus::NotConnected(kind)) => Some(kind),
+                _ => None,
+            }
+        })
+    }
+
     pub fn set_grants(&mut self, grants: RepositoryGrantList) -> Result<()> {
         let entries = grants.grants.iter().map(grant_entry).collect::<Result<Vec<_>>>()?;
         self.pending_revoke = None;
@@ -265,26 +323,51 @@ impl RepositorySettingsModel {
         if entry.path == open_path {
             return Err(RevokeRefusal::OpenRepository);
         }
-        self.pending_revoke = Some(identity.to_owned());
+        self.pending_revoke = Some(PendingChange::Revoke(identity.to_owned()));
         Ok(())
+    }
+
+    pub fn request_disconnect(&mut self, remote: &str) {
+        self.pending_revoke = Some(PendingChange::Disconnect(remote.to_owned()));
+    }
+
+    pub fn request_tracker_removal(&mut self, connection_id: &str) {
+        self.pending_revoke = Some(PendingChange::RemoveTracker(connection_id.to_owned()));
     }
 
     pub fn cancel_revoke(&mut self) {
         self.pending_revoke = None;
     }
 
-    pub fn confirm_revoke(&mut self) -> Option<String> {
-        self.pending_revoke.take().filter(|identity| self.grant(identity).is_some())
+    pub fn confirm_revoke(&mut self) -> Option<PendingChange> {
+        self.pending_revoke.take().filter(|change| match change {
+            PendingChange::Revoke(identity) => self.grant(identity).is_some(),
+            PendingChange::Disconnect(_) => true,
+            PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
+        })
     }
 
     pub fn confirmation(&self) -> Option<ManagementConfirmation> {
-        let entry = self.grant(self.pending_revoke.as_deref()?)?;
-        Some(ManagementConfirmation {
-            title: copy::REPO_SETTINGS_REVOKE_TITLE,
-            warning: copy::REPO_SETTINGS_REVOKE_WARNING,
-            confirm: copy::REPO_SETTINGS_GRANT_REVOKE,
-            subject: entry.path.clone(),
-        })
+        match self.pending_revoke.as_ref()? {
+            PendingChange::Revoke(identity) => Some(ManagementConfirmation {
+                title: copy::REPO_SETTINGS_REVOKE_TITLE,
+                warning: copy::REPO_SETTINGS_REVOKE_WARNING,
+                confirm: copy::REPO_SETTINGS_GRANT_REVOKE,
+                subject: self.grant(identity)?.path.clone(),
+            }),
+            PendingChange::Disconnect(remote) => Some(ManagementConfirmation {
+                title: copy::REPO_SETTINGS_DISCONNECT_TITLE,
+                warning: copy::REPO_SETTINGS_DISCONNECT_WARNING,
+                confirm: copy::REPO_SETTINGS_DISCONNECT,
+                subject: remote.clone(),
+            }),
+            PendingChange::RemoveTracker(id) => Some(ManagementConfirmation {
+                title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,
+                warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING,
+                confirm: copy::REPO_SETTINGS_REMOVE,
+                subject: self.tracker(id)?.label.clone(),
+            }),
+        }
     }
 
     pub fn integrations(&self, remotes: &[RemoteEntry]) -> Vec<RemoteIntegration> {
@@ -333,20 +416,38 @@ impl RepositorySettingsModel {
     }
 
     fn integrations_body(&self, remotes: &[RemoteEntry]) -> RepositorySettingsBody {
-        if remotes.is_empty() {
+        let remote_rows = self.integrations(remotes).into_iter().map(|integration| {
+            let action = match &integration.status {
+                RemoteIntegrationStatus::NotConnected(_) => Some((
+                    RepositorySettingsAction::ConnectRemote(integration.name.clone()),
+                    copy::REPO_SETTINGS_CONNECT,
+                )),
+                RemoteIntegrationStatus::Connected { .. } => Some((
+                    RepositorySettingsAction::DisconnectRemote(integration.name.clone()),
+                    copy::REPO_SETTINGS_DISCONNECT,
+                )),
+                RemoteIntegrationStatus::Unknown | RemoteIntegrationStatus::Unchecked(_) => None,
+            };
+            RepositorySettingsRow {
+                label: integration.name.clone(),
+                detail: integration_line(&integration.status),
+                actions: action.into_iter().collect(),
+            }
+        });
+        let tracker_rows = self.trackers.iter().map(|tracker| RepositorySettingsRow {
+            label: tracker.label.clone(),
+            detail: [tracker_label(tracker.source), tracker.base_url.as_str()]
+                .join(copy::REPO_SETTINGS_STATUS_SEPARATOR),
+            actions: vec![(
+                RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
+                copy::REPO_SETTINGS_REMOVE,
+            )],
+        });
+        let rows: Vec<RepositorySettingsRow> = remote_rows.chain(tracker_rows).collect();
+        if rows.is_empty() {
             return RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES);
         }
-        RepositorySettingsBody::Rows(
-            self.integrations(remotes)
-                .iter()
-                .map(|integration| {
-                    RepositorySettingsRow::plain(
-                        &integration.name,
-                        integration_line(&integration.status),
-                    )
-                })
-                .collect(),
-        )
+        RepositorySettingsBody::Rows(rows)
     }
 
     fn agents(&self) -> RepositorySettingsBody {

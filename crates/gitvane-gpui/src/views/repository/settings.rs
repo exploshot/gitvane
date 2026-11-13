@@ -7,13 +7,13 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    RepositoryHead, RepositorySettingsAction, RepositorySettingsContext, RepositorySettingsModel,
-    RepositorySettingsTab,
+    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsTab,
 };
 use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
 use crate::runtime::RuntimeFuture;
 
-fn stored<T>(
+pub(super) fn stored<T>(
     store: fn(&mut RepositorySettingsModel, T),
 ) -> impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> {
     move |model, value| {
@@ -53,12 +53,20 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            RepositorySettingsAction::ConfirmRevoke => {
-                if let Some(identity) = self.settings.confirm_revoke() {
-                    self.spawn_grant_revocation(identity, cx);
-                }
-            }
+            RepositorySettingsAction::ConfirmRevoke => match self.settings.confirm_revoke() {
+                Some(PendingChange::Revoke(identity)) => self.spawn_grant_revocation(identity, cx),
+                Some(PendingChange::Disconnect(remote)) => self.disconnect_remote(&remote, cx),
+                Some(PendingChange::RemoveTracker(id)) => self.remove_tracker(&id, cx),
+                None => {}
+            },
             RepositorySettingsAction::CancelRevoke => self.settings.cancel_revoke(),
+            RepositorySettingsAction::ConnectRemote(remote) => self.connect_remote(&remote, cx),
+            RepositorySettingsAction::DisconnectRemote(remote) => {
+                self.settings.request_disconnect(&remote)
+            }
+            RepositorySettingsAction::RemoveTracker(id) => {
+                self.settings.request_tracker_removal(&id)
+            }
         }
         cx.notify();
     }
@@ -78,14 +86,7 @@ impl RepositoryView {
                 );
             }
             RepositorySettingsTab::Integrations => {
-                let reading = self.runtime.provider_accounts();
-                self.spawn_settings_read(
-                    copy::JOB_LOADING_ACCOUNTS,
-                    copy::ACCOUNTS_LOAD_FAILED,
-                    reading,
-                    stored(RepositorySettingsModel::set_accounts),
-                    cx,
-                );
+                self.load_integrations(cx);
             }
             RepositorySettingsTab::Access => self.load_grants(cx),
             RepositorySettingsTab::Rules => {}
@@ -105,7 +106,7 @@ impl RepositoryView {
         );
     }
 
-    fn spawn_settings_read<T: Send + 'static>(
+    pub(super) fn spawn_settings_read<T: Send + 'static>(
         &mut self,
         job: &'static str,
         failure: &'static str,
@@ -173,7 +174,7 @@ impl RepositoryView {
             tab,
             self.settings.body(context).as_ref(),
             self.settings.confirmation(),
-            self.submodule_sections(window, cx),
+            self.integrations_sections(cx).or_else(|| self.submodule_sections(window, cx)),
             &self.settings_handler(cx),
         ))
     }

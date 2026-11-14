@@ -40,6 +40,7 @@ pub const WORKTREE_ADD: &str = "Add worktree";
 pub const WORKTREE_NAME_PLACEHOLDER: &str = "New branch name";
 pub const WORKTREE_REMOVE: &str = "Remove";
 pub const WORKTREE_REMOVE_REGISTRATION: &str = "Remove registration";
+pub const WORKTREE_CURRENT: &str = "Current worktree";
 pub const WORKTREE_LOCKED: &str = "Locked";
 pub const WORKTREE_PRUNABLE: &str = "Prunable";
 pub const WORKTREE_DETACHED: &str = "Detached";

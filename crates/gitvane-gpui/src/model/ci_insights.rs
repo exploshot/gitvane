@@ -3,20 +3,22 @@ use shared_types::{
 };
 
 use crate::copy;
+use crate::model::times::fetched_label;
 
-const TREND_SCALE_FLOOR_SECONDS: u64 = 1;
+const MILLIS_PER_SECOND: i64 = 1_000;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct CiTrendBar {
-    pub fraction: f32,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiTrendPoint {
+    pub completed_at: String,
+    pub duration: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CiCheckRow {
     pub name: String,
     pub flake_rate: String,
     pub observed_heads: String,
-    pub trend: Vec<CiTrendBar>,
+    pub trend: Vec<CiTrendPoint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,17 +27,17 @@ pub struct CiSlowRow {
     pub duration: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CiReadyView {
     pub sample: String,
     pub checks: Vec<CiCheckRow>,
     pub slowest: Vec<CiSlowRow>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CiInsightsBody {
     Loading,
-    Notice(&'static str),
+    Unavailable,
     Ready(CiReadyView),
 }
 
@@ -62,11 +64,6 @@ pub fn ci_attempts(count: u32, branch: &str) -> String {
 }
 
 fn check_row(check: &CiCheckTrend) -> CiCheckRow {
-    let longest = check
-        .duration_trend
-        .iter()
-        .map(|point| point.duration_seconds)
-        .fold(TREND_SCALE_FLOOR_SECONDS, u64::max);
     CiCheckRow {
         name: check.name.clone(),
         flake_rate: match check.flake_rate_percent {
@@ -77,7 +74,12 @@ fn check_row(check: &CiCheckTrend) -> CiCheckRow {
         trend: check
             .duration_trend
             .iter()
-            .map(|point| CiTrendBar { fraction: point.duration_seconds as f32 / longest as f32 })
+            .map(|point| CiTrendPoint {
+                completed_at: fetched_label(
+                    point.completed_at_seconds.checked_mul(MILLIS_PER_SECOND),
+                ),
+                duration: ci_seconds(point.duration_seconds),
+            })
             .collect(),
     }
 }
@@ -98,7 +100,7 @@ impl CiInsightsBody {
     pub fn from_insights(insights: &CiInsights) -> Self {
         match insights {
             CiInsights::Ready(report) => Self::Ready(ready_view(report)),
-            CiInsights::Unavailable { reason } => Self::Notice(ci_unavailable_line(*reason)),
+            CiInsights::Unavailable { .. } => Self::Unavailable,
         }
     }
 }

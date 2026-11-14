@@ -31,6 +31,7 @@ fn outcome_icon(outcome: JobOutcome) -> (IconName, u32) {
         JobOutcome::Finished => (IconName::CircleCheck, theme::palette().success),
         JobOutcome::Failed => (IconName::CircleX, theme::palette().danger),
         JobOutcome::Cancelled => (IconName::X, theme::palette().text_muted),
+        JobOutcome::Unavailable(_) => (IconName::Info, theme::palette().text_muted),
     }
 }
 
@@ -39,6 +40,7 @@ fn outcome_text(outcome: JobOutcome) -> &'static str {
         JobOutcome::Finished => copy::JOB_FINISHED,
         JobOutcome::Failed => copy::JOB_FAILED,
         JobOutcome::Cancelled => copy::JOB_CANCELLED,
+        JobOutcome::Unavailable(reason) => reason,
     }
 }
 

@@ -89,8 +89,8 @@ pub use account_form::{
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use centre_tab::CentreTab;
 pub use ci_insights::{
-    CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendBar, ci_attempts, ci_percent,
-    ci_seconds,
+    CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_percent,
+    ci_seconds, ci_unavailable_line,
 };
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
 pub use command_palette::{

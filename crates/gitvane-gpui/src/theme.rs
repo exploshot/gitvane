@@ -773,9 +773,6 @@ pub const INSIGHTS_BAR_INSET_PX: f32 = 0.5;
 pub const INSIGHTS_BAR_MAX_WIDTH_PX: f32 = 32.0;
 pub const INSIGHTS_HEAT_OPACITY: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 pub const INSIGHTS_FIELD_WIDTH_PX: f32 = 150.0;
-pub const CI_TREND_BAR_WIDTH_PX: f32 = 6.0;
-pub const CI_TREND_BAR_HEIGHT_PX: f32 = 24.0;
-pub const CI_TREND_BAR_GAP_PX: f32 = 2.0;
 pub const CI_NAME_WIDTH_PX: f32 = 220.0;
 pub const CI_COLUMN_WIDTH_PX: f32 = 120.0;
 

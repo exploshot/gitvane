@@ -3,9 +3,9 @@ use gpui::{Div, SharedString, div, rgb};
 
 use crate::atoms::{ActionHandler, action_button, action_click, muted_text, section_title};
 use crate::copy;
-use crate::element_ids::{CI_NOTICE_SELECTOR, CI_PANEL_SELECTOR, CI_REFRESH_ID};
+use crate::element_ids::{CI_PANEL_SELECTOR, CI_REFRESH_ID};
 use crate::model::{CiInsightsBody, CiReadyView, RepositoryPullRequestsAction};
-use crate::molecules::{ci_check_table, ci_slow_table, empty_state};
+use crate::molecules::{ci_check_table, ci_slow_table, ci_trend_table};
 use crate::theme;
 
 fn report(view: &CiReadyView) -> Div {
@@ -15,6 +15,7 @@ fn report(view: &CiReadyView) -> Div {
         .gap_3()
         .child(muted_text(SharedString::from(view.sample.clone())))
         .child(ci_check_table(&view.checks))
+        .child(ci_trend_table(&view.checks))
         .child(ci_slow_table(&view.slowest))
 }
 
@@ -23,8 +24,7 @@ pub fn ci_insights_panel(
     on_action: &ActionHandler<RepositoryPullRequestsAction>,
 ) -> Div {
     let content = match body {
-        CiInsightsBody::Loading => div(),
-        CiInsightsBody::Notice(line) => empty_state(line, None, CI_NOTICE_SELECTOR),
+        CiInsightsBody::Loading | CiInsightsBody::Unavailable => div(),
         CiInsightsBody::Ready(view) => report(view),
     };
     div()

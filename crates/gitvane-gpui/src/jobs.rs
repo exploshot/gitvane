@@ -26,6 +26,7 @@ pub enum JobOutcome {
     Finished,
     Failed,
     Cancelled,
+    Unavailable(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,8 +224,19 @@ pub async fn track<T>(
     work: impl Future<Output = Result<T>>,
     cx: &mut AsyncApp,
 ) -> Result<T> {
+    track_classified(jobs, messages, label, work, |_| JobOutcome::Finished, cx).await
+}
+
+pub async fn track_classified<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    work: impl Future<Output = Result<T>>,
+    classify: impl Fn(&T) -> JobOutcome,
+    cx: &mut AsyncApp,
+) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.start(label, cx));
-    settle_work(jobs, messages, id, work, cx).await
+    settle_work(jobs, messages, id, work, classify, cx).await
 }
 
 pub async fn track_cancellable<T>(
@@ -236,7 +248,7 @@ pub async fn track_cancellable<T>(
     cx: &mut AsyncApp,
 ) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.start_cancellable(label, canceller, cx));
-    settle_work(jobs, messages, id, work, cx).await
+    settle_work(jobs, messages, id, work, |_| JobOutcome::Finished, cx).await
 }
 
 async fn settle_work<T>(
@@ -244,11 +256,12 @@ async fn settle_work<T>(
     messages: &Entity<MessageCentre>,
     id: u64,
     work: impl Future<Output = Result<T>>,
+    classify: impl Fn(&T) -> JobOutcome,
     cx: &mut AsyncApp,
 ) -> Result<T> {
     let result = work.await;
     let outcome = match &result {
-        Ok(_) => JobOutcome::Finished,
+        Ok(value) => classify(value),
         Err(error) if is_cancelled(error) => JobOutcome::Cancelled,
         Err(_) => JobOutcome::Failed,
     };

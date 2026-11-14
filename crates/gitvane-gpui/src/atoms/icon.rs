@@ -1,5 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Svg, px, rgb, svg};
+use shared_types::provider::ProviderKind;
 
 use crate::theme;
 pub use gpui_kit_assets::IconName;
@@ -9,8 +10,8 @@ gpui_kit_assets::icon_assets!(pub IconAssets, [
     ChevronsLeft, ChevronsRight, CircleCheck, CircleDot, CircleX, Clock, Copy, Database,
     Download, Ellipsis, ExternalLink, Eye, EyeOff, File, FileDiff, FileMinus, FilePlus,
     FileSymlink, Folder, FolderDown, FolderGit2, FolderTree, GitBranch, GitCompareArrows,
-    GitMerge, GitPullRequest, Globe, GripVertical, House, Info, KeyRound, Keyboard, Layers,
-    ListFilter, ListOrdered, Loader, LoaderCircle, Maximize2, MessageSquare, MessageSquarePlus,
+    GitMerge, GitPullRequest, Github, Gitlab, Globe, GripVertical, House, Info, KeyRound, Keyboard,
+    Layers, ListFilter, ListOrdered, Loader, LoaderCircle, Maximize2, MessageSquare, MessageSquarePlus,
     Minimize2, Minus, Palette, PanelRightClose, PanelRightOpen, Pencil, Pin, Plus, Redo2, RefreshCw,
     ScanSearch, Search, Server, Settings, Shield, Square, Tag, TriangleAlert, Undo2, Upload, X, ZoomIn,
     ZoomOut,
@@ -65,6 +66,14 @@ impl IconSize {
 
 pub fn icon_sized(name: IconName, size: IconSize, color: u32) -> Svg {
     svg().path(name.path()).flex_none().size(px(size.px())).text_color(rgb(color))
+}
+
+pub fn provider_icon(kind: ProviderKind) -> Svg {
+    let name = match kind {
+        ProviderKind::GitHub => IconName::Github,
+        ProviderKind::GitLab => IconName::Gitlab,
+    };
+    icon_sized(name, IconSize::Card, theme::palette().text)
 }
 
 pub fn icon(name: IconName, color: u32) -> Svg {

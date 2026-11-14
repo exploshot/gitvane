@@ -106,7 +106,7 @@ pub enum AccountRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountAction {
     Toggle,
-    SignIn,
+    SignIn(ProviderKind),
     CancelSignIn,
     OpenVerification,
     CopyCode,
@@ -470,6 +470,15 @@ impl AccountForm {
 
     pub fn clear_token(&mut self) {
         self.token.clear();
+    }
+}
+
+pub const SIGN_IN_KINDS: [ProviderKind; 2] = [ProviderKind::GitHub, ProviderKind::GitLab];
+
+pub fn sign_in_label(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::GitHub => copy::ACCOUNT_SIGN_IN_GITHUB,
+        ProviderKind::GitLab => copy::ACCOUNT_SIGN_IN_GITLAB,
     }
 }
 

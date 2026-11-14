@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
-use gpui::Div;
 use gpui::prelude::*;
+use gpui::{Div, div};
 
-use crate::atoms::{ActionHandler, muted_text, section_title, text_action};
+use crate::atoms::{ActionHandler, muted_text, provider_icon, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_row_selector};
 use crate::model::{ManagedCommand, ManagedDetail, ManagedRow, ModelBusy};
@@ -29,12 +29,22 @@ pub fn managed_row(
             move |_, _, cx| handler(command.clone(), cx),
         )
     });
-    settings_row_frame(
-        selector,
-        [
-            section_title(row.title.clone()).into_any_element(),
-            muted_text(detail).into_any_element(),
+    let text = [
+        section_title(row.title.clone()).into_any_element(),
+        muted_text(detail).into_any_element(),
+    ];
+    let details = match row.provider {
+        Some(kind) => vec![
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .min_w_0()
+                .child(provider_icon(kind))
+                .child(div().flex().flex_col().gap_1().min_w_0().children(text))
+                .into_any_element(),
         ],
-        actions.map(IntoElement::into_any_element),
-    )
+        None => text.into(),
+    };
+    settings_row_frame(selector, details, actions.map(IntoElement::into_any_element))
 }

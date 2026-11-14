@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
-use shared_types::provider::ProviderSignInStatus;
+use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
 use crate::atoms::{ActionHandler, action_click, muted_text, section_title, text_action};
 use crate::copy;
@@ -8,13 +8,13 @@ use crate::element_ids::{
     ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_EDIT_ID, ACCOUNT_CLEAR_PREFIXES_ID,
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID, ACCOUNT_SCOPE_ID,
     ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID,
-    ACCOUNT_SIGN_IN_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID,
-    ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID,
-    account_field_id,
+    ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR,
+    ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID,
+    ACCOUNT_TOKEN_KIND_ID, account_field_id,
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
-    SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_line, token_kind_text,
+    SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_label, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
     FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, select_row,
@@ -78,10 +78,19 @@ fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) ->
         )
 }
 
+pub type SignInChoices = [(ProviderKind, SignInAvailability); 2];
+
+fn sign_in_button_id(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::GitHub => ACCOUNT_SIGN_IN_GITHUB_ID,
+        ProviderKind::GitLab => ACCOUNT_SIGN_IN_GITLAB_ID,
+    }
+}
+
 fn sign_in_panel(
     form: &AccountForm,
     status: Option<&ProviderSignInStatus>,
-    availability: SignInAvailability,
+    choices: SignInChoices,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let panel = div()
@@ -92,8 +101,18 @@ fn sign_in_panel(
         .child(section_title(copy::ACCOUNT_SIGN_IN_TITLE))
         .child(muted_text(copy::ACCOUNT_SIGN_IN_HELP));
     let Some(status) = status else {
-        let note = (availability == SignInAvailability::NotConfigured)
+        let note = choices
+            .iter()
+            .any(|(_, availability)| *availability == SignInAvailability::NotConfigured)
             .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
+        let buttons = choices.into_iter().map(|(kind, availability)| {
+            text_action(
+                sign_in_button_id(kind),
+                sign_in_label(kind),
+                availability.startable(),
+                action_click(on_action, AccountAction::SignIn(kind)),
+            )
+        });
         return panel
             .child(cycle_row(
                 ACCOUNT_SCOPE_ID,
@@ -102,12 +121,7 @@ fn sign_in_panel(
                 action_click(on_action, AccountAction::CycleScope),
             ))
             .children(note)
-            .child(text_action(
-                ACCOUNT_SIGN_IN_ID,
-                copy::ACCOUNT_SIGN_IN_GITHUB,
-                availability.startable(),
-                action_click(on_action, AccountAction::SignIn),
-            ));
+            .child(div().flex().gap_3().children(buttons));
     };
     let code = status.user_code.as_ref().map(|code| {
         div()
@@ -156,11 +170,10 @@ fn sign_in_panel(
 pub fn account_connect(
     form: &AccountForm,
     visible: bool,
-    sign_in: Option<(Option<&ProviderSignInStatus>, SignInAvailability)>,
+    sign_in: Option<(Option<&ProviderSignInStatus>, SignInChoices)>,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let panel =
-        sign_in.map(|(status, availability)| sign_in_panel(form, status, availability, on_action));
+    let panel = sign_in.map(|(status, choices)| sign_in_panel(form, status, choices, on_action));
     let toggle = text_action(
         ACCOUNT_TOGGLE_ID,
         if visible { copy::ACCOUNT_CLOSE_FORM } else { copy::ACCOUNT_ADD },

@@ -82,8 +82,9 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use account_form::{
     AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
-    IntegrationKind, SignInAvailability, TOKEN_KINDS, TrackerRequest, deployment_text,
-    sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
+    IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
+    deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_label, sign_in_line,
+    token_kind_text,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use centre_tab::CentreTab;

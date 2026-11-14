@@ -12,6 +12,7 @@ pub const ACCOUNT_SIGN_IN_TITLE: &str = "Sign in";
 pub const ACCOUNT_SIGN_IN_HELP: &str = "GitVane opens your browser to authorise this device. \
     Tokens are saved in the OS keychain.";
 pub const ACCOUNT_SIGN_IN_GITHUB: &str = "Sign in with GitHub";
+pub const ACCOUNT_SIGN_IN_GITLAB: &str = "Sign in with GitLab";
 pub const ACCOUNT_SIGN_IN_CANCEL: &str = "Cancel sign-in";
 pub const ACCOUNT_SIGN_IN_OPENING: &str = "Opening your browser…";
 pub const ACCOUNT_SIGN_IN_WAITING: &str = "Waiting for your approval…";
@@ -19,7 +20,7 @@ pub const ACCOUNT_SIGN_IN_EXCHANGING: &str = "Finishing sign-in…";
 pub const ACCOUNT_SIGN_IN_CODE: &str = "Enter this code in your browser";
 pub const ACCOUNT_SIGN_IN_COPY_CODE: &str = "Copy code";
 pub const ACCOUNT_SIGN_IN_CODE_HELP: &str =
-    "GitHub asks for this one-time code. GitVane never shows your access token.";
+    "Your provider asks for this one-time code. GitVane never shows your access token.";
 pub const ACCOUNT_SIGN_IN_OPEN_VERIFICATION: &str = "Open verification page";
 pub const ACCOUNT_SIGN_IN_EXPIRES: &str = "Expires in";
 pub const ACCOUNT_SIGN_IN_POLL_FAILED: &str = "Sign-in status could not be read";

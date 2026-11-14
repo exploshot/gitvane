@@ -164,7 +164,7 @@ impl RepositoryView {
             AccountAction::ClearPrefixes => self.clear_prefixes(cx),
             AccountAction::Focus(field) => form.focus(Some(field)),
             AccountAction::Submit => self.submit_integration(cx),
-            AccountAction::SignIn
+            AccountAction::SignIn(_)
             | AccountAction::CancelSignIn
             | AccountAction::OpenVerification
             | AccountAction::CopyCode

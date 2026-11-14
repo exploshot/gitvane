@@ -37,7 +37,11 @@ impl RepositoryView {
         let target = match &self.state {
             RepositoryState::Ready(data) if data.names_registered_only(id) => return,
             RepositoryState::Ready(data) if data.names_worktree(id) => {
-                data.worktree_entry(id).map(|(index, worktree)| ContextTarget::Worktree {
+                let listed = data.worktree_entry(id);
+                if listed.is_some_and(|(_, worktree)| worktree.unavailable_reason.is_some()) {
+                    return;
+                }
+                listed.map(|(index, worktree)| ContextTarget::Worktree {
                     index,
                     path: worktree.path.clone(),
                     has_branch: worktree.branch_name.is_some(),

@@ -337,6 +337,25 @@ fn split(item: ContextItem) -> ContextItem {
     ContextItem { separated: true, ..item }
 }
 
+fn tip_items(headed: Option<&'static str>, worktree: bool) -> Vec<ContextItem> {
+    use ContextCommand as C;
+    let create = split(item(C::CreateBranch, true));
+    let worktree = worktree.then(|| item(C::CreateWorktree, true));
+    [create]
+        .into_iter()
+        .chain(worktree)
+        .chain([
+            gated(C::ResetSoft, headed),
+            gated(C::ResetMixed, headed),
+            gated(C::ResetHard, headed),
+            split(item(C::CreateTag, true)),
+            item(C::CreateAnnotatedTag, true),
+            split(item(C::CopyName, true)),
+            item(C::CopySha, true),
+        ])
+        .collect()
+}
+
 pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
     use ContextCommand as C;
     match target {
@@ -353,31 +372,14 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 item(C::SetUpstream, true),
                 split(gated(C::Push, current)),
                 gated(C::Pull, current),
-                split(item(C::CreateBranch, true)),
-                item(C::CreateWorktree, true),
-                gated(C::ResetSoft, headed),
-                gated(C::ResetMixed, headed),
-                gated(C::ResetHard, headed),
-                split(item(C::CreateTag, true)),
-                item(C::CreateAnnotatedTag, true),
-                split(item(C::CopyName, true)),
-                item(C::CopySha, true),
             ]
+            .into_iter()
+            .chain(tip_items(headed, true))
+            .collect()
         }
         ContextTarget::Remote(_) => {
             let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
-            vec![
-                item(C::Checkout, true),
-                split(item(C::CreateBranch, true)),
-                item(C::CreateWorktree, true),
-                gated(C::ResetSoft, headed),
-                gated(C::ResetMixed, headed),
-                gated(C::ResetHard, headed),
-                split(item(C::CreateTag, true)),
-                item(C::CreateAnnotatedTag, true),
-                split(item(C::CopyName, true)),
-                item(C::CopySha, true),
-            ]
+            std::iter::once(item(C::Checkout, true)).chain(tip_items(headed, false)).collect()
         }
         ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), split(item(C::CopyName, true))],
         ContextTarget::Stash(_) => {
@@ -600,19 +602,10 @@ fn effect_on_mainline(
         (ContextTarget::Worktree { index, .. }, C::OpenWorktreeTab) => {
             Ok(ContextEffect::OpenWorktreeTab(*index))
         }
-        (ContextTarget::Worktree { index, current, locked, .. }, C::RemoveWorktree) => {
-            if *current || *locked {
-                return Err(OperationRefusal::ActionUnsupported);
-            }
+        (ContextTarget::Worktree { index, .. }, C::RemoveWorktree) => {
             Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: false })
         }
-        (
-            ContextTarget::Worktree { index, current, locked, has_branch, .. },
-            C::RemoveWorktreeWithBranch,
-        ) => {
-            if *current || *locked || !*has_branch {
-                return Err(OperationRefusal::ActionUnsupported);
-            }
+        (ContextTarget::Worktree { index, .. }, C::RemoveWorktreeWithBranch) => {
             Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: true })
         }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
@@ -670,17 +663,14 @@ fn effect_on_mainline(
                 },
             )
         }
-        (_, C::ResetSoft) => {
+        (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            reset(command, oid, head, ResetMode::Soft)
-        }
-        (_, C::ResetMixed) => {
-            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            reset(command, oid, head, ResetMode::Mixed)
-        }
-        (_, C::ResetHard) => {
-            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            reset(command, oid, head, ResetMode::Hard)
+            let mode = match command {
+                C::ResetSoft => ResetMode::Soft,
+                C::ResetMixed => ResetMode::Mixed,
+                _ => ResetMode::Hard,
+            };
+            reset(command, oid, head, mode)
         }
         _ => Err(OperationRefusal::ActionUnsupported),
     }

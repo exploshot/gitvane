@@ -9,6 +9,8 @@ pub fn sidebar_fetch_remote(remote: &str) -> String {
 }
 pub const SIDEBAR_HEAD_CLEAN: &str = "Clean";
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
+pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
+pub const BRANCH_NO_UPSTREAM: &str = "No upstream configured";
 pub const SECTION_REMOTE_HOST: &str = "Remote host";
 pub const HOST_SPECS_UNKNOWN: &str = "Host specs not requested yet";
 pub const HOST_SPECS_UNAVAILABLE: &str = "Host specs unavailable";
@@ -40,7 +42,6 @@ pub fn host_specs(cpu_count: u32, memory_bytes: u64, kernel: &str) -> String {
 pub const SECTION_BRANCHES: &str = "Local";
 pub const SECTION_REMOTES: &str = "Remotes";
 pub const SECTION_TAGS: &str = "Tags";
-pub const TAGS_UNAVAILABLE: &str = "Tags unavailable";
 pub const TAGS_LOAD_FAILED: &str = "Could not read the repository tags";
 pub const WORKTREES_UNAVAILABLE: &str = "Worktrees unavailable";
 pub const WORKTREES_LOAD_FAILED: &str = "Could not read the repository worktrees";
@@ -83,6 +84,7 @@ pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
 pub const HISTORY_NO_MATCHES: &str = "No matches";
 pub const HISTORY_SEARCH_PLACEHOLDER: &str = "Search commits";
 pub const HISTORY_EMPTY: &str = "No commits yet";
+pub const WORKTREE_PATH_UNAVAILABLE: &str = "The worktree is no longer listed";
 pub const REF_TARGET_UNAVAILABLE: &str = "The ref has no commit to show in history";
 pub const COMMIT_UNREACHABLE: &str = "The commit is not reachable from any ref";
 pub const JOB_REVEALING_COMMIT: &str = "Locating commit in history";
@@ -171,4 +173,31 @@ pub fn remote_host(host: &str, port: Option<u16>, path: &str) -> String {
         Some(port) => format!("{host}:{port}{DETAIL_SEPARATOR}{path}"),
         None => format!("{host}{DETAIL_SEPARATOR}{path}"),
     }
+}
+
+fn commit_count(count: u32) -> String {
+    match count {
+        1 => "1 commit".to_owned(),
+        _ => format!("{count} commits"),
+    }
+}
+
+pub fn branch_untracked(full_name: &str) -> String {
+    format!("{full_name} · {BRANCH_NO_UPSTREAM}")
+}
+
+pub fn branch_tracking(full_name: &str, upstream: &str, ahead: u32, behind: u32) -> String {
+    format!(
+        "{full_name} · Tracks {upstream}. {} ahead, {} behind the last fetched upstream.",
+        commit_count(ahead),
+        commit_count(behind)
+    )
+}
+
+pub fn branch_tracked_by(full_name: &str, tracker: &str, ahead: u32, behind: u32) -> String {
+    format!(
+        "{full_name} · Tracked by {tracker}, {} ahead, {} behind.",
+        commit_count(ahead),
+        commit_count(behind)
+    )
 }

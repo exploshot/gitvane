@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -83,11 +84,24 @@ impl RefSectionKind {
 pub struct RefSection {
     pub kind: RefSectionKind,
     pub groups: Vec<RefGroup>,
+    pub unavailable: bool,
 }
 
 impl RefSection {
     pub fn row_count(&self) -> usize {
         self.groups.iter().map(|group| group.rows.len()).sum()
+    }
+
+    pub fn count_label(&self) -> String {
+        if self.unavailable {
+            copy::SECTION_COUNT_UNAVAILABLE.to_owned()
+        } else {
+            self.row_count().to_string()
+        }
+    }
+
+    pub fn expanded(&self, toggled: &HashSet<RefSectionKind>) -> bool {
+        (self.row_count() > 0) != toggled.contains(&self.kind)
     }
 }
 
@@ -262,19 +276,33 @@ impl RepositoryData {
     }
 
     pub fn names_ref(&self, id: &str) -> bool {
-        [TAG_ID_PREFIX, WORKTREE_ID_PREFIX, BRANCH_ID_PREFIX, REMOTE_ID_PREFIX]
+        [TAG_ID_PREFIX, BRANCH_ID_PREFIX, REMOTE_ID_PREFIX]
             .iter()
             .any(|prefix| id.starts_with(prefix))
+    }
+
+    pub fn names_worktree(&self, id: &str) -> bool {
+        id.starts_with(WORKTREE_ID_PREFIX)
+    }
+
+    pub fn worktree_path(&self, id: &str) -> Option<&str> {
+        let path = id.strip_prefix(WORKTREE_ID_PREFIX)?;
+        let worktrees = self.worktrees.listed()?;
+        worktrees
+            .iter()
+            .find(|worktree| worktree.path == path)
+            .map(|worktree| worktree.path.as_str())
+    }
+
+    pub fn submodule_index(&self, id: &str) -> Option<usize> {
+        let path = id.strip_prefix(SUBMODULE_ID_PREFIX)?;
+        self.submodules.listed()?.entries.iter().position(|entry| entry.path == path)
     }
 
     pub fn ref_target(&self, id: &str) -> Option<String> {
         if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
             let tags = self.tags.listed()?;
             return tags.iter().any(|tag| tag == name).then(|| format!("{TAG_REF_PREFIX}{name}"));
-        }
-        if let Some(path) = id.strip_prefix(WORKTREE_ID_PREFIX) {
-            let worktrees = self.worktrees.listed()?;
-            return worktrees.iter().find(|worktree| worktree.path == path)?.head_oid.clone();
         }
         let full_name =
             id.strip_prefix(BRANCH_ID_PREFIX).or_else(|| id.strip_prefix(REMOTE_ID_PREFIX))?;
@@ -336,9 +364,39 @@ pub(super) fn matches_query(label: &str, query: &str) -> bool {
     query.is_empty() || label.to_lowercase().contains(&query.to_lowercase())
 }
 
-fn branch_row(branch: &BranchRef, label: String, kind: RefRowKind, prefix: &str) -> RefRowView {
-    let (ahead, behind) =
-        if branch.upstream.is_some() { (branch.ahead, branch.behind) } else { (0, 0) };
+fn branch_tracking(data: &RepositoryData, branch: &BranchRef) -> (u32, u32, String) {
+    if matches!(branch.kind, RefKind::LocalBranch) {
+        return match &branch.upstream {
+            Some(upstream) => (
+                branch.ahead,
+                branch.behind,
+                copy::branch_tracking(&branch.full_name, upstream, branch.ahead, branch.behind),
+            ),
+            None => (0, 0, copy::branch_untracked(&branch.full_name)),
+        };
+    }
+    let tracker = data.branches.iter().find(|local| {
+        matches!(local.kind, RefKind::LocalBranch)
+            && local.upstream.as_deref() == Some(branch.name.as_str())
+    });
+    match tracker {
+        Some(local) => (
+            local.ahead,
+            local.behind,
+            copy::branch_tracked_by(&branch.full_name, &local.name, local.ahead, local.behind),
+        ),
+        None => (0, 0, branch.full_name.clone()),
+    }
+}
+
+fn branch_row(
+    data: &RepositoryData,
+    branch: &BranchRef,
+    label: String,
+    kind: RefRowKind,
+    prefix: &str,
+) -> RefRowView {
+    let (ahead, behind, tooltip) = branch_tracking(data, branch);
     RefRowView {
         id: format!("{prefix}{}", branch.full_name),
         kind,
@@ -346,7 +404,7 @@ fn branch_row(branch: &BranchRef, label: String, kind: RefRowKind, prefix: &str)
         current: branch.is_head,
         ahead,
         behind,
-        tooltip: None,
+        tooltip: Some(tooltip),
     }
 }
 
@@ -357,7 +415,7 @@ fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
         .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
         .filter(|branch| matches_query(&branch.name, query))
         .map(|branch| {
-            branch_row(branch, branch.name.clone(), RefRowKind::LocalBranch, BRANCH_ID_PREFIX)
+            branch_row(data, branch, branch.name.clone(), RefRowKind::LocalBranch, BRANCH_ID_PREFIX)
         })
         .collect();
     rows.sort_by(|left, right| {
@@ -387,6 +445,7 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
                 .filter_map(|branch| {
                     let label = remote_branch_label(branch, name)?;
                     Some(branch_row(
+                        data,
                         branch,
                         label.to_owned(),
                         RefRowKind::RemoteBranch,
@@ -401,15 +460,9 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
         .collect()
 }
 
-fn unavailable_group(heading: &str) -> RefGroup {
-    RefGroup { heading: Some(heading.to_owned()), rows: Vec::new() }
-}
-
 fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
-    let Listing::Listed(tags) = &data.tags else {
-        return unavailable_group(copy::TAGS_UNAVAILABLE);
-    };
-    let mut names: Vec<&String> = tags.iter().filter(|tag| matches_query(tag, query)).collect();
+    let mut names: Vec<&String> =
+        data.tags.listed().into_iter().flatten().filter(|tag| matches_query(tag, query)).collect();
     names.sort_unstable();
     RefGroup {
         heading: None,
@@ -438,7 +491,13 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
         rows: data
             .stashes
             .iter()
-            .filter(|stash| matches_query(&stash.message, query))
+            .filter(|stash| {
+                matches_query(&stash.message, query)
+                    || stash
+                        .branch_name
+                        .as_deref()
+                        .is_some_and(|branch| matches_query(branch, query))
+            })
             .map(|stash| RefRowView {
                 id: stash_row_id(stash),
                 kind: RefRowKind::Stash,
@@ -474,14 +533,20 @@ fn worktree_label(worktree: &Worktree) -> String {
 }
 
 fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
-    let Listing::Listed(worktrees) = &data.worktrees else {
-        return unavailable_group(copy::WORKTREES_UNAVAILABLE);
-    };
     RefGroup {
         heading: None,
-        rows: worktrees
-            .iter()
-            .filter(|worktree| matches_query(&worktree.path, query))
+        rows: data
+            .worktrees
+            .listed()
+            .into_iter()
+            .flatten()
+            .filter(|worktree| {
+                matches_query(&worktree.path, query)
+                    || worktree
+                        .branch_name
+                        .as_deref()
+                        .is_some_and(|branch| matches_query(branch, query))
+            })
             .map(|worktree| RefRowView {
                 tooltip: Some(worktree_tooltip(&worktree.path, worktree.unavailable_reason)),
                 ..plain_row(
@@ -502,14 +567,13 @@ fn submodule_label(entry: &SubmoduleEntry) -> &str {
 }
 
 fn submodule_group(data: &RepositoryData, query: &str) -> RefGroup {
-    let Listing::Listed(submodules) = &data.submodules else {
-        return unavailable_group(copy::SUBMODULES_UNAVAILABLE);
-    };
     RefGroup {
         heading: None,
-        rows: submodules
-            .entries
-            .iter()
+        rows: data
+            .submodules
+            .listed()
+            .into_iter()
+            .flat_map(|submodules| &submodules.entries)
             .filter(|entry| matches_query(&entry.path, query))
             .map(|entry| {
                 plain_row(
@@ -523,14 +587,13 @@ fn submodule_group(data: &RepositoryData, query: &str) -> RefGroup {
 }
 
 fn subtree_group(data: &RepositoryData, query: &str) -> RefGroup {
-    let Listing::Listed(subtrees) = &data.subtrees else {
-        return unavailable_group(copy::SUBTREES_UNAVAILABLE);
-    };
     RefGroup {
         heading: None,
-        rows: subtrees
-            .entries
-            .iter()
+        rows: data
+            .subtrees
+            .listed()
+            .into_iter()
+            .flat_map(|subtrees| &subtrees.entries)
             .filter(|entry| matches_query(&entry.prefix, query))
             .map(|entry| {
                 plain_row(
@@ -545,38 +608,32 @@ fn subtree_group(data: &RepositoryData, query: &str) -> RefGroup {
 
 pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     let query = query.trim();
+    let section = |kind, groups, unavailable| RefSection { kind, groups, unavailable };
     let sections = [
-        RefSection { kind: RefSectionKind::Branches, groups: vec![local_group(data, query)] },
-        RefSection { kind: RefSectionKind::Remotes, groups: remote_groups(data, query) },
-        RefSection { kind: RefSectionKind::Tags, groups: vec![tag_group(data, query)] },
-        RefSection { kind: RefSectionKind::Stashes, groups: vec![stash_group(data, query)] },
-        RefSection { kind: RefSectionKind::Worktrees, groups: vec![worktree_group(data, query)] },
-        RefSection { kind: RefSectionKind::Submodules, groups: vec![submodule_group(data, query)] },
-        RefSection { kind: RefSectionKind::Subtrees, groups: vec![subtree_group(data, query)] },
+        section(RefSectionKind::Branches, vec![local_group(data, query)], false),
+        section(RefSectionKind::Remotes, remote_groups(data, query), false),
+        section(RefSectionKind::Tags, vec![tag_group(data, query)], data.tags.failure().is_some()),
+        section(RefSectionKind::Stashes, vec![stash_group(data, query)], false),
+        section(
+            RefSectionKind::Worktrees,
+            vec![worktree_group(data, query)],
+            data.worktrees.failure().is_some(),
+        ),
+        section(
+            RefSectionKind::Submodules,
+            vec![submodule_group(data, query)],
+            data.submodules.failure().is_some(),
+        ),
+        section(
+            RefSectionKind::Subtrees,
+            vec![subtree_group(data, query)],
+            data.subtrees.failure().is_some(),
+        ),
     ];
     sections
         .into_iter()
-        .filter(|section| {
-            section.row_count() > 0 || is_open_remote(section) || is_unavailable(section, data)
-        })
+        .filter(|section| query.is_empty() || section.row_count() > 0 || section.unavailable)
         .collect()
-}
-
-fn is_unavailable(section: &RefSection, data: &RepositoryData) -> bool {
-    match section.kind {
-        RefSectionKind::Tags => data.tags.failure().is_some(),
-        RefSectionKind::Worktrees => data.worktrees.failure().is_some(),
-        RefSectionKind::Submodules => data.submodules.failure().is_some(),
-        RefSectionKind::Subtrees => data.subtrees.failure().is_some(),
-        RefSectionKind::RemoteHost
-        | RefSectionKind::Branches
-        | RefSectionKind::Remotes
-        | RefSectionKind::Stashes => false,
-    }
-}
-
-fn is_open_remote(section: &RefSection) -> bool {
-    matches!(section.kind, RefSectionKind::Remotes) && !section.groups.is_empty()
 }
 
 pub fn mutation_unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> {

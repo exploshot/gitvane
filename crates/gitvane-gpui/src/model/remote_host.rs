@@ -43,7 +43,11 @@ impl RemoteHostState {
 }
 
 fn host_section(rows: Vec<RefRowView>) -> RefSection {
-    RefSection { kind: RefSectionKind::RemoteHost, groups: vec![RefGroup { heading: None, rows }] }
+    RefSection {
+        kind: RefSectionKind::RemoteHost,
+        groups: vec![RefGroup { heading: None, rows }],
+        unavailable: false,
+    }
 }
 
 fn note(id: &str, label: String) -> RefRowView {

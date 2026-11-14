@@ -1,0 +1,378 @@
+use std::collections::HashSet;
+
+use gpui::SharedString;
+use shared_errors::{Error, Result};
+use shared_types::provider::{
+    ProviderChangeRequest, ProviderChangedFile, ProviderRepository, ProviderRequestState,
+    ProviderReviewDetail,
+};
+use shared_types::{DiffFile, DiffFileStatus};
+
+use crate::atoms::BadgeTone;
+use crate::copy;
+use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
+use crate::model::rebase::short_oid;
+use crate::model::{
+    DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PullRequestRowView,
+    StatusCode,
+};
+
+const KIND_ADDED: &str = "added";
+const KIND_MODIFIED: &str = "modified";
+const KIND_TYPE_CHANGED: &str = "typechanged";
+const KIND_REMOVED: &str = "removed";
+const KIND_RENAMED: &str = "renamed";
+const KIND_COPIED: &str = "copied";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewTarget {
+    pub connection_id: String,
+    pub remote_id: String,
+    pub full_path: String,
+    pub number: u64,
+    pub title: String,
+    pub web_url: Option<String>,
+}
+
+impl ReviewTarget {
+    pub fn from_row(row: &PullRequestRowView) -> Self {
+        Self {
+            connection_id: row.connection_id.clone(),
+            remote_id: row.repository_remote_id.clone(),
+            full_path: row.repository.clone(),
+            number: row.number,
+            title: row.title.clone(),
+            web_url: row.web_url.clone(),
+        }
+    }
+
+    pub fn repository(&self) -> ProviderRepository {
+        ProviderRepository {
+            connection_id: self.connection_id.clone(),
+            remote_id: self.remote_id.clone(),
+            full_path: self.full_path.clone(),
+            web_url: String::new(),
+            can_write: false,
+        }
+    }
+
+    pub fn tab_title(&self) -> String {
+        copy::review_tab_title(self.number, &self.title)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewPhase {
+    Loading,
+    Failed,
+    Ready,
+}
+
+pub struct ProviderReviewModel {
+    target: ReviewTarget,
+    gate: LoadGate,
+    phase: ReviewPhase,
+    request: Option<ProviderChangeRequest>,
+    files: Vec<ProviderChangedFile>,
+    truncated: bool,
+    selected: Option<usize>,
+    collapsed: HashSet<String>,
+    description_open: bool,
+    entries: Vec<FileEntry>,
+    rows: Vec<DetailRow>,
+    diff: DiffModel,
+}
+
+impl ProviderReviewModel {
+    pub fn new(target: ReviewTarget) -> Self {
+        Self {
+            target,
+            gate: LoadGate::default(),
+            phase: ReviewPhase::Loading,
+            request: None,
+            files: Vec::new(),
+            truncated: false,
+            selected: None,
+            collapsed: HashSet::new(),
+            description_open: false,
+            entries: Vec::new(),
+            rows: Vec::new(),
+            diff: DiffModel::default(),
+        }
+    }
+
+    pub fn target(&self) -> &ReviewTarget {
+        &self.target
+    }
+
+    pub fn phase(&self) -> &ReviewPhase {
+        &self.phase
+    }
+
+    pub fn request(&self) -> Option<&ProviderChangeRequest> {
+        self.request.as_ref()
+    }
+
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    pub fn description_open(&self) -> bool {
+        self.description_open
+    }
+
+    pub fn toggle_description(&mut self) {
+        self.description_open = !self.description_open;
+    }
+
+    pub fn diff(&self) -> &DiffModel {
+        &self.diff
+    }
+
+    pub fn diff_mut(&mut self) -> &mut DiffModel {
+        &mut self.diff
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub fn selected_file(&self) -> Option<&ProviderChangedFile> {
+        self.files.get(self.selected?)
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn begin(&mut self) -> u64 {
+        self.phase = ReviewPhase::Loading;
+        self.gate.begin()
+    }
+
+    pub fn fail(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        if admitted {
+            self.phase = ReviewPhase::Failed;
+        }
+        admitted
+    }
+
+    pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
+        if !self.gate.admits(generation) {
+            return Ok(false);
+        }
+        self.truncated = detail.files.next_cursor.is_some();
+        self.files = detail.files.items;
+        self.request = Some(detail.request);
+        self.phase = ReviewPhase::Ready;
+        self.collapsed.clear();
+        self.selected = None;
+        self.diff.reset();
+        self.entries = self.build_entries()?;
+        self.rebuild_rows()?;
+        if !self.files.is_empty() {
+            self.select(0)?;
+        }
+        Ok(true)
+    }
+
+    pub fn select(&mut self, index: usize) -> Result<Option<DiffEffect>> {
+        let Some(file) = self.files.get(index) else {
+            return Ok(None);
+        };
+        self.selected = Some(index);
+        let converted = match diff_file(file) {
+            Ok(converted) => converted,
+            Err(error) => {
+                self.diff.reset();
+                return Err(error);
+            }
+        };
+        let generation = self.diff.begin(&file.path);
+        Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
+    }
+
+    pub fn step_file(&mut self, delta: isize) -> Result<Option<DiffEffect>> {
+        let current = self.selected.and_then(|index| isize::try_from(index).ok());
+        let count = isize::try_from(self.files.len()).ok();
+        let (Some(current), Some(count)) = (current, count) else {
+            return Ok(None);
+        };
+        let next = current + delta;
+        if next < 0 || next >= count {
+            return Ok(None);
+        }
+        let index = usize::try_from(next).map_err(|_| Error::Validation {
+            reason: copy::REVIEW_FILE_INDEX_INVALID.to_owned(),
+        })?;
+        self.select(index)
+    }
+
+    pub fn toggle_directory(&mut self, path: &str) -> Result<()> {
+        if !self.collapsed.remove(path) {
+            self.collapsed.insert(path.to_owned());
+        }
+        self.rebuild_rows()
+    }
+
+    pub fn deselect(&mut self) {
+        self.selected = None;
+        self.diff.reset();
+    }
+
+    pub fn rows(&self) -> &[DetailRow] {
+        &self.rows
+    }
+
+    pub fn entries(&self) -> &[FileEntry] {
+        &self.entries
+    }
+
+    fn rebuild_rows(&mut self) -> Result<()> {
+        let paths = self
+            .files
+            .iter()
+            .map(|file| TreePath::parse(&file.path))
+            .collect::<Result<Vec<_>>>()?;
+        self.rows = tree_rows(&paths, &self.collapsed);
+        Ok(())
+    }
+
+    pub fn file_notice(&self) -> Option<&'static str> {
+        let file = self.selected_file()?;
+        if file.binary == Some(true) {
+            None
+        } else if file.patch.is_none() {
+            Some(copy::REVIEW_PATCH_UNAVAILABLE)
+        } else {
+            None
+        }
+    }
+
+    fn build_entries(&self) -> Result<Vec<FileEntry>> {
+        self.files
+            .iter()
+            .map(|file| {
+                Ok(FileEntry {
+                    title: SharedString::from(file.path.clone()),
+                    path: SharedString::from(file.path.clone()),
+                    status: StatusCode::from(status_of(&file.kind)?),
+                    stats: stats_of(file)?,
+                })
+            })
+            .collect()
+    }
+
+    pub fn header(&self) -> Option<ReviewHeader> {
+        let request = self.request.as_ref()?;
+        Some(ReviewHeader {
+            heading: SharedString::from(copy::review_heading(request.number, &request.title)),
+            author: request.author.clone(),
+            source_branch: request.source_branch.clone(),
+            target_branch: request.target_branch.clone(),
+            head_oid: request.head_oid.clone(),
+            head_short: short_oid(&request.head_oid),
+            state: state_label(request.state),
+            state_tone: state_tone(request.state),
+            draft: request.draft,
+            from_fork: request.from_fork,
+            description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
+            web_url: request.web_url.clone(),
+            repository: self.target.full_path.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ReviewHeader {
+    pub heading: SharedString,
+    pub author: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub head_oid: String,
+    pub head_short: String,
+    pub state: &'static str,
+    pub state_tone: BadgeTone,
+    pub draft: bool,
+    pub from_fork: bool,
+    pub description: Option<String>,
+    pub web_url: String,
+    pub repository: String,
+}
+
+fn state_label(state: ProviderRequestState) -> &'static str {
+    match state {
+        ProviderRequestState::Open => copy::REVIEW_STATE_OPEN,
+        ProviderRequestState::Closed => copy::REVIEW_STATE_CLOSED,
+        ProviderRequestState::Merged => copy::REVIEW_STATE_MERGED,
+    }
+}
+
+fn state_tone(state: ProviderRequestState) -> BadgeTone {
+    match state {
+        ProviderRequestState::Open => BadgeTone::Success,
+        ProviderRequestState::Closed => BadgeTone::Danger,
+        ProviderRequestState::Merged => BadgeTone::Accent,
+    }
+}
+
+fn status_of(kind: &str) -> Result<DiffFileStatus> {
+    match kind {
+        KIND_ADDED => Ok(DiffFileStatus::Added),
+        KIND_MODIFIED | KIND_TYPE_CHANGED => Ok(DiffFileStatus::Modified),
+        KIND_REMOVED => Ok(DiffFileStatus::Deleted),
+        KIND_RENAMED => Ok(DiffFileStatus::Renamed),
+        KIND_COPIED => Ok(DiffFileStatus::Copied),
+        other => Err(Error::Validation { reason: copy::review_kind_unknown(other) }),
+    }
+}
+
+fn stats_of(file: &ProviderChangedFile) -> Result<FileStats> {
+    if file.binary == Some(true) {
+        return Ok(FileStats::Binary);
+    }
+    match file.additions.zip(file.deletions) {
+        Some((additions, deletions)) => {
+            let count = |value: u64| {
+                u32::try_from(value).map_err(|_| Error::Validation {
+                    reason: copy::REVIEW_COUNT_INVALID.to_owned(),
+                })
+            };
+            Ok(FileStats::Ready(LineCounts {
+                additions: count(additions)?,
+                deletions: count(deletions)?,
+            }))
+        }
+        None => Ok(FileStats::Unavailable),
+    }
+}
+
+fn diff_file(file: &ProviderChangedFile) -> Result<DiffFile> {
+    let status = status_of(&file.kind)?;
+    let binary = file.binary == Some(true);
+    let hunks = if binary {
+        Vec::new()
+    } else {
+        gitvane_core::provider_patch::parse_provider_patch(file.patch.as_deref())?
+    };
+    let old_path = match status {
+        DiffFileStatus::Added => None,
+        _ => file.previous_path.clone().or_else(|| Some(file.path.clone())),
+    };
+    let new_path = match status {
+        DiffFileStatus::Deleted => None,
+        _ => Some(file.path.clone()),
+    };
+    Ok(DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path,
+        new_path,
+        status,
+        binary,
+        old_blob: None,
+        new_blob: None,
+        hunks,
+    })
+}

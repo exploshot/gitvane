@@ -2,6 +2,7 @@ mod agents;
 mod app_shell;
 mod dashboard;
 mod repository;
+mod review;
 mod settings;
 mod status_footer;
 
@@ -9,8 +10,9 @@ pub use agents::AgentsView;
 pub use app_shell::AppShell;
 pub use dashboard::{
     AccountsRestored, ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView,
-    PullRequestPanel,
+    PullRequestPanel, ReviewRequested,
 };
 pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
+pub use review::{ReviewEvent, ReviewView};
 pub use settings::{ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView};
 pub use status_footer::StatusFooter;

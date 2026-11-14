@@ -1591,6 +1591,32 @@ pub fn stack_commit_id(branch: usize, commit: usize) -> String {
 pub fn stack_commit_action_id(branch: usize, commit: usize) -> SharedString {
     SharedString::from(format!("{STACK_COMMIT_PREFIX}{branch}-{commit}-open"))
 }
+pub const REVIEW_ROOT_SELECTOR: &str = "review-root";
+pub const REVIEW_HEADER_SELECTOR: &str = "review-header";
+pub const REVIEW_TREE_SELECTOR: &str = "review-tree";
+pub const REVIEW_LOADING_SELECTOR: &str = "review-loading";
+pub const REVIEW_FAILED_SELECTOR: &str = "review-failed";
+pub const REVIEW_FILES_EMPTY_SELECTOR: &str = "review-files-empty";
+pub const REVIEW_SELECT_FILE_SELECTOR: &str = "review-select-file";
+pub const REVIEW_NOTICE_SELECTOR: &str = "review-notice";
+pub const REVIEW_BACK_ID: &str = "review-back";
+pub const REVIEW_REFRESH_ID: &str = "review-refresh";
+pub const REVIEW_OPEN_PROVIDER_ID: &str = "review-open-provider";
+pub const REVIEW_COPY_OID_ID: &str = "review-copy-oid";
+pub const REVIEW_DESCRIPTION_ID: &str = "review-description";
+pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
+pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
+const REVIEW_FILE_PREFIX: &str = "review-file-";
+const REVIEW_DIRECTORY_PREFIX: &str = "review-directory-";
+
+pub fn review_file_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_FILE_PREFIX}{index}"))
+}
+
+pub fn review_directory_id(path: &str) -> SharedString {
+    SharedString::from(format!("{REVIEW_DIRECTORY_PREFIX}{path}"))
+}
+
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
@@ -1601,6 +1627,7 @@ pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";
 pub const REPO_PR_LOCAL_HEAD_ID: &str = "repo-pr-local-head";
 pub const REPO_PR_CLOSE_DETAIL_ID: &str = "repo-pr-close-detail";
+pub const REPO_PR_OPEN_REVIEW_ID: &str = "repo-pr-open-review";
 pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
 const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";

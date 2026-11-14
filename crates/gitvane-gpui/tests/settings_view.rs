@@ -643,9 +643,9 @@ fn closing_settings_returns_to_the_page_open_before_settings() {
     navigation.select(ShellPage::Settings);
     assert_eq!(navigation.page(), ShellPage::Settings);
     navigation.select(ShellPage::Settings);
-    navigation.close_settings();
+    navigation.close_overlay();
     assert_eq!(navigation.page(), ShellPage::Workspace);
-    navigation.close_settings();
+    navigation.close_overlay();
     assert_eq!(navigation.page(), ShellPage::Workspace);
 }
 
@@ -657,7 +657,7 @@ fn revealing_a_page_while_settings_is_open_keeps_settings_and_retargets_the_retu
     navigation.select(ShellPage::Settings);
     navigation.reveal(ShellPage::Workspace);
     assert_eq!(navigation.page(), ShellPage::Settings);
-    navigation.close_settings();
+    navigation.close_overlay();
     assert_eq!(navigation.page(), ShellPage::Workspace);
 }
 

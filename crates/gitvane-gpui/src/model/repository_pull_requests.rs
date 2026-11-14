@@ -631,7 +631,7 @@ impl RepositoryPullRequestsModel {
         let fresh: Vec<&NormalizedPullRequest> = page
             .items
             .iter()
-            .filter(|item| view.rows.iter().all(|row| i64::try_from(row.number) != Ok(item.number)))
+            .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
             .collect();
         let rows = fresh
             .iter()

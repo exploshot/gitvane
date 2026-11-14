@@ -22,6 +22,10 @@ actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
+        NewTab,
+        CloseTab,
+        MoveTabLeft,
+        MoveTabRight,
         FocusNext,
         FocusPrev
     ]
@@ -39,6 +43,10 @@ pub const UNSTAGE_SELECTED_ID: &str = "repo-unstage-selected";
 pub const ZOOM_IN_ID: &str = "workspace-zoom-in";
 pub const ZOOM_OUT_ID: &str = "workspace-zoom-out";
 pub const ZOOM_RESET_ID: &str = "workspace-zoom-reset";
+pub const NEW_TAB_ID: &str = "navigation-new-tab";
+pub const CLOSE_TAB_ID: &str = "navigation-close-tab";
+pub const MOVE_TAB_LEFT_ID: &str = "navigation-move-tab-left";
+pub const MOVE_TAB_RIGHT_ID: &str = "navigation-move-tab-right";
 
 pub const APP_SHELL_CONTEXT: &str = "AppShell";
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
@@ -219,7 +227,7 @@ static PALETTE_ALIASES: [Chord; 2] =
 static ZOOM_OUT_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "subtract")];
 static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 
-static SPECS: [ShortcutSpec; 12] = [
+static SPECS: [ShortcutSpec; 16] = [
     spec(
         OPEN_COMMAND_PALETTE_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
@@ -228,6 +236,42 @@ static SPECS: [ShortcutSpec; 12] = [
         &PALETTE_ALIASES,
         None,
         action_of::<OpenCommandPalette>,
+    ),
+    spec(
+        NEW_TAB_ID,
+        copy::SHORTCUT_GROUP_NAVIGATION,
+        copy::SHORTCUT_NEW_TAB_LABEL,
+        Chord::fixed(true, false, false, "t"),
+        &NO_ALIASES,
+        None,
+        action_of::<NewTab>,
+    ),
+    spec(
+        CLOSE_TAB_ID,
+        copy::SHORTCUT_GROUP_NAVIGATION,
+        copy::SHORTCUT_CLOSE_TAB_LABEL,
+        Chord::fixed(true, false, false, "w"),
+        &NO_ALIASES,
+        None,
+        action_of::<CloseTab>,
+    ),
+    spec(
+        MOVE_TAB_LEFT_ID,
+        copy::SHORTCUT_GROUP_NAVIGATION,
+        copy::SHORTCUT_MOVE_TAB_LEFT_LABEL,
+        Chord::fixed(false, true, false, "left"),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<MoveTabLeft>,
+    ),
+    spec(
+        MOVE_TAB_RIGHT_ID,
+        copy::SHORTCUT_GROUP_NAVIGATION,
+        copy::SHORTCUT_MOVE_TAB_RIGHT_LABEL,
+        Chord::fixed(false, true, false, "right"),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<MoveTabRight>,
     ),
     spec(
         OPEN_SHORTCUTS_ID,

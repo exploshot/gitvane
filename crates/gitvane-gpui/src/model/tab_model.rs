@@ -94,6 +94,16 @@ impl<T: TabEntry> TabModel<T> {
         Some(closed)
     }
 
+    pub fn move_active(&mut self, delta: isize) -> bool {
+        let Some(from) = self.active else {
+            return false;
+        };
+        let Some(to) = from.checked_add_signed(delta) else {
+            return false;
+        };
+        self.move_tab(from, to)
+    }
+
     pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
         if from >= self.tabs.len() {
             return false;

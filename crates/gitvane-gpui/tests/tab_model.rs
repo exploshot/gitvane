@@ -109,3 +109,16 @@ fn deactivating_keeps_every_tab_and_clears_the_active_one() {
     assert_eq!(model.active_index(), None);
     assert_eq!(model.active(), None);
 }
+
+#[test]
+fn moving_the_active_tab_by_one_stops_at_both_ends() {
+    let mut model = model(&["a", "b", "c"]);
+    model.activate(1);
+    assert!(model.move_active(1));
+    assert_eq!(names(&model), ["a", "c", "b"]);
+    assert!(!model.move_active(1));
+    assert!(model.move_active(-1));
+    assert!(model.move_active(-1));
+    assert!(!model.move_active(-1));
+    assert_eq!(names(&model), ["b", "a", "c"]);
+}

@@ -7,6 +7,10 @@ pub const SHORTCUT_GROUP_REPO_ACTIONS: &str = "Repo actions";
 pub const SHORTCUT_GROUP_NAVIGATION: &str = "Navigation";
 pub const SHORTCUT_GROUP_ORDER: &[&str] =
     &[SHORTCUT_GROUP_NAVIGATION, SHORTCUT_GROUP_WORKSPACE, SHORTCUT_GROUP_REPO_ACTIONS];
+pub const SHORTCUT_NEW_TAB_LABEL: &str = "Open a repository in a new tab";
+pub const SHORTCUT_CLOSE_TAB_LABEL: &str = "Close the active tab";
+pub const SHORTCUT_MOVE_TAB_LEFT_LABEL: &str = "Move the active tab left";
+pub const SHORTCUT_MOVE_TAB_RIGHT_LABEL: &str = "Move the active tab right";
 pub const SHORTCUT_PALETTE_LABEL: &str = "Open the command palette";
 pub const SEARCH_TRIGGER: &str = "Search";
 pub const PALETTE_PLACEHOLDER: &str = "Search commands, repositories, refs and pull requests";

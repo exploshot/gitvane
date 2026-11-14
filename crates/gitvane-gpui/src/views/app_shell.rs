@@ -37,9 +37,10 @@ use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
-    APP_SHELL_CONTEXT, CommitStaged, FetchRepository, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette,
-    OpenShortcuts, Platform, PullRepository, PushRepository, RefreshRepositories, ShortcutRegistry,
-    StageSelected, TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    APP_SHELL_CONTEXT, CloseTab, CommitStaged, FetchRepository, MoveTabLeft, MoveTabRight, NewTab,
+    OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenShortcuts, Platform, PullRepository,
+    PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected, TEXT_FIELD_CONTEXT,
+    UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -399,6 +400,27 @@ impl AppShell {
         self.tab_changed(cx);
     }
 
+    fn move_active_tab(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.tabs.move_active(delta) {
+            self.tab_changed(cx);
+        }
+    }
+
+    fn close_active_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.active_index() {
+            self.close_tab(index, cx);
+        }
+    }
+
+    fn repository_opening(&self, cx: &Context<Self>) -> bool {
+        self.dashboard
+            .read(cx)
+            .jobs()
+            .read(cx)
+            .running()
+            .any(|job| job.label == copy::JOB_OPENING_REPOSITORY)
+    }
+
     fn remove_unavailable(&mut self, path: String, cx: &mut Context<Self>) {
         if let Some(index) = self.tabs.index_of(Path::new(&path)) {
             self.close_tab(index, cx);
@@ -701,6 +723,13 @@ impl AppShell {
         }
     }
 
+    fn open_repository_picker(&mut self, cx: &mut Context<Self>) {
+        if self.repository_opening(cx) {
+            return;
+        }
+        self.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx));
+    }
+
     fn chrome_action(&mut self, action: ChromeAction, cx: &mut Context<Self>) {
         let tab_drag_active = self.tab_drag.as_ref().is_some_and(TabDrag::is_active);
         if tab_drag_active
@@ -717,9 +746,7 @@ impl AppShell {
             ChromeAction::CloseTab(index) => self.close_tab(index, cx),
             ChromeAction::Back => self.travel(ShellHistory::back, cx),
             ChromeAction::Forward => self.travel(ShellHistory::forward, cx),
-            ChromeAction::OpenRepository => {
-                self.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
-            }
+            ChromeAction::OpenRepository => self.open_repository_picker(cx),
             ChromeAction::ToggleTabMenu => self.tab_menu_open = !was_open,
             ChromeAction::DismissTabMenu
             | ChromeAction::DismissSourceMenu
@@ -1590,6 +1617,10 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &UnstageSelected, _, cx| {
                 this.repository_shortcut(RepositoryShortcut::Unstage, cx)
             }))
+            .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
+            .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(-1, cx)))
+            .on_action(cx.listener(|this, _: &MoveTabRight, _, cx| this.move_active_tab(1, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(InterfaceZoom::In, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(InterfaceZoom::Out, cx)))
             .on_action(
@@ -1612,6 +1643,7 @@ impl Render for AppShell {
                     can_go_forward: self.history.can_go_forward(),
                     tab_menu_open: self.tab_menu_open,
                     source_menu_open: self.source_menu_open,
+                    opening: self.repository_opening(cx),
                     search_hint: cx
                         .global::<ShortcutRegistry>()
                         .chord_label(OPEN_COMMAND_PALETTE_ID),

@@ -31,10 +31,16 @@ pub enum WindowControlAction {
     Close,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteHealth {
+    Connected,
+    Disconnected,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabStatus {
     Local,
-    Remote { host: String },
+    Remote { host: String, health: RemoteHealth },
     Unresolved,
     Restoring,
     Unavailable,
@@ -47,9 +53,9 @@ impl TabStatus {
         };
         match parse_repository_endpoint(text) {
             Ok(RepositoryEndpoint::Local { .. }) => Self::Local,
-            Ok(RepositoryEndpoint::Remote { .. }) => match host_of(text) {
-                Ok(host) => Self::Remote { host },
-                Err(_) => Self::Unresolved,
+            Ok(RepositoryEndpoint::Remote { host, .. }) => match host_of(text) {
+                Ok(host) => Self::Remote { host, health: RemoteHealth::Connected },
+                Err(_) => Self::Remote { host, health: RemoteHealth::Disconnected },
             },
             Err(_) => Self::Unresolved,
         }

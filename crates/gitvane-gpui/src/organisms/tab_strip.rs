@@ -14,8 +14,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID,
-    SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
-    TAB_NEW_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_repository_id,
+    SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID,
+    TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_repository_id,
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
@@ -44,13 +44,13 @@ pub struct TabStrip<'a> {
     pub can_go_forward: bool,
     pub tab_menu_open: bool,
     pub source_menu_open: bool,
+    pub opening: bool,
     pub search_hint: Option<SharedString>,
 }
 
 struct Tab {
     entry: ShellEntry,
     id: SharedString,
-    menu_id: SharedString,
     icon: IconName,
     label: SharedString,
     repository: Option<TabRepository>,
@@ -67,7 +67,6 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
             None => Some(Tab {
                 entry: *entry,
                 id: SharedString::from(TAB_DASHBOARD_ID),
-                menu_id: SharedString::from(TAB_MENU_DASHBOARD_ID),
                 icon: IconName::House,
                 label: SharedString::from(copy::TAB_DASHBOARD),
                 repository: None,
@@ -78,7 +77,6 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
             Some(index) => props.repositories.get(index).map(|repository| Tab {
                 entry: *entry,
                 id: tab_repository_id(index),
-                menu_id: tab_menu_repository_id(index),
                 icon: IconName::Folder,
                 label: repository.label.clone(),
                 repository: Some(TabRepository { index, status: repository.status.clone() }),
@@ -116,26 +114,45 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
         ))
 }
 
-fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
+fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<Div> {
+    let repositories = tabs
+        .iter()
+        .filter_map(|tab| {
+            let repository = tab.repository.as_ref()?;
+            Some((tab, tab_menu_repository_id(repository.index)))
+        })
+        .collect::<Vec<_>>();
+    if repositories.is_empty() {
+        return None;
+    }
     let panel = open.then(|| {
         div()
             .flex()
             .flex_col()
-            .children(tabs.iter().map(|tab| {
-                let id = tab.menu_id.clone();
+            .children(repositories.into_iter().map(|(tab, id)| {
                 let selector = id.to_string();
-                div().debug_selector(move || selector.clone()).child(menu_row(
-                    id,
-                    tab.label.clone(),
-                    true,
-                    false,
-                    action_click(on_action, tab.action),
-                ))
+                div()
+                    .flex()
+                    .items_center()
+                    .debug_selector(move || selector.clone())
+                    .child(div().flex_1().child(menu_row(
+                        id,
+                        tab.label.clone(),
+                        true,
+                        false,
+                        action_click(on_action, tab.action),
+                    )))
+                    .children(tab.entry.selected.then(|| {
+                        div()
+                            .flex_none()
+                            .pr_3()
+                            .child(icon(IconName::Check, theme::palette().accent))
+                    }))
             }))
             .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
-    dropdown_host(
+    Some(dropdown_host(
         icon_button(
             TAB_MENU_ID,
             IconName::Ellipsis,
@@ -147,7 +164,7 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
         theme::TAB_MENU_WIDTH_PX,
         DropdownAlign::Start,
         move |_, _, cx| dismiss(ChromeAction::DismissTabMenu, cx),
-    )
+    ))
 }
 
 fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<AnyElement> {
@@ -173,7 +190,7 @@ fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<An
     })
 }
 
-fn open_button(open: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
+fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
     let palette = theme::palette();
     let primary = pressable(
         div()
@@ -187,7 +204,7 @@ fn open_button(open: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
             .child(icon(IconName::Folder, palette.text_secondary))
             .child(copy::SOURCE_OPEN),
         SOURCE_OPEN_ID,
-        true,
+        !opening,
         action_click(on_action, ChromeAction::OpenRepository),
     )
     .debug_selector(|| SOURCE_OPEN_ID.to_owned());
@@ -303,17 +320,17 @@ pub fn tab_strip(
             }
         })
         .child(window_drag_exempt(navigation(&props, on_action)))
-        .child(window_drag_exempt(overflow(&tabs, props.tab_menu_open, on_action)))
+        .children(overflow(&tabs, props.tab_menu_open, on_action).map(window_drag_exempt))
         .child(strip)
         .child(window_drag_exempt(icon_button(
             TAB_NEW_ID,
             IconName::Plus,
             copy::TAB_NEW,
-            IconButtonKind::Chrome { enabled: true },
+            IconButtonKind::Chrome { enabled: !props.opening },
             action_click(on_action, ChromeAction::OpenRepository),
         )))
         .child(window_drag_exempt(search_trigger(props.search_hint.clone())))
-        .child(window_drag_exempt(open_button(props.source_menu_open, on_action)))
+        .child(window_drag_exempt(open_button(props.source_menu_open, props.opening, on_action)))
         .children(
             window_controls(props.decorations, props.maximized, on_window).map(window_drag_exempt),
         )

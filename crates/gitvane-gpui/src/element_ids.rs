@@ -70,10 +70,10 @@ const TAB_REPOSITORY_PREFIX: &str = "tab-repository-";
 const TAB_CLOSE_PREFIX: &str = "tab-close-";
 pub const TAB_NEW_ID: &str = "tab-new";
 pub const TAB_MENU_ID: &str = "tab-menu";
-pub const TAB_MENU_DASHBOARD_ID: &str = "tab-menu-dashboard";
 const TAB_MENU_REPOSITORY_PREFIX: &str = "tab-menu-repository-";
 const TAB_LOCAL_PREFIX: &str = "tab-local-";
 const TAB_REMOTE_HOST_PREFIX: &str = "tab-remote-host-";
+const TAB_REMOTE_HEALTH_PREFIX: &str = "tab-remote-health-";
 const TAB_UNAVAILABLE_PREFIX: &str = "tab-unavailable-";
 const TAB_RESTORING_PREFIX: &str = "tab-restoring-";
 pub const TAB_STRIP_SELECTOR: &str = "tab-strip";
@@ -252,6 +252,10 @@ pub fn tab_local_selector(index: usize) -> String {
 
 pub fn tab_remote_host_selector(index: usize) -> String {
     format!("{TAB_REMOTE_HOST_PREFIX}{index}")
+}
+
+pub fn tab_remote_health_selector(index: usize) -> String {
+    format!("{TAB_REMOTE_HEALTH_PREFIX}{index}")
 }
 
 pub fn tab_unavailable_selector(index: usize) -> String {

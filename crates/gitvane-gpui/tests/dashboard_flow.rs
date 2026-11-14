@@ -23,22 +23,20 @@ use gitvane_gpui::element_ids::{
     MESSAGE_EMPTY_SELECTOR, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID,
     NAV_FORWARD_ID, RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR,
     SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, SOURCE_OPEN_ID, STATUS_BAR_SELECTOR,
-    TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_RESTORING_BODY_ID,
-    TAB_UNAVAILABLE_BODY_ID, WINDOW_CLOSE_ID, WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID,
-    attention_action_selector, column_label_selector, consent_detail_selector,
-    footer_badge_selector, message_copy_selector, message_count_selector, message_dismiss_selector,
-    message_entry_selector, message_time_selector, repository_action_selector,
-    repository_card_selector, repository_current_selector, repository_menu_selector,
-    row_cell_selector, summary_tab_selector, tab_close_id, tab_local_selector,
-    tab_menu_repository_id, tab_remote_host_selector, tab_repository_id, tab_restoring_selector,
-    tab_unavailable_selector, toast_action_selector, unavailable_state_selector,
+    TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID, WINDOW_CLOSE_ID,
+    WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID, attention_action_selector, column_label_selector,
+    consent_detail_selector, footer_badge_selector, message_copy_selector, message_count_selector,
+    message_dismiss_selector, message_entry_selector, message_time_selector,
+    repository_action_selector, repository_card_selector, repository_current_selector,
+    repository_menu_selector, row_cell_selector, summary_tab_selector, tab_close_id,
+    tab_local_selector, tab_menu_repository_id, tab_remote_host_selector, tab_repository_id,
+    tab_restoring_selector, tab_unavailable_selector, toast_action_selector,
+    unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
-use gitvane_gpui::model::{
-    AttentionState, RowBody, ShellPage, TabStatus, WindowControlAction, shell_entries,
-};
+use gitvane_gpui::model::{AttentionState, RemoteHealth, RowBody, TabStatus, WindowControlAction};
 use gitvane_gpui::molecules::{
     TabRepository, WindowControlHandler, WorkspaceTab, window_controls, workspace_tab,
 };
@@ -1868,27 +1866,24 @@ fn clicking_the_close_control_closes_the_repository_tab() {
 }
 
 #[test]
-fn the_repository_tab_menu_lists_every_tab() {
+fn the_repository_tab_menu_lists_only_repository_tabs() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
     let mut cx = TestAppContext::single();
     let parts = repository_runtime(&fixture, data.path());
     let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(parts));
     mounted.open_repository_tab(&fixture);
-    let rows = [TAB_MENU_DASHBOARD_ID.to_owned(), tab_menu_repository_id(0).to_string()];
+    let rows = [tab_menu_repository_id(0).to_string()];
     let listed = |mounted: &mut Mounted| {
         rows.iter().filter(|id| mounted.bounds((*id).clone()).is_some()).count()
     };
     assert_eq!(listed(&mut mounted), 0);
     mounted.click(TAB_MENU_ID.to_owned());
     mounted.redraw();
-    let expected = shell_entries(ShellPage::Workspace, 1, Some(0)).len();
-    assert_eq!(expected, rows.len());
-    assert_eq!(listed(&mut mounted), expected);
-    mounted.click(TAB_MENU_DASHBOARD_ID.to_owned());
+    assert_eq!(listed(&mut mounted), rows.len());
+    mounted.click(tab_menu_repository_id(0).to_string());
     mounted.redraw();
     assert_eq!(listed(&mut mounted), 0);
-    assert!(mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_some());
 }
 
 #[test]
@@ -1923,6 +1918,7 @@ const REMOTE_PATH: &str = "remote://1-a-0/grant";
 const LOCAL_PATH: &str = "/repositories/project";
 const SCHEME_UPPER_PATH: &str = "REMOTE://1-a-0/grant";
 const REMOTE_HOST: &str = "build-host";
+const REMOTE_SESSION_HOST: &str = "1-a-0";
 const SHORT_HOST: &str = "a";
 const LONG_HOST: &str = "build-host.example.internal";
 const EMPTY_HOST_PATH: &str = "remote:///grant";
@@ -1972,9 +1968,10 @@ fn a_local_tab_shows_only_the_local_pill_and_a_close_control() {
 }
 
 #[test]
-fn a_remote_tab_shows_the_host_chip_and_no_health_dot() {
+fn a_remote_tab_shows_the_host_chip() {
     let mut cx = TestAppContext::single();
-    let status = TabStatus::Remote { host: "build-host".to_owned() };
+    let status =
+        TabStatus::Remote { host: "build-host".to_owned(), health: RemoteHealth::Connected };
     let window = mount_tab(&mut cx, Some(status));
     assert_eq!(pills_present(window), [false, true, true]);
 }
@@ -2007,7 +2004,7 @@ fn the_tab_status_is_derived_from_the_repository_path() {
     for path in [REMOTE_PATH, SCHEME_UPPER_PATH] {
         assert_eq!(
             TabStatus::for_path(Path::new(path), resolver(REMOTE_HOST)),
-            TabStatus::Remote { host: REMOTE_HOST.to_owned() },
+            TabStatus::Remote { host: REMOTE_HOST.to_owned(), health: RemoteHealth::Connected },
             "{path}"
         );
     }
@@ -2021,13 +2018,22 @@ fn the_tab_status_is_derived_from_the_repository_path() {
 }
 
 #[test]
-fn a_remote_tab_without_a_live_session_is_unresolved() {
-    assert_eq!(TabStatus::for_path(Path::new(REMOTE_PATH), missing_session), TabStatus::Unresolved);
+fn a_remote_tab_without_a_live_session_is_disconnected() {
+    assert_eq!(
+        TabStatus::for_path(Path::new(REMOTE_PATH), missing_session),
+        TabStatus::Remote {
+            host: REMOTE_SESSION_HOST.to_owned(),
+            health: RemoteHealth::Disconnected
+        }
+    );
 }
 
 fn chip_width(host: &str) -> f32 {
     let mut cx = TestAppContext::single();
-    let window = mount_tab(&mut cx, Some(TabStatus::Remote { host: host.to_owned() }));
+    let window = mount_tab(
+        &mut cx,
+        Some(TabStatus::Remote { host: host.to_owned(), health: RemoteHealth::Connected }),
+    );
     let bounds = support::bounds(window, tab_remote_host_selector(0));
     f32::from(bounds.expect("host chip").size.width)
 }

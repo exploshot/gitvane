@@ -1,7 +1,8 @@
 use gitvane_gpui::shortcuts::{
-    COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, OPEN_SHORTCUTS_ID, PULL_REPOSITORY_ID,
-    PUSH_REPOSITORY_ID, Platform, REFRESH_REPOSITORY_ID, STAGE_SELECTED_ID, ShortcutRegistry,
-    UNSTAGE_SELECTED_ID, ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID,
+    CLOSE_TAB_ID, COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, MOVE_TAB_LEFT_ID,
+    MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_SHORTCUTS_ID, PULL_REPOSITORY_ID, PUSH_REPOSITORY_ID,
+    Platform, REFRESH_REPOSITORY_ID, STAGE_SELECTED_ID, ShortcutRegistry, UNSTAGE_SELECTED_ID,
+    ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID,
 };
 use shared_types::durable::KeyboardSettings;
 
@@ -167,7 +168,12 @@ fn plain_key_actions_are_scoped_outside_text_fields() {
         .filter(|entry| entry.context.is_some())
         .map(|entry| entry.id)
         .collect();
-    assert_eq!(scoped, [STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID]);
+    let mut expected =
+        [STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID, MOVE_TAB_LEFT_ID, MOVE_TAB_RIGHT_ID];
+    expected.sort_unstable();
+    let mut scoped = scoped;
+    scoped.sort_unstable();
+    assert_eq!(scoped, expected);
     assert!(registry.entries().iter().filter(|entry| entry.context.is_none()).count() >= 5);
 }
 
@@ -250,5 +256,23 @@ fn numpad_add_and_subtract_zoom_the_workspace() {
             }),
             "{id} should bind {keystroke}"
         );
+    }
+}
+
+#[test]
+fn tab_actions_are_navigation_chords() {
+    let expected = [
+        (NEW_TAB_ID, "⌘T"),
+        (CLOSE_TAB_ID, "⌘W"),
+        (MOVE_TAB_LEFT_ID, "⌥←"),
+        (MOVE_TAB_RIGHT_ID, "⌥→"),
+    ];
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    for (id, label) in expected {
+        let entry = registry.entries().iter().find(|entry| entry.id == id);
+        assert!(entry.is_some_and(|entry| entry.group == "Navigation"), "{id}");
+        let shown =
+            entry.and_then(|entry| entry.chord.as_ref()).map(|chord| chord.label(Platform::Mac));
+        assert_eq!(shown.as_deref(), Some(label), "{id}");
     }
 }

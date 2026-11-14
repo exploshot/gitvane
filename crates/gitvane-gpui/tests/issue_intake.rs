@@ -58,7 +58,7 @@ fn connection() -> TrackerConnection {
 fn listing(linked: bool) -> IssueListing {
     IssueListing {
         issues: vec![
-            issue("NGG-2", "Beta", TrackerStateCategory::Open, Some(10)),
+            issue("NGG-2", "Beta", TrackerStateCategory::Open, Some(40)),
             issue("NGG-1", "Alpha", TrackerStateCategory::Open, Some(30)),
             issue("NGG-3", "Gamma", TrackerStateCategory::InProgress, Some(20)),
         ],
@@ -101,7 +101,7 @@ fn rows_sort_by_updated_then_title_then_id() {
     let mut model = loaded(true);
     assert!(population(Some(TrackerStateCategory::Open)) > 1);
     assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)));
-    assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
+    assert_eq!(rows(&model), ["NGG-2", "NGG-1"]);
     model.cycle_sort();
     assert_eq!(model.sort(), IssueSort::Title);
     assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
@@ -135,11 +135,11 @@ fn start_work_plans_a_branch_at_head() {
     assert_eq!(
         request,
         BranchCreateRequest {
-            branch_name: "issue/NGG-1-alpha".to_owned(),
+            branch_name: "issue/NGG-2-beta".to_owned(),
             start_point: "HEAD".to_owned()
         }
     );
-    assert!(model.start_work(population(None)).is_none());
+    assert!(model.start_work(population(Some(TrackerStateCategory::Open))).is_none());
 }
 
 #[test]

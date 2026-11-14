@@ -116,6 +116,11 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
+            StackAction::SelectPause(index) => {
+                if let Err(refusal) = self.stack.select_pause(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
             StackAction::Restore(index) => {
                 if let Err(refusal) = self.stack.request_restore(index) {
                     self.refuse_management(refusal.line(), cx);
@@ -213,6 +218,13 @@ impl RepositoryView {
                                 StackDiscoveryState::RepositoryUnavailable
                             );
                             view.stack.set_data(data, epoch_seconds(SystemTime::now()));
+                            for detail in view.stack.take_failures() {
+                                view.warn_stack(
+                                    copy::STACK_OPERATION_FAILED_LINE,
+                                    Some(detail),
+                                    cx,
+                                );
+                            }
                             if available && !view.stack.imports_detected() {
                                 view.load_stack_imports(generation, cx);
                             }

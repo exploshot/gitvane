@@ -18,11 +18,13 @@ use crate::element_ids::{
     STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
     STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR, STACK_UPSTREAM_STACK_ID, STACK_WALK_NEXT_ID,
     STACK_WALK_POSITION_SELECTOR, STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id,
-    stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_commit_action_id,
-    stack_commit_id, stack_import_action_id, stack_import_id, stack_inspector_field_id,
-    stack_mode_id, stack_operation_action_id, stack_operation_id, stack_preview_action_id,
-    stack_preview_id, stack_rejected_action_id, stack_rejected_id, stack_restore_action_id,
-    stack_restore_id, stack_submission_action_id, stack_submission_id, stack_table_cell_id,
+    stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_clean_up_action_id,
+    stack_clean_up_id, stack_commit_action_id, stack_commit_id, stack_import_action_id,
+    stack_import_id, stack_inspector_field_id, stack_mode_id, stack_operation_action_id,
+    stack_operation_id, stack_pause_action_id, stack_pause_detail_action_id, stack_pause_detail_id,
+    stack_pause_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
+    stack_rejected_id, stack_restore_action_id, stack_restore_id, stack_step_action_id,
+    stack_step_id, stack_submission_action_id, stack_submission_id, stack_table_cell_id,
     stack_table_row_id,
 };
 use crate::model::{
@@ -314,6 +316,7 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
         .px_2()
         .py_1()
         .text_sm()
+        .when(row.paused, |element| element.bg(palette.running_bg.rgba()))
         .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
         .child(marked("lane", cell(theme::GRAPH_RAIL_WIDTH_PX)).child(lane_canvas(
@@ -584,6 +587,34 @@ fn side_column(sections: &StackSections, on_action: &StackHandler) -> Stateful<D
             &sections.operations,
             stack_operation_id,
             stack_operation_action_id,
+            on_action,
+        ))
+        .children(section(
+            copy::STACK_PAUSES,
+            &sections.pauses,
+            stack_pause_id,
+            stack_pause_action_id,
+            on_action,
+        ))
+        .children(section(
+            copy::STACK_PAUSE_DETAIL,
+            &sections.pause_detail,
+            stack_pause_detail_id,
+            stack_pause_detail_action_id,
+            on_action,
+        ))
+        .children(section(
+            copy::STACK_STEPS,
+            &sections.steps,
+            stack_step_id,
+            stack_step_action_id,
+            on_action,
+        ))
+        .children(section(
+            copy::STACK_CLEAN_UP_SECTION,
+            &sections.clean_up,
+            stack_clean_up_id,
+            stack_clean_up_action_id,
             on_action,
         ))
         .children(section(

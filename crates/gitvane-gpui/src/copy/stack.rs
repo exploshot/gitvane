@@ -402,3 +402,61 @@ pub fn stack_submission_uncertain_detail(
     }
     parts.join("; ")
 }
+
+pub const STACK_PAUSES: &str = "Paused branches";
+pub const STACK_PAUSE_DETAIL: &str = "Pause detail";
+pub const STACK_STEPS: &str = "Last operation steps";
+pub const STACK_CLEAN_UP_SECTION: &str = "Restack leftovers";
+pub const STACK_ACTION_CLEAN_UP: &str = "Clean up";
+pub const STACK_ACTION_SELECT_PAUSE: &str = "Select";
+pub const STACK_PAUSE_SELECTED_MARK: &str = "› ";
+pub const STACK_PAUSE_WORKTREE: &str = "Worktree";
+pub const STACK_PAUSE_CONFLICTED: &str = "Conflicted paths";
+pub const STACK_PAUSE_DIVERGED: &str = "Rebuilding this merge would change its content";
+pub const STACK_PAUSE_BLOCKED: &str = "Blocked descendants";
+pub const STACK_ANCHOR_DECLINE: &str =
+    "Paused by a rewritten upstream, not by a plain content conflict";
+pub const STACK_ANCHOR_REPARENT_NEXT: &str = "The parent has fully landed on the trunk, so reparenting this branch onto the merged upstream avoids replaying it against a rewritten base.";
+pub const STACK_ANCHOR_NO_REPARENT: &str = "Reparenting onto the merged upstream is not offered here, because the parent has not fully landed on the trunk. Land the rest of it, then restack.";
+pub const STACK_STEP_OUTSIDE_SUBTREE: &str = "Outside subtree";
+pub const STACK_OPERATION_FAILED_LINE: &str = "A stack operation failed";
+pub const STACK_TIER_REPLAYED: &str = "Replayed";
+pub const STACK_TIER_AUTO_RESOLVED: &str = "Auto-resolved";
+pub const STACK_TIER_STRUCTURAL: &str = "Structurally merged";
+pub const STACK_STEP_PENDING: &str = "Pending";
+pub const STACK_STEP_DISPATCHING: &str = "Dispatching";
+pub const STACK_STEP_APPLIED: &str = "Applied";
+pub const STACK_STEP_NOT_APPLIED: &str = "Not applied";
+pub const STACK_STEP_DIVERGED: &str = "Diverged";
+pub const STACK_STEP_UNCERTAIN: &str = "Uncertain";
+pub const STACK_STEP_ROLLED_BACK: &str = "Rolled back";
+pub const STACK_STEP_SKIPPED: &str = "Skipped";
+pub const STACK_STEP_REF_UPDATE: &str = "Update ref";
+pub const STACK_STEP_PUSH: &str = "Push";
+pub const STACK_STEP_RETARGET_BASE: &str = "Retarget base";
+pub const STACK_STEP_RECORD_IMPORT: &str = "Record import";
+pub const STACK_STEP_LEASE_PUSH: &str = "Lease push";
+pub const STACK_STEP_CREATE_PR: &str = "Create PR";
+pub const STACK_STEP_RETARGET_PR_BASE: &str = "Retarget PR base";
+pub const STACK_STEP_UNSTACK_PR: &str = "Unstack PR";
+pub const STACK_STEP_ADD_NATIVE: &str = "Add to native stack";
+pub const STACK_STEP_CREATE_NATIVE: &str = "Create native stack";
+
+pub fn stack_anchor_decline(
+    verdict: shared_types::StackSyntheticAnchorVerdict,
+    merge_base: &str,
+) -> Option<String> {
+    use shared_types::StackSyntheticAnchorVerdict as Verdict;
+    match verdict {
+        Verdict::DeclinedUpstreamPartiallyMerged => Some(format!(
+            "Part of the parent branch was squashed or rebased onto the trunk and part of it was not, so the graph merge base ({merge_base}) no longer describes where this branch forked. GitVane declined to replay against a recovered anchor that would have discarded the parent commits still waiting to land, and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite."
+        )),
+        Verdict::DeclinedUpstreamRebaseMerged => Some(format!(
+            "The parent branch landed on the trunk through a rebase, so the graph merge base ({merge_base}) no longer describes where this branch forked. GitVane could not prove a safe content-equivalent anchor and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite."
+        )),
+        Verdict::DeclinedForkPatchUnpaired => Some(format!(
+            "The parent branch landed on the trunk, but this branch's fork commit has no content-equivalent commit there, so the graph merge base ({merge_base}) cannot be replaced safely. GitVane declined the recovered anchor and fell back to a commit-by-commit replay. The conflicts come from that upstream rewrite."
+        )),
+        Verdict::Recovered | Verdict::Unrecorded => None,
+    }
+}

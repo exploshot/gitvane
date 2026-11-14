@@ -1523,6 +1523,10 @@ const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
 const STACK_IMPORT_PREFIX: &str = "stack-import-";
 const STACK_REJECTED_PREFIX: &str = "stack-rejected-";
+const STACK_PAUSE_PREFIX: &str = "stack-pause-";
+const STACK_PAUSE_DETAIL_PREFIX: &str = "stack-pause-detail-";
+const STACK_STEP_PREFIX: &str = "stack-step-";
+const STACK_CLEAN_UP_PREFIX: &str = "stack-clean-up-";
 const STACK_COMMIT_PREFIX: &str = "stack-commit-";
 macro_rules! indexed_stack_ids {
     ($($id:ident, $action:ident, $prefix:expr;)*) => {
@@ -1545,6 +1549,10 @@ indexed_stack_ids! {
     stack_import_id, stack_import_action_id, STACK_IMPORT_PREFIX;
     stack_rejected_id, stack_rejected_action_id, STACK_REJECTED_PREFIX;
     stack_restore_id, stack_restore_action_id, STACK_RESTORE_PREFIX;
+    stack_pause_id, stack_pause_action_id, STACK_PAUSE_PREFIX;
+    stack_pause_detail_id, stack_pause_detail_action_id, STACK_PAUSE_DETAIL_PREFIX;
+    stack_step_id, stack_step_action_id, STACK_STEP_PREFIX;
+    stack_clean_up_id, stack_clean_up_action_id, STACK_CLEAN_UP_PREFIX;
 }
 pub fn stack_row_id(index: usize) -> String {
     format!("{STACK_ROW_PREFIX}{index}")

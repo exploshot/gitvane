@@ -105,13 +105,13 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
             let request =
                 SubtreePushRequest { prefix, remote_url, git_ref, configured_remote: None };
             let result = target.mutate(MutationOperation::PushSubtree { request }).await?;
-            let MutationResult::PushSubtree(commit) = &result else {
+            let MutationResult::PushSubtree(outcome) = &result else {
                 return Err(result_mismatch(PUSH_COMMAND));
             };
             Output::new(
                 PUSH_COMMAND,
                 &result,
-                views::subtree_pushed(PUSH_COMPLETE, &view_prefix, &view_remote, commit),
+                views::subtree_pushed(PUSH_COMPLETE, &view_prefix, &view_remote, outcome),
             )
         }
     }

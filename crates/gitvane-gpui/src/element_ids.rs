@@ -278,6 +278,18 @@ pub fn summary_tab_id(filter: ViewFilter) -> SharedString {
 pub const PR_CARD_SELECTOR: &str = "pull-request-card";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
 pub const PR_SYNC_ACTION_SELECTOR: &str = "pull-request-sync";
+pub const PR_FILTERS_ID: &str = "pull-request-filters";
+pub const PR_FILTER_POPOVER_SELECTOR: &str = "pull-request-filter-popover";
+pub const PR_FILTER_DRAFTS_ID: &str = "pull-request-filter-drafts";
+pub const PR_FILTER_CLEAR_ID: &str = "pull-request-filter-clear";
+pub const PR_FILTER_APPLY_ID: &str = "pull-request-filter-apply";
+pub const PR_FILTER_SAVE_VIEW_ID: &str = "pull-request-filter-save-view";
+pub const PR_HIDDEN_COUNT_SELECTOR: &str = "pull-request-hidden-count";
+const PR_FILTER_CHIP_PREFIX: &str = "pull-request-filter-chip-";
+
+pub fn pull_request_filter_chip_id(index: usize) -> SharedString {
+    SharedString::from(format!("{PR_FILTER_CHIP_PREFIX}{index}"))
+}
 const CONSENT_DETAIL_PREFIX: &str = "consent-detail-";
 
 pub fn consent_detail_selector(label: &str) -> String {

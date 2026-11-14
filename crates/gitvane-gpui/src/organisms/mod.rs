@@ -92,7 +92,7 @@ pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,
 };
-pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
+pub use pull_request_card::{DismissHandler, PullRequestCardHandlers, pull_request_card};
 pub use pull_request_preview_panel::pr_preview_panel;
 pub use release::{ReleaseHandler, release_panel};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
@@ -111,7 +111,9 @@ pub use repository_sidebar::{
     FetchRemote, SelectRef, SidebarActions, SidebarFrame, ToggleFolder, ToggleSection,
     ToggleSidebar, repository_sidebar,
 };
-pub use saved_pull_requests::{SavedHandler, SavedPanelView, saved_pull_requests_panel};
+pub use saved_pull_requests::{
+    SavedHandler, SavedPanelView, filter_popover, saved_pull_requests_panel,
+};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,
 };

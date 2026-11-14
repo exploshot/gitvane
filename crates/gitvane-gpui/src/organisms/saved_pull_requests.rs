@@ -1,14 +1,15 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, rgb};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, action_button, action_click, muted_text, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    SAVED_ADD_CLAUSE_ID, SAVED_CLAUSE_FIELD_PART, SAVED_CLAUSE_NEGATE_PART,
+    PR_FILTER_APPLY_ID, PR_FILTER_CLEAR_ID, PR_FILTER_DRAFTS_ID, PR_FILTER_POPOVER_SELECTOR,
+    PR_FILTER_SAVE_VIEW_ID, SAVED_ADD_CLAUSE_ID, SAVED_CLAUSE_FIELD_PART, SAVED_CLAUSE_NEGATE_PART,
     SAVED_CLAUSE_REMOVE_PART, SAVED_CLAUSE_VALUE_PART, SAVED_CLEAR_ID, SAVED_DELETE_CONFIRMATION,
     SAVED_DRAFTS_ID, SAVED_EDITOR_CANCEL_ID, SAVED_EDITOR_SAVE_ID, SAVED_EDITOR_SELECTOR,
     SAVED_FILTER_NAME_ID, SAVED_MATCH_ALL_ID, SAVED_MATCH_ANY_ID, SAVED_MODE_BUILDER_ID,
@@ -30,6 +31,7 @@ use crate::theme;
 
 const RAW_MIN_HEIGHT_PX: f32 = 72.0;
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
+const FILTER_POPOVER_MIN_HEIGHT_PX: f32 = 420.0;
 
 pub type SavedHandler = ActionHandler<SavedAction>;
 
@@ -351,6 +353,64 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
                 on_action,
             ),
         ]))
+}
+
+pub fn filter_popover(
+    saved: &SavedPullRequests,
+    include_drafts: bool,
+    filtered: bool,
+    on_action: &SavedHandler,
+) -> Option<AnyElement> {
+    saved.draft().map(|draft| {
+        div()
+            .debug_selector(|| PR_FILTER_POPOVER_SELECTOR.to_owned())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .min_h(px(FILTER_POPOVER_MIN_HEIGHT_PX))
+            .child(builder(saved, draft, on_action))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(tagged(
+                        toggle(
+                            PR_FILTER_DRAFTS_ID,
+                            include_drafts,
+                            true,
+                            action_click(on_action, SavedAction::ToggleDrafts),
+                        ),
+                        PR_FILTER_DRAFTS_ID,
+                    ))
+                    .child(muted_text(copy::SAVED_INCLUDE_DRAFTS)),
+            )
+            .child(button_row([
+                button(
+                    PR_FILTER_APPLY_ID,
+                    copy::SAVED_APPLY,
+                    true,
+                    SavedAction::ApplyFilter,
+                    on_action,
+                ),
+                button(
+                    PR_FILTER_SAVE_VIEW_ID,
+                    copy::PR_SAVE_AS_VIEW,
+                    true,
+                    SavedAction::SaveFilterAsView,
+                    on_action,
+                ),
+                button(
+                    PR_FILTER_CLEAR_ID,
+                    copy::SAVED_CLEAR_FILTER,
+                    filtered,
+                    SavedAction::ClearFilter,
+                    on_action,
+                ),
+            ]))
+            .into_any_element()
+    })
 }
 
 pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler) -> Div {

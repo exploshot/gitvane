@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use gitvane_core::dashboard_pull_requests::{
     DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestFilter,
     DashboardPullRequestGroup, DashboardPullRequestNotice, DashboardPullRequestRow,
-    DashboardPullRequests,
+    DashboardPullRequests, HiddenByFilter,
 };
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
@@ -99,6 +99,7 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
         shows_account_login,
         accounts_exist: true,
         needs_initial_sweep: false,
+        hidden_by_filter: HiddenByFilter::NotFiltered,
     };
     let PullRequestCardState::Ready(view) =
         PullRequestCardState::from_pull_requests(&source, DashboardPullRequestFilter::All, NOW)
@@ -120,6 +121,7 @@ fn pull_requests(accounts_exist: bool) -> DashboardPullRequests {
         shows_account_login: true,
         accounts_exist,
         needs_initial_sweep: false,
+        hidden_by_filter: HiddenByFilter::NotFiltered,
     }
 }
 

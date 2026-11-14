@@ -10,7 +10,7 @@ use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::MessageSeverity;
-use crate::model::{SavedAction, SavedField, SavedKind, ViewEditor};
+use crate::model::{SavedAction, SavedField, SavedKind, ViewEditor, without_chip};
 
 impl PullRequestPanel {
     pub fn with_jobs(&mut self, jobs: Entity<BackgroundJobs>) {
@@ -53,7 +53,24 @@ impl PullRequestPanel {
             }
             SavedAction::ClearFilter => {
                 self.inbox_filter = dashboard_default_filter();
+                self.saved.close_filters();
                 self.reload(false, cx);
+            }
+            SavedAction::ToggleFilters => self.toggle_filters(cx),
+            SavedAction::CloseFilters => self.saved.close_filters(),
+            SavedAction::ApplyFilter => self.apply_draft_filter(cx),
+            SavedAction::RemoveChip(target) => match without_chip(&self.inbox_filter, target) {
+                Ok(filter) => {
+                    self.inbox_filter = filter;
+                    self.reload(false, cx);
+                }
+                Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+            },
+            SavedAction::SaveFilterAsView => {
+                self.saved.close_filters();
+                if let Err(error) = self.saved.begin_view(&self.inbox_filter) {
+                    self.report_saved(copy::SAVED_INVALID, &error, cx);
+                }
             }
             SavedAction::BeginNaming => self.saved.begin_naming(),
             SavedAction::SubmitNaming => self.submit_naming(cx),
@@ -61,6 +78,7 @@ impl PullRequestPanel {
             SavedAction::Focus(field) => self.saved.focus(Some(field)),
             SavedAction::Apply(kind, id) => self.apply_saved(kind, &id, cx),
             SavedAction::Edit(id) => {
+                self.saved.close_filters();
                 if let Err(error) = self.saved.edit_view(&id) {
                     self.report_saved(copy::SAVED_INVALID, &error, cx);
                 }
@@ -71,7 +89,8 @@ impl PullRequestPanel {
                 self.saved.take_confirmed();
             }
             SavedAction::NewView => {
-                if let Err(error) = self.saved.begin_view() {
+                self.saved.close_filters();
+                if let Err(error) = self.saved.begin_view(&dashboard_default_filter()) {
                     self.report_saved(copy::SAVED_INVALID, &error, cx);
                 }
             }
@@ -135,8 +154,30 @@ impl PullRequestPanel {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut ViewEditor) -> Result<()>,
     ) {
-        if let Err(error) = self.saved.editor_required().and_then(change) {
+        if let Err(error) = self.saved.clause_editor().and_then(change) {
             self.report_saved(copy::SAVED_INVALID, &error, cx);
+        }
+    }
+
+    fn toggle_filters(&mut self, cx: &mut Context<Self>) {
+        if self.saved.draft().is_some() {
+            self.saved.close_filters();
+        } else {
+            self.saved.close_editor();
+            if let Err(error) = self.saved.open_filters(&self.inbox_filter) {
+                self.report_saved(copy::SAVED_INVALID, &error, cx);
+            }
+        }
+    }
+
+    fn apply_draft_filter(&mut self, cx: &mut Context<Self>) {
+        match self.saved.draft_filter(self.inbox_filter.include_drafts) {
+            Ok(filter) => {
+                self.inbox_filter = filter;
+                self.saved.close_filters();
+                self.reload(false, cx);
+            }
+            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
         }
     }
 

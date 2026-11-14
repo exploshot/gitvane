@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestFilter, DashboardPullRequests, dashboard_default_filter,
+    DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
 };
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
@@ -17,13 +17,14 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::ClickHandler;
 use crate::copy;
-use crate::jobs::BackgroundJobs;
+use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
-    PullRequestCardState, PullRequestRowView, SavedPullRequests, is_browsable, sync_failure_detail,
+    FilterChipTarget, PullRequestCardState, PullRequestRowView, SavedAction, SavedPullRequests,
+    filter_chips, is_browsable, sync_failure_detail,
 };
 use crate::organisms::{
-    PullRequestCardHandlers, SavedHandler, SavedPanelView, pull_request_card,
+    PullRequestCardHandlers, SavedHandler, SavedPanelView, filter_popover, pull_request_card,
     saved_pull_requests_panel,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
@@ -31,6 +32,22 @@ use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 mod saved;
 
 pub struct AccountsRestored;
+
+fn hidden_count_key() -> MessageKey {
+    MessageKey {
+        group: copy::PR_HIDDEN_COUNT_GROUP.to_owned(),
+        kind: MessageKind::PullRequestPollFailed,
+        code: None,
+    }
+}
+
+fn load_failure_key() -> MessageKey {
+    MessageKey {
+        group: copy::PR_LOAD_GROUP.to_owned(),
+        kind: MessageKind::PullRequestPollFailed,
+        code: None,
+    }
+}
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
@@ -72,13 +89,24 @@ impl PullRequestPanel {
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Err(error) = restoring.await {
-                deliver_from_task(
+            let jobs = this.upgrade().map(|panel| panel.update(cx, |panel, _| panel.jobs.clone()));
+            if let Some(jobs) = jobs {
+                let restored = track(
+                    &jobs,
                     &initial_messages,
-                    copy::PR_RESTORE_FAILED,
-                    Some(error.to_string()),
+                    copy::JOB_RESTORING_PROVIDER_ACCOUNTS,
+                    restoring,
                     cx,
-                );
+                )
+                .await;
+                if let Err(error) = restored {
+                    deliver_from_task(
+                        &initial_messages,
+                        copy::PR_RESTORE_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
+                }
             }
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| {
@@ -151,7 +179,8 @@ impl PullRequestPanel {
                 pull_requests,
                 self.filter,
                 self.now_seconds,
-            );
+            )
+            .with_chips(filter_chips(&self.inbox_filter));
         }
     }
 
@@ -218,8 +247,9 @@ impl PullRequestPanel {
                 needs_sweep
             }
             Err(error) => {
+                let key = load_failure_key();
                 self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::PR_LOAD_FAILED, Some(error.to_string()), cx)
+                    messages.push_keyed(key, copy::PR_LOAD_FAILED, Some(error.to_string()), cx)
                 });
                 self.mark_unavailable(cx);
                 false
@@ -228,6 +258,21 @@ impl PullRequestPanel {
     }
 
     fn apply(&mut self, loaded: DashboardPullRequests, now: i64, cx: &mut Context<Self>) {
+        let load_key = load_failure_key();
+        let hidden_key = hidden_count_key();
+        let hidden_failure = match &loaded.hidden_by_filter {
+            HiddenByFilter::Unavailable(reason) => Some(reason.clone()),
+            HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
+        };
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_key(&load_key, cx);
+            match hidden_failure {
+                Some(reason) => {
+                    messages.push_keyed(hidden_key, copy::PR_HIDDEN_COUNT_FAILED, Some(reason), cx)
+                }
+                None => messages.dismiss_key(&hidden_key, cx),
+            }
+        });
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild();
@@ -249,8 +294,10 @@ impl PullRequestPanel {
         cx.notify();
         let sweeping = self.runtime.sweep();
         let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = sweeping.await;
+            let outcome =
+                track(&jobs, &messages, copy::JOB_SYNCING_PULL_REQUESTS, sweeping, cx).await;
             if let Err(error) = &outcome {
                 deliver_from_task(&messages, copy::PR_SYNC_FAILED, Some(error.to_string()), cx);
             }
@@ -311,16 +358,34 @@ impl Render for PullRequestPanel {
             let row = row.clone();
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_row(&row, cx)))
         };
-        let handlers = PullRequestCardHandlers {
-            on_filter: &on_filter,
-            on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),
-            on_row: &on_row,
+        let on_chip = |target: FilterChipTarget| -> ClickHandler {
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.saved_action(SavedAction::RemoveChip(target), cx)
+            }))
         };
-        let card = pull_request_card(&self.state, self.syncing, handlers);
         let entity = cx.entity();
         let on_action: SavedHandler = Rc::new(move |action, cx: &mut App| {
             entity.update(cx, |panel, cx| panel.saved_action(action, cx))
         });
+        let handlers = PullRequestCardHandlers {
+            on_filter: &on_filter,
+            on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),
+            on_filters: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.saved_action(SavedAction::ToggleFilters, cx)
+            })),
+            on_dismiss_filters: Box::new(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.saved_action(SavedAction::CloseFilters, cx)
+            })),
+            on_chip: &on_chip,
+            filters_panel: filter_popover(
+                &self.saved,
+                self.inbox_filter.include_drafts,
+                self.inbox_filter.query.is_some(),
+                &on_action,
+            ),
+            on_row: &on_row,
+        };
+        let card = pull_request_card(&self.state, self.syncing, handlers);
         let saved = card.is_some().then(|| {
             saved_pull_requests_panel(
                 &SavedPanelView {
@@ -330,13 +395,18 @@ impl Render for PullRequestPanel {
                 },
                 &on_action,
             )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.saved_key(event, cx)))
-        });
-        div().flex().flex_col().gap_3().children(card).children(saved)
+            .children(card)
+            .children(saved)
     }
 }

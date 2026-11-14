@@ -1,6 +1,6 @@
 use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestAccount, DashboardPullRequestFilter, DashboardPullRequestGroup,
-    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests,
+    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
 use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pull_request_inbox::PrInboxBucket;
@@ -8,6 +8,7 @@ use shared_types::pull_request_ipc::PrReviewDecision;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::FilterChip;
 
 const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
 const SECONDS_PER_MINUTE: i64 = 60;
@@ -90,6 +91,8 @@ pub struct PullRequestGroupView {
 pub struct PullRequestCardView {
     pub filter: DashboardPullRequestFilter,
     pub groups: Vec<PullRequestGroupView>,
+    pub chips: Vec<FilterChip>,
+    pub hidden: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,7 +202,19 @@ impl PullRequestCardState {
                 .groups_for(filter)
                 .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
                 .collect(),
+            chips: Vec::new(),
+            hidden: match pull_requests.hidden_by_filter {
+                HiddenByFilter::Count(count) => Some(count),
+                HiddenByFilter::NotFiltered | HiddenByFilter::Unavailable(_) => None,
+            },
         })
+    }
+
+    pub fn with_chips(mut self, chips: Vec<FilterChip>) -> Self {
+        if let Self::Ready(view) = &mut self {
+            view.chips = chips;
+        }
+        self
     }
 }
 

@@ -229,6 +229,7 @@ pub struct IssueEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub enum IssuesBody {
     Loading,
+    Withheld,
     Notice(&'static str),
     Rows(Vec<IssueEntry>),
     Unlinked(Vec<IssueRow>),
@@ -327,6 +328,7 @@ pub struct IssuesModel {
     provider: ProviderListing,
     provider_loads: LoadGate,
     provider_busy: bool,
+    provider_failed: bool,
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
     transitions: Vec<JiraTransition>,
@@ -414,6 +416,7 @@ impl IssuesModel {
     pub fn close(&mut self) {
         self.status = LoadStatus::Idle;
         self.provider_busy = false;
+        self.provider_failed = false;
         self.loads.begin();
         self.provider_loads.begin();
     }
@@ -530,8 +533,13 @@ impl IssuesModel {
         (!self.provider_busy).then(|| self.start_provider(Some(cursor)))
     }
 
+    pub fn begin_provider_continuation(&mut self) -> Option<(u64, Option<String>)> {
+        (self.filter == IssueFilter::Mentioned).then(|| self.begin_provider_more()).flatten()
+    }
+
     fn start_provider(&mut self, cursor: Option<String>) -> (u64, Option<String>) {
         self.provider_busy = true;
+        self.provider_failed = false;
         (self.provider_loads.begin(), cursor)
     }
 
@@ -539,6 +547,7 @@ impl IssuesModel {
         let admitted = self.provider_loads.admits(generation);
         if admitted {
             self.provider_busy = false;
+            self.provider_failed = true;
         }
         admitted
     }
@@ -584,6 +593,7 @@ impl IssuesModel {
         self.status = LoadStatus::Loading;
         self.provider = ProviderListing::Unloaded;
         self.provider_busy = false;
+        self.provider_failed = false;
         self.provider_loads.begin();
         self.loads.begin()
     }
@@ -657,13 +667,23 @@ impl IssuesModel {
         shown
     }
 
+    fn withheld(&self, settled: IssuesBody) -> IssuesBody {
+        if self.provider_busy {
+            IssuesBody::Loading
+        } else if self.status == LoadStatus::Failed || self.provider_failed || self.has_more() {
+            IssuesBody::Withheld
+        } else {
+            settled
+        }
+    }
+
     pub fn body(&self) -> IssuesBody {
         if self.status == LoadStatus::Loading {
             return IssuesBody::Loading;
         }
         let provider_rows = !self.provider_entries().is_empty();
         match &self.listing {
-            None if !provider_rows => return IssuesBody::Notice(copy::ISSUES_NO_RESULTS),
+            None if !provider_rows => return self.withheld(IssuesBody::Withheld),
             Some(listing) if listing.connections.is_empty() && !provider_rows => {
                 return IssuesBody::Notice(copy::ISSUES_NO_CONNECTION);
             }
@@ -685,7 +705,7 @@ impl IssuesModel {
         }
         let visible = self.tagged();
         if visible.is_empty() {
-            return IssuesBody::Notice(copy::ISSUES_NO_RESULTS);
+            return self.withheld(IssuesBody::Notice(copy::ISSUES_NO_RESULTS));
         }
         IssuesBody::Rows(
             visible

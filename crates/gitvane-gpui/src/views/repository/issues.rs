@@ -209,7 +209,12 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     match outcome {
                         Ok(batch) => {
-                            view.issues.apply_provider(generation, batch, appended);
+                            if view.issues.apply_provider(generation, batch, appended)
+                                && let Some((generation, cursor)) =
+                                    view.issues.begin_provider_continuation()
+                            {
+                                view.load_provider_issues(generation, cursor, cx);
+                            }
                         }
                         Err(error) => {
                             if view.issues.apply_provider_failed(generation) {

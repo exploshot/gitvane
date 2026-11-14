@@ -23,7 +23,7 @@ use crate::provider_commands::ProviderFuture;
 use crate::stack_commands::{StackJobContext, path_to_utf8_owned};
 use crate::stack_convert::{stack_with_import_to_dto, stored_stack_operation_to_dto};
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
-use shared_types::provider::ProviderAccountListing;
+use shared_types::provider::{ProviderAccountListing, ProviderAccountView, ProviderKind};
 
 pub const PREVIEW_COMMAND: &str = "preview_stack_submission";
 pub const CONFIRM_COMMAND: &str = "confirm_stack_submission";
@@ -113,6 +113,17 @@ pub(crate) async fn load_stack(
     stack_with_import_to_dto(stored)
 }
 
+pub fn bound_account<'a>(
+    accounts: &'a ProviderAccountListing,
+    account_id: &str,
+    kind: ProviderKind,
+) -> Option<&'a ProviderAccountView> {
+    accounts
+        .accounts
+        .iter()
+        .find(|account| account.provider_account_id == account_id && account.kind == kind)
+}
+
 fn binding_keys(stack: &Stack) -> BTreeSet<(String, ProviderRepositoryKey)> {
     stack
         .nodes
@@ -142,17 +153,11 @@ pub async fn bound_repositories(
         keys.insert(target);
     }
     for (account_id, key) in keys {
-        let account = accounts
-            .accounts
-            .iter()
-            .find(|account| {
-                account.provider_account_id == account_id && account.kind == key.provider
+        let account = bound_account(&accounts, &account_id, key.provider).ok_or_else(|| {
+            rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
+                account_id: account_id.clone(),
             })
-            .ok_or_else(|| {
-                rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
-                    account_id: account_id.clone(),
-                })
-            })?;
+        })?;
         let connection = provider.connection(&account.connection_id).await?;
         let record_id = store::RecordId::parse(&account_id)?;
         let record = store

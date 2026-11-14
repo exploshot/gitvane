@@ -325,8 +325,7 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
         .child(marked("branch", grow_cell()).child(row.branch.clone()))
         .child(marked("state", cell(theme::STACK_STATE_COLUMN_PX)).child(pill(&row.state)))
         .child(
-            marked("pr", cell(theme::STACK_PULL_REQUEST_COLUMN_PX))
-                .children(row.pull_request.as_ref().map(pill)),
+            marked("pr", cell(theme::STACK_PULL_REQUEST_COLUMN_PX)).child(pill(&row.pull_request)),
         )
         .child(marked("parent", grow_cell()).child(muted_text(row.parent_base.clone())))
         .child(

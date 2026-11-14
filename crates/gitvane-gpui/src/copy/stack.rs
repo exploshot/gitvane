@@ -105,7 +105,6 @@ pub const STACK_PR_OPEN: &str = "PR open";
 pub const STACK_PR_MERGED: &str = "PR merged";
 pub const STACK_PR_CLOSED: &str = "PR closed";
 pub const STACK_PR_LOCKED: &str = "PR locked";
-pub const STACK_PR_STALE: &str = "stale";
 pub const STACK_REVIEW_APPROVED: &str = "approved";
 pub const STACK_REVIEW_CHANGES: &str = "changes requested";
 pub const STACK_REVIEW_REQUIRED: &str = "review required";
@@ -163,6 +162,7 @@ pub const STACK_REFUSAL_NO_PAUSE: &str = "The operation has no paused branch";
 pub const STACK_REFUSAL_NO_SUBMISSION: &str = "Preview the submission before submitting it";
 pub const STACK_REFUSAL_NO_UPSTREAM: &str = "No upstream merge is waiting to be applied";
 pub const STACK_REFUSAL_NO_DIFF: &str = "The branch has no diff to open";
+pub const STACK_REFUSAL_NO_ADOPTABLE_TIP: &str = "The branch tip cannot be adopted";
 pub const STACK_REFUSAL_NO_PR: &str = "The branch has no pull request";
 pub const STACK_REFUSAL_UNKNOWN_ROW: &str = "That row is no longer listed";
 

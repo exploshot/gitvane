@@ -281,16 +281,11 @@ pub async fn pull_request_url(
     binding: StackProviderBinding,
 ) -> Result<String> {
     let listing = provider.accounts().await?;
-    let account = listing
-        .accounts
-        .into_iter()
-        .find(|account| {
-            account.kind == binding.provider && account.provider_account_id == binding.account_id
-        })
+    let account = stack_submission::bound_account(&listing, &binding.account_id, binding.provider)
         .ok_or_else(|| Error::Validation { reason: PULL_REQUEST_ACCOUNT_MISSING.to_owned() })?;
     change_request_browser_url_impl(
         provider,
-        account.connection_id,
+        account.connection_id.clone(),
         binding.remote_repository_id,
         binding.change_request_number,
     )

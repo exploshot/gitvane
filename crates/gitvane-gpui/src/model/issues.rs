@@ -21,6 +21,7 @@ use crate::copy;
 
 const BRANCH_START_POINT: &str = "HEAD";
 const HOVER_KEY_SEPARATOR: char = '\u{1f}';
+const PROVIDER_CONTINUATION_PAGE_CAP: usize = 5;
 const START_WORK_KEY: &str = "s";
 const OPEN_IN_PROVIDER_KEY: &str = "o";
 
@@ -329,6 +330,8 @@ pub struct IssuesModel {
     provider_loads: LoadGate,
     provider_busy: bool,
     provider_failed: bool,
+    cursor_repeated: bool,
+    continuation_pages: usize,
     cursor: Option<IssueTarget>,
     selected: Option<IssueTarget>,
     transitions: Vec<JiraTransition>,
@@ -522,19 +525,40 @@ impl IssuesModel {
         (self.wants_provider()
             && !self.provider_busy
             && matches!(self.provider, ProviderListing::Unloaded))
-        .then(|| self.start_provider(None))
+        .then(|| {
+            self.continuation_pages = 0;
+            self.start_provider(None)
+        })
     }
 
     pub fn begin_provider_more(&mut self) -> Option<(u64, Option<String>)> {
+        self.continuation_pages = 0;
+        self.next_provider_page()
+    }
+
+    pub fn begin_provider_continuation(&mut self) -> Option<(u64, Option<String>)> {
+        if self.filter != IssueFilter::Mentioned
+            || self.continuation_pages >= PROVIDER_CONTINUATION_PAGE_CAP
+        {
+            return None;
+        }
+        let page = self.next_provider_page();
+        if page.is_some() {
+            self.continuation_pages += 1;
+        }
+        page
+    }
+
+    pub fn take_cursor_repeated(&mut self) -> bool {
+        std::mem::take(&mut self.cursor_repeated)
+    }
+
+    fn next_provider_page(&mut self) -> Option<(u64, Option<String>)> {
         let ProviderListing::Linked(linked) = &self.provider else {
             return None;
         };
         let cursor = linked.next.clone()?;
         (!self.provider_busy).then(|| self.start_provider(Some(cursor)))
-    }
-
-    pub fn begin_provider_continuation(&mut self) -> Option<(u64, Option<String>)> {
-        (self.filter == IssueFilter::Mentioned).then(|| self.begin_provider_more()).flatten()
     }
 
     fn start_provider(&mut self, cursor: Option<String>) -> (u64, Option<String>) {
@@ -569,6 +593,7 @@ impl IssuesModel {
         let incoming: Vec<ProviderEntry> =
             page.items.iter().map(|issue| ProviderEntry::new(&repository, issue)).collect();
         if let (ProviderListing::Linked(current), true) = (&mut self.provider, appended) {
+            self.cursor_repeated = page.next_cursor.is_some() && page.next_cursor == current.next;
             current.entries.extend(incoming);
             current.next = page.next_cursor;
             return true;
@@ -604,11 +629,16 @@ impl IssuesModel {
             .then(|| (self.loads.begin(), cursor))
     }
 
+    fn tracker_more(&self) -> bool {
+        self.listing.as_ref().is_some_and(|listing| !listing.cursor.is_empty())
+    }
+
+    fn provider_more(&self) -> bool {
+        matches!(&self.provider, ProviderListing::Linked(linked) if linked.next.is_some())
+    }
+
     pub fn has_more(&self) -> bool {
-        let tracker = self.listing.as_ref().is_some_and(|listing| !listing.cursor.is_empty());
-        let provider =
-            matches!(&self.provider, ProviderListing::Linked(linked) if linked.next.is_some());
-        tracker || provider
+        self.tracker_more() || self.provider_more()
     }
 
     pub fn apply_failed(&mut self, generation: u64) -> bool {
@@ -667,14 +697,23 @@ impl IssuesModel {
         shown
     }
 
-    fn withheld(&self, settled: IssuesBody) -> IssuesBody {
-        if self.provider_busy {
-            IssuesBody::Loading
-        } else if self.status == LoadStatus::Failed || self.provider_failed || self.has_more() {
-            IssuesBody::Withheld
-        } else {
-            settled
-        }
+    fn tracker_shown(&self) -> bool {
+        self.source.is_none_or(|source| !source.provider())
+    }
+
+    fn provider_pending(&self) -> bool {
+        self.wants_provider() && self.provider_busy
+    }
+
+    fn unsettled(&self) -> bool {
+        let tracker =
+            self.tracker_shown() && (self.status == LoadStatus::Failed || self.tracker_more());
+        let provider = self.wants_provider() && (self.provider_failed || self.provider_more());
+        self.provider_pending() || tracker || provider
+    }
+
+    fn withheld(&self) -> IssuesBody {
+        if self.provider_pending() { IssuesBody::Loading } else { IssuesBody::Withheld }
     }
 
     pub fn body(&self) -> IssuesBody {
@@ -683,7 +722,7 @@ impl IssuesModel {
         }
         let provider_rows = !self.provider_entries().is_empty();
         match &self.listing {
-            None if !provider_rows => return self.withheld(IssuesBody::Withheld),
+            None if !provider_rows => return self.withheld(),
             Some(listing) if listing.connections.is_empty() && !provider_rows => {
                 return IssuesBody::Notice(copy::ISSUES_NO_CONNECTION);
             }
@@ -705,7 +744,11 @@ impl IssuesModel {
         }
         let visible = self.tagged();
         if visible.is_empty() {
-            return self.withheld(IssuesBody::Notice(copy::ISSUES_NO_RESULTS));
+            return if self.unsettled() {
+                self.withheld()
+            } else {
+                IssuesBody::Notice(copy::ISSUES_NO_RESULTS)
+            };
         }
         IssuesBody::Rows(
             visible

@@ -209,11 +209,8 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     match outcome {
                         Ok(batch) => {
-                            if view.issues.apply_provider(generation, batch, appended)
-                                && let Some((generation, cursor)) =
-                                    view.issues.begin_provider_continuation()
-                            {
-                                view.load_provider_issues(generation, cursor, cx);
+                            if view.issues.apply_provider(generation, batch, appended) {
+                                view.continue_provider_issues(cx);
                             }
                         }
                         Err(error) => {
@@ -231,6 +228,14 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    fn continue_provider_issues(&mut self, cx: &mut Context<Self>) {
+        if self.issues.take_cursor_repeated() {
+            self.warn_issues(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
+        } else if let Some((generation, cursor)) = self.issues.begin_provider_continuation() {
+            self.load_provider_issues(generation, cursor, cx);
+        }
     }
 
     fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {

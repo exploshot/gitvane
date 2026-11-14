@@ -321,3 +321,50 @@ fn provider_issues_page_filter_by_source_and_mention() {
     model.cycle_scope();
     assert_eq!(rows(&model), ["#2"]);
 }
+
+fn mentioned_with_first_page(next: &str) -> IssuesModel {
+    let mut model = loaded(true);
+    model.cycle_scope();
+    model.cycle_scope();
+    let Some((generation, None)) = model.begin_provider() else {
+        panic!("expected a first provider page");
+    };
+    assert!(model.apply_provider(generation, provider_batch(&[1], Some(next)), false));
+    model
+}
+
+#[test]
+fn mentioned_continuation_stops_at_the_page_cap_and_manual_load_resumes() {
+    let mut model = mentioned_with_first_page("c0");
+    let mut continued = 0_u64;
+    while let Some((generation, Some(_))) = model.begin_provider_continuation() {
+        continued += 1;
+        let cursor = format!("c{continued}");
+        assert!(model.apply_provider(
+            generation,
+            provider_batch(&[continued], Some(&cursor)),
+            true
+        ));
+        assert!(!model.take_cursor_repeated());
+        assert!(continued < 100);
+    }
+    assert!(continued > 1);
+    assert!(model.has_more());
+    let Some((generation, Some(_))) = model.begin_provider_more() else {
+        panic!("expected the manual page");
+    };
+    assert!(model.apply_provider(generation, provider_batch(&[200], Some("next")), true));
+    assert!(model.begin_provider_continuation().is_some());
+}
+
+#[test]
+fn a_repeated_provider_cursor_is_reported_once_and_keeps_load_more() {
+    let mut model = mentioned_with_first_page("same");
+    let Some((generation, Some(_))) = model.begin_provider_continuation() else {
+        panic!("expected a continuation page");
+    };
+    assert!(model.apply_provider(generation, provider_batch(&[2], Some("same")), true));
+    assert!(model.take_cursor_repeated());
+    assert!(!model.take_cursor_repeated());
+    assert!(model.has_more());
+}

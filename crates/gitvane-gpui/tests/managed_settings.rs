@@ -1083,7 +1083,9 @@ fn sign_in_jobs(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<JobOutcome
 #[gpui::test]
 fn failed_sign_in_runs_as_a_job_and_reports_only_to_the_message_centre(cx: &mut TestAppContext) {
     let (fixture, window_cx) = mount(cx);
-    fixture.view.update(window_cx, |view, cx| view.account_action(AccountAction::SignIn, cx));
+    fixture.view.update(window_cx, |view, cx| {
+        view.account_action(AccountAction::SignIn(ProviderKind::GitHub), cx)
+    });
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
     assert_eq!(sign_in_jobs(&fixture, window_cx), vec![JobOutcome::Failed]);
@@ -1098,7 +1100,7 @@ fn second_sign_in_click_while_the_first_is_beginning_starts_no_second_attempt(
     let clicks = 2;
     fixture.view.update(window_cx, |view, cx| {
         for _ in 0..clicks {
-            view.account_action(AccountAction::SignIn, cx);
+            view.account_action(AccountAction::SignIn(ProviderKind::GitHub), cx);
         }
     });
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));

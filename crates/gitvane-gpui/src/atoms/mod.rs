@@ -33,7 +33,7 @@ pub use diff_line::{
     LineDecoration, TokenHover, decorated_diff_line, diff_line, line_background, line_bar,
     line_foreground,
 };
-pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized};
+pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized, provider_icon};
 pub use icon_button::{IconButtonKind, icon_button};
 pub use label::{heading, muted_text, section_title};
 pub use lane_canvas::lane_canvas;

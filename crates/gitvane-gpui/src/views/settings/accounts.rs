@@ -14,12 +14,12 @@ use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
     AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedState,
-    ManagementConfirmation, SignInAvailability, sign_in_failure_detail, sign_in_finished,
+    ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, sign_in_failure_detail,
+    sign_in_finished,
 };
 use crate::organisms::{account_connect, confirmation_card};
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
-const SIGN_IN_KIND: ProviderKind = ProviderKind::GitHub;
 
 struct SignInProgress {
     job: u64,
@@ -74,7 +74,8 @@ impl SettingsView {
             self.accounts.form.visible(no_accounts),
             Some((
                 self.accounts.sign_in.as_ref().map(|progress| &progress.status),
-                SignInAvailability::of(SIGN_IN_KIND, self.accounts.beginning),
+                SIGN_IN_KINDS
+                    .map(|kind| (kind, SignInAvailability::of(kind, self.accounts.beginning))),
             )),
             &on_action,
         )
@@ -103,7 +104,7 @@ impl SettingsView {
                 let visible = self.accounts.form.visible(no_accounts);
                 self.accounts.form.toggle(visible);
             }
-            AccountAction::SignIn => self.begin_sign_in(cx),
+            AccountAction::SignIn(kind) => self.begin_sign_in(kind, cx),
             AccountAction::CancelSignIn => self.cancel_sign_in(cx),
             AccountAction::OpenVerification => self.open_verification(cx),
             AccountAction::CopyCode => {
@@ -184,7 +185,7 @@ impl SettingsView {
         self.accounts.sign_in.as_ref().is_some_and(|progress| progress.job == job)
     }
 
-    fn begin_sign_in(&mut self, cx: &mut Context<Self>) {
+    fn begin_sign_in(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
@@ -193,7 +194,7 @@ impl SettingsView {
         }
         self.accounts.beginning = true;
         let job = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_SIGNING_IN, cx));
-        let beginning = backend.sign_in_begin(SIGN_IN_KIND, self.accounts.form.scope());
+        let beginning = backend.sign_in_begin(kind, self.accounts.form.scope());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let began = beginning.await;
             let Some(view) = this.upgrade() else {

@@ -9,7 +9,7 @@ use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::provider::ProviderTokenKind;
+use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_schema::{AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION};
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{AgentSettingsStatus, StoreIdentity, TrackerConnection, TrackerSource};
@@ -243,6 +243,7 @@ pub struct ManagedRow {
     pub title: String,
     pub detail: ManagedDetail,
     pub actions: Vec<ManagedAction>,
+    pub provider: Option<ProviderKind>,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
@@ -255,7 +256,13 @@ pub(super) fn row(
     detail: impl Into<ManagedDetail>,
     actions: Vec<ManagedAction>,
 ) -> ManagedRow {
-    ManagedRow { id: id.into(), title: title.into(), detail: detail.into(), actions }
+    ManagedRow {
+        id: id.into(),
+        title: title.into(),
+        detail: detail.into(),
+        actions,
+        provider: None,
+    }
 }
 
 fn unavailable_detail(entry: &SavedAccountUnavailable) -> String {
@@ -276,15 +283,18 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
             .compatibility
             .as_ref()
             .map(|found| copy::compatibility_verdict(found.verdict, &found.minimum_version));
-        row(
-            &account.connection_id,
-            &account.login,
-            copy::account_detail(&account.web_origin, token, verdict),
-            vec![action(
-                copy::ACTION_DISCONNECT,
-                ManagedCommand::Disconnect(account.connection_id.clone()),
-            )],
-        )
+        ManagedRow {
+            provider: Some(account.kind),
+            ..row(
+                &account.connection_id,
+                &account.login,
+                copy::account_detail(&account.web_origin, token, verdict),
+                vec![action(
+                    copy::ACTION_DISCONNECT,
+                    ManagedCommand::Disconnect(account.connection_id.clone()),
+                )],
+            )
+        }
     });
     let unavailable = accounts.unavailable.iter().map(|entry| {
         row(

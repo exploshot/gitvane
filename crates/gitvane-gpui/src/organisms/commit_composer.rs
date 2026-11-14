@@ -7,7 +7,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     COMPOSER_AMEND_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_GUIDANCE_SELECTOR,
-    COMPOSER_RETARGET_ID, COMPOSER_SELECTOR, COMPOSER_STAGED_SELECTOR,
+    COMPOSER_RETARGET_ID, COMPOSER_SELECTOR, COMPOSER_STAGED_SELECTOR, COMPOSER_SUGGESTION_ID,
 };
 use crate::model::AmendState;
 use crate::molecules::panel_header;
@@ -22,6 +22,7 @@ pub struct CommitComposer {
     pub show_description: bool,
     pub author_editing: bool,
     pub identity: Option<SharedString>,
+    pub suggestion: Option<SharedString>,
 }
 
 pub struct AuthorFields {
@@ -33,6 +34,7 @@ pub struct ComposerHandlers {
     pub on_author: ClickHandler,
     pub on_amend: ClickHandler,
     pub on_retarget: ClickHandler,
+    pub on_suggestion: ClickHandler,
     pub on_commit: ClickHandler,
 }
 
@@ -43,7 +45,7 @@ pub fn commit_composer(
     props: &CommitComposer,
     handlers: ComposerHandlers,
 ) -> Div {
-    let ComposerHandlers { on_author, on_amend, on_retarget, on_commit } = handlers;
+    let ComposerHandlers { on_author, on_amend, on_retarget, on_suggestion, on_commit } = handlers;
     let author_label =
         if props.author_editing { copy::COMPOSER_AUTHOR_RESET } else { copy::COMPOSER_AUTHOR_EDIT };
     let commit_label = match (props.committing, props.amend) {
@@ -87,6 +89,20 @@ pub fn commit_composer(
                         !props.committing,
                         move |event, window, cx| on_retarget(event, window, cx),
                     )
+                }))
+                .children(props.suggestion.clone().map(|line| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(muted_text(line))
+                        .child(text_action(
+                            COMPOSER_SUGGESTION_ID,
+                            copy::COMPOSER_SUGGESTION_APPLY,
+                            !props.committing,
+                            move |event, window, cx| on_suggestion(event, window, cx),
+                        ))
                 }))
                 .children(props.identity.clone().filter(|_| !props.author_editing).map(muted_text))
                 .child(

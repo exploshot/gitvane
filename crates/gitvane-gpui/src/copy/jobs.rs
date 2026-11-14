@@ -34,7 +34,7 @@ pub fn count_label(completed: u32) -> String {
 
 pub fn elapsed_label(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
-    let seconds_per_minute = SECONDS_PER_MINUTE.unsigned_abs();
+    let seconds_per_minute = SECONDS_PER_MINUTE.cast_unsigned();
     match seconds / seconds_per_minute {
         0 => format!("{seconds}s"),
         minutes => format!("{minutes}m {:02}s", seconds % seconds_per_minute),

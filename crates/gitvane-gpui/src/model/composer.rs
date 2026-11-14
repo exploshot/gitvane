@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use shared_types::{CommitIdentity, CommitRequest, Signature};
+use shared_types::{
+    CommitIdentity, CommitRequest, MessageAvailability, MessageInsights, Signature,
+};
 use workspace_runtime::mutations::MutationOperation;
 
 const PARAGRAPH_BREAK: &str = "\n\n";
@@ -154,6 +156,12 @@ impl ComposerModel {
         }
     }
 
+    pub fn apply_prefix(&mut self, prefix: &str) {
+        let subject = self.summary.trim_start();
+        self.summary = format!("{prefix}{subject}");
+        self.field = ComposerField::Summary;
+    }
+
     pub fn message(&self) -> String {
         let summary = self.summary.trim();
         let description = self.description.trim();
@@ -232,6 +240,18 @@ impl ComposerModel {
     fn draft(&self) -> Self {
         Self { field: ComposerField::Summary, ..self.clone() }
     }
+}
+
+pub fn commit_prefix(insights: &MessageInsights) -> Option<String> {
+    let suggested = insights.suggested_type.as_deref()?;
+    let available = matches!(insights.availability, MessageAvailability::Available);
+    if !available || !insights.conventional {
+        return None;
+    }
+    Some(match insights.suggested_scope.as_deref() {
+        Some(scope) => format!("{suggested}({scope}): "),
+        None => format!("{suggested}: "),
+    })
 }
 
 #[derive(Debug, Default)]

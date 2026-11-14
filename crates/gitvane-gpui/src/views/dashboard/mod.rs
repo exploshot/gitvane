@@ -366,13 +366,9 @@ impl DashboardView {
                     follow_clone(&jobs, &messages, id, true, async || updates.recv().await, cx)
                         .await;
                 if let Some(CloneCompletion::Succeeded { destination, .. }) = &completion {
-                    let entry = RecentRepositoryEntry {
-                        path: destination.as_str().to_owned(),
-                        opened_at: 0,
-                        availability: None,
-                        remote: None,
-                    };
-                    if let Err(error) = runtime.restore_recent(entry).await {
+                    if let Err(error) =
+                        runtime.open_repository(PathBuf::from(destination.as_str())).await
+                    {
                         Notice::failure(copy::CLONE_RECORD_FAILED, &error).deliver(&messages, cx);
                     }
                 }

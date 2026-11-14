@@ -14,8 +14,8 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
-    ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
-    WorkingFileRead, WorkingFileSave, Worktree, WorktreeUnavailableReason,
+    ImageBlobRead, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
+    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::mutations::MutationOperation;
@@ -66,9 +66,10 @@ use crate::model::{
     SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StashPart,
     SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label, row_scroll_offset_px,
-    short_oid, sidebar_sections, stash_label, stash_part_target, unavailable_line,
-    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, remote_host_label,
+    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, stash_part_target,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -239,6 +240,7 @@ pub struct RepositoryView {
     worktree_health: WorktreeHealth,
     coupling_paths: Vec<String>,
     noticed: NoticedComposer,
+    commit_prefix: Option<String>,
     working_scroll: ScrollHandle,
     working_side: Option<WorkingGroup>,
     pending_file: Option<SharedString>,
@@ -418,6 +420,7 @@ impl RepositoryView {
             worktree_health: WorktreeHealth::default(),
             coupling_paths: Vec::new(),
             noticed: NoticedComposer::QUIET,
+            commit_prefix: None,
             working_scroll: ScrollHandle::new(),
             working_side: None,
             pending_file: None,
@@ -483,6 +486,7 @@ impl RepositoryView {
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop: None,
         };
+        view.dismiss_notices_on_release(cx);
         view.load_workers(cx);
         view.load_host(cx);
         if remote {
@@ -592,6 +596,7 @@ impl RepositoryView {
                 }
                 self.refresh_working(cx);
                 self.load_identity(cx);
+                self.load_commit_prefix(cx);
                 self.load_command_options(cx);
                 self.graph.set_refs(&data.branches);
                 self.graph_menu_highlight = MenuHighlight::default();
@@ -1796,8 +1801,8 @@ impl RepositoryView {
                     .update(cx, |messages, cx| messages.dismiss_worktree_status(&path_text, cx));
                 if target == WorkingTarget::Current {
                     self.refresh_coupling(cx);
-                    self.refresh_amend_notices(cx);
                 }
+                self.refresh_amend_notices(cx);
             }
             WorkingEffect::Unavailable => {
                 self.messages
@@ -1977,6 +1982,36 @@ impl RepositoryView {
             Err(error) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::IDENTITY_LOAD_FAILED, Some(error.to_string()), cx)
             }),
+        }
+    }
+
+    fn load_commit_prefix(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.message_insights(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_MESSAGE_INSIGHTS, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_commit_prefix(outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_commit_prefix(&mut self, outcome: Result<MessageInsights>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(insights) => self.commit_prefix = commit_prefix(&insights),
+            Err(error) => self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx),
+        }
+        cx.notify();
+    }
+
+    fn apply_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prefix) = &self.commit_prefix {
+            self.composer.apply_prefix(prefix);
+            window.focus(&self.summary_focus, cx);
+            cx.notify();
         }
     }
 
@@ -2995,6 +3030,7 @@ impl RepositoryView {
         let toggle_author = entity.clone();
         let amend = entity.clone();
         let retarget = entity.clone();
+        let suggest = entity.clone();
         let commit = entity;
         let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_))
             && self.graph_selected.is_none();
@@ -3017,6 +3053,11 @@ impl RepositoryView {
                 show_description: staged > 0 || !self.composer.description().is_empty(),
                 author_editing: self.composer.author_editing(),
                 identity,
+                suggestion: self
+                    .commit_prefix
+                    .as_deref()
+                    .filter(|prefix| !self.composer.summary().starts_with(prefix))
+                    .map(|prefix| SharedString::from(copy::composer_suggestion_line(prefix))),
             },
             ComposerHandlers {
                 on_author: Box::new(move |_, window, cx| {
@@ -3027,6 +3068,9 @@ impl RepositoryView {
                 }),
                 on_retarget: Box::new(move |_, _, cx| {
                     retarget.update(cx, |view, cx| view.retarget_amend(cx))
+                }),
+                on_suggestion: Box::new(move |_, window, cx| {
+                    suggest.update(cx, |view, cx| view.apply_suggestion(window, cx))
                 }),
                 on_commit: Box::new(move |_, _, cx| {
                     commit.update(cx, |view, cx| view.submit_commit(cx))

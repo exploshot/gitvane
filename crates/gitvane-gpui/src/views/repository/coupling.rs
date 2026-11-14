@@ -8,11 +8,11 @@ use crate::jobs::track;
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::coupling_notices;
 
-const COUPLING_MESSAGE_GROUP: &str = "repository-coupling";
+pub(super) const COUPLING_MESSAGE_GROUP: &str = "repository-coupling";
 
 impl RepositoryView {
     fn coupling_group(&self) -> String {
-        format!("{COUPLING_MESSAGE_GROUP}:{}", self.path.display())
+        self.notice_group(COUPLING_MESSAGE_GROUP)
     }
 
     pub(super) fn refresh_coupling(&mut self, cx: &mut Context<Self>) {

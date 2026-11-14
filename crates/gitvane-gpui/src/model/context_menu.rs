@@ -5,13 +5,16 @@ use shared_types::{
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
-use super::management::{ManagementPlan, apply_stash_plan, drop_stash_plan, pop_stash_plan};
+use super::management::{
+    ManagementConfirmation, ManagementPlan, apply_stash_plan, drop_stash_plan, pop_stash_plan,
+};
 use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
 use super::{IssueTarget, IssuesAction};
 use crate::copy;
 use crate::element_ids as ids;
+use crate::theme;
 
 const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
@@ -24,7 +27,6 @@ const TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG];
 const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
 const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
 const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
-const MAINLINE_STAGES: &[&str] = &[copy::PROMPT_REVERT_MAINLINE];
 const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
 
@@ -34,7 +36,7 @@ pub enum ContextTarget {
     Remote(BranchRef),
     Tag(String),
     Stash(StashEntry),
-    Commit { sha: String, parents: usize, summary: String, body: Option<String> },
+    Commit { sha: String, parents: Vec<String>, summary: String, body: Option<String> },
     WorkingFile { path: String, group: WorkingGroup },
     File { index: usize, path: String },
     Issue(IssueTarget),
@@ -187,6 +189,18 @@ impl ContextCommand {
         )
     }
 
+    fn warning(self) -> &'static str {
+        match self {
+            Self::Delete => copy::CONFIRM_WARNING_DELETE_BRANCH,
+            Self::DeleteTag => copy::CONFIRM_WARNING_DELETE_TAG,
+            Self::ResetHard => copy::CONFIRM_WARNING_RESET_HARD,
+            Self::DropCommit => copy::CONFIRM_WARNING_DROP_COMMIT,
+            Self::Revert => copy::CONFIRM_WARNING_REVERT,
+            Self::DropStash => copy::CONFIRM_WARNING_DROP_STASH,
+            _ => copy::CONFIRM_WARNING_GENERIC,
+        }
+    }
+
     fn prompt_stages(self) -> &'static [&'static str] {
         match self {
             Self::Rename => RENAME_STAGES,
@@ -196,7 +210,6 @@ impl ContextCommand {
             Self::CreateWorktree => WORKTREE_STAGES,
             Self::EditMessage => EDIT_MESSAGE_STAGES,
             Self::SetUpstream => UPSTREAM_STAGES,
-            Self::Revert => MAINLINE_STAGES,
             _ => NAME_STAGES,
         }
     }
@@ -322,9 +335,10 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
             vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
         }
         ContextTarget::Commit { parents, .. } => {
+            let parents = parents.len();
             let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
             let linear =
-                headed.or(needs(*parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR));
+                headed.or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR));
             vec![
                 item(C::SelectCommit, true),
                 item(C::CopySha, true),
@@ -337,12 +351,9 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 split(gated(C::EditMessage, headed)),
                 gated(
                     C::CherryPick,
-                    needs(*parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT),
+                    needs(parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT),
                 ),
-                gated(
-                    C::Revert,
-                    needs(*parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
-                ),
+                gated(C::Revert, needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT)),
                 gated(C::DropCommit, linear),
                 gated(C::MoveDown, linear),
                 gated(C::RebaseFromHere, headed),
@@ -420,6 +431,15 @@ pub fn effect(
     target: &ContextTarget,
     command: ContextCommand,
     head: Option<&BranchRef>,
+) -> Result<ContextEffect, OperationRefusal> {
+    effect_on_mainline(target, command, head, FIRST_MAINLINE_PARENT)
+}
+
+fn effect_on_mainline(
+    target: &ContextTarget,
+    command: ContextCommand,
+    head: Option<&BranchRef>,
+    mainline: u32,
 ) -> Result<ContextEffect, OperationRefusal> {
     use ContextCommand as C;
     match (target, command) {
@@ -515,7 +535,7 @@ pub fn effect(
             Ok(ContextEffect::Rebase { upstream: sha.clone(), head: head.target_sha.clone() })
         }
         (ContextTarget::Commit { sha, parents, .. }, C::CherryPick) => {
-            if *parents > SINGLE_PARENT_COUNT {
+            if parents.len() > SINGLE_PARENT_COUNT {
                 return Err(OperationRefusal::ActionUnsupported);
             }
             Ok(ContextEffect::Plan(cherry_pick_plan(sha)))
@@ -534,7 +554,7 @@ pub fn effect(
             },
         ),
         (ContextTarget::Commit { sha, parents, .. }, C::Revert) => {
-            if *parents == ROOT_PARENT_COUNT {
+            if parents.is_empty() {
                 return Err(OperationRefusal::RootCommit);
             }
             plan(
@@ -542,8 +562,8 @@ pub fn effect(
                 MutationOperation::RevertCommit {
                     request: RevertRequest {
                         commit_oid: sha.clone(),
-                        mainline_parent_index: (*parents > MERGE_PARENT_COUNT)
-                            .then_some(FIRST_MAINLINE_PARENT),
+                        mainline_parent_index: (parents.len() > MERGE_PARENT_COUNT)
+                            .then_some(mainline),
                     },
                 },
             )
@@ -561,16 +581,10 @@ pub fn effect(
     }
 }
 
-fn mainline_choice(parents: usize, answer: &str) -> Result<u32, OperationRefusal> {
-    let parent: u32 = answer.parse().map_err(|_| OperationRefusal::InvalidMainline)?;
-    let within = usize::try_from(parent).is_ok_and(|index| (1..=parents).contains(&index));
-    within.then_some(parent).ok_or(OperationRefusal::InvalidMainline)
-}
-
-fn reworded(subject: &str, body: Option<&str>) -> String {
+fn full_message(summary: &str, body: Option<&str>) -> String {
     match body.map(str::trim).filter(|body| !body.is_empty()) {
-        Some(body) => format!("{subject}{MESSAGE_BODY_SEPARATOR}{body}"),
-        None => subject.to_owned(),
+        Some(body) => format!("{summary}{MESSAGE_BODY_SEPARATOR}{body}"),
+        None => summary.to_owned(),
     }
 }
 
@@ -629,22 +643,9 @@ pub fn submit(
                 placement: WorktreePlacement::UserChosenPath,
             }
         }
-        (ContextTarget::Commit { sha, body, .. }, C::EditMessage) => {
-            MutationOperation::HistoryEdit {
-                edit: HistoryEdit::Reword {
-                    commit_oid: sha.clone(),
-                    message: reworded(name, body.as_deref()),
-                },
-            }
-        }
-        (ContextTarget::Commit { sha, parents, .. }, C::Revert) => {
-            MutationOperation::RevertCommit {
-                request: RevertRequest {
-                    commit_oid: sha.clone(),
-                    mainline_parent_index: Some(mainline_choice(*parents, name)?),
-                },
-            }
-        }
+        (ContextTarget::Commit { sha, .. }, C::EditMessage) => MutationOperation::HistoryEdit {
+            edit: HistoryEdit::Reword { commit_oid: sha.clone(), message: name.to_owned() },
+        },
         (ContextTarget::Commit { sha, .. }, C::CreateBranch) => MutationOperation::CreateBranch {
             request: BranchCreateRequest { branch_name: name.to_owned(), start_point: sha.clone() },
         },
@@ -663,8 +664,15 @@ struct Prompt {
 #[derive(Debug, Clone)]
 struct Open {
     target: ContextTarget,
-    confirming: Option<ContextCommand>,
+    confirm: Option<Confirmation>,
+    choosing_mainline: bool,
     prompt: Option<Prompt>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Confirmation {
+    command: ContextCommand,
+    mainline: u32,
 }
 
 #[derive(Debug, Default)]
@@ -672,34 +680,38 @@ pub struct ContextMenu {
     open: Option<Open>,
 }
 
-fn prompt_stages(target: &ContextTarget, command: ContextCommand) -> &'static [&'static str] {
-    match (target, command) {
-        (ContextTarget::Commit { parents, .. }, ContextCommand::Revert)
-            if *parents <= MERGE_PARENT_COUNT =>
-        {
-            NAME_STAGES
-        }
-        _ => command.prompt_stages(),
-    }
-}
-
 fn initial_text(target: &ContextTarget, command: ContextCommand, stage: usize) -> Option<String> {
     match (target, command, stage) {
         (ContextTarget::Branch(branch), ContextCommand::Rename, 0) => Some(branch.name.clone()),
         (ContextTarget::Branch(branch), ContextCommand::SetUpstream, 0) => branch.upstream.clone(),
-        (ContextTarget::Commit { summary, .. }, ContextCommand::EditMessage, 0) => {
-            Some(summary.clone())
-        }
-        (ContextTarget::Commit { .. }, ContextCommand::Revert, 0) => {
-            Some(FIRST_MAINLINE_PARENT.to_string())
+        (ContextTarget::Commit { summary, body, .. }, ContextCommand::EditMessage, 0) => {
+            Some(full_message(summary, body.as_deref()))
         }
         _ => None,
     }
 }
 
+fn is_merge(target: &ContextTarget) -> bool {
+    matches!(target, ContextTarget::Commit { parents, .. } if parents.len() > MERGE_PARENT_COUNT)
+}
+
+fn subject(target: &ContextTarget) -> String {
+    match target {
+        ContextTarget::Branch(branch) | ContextTarget::Remote(branch) => branch.name.clone(),
+        ContextTarget::Tag(name) => name.clone(),
+        ContextTarget::Stash(entry) => entry.message.clone(),
+        ContextTarget::Commit { sha, summary, .. } => copy::confirm_commit_subject(
+            &sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>(),
+            summary,
+        ),
+        ContextTarget::WorkingFile { path, .. } | ContextTarget::File { path, .. } => path.clone(),
+        ContextTarget::Issue(target) => target.issue_id.clone(),
+    }
+}
+
 impl ContextMenu {
     pub fn open(&mut self, target: ContextTarget) {
-        self.open = Some(Open { target, confirming: None, prompt: None });
+        self.open = Some(Open { target, confirm: None, choosing_mainline: false, prompt: None });
     }
 
     pub fn close(&mut self) {
@@ -714,8 +726,37 @@ impl ContextMenu {
         self.open.as_ref().map(|open| &open.target)
     }
 
-    pub fn confirming(&self) -> Option<ContextCommand> {
-        self.open.as_ref().and_then(|open| open.confirming)
+    pub fn confirmation(&self) -> Option<ManagementConfirmation> {
+        let open = self.open.as_ref()?;
+        let confirm = open.confirm?;
+        let subject = match (confirm.command, is_merge(&open.target)) {
+            (ContextCommand::Revert, true) => {
+                copy::confirm_mainline_subject(&subject(&open.target), confirm.mainline)
+            }
+            _ => subject(&open.target),
+        };
+        Some(ManagementConfirmation {
+            title: confirm.command.label(),
+            warning: confirm.command.warning(),
+            confirm: copy::CONFIRM_ACTION,
+            subject,
+        })
+    }
+
+    pub fn mainline_choices(&self) -> Option<&[String]> {
+        let open = self.open.as_ref().filter(|open| open.choosing_mainline)?;
+        match &open.target {
+            ContextTarget::Commit { parents, .. } => Some(parents),
+            _ => None,
+        }
+    }
+
+    pub fn awaiting_input(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.prompt.is_some() || open.confirm.is_some())
+    }
+
+    pub fn edits_message(&self) -> bool {
+        self.prompt().is_some_and(|(command, _)| command == ContextCommand::EditMessage)
     }
 
     pub fn prompt(&self) -> Option<(ContextCommand, Option<&str>)> {
@@ -726,7 +767,7 @@ impl ContextMenu {
     pub fn prompt_label(&self) -> Option<&'static str> {
         let open = self.open.as_ref()?;
         let prompt = open.prompt.as_ref()?;
-        prompt_stages(&open.target, prompt.command).get(prompt.answers.len()).copied()
+        prompt.command.prompt_stages().get(prompt.answers.len()).copied()
     }
 
     pub fn set_prompt_text(&mut self, text: String) {
@@ -736,7 +777,9 @@ impl ContextMenu {
     }
 
     pub fn cancel_prompt(&mut self) {
-        if let Some(open) = self.open.as_mut() {
+        if self.edits_message() || self.confirmation().is_some() {
+            self.open = None;
+        } else if let Some(open) = self.open.as_mut() {
             open.prompt = None;
         }
     }
@@ -749,16 +792,52 @@ impl ContextMenu {
         let Some(open) = self.open.as_mut() else {
             return Ok(None);
         };
-        if !prompt_stages(&open.target, command).is_empty() {
+        if !command.prompt_stages().is_empty() {
             let text = initial_text(&open.target, command, 0);
             open.prompt = Some(Prompt { command, answers: Vec::new(), text });
             return Ok(None);
         }
-        if command.destructive() && open.confirming != Some(command) {
-            open.confirming = Some(command);
+        if command == ContextCommand::Revert && is_merge(&open.target) {
+            open.choosing_mainline = true;
+            return Ok(None);
+        }
+        if command.destructive() {
+            open.confirm = Some(Confirmation { command, mainline: FIRST_MAINLINE_PARENT });
             return Ok(None);
         }
         let outcome = effect(&open.target, command, head)?;
+        self.open = None;
+        Ok(Some(outcome))
+    }
+
+    pub fn choose_mainline(&mut self, parent: u32) -> Result<(), OperationRefusal> {
+        let Some(open) = self.open.as_mut() else {
+            return Ok(());
+        };
+        let ContextTarget::Commit { parents, .. } = &open.target else {
+            return Err(OperationRefusal::ActionUnsupported);
+        };
+        let within =
+            usize::try_from(parent).is_ok_and(|index| (1..=parents.len()).contains(&index));
+        if !within {
+            return Err(OperationRefusal::InvalidMainline);
+        }
+        open.choosing_mainline = false;
+        open.confirm = Some(Confirmation { command: ContextCommand::Revert, mainline: parent });
+        Ok(())
+    }
+
+    pub fn confirm(
+        &mut self,
+        head: Option<&BranchRef>,
+    ) -> Result<Option<ContextEffect>, OperationRefusal> {
+        let Some(open) = self.open.as_mut() else {
+            return Ok(None);
+        };
+        let Some(confirm) = open.confirm else {
+            return Ok(None);
+        };
+        let outcome = effect_on_mainline(&open.target, confirm.command, head, confirm.mainline)?;
         self.open = None;
         Ok(Some(outcome))
     }
@@ -780,7 +859,7 @@ impl ContextMenu {
         let command = prompt.command;
         let mut answers = prompt.answers.clone();
         answers.push(answer);
-        if answers.len() < prompt_stages(&open.target, command).len() {
+        if answers.len() < command.prompt_stages().len() {
             prompt.text = initial_text(&open.target, command, answers.len());
             prompt.answers = answers;
             return Ok(None);
@@ -794,6 +873,8 @@ impl ContextMenu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextAction {
     Activate(ContextCommand),
+    ChooseMainline(u32),
+    Confirm,
     Submit,
     Cancel,
     Dismiss,

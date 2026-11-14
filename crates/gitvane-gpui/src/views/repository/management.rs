@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity, Window, div};
+use gpui::{App, AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, WeakEntity, Window, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
-    management_toolbar,
+    management_toolbar, submodule_inspector,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
@@ -129,6 +129,12 @@ impl RepositoryView {
             ManagementAction::OpenSubmodule(index) => {
                 if let Some(workdir) = self.management.submodule_workdir(index) {
                     cx.emit(RepositoryEvent::OpenSubmodule(self.path.join(workdir)));
+                }
+            }
+            ManagementAction::CloseInspection => self.management.close_inspection(),
+            ManagementAction::CopyOid(field) => {
+                if let Some(oid) = self.management.inspector_copy(field) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(oid));
                 }
             }
             ManagementAction::PullSubtree(index) => {
@@ -461,7 +467,9 @@ impl RepositoryView {
             .base_label()
             .filter(|_| tab == ManagementTab::BranchHealth)
             .map(|label| health_base_picker(label, self.management.base_choices(), &handler));
-        let form = self.management_form(window, cx);
+        let form = self.management_form(window, cx).or_else(|| {
+            (tab == ManagementTab::Submodules).then(|| self.submodule_inspector(&handler)).flatten()
+        });
         let form = match picker {
             Some(picker) => {
                 Some(div().flex().flex_col().min_w_0().gap_2().child(picker).children(form))
@@ -476,6 +484,12 @@ impl RepositoryView {
             &self.management.consequence_view(),
             &handler,
         ))
+    }
+
+    pub(super) fn submodule_inspector(&self, handler: &ManagementHandler) -> Option<Div> {
+        self.management
+            .submodule_inspector()
+            .map(|inspector| submodule_inspector(&inspector, handler))
     }
 
     fn form_spec(&self) -> Option<ManagementInput> {

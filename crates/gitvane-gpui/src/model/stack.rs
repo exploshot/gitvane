@@ -14,7 +14,7 @@ use workspace_runtime::graph_rows::{RailStyle, RowRail};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::times::relative_long;
-use crate::model::{LoadGate, ManagementConfirmation, short_oid, stack_rails};
+use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
 const MILLIS_PER_SECOND: i64 = 1000;
 
@@ -327,15 +327,9 @@ pub struct StackUpstreamNotice {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackInspectorField {
-    pub label: &'static str,
-    pub value: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackInspector {
     pub branch: String,
-    pub fields: Vec<StackInspectorField>,
+    pub fields: Vec<InspectorField>,
     pub position: String,
     pub can_previous: bool,
     pub can_next: bool,
@@ -1254,10 +1248,13 @@ impl StackModel {
             .iter()
             .find(|row| row.branch_name == node.branch_name)
             .map_or(copy::STACK_OUTCOME_UNKNOWN, |row| outcome_label(&row.outcome));
-        let mut fields =
-            vec![StackInspectorField { label: copy::STACK_FIELD_STATE, value: outcome.to_owned() }];
+        let mut fields = vec![InspectorField {
+            label: copy::STACK_FIELD_STATE,
+            value: outcome.to_owned(),
+            copy: None,
+        }];
         let mut push = |label: &'static str, value: Option<String>| {
-            fields.extend(value.map(|value| StackInspectorField { label, value }));
+            fields.extend(value.map(|value| InspectorField { label, value, copy: None }));
         };
         push(
             copy::STACK_FIELD_PARENT,

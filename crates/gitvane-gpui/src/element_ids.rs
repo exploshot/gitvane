@@ -1051,6 +1051,16 @@ pub const MANAGEMENT_INPUT_ID: &str = "management-input";
 pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
 pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
 pub const MANAGEMENT_REFRESH_ID: &str = "management-refresh";
+pub const SUBMODULE_INSPECTOR_SELECTOR: &str = "submodule-inspector";
+pub const SUBMODULE_INSPECTOR_CLOSE_ID: &str = "submodule-inspector-close";
+const SUBMODULE_INSPECTOR_COPY_PREFIX: &str = "submodule-inspector-copy-";
+const SUBMODULE_INSPECTOR_ACTION_PREFIX: &str = "submodule-inspector-action-";
+pub fn submodule_inspector_copy_id(field: usize) -> SharedString {
+    SharedString::from(format!("{SUBMODULE_INSPECTOR_COPY_PREFIX}{field}"))
+}
+pub fn submodule_inspector_action_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{SUBMODULE_INSPECTOR_ACTION_PREFIX}{slug}"))
+}
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_SQUASH_ID: &str = "management-squash";
 pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";

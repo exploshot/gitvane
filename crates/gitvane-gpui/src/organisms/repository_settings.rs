@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div};
+use gpui::{AnyElement, Div, SharedString, Stateful, div};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, SurfaceVariant, action_button, action_click, back_action, badge,
@@ -147,7 +147,13 @@ fn section(
 }
 
 pub fn settings_card(title: &'static str) -> Div {
-    surface(SurfaceVariant::Standard).p_4().gap_2().child(heading(title))
+    settings_card_with_action(title, None)
+}
+pub fn settings_card_with_action(title: &'static str, action: Option<Stateful<Div>>) -> Div {
+    surface(SurfaceVariant::Standard)
+        .p_4()
+        .gap_2()
+        .child(div().flex().items_center().justify_between().child(heading(title)).children(action))
 }
 
 pub fn repository_settings_panel(

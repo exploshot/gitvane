@@ -548,7 +548,10 @@ impl RepositoryView {
                 self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
                 self.management.set_worktrees(data.worktrees.clone());
-                self.management.set_submodules(data.submodules.clone());
+                let reinspect = self.management.set_submodules(data.submodules.clone());
+                if let Some(index) = reinspect {
+                    self.management_action(ManagementAction::InspectSubmodule(index), cx);
+                }
                 self.management.set_subtrees(data.subtrees.clone());
                 self.release.set_tags(&data.tags);
                 if self.management.tab() == Some(ManagementTab::Worktrees) {

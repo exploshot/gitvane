@@ -30,7 +30,7 @@ use crate::model::{
     StackEntry, StackFormKind, StackInspector, StackMode, StackModeTab, StackSections,
     StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
 };
-use crate::molecules::{action_row, empty_state, name_column, stack_card};
+use crate::molecules::{action_row, empty_state, inspector_field_row, name_column, stack_card};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -393,15 +393,7 @@ fn inspector_panel(inspector: &StackInspector, on_action: &StackHandler) -> Div 
         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(inspector.branch.clone()))
         .children(inspector.fields.iter().map(|field| {
             let id = stack_inspector_field_id(&field.label.to_lowercase().replace(' ', "-"));
-            div()
-                .debug_selector(move || id)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .text_sm()
-                .child(muted_text(field.label))
-                .child(div().truncate().child(field.value.clone()))
+            inspector_field_row(field.label, field.value.clone(), None).debug_selector(move || id)
         }))
         .child(stack_button(
             STACK_RESTACK_SUBTREE_ID,

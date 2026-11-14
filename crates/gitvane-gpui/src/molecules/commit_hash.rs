@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, icon, pressable, text_tooltip};
 use crate::copy;
@@ -18,6 +18,26 @@ pub struct CommitHash<'a> {
     pub copied: bool,
     pub on_reveal: &'a HashAction,
     pub on_copy: &'a HashAction,
+}
+
+pub fn hash_copy_button(
+    selector: SharedString,
+    sha: &str,
+    glyph: IconName,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    pressable(
+        div()
+            .debug_selector({
+                let selector = selector.clone();
+                move || selector.to_string()
+            })
+            .child(icon(glyph, theme::palette().text_muted)),
+        selector,
+        true,
+        on_click,
+    )
+    .tooltip(text_tooltip(copy::hash_copy_tooltip(sha)))
 }
 
 pub fn commit_hash(props: &CommitHash) -> Div {
@@ -59,20 +79,7 @@ pub fn commit_hash(props: &CommitHash) -> Div {
             )
             .tooltip(text_tooltip(copy::hash_reveal_tooltip(props.explanation, props.sha))),
         )
-        .child(
-            pressable(
-                div()
-                    .debug_selector({
-                        let selector = copy_selector.clone();
-                        move || selector.clone()
-                    })
-                    .child(icon(glyph, palette.text_muted)),
-                SharedString::from(copy_selector),
-                true,
-                copy_hash,
-            )
-            .tooltip(text_tooltip(copy::hash_copy_tooltip(props.sha))),
-        )
+        .child(hash_copy_button(SharedString::from(copy_selector), props.sha, glyph, copy_hash))
         .children(props.copied.then(|| {
             div()
                 .debug_selector(|| DETAIL_HASH_COPIED_SELECTOR.to_owned())

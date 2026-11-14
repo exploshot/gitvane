@@ -44,6 +44,7 @@ mod source_dialog;
 mod source_editor;
 mod stack;
 mod status_bar;
+mod submodule_inspector;
 mod summary_tabs;
 mod tab_strip;
 mod working_tree;
@@ -104,7 +105,7 @@ pub use repository_pull_requests::{
 };
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
-    RepositorySettingsHandler, repository_settings_panel, settings_card,
+    RepositorySettingsHandler, repository_settings_panel, settings_card, settings_card_with_action,
 };
 pub use repository_sidebar::{
     FetchRemote, SelectRef, SidebarActions, SidebarFrame, ToggleFolder, ToggleSection,
@@ -122,6 +123,7 @@ pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceEditor, source_editor};
 pub use stack::{StackHandler, stack_panel};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
+pub use submodule_inspector::submodule_inspector;
 pub use summary_tabs::summary_tabs;
 pub use tab_strip::{RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, tab_strip};
 pub use working_tree::{

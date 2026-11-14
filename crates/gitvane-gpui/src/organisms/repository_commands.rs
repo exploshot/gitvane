@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -47,7 +46,6 @@ pub struct ToolbarState<'a> {
     pub compact: bool,
     pub remote_host: Option<String>,
     pub open_menu: Option<ToolbarMenu>,
-    pub branch_form: Cell<Option<AnyElement>>,
     pub command_panel: Option<CommandPanelState<'a>>,
     pub shortcuts: &'a ShortcutRegistry,
     pub focus: &'a FocusRing,
@@ -201,6 +199,7 @@ fn menu_split(
     primary: Stateful<Div>,
     state: &ToolbarState,
     on_menu: &MenuHandler,
+    form: Option<AnyElement>,
 ) -> Div {
     let chevron = state.control(
         toolbar_action_id(menu.slug()),
@@ -210,7 +209,6 @@ fn menu_split(
         menu.enabled(state.readiness),
         action_click(on_menu, MenuAction::Toggle(menu)),
     );
-    let form = (menu == ToolbarMenu::Branch).then(|| state.branch_form.take()).flatten();
     let panel = form.or_else(|| (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu)));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
@@ -226,6 +224,7 @@ pub fn repository_toolbar_actions(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
     remotes: AnyElement,
+    branch_form: Option<AnyElement>,
 ) -> Div {
     let network = if state.compact {
         vec![
@@ -235,6 +234,7 @@ pub fn repository_toolbar_actions(
                     command_run_button(CommandKind::Fetch, state, handlers.command),
                     state,
                     handlers.menu,
+                    None,
                 ),
                 state,
                 handlers,
@@ -265,6 +265,7 @@ pub fn repository_toolbar_actions(
             toolbar_button(ToolbarAction::Branch, state, handlers.toolbar),
             state,
             handlers.menu,
+            branch_form,
         ))
         .child(toolbar_divider())
         .children(network)

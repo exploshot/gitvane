@@ -2106,7 +2106,7 @@ impl RepositoryView {
         match action {
             ToolbarAction::Refresh => self.reload(cx),
             ToolbarAction::Commit => self.focus_commit(cx),
-            ToolbarAction::Branch => self.open_branch_form(cx),
+            ToolbarAction::Branch => self.toggle_branch_form(cx),
             ToolbarAction::Settings => self.settings_action(
                 RepositorySettingsAction::Select(RepositorySettingsTab::General),
                 cx,
@@ -2114,10 +2114,14 @@ impl RepositoryView {
         }
     }
 
-    fn open_branch_form(&mut self, cx: &mut Context<Self>) {
-        self.close_panels();
-        self.switcher_menu = None;
-        self.management.open_branch_form();
+    fn toggle_branch_form(&mut self, cx: &mut Context<Self>) {
+        if self.management.branch_form_open() {
+            self.management.close_branch_form();
+        } else {
+            self.close_panels();
+            self.switcher_menu = None;
+            self.management.open_branch_form();
+        }
         cx.notify();
     }
 
@@ -2149,7 +2153,7 @@ impl RepositoryView {
                     MenuChoice::Operation(action) => self.operation_action(action, cx),
                     MenuChoice::Management(action) => self.management_action(action, cx),
                     MenuChoice::Command(action) => self.command_action(action, cx),
-                    MenuChoice::NewBranch => self.open_branch_form(cx),
+                    MenuChoice::NewBranch => self.toggle_branch_form(cx),
                     MenuChoice::CompareWithCurrent => self.compare_with_current(cx),
                 }
             }
@@ -2159,6 +2163,7 @@ impl RepositoryView {
 
     fn toggle_switcher(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
         self.toolbar_menu = None;
+        self.management.close_branch_form();
         self.switcher_search.clear();
         self.switcher_menu = (self.switcher_menu != Some(menu)).then_some(menu);
         cx.notify();
@@ -2532,7 +2537,6 @@ impl RepositoryView {
                 compact,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
-                branch_form: Cell::new(branch_form.flatten()),
                 command_panel: self.commands.open().and_then(|kind| match &self.state {
                     RepositoryState::Ready(data) => Some(CommandPanelState {
                         kind,
@@ -2548,6 +2552,7 @@ impl RepositoryView {
             },
             &ToolbarHandlers { toolbar: &toolbar, command: &command, remote: &remote, menu: &menu },
             remotes,
+            branch_form.flatten(),
         )
     }
 
@@ -3653,7 +3658,7 @@ impl RepositoryView {
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
         if subview == self.subview {
-            if self.overlay_open() {
+            if self.overlay_open() || self.management.branch_form_open() {
                 self.close_panels();
                 cx.notify();
             }

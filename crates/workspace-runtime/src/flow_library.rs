@@ -23,6 +23,10 @@ fn new_flow_id() -> Result<String> {
 }
 
 pub fn read_flow_file(path: &Path) -> Result<String> {
+    let regular = std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file());
+    if !regular {
+        return Err(flow_error(FlowRejection::FileUnreadable));
+    }
     let file = File::open(path).map_err(|_| flow_error(FlowRejection::FileUnreadable))?;
     let mut bytes = Vec::new();
     file.take(MAX_FLOW_YAML_BYTES as u64 + 1)

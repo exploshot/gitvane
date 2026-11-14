@@ -9,12 +9,19 @@ use crate::theme;
 const LINE_BREAK: char = '\n';
 const PASTE_KEY: &str = "v";
 
-pub fn is_paste(keystroke: &Keystroke) -> bool {
-    keystroke.key == PASTE_KEY && (keystroke.modifiers.platform || keystroke.modifiers.control)
-}
-
-pub fn pasted_text(text: &str, cx: &App) -> Option<String> {
-    cx.read_from_clipboard().and_then(|item| item.text()).map(|pasted| format!("{text}{pasted}"))
+pub fn pasted_text(text: &str, keystroke: &Keystroke, multiline: bool, cx: &App) -> Option<String> {
+    let is_paste =
+        keystroke.key == PASTE_KEY && (keystroke.modifiers.platform || keystroke.modifiers.control);
+    if !is_paste {
+        return None;
+    }
+    let pasted = cx.read_from_clipboard()?.text()?;
+    let accepted: String = if multiline {
+        pasted
+    } else {
+        pasted.chars().filter(|character| !character.is_control()).collect()
+    };
+    Some(format!("{text}{accepted}"))
 }
 
 pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool) -> Option<String> {

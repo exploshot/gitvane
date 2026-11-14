@@ -42,16 +42,14 @@ pub fn flow_header_actions(
     })
 }
 
-fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
-    div().child(
-        search_field(
-            FLOW_SEARCH_ID,
-            model.query(),
-            copy::FLOWS_SEARCH_PLACEHOLDER,
-            model.focused() == Some(FlowField::Search),
-        )
-        .on_click(action_click(on_action, FlowAction::Focus(FlowField::Search))),
+fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Stateful<Div> {
+    search_field(
+        FLOW_SEARCH_ID,
+        model.query(),
+        copy::FLOWS_SEARCH_PLACEHOLDER,
+        model.focused() == Some(FlowField::Search),
     )
+    .on_click(action_click(on_action, FlowAction::Focus(FlowField::Search)))
 }
 
 fn cancel_button(action: FlowAction, on_action: &ActionHandler<FlowAction>) -> Stateful<Div> {

@@ -288,8 +288,8 @@ impl AccountForm {
         self.focus.set(Some(AccountField::Token));
     }
 
-    pub fn cancel_edit(&mut self) {
-        *self = Self::default();
+    pub fn close(&mut self) {
+        *self = Self { visibility: Visibility::Closed, ..Self::default() };
     }
 
     pub fn editing(&self) -> Option<&str> {
@@ -319,6 +319,8 @@ impl AccountForm {
 
     pub fn connect_tracker(&mut self) {
         self.select_kind(IntegrationKind::YouTrack);
+        self.base_url.clear();
+        self.email.clear();
     }
 
     pub fn kind_label(&self) -> &'static str {

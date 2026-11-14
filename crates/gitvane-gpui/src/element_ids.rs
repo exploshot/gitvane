@@ -1030,6 +1030,7 @@ pub const LAYER_REFRESH_ID: &str = "layer-refresh";
 pub const ACCOUNT_SCOPE_ID: &str = "account-scope";
 pub const ACCOUNT_KIND_ID: &str = "account-kind";
 pub const ACCOUNT_CONNECT_TRACKER_ID: &str = "account-connect-tracker";
+pub const ACCOUNT_TRACKERS_EMPTY_SELECTOR: &str = "account-trackers-empty";
 pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
 pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
 pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";

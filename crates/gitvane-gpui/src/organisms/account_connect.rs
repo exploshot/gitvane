@@ -10,7 +10,8 @@ use crate::element_ids::{
     ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR,
     ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID,
     ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR,
-    ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID, account_field_id,
+    ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID, ACCOUNT_TRACKERS_EMPTY_SELECTOR,
+    account_field_id,
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
@@ -18,7 +19,8 @@ use crate::model::{
     token_kind_text,
 };
 use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, label_actions_row, labeled_input, select_row,
+    FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, empty_state, label_actions_row, labeled_input,
+    select_row,
 };
 
 const TRUSTED_ROOT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -273,6 +275,10 @@ pub fn account_connect(
     let header = label_actions_row(copy::ACCOUNT_ADVANCED, [toggle.into_any_element()]);
     let body = visible.then(|| connection_form(form, on_action));
     div().flex().flex_col().gap_3().pb_4().children(panel).child(header).children(body)
+}
+
+pub fn tracker_empty_line() -> Div {
+    empty_state(copy::ACCOUNT_TRACKERS_EMPTY, None, ACCOUNT_TRACKERS_EMPTY_SELECTOR)
 }
 
 pub fn tracker_connect(

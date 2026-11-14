@@ -329,6 +329,10 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
     saved.chain(unavailable).collect()
 }
 
+pub fn has_trackers(rows: &[ManagedRow]) -> bool {
+    rows.iter().any(|row| row.id.starts_with(TRACKER_ROW_PREFIX))
+}
+
 pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
     trackers
         .iter()

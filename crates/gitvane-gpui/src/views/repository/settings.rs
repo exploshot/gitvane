@@ -196,7 +196,8 @@ impl RepositoryView {
             repository_name(&self.path).map(SharedString::from),
             self.settings.body(context).as_ref(),
             self.settings.confirmation(),
-            self.integrations_sections(cx).or_else(|| self.submodule_sections(window, cx)),
+            self.integrations_sections(&data.remotes, cx)
+                .or_else(|| self.submodule_sections(window, cx)),
             &self.settings_handler(cx),
         ))
     }

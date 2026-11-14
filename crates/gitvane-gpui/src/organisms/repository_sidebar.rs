@@ -102,7 +102,7 @@ fn header(
         prefix,
         index,
         section.kind.title(),
-        section.row_count().to_string(),
+        section.count_label(),
         expanded,
         move |_, _, cx| toggle(kind, cx),
     )
@@ -133,7 +133,7 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
     let viewport_top = f32::from(frame.scroll.bounds().origin.y);
     let sticky = sticky_section(&tops, viewport_top, theme::SECTION_HEADER_HEIGHT_PX)?;
     let entry = frame.sections.get(sticky.index)?;
-    let expanded = !frame.collapsed_sections.contains(&entry.kind);
+    let expanded = entry.expanded(frame.collapsed_sections);
     Some(
         div()
             .absolute()
@@ -213,7 +213,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
             .overflow_hidden()
             .child(scroll_body(frame.scroll).pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)).children(
                 frame.sections.iter().enumerate().map(|(index, entry)| {
-                    let expanded = !frame.collapsed_sections.contains(&entry.kind);
+                    let expanded = entry.expanded(frame.collapsed_sections);
                     section(index, entry, expanded, frame, actions)
                 }),
             ))

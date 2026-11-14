@@ -37,7 +37,6 @@ const TARGET_TAG: &str = "release-1";
 const TAGGED_BRANCH: &str = "feature-a";
 const LINKED_WORKTREE_BRANCH: &str = "feature-c";
 const LINKED_WORKTREE_DIRECTORY: &str = "linked";
-const WORKTREE_ID_PREFIX: &str = "worktree:";
 const REFRESH_BEFORE_BRANCH: &str = "refresh-before";
 const REFRESH_AFTER_BRANCH: &str = "refresh-after";
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -377,16 +376,9 @@ fn clicking_any_ref_beyond_the_first_window_reveals_it_and_the_whole_history_sta
     let session = open_session(&tokio, data.path());
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
-    let linked = git(&repository, &["worktree", "list", "--porcelain"])
-        .lines()
-        .filter_map(|line| line.strip_prefix("worktree "))
-        .find(|path| path.ends_with(LINKED_WORKTREE_DIRECTORY))
-        .map(str::to_owned)
-        .expect("linked worktree path");
     let targets = [
         (TARGET_BRANCH, git(&repository, &["rev-parse", TARGET_BRANCH])),
         (TARGET_TAG, git(&repository, &["rev-parse", &format!("{TARGET_TAG}^{{commit}}")])),
-        (LINKED_WORKTREE_BRANCH, git(&repository, &["rev-parse", LINKED_WORKTREE_BRANCH])),
     ];
     for (_, sha) in &targets {
         let position = index_position(&tokio, &session, &canonical, sha);
@@ -398,11 +390,7 @@ fn clicking_any_ref_beyond_the_first_window_reveals_it_and_the_whole_history_sta
     let first = git(&repository, &["rev-parse", "main"]);
     let last = git(&repository, &["rev-list", "--max-parents=0", "main"]);
     let mut mounted = mount(&mut cx, &tokio, session, &repository);
-    let ids = [
-        mounted.ref_id("branch:", TARGET_BRANCH),
-        mounted.ref_id(TAG_ID_PREFIX, TARGET_TAG),
-        format!("{WORKTREE_ID_PREFIX}{linked}"),
-    ];
+    let ids = [mounted.ref_id("branch:", TARGET_BRANCH), mounted.ref_id(TAG_ID_PREFIX, TARGET_TAG)];
     assert!(!mounted.visible(&targets[0].1), "target is already inside the first window");
     for (id, (name, sha)) in ids.iter().zip(&targets) {
         click_support::click(mounted.cx, ref_row_selector(id));

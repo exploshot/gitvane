@@ -62,6 +62,7 @@ pub struct DashboardView {
     search_focus: FocusHandle,
     reopening: HashSet<String>,
     status_job: Option<u64>,
+    user_refresh: bool,
     opening: usize,
     menu_open: Option<String>,
     reported_failure: Option<String>,
@@ -104,6 +105,7 @@ impl DashboardView {
             search_focus: cx.focus_handle(),
             reopening: HashSet::new(),
             status_job: None,
+            user_refresh: true,
             opening: 0,
             menu_open: None,
             reported_failure: None,
@@ -216,7 +218,8 @@ impl DashboardView {
 
     fn track_status_job(&mut self, cx: &mut Context<Self>) {
         match (self.snapshot.checking(), self.status_job) {
-            (true, None) => {
+            (true, None) if self.user_refresh => {
+                self.user_refresh = false;
                 let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_CHECKING_STATUS, cx));
                 self.status_job = Some(id);
             }
@@ -228,7 +231,7 @@ impl DashboardView {
                     self.report(copy::JOB_UNTRACKED, Some(error.to_string()), cx);
                 }
             }
-            (true, Some(_)) | (false, None) => {}
+            (true, _) | (false, None) => {}
         }
     }
 

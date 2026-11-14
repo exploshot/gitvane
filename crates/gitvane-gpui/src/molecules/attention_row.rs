@@ -45,7 +45,6 @@ pub fn attention_row(
                 ),
         )
         .children(item.stale.then(|| badge(copy::ATTENTION_STALE, BadgeTone::Warning)))
-        .children(item.checking.then(|| badge(copy::CHECKING, BadgeTone::Neutral)))
         .child(div().debug_selector(move || action_selector).child(action_button(
             action_id,
             item.button,

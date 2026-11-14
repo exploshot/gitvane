@@ -57,8 +57,8 @@ fn data_cells(body: &RowBody, path: &str) -> Div {
 
 fn checked_line(row: &RowView) -> String {
     match &row.body {
-        _ if row.actions.current => copy::OPEN_TAB.to_owned(),
         RowBody::Ready(summary) | RowBody::Stale(summary) => copy::checked_at(&summary.checked_at),
+        _ if row.actions.current => copy::OPEN_TAB.to_owned(),
         RowBody::Loading | RowBody::Unavailable(_) | RowBody::RemoteClosed => {
             copy::UNKNOWN.to_owned()
         }

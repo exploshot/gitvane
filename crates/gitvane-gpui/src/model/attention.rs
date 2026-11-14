@@ -14,7 +14,6 @@ pub struct AttentionView {
     pub button: &'static str,
     pub kind: AttentionActionKind,
     pub stale: bool,
-    pub checking: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +66,6 @@ fn item_view(item: &AttentionItem, row: &DashboardRow) -> AttentionView {
         button,
         kind: attention_action_kind(item),
         stale: item.stale,
-        checking: item.checking,
     }
 }
 

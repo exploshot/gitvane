@@ -9,7 +9,6 @@ pub const CURRENT: &str = "Current";
 pub const REOPEN: &str = "Reopen";
 pub const REMOVE_RECENT: &str = "Remove from recents";
 pub const UNDO_REMOVE: &str = "Undo";
-pub const CHECKING: &str = "Checking status…";
 pub const CLEAN: &str = "Working tree is clean.";
 pub const DETACHED_HEAD: &str = "Detached HEAD";
 pub const UNBORN_HEAD: &str = "No commits yet";
@@ -84,8 +83,8 @@ pub fn last_opened(date: &str) -> String {
     format!("Last opened {date}")
 }
 
-pub fn status_filter_pill(count: usize) -> String {
-    format!("{STATUS_FILTER}{SEPARATOR}{count}")
+pub fn filter_pill(label: &str, count: usize) -> String {
+    format!("{label}{SEPARATOR}{count}")
 }
 
 pub fn checked_at(time: &str) -> String {

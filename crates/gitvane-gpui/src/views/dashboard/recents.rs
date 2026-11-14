@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, div, px};
 use workspace_runtime::dashboard::RowFailureSource;
@@ -54,17 +56,23 @@ impl DashboardView {
     fn render_scope_strip(&self, cx: &Context<Self>) -> Option<Div> {
         let status_scope = self.filter().scope == RecentScope::StatusIssues;
         let attention_view = self.filter().view == ViewFilter::Attention;
-        let count = if status_scope {
-            self.model.status_issue_count
+        let (label, count) = if status_scope {
+            (copy::STATUS_FILTER, self.model.status_issue_count)
         } else {
-            self.model.groups.iter().map(|group| group.items.len()).sum()
+            let paths: HashSet<&str> = self
+                .model
+                .groups
+                .iter()
+                .flat_map(|group| group.items.iter().map(|item| item.path.as_str()))
+                .collect();
+            (copy::SUMMARY_ATTENTION, paths.len())
         };
         (status_scope || attention_view).then(|| {
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(badge(copy::status_filter_pill(count), BadgeTone::Warning))
+                .child(badge(copy::filter_pill(label, count), BadgeTone::Warning))
                 .child(div().debug_selector(|| SCOPE_CLEAR_SELECTOR.to_owned()).child(text_action(
                     SCOPE_CLEAR_ID,
                     copy::CLEAR_STATUS_FILTER,
@@ -87,7 +95,10 @@ impl DashboardView {
                 REFRESH_ACTION_ID,
                 copy::REFRESH,
                 !refreshing,
-                cx.listener(|this, _: &ClickEvent, _, _| this.runtime.refresh()),
+                cx.listener(|this, _: &ClickEvent, _, _| {
+                    this.user_refresh = true;
+                    this.runtime.refresh();
+                }),
             ))
         })
     }

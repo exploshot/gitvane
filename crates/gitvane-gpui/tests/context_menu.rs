@@ -1,8 +1,10 @@
 use gitvane_gpui::model::{
-    CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget, Listing,
-    OperationRefusal, RepositoryData, effect, items,
+    CommandKind, CommitInspection, ContextCommand, ContextEffect, ContextMenu, ContextTarget,
+    Listing, OperationRefusal, RepositoryData, effect, items,
 };
-use shared_types::{BranchRef, RefKind, ResetMode, StashEntry, SubmoduleListing, SubtreeListing};
+use shared_types::{
+    BranchRef, ContextTargetState, RefKind, ResetMode, StashEntry, SubmoduleListing, SubtreeListing,
+};
 use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -91,6 +93,16 @@ fn commit(parents: usize) -> ContextTarget {
         parents: (0..parents).map(|index| format!("parent-{index}")).collect(),
         summary: String::new(),
         body: None,
+        inspection: CommitInspection::Ready(ContextTargetState {
+            rewrite_reachable: true,
+            interactive_rebase_range: false,
+            replay_blocked: false,
+            has_parent: true,
+            has_older_neighbor: true,
+            branch_merged: None,
+            branch_merge_target: None,
+            branch_checked_out: None,
+        }),
     }
 }
 

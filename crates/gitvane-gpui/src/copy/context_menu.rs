@@ -55,6 +55,12 @@ pub const MENU_REASON_NOT_CURRENT_BRANCH: &str = "Only the current branch";
 pub const MENU_REASON_NO_CURRENT_BRANCH: &str = "No current branch";
 pub const MENU_REASON_NOT_LINEAR: &str = "Needs a single-parent commit";
 pub const MENU_REASON_ROOT_COMMIT: &str = "A root commit has no parent";
+pub const MENU_REASON_OUTSIDE_HEAD: &str =
+    "This commit is not reachable from the current checked-out branch.";
+pub const MENU_REASON_INSPECTING: &str = "Checking this commit";
+pub const MENU_REASON_INSPECT_FAILED: &str = "This commit could not be checked";
+pub const MENU_REASON_NO_OLDER_NEIGHBOR: &str = "There is no older commit to move below";
+pub const CONTEXT_INSPECT_FAILED: &str = "Could not check the commit";
 pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
 
 pub const PROMPT_RENAME: &str = "New branch name";

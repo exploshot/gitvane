@@ -1,7 +1,8 @@
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
-    BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, HistoryEdit, PatchApplyRequest,
-    ResetMode, ResetRequest, RevertRequest, StashEntry, TagAnnotation, TagCreateRequest,
+    BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, ContextTargetState, HistoryEdit,
+    PatchApplyRequest, ResetMode, ResetRequest, RevertRequest, StashEntry, TagAnnotation,
+    TagCreateRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -15,6 +16,7 @@ use super::working_tree::WorkingGroup;
 use super::{IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RepositorySurface};
 use crate::copy;
 use crate::element_ids as ids;
+use crate::shortcuts::{STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
 use crate::theme;
 
 const FIRST_MAINLINE_PARENT: u32 = 1;
@@ -32,17 +34,45 @@ const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
 
 #[derive(Debug, Clone)]
+pub enum CommitInspection {
+    Inspecting,
+    Failed,
+    Ready(ContextTargetState),
+}
+
+#[derive(Debug, Clone)]
 pub enum ContextTarget {
     Branch(BranchRef),
     Remote(BranchRef),
     Tag(String),
     Stash(StashEntry),
-    Commit { sha: String, parents: Vec<String>, summary: String, body: Option<String> },
-    WorkingFile { path: String, group: WorkingGroup },
-    File { index: usize, path: String },
+    Commit {
+        sha: String,
+        parents: Vec<String>,
+        summary: String,
+        body: Option<String>,
+        inspection: CommitInspection,
+    },
+    WorkingFile {
+        path: String,
+        group: WorkingGroup,
+    },
+    File {
+        index: usize,
+        path: String,
+    },
     Issue(IssueTarget),
-    Worktree { index: usize, path: String, has_branch: bool, locked: bool, current: bool },
-    Header { name: String, tags: Option<usize> },
+    Worktree {
+        index: usize,
+        path: String,
+        has_branch: bool,
+        locked: bool,
+        current: bool,
+    },
+    Header {
+        name: String,
+        tags: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +241,18 @@ impl ContextCommand {
             Self::ManageWorktrees => ids::CONTEXT_SLUG_MANAGE_WORKTREES,
             Self::RefreshSubmodules => ids::CONTEXT_SLUG_REFRESH_SUBMODULES,
         }
+    }
+
+    pub fn shortcut_id(self) -> Option<&'static str> {
+        match self {
+            Self::StageFile => Some(STAGE_SELECTED_ID),
+            Self::UnstageFile => Some(UNSTAGE_SELECTED_ID),
+            _ => None,
+        }
+    }
+
+    pub fn danger(self) -> bool {
+        self.destructive() || self == Self::PurgeHistory
     }
 
     pub fn destructive(self) -> bool {
@@ -409,11 +451,24 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         ContextTarget::Issue(_) => {
             vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
         }
-        ContextTarget::Commit { parents, .. } => {
+        ContextTarget::Commit { parents, inspection, .. } => {
             let parents = parents.len();
             let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
+            let (inspected, movable) = match inspection {
+                CommitInspection::Inspecting => {
+                    (Some(copy::MENU_REASON_INSPECTING), Some(copy::MENU_REASON_INSPECTING))
+                }
+                CommitInspection::Failed => {
+                    (Some(copy::MENU_REASON_INSPECT_FAILED), Some(copy::MENU_REASON_INSPECT_FAILED))
+                }
+                CommitInspection::Ready(state) => (
+                    needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD),
+                    needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR),
+                ),
+            };
+            let rewritable = headed.or(inspected);
             let linear =
-                headed.or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR));
+                rewritable.or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR));
             vec![
                 item(C::SelectCommit, true),
                 item(C::CopySha, true),
@@ -423,14 +478,14 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 gated(C::ResetSoft, headed),
                 gated(C::ResetMixed, headed),
                 gated(C::ResetHard, headed),
-                split(gated(C::EditMessage, headed)),
+                split(gated(C::EditMessage, rewritable)),
                 gated(
                     C::CherryPick,
                     needs(parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT),
                 ),
                 gated(C::Revert, needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT)),
                 gated(C::DropCommit, linear),
-                gated(C::MoveDown, linear),
+                gated(C::MoveDown, linear.or(movable)),
                 gated(C::RebaseFromHere, headed),
                 item(C::ApplyPatch, true),
                 item(C::CreatePatch, true),
@@ -441,17 +496,18 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         }
         ContextTarget::WorkingFile { group, .. } => {
             let stage = if *group == WorkingGroup::Staged { C::UnstageFile } else { C::StageFile };
-            let mut menu =
-                vec![item(stage, true), item(C::OpenDiff, true), item(C::CopyPath, true)];
-            if group.edits_source() {
-                menu.push(item(C::IgnoreFile, true));
-            }
-            menu.extend([
-                split(item(C::OpenDefault, true)),
-                item(C::RevealFile, true),
-                split(item(C::PurgeHistory, true)),
-            ]);
-            menu
+            let ignorable = group.edits_source();
+            let open_default = ContextItem { separated: !ignorable, ..item(C::OpenDefault, true) };
+            [
+                item(C::OpenDiff, true),
+                item(C::CopyPath, true),
+                item(C::PurgeHistory, true),
+                item(stage, true),
+            ]
+            .into_iter()
+            .chain(ignorable.then(|| split(item(C::IgnoreFile, true))))
+            .chain([open_default, item(C::RevealFile, true)])
+            .collect()
         }
         ContextTarget::Header { tags, .. } => {
             let release = match tags {
@@ -831,6 +887,7 @@ struct Confirmation {
 #[derive(Debug, Default)]
 pub struct ContextMenu {
     open: Option<Open>,
+    generation: u64,
 }
 
 fn initial_text(target: &ContextTarget, command: ContextCommand, stage: usize) -> Option<String> {
@@ -866,7 +923,23 @@ fn subject(target: &ContextTarget) -> String {
 }
 
 impl ContextMenu {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn resolve_inspection(&mut self, generation: u64, resolved: CommitInspection) {
+        if generation != self.generation {
+            return;
+        }
+        if let Some(ContextTarget::Commit { inspection, .. }) =
+            self.open.as_mut().map(|open| &mut open.target)
+        {
+            *inspection = resolved;
+        }
+    }
+
     pub fn open(&mut self, target: ContextTarget) {
+        self.generation += 1;
         self.open = Some(Open { target, confirm: None, choosing_mainline: false, prompt: None });
     }
 

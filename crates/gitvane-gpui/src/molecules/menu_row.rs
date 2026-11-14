@@ -10,9 +10,17 @@ use crate::theme;
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
 
-fn menu_body(label: impl Into<SharedString>, destructive: bool) -> Div {
+fn menu_body(label: impl IntoElement, destructive: bool) -> Div {
     let color = if destructive { theme::palette().danger } else { theme::palette().text };
-    div().px_3().py_1().text_sm().text_color(rgb(color)).child(label.into())
+    div().px_3().py_1().text_sm().text_color(rgb(color)).child(label)
+}
+
+fn shortcut_label(label: SharedString, shortcut: Option<SharedString>) -> Div {
+    div().flex().justify_between().gap_3().child(label).children(
+        shortcut.map(|chord| {
+            div().text_xs().text_color(rgb(theme::palette().text_secondary)).child(chord)
+        }),
+    )
 }
 
 pub fn menu_row(
@@ -22,7 +30,7 @@ pub fn menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(menu_body(label, destructive), id, enabled, on_click)
+    pressable(menu_body(label.into(), destructive), id, enabled, on_click)
 }
 
 pub fn disabled_reason(reason: impl Into<SharedString>) -> Div {
@@ -33,12 +41,14 @@ pub fn reason_menu_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     reason: Option<SharedString>,
+    shortcut: Option<SharedString>,
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let enabled = reason.is_none();
     pressable(
-        menu_body(label, destructive).children(reason.map(disabled_reason)),
+        menu_body(shortcut_label(label.into(), shortcut), destructive)
+            .children(reason.map(disabled_reason)),
         id,
         enabled,
         on_click,

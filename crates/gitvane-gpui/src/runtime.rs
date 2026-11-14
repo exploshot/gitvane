@@ -1626,10 +1626,20 @@ impl RepositoryRuntime {
     pub fn message_insights(&self, path: PathBuf) -> RuntimeFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session
-                .read(path, ReadOperation::MessageInsights { message: None })
-                .await?
-                .into_message_insights()
+            let mut attempt = 0;
+            loop {
+                let insights = session
+                    .read(path.clone(), ReadOperation::MessageInsights { message: None })
+                    .await?
+                    .into_message_insights()?;
+                if insights.availability != shared_types::MessageAvailability::Indexing
+                    || attempt >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                {
+                    return Ok(insights);
+                }
+                attempt += 1;
+                tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
+            }
         })
     }
 

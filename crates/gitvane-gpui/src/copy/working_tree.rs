@@ -44,6 +44,10 @@ pub const DISCARD_FAILED: &str = "Could not discard the changes";
 pub const COMMIT_FAILED: &str = "Could not create the commit";
 pub const HUNK_NOT_ACTIONABLE: &str = "This hunk cannot be staged or discarded";
 pub const DISCARD_TITLE: &str = "Discard this hunk?";
+pub const DISCARD_LINES_TITLE: &str = "Discard selected lines?";
+pub const DISCARD_LINES_WARNING: &str =
+    "The selected lines are removed from the working tree and cannot be recovered.";
+pub const WORKING_FILTER_CLEAR: &str = "Clear filter";
 pub const DISCARD_WARNING: &str =
     "The changes in this hunk are removed from the working tree and cannot be recovered.";
 pub const COMPOSER_TITLE: &str = "Commit";
@@ -71,6 +75,14 @@ pub const JOB_LOADING_IDENTITY: &str = "Loading commit identity";
 
 pub fn staged_count_line(count: usize) -> String {
     if count == 1 { format!("{count} file staged") } else { format!("{count} files staged") }
+}
+
+pub fn discard_lines_selected(count: usize) -> String {
+    if count == 1 { format!("{count} line selected") } else { format!("{count} lines selected") }
+}
+
+pub fn filter_count(matched: usize, total: usize) -> String {
+    format!("{matched} / {total}")
 }
 
 pub fn group_count(label: &str, count: usize) -> String {

@@ -11,9 +11,9 @@ use shared_types::{
 
 use super::detail::StatusCode;
 use crate::copy;
-use crate::model::LoadGate;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
+use crate::model::{ConsequenceView, LoadGate, ManagementConfirmation};
 use crate::theme;
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
@@ -186,7 +186,38 @@ pub(super) fn current_path(old_path: &Option<String>, new_path: &Option<String>)
 #[derive(Debug, Clone)]
 pub struct DiscardTarget {
     pub subject: String,
+    pub header: String,
     pub selection: HunkSelection,
+}
+
+impl DiscardTarget {
+    pub fn selected_lines(&self) -> Option<usize> {
+        match &self.selection.lines {
+            HunkLineSelection::Lines { line_indices } => Some(line_indices.len()),
+            HunkLineSelection::WholeHunk => None,
+        }
+    }
+
+    pub fn confirmation(&self) -> ManagementConfirmation {
+        let lines = self.selected_lines().is_some();
+        ManagementConfirmation {
+            title: if lines { copy::DISCARD_LINES_TITLE } else { copy::DISCARD_TITLE },
+            warning: if lines { copy::DISCARD_LINES_WARNING } else { copy::DISCARD_WARNING },
+            confirm: if lines { copy::ACTION_DISCARD_LINES } else { copy::ACTION_DISCARD },
+            subject: self.subject.clone(),
+        }
+    }
+
+    pub fn consequence(&self) -> ConsequenceView {
+        let count = self.selected_lines().map(copy::discard_lines_selected);
+        ConsequenceView {
+            lines: std::iter::once(self.header.clone())
+                .chain(count)
+                .map(SharedString::from)
+                .collect(),
+            ..ConsequenceView::none()
+        }
+    }
 }
 
 fn file_title(file: &DiffFile) -> String {
@@ -452,8 +483,9 @@ impl DiffModel {
 
     pub fn discard_target(&self, file: usize, hunk: usize) -> Option<DiscardTarget> {
         let selection = self.hunk_selection(file, hunk)?;
-        let subject = file_title(self.files.get(file)?);
-        Some(DiscardTarget { subject, selection })
+        let entry = self.files.get(file)?;
+        let header = entry.hunks.get(hunk)?.header.trim_end().to_owned();
+        Some(DiscardTarget { subject: file_title(entry), header, selection })
     }
 
     pub fn begin(&mut self, subject: &str) -> u64 {

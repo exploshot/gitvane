@@ -149,15 +149,9 @@ impl SettingsGroup {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CategoryEntry {
-    pub category: SettingCategory,
-    pub count: usize,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsPage<'a> {
-    pub categories: Vec<CategoryEntry>,
+    pub categories: Vec<SettingCategory>,
     pub pages: Vec<ManagedPage>,
     pub selected: Option<SettingCategory>,
     pub rows: Vec<&'a SettingRow>,
@@ -358,11 +352,10 @@ impl SettingsModel {
 
     pub fn page(&self) -> SettingsPage<'_> {
         let matching = &self.matching;
-        let mut categories: Vec<CategoryEntry> = Vec::new();
+        let mut categories: Vec<SettingCategory> = Vec::new();
         for descriptor in matching {
-            match categories.iter_mut().find(|entry| entry.category == descriptor.category) {
-                Some(entry) => entry.count += 1,
-                None => categories.push(CategoryEntry { category: descriptor.category, count: 1 }),
+            if !categories.contains(&descriptor.category) {
+                categories.push(descriptor.category);
             }
         }
         let needle = self.query.to_lowercase();
@@ -372,18 +365,14 @@ impl SettingsModel {
             }
             SettingScope::Repository => Vec::new(),
         };
-        if !signing.is_empty() {
-            match categories.iter_mut().find(|entry| entry.category == SettingCategory::Git) {
-                Some(entry) => entry.count += signing.len(),
-                None => categories
-                    .push(CategoryEntry { category: SettingCategory::Git, count: signing.len() }),
-            }
+        if !signing.is_empty() && !categories.contains(&SettingCategory::Git) {
+            categories.push(SettingCategory::Git);
         }
         let selected = categories
             .iter()
-            .find(|entry| Some(entry.category) == self.category)
+            .find(|category| Some(**category) == self.category)
             .or_else(|| categories.first())
-            .map(|entry| entry.category);
+            .copied();
         let rows = match &self.state {
             SettingsState::Loaded(document) => document
                 .rows(self.scope)

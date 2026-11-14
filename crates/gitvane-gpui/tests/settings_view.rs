@@ -105,11 +105,9 @@ fn model(repository: Option<&RepositorySettings>) -> SettingsModel {
 fn visit_every_category(model: &mut SettingsModel) -> Vec<SettingRow> {
     let mut rows = Vec::new();
     let categories = model.page().categories;
-    for entry in categories {
-        model.select(entry.category);
-        let page = model.page();
-        assert_eq!(page.rows.len(), entry.count);
-        rows.extend(page.rows.into_iter().cloned());
+    for category in categories {
+        model.select(category);
+        rows.extend(model.page().rows.into_iter().cloned());
     }
     rows
 }
@@ -469,7 +467,14 @@ fn cached_matches_follow_scope_and_query_changes() {
             .count()
     };
     let total = |model: &mut SettingsModel| {
-        model.page().categories.iter().map(|entry| entry.count).sum::<usize>()
+        let categories = model.page().categories;
+        categories
+            .into_iter()
+            .map(|category| {
+                model.select(category);
+                model.page().rows.len()
+            })
+            .sum::<usize>()
     };
     let global_all = expected(SettingScope::Global, "");
     assert_eq!(total(&mut model), global_all);
@@ -697,10 +702,9 @@ fn search_matches_category_names() {
         .count();
     assert!(in_category > 0);
     model.set_query(label.to_uppercase());
-    let page = model.page();
-    let entry =
-        page.categories.iter().find(|entry| entry.category == category).expect("category listed");
-    assert_eq!(entry.count, in_category);
+    assert!(model.page().categories.contains(&category));
+    model.select(category);
+    assert_eq!(model.page().rows.len(), in_category);
 }
 
 #[test]
@@ -762,18 +766,10 @@ fn signing_rows_carry_global_values_and_the_effective_source() {
 
 fn signing_rows_join_the_git_category_and_follow_the_query() {
     let mut model = model(None);
-    let git_count = |model: &SettingsModel| {
-        model
-            .page()
-            .categories
-            .iter()
-            .find(|entry| entry.category == SettingCategory::Git)
-            .map(|entry| entry.count)
-    };
-    let before = git_count(&model).expect("git descriptors");
-    model.set_signing(signing_rows(&signing_settings()));
-    assert_eq!(git_count(&model), Some(before + SigningKey::ALL.len()));
     model.select(SettingCategory::Git);
+    let before = model.page().rows.len();
+    assert!(before > 0);
+    model.set_signing(signing_rows(&signing_settings()));
     let page = model.page();
     assert_eq!(page.rows.len(), before);
     assert_eq!(page.signing.len(), SigningKey::ALL.len());

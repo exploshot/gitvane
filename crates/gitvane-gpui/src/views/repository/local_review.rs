@@ -35,7 +35,7 @@ impl RepositoryView {
 
     pub(super) fn close_local_review(&mut self) {
         self.review_diff.reset();
-        self.dependencies.clear();
+        self.review_dependencies.clear();
         self.local_review.close();
     }
 
@@ -44,7 +44,7 @@ impl RepositoryView {
             return;
         };
         self.local_review.select_file(None);
-        self.dependencies
+        self.review_dependencies
             .set_commit(record.head_oid.as_str(), &[record.base_oid.as_str().to_owned()]);
         let subject = record.title.clone();
         let loading = self.runtime.local_review_diff(self.path.clone(), record);

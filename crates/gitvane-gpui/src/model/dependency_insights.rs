@@ -248,22 +248,24 @@ pub(super) fn detail_row(row: &DependencyInsight) -> DependencyDetailRowView {
     }
 }
 
+fn identifiers_line(label: &str, identifiers: &[AdvisoryIdentifier]) -> String {
+    copy::dependency_named_line(label, identifiers.iter().map(|id| id.primary.as_str()))
+}
+
+fn identities_line(label: &str, identities: &[DependencyIdentity]) -> String {
+    copy::dependency_named_line(
+        label,
+        identities.iter().map(|identity| {
+            copy::dependency_identity(
+                &identity.name,
+                &identity.manifest_path,
+                identity.source.name(),
+            )
+        }),
+    )
+}
+
 fn comparison_lines(comparison: &DependencyComparison) -> Vec<String> {
-    let identifiers_line = |label: &str, identifiers: &[AdvisoryIdentifier]| {
-        copy::dependency_named_line(label, identifiers.iter().map(|id| id.primary.as_str()))
-    };
-    let identities_line = |label: &str, identities: &[DependencyIdentity]| {
-        copy::dependency_named_line(
-            label,
-            identities.iter().map(|identity| {
-                copy::dependency_identity(
-                    &identity.name,
-                    &identity.manifest_path,
-                    identity.source.name(),
-                )
-            }),
-        )
-    };
     vec![
         identifiers_line(copy::DEPENDENCY_INTRODUCED, &comparison.introduced),
         identifiers_line(copy::DEPENDENCY_FIXED, &comparison.fixed),

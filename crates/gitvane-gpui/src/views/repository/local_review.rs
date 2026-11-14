@@ -105,7 +105,12 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            LocalReviewAction::Close => self.close_local_review(),
+            LocalReviewAction::Close => {
+                self.close_local_review();
+                self.refresh_coupling(cx);
+            }
+            LocalReviewAction::SelectTab(tab) => self.local_review.select_tab(tab),
+            LocalReviewAction::SetLayout(layout) => self.set_layout(layout, cx),
             LocalReviewAction::Focus(field) => {
                 self.repository_pull_requests.local_form_mut().focus(None);
                 self.local_review.focus(Some(field));
@@ -345,7 +350,7 @@ impl RepositoryView {
     pub(super) fn local_review_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let files = (self.review_diff.status() == DiffStatus::Ready)
             .then(|| self.review_diff.file_titles().cloned().collect());
-        let view = self.local_review.view(files)?;
+        let view = self.local_review.view(files, self.review_diff.layout())?;
         Some(local_review_panel(&view, &self.local_review_handler(cx)))
     }
 

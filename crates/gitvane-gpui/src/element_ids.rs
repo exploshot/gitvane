@@ -1234,6 +1234,10 @@ pub fn local_review_reject_id(index: usize) -> SharedString {
     SharedString::from(format!("{LOCAL_REVIEW_REJECT_PREFIX}{index}"))
 }
 
+pub fn local_review_check_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{LOCAL_REVIEW_CHECK_ROW_PREFIX}{index}"))
+}
+
 pub fn local_review_file_id(index: usize) -> SharedString {
     SharedString::from(format!("{LOCAL_REVIEW_FILE_PREFIX}{index}"))
 }
@@ -1591,6 +1595,12 @@ const REPO_PR_LOCAL_ROW_PREFIX: &str = "repo-pr-local-row-";
 pub const LOCAL_REVIEW_PANEL_SELECTOR: &str = "local-review-panel";
 pub const LOCAL_REVIEW_CHECK_SELECTOR: &str = "local-review-check";
 pub const LOCAL_REVIEW_CLOSE_ID: &str = "local-review-close";
+pub const LOCAL_REVIEW_LAYOUT_ID: &str = "local-review-layout";
+pub const LOCAL_REVIEW_META_SELECTOR: &str = "local-review-meta";
+pub const LOCAL_REVIEW_TAB_FILES_ID: &str = "local-review-tab-files";
+pub const LOCAL_REVIEW_TAB_COMMENTS_ID: &str = "local-review-tab-comments";
+pub const LOCAL_REVIEW_TAB_AGENT_ID: &str = "local-review-tab-agent";
+pub const LOCAL_REVIEW_TAB_CHECKS_ID: &str = "local-review-tab-checks";
 pub const LOCAL_REVIEW_ADVANCE_ID: &str = "local-review-advance";
 pub const LOCAL_REVIEW_RUN_CHECKS_ID: &str = "local-review-run-checks";
 pub const LOCAL_REVIEW_MERGE_ID: &str = "local-review-merge";
@@ -1608,6 +1618,7 @@ pub const COMPARE_FILES_ID: &str = "compare-files";
 pub const STASH_PART_TRACKED_ID: &str = "stash-part-tracked";
 pub const STASH_PART_UNTRACKED_ID: &str = "stash-part-untracked";
 const COMPARE_FILE_PREFIX: &str = "compare-file-";
+const LOCAL_REVIEW_CHECK_ROW_PREFIX: &str = "local-review-check-";
 const LOCAL_REVIEW_FILE_PREFIX: &str = "local-review-file-";
 const LOCAL_REVIEW_ACCEPT_PREFIX: &str = "local-review-accept-";
 const LOCAL_REVIEW_REJECT_PREFIX: &str = "local-review-reject-";

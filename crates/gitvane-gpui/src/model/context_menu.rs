@@ -1,12 +1,12 @@
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
-    BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, HistoryEdit, ResetMode,
-    ResetRequest, RevertRequest, StashEntry, TagAnnotation, TagCreateRequest,
+    BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, HistoryEdit, PatchApplyRequest,
+    ResetMode, ResetRequest, RevertRequest, StashEntry, TagAnnotation, TagCreateRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::management::{ManagementPlan, apply_stash_plan, drop_stash_plan, pop_stash_plan};
-use super::operations::{OperationPlan, OperationRefusal};
+use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
 use super::{IssueTarget, IssuesAction};
@@ -80,6 +80,8 @@ pub enum ContextCommand {
     CherryPick,
     RebaseFromHere,
     CompareWorkdir,
+    ApplyPatch,
+    CreatePatch,
 }
 
 impl ContextCommand {
@@ -120,9 +122,11 @@ impl ContextCommand {
             Self::StartWork => copy::ISSUE_START_WORK,
             Self::CopyKey => copy::MENU_COPY_KEY,
             Self::SelectCommit => copy::MENU_SELECT_COMMIT,
-            Self::CherryPick => copy::MENU_CHERRY_PICK,
+            Self::CherryPick => copy::OPS_CHERRY_PICK,
             Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
+            Self::ApplyPatch => copy::MENU_APPLY_PATCH,
+            Self::CreatePatch => copy::MENU_CREATE_PATCH,
         }
     }
 
@@ -166,6 +170,8 @@ impl ContextCommand {
             Self::CherryPick => ids::CONTEXT_SLUG_CHERRY_PICK,
             Self::RebaseFromHere => ids::CONTEXT_SLUG_REBASE_FROM_HERE,
             Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
+            Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
+            Self::CreatePatch => ids::CONTEXT_SLUG_CREATE_PATCH,
         }
     }
 
@@ -216,7 +222,6 @@ impl ContextCommand {
                 Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
             }
             Self::Merge => Some((copy::JOB_MERGING, copy::MERGE_FAILED)),
-            Self::CherryPick => Some((copy::JOB_CHERRY_PICKING, copy::CHERRY_PICK_FAILED)),
             Self::Rebase
             | Self::ApplyStash
             | Self::PopStash
@@ -235,7 +240,10 @@ impl ContextCommand {
             | Self::CopyKey
             | Self::SelectCommit
             | Self::RebaseFromHere
-            | Self::CompareWorkdir => None,
+            | Self::CompareWorkdir
+            | Self::CherryPick
+            | Self::ApplyPatch
+            | Self::CreatePatch => None,
         }
     }
 }
@@ -256,6 +264,8 @@ pub enum ContextEffect {
     Rebase { upstream: String, head: String },
     SelectCommit(String),
     CompareWithWorkdir(String),
+    ApplyPatch,
+    CreatePatch(String),
     Run(CommandKind),
     SelectWorkingFile { path: String, group: WorkingGroup },
     OpenWorkingFile(String),
@@ -336,6 +346,8 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 gated(C::DropCommit, linear),
                 gated(C::MoveDown, linear),
                 gated(C::RebaseFromHere, headed),
+                item(C::ApplyPatch, true),
+                item(C::CreatePatch, true),
                 split(item(C::CompareWorkdir, true)),
                 item(C::CreateTag, true),
                 item(C::CreateAnnotatedTag, true),
@@ -348,6 +360,16 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
             item(C::RevealFile, true),
             split(item(C::PurgeHistory, true)),
         ],
+    }
+}
+
+pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
+    OperationPlan {
+        operations: vec![MutationOperation::ApplyPatch {
+            request: PatchApplyRequest { patch_text },
+        }],
+        job: copy::JOB_APPLYING_PATCH,
+        failure: copy::PATCH_APPLY_FAILED,
     }
 }
 
@@ -484,6 +506,10 @@ pub fn effect(
         (ContextTarget::Commit { sha, .. }, C::CompareWorkdir) => {
             Ok(ContextEffect::CompareWithWorkdir(sha.clone()))
         }
+        (ContextTarget::Commit { .. }, C::ApplyPatch) => Ok(ContextEffect::ApplyPatch),
+        (ContextTarget::Commit { sha, .. }, C::CreatePatch) => {
+            Ok(ContextEffect::CreatePatch(sha.clone()))
+        }
         (ContextTarget::Commit { sha, .. }, C::RebaseFromHere) => {
             let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
             Ok(ContextEffect::Rebase { upstream: sha.clone(), head: head.target_sha.clone() })
@@ -492,7 +518,7 @@ pub fn effect(
             if *parents > SINGLE_PARENT_COUNT {
                 return Err(OperationRefusal::ActionUnsupported);
             }
-            plan(command, MutationOperation::CherryPickCommits { revisions: vec![sha.clone()] })
+            Ok(ContextEffect::Plan(cherry_pick_plan(sha)))
         }
         (ContextTarget::Commit { sha, .. }, C::DropCommit) => plan(
             command,

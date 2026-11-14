@@ -3,12 +3,14 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClipboardItem, Context, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, WeakEntity, Window,
+    PathPromptOptions, Pixels, Point, WeakEntity, Window,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
-use super::{RepositoryState, RepositoryView};
+use shared_types::DiffTarget;
+
+use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, placeholder_field, search_field, typed_query};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
@@ -16,9 +18,11 @@ use crate::jobs::track;
 use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextTarget, IssueTarget, IssuesAction,
-    SelectionGesture, items as context_items,
+    apply_patch_plan, items as context_items,
 };
-use crate::organisms::{ContextHandler, ContextMenuView, context_menu};
+use crate::organisms::{ContextHandler, ContextMenuView, DetailIntent, context_menu};
+use crate::picker::picked_directories;
+use crate::theme;
 
 impl RepositoryView {
     pub(super) fn open_ref_menu(
@@ -68,26 +72,70 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
     }
 
-    fn select_context_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
-        let parents = self.graph.detail(sha).map(|(node, _)| node.parents.clone());
-        match parents {
-            Some(parents) => {
-                self.choose_commit(sha, parents, SelectionGesture::Replace, cx);
-            }
-            None => self.refuse_management(copy::REFUSAL_COMMIT_UNKNOWN, cx),
-        }
+    fn compare_commit_with_workdir(&mut self, sha: String, cx: &mut Context<Self>) {
+        let short: String = sha.chars().take(theme::SHORT_SHA_LEN).collect();
+        let subject = copy::workdir_compare_subject(&short);
+        self.dependencies.clear();
+        self.compare_file = None;
+        let loading =
+            self.runtime.working_diff(self.path.clone(), DiffTarget::TreeToWorkdir { sha });
+        self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+        self.compare_subject = Some(subject);
+        self.open_diff(cx);
     }
 
-    fn compare_commit_with_workdir(&mut self, sha: String, cx: &mut Context<Self>) {
-        match self.working.head_sha().map(str::to_owned) {
-            Some(head) => {
-                self.load_short_compare(head, sha, cx);
-                self.open_diff(cx);
+    fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
+        let creating = self.runtime.commit_patch(self.path.clone(), sha);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_CREATING_PATCH, creating, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(patch) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(patch));
+                        view.announce(copy::PATCH_COPIED, cx);
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::PATCH_CREATE_FAILED, &error, cx)
+                    }
+                });
             }
-            None => self
-                .messages
-                .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx)),
-        }
+        })
+        .detach();
+    }
+
+    fn apply_patch_file(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(copy::PATCH_PICK_PROMPT.into()),
+        });
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Some(source) = picked_directories(picked, &messages, cx).await.into_iter().next()
+            else {
+                return;
+            };
+            let outcome = track(
+                &jobs,
+                &messages,
+                copy::JOB_APPLYING_PATCH,
+                runtime.read_text_file(source),
+                cx,
+            )
+            .await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(text) => view.spawn_plan(apply_patch_plan(text), cx),
+                    Err(error) => view.report_operation_error(copy::PATCH_READ_FAILED, &error, cx),
+                });
+            }
+        })
+        .detach();
     }
 
     fn open_working_file(
@@ -201,8 +249,15 @@ impl RepositoryView {
             ContextEffect::Plan(plan) => self.spawn_plan(plan, cx),
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ContextEffect::OpenFile(index) => self.select_file(index, cx),
-            ContextEffect::Rebase { upstream, head } => self.spawn_rebase_build(upstream, head, cx),
-            ContextEffect::SelectCommit(sha) => self.select_context_commit(&sha, cx),
+            ContextEffect::Rebase { upstream, head } => {
+                if self.operations.rebase.is_none() {
+                    self.close_panels();
+                }
+                self.spawn_rebase_build(upstream, head, cx)
+            }
+            ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
+            ContextEffect::ApplyPatch => self.apply_patch_file(cx),
+            ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
             ContextEffect::SelectWorkingFile { path, group } => {

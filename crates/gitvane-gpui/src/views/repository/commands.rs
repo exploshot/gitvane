@@ -11,9 +11,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, is_superseded, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
-use crate::model::{
-    CommandAction, CommandKind, CommandPlan, CommandRefusal, CommitPopover, command_unavailable,
-};
+use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
 use crate::organisms::{CommandHandler, RemoteHandler};
 use crate::runtime::RepositoryRuntime;
 
@@ -80,8 +78,6 @@ impl RepositoryView {
             CommandAction::SetPolicy(policy) => self.commands.set_policy(policy),
             CommandAction::Close => self.commands.close(),
             CommandAction::Retry => self.reload(cx),
-            CommandAction::ConfirmCommit => self.submit_commit(cx),
-            CommandAction::CloseCommit => self.commit_popover = CommitPopover::Closed,
             CommandAction::Submit => match self.commands.submit(&remotes, branch.as_deref()) {
                 Some(Ok((options, plan))) => self.spawn_command(vec![plan], Some(options), cx),
                 Some(Err(refusal)) => self.refuse_command(refusal, cx),

@@ -38,17 +38,21 @@ pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
 pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
 pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
-pub const COMMAND_RETRY: &str = "Retry";
-pub const COMMAND_COMMIT_CONFIRM: &str = "Commit";
 pub const PULL_REBASE_HINT: &str =
-    "Rebasing replays your local commits on top of the upstream and rewrites them.";
+    "Replay local commits on the upstream. A conflict restores your original branch.";
+const PULL_CURRENT_PREFIX: &str = "Current branch";
+const PULL_DETACHED: &str = "Check out a local branch before pulling.";
 
-pub fn command_branch_line(branch: &str) -> String {
-    format!("Branch: {branch}")
+pub fn pull_current_line(branch: Option<&str>) -> String {
+    match branch {
+        Some(name) => format!("{PULL_CURRENT_PREFIX}: {name}"),
+        None => format!("{PULL_CURRENT_PREFIX}: {PULL_DETACHED}"),
+    }
 }
 
 pub fn remotes_count_label(count: usize) -> String {
-    format!("{REMOTES_SWITCHER_TOOLTIP} ({count})")
+    let noun = if count == 1 { "remote" } else { "remotes" };
+    format!("{count} {noun}")
 }
 
 pub fn pull_upstream(upstream: &str) -> String {

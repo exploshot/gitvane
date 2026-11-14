@@ -10,10 +10,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMMAND_CANCEL_PULL_ID, COMMAND_CLOSE_ID, COMMAND_COMMIT_CANCEL_ID, COMMAND_COMMIT_CONFIRM_ID,
-    COMMAND_COMMIT_PANEL_SELECTOR, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID, COMMAND_PRUNE_ID,
-    COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR,
-    command_choice_id, command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
+    COMMAND_CANCEL_PULL_ID, COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID,
+    COMMAND_PRUNE_ID, COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID,
+    REMOTE_HOST_SELECTOR, command_choice_id, command_options_id, command_run_id, toolbar_action_id,
+    toolbar_menu_item_id,
 };
 use crate::model::{
     CommandAction, CommandKind, MenuAction, PULL_POLICIES, ToolbarAction, ToolbarMenu,
@@ -181,6 +181,19 @@ fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
         .into_any_element()
 }
 
+fn cancel_pull_button(state: &ToolbarState, handlers: &ToolbarHandlers) -> Option<Stateful<Div>> {
+    (state.readiness.running == Some(CommandKind::Pull)).then(|| {
+        state.control(
+            SharedString::from(COMMAND_CANCEL_PULL_ID),
+            IconName::X,
+            Some(SharedString::from(copy::COMMAND_CANCEL_PULL)),
+            SharedString::from(copy::COMMAND_CANCEL_PULL),
+            true,
+            action_click(handlers.command, CommandAction::CancelPull),
+        )
+    })
+}
+
 fn menu_split(
     menu: ToolbarMenu,
     primary: Stateful<Div>,
@@ -206,78 +219,10 @@ fn menu_split(
     )
 }
 
-fn cancel_pull_button(state: &ToolbarState, handlers: &ToolbarHandlers) -> Option<Stateful<Div>> {
-    (state.readiness.running == Some(CommandKind::Pull)).then(|| {
-        state.control(
-            SharedString::from(COMMAND_CANCEL_PULL_ID),
-            IconName::X,
-            Some(SharedString::from(copy::COMMAND_CANCEL_PULL)),
-            SharedString::from(copy::COMMAND_CANCEL_PULL),
-            true,
-            action_click(handlers.command, CommandAction::CancelPull),
-        )
-    })
-}
-
-fn commit_panel(
-    field: Stateful<Div>,
-    state: &ToolbarState,
-    handlers: &ToolbarHandlers,
-) -> AnyElement {
-    div()
-        .debug_selector(|| COMMAND_COMMIT_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .child(field)
-        .child(
-            div()
-                .flex()
-                .gap_3()
-                .child(state.focusable(
-                    action_button(
-                        COMMAND_COMMIT_CONFIRM_ID,
-                        copy::COMMAND_COMMIT_CONFIRM,
-                        true,
-                        action_click(handlers.command, CommandAction::ConfirmCommit),
-                    ),
-                    COMMAND_COMMIT_CONFIRM_ID,
-                ))
-                .child(state.focusable(
-                    text_action(
-                        COMMAND_COMMIT_CANCEL_ID,
-                        copy::COMMAND_CLOSE,
-                        true,
-                        action_click(handlers.command, CommandAction::CloseCommit),
-                    ),
-                    COMMAND_COMMIT_CANCEL_ID,
-                )),
-        )
-        .into_any_element()
-}
-
-fn commit_button(
-    commit_field: Option<Stateful<Div>>,
-    state: &ToolbarState,
-    handlers: &ToolbarHandlers,
-) -> Div {
-    let dismiss = Rc::clone(handlers.command);
-    dropdown_host(
-        toolbar_button(ToolbarAction::Commit, state, handlers.toolbar),
-        commit_field.map(|field| commit_panel(field, state, handlers)),
-        theme::COMMAND_PANEL_WIDTH_PX,
-        DropdownAlign::Start,
-        move |_, _, cx| dismiss(CommandAction::CloseCommit, cx),
-    )
-}
-
 pub fn repository_toolbar_actions(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
     remotes: AnyElement,
-    commit_field: Option<Stateful<Div>>,
 ) -> Div {
     let network = if state.compact {
         vec![
@@ -311,7 +256,7 @@ pub fn repository_toolbar_actions(
                 .child(badge(label, BadgeTone::Accent))
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
-        .child(commit_button(commit_field, state, handlers))
+        .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
         .child(menu_split(
             ToolbarMenu::Branch,
             toolbar_button(ToolbarAction::Branch, state, handlers.toolbar),
@@ -339,10 +284,6 @@ fn command_panel(
         CommandKind::Pull => None,
     };
     let chosen = default_remote_name(panel.remotes, remembered);
-    let branch_name = match panel.branch {
-        Some(branch) => branch,
-        None => copy::BRANCH_DETACHED,
-    };
     let remote_control = if panel.remotes.is_empty() {
         recovery_row(
             copy::COMMAND_NO_REMOTE,
@@ -351,7 +292,7 @@ fn command_panel(
                     .focusable(
                         text_action(
                             COMMAND_RETRY_ID,
-                            copy::COMMAND_RETRY,
+                            copy::MANAGED_RETRY,
                             true,
                             action_click(on_action, CommandAction::Retry),
                         ),
@@ -416,18 +357,14 @@ fn command_panel(
                     ),
                 ),
                 muted_row(copy::PULL_HINT),
-                muted_row(copy::command_branch_line(branch_name)),
+                muted_row(copy::pull_current_line(panel.branch)),
             ];
             if draft.pull_policy == PullPolicy::Rebase {
                 rows.push(muted_row(copy::PULL_REBASE_HINT));
             }
             rows
         }
-        CommandKind::Push => vec![
-            remote_row,
-            muted_row(copy::command_branch_line(branch_name)),
-            muted_row(copy::PUSH_HINT),
-        ],
+        CommandKind::Push => vec![remote_row, muted_row(copy::PUSH_HINT)],
     };
     div()
         .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())

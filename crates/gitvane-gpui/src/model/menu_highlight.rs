@@ -11,7 +11,7 @@ pub struct MenuHighlight {
     index: Option<usize>,
 }
 
-fn first_enabled(enabled: &[bool], order: impl Iterator<Item = usize>) -> Option<usize> {
+fn first_enabled(enabled: &[bool], mut order: impl Iterator<Item = usize>) -> Option<usize> {
     order.find(|index| enabled.get(*index).is_some_and(|on| *on))
 }
 

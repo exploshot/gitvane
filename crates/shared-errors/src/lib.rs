@@ -1021,6 +1021,11 @@ pub enum Error {
         reason: SubtreeMutationRefusal,
     },
 
+    #[error(
+        "subtree {operation} at '{prefix}' refused: its split trailer names history owned by subtree '{owner_prefix}'"
+    )]
+    SubtreeUpstreamShared { operation: &'static str, prefix: String, owner_prefix: String },
+
     #[error("subtree pull at '{prefix}' conflicted in {}", render_conflict_paths(paths))]
     SubtreeMergeConflict { prefix: String, paths: Vec<String> },
 

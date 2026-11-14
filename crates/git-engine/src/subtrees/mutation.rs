@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -351,7 +351,7 @@ struct SplitScope<'a> {
     prefix: &'a str,
     repo: &'a Repository,
     prefix_path: &'a Path,
-    foreign_upstream: HashSet<Oid>,
+    foreign_upstream: HashMap<Oid, String>,
     checkpoint: &'a dyn Fn() -> Result<(), Error>,
 }
 
@@ -515,7 +515,7 @@ fn foreign_upstream_history(
     repo: &Repository,
     head: Oid,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<(HashSet<Oid>, SubtreeProvenanceSkips), Error> {
+) -> Result<(HashMap<Oid, String>, SubtreeProvenanceSkips), Error> {
     let mut skipped = SubtreeProvenanceSkips::default();
     let mut starts = vec![head];
     for reference in repo.references().map_err(|err| git_err(operation, err))? {
@@ -533,7 +533,7 @@ fn foreign_upstream_history(
             Err(err) => return Err(git_err(operation, err)),
         }
     }
-    let mut tips = Vec::new();
+    let mut tips: BTreeMap<String, Vec<Oid>> = BTreeMap::new();
     for oid in history_from(operation, repo, &starts, false, checkpoint)? {
         checkpoint()?;
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
@@ -549,15 +549,21 @@ fn foreign_upstream_history(
         let Some(split) = trailers.split_commit.filter(|_| trailers.prefix != prefix) else {
             continue;
         };
+        let owner = trailers.prefix;
         let split = Oid::from_str(&split).map_err(|err| git_err(operation, err))?;
         match repo.find_commit(split) {
-            Ok(_) => tips.push(split),
+            Ok(_) => tips.entry(owner).or_default().push(split),
             Err(err) if err.code() == ErrorCode::NotFound => skipped.missing_split_tips += 1,
             Err(err) => return Err(git_err(operation, err)),
         }
     }
-    let upstream = history_from(operation, repo, &tips, false, checkpoint)?;
-    Ok((upstream.into_iter().collect(), skipped))
+    let mut upstream = HashMap::new();
+    for (owner, owner_tips) in tips {
+        for oid in history_from(operation, repo, &owner_tips, false, checkpoint)? {
+            upstream.entry(oid).or_insert_with(|| owner.clone());
+        }
+    }
+    Ok((upstream, skipped))
 }
 
 fn require_split_history_off_mainline(
@@ -567,8 +573,14 @@ fn require_split_history_off_mainline(
 ) -> Result<(), Error> {
     let SplitScope { operation, repo, checkpoint, .. } = *scope;
     let recorded_history = history_from(operation, repo, &[recorded], false, checkpoint)?;
-    if recorded_history.iter().any(|oid| scope.foreign_upstream.contains(oid)) {
-        return Err(forged_split(carrier));
+    if let Some(owner_prefix) =
+        recorded_history.iter().find_map(|oid| scope.foreign_upstream.get(oid))
+    {
+        return Err(Error::SubtreeUpstreamShared {
+            operation,
+            prefix: scope.prefix.to_string(),
+            owner_prefix: owner_prefix.clone(),
+        });
     }
     if let Some(mainline_parent) = carrier.parent_ids().next() {
         match repo.merge_base(mainline_parent, recorded) {

@@ -2513,6 +2513,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("submodule_url_unusable", IpcErrorCode::SubmoduleUrlUnusable),
         ("subtree_trailer_malformed", IpcErrorCode::SubtreeTrailerMalformed),
         ("subtree_mutation_refused", IpcErrorCode::SubtreeMutationRefused),
+        ("subtree_upstream_shared", IpcErrorCode::Conflict),
         ("subtree_merge_conflict", IpcErrorCode::Conflict),
         ("credential_publication_preserved", IpcErrorCode::Conflict),
         ("git_ref_not_found", IpcErrorCode::GitRefNotFound),

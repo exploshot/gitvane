@@ -27,6 +27,7 @@ const SLASHED_BRANCH_REF: &str = "refs/heads/feature/x";
 const REMOTE_TRACKING_REF: &str = "refs/remotes/origin/other-branch";
 const TREE_TAG_REF: &str = "refs/tags/tree-tag";
 const TAG_REF: &str = "refs/tags/add-only-tag";
+const PRIVATE_PREFIX: &str = "vendor/private";
 const MINIMUM_LEAKED_COMMITS: usize = 2;
 const MINIMUM_FOREIGN_SUBTREES: usize = 1;
 const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
@@ -772,7 +773,7 @@ fn push_subtree_refuses_a_split_trailer_naming_another_subtrees_upstream() {
     let foreign_upstream =
         Oid::from_str(listing.entries[0].split_commit.as_deref().unwrap()).unwrap();
     main.add_file_under("vendor/other", "other.txt", "other\n");
-    let carrier = main.commit_with_message(&format!(
+    main.commit_with_message(&format!(
         "innocent change\n\ngit-subtree-dir: vendor/other\ngit-subtree-split: {foreign_upstream}\n"
     ));
     let destination_directory = tempfile::tempdir().unwrap();
@@ -786,13 +787,11 @@ fn push_subtree_refuses_a_split_trailer_naming_another_subtrees_upstream() {
         &no_checkpoint,
     )
     .unwrap_err();
-    match error {
-        Error::SubtreeTrailerMalformed { commit_oid, reason } => {
-            assert_eq!(commit_oid, carrier.to_string());
-            assert_eq!(reason, SubtreeTrailerRejection::SplitCommitInvalid);
-        }
-        other => panic!("expected a forged trailer refusal, got {other:?}"),
-    }
+    assert!(matches!(
+        error,
+        Error::SubtreeUpstreamShared { ref prefix, ref owner_prefix, .. }
+            if prefix == "vendor/other" && owner_prefix == REVOCATION_PREFIX
+    ));
     assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
 }
 
@@ -838,7 +837,7 @@ fn assert_upstream_added_on_ref_is_protected(add_ref: &str) {
     .unwrap_err();
     assert!(matches!(
         error,
-        Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::SplitCommitInvalid, .. }
+        Error::SubtreeUpstreamShared { ref owner_prefix, .. } if owner_prefix == PRIVATE_PREFIX
     ));
     assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
 }

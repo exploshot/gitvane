@@ -782,6 +782,7 @@ define_ipc_error_codes! {
     shared_errors::Error::SubmoduleUrlUnusable { .. } => SubmoduleUrlUnusable,
     shared_errors::Error::SubtreeTrailerMalformed { .. } => SubtreeTrailerMalformed,
     shared_errors::Error::SubtreeMutationRefused { .. } => SubtreeMutationRefused,
+    shared_errors::Error::SubtreeUpstreamShared { .. } => Conflict,
     shared_errors::Error::SubtreeMergeConflict { .. } => Conflict,
     shared_errors::Error::CredentialPublicationPreserved { .. } => Conflict,
     shared_errors::Error::GitRefNotFound { .. } => GitRefNotFound,

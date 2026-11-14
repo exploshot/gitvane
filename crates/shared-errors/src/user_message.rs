@@ -41,6 +41,7 @@ impl Error {
                 )
             }
             Self::MicroVmRefused { .. }
+            | Self::SubtreeUpstreamShared { .. }
             | Self::PeerDatabaseNewer { .. }
             | Self::DaemonDatabaseNewer { .. } => self.to_string(),
             Self::RemoteCall { code, .. } if *code == PEER_DATABASE_NEWER_CODE => self.to_string(),

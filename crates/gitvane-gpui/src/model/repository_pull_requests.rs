@@ -370,6 +370,10 @@ impl RepositoryPullRequestsModel {
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
         let changed = self.filter.state != state;
         self.filter.state = state;
+        if changed && matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_))) {
+            self.body = Some(RepositoryPullRequestsBody::Loading);
+            self.deselect();
+        }
         changed
     }
 
@@ -420,6 +424,13 @@ impl RepositoryPullRequestsModel {
 
     pub fn selected(&self) -> Option<u64> {
         self.selected
+    }
+
+    pub fn selected_review_target(&self) -> Option<ReviewTarget> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        view.row(self.selected?).map(ReviewTarget::from_row)
     }
 
     pub fn syncing(&self) -> bool {

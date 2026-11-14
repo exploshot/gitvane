@@ -5,8 +5,8 @@ use gitvane_core::repository_pull_requests::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CiInsightsBody, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ci_unavailable_line,
-    sync_outcome,
+    CiInsightsBody, PullRequestStateFilter, RepositoryPullRequestsBody,
+    RepositoryPullRequestsModel, ci_unavailable_line, sync_outcome,
 };
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderRepository;
@@ -350,4 +350,16 @@ fn closing_drops_a_load_that_was_started_before_and_its_failure() {
     let current = model.begin_load();
     assert!(model.fail_load(current));
     assert!(model.body().is_none());
+}
+
+#[test]
+fn changing_the_state_pill_clears_rows_and_selection() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    assert!(model.select(FIRST_KEY).is_some());
+    assert!(!model.set_state_filter(PullRequestStateFilter::Open));
+    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Linked(_))));
+    assert!(model.set_state_filter(PullRequestStateFilter::Closed));
+    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Loading)));
+    assert_eq!(model.selected(), None);
 }

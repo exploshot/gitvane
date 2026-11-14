@@ -131,6 +131,8 @@ fn an_oversized_patch_file_is_refused_before_it_is_read() {
         .expect("sparse patch file");
     let refused = tokio.block_on(runtime.read_patch_file(oversized)).expect_err("refused");
     assert!(refused.to_string().contains("size limit"), "{refused}");
+    let directory = tokio.block_on(runtime.read_patch_file(files.path().to_owned()));
+    assert!(directory.expect_err("refused").to_string().contains("not a regular file"));
     let accepted = files.path().join("small.patch");
     std::fs::write(&accepted, "diff").expect("small patch");
     assert_eq!(tokio.block_on(runtime.read_patch_file(accepted)).expect("read"), "diff");

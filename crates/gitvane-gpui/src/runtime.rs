@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
@@ -119,6 +120,7 @@ const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several tracker
 const ISSUE_KEY_SEPARATOR: char = '-';
 const EXPORT_OPERATION: &str = "export_text";
 const READ_PATCH_OPERATION: &str = "read_patch_file";
+const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
 const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -846,12 +848,20 @@ impl RepositoryRuntime {
                     path: Some(source.clone()),
                     detail,
                 };
-                let length =
-                    std::fs::metadata(&source).map_err(|error| refuse(error.to_string()))?.len();
-                if length > git_engine::MAX_PATCH_BYTES as u64 {
+                let file =
+                    std::fs::File::open(&source).map_err(|error| refuse(error.to_string()))?;
+                if !file.metadata().map_err(|error| refuse(error.to_string()))?.is_file() {
+                    return Err(refuse(PATCH_FILE_NOT_REGULAR.to_owned()));
+                }
+                let mut text = String::new();
+                let read = file
+                    .take(git_engine::MAX_PATCH_BYTES as u64 + 1)
+                    .read_to_string(&mut text)
+                    .map_err(|error| refuse(error.to_string()))?;
+                if read > git_engine::MAX_PATCH_BYTES {
                     return Err(refuse(PATCH_FILE_TOO_LARGE.to_owned()));
                 }
-                std::fs::read_to_string(&source).map_err(|error| refuse(error.to_string()))
+                Ok(text)
             })
             .await
         })

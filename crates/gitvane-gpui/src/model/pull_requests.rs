@@ -81,6 +81,8 @@ pub(super) fn ci_pill(label: String) -> PillView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestRowView {
     pub key: String,
+    pub connection_id: String,
+    pub repository_remote_id: String,
     pub title: String,
     pub repository: String,
     pub number: u64,
@@ -183,6 +185,8 @@ fn row_view(
     let inbox = &row.inbox_row;
     PullRequestRowView {
         key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
+        connection_id: inbox.connection_id.clone(),
+        repository_remote_id: inbox.repository_remote_id.clone(),
         title: inbox.pull_request.title.clone(),
         repository: inbox.repository_full_path.clone(),
         number: row.number,

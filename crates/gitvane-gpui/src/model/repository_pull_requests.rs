@@ -14,6 +14,7 @@ use shared_types::{CiInsights, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
+use super::provider_review::ReviewTarget;
 use super::pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, preview_targets};
 use super::pull_requests::{
     PillView, PullRequestRowDetail, PullRequestRowView, author_text, ci_pill, decision_pill,
@@ -69,6 +70,8 @@ fn linked_row(
     );
     Ok(PullRequestRowView {
         key: format!("{REPO_PR_ROW_PREFIX}{number}"),
+        connection_id: repository.connection_id.clone(),
+        repository_remote_id: repository.remote_id.clone(),
         title: pull_request.title.clone(),
         repository: repository.full_path.clone(),
         number,
@@ -284,6 +287,7 @@ pub enum RepositoryPullRequestsAction {
     SetLocalMenu(Option<LocalPullRequestField>),
     PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
+    OpenReview(ReviewTarget),
     Preview(PreviewAction),
 }
 

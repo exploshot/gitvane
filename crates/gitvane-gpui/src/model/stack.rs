@@ -246,6 +246,7 @@ pub enum StackRefusal {
     NoDiff,
     NoPullRequest,
     NoAdoptableTip,
+    NoImportable,
 }
 
 impl StackRefusal {
@@ -262,6 +263,7 @@ impl StackRefusal {
             Self::NoDiff => copy::STACK_REFUSAL_NO_DIFF,
             Self::NoPullRequest => copy::STACK_REFUSAL_NO_PR,
             Self::NoAdoptableTip => copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,
+            Self::NoImportable => copy::STACK_REFUSAL_NO_IMPORTABLE,
         }
     }
 }
@@ -519,23 +521,24 @@ fn distinct_branches(choices: &[StackMembershipChoice]) -> usize {
     names.len()
 }
 
+fn notice_entry(label: String, action: (StackAction, &'static str)) -> StackEntry {
+    StackEntry { label, detail: String::new(), actions: vec![action] }
+}
+
 fn candidate_entry(index: usize, candidate: &shared_types::StackDiscoveryCandidate) -> StackEntry {
     let chain: Vec<&str> = std::iter::once(candidate.stack.trunk_branch.as_str())
         .chain(candidate.stack.nodes.iter().map(|node| node.branch_name.as_str()))
         .collect();
     let overlaps: Vec<&str> =
         candidate.overlapping_stack_ids.iter().map(|id| id.as_str()).collect();
-    StackEntry {
-        label: chain.join(copy::STACK_CHAIN_SEPARATOR),
-        detail: match overlaps.is_empty() {
-            true => String::new(),
-            false => copy::stack_candidate_overlap(&overlaps.join(copy::STACK_BRANCH_SEPARATOR)),
-        },
-        actions: match overlaps.is_empty() {
-            true => vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)],
-            false => Vec::new(),
-        },
-    }
+    let (detail, actions) = match overlaps.is_empty() {
+        true => (String::new(), vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)]),
+        false => (
+            copy::stack_candidate_overlap(&overlaps.join(copy::STACK_BRANCH_SEPARATOR)),
+            Vec::new(),
+        ),
+    };
+    StackEntry { label: chain.join(copy::STACK_CHAIN_SEPARATOR), detail, actions }
 }
 
 fn stack_title(stack: &Stack) -> String {
@@ -1388,9 +1391,23 @@ impl StackModel {
 
     fn visible_imports(&self) -> impl Iterator<Item = (usize, &StackImportOffer)> {
         self.imports.iter().enumerate().filter(|(_, offer)| {
-            !self.dismissed_imports.iter().any(|(tool, digest)| {
+            let dismissed = self.dismissed_imports.iter().any(|(tool, digest)| {
                 *tool == offer.tool && *digest == offer.preview.snapshot.digest
-            })
+            });
+            !dismissed && !self.already_imported(offer)
+        })
+    }
+
+    fn already_imported(&self, offer: &StackImportOffer) -> bool {
+        let snapshot = &offer.preview.snapshot;
+        self.data.iter().flat_map(|data| data.listing.stacks.iter()).any(|stack| {
+            matches!(
+                &stack.provenance,
+                StackProvenance::Imported { record }
+                    if record.snapshot.tool == snapshot.tool
+                        && record.snapshot.location == snapshot.location
+                        && record.snapshot.digest == snapshot.digest
+            )
         })
     }
 
@@ -1402,14 +1419,10 @@ impl StackModel {
         let offers: Vec<StackEntry> = self
             .visible_imports()
             .map(|(index, offer)| match offer.preview.stacks.is_empty() {
-                true => StackEntry {
-                    label: copy::stack_nothing_importable(offer.tool),
-                    detail: String::new(),
-                    actions: vec![(
-                        StackAction::DismissImport(index),
-                        copy::STACK_ACTION_DISMISS_IMPORT,
-                    )],
-                },
+                true => notice_entry(
+                    copy::stack_nothing_importable(offer.tool),
+                    (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
+                ),
                 false => import_summary_entry(
                     offer,
                     self.reoffered(offer),
@@ -1421,11 +1434,10 @@ impl StackModel {
             })
             .collect();
         match (offers.is_empty(), self.handoff) {
-            (true, Some(tool)) => vec![StackEntry {
-                label: copy::stack_import_handoff(tool),
-                detail: String::new(),
-                actions: vec![(StackAction::DismissHandoff, copy::STACK_ACTION_DISMISS)],
-            }],
+            (true, Some(tool)) => vec![notice_entry(
+                copy::stack_import_handoff(tool),
+                (StackAction::DismissHandoff, copy::STACK_ACTION_DISMISS),
+            )],
             _ => offers,
         }
     }
@@ -1472,7 +1484,7 @@ impl StackModel {
             self.reoffered(offer),
             vec![
                 (StackAction::Import(index), copy::STACK_ACTION_IMPORT),
-                (StackAction::CloseImportReview, copy::STACK_ACTION_CLOSE_REVIEW),
+                (StackAction::CloseImportReview, copy::STACK_ACTION_DISMISS_IMPORT),
             ],
         );
         std::iter::once(count)
@@ -1523,6 +1535,15 @@ impl StackModel {
         self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
         self.import_review = Some(index);
         Ok(())
+    }
+
+    pub fn open_import(&mut self) -> Result<(), StackRefusal> {
+        let index = self
+            .visible_imports()
+            .find(|(_, offer)| !offer.preview.stacks.is_empty())
+            .map(|(index, _)| index)
+            .ok_or(StackRefusal::NoImportable)?;
+        self.review_import(index)
     }
 
     pub fn close_import_review(&mut self) {

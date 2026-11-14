@@ -38,7 +38,11 @@ impl RepositoryView {
 
     pub(super) fn stack_action(&mut self, action: StackAction, cx: &mut Context<Self>) {
         match action {
-            StackAction::Refresh | StackAction::OpenImport => {
+            StackAction::OpenImport => match self.stack.open_import() {
+                Ok(()) => cx.notify(),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            StackAction::Refresh => {
                 self.stack.forget_imports();
                 let wanted = self.stack.selected_id();
                 self.load_stacks(wanted, cx);

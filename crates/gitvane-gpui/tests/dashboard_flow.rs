@@ -1877,6 +1877,9 @@ fn the_repository_tab_menu_lists_only_repository_tabs() {
     let listed = |mounted: &mut Mounted| {
         rows.iter().filter(|id| mounted.bounds((*id).clone()).is_some()).count()
     };
+    mounted.click(TAB_DASHBOARD_ID.to_owned());
+    mounted.redraw();
+    assert!(mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_some());
     assert_eq!(listed(&mut mounted), 0);
     mounted.click(TAB_MENU_ID.to_owned());
     mounted.redraw();
@@ -1884,6 +1887,23 @@ fn the_repository_tab_menu_lists_only_repository_tabs() {
     mounted.click(tab_menu_repository_id(0).to_string());
     mounted.redraw();
     assert_eq!(listed(&mut mounted), 0);
+    assert!(mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_none());
+}
+
+#[test]
+fn the_overflow_menu_closes_on_an_outside_click() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let parts = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(parts));
+    mounted.open_repository_tab(&fixture);
+    mounted.click(TAB_MENU_ID.to_owned());
+    mounted.redraw();
+    assert!(mounted.bounds(tab_menu_repository_id(0).to_string()).is_some());
+    mounted.click(STATUS_BAR_SELECTOR.to_owned());
+    mounted.redraw();
+    assert!(mounted.bounds(tab_menu_repository_id(0).to_string()).is_none());
 }
 
 #[test]
@@ -1918,7 +1938,6 @@ const REMOTE_PATH: &str = "remote://1-a-0/grant";
 const LOCAL_PATH: &str = "/repositories/project";
 const SCHEME_UPPER_PATH: &str = "REMOTE://1-a-0/grant";
 const REMOTE_HOST: &str = "build-host";
-const REMOTE_SESSION_HOST: &str = "1-a-0";
 const SHORT_HOST: &str = "a";
 const LONG_HOST: &str = "build-host.example.internal";
 const EMPTY_HOST_PATH: &str = "remote:///grant";
@@ -2022,7 +2041,7 @@ fn a_remote_tab_without_a_live_session_is_disconnected() {
     assert_eq!(
         TabStatus::for_path(Path::new(REMOTE_PATH), missing_session),
         TabStatus::Remote {
-            host: REMOTE_SESSION_HOST.to_owned(),
+            host: copy::TAB_REMOTE_FALLBACK_HOST.to_owned(),
             health: RemoteHealth::Disconnected
         }
     );

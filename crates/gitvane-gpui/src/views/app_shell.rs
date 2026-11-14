@@ -401,24 +401,25 @@ impl AppShell {
     }
 
     fn move_active_tab(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.navigation.page() != ShellPage::Workspace {
+            return;
+        }
         if self.tabs.move_active(delta) {
             self.tab_changed(cx);
         }
     }
 
     fn close_active_tab(&mut self, cx: &mut Context<Self>) {
+        if self.navigation.page() != ShellPage::Workspace {
+            return;
+        }
         if let Some(index) = self.tabs.active_index() {
             self.close_tab(index, cx);
         }
     }
 
     fn repository_opening(&self, cx: &Context<Self>) -> bool {
-        self.dashboard
-            .read(cx)
-            .jobs()
-            .read(cx)
-            .running()
-            .any(|job| job.label == copy::JOB_OPENING_REPOSITORY)
+        self.dashboard.read(cx).is_opening()
     }
 
     fn remove_unavailable(&mut self, path: String, cx: &mut Context<Self>) {

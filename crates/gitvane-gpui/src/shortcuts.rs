@@ -240,7 +240,7 @@ static SPECS: [ShortcutSpec; 16] = [
     spec(
         NEW_TAB_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_NEW_TAB_LABEL,
+        copy::TAB_NEW,
         Chord::fixed(true, false, false, "t"),
         &NO_ALIASES,
         None,

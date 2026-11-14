@@ -61,6 +61,7 @@ pub struct DashboardView {
     activation: Option<Subscription>,
     search_focus: FocusHandle,
     reopening: HashSet<String>,
+    opening: usize,
     menu_open: Option<String>,
     reported_failure: Option<String>,
     reported_restores: HashSet<String>,
@@ -101,6 +102,7 @@ impl DashboardView {
             activation: None,
             search_focus: cx.focus_handle(),
             reopening: HashSet::new(),
+            opening: 0,
             menu_open: None,
             reported_failure: None,
             reported_restores: HashSet::new(),
@@ -158,6 +160,15 @@ impl DashboardView {
             .rows
             .iter()
             .any(|row| row.needs_regrant() && current == Some(Path::new(row.path())))
+    }
+
+    pub fn is_opening(&self) -> bool {
+        self.opening > 0
+    }
+
+    fn adjust_opening(&mut self, started: bool, cx: &mut Context<Self>) {
+        self.opening = if started { self.opening + 1 } else { self.opening.saturating_sub(1) };
+        cx.notify();
     }
 
     pub fn is_reopening(&self, path: &str) -> bool {
@@ -419,7 +430,9 @@ impl DashboardView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            mark_opening(&this, true, cx);
             let outcome = track(&jobs, &messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
+            mark_opening(&this, false, cx);
             let opened = outcome.as_ref().ok().cloned();
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
                 notice.deliver(&messages, cx);
@@ -757,6 +770,12 @@ fn deliver_unsuccessful_clone(
     }
 }
 
+fn mark_opening(view: &WeakEntity<DashboardView>, started: bool, cx: &mut AsyncApp) {
+    if let Some(view) = view.upgrade() {
+        view.update(cx, |view, cx| view.adjust_opening(started, cx));
+    }
+}
+
 async fn open_and_report(
     view: &WeakEntity<DashboardView>,
     runtime: &DashboardRuntime,
@@ -766,7 +785,10 @@ async fn open_and_report(
     cx: &mut AsyncApp,
 ) {
     let opening = runtime.open_repository(path);
-    match track(jobs, messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await {
+    mark_opening(view, true, cx);
+    let outcome = track(jobs, messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
+    mark_opening(view, false, cx);
+    match outcome {
         Ok(opened) => {
             runtime.refresh();
             if let Some(view) = view.upgrade() {

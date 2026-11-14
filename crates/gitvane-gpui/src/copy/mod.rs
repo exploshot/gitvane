@@ -91,6 +91,7 @@ pub const TAB_NEW: &str = "Open a repository in a new tab";
 pub const TAB_MENU: &str = "Open workspace tabs";
 pub const TAB_CLOSE_PREFIX: &str = "Close ";
 pub const TAB_LOCAL: &str = "Local";
+pub const TAB_REMOTE_FALLBACK_HOST: &str = "Remote host";
 pub const TAB_HEALTH_CONNECTED: &str = "Connected";
 pub const TAB_HEALTH_DISCONNECTED: &str = "Disconnected";
 pub const TAB_UNAVAILABLE: &str = "Unavailable";

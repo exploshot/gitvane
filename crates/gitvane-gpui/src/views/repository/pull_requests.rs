@@ -125,9 +125,10 @@ impl RepositoryView {
     ) {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let state = self.repository_pull_requests.filter().state.query_state();
-        let loading =
-            retry_superseded(move || runtime.repository_pull_requests(path.clone(), state));
+        let state = self.repository_pull_requests.filter().state;
+        let loading = retry_superseded(move || {
+            runtime.repository_pull_requests(path.clone(), state.query_state())
+        });
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

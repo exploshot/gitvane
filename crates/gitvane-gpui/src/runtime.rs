@@ -602,7 +602,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let RepositoryPullRequests::Linked(linked) =
-                load_repository_pull_requests(&environment, path).await?
+                load_repository_pull_requests(&environment, path, Some(PrQueryState::Open)).await?
             else {
                 return Ok(None);
             };

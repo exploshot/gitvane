@@ -1,14 +1,16 @@
 use gpui::prelude::*;
-use gpui::{Div, MouseButton, SharedString, deferred, div, px, rgb};
+use std::rc::Rc;
+
+use gpui::{ClickEvent, Div, MouseButton, SharedString, Stateful, deferred, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
     BadgeTone, ClickHandler, IconName, MouseDownHandler, action_button, badge, icon, muted_text,
-    status_dot,
+    status_dot, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
-    repository_action_id, repository_action_selector, repository_card_selector,
+    repository_action_id, repository_action_selector, repository_card_id, repository_card_selector,
     repository_current_selector, repository_menu_id, repository_menu_selector,
     unavailable_state_selector,
 };
@@ -38,7 +40,7 @@ fn unavailable_cell(message: &'static str, path: &str) -> Div {
         .truncate()
         .text_sm()
         .debug_selector(move || selector)
-        .text_color(rgb(theme::palette().danger))
+        .text_color(rgb(theme::palette().text_secondary))
         .child(message)
 }
 
@@ -53,33 +55,41 @@ fn data_cells(body: &RowBody, path: &str) -> Div {
     }
 }
 
-fn checked_line(body: &RowBody) -> String {
-    match body {
+fn checked_line(row: &RowView) -> String {
+    match &row.body {
+        _ if row.actions.current => copy::OPEN_TAB.to_owned(),
         RowBody::Ready(summary) | RowBody::Stale(summary) => copy::checked_at(&summary.checked_at),
-        RowBody::Loading => copy::CHECKING.to_owned(),
-        RowBody::Unavailable(_) | RowBody::RemoteClosed => copy::UNKNOWN.to_owned(),
+        RowBody::Loading | RowBody::Unavailable(_) | RowBody::RemoteClosed => {
+            copy::UNKNOWN.to_owned()
+        }
     }
 }
 
-fn primary_label(action: RecentAction, reopening: bool) -> &'static str {
+fn primary_label(action: RecentAction) -> &'static str {
     match action {
         RecentAction::Open => copy::OPEN,
         RecentAction::Resume => copy::RESUME,
-        RecentAction::Regrant => copy::REOPEN,
-        RecentAction::ReopenRemote if reopening => copy::REOPENING,
-        RecentAction::ReopenRemote => copy::REOPEN,
+        RecentAction::Regrant | RecentAction::ReopenRemote => copy::REOPEN,
         RecentAction::Remove => copy::REMOVE_RECENT,
     }
 }
 
-fn primary_button(path: &str, action: RecentAction, reopening: bool, handler: ClickHandler) -> Div {
+fn primary_button(
+    path: &str,
+    action: RecentAction,
+    reopening: bool,
+    handler: Rc<ClickHandler>,
+) -> Div {
     let selector = repository_action_selector(path, action);
     let enabled = !(reopening && action == RecentAction::ReopenRemote);
     div().debug_selector(move || selector).child(action_button(
         repository_action_id(path, action),
-        primary_label(action, reopening),
+        primary_label(action),
         enabled,
-        move |event, window, cx| handler(event, window, cx),
+        move |event, window, cx| {
+            cx.stop_propagation();
+            handler(event, window, cx)
+        },
     ))
 }
 
@@ -128,7 +138,10 @@ fn overflow_menu(
             .px_2()
             .rounded_md()
             .cursor_pointer()
-            .on_click(move |event, window, cx| toggle_menu(event, window, cx))
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                toggle_menu(event, window, cx)
+            })
             .child(icon(IconName::Ellipsis, theme::palette().text_secondary)),
     );
     div()
@@ -146,6 +159,11 @@ fn title_line(row: &RowView) -> Div {
         .items_center()
         .gap_2()
         .child(div().min_w_0().truncate().text_sm().child(SharedString::from(row.title.clone())))
+        .children(
+            (row.status == StatusTone::Unavailable).then(|| {
+                div().flex_none().child(badge(copy::SUMMARY_ATTENTION, BadgeTone::Neutral))
+            }),
+        )
         .children(row.actions.current.then(|| {
             div()
                 .debug_selector(move || selector)
@@ -159,9 +177,11 @@ pub fn repository_row(
     reopening: bool,
     menu_open: bool,
     handlers: RepositoryRowHandlers,
-) -> Div {
+) -> Stateful<Div> {
     let selector = repository_card_selector(&row.path);
     let RepositoryRowHandlers { primary, remove, toggle_menu, dismiss_menu } = handlers;
+    let primary: Rc<ClickHandler> = Rc::new(primary);
+    let open_row = Rc::clone(&primary);
     let primary = primary_button(&row.path, row.actions.primary, reopening, primary);
     let action_cell = fixed_column(theme::ACTION_WIDTH_PX)
         .flex()
@@ -169,7 +189,7 @@ pub fn repository_row(
         .items_center()
         .justify_end()
         .gap_2()
-        .child(muted_text(SharedString::from(checked_line(&row.body))))
+        .child(muted_text(SharedString::from(checked_line(row))))
         .child(
             div().flex().flex_none().items_center().gap_2().child(primary).child(overflow_menu(
                 row,
@@ -180,7 +200,13 @@ pub fn repository_row(
             )),
         );
     div()
+        .id(repository_card_id(&row.path))
         .debug_selector(move || selector)
+        .cursor_pointer()
+        .on_click(move |event: &ClickEvent, window, cx| open_row(event, window, cx))
+        .when_some(row.last_opened.as_deref(), |card, date| {
+            card.tooltip(text_tooltip(copy::last_opened(date)))
+        })
         .flex()
         .items_center()
         .gap(px(theme::CELL_GAP_PX))

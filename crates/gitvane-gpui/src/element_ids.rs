@@ -139,6 +139,10 @@ pub fn repository_card_selector(path: &str) -> String {
     format!("{REPOSITORY_CARD_PREFIX}{path}")
 }
 
+pub fn repository_card_id(path: &str) -> SharedString {
+    SharedString::from(repository_card_selector(path))
+}
+
 pub fn unavailable_state_selector(path: &str) -> String {
     format!("{UNAVAILABLE_STATE_PREFIX}{path}")
 }

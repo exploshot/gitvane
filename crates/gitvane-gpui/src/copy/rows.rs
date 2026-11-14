@@ -7,7 +7,6 @@ pub const OPEN: &str = "Open";
 pub const RESUME: &str = "Resume";
 pub const CURRENT: &str = "Current";
 pub const REOPEN: &str = "Reopen";
-pub const REOPENING: &str = "Opening…";
 pub const REMOVE_RECENT: &str = "Remove from recents";
 pub const UNDO_REMOVE: &str = "Undo";
 pub const CHECKING: &str = "Checking status…";
@@ -33,6 +32,10 @@ pub const RESTORE_TIMED_OUT: &str =
 pub const ACCESS_UNAVAILABLE: &str = "Repository access is unavailable";
 pub const STATUS_UNAVAILABLE: &str = "Repository status is unavailable.";
 pub const NOT_CHECKED: &str = "Status not checked";
+pub const OPEN_TAB: &str = "From open tab";
+pub const OPENED_FORMAT: &str = "%b %-d, %Y";
+pub const JOB_CHECKING_STATUS: &str = "Checking repository status";
+pub const JOB_REOPENING_REMOTE: &str = "Reopening remote repository";
 
 pub fn changed_files(count: usize) -> String {
     match count {
@@ -76,6 +79,14 @@ pub const EMPTY_NO_MATCHES: &str = "No repositories match your search.";
 pub const EMPTY_STATUS_CLEAR: &str = "No repositories to show.";
 pub const SEPARATOR: &str = " · ";
 pub const CHECKED_FORMAT: &str = "%-I:%M %p";
+
+pub fn last_opened(date: &str) -> String {
+    format!("Last opened {date}")
+}
+
+pub fn status_filter_pill(count: usize) -> String {
+    format!("{STATUS_FILTER}{SEPARATOR}{count}")
+}
 
 pub fn checked_at(time: &str) -> String {
     format!("Checked {time}")

@@ -5,7 +5,7 @@ use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
 use workspace_runtime::dashboard_view::ViewFilter;
 
-use crate::atoms::{SurfaceVariant, muted_text, search_field, surface, text_action};
+use crate::atoms::{BadgeTone, SurfaceVariant, badge, search_field, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_ID, REFRESH_ACTION_SELECTOR,
@@ -19,13 +19,13 @@ use crate::views::DashboardView;
 
 type EmptyLine = (&'static str, Option<&'static str>);
 
-fn empty_copy(reason: EmptyReason) -> EmptyLine {
+fn empty_copy(reason: EmptyReason) -> Option<EmptyLine> {
     match reason {
-        EmptyReason::Loading => (copy::CHECKING, None),
-        EmptyReason::NoRepositories => (copy::RECENT_EMPTY, Some(copy::RECENT_EMPTY_DETAIL)),
-        EmptyReason::StatusFilterClear => (copy::EMPTY_STATUS_CLEAR, None),
-        EmptyReason::ViewEmpty => (copy::RECENT_FILTER_EMPTY, None),
-        EmptyReason::NoMatches => (copy::EMPTY_NO_MATCHES, None),
+        EmptyReason::Loading => None,
+        EmptyReason::NoRepositories => Some((copy::RECENT_EMPTY, Some(copy::RECENT_EMPTY_DETAIL))),
+        EmptyReason::StatusFilterClear => Some((copy::EMPTY_STATUS_CLEAR, None)),
+        EmptyReason::ViewEmpty => Some((copy::RECENT_FILTER_EMPTY, None)),
+        EmptyReason::NoMatches => Some((copy::EMPTY_NO_MATCHES, None)),
     }
 }
 
@@ -54,12 +54,17 @@ impl DashboardView {
     fn render_scope_strip(&self, cx: &Context<Self>) -> Option<Div> {
         let status_scope = self.filter().scope == RecentScope::StatusIssues;
         let attention_view = self.filter().view == ViewFilter::Attention;
+        let count = if status_scope {
+            self.model.status_issue_count
+        } else {
+            self.model.groups.iter().map(|group| group.items.len()).sum()
+        };
         (status_scope || attention_view).then(|| {
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(muted_text(copy::STATUS_FILTER))
+                .child(badge(copy::status_filter_pill(count), BadgeTone::Warning))
                 .child(div().debug_selector(|| SCOPE_CLEAR_SELECTOR.to_owned()).child(text_action(
                     SCOPE_CLEAR_ID,
                     copy::CLEAR_STATUS_FILTER,
@@ -80,7 +85,7 @@ impl DashboardView {
         (self.model.total_rows > 0).then(|| {
             div().debug_selector(|| REFRESH_ACTION_SELECTOR.to_owned()).child(text_action(
                 REFRESH_ACTION_ID,
-                if refreshing { copy::REFRESHING } else { copy::REFRESH },
+                copy::REFRESH,
                 !refreshing,
                 cx.listener(|this, _: &ClickEvent, _, _| this.runtime.refresh()),
             ))
@@ -140,7 +145,7 @@ impl DashboardView {
         let search = (self.model.total_rows > 0)
             .then(|| padded(div()).child(self.render_search(search_focused, cx)));
         let strip = self.render_scope_strip(cx).map(padded);
-        let empty = self.model.empty.map(empty_copy).map(|(line, detail)| {
+        let empty = self.model.empty.and_then(empty_copy).map(|(line, detail)| {
             padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR))
         });
         surface(SurfaceVariant::Standard)

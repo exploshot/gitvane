@@ -15,7 +15,7 @@ use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID,
     SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID,
-    TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_repository_id,
+    TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector, tab_repository_id,
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
@@ -115,21 +115,17 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
 }
 
 fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<Div> {
-    let repositories = tabs
-        .iter()
-        .filter_map(|tab| {
-            let repository = tab.repository.as_ref()?;
-            Some((tab, tab_menu_repository_id(repository.index)))
-        })
-        .collect::<Vec<_>>();
-    if repositories.is_empty() {
-        return None;
-    }
+    let repositories = || {
+        tabs.iter()
+            .filter_map(|tab| tab.repository.as_ref().map(|repository| (tab, repository.index)))
+    };
+    repositories().next()?;
     let panel = open.then(|| {
         div()
             .flex()
             .flex_col()
-            .children(repositories.into_iter().map(|(tab, id)| {
+            .children(repositories().map(|(tab, index)| {
+                let id = tab_menu_repository_id(index);
                 let selector = id.to_string();
                 div()
                     .flex()
@@ -146,6 +142,7 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
                         div()
                             .flex_none()
                             .pr_3()
+                            .debug_selector(move || tab_menu_selected_selector(index))
                             .child(icon(IconName::Check, theme::palette().accent))
                     }))
             }))

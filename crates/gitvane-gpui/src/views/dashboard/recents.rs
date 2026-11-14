@@ -148,7 +148,7 @@ impl DashboardView {
         let rows = self.model.rows.iter().map(|row| {
             repository_row(
                 row,
-                self.reopening.contains(&row.path),
+                self.opening.contains(&row.path),
                 self.menu_open.as_deref() == Some(row.path.as_str()),
                 self.row_handlers(row.actions.primary, &row.path, cx),
             )

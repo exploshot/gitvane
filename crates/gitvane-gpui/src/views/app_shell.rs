@@ -20,11 +20,11 @@ use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
-    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, ManagedPage,
-    PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RemoteStep,
-    RepositoryShortcut, RepositoryTarget, ReviewTarget, SettingsDestination, ShellHistory,
-    ShellNavigation, ShellPage, SourceDialogAction, SourceForm, SourceKind, TabDrag, TabEntry,
-    TabModel, TabRect, TabStatus, palette_entries, repository_tab_label, shell_entries,
+    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
+    ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
+    RemoteStep, RepositoryShortcut, RepositoryTarget, ReviewTarget, SettingsDestination,
+    ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceForm, SourceKind, TabDrag,
+    TabEntry, TabModel, TabRect, TabStatus, palette_entries, repository_tab_label, shell_entries,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -116,6 +116,7 @@ pub struct AppShell {
     tabs: TabModel<OpenRepository>,
     tab_bounds: TabBoundsSink,
     tab_drag: Option<TabDrag<usize>>,
+    host_lookup_reports: HostLookupReports,
     foreign: Vec<(usize, WorkspaceTab)>,
     foreign_active: Option<String>,
     session_save_failed: bool,
@@ -176,6 +177,7 @@ impl AppShell {
             tabs: TabModel::default(),
             tab_bounds: Rc::default(),
             tab_drag: None,
+            host_lookup_reports: HostLookupReports::default(),
             foreign: Vec::new(),
             foreign_active: None,
             session_save_failed: false,
@@ -1467,6 +1469,7 @@ impl Render for AppShell {
                 shell.update(cx, |shell, _| shell.begin_tab_drag(index, event))
             })
         };
+        let mut lookup_failures: Vec<(String, String)> = Vec::new();
         let repositories: Vec<RepositoryTab> = self
             .tabs
             .tabs()
@@ -1478,10 +1481,18 @@ impl Render for AppShell {
                     TabContent::Restoring => TabStatus::Restoring,
                     TabContent::Unavailable => TabStatus::Unavailable,
                     TabContent::Open(_) | TabContent::Deferred => {
-                        TabStatus::for_path(&open.path, |endpoint| match &remote {
-                            Some(remote) => remote.host_name(endpoint),
+                        let status = TabStatus::for_path(&open.path, |endpoint| match &remote {
+                            Some(remote) => remote.host_name(endpoint).inspect_err(|error| {
+                                if !matches!(error, Error::RemoteSessionUnavailable) {
+                                    lookup_failures.push((endpoint.to_owned(), error.to_string()))
+                                }
+                            }),
                             None => Err(Error::RemoteSessionUnavailable),
-                        })
+                        });
+                        match open.content {
+                            TabContent::Deferred => status.awaiting_connection(),
+                            _ => status,
+                        }
                     }
                 },
                 offset_px: match &self.tab_drag {
@@ -1490,6 +1501,13 @@ impl Render for AppShell {
                 },
             })
             .collect();
+        for (endpoint, detail) in lookup_failures {
+            if self.host_lookup_reports.first_report(&endpoint, &detail) {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::TAB_HOST_LOOKUP_FAILED, Some(detail), cx)
+                });
+            }
+        }
         let account_lines: Vec<String> = match self.account_menu_open {
             true => self
                 .dashboard

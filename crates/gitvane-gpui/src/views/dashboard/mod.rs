@@ -60,10 +60,9 @@ pub struct DashboardView {
     model: DashboardModel,
     activation: Option<Subscription>,
     search_focus: FocusHandle,
-    reopening: HashSet<String>,
+    opening: HashSet<String>,
     status_job: Option<u64>,
     user_refresh: bool,
-    opening: usize,
     menu_open: Option<String>,
     reported_failure: Option<String>,
     reported_restores: HashSet<String>,
@@ -103,10 +102,9 @@ impl DashboardView {
             model: DashboardModel::empty(),
             activation: None,
             search_focus: cx.focus_handle(),
-            reopening: HashSet::new(),
+            opening: HashSet::new(),
             status_job: None,
             user_refresh: true,
-            opening: 0,
             menu_open: None,
             reported_failure: None,
             reported_restores: HashSet::new(),
@@ -167,16 +165,16 @@ impl DashboardView {
     }
 
     pub fn is_opening(&self) -> bool {
-        self.opening > 0
+        !self.opening.is_empty()
     }
 
-    fn adjust_opening(&mut self, started: bool, cx: &mut Context<Self>) {
-        self.opening = if started { self.opening + 1 } else { self.opening.saturating_sub(1) };
+    fn adjust_opening(&mut self, path: &str, started: bool, cx: &mut Context<Self>) {
+        if started {
+            self.opening.insert(path.to_owned());
+        } else {
+            self.opening.remove(path);
+        }
         cx.notify();
-    }
-
-    pub fn is_reopening(&self, path: &str) -> bool {
-        self.reopening.contains(path)
     }
 
     fn report(&self, summary: &str, detail: Option<String>, cx: &mut Context<Self>) {
@@ -454,9 +452,9 @@ impl DashboardView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            mark_opening(&this, true, cx);
+            mark_opening(&this, &path, true, cx);
             let outcome = track(&jobs, &messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
-            mark_opening(&this, false, cx);
+            mark_opening(&this, &path, false, cx);
             let opened = outcome.as_ref().ok().cloned();
             if let Some(notice) = finish_row_open(&runtime, &path, source, outcome) {
                 notice.deliver(&messages, cx);
@@ -469,7 +467,7 @@ impl DashboardView {
     }
 
     pub fn reopen_remote(&mut self, path: String, cx: &mut Context<Self>) {
-        if !self.reopening.insert(path.clone()) {
+        if !self.opening.insert(path.clone()) {
             return;
         }
         cx.notify();
@@ -490,7 +488,7 @@ impl DashboardView {
             }
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.reopening.remove(&path);
+                    view.opening.remove(&path);
                     view.report_cleanup_failures(cx);
                     cx.notify();
                 });
@@ -795,9 +793,9 @@ fn deliver_unsuccessful_clone(
     }
 }
 
-fn mark_opening(view: &WeakEntity<DashboardView>, started: bool, cx: &mut AsyncApp) {
+fn mark_opening(view: &WeakEntity<DashboardView>, path: &str, started: bool, cx: &mut AsyncApp) {
     if let Some(view) = view.upgrade() {
-        view.update(cx, |view, cx| view.adjust_opening(started, cx));
+        view.update(cx, |view, cx| view.adjust_opening(path, started, cx));
     }
 }
 
@@ -809,10 +807,11 @@ async fn open_and_report(
     path: PathBuf,
     cx: &mut AsyncApp,
 ) {
+    let key = path.to_string_lossy().into_owned();
     let opening = runtime.open_repository(path);
-    mark_opening(view, true, cx);
+    mark_opening(view, &key, true, cx);
     let outcome = track(jobs, messages, copy::JOB_OPENING_REPOSITORY, opening, cx).await;
-    mark_opening(view, false, cx);
+    mark_opening(view, &key, false, cx);
     match outcome {
         Ok(opened) => {
             runtime.refresh();

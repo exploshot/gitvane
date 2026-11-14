@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::{
-    ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackDiscoveryState,
-    StackImportOutcome, StackImportPreview, StackListing, StackMergeDetection,
+    ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackCheckoutRefresh,
+    StackDiscoveryState, StackImportOutcome, StackImportPreview, StackListing, StackMergeDetection,
     StackMergeProviderHint, StackOperation, StackPreview, StackProviderBinding,
     StackReconciliation, StackRestorePoint, StackSubmissionPreview, StackSubmissionPreviewRequest,
     StackSubmissionReceipt,
@@ -280,6 +280,28 @@ pub async fn restore_backup(
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
             let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
             stack_commands::restore_stack_backup_impl(scope, operation_id, job(), &context, None)
+        })
+        .await
+}
+
+pub async fn refresh_checkouts(
+    session: &DashboardSession,
+    path: PathBuf,
+    operation_id: String,
+) -> Result<StackCheckoutRefresh> {
+    let store = session.store();
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            stack_commands::refresh_stack_restore_checkouts_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                operation_id,
+                job(),
+                canonical,
+                &context,
+            )
         })
         .await
 }

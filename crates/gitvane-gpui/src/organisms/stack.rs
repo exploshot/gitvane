@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, SurfaceVariant, action_button, action_click, badge, compact_tab, lane_canvas,
-    muted_text, pressable, section_title, surface, text_action,
+    ActionHandler, BadgeTone, SurfaceVariant, action_button, action_click, badge, compact_tab,
+    lane_canvas, muted_text, pressable, section_title, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -15,24 +15,27 @@ use crate::element_ids::{
     STACK_NEXT_STEPS_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_GRID_SELECTOR, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PREVIEW_SUMMARY_SELECTOR, STACK_PROVENANCE_SELECTOR,
     STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID,
-    STACK_REPARENT_ID, STACK_RESTACK_SUBTREE_ID, STACK_SIDE_COLUMN_ID,
-    STACK_SUBMISSION_GRID_SELECTOR, STACK_SUBMIT_ID, STACK_SUBMIT_SUBTREE_ID,
-    STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR,
-    STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
-    STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR, STACK_UPSTREAM_STACK_ID, STACK_WALK_NEXT_ID,
-    STACK_WALK_POSITION_SELECTOR, STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id,
-    stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_clean_up_action_id,
-    stack_clean_up_id, stack_commit_action_id, stack_commit_id, stack_import_action_id,
-    stack_import_id, stack_import_review_action_id, stack_import_review_id,
-    stack_inspector_field_id, stack_mode_id, stack_operation_action_id, stack_operation_id,
-    stack_pause_action_id, stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id,
-    stack_rejected_action_id, stack_rejected_id, stack_restore_action_id, stack_restore_id,
-    stack_step_action_id, stack_step_id, stack_table_cell_id, stack_table_row_id,
+    STACK_REPARENT_ID, STACK_RESTACK_SUBTREE_ID, STACK_RESTORE_EMPTY_SELECTOR,
+    STACK_RESTORE_OVERFLOW_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMISSION_GRID_SELECTOR,
+    STACK_SUBMIT_ID, STACK_SUBMIT_SUBTREE_ID, STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR,
+    STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR,
+    STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR,
+    STACK_UPSTREAM_STACK_ID, STACK_WALK_NEXT_ID, STACK_WALK_POSITION_SELECTOR,
+    STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id, stack_candidate_action_id,
+    stack_candidate_id, stack_chip_id, stack_clean_up_action_id, stack_clean_up_id,
+    stack_commit_action_id, stack_commit_id, stack_import_action_id, stack_import_id,
+    stack_import_review_action_id, stack_import_review_id, stack_inspector_field_id, stack_mode_id,
+    stack_operation_action_id, stack_operation_id, stack_pause_action_id,
+    stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id, stack_rejected_action_id,
+    stack_rejected_id, stack_restore_action_id, stack_restore_branches_action_id,
+    stack_restore_branches_id, stack_restore_id, stack_step_action_id, stack_step_id,
+    stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
     StackEmpty, StackEntry, StackFormKind, StackGrid, StackInspector, StackMode, StackModeTab,
-    StackSections, StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
+    StackRestoreRow, StackSections, StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice,
+    unavailable_line,
 };
 use crate::molecules::{action_row, empty_state, inspector_field_row, name_column, stack_card};
 use crate::organisms::discard_confirmation;
@@ -706,13 +709,75 @@ fn side_column(sections: &StackSections, on_action: &StackHandler) -> Stateful<D
             stack_clean_up_action_id,
             on_action,
         ))
-        .children(section(
-            copy::STACK_RESTORE_POINTS,
-            &sections.restore_points,
-            stack_restore_id,
-            stack_restore_action_id,
-            on_action,
+        .child(restore_section(sections, on_action))
+}
+
+fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
+    let body = if sections.restore_points.is_empty() {
+        div().child(empty_state(copy::STACK_RESTORE_EMPTY, None, STACK_RESTORE_EMPTY_SELECTOR))
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(
+                sections
+                    .restore_points
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| restore_row(index, row, on_action)),
+            )
+            .children(sections.restore_overflow.as_ref().map(|label| {
+                text_action(
+                    STACK_RESTORE_OVERFLOW_ID,
+                    label.clone(),
+                    true,
+                    action_click(on_action, StackAction::ToggleRestoreOverflow),
+                )
+            }))
+    };
+    div().flex().flex_col().gap_1().child(section_title(copy::STACK_RESTORE_POINTS)).child(body)
+}
+
+fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) -> Div {
+    let selector = stack_restore_id(index);
+    let header = div()
+        .debug_selector(move || selector.clone())
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .child(SharedString::from(row.label.clone()))
+        .child(badge(row.count.clone(), BadgeTone::Neutral))
+        .children(row.age.as_ref().map(|age| muted_text(age.clone())))
+        .children(row.pills.iter().map(pill))
+        .children(row.actions.iter().map(|(action, label)| {
+            text_action(
+                stack_restore_action_id(index, label),
+                *label,
+                true,
+                action_click(on_action, *action),
+            )
+        }));
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(header)
+        .child(text_action(
+            stack_restore_branches_action_id(index, copy::STACK_RESTORE_BRANCHES_SLUG),
+            row.disclosure.clone(),
+            true,
+            action_click(on_action, StackAction::ToggleRestore(index)),
         ))
+        .children(row.expanded.then(|| {
+            div()
+                .debug_selector(move || stack_restore_branches_id(index))
+                .flex()
+                .flex_col()
+                .children(row.branches.iter().map(|line| muted_text(line.clone())))
+        }))
 }
 
 fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {

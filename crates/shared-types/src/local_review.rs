@@ -143,7 +143,7 @@ pub enum LocalPullRequestAdvanceRefusal {
     Busy,
     Missing,
     Corrupt {
-        cause: String,
+        cause: LocalReviewUnreadableCause,
     },
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
@@ -155,8 +155,19 @@ pub enum LocalPullRequestReadRefusal {
         max: u64,
     },
     Corrupt {
-        cause: String,
+        cause: LocalReviewUnreadableCause,
     },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalReviewUnreadableCause {
+    NamespaceLimit,
+    Reference,
+    Object,
+    Manifest,
+    Revision,
+    ComparisonCommit,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Type)]
@@ -184,6 +195,6 @@ pub enum LocalPullRequestDiffRefusal {
     },
     Missing,
     Corrupt {
-        cause: String,
+        cause: LocalReviewUnreadableCause,
     },
 }

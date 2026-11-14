@@ -3,7 +3,7 @@ use specta::Type;
 
 use crate::{
     DiffSide, LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRevisionOid,
-    ReviewAnchor,
+    LocalReviewUnreadableCause, ReviewAnchor,
 };
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
@@ -152,6 +152,6 @@ pub enum LocalReviewThreadRefusal {
     AnchorOutsideDiff,
     Busy,
     Corrupt {
-        cause: String,
+        cause: LocalReviewUnreadableCause,
     },
 }

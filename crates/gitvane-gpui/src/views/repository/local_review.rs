@@ -5,7 +5,7 @@ use gpui::{
     Window, div, px,
 };
 use shared_errors::{Error, Result};
-use shared_types::LocalPullRequestId;
+use shared_types::{BranchRef, LocalPullRequestId};
 
 use super::{DiffSlot, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
@@ -356,8 +356,13 @@ impl RepositoryView {
         })
     }
 
-    pub(super) fn pull_requests_surface(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let panel = Self::subview_body(self.subview, self.pull_requests_panel(cx));
+    pub(super) fn pull_requests_surface(
+        &self,
+        branches: &[BranchRef],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let panel = Self::subview_body(self.subview, self.pull_requests_panel(branches, cx));
         let shown = self.local_review.is_open()
             && !self.diff_closed
             && self.review_diff.subject().is_some();

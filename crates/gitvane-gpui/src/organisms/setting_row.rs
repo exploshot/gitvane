@@ -10,12 +10,15 @@ use workspace_runtime::settings_document::{
 use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, muted_text, pressable, section_title,
-    status_dot, stepper, tab_pill, text_action, text_input, toggle,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button,
+    meta_text, muted_text, pressable, section_title, status_dot, stepper, tab_pill, text_action,
+    text_input, toggle,
 };
 use crate::copy;
-use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
-use crate::model::{ACCENT_KEY, cli_gate};
+use crate::element_ids::{
+    setting_control_id, setting_default_id, setting_reset_id, setting_row_selector,
+};
+use crate::model::{ACCENT_KEY, cli_gate, setting_enabled};
 use crate::molecules::{
     ShortcutHandler, derivation_editor, ecosystem_editor, settings_row_frame, shortcut_editor,
 };
@@ -59,6 +62,7 @@ fn choice_control(
     options: &'static [&'static str],
     current: &str,
     status: Option<&AgentSettingsStatus>,
+    enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
     div().flex().flex_wrap().gap_2().children(options.iter().map(|option| {
@@ -74,7 +78,7 @@ fn choice_control(
                 *option == current,
             ),
             setting_control_id(key, option),
-            gate.enabled,
+            gate.enabled && enabled,
             set_click(&handlers.edit, key, SettingValue::Choice((*option).to_owned())),
         )
     }))
@@ -84,6 +88,7 @@ fn editable_field(
     key: &'static str,
     current: &str,
     editing: Option<&str>,
+    enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
     let begin = Rc::clone(&handlers.begin);
@@ -99,7 +104,11 @@ fn editable_field(
         theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
     )
     .cursor_text()
-    .on_click(move |_, _, cx| begin(key, cx));
+    .on_click(move |_, _, cx| {
+        if enabled {
+            begin(key, cx);
+        }
+    });
     div()
         .debug_selector(move || {
             setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER).to_string()
@@ -113,16 +122,29 @@ fn number_control(
     value: u64,
     bounds: NumberBounds,
     editing: Option<&str>,
+    enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    stepper(
-        key,
-        editable_field(key, &bounds.unit.format(value), editing, handlers),
-        value > bounds.min,
-        value < bounds.max,
-        set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
-        set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
-    )
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(stepper(
+            key,
+            editable_field(key, &bounds.unit.format(value), editing, enabled, handlers),
+            enabled && value > bounds.min,
+            enabled && value < bounds.max,
+            set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
+            set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
+        ))
+        .child(meta_text(bounds.range_label()))
+        .child(icon_button(
+            setting_default_id(key),
+            IconName::Undo2,
+            copy::SETTINGS_NUMBER_DEFAULT,
+            IconButtonKind::Compact { enabled: enabled && value != bounds.default },
+            set_click(&handlers.edit, key, SettingValue::Number(bounds.default)),
+        ))
 }
 
 fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
@@ -143,6 +165,7 @@ fn control(
     handlers: &SettingRowHandlers,
 ) -> Div {
     let editing = state.editing;
+    let enabled = setting_enabled(key, state.agent_status);
     match display {
         SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, copy::SETTINGS_ENABLE),
@@ -152,15 +175,14 @@ fn control(
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
         SettingDisplay::Choice { options, current } => {
-            choice_control(key, options, current, state.agent_status, handlers)
+            choice_control(key, options, current, state.agent_status, enabled, handlers)
         }
         SettingDisplay::Number { value, bounds } => {
-            number_control(key, *value, *bounds, editing, handlers)
+            number_control(key, *value, *bounds, editing, enabled, handlers)
         }
-        SettingDisplay::Text(current) => editable_field(key, current, editing, handlers),
-        SettingDisplay::UnsetText => {
-            editable_field(key, "", editing, handlers).child(muted_text(copy::SETTINGS_NOT_SET))
-        }
+        SettingDisplay::Text(current) => editable_field(key, current, editing, true, handlers),
+        SettingDisplay::UnsetText => editable_field(key, "", editing, true, handlers)
+            .child(muted_text(copy::SETTINGS_NOT_SET)),
         SettingDisplay::Bindings(_) => {
             shortcut_editor(state.shortcuts, state.recording, &handlers.shortcut)
         }
@@ -168,7 +190,7 @@ fn control(
         SettingDisplay::Derivations(rules) => derivation_editor(
             key,
             rules,
-            editable_field(key, "", editing, handlers)
+            editable_field(key, "", editing, true, handlers)
                 .child(muted_text(copy::SETTINGS_RULE_PLACEHOLDER)),
             &handlers.edit,
         ),

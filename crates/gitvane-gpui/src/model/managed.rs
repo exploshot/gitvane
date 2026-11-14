@@ -752,7 +752,7 @@ pub fn cli_gate(key: &str, option: &str, status: Option<&AgentSettingsStatus>) -
         (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
         (None, _) => None,
     };
-    CliGate { enabled: installed != Some(false), status: label }
+    CliGate { enabled: installed == Some(true), status: label }
 }
 
 pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {

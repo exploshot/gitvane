@@ -898,9 +898,9 @@ fn only_a_known_missing_agent_cli_is_disabled() {
             Some(copy::AGENT_CLI_GUEST_INSTALLED)
         );
         let unknown = cli_gate(key, CODEX_CLI_OPTION, Some(&agent_status(None, None, false)));
-        assert!(unknown.enabled && unknown.status.is_none());
+        assert!(!unknown.enabled && unknown.status.is_none());
         let unloaded = cli_gate(key, CODEX_CLI_OPTION, None);
-        assert!(unloaded.enabled && unloaded.status.is_none());
+        assert!(!unloaded.enabled && unloaded.status.is_none());
     }
     let unrelated: Vec<&str> =
         agents_keys.into_iter().filter(|key| !AGENT_CLI_KEYS.contains(key)).collect();

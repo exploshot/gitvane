@@ -270,9 +270,7 @@ impl RepositoryView {
     }
 
     pub(super) fn refuse_management(&mut self, line: &'static str, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
-        });
+        self.warn(line, None, cx);
     }
 
     fn push_management_lines(
@@ -513,6 +511,7 @@ impl RepositoryView {
         let tab = self.management.tab().or_else(|| {
             (self.settings.tab() == Some(RepositorySettingsTab::Submodules))
                 .then_some(ManagementTab::Subtrees)
+                .or_else(|| self.management.branch_form_open().then_some(ManagementTab::Branches))
         })?;
         match tab {
             ManagementTab::Subtrees => self.management.subtree_input(),

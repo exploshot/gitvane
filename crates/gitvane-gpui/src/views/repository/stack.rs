@@ -14,7 +14,6 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
 use crate::jobs::track;
-use crate::messages::MessageSeverity;
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -258,11 +257,7 @@ impl RepositoryView {
                             );
                             view.stack.set_data(data, epoch_seconds(SystemTime::now()));
                             for detail in view.stack.take_failures() {
-                                view.warn_stack(
-                                    copy::STACK_OPERATION_FAILED_LINE,
-                                    Some(detail),
-                                    cx,
-                                );
+                                view.warn(copy::STACK_OPERATION_FAILED_LINE, Some(detail), cx);
                             }
                             if available && !view.stack.imports_detected() {
                                 view.load_stack_imports(generation, cx);
@@ -308,7 +303,7 @@ impl RepositoryView {
                         }
                         Ok(StackOutcome::UpstreamChecked(check)) => {
                             if check.incomplete {
-                                view.warn_stack(copy::STACK_UPSTREAM_INCOMPLETE, None, cx);
+                                view.warn(copy::STACK_UPSTREAM_INCOMPLETE, None, cx);
                             }
                             if view.stack.admits(generation) {
                                 view.stack.set_upstream(*check);
@@ -316,7 +311,7 @@ impl RepositoryView {
                         }
                         Ok(StackOutcome::Submitted(receipt)) => {
                             match submission_notice(&receipt) {
-                                Some((line, detail)) => view.warn_stack(line, Some(detail), cx),
+                                Some((line, detail)) => view.warn(line, Some(detail), cx),
                                 None => view.announce(copy::STACK_DONE, cx),
                             }
                             view.stack.clear_preview();
@@ -330,7 +325,7 @@ impl RepositoryView {
                         Ok(StackOutcome::Imported(imported)) => {
                             match import_issues(&imported) {
                                 Some(detail) => {
-                                    view.warn_stack(copy::STACK_IMPORT_UNVERIFIED, Some(detail), cx)
+                                    view.warn(copy::STACK_IMPORT_UNVERIFIED, Some(detail), cx)
                                 }
                                 None => view.announce(copy::STACK_DONE, cx),
                             }
@@ -343,7 +338,7 @@ impl RepositoryView {
                             if is_browsable(&url) {
                                 cx.open_url(&url);
                             } else {
-                                view.warn_stack(copy::STACK_OPEN_PR_FAILED, None, cx);
+                                view.warn(copy::STACK_OPEN_PR_FAILED, None, cx);
                             }
                         }
                         Ok(StackOutcome::Done) => {
@@ -369,15 +364,9 @@ impl RepositoryView {
         .detach();
     }
 
-    fn warn_stack(&mut self, line: &'static str, detail: Option<String>, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, line, detail, None, cx)
-        });
-    }
-
     fn warn_credentials(&mut self, warnings: Vec<String>, cx: &mut Context<Self>) {
         for warning in warnings {
-            self.warn_stack(copy::STACK_CREDENTIAL_WARNING, Some(warning), cx);
+            self.warn(copy::STACK_CREDENTIAL_WARNING, Some(warning), cx);
         }
     }
 

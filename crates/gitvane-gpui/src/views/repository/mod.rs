@@ -220,6 +220,7 @@ pub struct RepositoryView {
     recents: Vec<RowView>,
     root_focus: FocusHandle,
     surface_was_open: bool,
+    branch_form_was_open: bool,
     context_position: Point<Pixels>,
     context_focus: FocusHandle,
     context_focus_pending: bool,
@@ -398,6 +399,7 @@ impl RepositoryView {
             recents: header.recents,
             root_focus: cx.focus_handle(),
             surface_was_open: false,
+            branch_form_was_open: false,
             context_position: Point::default(),
             context_focus: cx.focus_handle(),
             context_focus_pending: false,
@@ -878,7 +880,7 @@ impl RepositoryView {
             self.operation_action(OperationAction::ToggleStepMenu(index), cx);
         } else if self.graph_menu.is_some() {
             self.close_ref_menu(cx);
-        } else if self.toolbar_menu.is_some() {
+        } else if self.toolbar_menu.is_some() || self.management.branch_form_open() {
             self.menu_action(MenuAction::Dismiss, cx);
         } else if self.switcher_menu.is_some() {
             self.dismiss_switcher(cx);
@@ -904,6 +906,7 @@ impl RepositoryView {
     fn surface_open(&self) -> bool {
         self.graph_menu.is_some()
             || self.toolbar_menu.is_some()
+            || self.management.branch_form_open()
             || self.switcher_menu.is_some()
             || self.commands.open().is_some()
             || self.management.tab().is_some()
@@ -2095,14 +2098,23 @@ impl RepositoryView {
         match action {
             ToolbarAction::Refresh => self.reload(cx),
             ToolbarAction::Commit => self.focus_commit(cx),
-            ToolbarAction::Branch => {
-                self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
-            }
+            ToolbarAction::Branch => self.toggle_branch_form(cx),
             ToolbarAction::Settings => self.settings_action(
                 RepositorySettingsAction::Select(RepositorySettingsTab::General),
                 cx,
             ),
         }
+    }
+
+    fn toggle_branch_form(&mut self, cx: &mut Context<Self>) {
+        if self.management.branch_form_open() {
+            self.management.close_branch_form();
+        } else {
+            self.close_panels();
+            self.switcher_menu = None;
+            self.management.open_branch_form();
+        }
+        cx.notify();
     }
 
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
@@ -2120,15 +2132,20 @@ impl RepositoryView {
             MenuAction::Toggle(menu) => {
                 self.switcher_menu = None;
                 self.commands.close();
+                self.management.close_branch_form();
                 self.toolbar_menu = (self.toolbar_menu != Some(menu)).then_some(menu)
             }
-            MenuAction::Dismiss => self.toolbar_menu = None,
+            MenuAction::Dismiss => {
+                self.toolbar_menu = None;
+                self.management.close_branch_form();
+            }
             MenuAction::Pick(choice) => {
                 self.toolbar_menu = None;
                 match choice {
                     MenuChoice::Operation(action) => self.operation_action(action, cx),
                     MenuChoice::Management(action) => self.management_action(action, cx),
                     MenuChoice::Command(action) => self.command_action(action, cx),
+                    MenuChoice::NewBranch => self.toggle_branch_form(cx),
                     MenuChoice::CompareWithCurrent => self.compare_with_current(cx),
                 }
             }
@@ -2138,6 +2155,7 @@ impl RepositoryView {
 
     fn toggle_switcher(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
         self.toolbar_menu = None;
+        self.management.close_branch_form();
         self.switcher_search.clear();
         self.switcher_menu = (self.switcher_menu != Some(menu)).then_some(menu);
         cx.notify();
@@ -2483,7 +2501,7 @@ impl RepositoryView {
         .into_any_element()
     }
 
-    fn toolbar_actions(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn toolbar_actions(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let toolbar: ToolbarHandler = {
             let entity = entity.clone();
@@ -2497,6 +2515,10 @@ impl RepositoryView {
         let command = self.command_handler(cx);
         let remote = self.remote_handler(cx);
         let remotes = self.remotes_switcher(compact, cx);
+        let branch_form = self.management.branch_form_open().then(|| {
+            self.management_form(window, cx)
+                .map(|form| div().p(px(theme::MENU_PADDING_PX)).child(form).into_any_element())
+        });
         let app: &App = cx;
         repository_toolbar_actions(
             &ToolbarState {
@@ -2522,6 +2544,7 @@ impl RepositoryView {
             },
             &ToolbarHandlers { toolbar: &toolbar, command: &command, remote: &remote, menu: &menu },
             remotes,
+            branch_form.flatten(),
         )
     }
 
@@ -3627,7 +3650,7 @@ impl RepositoryView {
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
         if subview == self.subview {
-            if self.overlay_open() {
+            if self.overlay_open() || self.management.branch_form_open() {
                 self.close_panels();
                 cx.notify();
             }
@@ -3750,7 +3773,7 @@ impl RepositoryView {
         )
     }
 
-    fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let enabled = matches!(self.state, RepositoryState::Ready(_));
         let repository_panel =
             self.switcher_open(SwitcherMenu::Repository).then(|| self.repository_panel(cx));
@@ -3818,7 +3841,7 @@ impl RepositoryView {
             .px(px(theme::TOOLBAR_PADDING_X_PX))
             .min_h(px(theme::TOOLBAR_HEIGHT_PX))
             .child(start)
-            .child(self.toolbar_actions(compact, cx))
+            .child(self.toolbar_actions(compact, window, cx))
     }
 
     fn history_columns(
@@ -4391,6 +4414,14 @@ impl Render for RepositoryView {
             window.focus(&self.root_focus, cx);
         }
         self.surface_was_open = surface_open;
+        let branch_form_open = self.management.branch_form_open();
+        if branch_form_open != self.branch_form_was_open {
+            window.focus(
+                if branch_form_open { &self.management_focus } else { &self.root_focus },
+                cx,
+            );
+            self.branch_form_was_open = branch_form_open;
+        }
         div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
             .key_context(self.key_context())
@@ -4422,7 +4453,7 @@ impl Render for RepositoryView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
-            .child(self.toolbar(compact, cx))
+            .child(self.toolbar(compact, window, cx))
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
             .child(body)

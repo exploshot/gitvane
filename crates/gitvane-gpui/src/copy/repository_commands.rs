@@ -64,15 +64,15 @@ pub fn remotes_count_label(count: usize) -> String {
 }
 
 pub fn pull_upstream(upstream: &str) -> String {
-    format!("Upstream: {upstream}")
+    format!("Upstream reference: {upstream}")
 }
 
 pub fn pull_previous(oid: &str) -> String {
-    format!("Previous: {oid}")
+    format!("Previous commit: {oid}")
 }
 
 pub fn pull_target(oid: &str) -> String {
-    format!("Target: {oid}")
+    format!("Fetched commit: {oid}")
 }
 pub const PULL_REFUSED: &str = "Pull refused";
 pub const REFUSAL_MISSING_UPSTREAM: &str = "the branch has no upstream";

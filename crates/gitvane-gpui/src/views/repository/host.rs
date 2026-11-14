@@ -86,7 +86,8 @@ impl RepositoryView {
             toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
             fetch_all: Rc::new(|_: &mut App| {}),
-            open_settings: Rc::new(|_: &mut App| {}),
+            open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
+            section_action: Rc::new(|_: RefSectionKind, _: &mut App| {}),
             toggle_section: Rc::new({
                 let entity = entity.clone();
                 move |kind: RefSectionKind, cx: &mut App| {
@@ -100,6 +101,7 @@ impl RepositoryView {
             div(),
             &SidebarFrame {
                 name: name.as_deref(),
+                path: None,
                 chip: None,
                 sections: &sections,
                 selected: self.selected.as_deref(),
@@ -108,7 +110,7 @@ impl RepositoryView {
                 collapsed_sections: &self.collapsed_sections,
                 collapsed_folders: &self.collapsed_folders,
                 can_fetch: false,
-                can_open_settings: false,
+                can_open_menu: false,
             },
             &actions,
         );

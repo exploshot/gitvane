@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, ScrollHandle, Stateful, div, px, rgb};
+use gpui::{App, Div, Pixels, Point, ScrollHandle, Stateful, div, px, rgb};
 
-use crate::atoms::{SurfaceVariant, surface};
+use crate::atoms::{IconName, SurfaceVariant, surface};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
@@ -15,8 +15,9 @@ use crate::model::{
     folder_scope, sticky_section,
 };
 use crate::molecules::{
-    ContextRequest, HeaderButton, empty_state, group_heading, head_chip, ref_folder_row, ref_row,
-    remote_fetch_button, section_header, sidebar_header,
+    ContextRequest, HeaderButton, SectionAction, SidebarHeader, empty_state, group_heading,
+    head_chip, ref_folder_row, ref_row, remote_fetch_button, section_header, sidebar_header,
+    sidebar_rail,
 };
 use crate::theme;
 
@@ -25,6 +26,8 @@ pub type ToggleSidebar = Rc<dyn Fn(&mut App)>;
 pub type ToggleSection = Rc<dyn Fn(RefSectionKind, &mut App)>;
 pub type ToggleFolder = Rc<dyn Fn(&str, &mut App)>;
 pub type FetchRemote = Rc<dyn Fn(&str, &mut App)>;
+pub type SectionActionHandler = Rc<dyn Fn(RefSectionKind, &mut App)>;
+pub type OpenHeaderMenu = Rc<dyn Fn(Point<Pixels>, &mut App)>;
 
 const FOLDED_SECTIONS: [RefSectionKind; 3] =
     [RefSectionKind::Branches, RefSectionKind::Remotes, RefSectionKind::Tags];
@@ -94,10 +97,14 @@ fn header(
     index: usize,
     section: &RefSection,
     expanded: bool,
-    on_toggle: &ToggleSection,
+    actions: &SidebarActions,
 ) -> Stateful<Div> {
-    let toggle = Rc::clone(on_toggle);
+    let toggle = Rc::clone(&actions.toggle_section);
     let kind = section.kind;
+    let action = section_action_spec(kind).map(|(icon, label)| {
+        let handler = Rc::clone(&actions.section_action);
+        SectionAction { icon, label, on_click: Box::new(move |_, _, cx| handler(kind, cx)) }
+    });
     section_header(
         prefix,
         index,
@@ -105,7 +112,21 @@ fn header(
         section.count_label(),
         expanded,
         move |_, _, cx| toggle(kind, cx),
+        action,
     )
+}
+
+fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str)> {
+    match kind {
+        RefSectionKind::Stashes => Some((IconName::Plus, copy::SECTION_ACTION_STASHES)),
+        RefSectionKind::Worktrees => Some((IconName::FolderTree, copy::SECTION_ACTION_WORKTREES)),
+        RefSectionKind::Submodules => Some((IconName::RefreshCw, copy::SECTION_ACTION_SUBMODULES)),
+        RefSectionKind::Subtrees => Some((IconName::Plus, copy::SECTION_ACTION_SUBTREES)),
+        RefSectionKind::RemoteHost
+        | RefSectionKind::Branches
+        | RefSectionKind::Remotes
+        | RefSectionKind::Tags => None,
+    }
 }
 
 fn section(
@@ -118,7 +139,7 @@ fn section(
     div()
         .flex()
         .flex_col()
-        .child(header(SIDEBAR_SECTION_PREFIX, index, section, expanded, &actions.toggle_section))
+        .child(header(SIDEBAR_SECTION_PREFIX, index, section, expanded, actions))
         .when(expanded, |body| {
             body.children(
                 section.groups.iter().map(|entry| group(section.kind, entry, frame, actions)),
@@ -144,13 +165,7 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
             .bg(rgb(theme::palette().panel_background))
             .border_b_1()
             .border_color(rgb(theme::palette().border))
-            .child(header(
-                SIDEBAR_STICKY_SECTION_PREFIX,
-                sticky.index,
-                entry,
-                expanded,
-                &actions.toggle_section,
-            )),
+            .child(header(SIDEBAR_STICKY_SECTION_PREFIX, sticky.index, entry, expanded, actions)),
     )
 }
 
@@ -163,11 +178,13 @@ pub struct SidebarActions {
     pub toggle_folder: ToggleFolder,
     pub fetch_remote: FetchRemote,
     pub fetch_all: ToggleSidebar,
-    pub open_settings: ToggleSidebar,
+    pub open_menu: OpenHeaderMenu,
+    pub section_action: SectionActionHandler,
 }
 
 pub struct SidebarFrame<'a> {
     pub name: Option<&'a str>,
+    pub path: Option<&'a str>,
     pub chip: Option<&'a HeadChip>,
     pub sections: &'a [RefSection],
     pub selected: Option<&'a str>,
@@ -176,19 +193,18 @@ pub struct SidebarFrame<'a> {
     pub collapsed_sections: &'a HashSet<RefSectionKind>,
     pub collapsed_folders: &'a HashSet<String>,
     pub can_fetch: bool,
-    pub can_open_settings: bool,
+    pub can_open_menu: bool,
 }
 
 pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarActions) -> Div {
     let collapsed = frame.layout.is_collapsed();
     let toggle = Rc::clone(&actions.toggle);
     let header = sidebar_header(
-        frame.name,
-        collapsed,
+        SidebarHeader { name: frame.name, path: frame.path, collapsed },
         move |_, _, cx| toggle(cx),
         header_button(frame.chip.is_some(), &actions.new_branch),
         header_button(frame.can_fetch, &actions.fetch_all),
-        header_button(frame.can_open_settings, &actions.open_settings),
+        menu_button(frame.can_open_menu, &actions.open_menu),
     );
     let shell = surface(SurfaceVariant::Island)
         .debug_selector(|| REPOSITORY_SIDEBAR_SELECTOR.to_owned())
@@ -197,7 +213,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
         .h_full()
         .child(header);
     if collapsed {
-        return shell;
+        return shell.child(rail(frame, actions));
     }
     let body = if frame.sections.is_empty() {
         empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
@@ -238,6 +254,36 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                 .child(filter),
         )
         .child(body)
+}
+
+fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
+    let reveal = frame.chip.map(|chip| {
+        let select = Rc::clone(&actions.select);
+        let id = chip.id.clone();
+        move |cx: &mut App| select(&id, cx)
+    });
+    let section_button = |kind: RefSectionKind| {
+        let handler = Rc::clone(&actions.section_action);
+        HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| handler(kind, cx)) }
+    };
+    let reveal_button = HeaderButton {
+        enabled: reveal.is_some(),
+        on_click: Box::new(move |_, _, cx| {
+            if let Some(reveal) = &reveal {
+                reveal(cx);
+            }
+        }),
+    };
+    sidebar_rail(
+        reveal_button,
+        section_button(RefSectionKind::Stashes),
+        section_button(RefSectionKind::Worktrees),
+    )
+}
+
+fn menu_button(enabled: bool, open: &OpenHeaderMenu) -> HeaderButton {
+    let open = Rc::clone(open);
+    HeaderButton { enabled, on_click: Box::new(move |event, _, cx| open(event.position(), cx)) }
 }
 
 fn header_button(enabled: bool, action: &ToggleSidebar) -> HeaderButton {

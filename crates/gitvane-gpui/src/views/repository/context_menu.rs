@@ -56,6 +56,21 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
     }
 
+    pub(super) fn open_header_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let target = match &self.state {
+            RepositoryState::Ready(data) => self
+                .path
+                .file_name()
+                .map(|name| ContextTarget::Header {
+                    name: name.to_string_lossy().into_owned(),
+                    tags: data.tags.listed().map(Vec::len),
+                })
+                .ok_or(copy::REFUSAL_TARGET_CHANGED),
+            _ => Err(copy::REFUSAL_TARGET_CHANGED),
+        };
+        self.open_context_menu(target, position, cx);
+    }
+
     pub(super) fn open_commit_menu(
         &mut self,
         sha: &str,
@@ -316,6 +331,8 @@ impl RepositoryView {
             }
             ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
             ContextEffect::Issue(target, action) => self.act_on_issue(&target, action, cx),
+            ContextEffect::Surface(surface) => self.open_surface(surface, cx),
+            ContextEffect::Management(action) => self.management_action(action, cx),
             ContextEffect::InspectWorktree(path) => {
                 self.select_worktree(&path, cx);
             }

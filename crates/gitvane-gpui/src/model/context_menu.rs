@@ -6,12 +6,13 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::management::{
-    ManagementConfirmation, ManagementPlan, apply_stash_plan, drop_stash_plan, pop_stash_plan,
+    ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
+    drop_stash_plan, pop_stash_plan,
 };
 use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
-use super::{IssueTarget, IssuesAction};
+use super::{IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RepositorySurface};
 use crate::copy;
 use crate::element_ids as ids;
 use crate::theme;
@@ -41,6 +42,7 @@ pub enum ContextTarget {
     File { index: usize, path: String },
     Issue(IssueTarget),
     Worktree { index: usize, path: String, has_branch: bool, locked: bool, current: bool },
+    Header { name: String, tags: Option<usize> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +94,10 @@ pub enum ContextCommand {
     StageFile,
     UnstageFile,
     IgnoreFile,
+    OpenSettings,
+    OpenRelease,
+    ManageWorktrees,
+    RefreshSubmodules,
 }
 
 impl ContextCommand {
@@ -144,6 +150,10 @@ impl ContextCommand {
             Self::StageFile => copy::MENU_STAGE_FILE,
             Self::UnstageFile => copy::MENU_UNSTAGE_FILE,
             Self::IgnoreFile => copy::MENU_IGNORE_FILE,
+            Self::OpenSettings => copy::MENU_OPEN_SETTINGS,
+            Self::OpenRelease => copy::MENU_OPEN_RELEASE,
+            Self::ManageWorktrees => copy::MENU_MANAGE_WORKTREES,
+            Self::RefreshSubmodules => copy::MENU_REFRESH_SUBMODULES,
         }
     }
 
@@ -196,6 +206,10 @@ impl ContextCommand {
             Self::StageFile => ids::CONTEXT_SLUG_STAGE_FILE,
             Self::UnstageFile => ids::CONTEXT_SLUG_UNSTAGE_FILE,
             Self::IgnoreFile => ids::CONTEXT_SLUG_IGNORE_FILE,
+            Self::OpenSettings => ids::CONTEXT_SLUG_OPEN_SETTINGS,
+            Self::OpenRelease => ids::CONTEXT_SLUG_OPEN_RELEASE,
+            Self::ManageWorktrees => ids::CONTEXT_SLUG_MANAGE_WORKTREES,
+            Self::RefreshSubmodules => ids::CONTEXT_SLUG_REFRESH_SUBMODULES,
         }
     }
 
@@ -285,7 +299,11 @@ impl ContextCommand {
             | Self::RemoveWorktreeWithBranch
             | Self::StageFile
             | Self::UnstageFile
-            | Self::IgnoreFile => None,
+            | Self::IgnoreFile
+            | Self::OpenSettings
+            | Self::OpenRelease
+            | Self::ManageWorktrees
+            | Self::RefreshSubmodules => None,
         }
     }
 }
@@ -319,6 +337,8 @@ pub enum ContextEffect {
     ToggleWorkingFile { path: String, group: WorkingGroup },
     IgnoreWorkingFile { path: String, group: WorkingGroup },
     Issue(IssueTarget, fn(usize) -> IssuesAction),
+    Surface(RepositorySurface),
+    Management(ManagementAction),
 }
 
 fn item(command: ContextCommand, enabled: bool) -> ContextItem {
@@ -432,6 +452,18 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 split(item(C::PurgeHistory, true)),
             ]);
             menu
+        }
+        ContextTarget::Header { tags, .. } => {
+            let release = match tags {
+                Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
+                None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
+            };
+            vec![
+                item(C::OpenSettings, true),
+                gated(C::OpenRelease, release),
+                item(C::ManageWorktrees, true),
+                item(C::RefreshSubmodules, true),
+            ]
         }
         ContextTarget::Worktree { has_branch, locked, current, .. } => {
             let removable = needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL);
@@ -607,6 +639,18 @@ fn effect_on_mainline(
         }
         (ContextTarget::Worktree { index, .. }, C::RemoveWorktreeWithBranch) => {
             Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: true })
+        }
+        (ContextTarget::Header { .. }, C::OpenSettings) => {
+            Ok(ContextEffect::Surface(RepositorySurface::Settings))
+        }
+        (ContextTarget::Header { .. }, C::OpenRelease) => {
+            Ok(ContextEffect::Surface(RepositorySurface::Releases))
+        }
+        (ContextTarget::Header { .. }, C::ManageWorktrees) => {
+            Ok(ContextEffect::Management(ManagementAction::Open(ManagementTab::Worktrees)))
+        }
+        (ContextTarget::Header { .. }, C::RefreshSubmodules) => {
+            Ok(ContextEffect::Management(ManagementAction::RefreshSubmodules))
         }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
             plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
@@ -817,6 +861,7 @@ fn subject(target: &ContextTarget) -> String {
         | ContextTarget::File { path, .. }
         | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
+        ContextTarget::Header { name, .. } => name.clone(),
     }
 }
 

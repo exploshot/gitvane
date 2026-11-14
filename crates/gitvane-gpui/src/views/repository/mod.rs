@@ -3984,14 +3984,17 @@ impl RepositoryView {
             toggle_folder: handlers.toggle_folder,
             fetch_remote: handlers.fetch_remote,
             fetch_all: handlers.fetch_all,
-            open_settings: handlers.open_settings,
+            open_menu: handlers.open_menu,
+            section_action: handlers.section_action,
         };
         let chip = HeadChip::of(data, self.working.change_count());
         let name = self.path.file_name().map(|name| name.to_string_lossy());
+        let path = self.path.to_string_lossy();
         let sidebar = repository_sidebar(
             filter,
             &SidebarFrame {
                 name: name.as_deref(),
+                path: Some(path.as_ref()),
                 chip: chip.as_ref(),
                 sections: &sections,
                 selected: self.selected.as_deref(),
@@ -4000,7 +4003,7 @@ impl RepositoryView {
                 collapsed_sections: &self.collapsed_sections,
                 collapsed_folders: &self.collapsed_folders,
                 can_fetch: self.can_fetch_remotes(),
-                can_open_settings: true,
+                can_open_menu: true,
             },
             &actions,
         );

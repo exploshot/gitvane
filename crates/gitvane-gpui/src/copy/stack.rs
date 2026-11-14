@@ -67,6 +67,14 @@ pub const STACK_FORM_CANCEL: &str = "Cancel";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
+pub const STACK_IMPORT_REVIEW: &str = "Import review";
+pub const STACK_IMPORT_FROZEN: &str = "Frozen branches";
+pub const STACK_ACTION_REVIEW_IMPORT: &str = "Review";
+pub const STACK_ACTION_CLOSE_REVIEW: &str = "Close review";
+pub const STACK_ACTION_KEEP_EXISTING: &str = "Keep in existing stack";
+pub const STACK_ACTION_KEEP_IMPORTED: &str = "Move to imported stack";
+pub const STACK_MEMBERSHIP_EXISTING: &str = "Stays in its existing stack";
+pub const STACK_MEMBERSHIP_IMPORTED: &str = "Moves to the imported stack";
 pub const STACK_IMPORTS: &str = "Import from another stack tool";
 pub const STACK_ACTION_IMPORT: &str = "Import";
 pub const STACK_TOOL_GH_STACK: &str = "gh-stack";
@@ -287,6 +295,10 @@ pub fn stack_import_label(tool: shared_types::ForeignStackTool) -> String {
         shared_types::ForeignStackTool::GitButler => STACK_TOOL_GIT_BUTLER,
     };
     format!("{STACK_IMPORTS}: {name}")
+}
+
+pub fn stack_import_binding(number: u64) -> String {
+    format!("Pull request #{number}")
 }
 
 pub fn stack_import_detail(stacks: usize, unimportable: usize) -> String {

@@ -23,10 +23,11 @@ use crate::element_ids::{
     STACK_WALK_POSITION_SELECTOR, STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id,
     stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_clean_up_action_id,
     stack_clean_up_id, stack_commit_action_id, stack_commit_id, stack_import_action_id,
-    stack_import_id, stack_inspector_field_id, stack_mode_id, stack_operation_action_id,
-    stack_operation_id, stack_pause_action_id, stack_pause_detail_action_id, stack_pause_detail_id,
-    stack_pause_id, stack_rejected_action_id, stack_rejected_id, stack_restore_action_id,
-    stack_restore_id, stack_step_action_id, stack_step_id, stack_table_cell_id, stack_table_row_id,
+    stack_import_id, stack_import_review_action_id, stack_import_review_id,
+    stack_inspector_field_id, stack_mode_id, stack_operation_action_id, stack_operation_id,
+    stack_pause_action_id, stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id,
+    stack_rejected_action_id, stack_rejected_id, stack_restore_action_id, stack_restore_id,
+    stack_step_action_id, stack_step_id, stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
@@ -635,6 +636,13 @@ fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stateful
             &sections.imports,
             stack_import_id,
             stack_import_action_id,
+            on_action,
+        ))
+        .children(section(
+            copy::STACK_IMPORT_REVIEW,
+            &sections.import_review,
+            stack_import_review_id,
+            stack_import_review_action_id,
             on_action,
         ))
         .children(section(

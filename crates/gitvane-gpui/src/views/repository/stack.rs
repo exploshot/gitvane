@@ -94,6 +94,17 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
+            StackAction::ReviewImport(index) => {
+                if let Err(refusal) = self.stack.review_import(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::ToggleMembership(position) => {
+                if let Err(refusal) = self.stack.toggle_membership(position) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::CloseImportReview => self.stack.close_import_review(),
             StackAction::Recover(index) => self.run_stack(self.stack.recover_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),

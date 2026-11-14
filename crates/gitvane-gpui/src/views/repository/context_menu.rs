@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClipboardItem, Context, KeyDownEvent, MouseButton, MouseDownEvent,
-    PathPromptOptions, Pixels, Point, WeakEntity, Window,
+    PathPromptOptions, Pixels, Point, SharedString, WeakEntity, Window,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
@@ -25,6 +25,7 @@ use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
 };
 use crate::picker::picked_directories;
+use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
 impl RepositoryView {
@@ -77,10 +78,14 @@ impl RepositoryView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let head = self.context_head();
         let target = self
             .graph
             .detail(sha)
             .map(|(node, _)| ContextTarget::Commit {
+                outside_head: head
+                    .as_ref()
+                    .is_some_and(|head| self.graph.excludes_ancestor(&head.target_sha, sha)),
                 sha: sha.to_owned(),
                 parents: (1..)
                     .zip(&node.parents)
@@ -373,6 +378,11 @@ impl RepositoryView {
             return None;
         };
         let items = context_items(target, data.head_branch());
+        let registry = cx.global::<ShortcutRegistry>();
+        let shortcuts: Vec<Option<SharedString>> = items
+            .iter()
+            .map(|item| item.command.shortcut_id().and_then(|id| registry.chord_label(id)))
+            .collect();
         if self.context_focus_pending {
             window.focus(&self.context_focus, cx);
             self.context_focus_pending = false;
@@ -430,6 +440,7 @@ impl RepositoryView {
             field => Some(context_menu(
                 &ContextMenuView {
                     items: &items,
+                    shortcuts: &shortcuts,
                     mainlines: self.context.mainline_choices(),
                     position: self.context_position,
                 },

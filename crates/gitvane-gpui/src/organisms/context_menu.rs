@@ -23,22 +23,26 @@ pub type ContextHandler = ActionHandler<ContextAction>;
 
 pub struct ContextMenuView<'a> {
     pub items: &'a [ContextItem],
+    pub shortcuts: &'a [Option<SharedString>],
     pub mainlines: Option<&'a [String]>,
     pub position: Point<Pixels>,
 }
 
 fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
-    div().flex().flex_col().children(props.items.iter().flat_map(|item| {
-        let separator = item.separated.then(menu_separator);
-        let row = reason_menu_row(
-            context_item_id(item.command.slug()),
-            SharedString::from(item.command.label()),
-            item.reason.map(SharedString::from),
-            item.command.destructive(),
-            action_click(on_action, ContextAction::Activate(item.command)),
-        );
-        separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
-    }))
+    div().flex().flex_col().children(props.items.iter().zip(props.shortcuts).flat_map(
+        |(item, shortcut)| {
+            let separator = item.separated.then(menu_separator);
+            let row = reason_menu_row(
+                context_item_id(item.command.slug()),
+                SharedString::from(item.command.label()),
+                item.reason.map(SharedString::from),
+                shortcut.clone(),
+                item.command.destructive(),
+                action_click(on_action, ContextAction::Activate(item.command)),
+            );
+            separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
+        },
+    ))
 }
 
 fn mainline_rows(parents: &[String], on_action: &ContextHandler) -> Div {

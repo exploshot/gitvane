@@ -91,6 +91,7 @@ fn commit(parents: usize) -> ContextTarget {
         parents: (0..parents).map(|index| format!("parent-{index}")).collect(),
         summary: String::new(),
         body: None,
+        outside_head: false,
     }
 }
 

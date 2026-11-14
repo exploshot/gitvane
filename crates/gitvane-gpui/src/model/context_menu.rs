@@ -15,6 +15,7 @@ use super::working_tree::WorkingGroup;
 use super::{IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RepositorySurface};
 use crate::copy;
 use crate::element_ids as ids;
+use crate::shortcuts::{STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
 use crate::theme;
 
 const FIRST_MAINLINE_PARENT: u32 = 1;
@@ -37,12 +38,33 @@ pub enum ContextTarget {
     Remote(BranchRef),
     Tag(String),
     Stash(StashEntry),
-    Commit { sha: String, parents: Vec<String>, summary: String, body: Option<String> },
-    WorkingFile { path: String, group: WorkingGroup },
-    File { index: usize, path: String },
+    Commit {
+        sha: String,
+        parents: Vec<String>,
+        summary: String,
+        body: Option<String>,
+        outside_head: bool,
+    },
+    WorkingFile {
+        path: String,
+        group: WorkingGroup,
+    },
+    File {
+        index: usize,
+        path: String,
+    },
     Issue(IssueTarget),
-    Worktree { index: usize, path: String, has_branch: bool, locked: bool, current: bool },
-    Header { name: String, tags: Option<usize> },
+    Worktree {
+        index: usize,
+        path: String,
+        has_branch: bool,
+        locked: bool,
+        current: bool,
+    },
+    Header {
+        name: String,
+        tags: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +235,14 @@ impl ContextCommand {
         }
     }
 
+    pub fn shortcut_id(self) -> Option<&'static str> {
+        match self {
+            Self::StageFile => Some(STAGE_SELECTED_ID),
+            Self::UnstageFile => Some(UNSTAGE_SELECTED_ID),
+            _ => None,
+        }
+    }
+
     pub fn destructive(self) -> bool {
         matches!(
             self,
@@ -222,6 +252,7 @@ impl ContextCommand {
                 | Self::DropCommit
                 | Self::Revert
                 | Self::DropStash
+                | Self::PurgeHistory
         )
     }
 
@@ -233,6 +264,7 @@ impl ContextCommand {
             Self::DropCommit => copy::CONFIRM_WARNING_DROP_COMMIT,
             Self::Revert => copy::CONFIRM_WARNING_REVERT,
             Self::DropStash => copy::CONFIRM_WARNING_DROP_STASH,
+            Self::PurgeHistory => copy::CONFIRM_WARNING_PURGE_HISTORY,
             _ => copy::CONFIRM_WARNING_GENERIC,
         }
     }
@@ -409,11 +441,12 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         ContextTarget::Issue(_) => {
             vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
         }
-        ContextTarget::Commit { parents, .. } => {
+        ContextTarget::Commit { parents, outside_head, .. } => {
             let parents = parents.len();
             let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
+            let rewritable = headed.or(needs(!*outside_head, copy::MENU_REASON_OUTSIDE_HEAD));
             let linear =
-                headed.or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR));
+                rewritable.or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR));
             vec![
                 item(C::SelectCommit, true),
                 item(C::CopySha, true),
@@ -423,7 +456,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 gated(C::ResetSoft, headed),
                 gated(C::ResetMixed, headed),
                 gated(C::ResetHard, headed),
-                split(gated(C::EditMessage, headed)),
+                split(gated(C::EditMessage, rewritable)),
                 gated(
                     C::CherryPick,
                     needs(parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT),
@@ -441,17 +474,18 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         }
         ContextTarget::WorkingFile { group, .. } => {
             let stage = if *group == WorkingGroup::Staged { C::UnstageFile } else { C::StageFile };
-            let mut menu =
-                vec![item(stage, true), item(C::OpenDiff, true), item(C::CopyPath, true)];
-            if group.edits_source() {
-                menu.push(item(C::IgnoreFile, true));
-            }
-            menu.extend([
-                split(item(C::OpenDefault, true)),
-                item(C::RevealFile, true),
-                split(item(C::PurgeHistory, true)),
-            ]);
-            menu
+            let ignorable = group.edits_source();
+            let open_default = ContextItem { separated: !ignorable, ..item(C::OpenDefault, true) };
+            [
+                item(C::OpenDiff, true),
+                item(C::CopyPath, true),
+                item(C::PurgeHistory, true),
+                item(stage, true),
+            ]
+            .into_iter()
+            .chain(ignorable.then(|| split(item(C::IgnoreFile, true))))
+            .chain([open_default, item(C::RevealFile, true)])
+            .collect()
         }
         ContextTarget::Header { tags, .. } => {
             let release = match tags {

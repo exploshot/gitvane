@@ -293,7 +293,7 @@ impl ManagementConfirmation {
         Self {
             title: copy::ENGINE_REVOKE_TITLE,
             warning: copy::ENGINE_REVOKE_WARNING,
-            confirm: copy::ACTION_REVOKE,
+            confirm: copy::ENGINE_REVOKE_CONFIRM,
             subject: destination,
         }
     }

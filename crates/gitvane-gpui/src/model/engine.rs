@@ -31,9 +31,15 @@ fn consent_detail(grant: &RemoteDeploymentConsentGrant) -> Result<String> {
         .collect::<Vec<_>>()
         .join(copy::ENGINE_VERSION_SEPARATOR);
     let lines = [
-        grant.proxy_jump.clone(),
-        grant.proxy_command.clone(),
-        Some(format!("{}: {}", copy::REPO_SETTINGS_GRANT_GRANTED, local_label(granted))),
+        grant
+            .proxy_jump
+            .as_ref()
+            .map(|jump| format!("{}: {jump}", copy::ENGINE_CONSENT_PROXY_JUMP)),
+        grant
+            .proxy_command
+            .as_ref()
+            .map(|command| format!("{}: {command}", copy::ENGINE_CONSENT_PROXY_COMMAND)),
+        Some(format!("{}: {}", copy::ENGINE_CONSENT_GRANTED, local_label(granted))),
         Some(versions)
             .filter(|versions| !versions.is_empty())
             .map(|versions| format!("{}: {versions}", copy::ENGINE_CONSENT_BUILD)),
@@ -98,13 +104,12 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
                 copy::ENGINE_PUSH_DETACHED_HINT,
             ),
         };
-        let actions = vec![fetch, push];
-        row(
-            format!("{REMOTE_ROW_PREFIX}{}", remote.name),
-            &remote.name,
-            &remote.sanitized_url,
-            actions,
-        )
+        let detail = match branch {
+            Some(_) => remote.sanitized_url.clone(),
+            None => [remote.sanitized_url.as_str(), copy::ENGINE_PUSH_DETACHED_HINT]
+                .join(copy::ENGINE_DETAIL_SEPARATOR),
+        };
+        row(format!("{REMOTE_ROW_PREFIX}{}", remote.name), &remote.name, detail, vec![fetch, push])
     }));
     rows
 }

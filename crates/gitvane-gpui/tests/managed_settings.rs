@@ -675,7 +675,7 @@ fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() 
 }
 
 #[test]
-fn engine_rows_offer_push_only_on_a_branch() {
+fn engine_rows_disable_push_on_a_detached_head() {
     let remotes = vec![RemoteEntry {
         name: ORIGIN.to_owned(),
         sanitized_url: "https://example.test/repo.git".to_owned(),
@@ -775,7 +775,7 @@ fn failing_fetch_reaches_the_message_centre_without_inline_state(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn detached_head_offers_fetch_without_push(cx: &mut TestAppContext) {
+fn detached_head_disables_push_with_a_hint(cx: &mut TestAppContext) {
     let (fixture, window_cx) = mount(cx);
     let repositories = repositories(&fixture, None);
     git(&repositories.work, &["checkout", "--detach"]);

@@ -1703,6 +1703,13 @@ pub fn saved_row_action_id(kind: &str, id: &str, label: &str) -> SharedString {
     SharedString::from(format!("saved-{kind}-{id}-{label}"))
 }
 
+pub const SAVED_VIEWS_TOGGLE_ID: &str = "saved-views-toggle";
+pub const SAVED_VIEW_LIST_ID: &str = "saved-view-list";
+
+pub fn saved_invalid_clause_id(index: usize, part: &str) -> SharedString {
+    SharedString::from(format!("saved-invalid-{index}-{part}"))
+}
+
 pub const SAVED_CLAUSE_FIELD_PART: &str = "field";
 pub const SAVED_CLAUSE_NEGATE_PART: &str = "negate";
 pub const SAVED_CLAUSE_VALUE_PART: &str = "value";

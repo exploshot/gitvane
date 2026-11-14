@@ -116,11 +116,30 @@ pub const SAVED_SAVE_FAILED: &str = "Could not save";
 pub const SAVED_DELETE_FAILED: &str = "Could not delete";
 pub const SAVED_PREVIEW_FAILED: &str = "Could not count matching pull requests";
 pub const SAVED_INVALID: &str = "The query is not valid";
+pub const SAVED_MOVE_UP: &str = "Move up";
+pub const SAVED_MOVE_DOWN: &str = "Move down";
+pub const SAVED_COLLAPSE: &str = "Collapse";
+pub const SAVED_EXPAND: &str = "Expand";
+pub const SAVED_RAW_HELP: &str = "Edit the complete saved view query.";
+pub const SAVED_REMOVE_INVALID: &str = "Remove";
+pub const SAVED_INVALID_CLAUSE: &str = "This condition is not supported.";
+pub const SAVED_INVALID_CLAUSES_PENDING: &str = "Remove the unsupported conditions first.";
+pub const SAVED_RAW_UNAVAILABLE: &str = "The saved query text is unavailable.";
+pub const SAVED_NOT_REORDERABLE: &str = "Saved views cannot be reordered right now.";
+pub const SAVED_MOVE_OUT_OF_RANGE: &str = "That view cannot move any further.";
+pub const SAVED_REORDER_FAILED: &str = "Could not reorder saved views";
+pub const JOB_REORDERING_VIEWS: &str = "Reordering saved views";
 pub const JOB_LOADING_SAVED: &str = "Loading saved filters and views";
 pub const JOB_SAVING_FILTER: &str = "Saving filter";
 pub const JOB_SAVING_VIEW: &str = "Saving view";
 pub const JOB_DELETING_SAVED: &str = "Deleting saved entry";
 pub const JOB_PREVIEWING_VIEW: &str = "Counting matching pull requests";
+pub fn saved_views_title(count: usize) -> String {
+    format!("{SAVED_VIEWS_TITLE} ({count})")
+}
+pub fn saved_name_too_long(max: usize) -> String {
+    format!("Name must be {max} characters or fewer.")
+}
 pub fn saved_match_count(matched: u32, truncated: bool) -> String {
     format!("{matched}{}", if truncated { "+" } else { "" })
 }

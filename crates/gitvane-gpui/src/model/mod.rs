@@ -141,7 +141,8 @@ pub use file_tree::DetailRow;
 pub use flow_library::{FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{
-    CommitRowView, GraphModel, GraphRow, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
+    CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,
+    row_scroll_offset_px,
 };
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_hover::GraphHover;

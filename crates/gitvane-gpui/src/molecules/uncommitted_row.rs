@@ -90,7 +90,7 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
         )
 }
 
-fn open_button(path: &str, on_open: ClickHandler) -> Stateful<Div> {
+fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div> {
     let palette = theme::palette();
     let selector = uncommitted_open_selector(path);
     pressable(
@@ -106,13 +106,15 @@ fn open_button(path: &str, on_open: ClickHandler) -> Stateful<Div> {
             .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
             .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
         uncommitted_open_id(path),
-        true,
+        !pending,
         move |event, window, cx| {
             cx.stop_propagation();
             on_open(event, window, cx)
         },
     )
-    .group_hover(OPEN_GROUP, |hover| hover.opacity(theme::GRAPH_WIP_OPEN_VISIBLE_OPACITY))
+    .when(!pending, |button| {
+        button.group_hover(OPEN_GROUP, |hover| hover.opacity(theme::GRAPH_WIP_OPEN_VISIBLE_OPACITY))
+    })
 }
 
 fn current_marker(path: &str) -> Div {
@@ -152,6 +154,8 @@ pub struct UncommittedRowState<'a> {
     pub selected: bool,
     pub anchor: Option<usize>,
     pub hover: Option<&'a GraphHover>,
+    pub cursor: bool,
+    pub open_pending: bool,
 }
 
 fn branch_label(path: &str, branch: String) -> Div {
@@ -179,7 +183,7 @@ pub fn uncommitted_row(
     let action = if worktree.current {
         current_marker(path).into_any_element()
     } else {
-        open_button(path, handlers.open).into_any_element()
+        open_button(path, state.open_pending, handlers.open).into_any_element()
     };
     let base = div()
         .debug_selector(move || row_selector)
@@ -236,4 +240,5 @@ pub fn uncommitted_row(
     let id = uncommitted_row_id(path);
     let row = pressable(base, id, true, move |event, window, cx| select(event, window, cx));
     graph_row_states(row, state.selected, false)
+        .when(state.cursor, |element| element.border_1().border_color(rgb(palette.accent)))
 }

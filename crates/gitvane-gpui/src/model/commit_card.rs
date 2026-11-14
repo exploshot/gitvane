@@ -7,6 +7,9 @@ use crate::model::detail::initials;
 use crate::model::times::relative_long;
 use crate::theme;
 
+const ROW_SELECT_SPACE_KEY: &str = "space";
+const ROW_FOCUS_REFS_KEY: &str = "right";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardMove {
     Next,
@@ -38,6 +41,19 @@ impl CardKey {
             ("escape", false, _) => Some(Self::Dismiss),
             _ => None,
         }
+    }
+
+    pub fn of_row(keystroke: &Keystroke) -> Option<Self> {
+        let modifiers = &keystroke.modifiers;
+        let bare = !(modifiers.control || modifiers.shift || modifiers.platform || modifiers.alt);
+        Self::of(keystroke)
+            .or_else(|| (bare && keystroke.key == ROW_SELECT_SPACE_KEY).then_some(Self::Select))
+    }
+
+    pub fn focuses_refs(keystroke: &Keystroke) -> bool {
+        let modifiers = &keystroke.modifiers;
+        let bare = !(modifiers.control || modifiers.shift || modifiers.platform || modifiers.alt);
+        bare && keystroke.key == ROW_FOCUS_REFS_KEY
     }
 }
 

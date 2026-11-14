@@ -522,6 +522,7 @@ const UNCOMMITTED_COUNT_PREFIX: &str = "graph-uncommitted-count-";
 const UNCOMMITTED_OPEN_PREFIX: &str = "graph-uncommitted-open-";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";
 const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
+const COMMIT_WORKTREE_MARKER_PREFIX: &str = "commit-worktree-marker-";
 const COMMIT_REF_CHIP_PREFIX: &str = "commit-ref-chip-";
 const GRAPH_REF_ROW_PREFIX: &str = "graph-ref-row-";
 const GRAPH_REF_ACTION_PREFIX: &str = "graph-ref-action-";
@@ -580,6 +581,10 @@ pub fn commit_overflow_selector(sha: &str) -> String {
 
 pub fn commit_overflow_id(sha: &str) -> SharedString {
     SharedString::from(commit_overflow_selector(sha))
+}
+
+pub fn commit_worktree_marker_id(sha: &str) -> SharedString {
+    SharedString::from(format!("{COMMIT_WORKTREE_MARKER_PREFIX}{sha}"))
 }
 
 pub fn graph_ref_row_selector(full_name: &str) -> String {

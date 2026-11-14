@@ -3892,6 +3892,7 @@ impl RepositoryView {
                 card_copied: self.card.copied(),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),
+                open_pending: self.shown().mutating(),
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,

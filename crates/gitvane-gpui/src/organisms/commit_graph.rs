@@ -54,6 +54,7 @@ pub struct CommitGraph<'a> {
     pub card_copied: bool,
     pub cursor: Option<&'a str>,
     pub uncommitted_selected: Option<&'a str>,
+    pub open_pending: bool,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -147,7 +148,7 @@ fn commit_item(
                     SelectionGesture::of(modifiers.shift, modifiers.control || modifiers.platform);
                 select(&select_sha, &select_parents, gesture, cx)
             }),
-            overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
+            menu: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
             hover: Box::new(move |hovered, _, cx| hover(&hover_sha, *hovered, cx)),
             focus: Box::new(move |hovered, window, cx| {
                 focus(&focus_sha, *hovered, cx);
@@ -179,6 +180,8 @@ fn wip_item(
             selected: props.uncommitted_selected == Some(worktree.path.as_str()),
             anchor,
             hover: props.hover,
+            cursor: props.cursor == Some(worktree.path.as_str()),
+            open_pending: props.open_pending,
         },
         props.columns,
         UncommittedRowHandlers {

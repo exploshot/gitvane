@@ -21,6 +21,10 @@ name = "commit_graph"
 path = "tests/commit_graph.rs"
 
 [[test]]
+name = "issue_text"
+path = "tests/issue_text.rs"
+
+[[test]]
 name = "selection_check"
 path = "tests/selection_check.rs"
 

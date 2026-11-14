@@ -126,6 +126,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return false;
         }
+        self.card.set_cursor(Some(path.to_owned()));
         let target = PathBuf::from(path);
         if target == self.path {
             self.close_inspection();

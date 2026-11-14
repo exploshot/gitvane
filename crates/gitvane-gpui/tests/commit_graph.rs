@@ -1104,6 +1104,7 @@ impl Render for GraphHost {
             menu: self.menu.as_deref(),
             hover: self.hover.as_ref(),
             uncommitted_selected: self.wip_selected.then_some(CHECKOUT),
+            open_pending: false,
             card: self.card.as_ref(),
             card_anchor: Default::default(),
             card_pinned: self.pinned,

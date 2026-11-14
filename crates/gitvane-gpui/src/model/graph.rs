@@ -40,6 +40,21 @@ pub struct CommitRowView {
     pub author: String,
     pub timestamp: i64,
     pub refs: Vec<GraphRefView>,
+    pub unlinked_worktrees: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GraphRowKey {
+    Commit(String),
+    Worktree(String),
+}
+
+impl GraphRowKey {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Commit(id) | Self::Worktree(id) => id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +173,7 @@ pub struct GraphModel {
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
     wip: Vec<WorktreeRowView>,
+    worktree_heads: HashMap<String, Vec<String>>,
     gate: LoadGate,
     fresh: bool,
     loading: bool,
@@ -237,6 +253,12 @@ impl GraphModel {
     pub fn set_worktrees(&mut self, repository: &Path, worktrees: &[Worktree]) {
         for row in self.refs.values_mut().flatten() {
             row.occupy(repository, worktrees);
+        }
+        self.worktree_heads.clear();
+        for tree in worktrees {
+            if let Some(head) = &tree.head_oid {
+                self.worktree_heads.entry(head.clone()).or_default().push(tree.path.clone());
+            }
         }
     }
 
@@ -583,6 +605,31 @@ impl GraphModel {
         self.rows.nodes().get(index).map(|node| node.sha.as_str())
     }
 
+    pub fn row_at(&self, display: usize, query: &str) -> Option<GraphRowKey> {
+        let slots = self.slots(query);
+        match place(&slots, display) {
+            Placed::Commit(ordinal) => {
+                self.sha_ranked(ordinal, query).map(|sha| GraphRowKey::Commit(sha.to_owned()))
+            }
+            Placed::Wip(position) => {
+                let slot = slots.get(position)?;
+                Some(GraphRowKey::Worktree(self.wip.get(slot.wip)?.path.clone()))
+            }
+        }
+    }
+
+    pub fn row_display(&self, id: &str, query: &str) -> Option<usize> {
+        if let Some(display) = self.display_index(id, query) {
+            return Some(display);
+        }
+        let slots = self.slots(query);
+        slots
+            .iter()
+            .enumerate()
+            .find(|(_, slot)| self.wip.get(slot.wip).is_some_and(|tree| tree.path == id))
+            .map(|(position, slot)| slot.ordinal + position)
+    }
+
     pub fn anchor_sha_at(&self, display: usize, query: &str) -> Option<&str> {
         let slots = self.slots(query);
         match place(&slots, display) {
@@ -693,8 +740,26 @@ impl GraphModel {
             .collect()
     }
 
+    fn unlinked_worktrees(&self, sha: &str, refs: &[GraphRefView]) -> Vec<String> {
+        let shown: Vec<&str> = refs
+            .iter()
+            .take(theme::REF_CHIP_LIMIT)
+            .filter_map(|entry| entry.worktree.as_deref())
+            .collect();
+        self.worktree_heads
+            .get(sha)
+            .into_iter()
+            .flatten()
+            .filter(|path| !shown.contains(&path.as_str()))
+            .cloned()
+            .collect()
+    }
+
     fn row_view(&self, index: usize, node: &CommitNode) -> CommitRowView {
+        let refs: Vec<GraphRefView> =
+            self.refs.get(&node.sha).into_iter().flatten().cloned().collect();
         CommitRowView {
+            unlinked_worktrees: self.unlinked_worktrees(&node.sha, &refs),
             index,
             sha: node.sha.clone(),
             parents: node.parents.clone(),
@@ -702,7 +767,7 @@ impl GraphModel {
             summary: node.summary.clone(),
             author: node.author.name.clone(),
             timestamp: node.author.timestamp,
-            refs: self.refs.get(&node.sha).into_iter().flatten().cloned().collect(),
+            refs,
         }
     }
 }

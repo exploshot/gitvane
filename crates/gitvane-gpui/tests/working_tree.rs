@@ -65,7 +65,7 @@ fn rows_group_into_conflicted_staged_and_unstaged() {
         .collect::<Vec<_>>();
     assert_eq!(
         groups,
-        vec![(WorkingGroup::Conflicted, 1), (WorkingGroup::Staged, 2), (WorkingGroup::Unstaged, 3)]
+        vec![(WorkingGroup::Staged, 2), (WorkingGroup::Unstaged, 3), (WorkingGroup::Untracked, 1)]
     );
     assert_eq!(model.staged_count(), 2);
     assert!(!model.is_empty());
@@ -85,7 +85,7 @@ fn rows_group_into_conflicted_staged_and_unstaged() {
 fn group_targets_pick_the_matching_diff_side() {
     assert!(matches!(WorkingGroup::Staged.diff_target(), DiffTarget::IndexToHead));
     assert!(matches!(WorkingGroup::Unstaged.diff_target(), DiffTarget::WorkdirToIndex));
-    assert_eq!(WorkingGroup::Conflicted.action_label(), None);
+    assert_eq!(WorkingGroup::Conflicted.action_label(), WorkingGroup::Unstaged.action_label());
     assert_ne!(WorkingGroup::Staged.action_label(), WorkingGroup::Unstaged.action_label());
 }
 
@@ -270,7 +270,7 @@ fn mixed() -> WorkingTreeModel {
     loaded(vec![
         entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
         entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
-        entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked),
+        entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
     ])
 }
 
@@ -299,7 +299,19 @@ fn bulk_moves_every_row_of_the_group_and_nothing_else() {
     assert_eq!(paths(&stage_all), vec![(true, "a.rs".to_owned()), (true, "c.rs".to_owned())]);
     let unstage_all = model.bulk(WorkingGroup::Staged).expect("plan");
     assert_eq!(paths(&unstage_all), vec![(false, "b.rs".to_owned())]);
-    assert!(model.bulk(WorkingGroup::Conflicted).is_none());
+    assert_eq!(
+        model.bulk(WorkingGroup::Conflicted).map(|plan| paths(&plan)),
+        Some(paths(&stage_all))
+    );
+}
+
+#[test]
+fn staged_count_ignores_the_filter() {
+    let mut model = mixed();
+    assert_eq!(model.staged_count(), 1);
+    model.set_filter("a.rs".to_owned());
+    assert!(model.row(0).is_some_and(|row| row.group != WorkingGroup::Staged));
+    assert_eq!(model.staged_count(), 1);
 }
 
 #[test]

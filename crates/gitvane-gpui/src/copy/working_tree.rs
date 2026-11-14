@@ -1,7 +1,5 @@
 pub const WORKING_TITLE: &str = "Working tree";
 pub const WORKTREE_TITLE_SEPARATOR: &str = " · ";
-pub const WORKING_LOADING: &str = "Loading working tree…";
-pub const WORKING_LOAD_FAILED: &str = "Could not load the working tree status";
 pub const WORKING_CLEAN: &str = "Working tree clean";
 pub const WORKING_UNAVAILABLE: &str = "Working tree unavailable";
 pub const JOB_LOADING_WORKING: &str = "Loading working tree";
@@ -14,6 +12,7 @@ pub const WORKING_DIFF_SUBJECT: &str = "working tree";
 pub const GROUP_CONFLICTED: &str = "Conflicted";
 pub const GROUP_STAGED: &str = "Staged";
 pub const GROUP_UNSTAGED: &str = "Unstaged";
+pub const GROUP_UNTRACKED: &str = "Untracked";
 pub const ACTION_STAGE: &str = "Stage";
 pub const ACTION_UNSTAGE: &str = "Unstage";
 pub const ACTION_DISCARD: &str = "Discard";

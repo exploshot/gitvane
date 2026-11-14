@@ -2540,7 +2540,7 @@ impl RepositoryView {
                     )
                     .into_any_element(),
                 ),
-                WorkingGroup::Unstaged => {
+                WorkingGroup::Unstaged | WorkingGroup::Untracked => {
                     let on_discard: ClickHandler = Box::new(move |_, _, cx| {
                         discard_entity.update(cx, |view, cx| view.request_discard(file, hunk, cx))
                     });

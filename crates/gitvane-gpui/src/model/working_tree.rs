@@ -16,10 +16,14 @@ use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkingGroup {
-    Conflicted,
     Staged,
     Unstaged,
+    Conflicted,
+    Untracked,
 }
+
+const SECTIONS: [WorkingGroup; 3] =
+    [WorkingGroup::Staged, WorkingGroup::Unstaged, WorkingGroup::Untracked];
 
 impl WorkingGroup {
     pub fn label(self) -> &'static str {
@@ -27,13 +31,21 @@ impl WorkingGroup {
             Self::Conflicted => copy::GROUP_CONFLICTED,
             Self::Staged => copy::GROUP_STAGED,
             Self::Unstaged => copy::GROUP_UNSTAGED,
+            Self::Untracked => copy::GROUP_UNTRACKED,
+        }
+    }
+
+    fn section(self) -> Self {
+        match self {
+            Self::Conflicted => Self::Unstaged,
+            other => other,
         }
     }
 
     pub fn diff_target(self) -> DiffTarget {
         match self {
             Self::Staged => DiffTarget::IndexToHead,
-            Self::Conflicted | Self::Unstaged => DiffTarget::WorkdirToIndex,
+            Self::Conflicted | Self::Unstaged | Self::Untracked => DiffTarget::WorkdirToIndex,
         }
     }
 
@@ -42,32 +54,29 @@ impl WorkingGroup {
     }
 
     pub fn edits_source(self) -> bool {
-        self == Self::Unstaged
+        matches!(self, Self::Unstaged | Self::Untracked)
     }
 
-    fn counterpart(self) -> Option<Self> {
+    fn counterpart(self) -> Self {
         match self {
-            Self::Conflicted => None,
-            Self::Staged => Some(Self::Unstaged),
-            Self::Unstaged => Some(Self::Staged),
+            Self::Staged => Self::Unstaged,
+            Self::Unstaged | Self::Conflicted | Self::Untracked => Self::Staged,
         }
     }
 
-    pub fn bulk_label(self, filtered: bool) -> Option<&'static str> {
-        match (self, filtered) {
-            (Self::Conflicted, _) => None,
-            (Self::Staged, false) => Some(copy::ACTION_UNSTAGE_ALL),
-            (Self::Staged, true) => Some(copy::ACTION_UNSTAGE_FILTERED),
-            (Self::Unstaged, false) => Some(copy::ACTION_STAGE_ALL),
-            (Self::Unstaged, true) => Some(copy::ACTION_STAGE_FILTERED),
+    pub fn bulk_label(self, filtered: bool) -> &'static str {
+        match (self.section(), filtered) {
+            (Self::Staged, false) => copy::ACTION_UNSTAGE_ALL,
+            (Self::Staged, true) => copy::ACTION_UNSTAGE_FILTERED,
+            (_, false) => copy::ACTION_STAGE_ALL,
+            (_, true) => copy::ACTION_STAGE_FILTERED,
         }
     }
 
-    pub fn action_label(self) -> Option<&'static str> {
+    pub fn action_label(self) -> &'static str {
         match self {
-            Self::Conflicted => None,
-            Self::Staged => Some(copy::ACTION_UNSTAGE),
-            Self::Unstaged => Some(copy::ACTION_STAGE),
+            Self::Staged => copy::ACTION_UNSTAGE,
+            Self::Unstaged | Self::Conflicted | Self::Untracked => copy::ACTION_STAGE,
         }
     }
 }
@@ -266,23 +275,28 @@ fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
             rows.push(row(WorkingGroup::Staged, &entry.path, &entry.orig_path, code));
         }
         if let Some(code) = status_code(entry.worktree_status) {
-            rows.push(row(WorkingGroup::Unstaged, &entry.path, &None, code));
+            let group = match entry.worktree_status {
+                WorkingTreeStatus::Untracked => WorkingGroup::Untracked,
+                _ => WorkingGroup::Unstaged,
+            };
+            rows.push(row(group, &entry.path, &None, code));
         }
     }
-    rows.sort_by_key(|row| row.group as u8);
+    rows.sort_by_key(|row| (row.group.section() as u8, row.group as u8));
     rows
 }
 
 fn items_of(rows: &[Rc<WorkingRow>], filtered: bool) -> Vec<WorkingItem> {
     let mut items = Vec::new();
-    let mut current = None;
-    for (index, row) in rows.iter().enumerate() {
-        if current != Some(row.group) {
-            current = Some(row.group);
-            let count = rows.iter().filter(|other| other.group == row.group).count();
-            items.push(WorkingItem::Header { group: row.group, count, filtered });
-        }
-        items.push(WorkingItem::File { index, row: Rc::clone(row) });
+    for section in SECTIONS {
+        let members: Vec<_> =
+            rows.iter().enumerate().filter(|(_, row)| row.group.section() == section).collect();
+        items.push(WorkingItem::Header { group: section, count: members.len(), filtered });
+        items.extend(
+            members
+                .into_iter()
+                .map(|(index, row)| WorkingItem::File { index, row: Rc::clone(row) }),
+        );
     }
     items
 }
@@ -402,6 +416,10 @@ impl WorkingTreeModel {
         self.committing
     }
 
+    pub fn mutating(&self) -> bool {
+        self.mutating
+    }
+
     pub fn submit_commit(
         &mut self,
         composer: &ComposerModel,
@@ -427,11 +445,10 @@ impl WorkingTreeModel {
             return None;
         }
         let (job, failure, operation) = match group {
-            WorkingGroup::Conflicted => return None,
             WorkingGroup::Staged => {
                 (copy::JOB_UNSTAGING, copy::UNSTAGE_FAILED, unstage_operation as PathOperation)
             }
-            WorkingGroup::Unstaged => {
+            WorkingGroup::Unstaged | WorkingGroup::Conflicted | WorkingGroup::Untracked => {
                 (copy::JOB_STAGING, copy::STAGE_FAILED, stage_operation as PathOperation)
             }
         };
@@ -445,8 +462,7 @@ impl WorkingTreeModel {
 
     fn destination(&self, group: WorkingGroup, path: &str) -> Option<WorkingSelection> {
         let selected = self.selected.as_ref()?;
-        (selected.0 == group && selected.1 == path)
-            .then(|| group.counterpart().map(|counterpart| (counterpart, path.to_owned())))?
+        (selected.0 == group && selected.1 == path).then(|| (group.counterpart(), path.to_owned()))
     }
 
     pub fn toggle(&self, index: usize) -> Option<WorkingMutation> {
@@ -458,12 +474,20 @@ impl WorkingTreeModel {
     pub fn move_selected(&self, from: WorkingGroup) -> Option<WorkingMutation> {
         let index = (0..self.rows.len()).find(|index| self.is_selected(*index))?;
         let row = self.rows.get(index)?;
-        if row.group == from { self.toggle(index) } else { None }
+        if (row.group == WorkingGroup::Staged) == (from == WorkingGroup::Staged) {
+            self.toggle(index)
+        } else {
+            None
+        }
     }
 
     pub fn bulk(&self, group: WorkingGroup) -> Option<WorkingMutation> {
-        let paths: Vec<String> =
-            self.rows.iter().filter(|row| row.group == group).map(|row| row.path.clone()).collect();
+        let paths: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|row| row.group.section() == group.section())
+            .map(|row| row.path.clone())
+            .collect();
         let follow = self.selected.as_ref().and_then(|(selected, path)| {
             paths.contains(path).then(|| self.destination(*selected, path)).flatten()
         });
@@ -472,7 +496,7 @@ impl WorkingTreeModel {
 
     pub fn ignore(&self, index: usize) -> Option<WorkingMutation> {
         let row = self.rows.get(index)?;
-        (row.group == WorkingGroup::Unstaged).then(|| WorkingMutation {
+        row.group.edits_source().then(|| WorkingMutation {
             job: copy::JOB_IGNORING,
             failure: copy::IGNORE_FAILED,
             operations: vec![MutationOperation::IgnoreFile { file: row.path.clone() }],
@@ -510,7 +534,7 @@ impl WorkingTreeModel {
     }
 
     pub fn staged_count(&self) -> usize {
-        self.rows.iter().filter(|row| row.group == WorkingGroup::Staged).count()
+        self.source.iter().filter(|row| row.group == WorkingGroup::Staged).count()
     }
 
     pub fn is_empty(&self) -> bool {

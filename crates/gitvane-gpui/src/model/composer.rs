@@ -164,6 +164,27 @@ impl ComposerModel {
         }
     }
 
+    pub(crate) fn checked(
+        &self,
+        staged: usize,
+        identity: Option<&CommitIdentity>,
+        head: Option<&str>,
+    ) -> Result<CommitIdentity, ComposerRefusal> {
+        if self.summary.trim().is_empty() {
+            return Err(ComposerRefusal::EmptyMessage);
+        }
+        if !self.amend && staged == 0 {
+            return Err(ComposerRefusal::NothingStaged);
+        }
+        let author = self.author(identity)?;
+        match (self.amend, head) {
+            (false, _) => Ok(author),
+            (true, None) => Err(ComposerRefusal::AmendHeadUnknown),
+            (true, Some(head)) if self.amend_head.as_deref() == Some(head) => Ok(author),
+            (true, Some(_)) => Err(ComposerRefusal::AmendHeadChanged),
+        }
+    }
+
     pub fn submit(
         &self,
         staged: usize,
@@ -171,19 +192,7 @@ impl ComposerModel {
         head: Option<&str>,
         moment: CommitMoment,
     ) -> Result<MutationOperation, ComposerRefusal> {
-        if self.summary.trim().is_empty() {
-            return Err(ComposerRefusal::EmptyMessage);
-        }
-        if !self.amend && staged == 0 {
-            return Err(ComposerRefusal::NothingStaged);
-        }
-        let CommitIdentity { name, email } = self.author(identity)?;
-        if self.amend {
-            let head = head.ok_or(ComposerRefusal::AmendHeadUnknown)?;
-            if self.amend_head.as_deref() != Some(head) {
-                return Err(ComposerRefusal::AmendHeadChanged);
-            }
-        }
+        let CommitIdentity { name, email } = self.checked(staged, identity, head)?;
         let request = CommitRequest {
             message: self.message(),
             author: Signature {

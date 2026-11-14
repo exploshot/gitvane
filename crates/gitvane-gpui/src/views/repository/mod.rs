@@ -102,6 +102,7 @@ const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const COMPARE_MESSAGE_GROUP: &str = "repository-compare";
 const SECONDS_PER_MINUTE: i32 = 60;
 
+mod amend_notices;
 mod commands;
 mod commit_card;
 mod context_menu;
@@ -125,6 +126,8 @@ mod sidebar;
 mod stack;
 mod workers;
 mod worktree_inspection;
+
+use amend_notices::NoticedComposer;
 
 enum RepositoryState {
     Loading,
@@ -225,6 +228,7 @@ pub struct RepositoryView {
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
     coupling_paths: Vec<String>,
+    noticed: NoticedComposer,
     working_scroll: ScrollHandle,
     working_side: Option<WorkingGroup>,
     pending_file: Option<SharedString>,
@@ -396,6 +400,7 @@ impl RepositoryView {
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             coupling_paths: Vec::new(),
+            noticed: NoticedComposer::QUIET,
             working_scroll: ScrollHandle::new(),
             working_side: None,
             pending_file: None,
@@ -1756,6 +1761,7 @@ impl RepositoryView {
                     .update(cx, |messages, cx| messages.dismiss_worktree_status(&path_text, cx));
                 if target == WorkingTarget::Current {
                     self.refresh_coupling(cx);
+                    self.refresh_amend_notices(cx);
                 }
             }
             WorkingEffect::Unavailable => {
@@ -1929,7 +1935,10 @@ impl RepositoryView {
 
     fn apply_identity(&mut self, outcome: Result<Option<CommitIdentity>>, cx: &mut Context<Self>) {
         match outcome {
-            Ok(identity) => self.identity = identity,
+            Ok(identity) => {
+                self.identity = identity;
+                self.report_identity(cx);
+            }
             Err(error) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::IDENTITY_LOAD_FAILED, Some(error.to_string()), cx)
             }),
@@ -2445,12 +2454,14 @@ impl RepositoryView {
     fn toggle_amend(&mut self, cx: &mut Context<Self>) {
         let head = self.shown().head_sha().map(str::to_owned);
         self.composer.toggle_amend(head.as_deref());
+        self.refresh_amend_notices(cx);
         cx.notify();
     }
 
     fn retarget_amend(&mut self, cx: &mut Context<Self>) {
         let head = self.shown().head_sha().map(str::to_owned);
         self.composer.retarget_amend(head.as_deref());
+        self.refresh_amend_notices(cx);
         cx.notify();
     }
 
@@ -2791,15 +2802,23 @@ impl RepositoryView {
         let commit = entity;
         let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_))
             && self.graph_selected.is_none();
+        let head = self.shown().head_sha();
+        let staged = self.shown().staged_count();
+        let committing = self.shown().committing();
+        let commit_blocked = self.shown().mutating()
+            || self.composer.checked(staged, self.identity.as_ref(), head).is_err();
         let composer = commit_composer(
             summary,
             description,
             author,
             &CommitComposer {
                 amend: self.composer.amend(),
-                amend_state: self.composer.amend_state(self.shown().head_sha()),
-                staged: self.shown().staged_count(),
-                committing: self.shown().committing(),
+                amend_state: self.composer.amend_state(head),
+                staged,
+                committing,
+                commit_blocked,
+                amend_available: head.is_some(),
+                show_description: staged > 0 || !self.composer.description().is_empty(),
                 author_editing: self.composer.author_editing(),
                 identity,
             },

@@ -1,4 +1,4 @@
-use gpui::{Context, Div};
+use gpui::{Context, Div, ParentElement};
 
 use super::SettingsView;
 use crate::model::{ConsequenceView, ManagedCommand, ManagementConfirmation};

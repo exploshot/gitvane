@@ -257,10 +257,11 @@ pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingR
 pub fn signing_effective_group(rows: &[&SigningRow], has_repository: bool) -> Div {
     let lines: Vec<Div> = if has_repository {
         rows.iter()
-            .filter_map(|row| {
-                row.effective
-                    .as_ref()
-                    .map(|effective| muted_text(copy::signing_effective(row.key, effective)))
+            .map(|row| {
+                muted_text(match &row.effective {
+                    Some(effective) => copy::signing_effective(row.key, effective),
+                    None => copy::signing_label(row.key).to_owned(),
+                })
             })
             .collect()
     } else {

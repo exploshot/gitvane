@@ -2,6 +2,7 @@ use std::fmt::Display;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
+use shared_errors::{Error, Result};
 
 use crate::copy;
 
@@ -59,6 +60,13 @@ where
 
 pub fn local_label(at: DateTime<Utc>) -> String {
     at.with_timezone(&Local).format(copy::REPO_SETTINGS_GRANT_DATE_FORMAT).to_string()
+}
+
+pub fn grant_time_label(unix_seconds: i64, subject: &str) -> Result<String> {
+    let granted = DateTime::from_timestamp(unix_seconds, 0).ok_or_else(|| Error::Validation {
+        reason: format!("{}: {subject}", copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID),
+    })?;
+    Ok(local_label(granted))
 }
 
 pub fn fetched_label(millis: Option<i64>) -> String {

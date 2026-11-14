@@ -90,7 +90,6 @@ pub const ENGINE_REVOKE_CONFIRM: &str = "Revoke approval";
 pub const ENGINE_CONSENT_GRANTED: &str = "Approved";
 pub const ENGINE_CONSENT_PROXY_COMMAND: &str = "SSH proxy command";
 pub const ENGINE_CONSENT_PROXY_JUMP: &str = "SSH jump host";
-pub const ENGINE_PUSH_DETACHED_HINT: &str = "Check out a local branch before pushing.";
 pub const ENGINE_CONSENT_BUILD: &str = "Build";
 pub const ENGINE_DETAIL_SEPARATOR: &str = "\n";
 pub const ENGINE_VERSION_SEPARATOR: &str = ", ";

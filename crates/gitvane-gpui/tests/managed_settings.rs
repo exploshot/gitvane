@@ -639,7 +639,7 @@ fn remote_row(rows: &[ManagedRow]) -> &ManagedRow {
 fn assert_push_unavailable(row: &ManagedRow) {
     assert_eq!(row.actions.len(), FETCH_AND_PUSH);
     let reasons: Vec<_> = row.actions.iter().map(|action| action.unavailable).collect();
-    assert_eq!(reasons, [None, Some(copy::ENGINE_PUSH_DETACHED_HINT)]);
+    assert_eq!(reasons, [None, Some(copy::COMMAND_NO_BRANCH_PUSH)]);
 }
 
 fn outcome_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<ManagedRow> {
@@ -663,7 +663,7 @@ fn grant() -> RemoteDeploymentConsentGrant {
 #[test]
 fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() {
     let granted = RemoteDeploymentConsentList::new(vec![grant()], 0);
-    let rows = engine_rows(Some(&granted), None).expect("rows");
+    let rows = engine_rows(Some(&granted), None);
     let revokes: Vec<&ManagedCommand> =
         rows.iter().flat_map(|row| &row.actions).map(|action| &action.command).collect();
     let begin = ManagedCommand::BeginRevokeConsent {
@@ -672,8 +672,7 @@ fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() 
     };
     assert_eq!(revokes, [&begin]);
     assert_eq!(rows.len(), granted.grants.len() + 1);
-    let empty =
-        engine_rows(Some(&RemoteDeploymentConsentList::new(Vec::new(), 0)), None).expect("rows");
+    let empty = engine_rows(Some(&RemoteDeploymentConsentList::new(Vec::new(), 0)), None);
     assert_eq!(empty.len(), 2);
     assert!(empty.iter().all(|row| row.actions.is_empty()));
 }
@@ -705,7 +704,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         cherry_picking: false,
     };
     let none = RemoteDeploymentConsentList::new(Vec::new(), 0);
-    let rows = engine_rows(Some(&none), Some((Path::new("/work/repo"), &detached))).expect("rows");
+    let rows = engine_rows(Some(&none), Some((Path::new("/work/repo"), &detached)));
     assert_eq!(rows.len(), 1 + REPOSITORY_INFO_ROWS + detached.remotes.len());
     assert_push_unavailable(remote_row(&rows));
 }

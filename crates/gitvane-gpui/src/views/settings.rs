@@ -347,6 +347,19 @@ impl SettingsView {
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
                     });
+                    for (row, failure) in
+                        rows.iter().filter_map(|row| Some((row, row.failure.as_ref()?)))
+                    {
+                        report_to(
+                            &view.messages,
+                            copy::MANAGED_LOAD_GROUP,
+                            MessageKind::SettingsFailed,
+                            Some(row.id.clone()),
+                            copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID,
+                            failure.clone(),
+                            cx,
+                        );
+                    }
                     match tracker_outcome {
                         Some(Ok(tracker_rows)) => rows.extend(tracker_rows),
                         Some(Err(error)) if view.managed_page() == Some(page) => report_to(

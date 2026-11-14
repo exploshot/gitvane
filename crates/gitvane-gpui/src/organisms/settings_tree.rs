@@ -8,7 +8,7 @@ use crate::element_ids::{
     SETTINGS_EMPTY_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_TREE_SELECTOR, managed_page_id,
     settings_category_id, settings_category_selector,
 };
-use crate::model::{CategoryEntry, ManagedPage, SettingsGroup};
+use crate::model::{ManagedPage, SettingsGroup};
 use crate::molecules::{empty_state, group_heading};
 use crate::theme;
 
@@ -44,7 +44,7 @@ pub fn settings_tree_row(label: &'static str, active: bool, icon: Option<IconNam
         .flex()
         .items_center()
         .gap_2()
-        .px_3()
+        .px(px(theme::PANEL_PADDING_X_PX))
         .py_1()
         .rounded_md()
         .text_sm()
@@ -68,7 +68,7 @@ pub fn settings_tree_frame() -> Div {
 
 pub fn settings_tree(
     search: impl IntoElement,
-    entries: &[CategoryEntry],
+    entries: &[SettingCategory],
     selected: Option<SettingCategory>,
     on_select: &ActionHandler<SettingCategory>,
     pages: &[ManagedPage],
@@ -78,16 +78,17 @@ pub fn settings_tree(
     let group = |group: SettingsGroup| {
         let categories = entries
             .iter()
-            .filter(move |entry| SettingsGroup::of_category(entry.category) == group)
-            .map(|entry| {
-                let label = copy::category_label(entry.category);
-                let active = managed.is_none() && Some(entry.category) == selected;
+            .copied()
+            .filter(move |category| SettingsGroup::of_category(*category) == group)
+            .map(|category| {
+                let label = copy::category_label(category);
+                let active = managed.is_none() && Some(category) == selected;
                 pressable(
-                    settings_tree_row(label, active, Some(category_icon(entry.category)))
+                    settings_tree_row(label, active, Some(category_icon(category)))
                         .debug_selector(|| settings_category_selector(label)),
                     settings_category_id(label),
                     true,
-                    action_click(on_select, entry.category),
+                    action_click(on_select, category),
                 )
                 .into_any_element()
             });

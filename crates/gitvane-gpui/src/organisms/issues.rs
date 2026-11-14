@@ -1,7 +1,10 @@
 use gpui::prelude::*;
 use std::rc::Rc;
 
-use gpui::{Div, MouseButton, MouseDownEvent, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    Div, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, div, px,
+    rgb,
+};
 use shared_types::{JiraTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
@@ -16,7 +19,9 @@ use crate::element_ids::{
     ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID, issue_action_id,
     issue_row_id, jira_transition_id,
 };
-use crate::model::{IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction, IssuesBody};
+use crate::model::{
+    IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction, IssuesBody,
+};
 use crate::molecules::{
     IssueMenu, action_row, empty_state, hovercard_host, issue_fields, issue_headings,
     issue_hovercard, issue_row,
@@ -67,7 +72,7 @@ pub struct IssuesPanel<'a> {
 }
 
 struct IssueTable<'a> {
-    rows: &'a [IssueRow],
+    rows: &'a [IssueEntry],
     previews: &'a [&'a TrackerIssuePreview],
     now: i64,
     card: Option<&'a IssueCard<'a>>,
@@ -106,36 +111,35 @@ fn issue_table(
             .track_scroll(scroll)
             .children(rows.iter().zip(previews).enumerate().map(|(index, (entry, issue))| {
                 let context = Rc::clone(on_context);
-                let row = issue_row(index, issue, now, on_action, on_context)
+                let row = issue_row(index, issue, entry.source, now, on_action, on_context)
                     .id(SharedString::from(issue_row_id(index)))
                     .when(entry.cursor, |row| row.bg(rgb(theme::palette().surface_raised)))
                     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                         context(index, event.position, cx)
                     })
-                    .when_some(entry.hover_key.clone(), |row, key| {
+                    .on_hover({
                         let hover = Rc::clone(on_hover);
-                        row.on_hover(move |hovered, window, cx| {
+                        let key = entry.hover_key.clone();
+                        move |hovered, window, cx| {
                             hover(&key, *hovered, window.mouse_position(), cx)
-                        })
+                        }
                     });
-                let panel = card
-                    .filter(|card| card.index == index)
-                    .zip(entry.hover_key.clone())
-                    .map(|(card, key)| {
-                        let hover = Rc::clone(on_hover);
-                        let content = issue_hovercard(
-                            card.view,
-                            card.issue,
-                            Box::new(move |hovered, window, cx| {
-                                hover(&key, *hovered, window.mouse_position(), cx)
-                            }),
-                        );
-                        hovercard_host(
-                            content.into_any_element(),
-                            theme::COMMIT_CARD_WIDTH_PX,
-                            card.anchor,
-                        )
-                    });
+                let panel = card.filter(|card| card.index == index).map(|card| {
+                    let hover = Rc::clone(on_hover);
+                    let key = entry.hover_key.clone();
+                    let content = issue_hovercard(
+                        card.view,
+                        card.issue,
+                        Box::new(move |hovered, window, cx| {
+                            hover(&key, *hovered, window.mouse_position(), cx)
+                        }),
+                    );
+                    hovercard_host(
+                        content.into_any_element(),
+                        theme::COMMIT_CARD_WIDTH_PX,
+                        card.anchor,
+                    )
+                });
                 div().child(row).children(panel)
             })),
     )
@@ -151,18 +155,17 @@ fn list_field(label: &'static str, items: &[String], empty: &'static str) -> Div
 }
 
 fn linked_field(view: &IssueView, issue: &TrackerIssuePreview) -> Div {
-    let body = if view.linked.is_empty() {
+    let body = if issue.linked_issues.is_empty() {
         muted_text(copy::ISSUE_NO_LINKED_ISSUES)
     } else {
-        div().flex().flex_col().gap_1().children(view.linked.iter().zip(&issue.linked_issues).map(
-            |(text, linked)| {
-                div().flex().items_center().gap_2().child(text.clone()).children(
-                    linked.state.as_ref().map(|state| {
-                        badge(SharedString::from(state.name.clone()), BadgeTone::Neutral)
-                    }),
-                )
-            },
-        ))
+        div().flex().flex_col().gap_1().children(issue.linked_issues.iter().map(|linked| {
+            div().flex().items_center().gap_2().child(linked.issue_id.clone()).children(
+                linked
+                    .state
+                    .as_ref()
+                    .map(|state| badge(SharedString::from(state.name.clone()), BadgeTone::Neutral)),
+            )
+        }))
     };
     div().flex().flex_col().child(muted_text(copy::ISSUE_LINKED_ISSUES)).child(body)
 }
@@ -369,12 +372,11 @@ pub fn issues_panel(
                 .child(div().flex_1().min_w_0().child(list_shell.child(list)))
                 .children(detail.map(|detail| issue_detail(detail, on_action))),
         )
-        .children(matches!(body, IssuesBody::Rows(_)).then(|| {
+        .child(
             div()
                 .debug_selector(|| ISSUES_HINT_SELECTOR.to_owned())
-                .text_xs()
-                .child(muted_text(copy::ISSUES_SHORTCUT_HINT))
-        }))
+                .child(muted_text(copy::ISSUES_SHORTCUT_HINT)),
+        )
         .children(more.then(|| {
             text_action(
                 ISSUES_MORE_ID,

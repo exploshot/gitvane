@@ -313,6 +313,7 @@ fn state_label(state: ProviderRequestState) -> &'static str {
         ProviderRequestState::Open => copy::REVIEW_STATE_OPEN,
         ProviderRequestState::Closed => copy::REVIEW_STATE_CLOSED,
         ProviderRequestState::Merged => copy::REVIEW_STATE_MERGED,
+        ProviderRequestState::Locked => copy::REVIEW_STATE_LOCKED,
     }
 }
 
@@ -321,6 +322,7 @@ fn state_tone(state: ProviderRequestState) -> BadgeTone {
         ProviderRequestState::Open => BadgeTone::Success,
         ProviderRequestState::Closed => BadgeTone::Danger,
         ProviderRequestState::Merged => BadgeTone::Accent,
+        ProviderRequestState::Locked => BadgeTone::Neutral,
     }
 }
 

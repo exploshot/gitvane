@@ -21,6 +21,7 @@ pub const REVIEW_NEXT_FILE: &str = "Next file";
 pub const REVIEW_STATE_OPEN: &str = "Open";
 pub const REVIEW_STATE_CLOSED: &str = "Closed";
 pub const REVIEW_STATE_MERGED: &str = "Merged";
+pub const REVIEW_STATE_LOCKED: &str = "Locked";
 pub const REVIEW_FILE_INDEX_INVALID: &str = "The file position is out of range";
 pub const REVIEW_COUNT_INVALID: &str = "A line count from the provider is out of range";
 

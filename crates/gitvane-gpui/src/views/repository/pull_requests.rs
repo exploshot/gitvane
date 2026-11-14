@@ -8,7 +8,7 @@ use gpui::{
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, CiInsights, RefKind};
 
-use super::RepositoryView;
+use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{edited_filter, edited_text};
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP};

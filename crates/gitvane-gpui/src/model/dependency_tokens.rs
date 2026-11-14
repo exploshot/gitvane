@@ -82,7 +82,7 @@ impl DependencyTokens {
                 .map(|resolved| (resolved.span, resolved.version.as_str()));
             for (span, expected) in declared.into_iter().chain(resolved) {
                 if let Some(span) = span {
-                    tokens.add(&span, expected, tone, &card);
+                    tokens.add(&span, expected, card.status.tone, &card);
                 }
             }
         }

@@ -11,11 +11,11 @@ use crate::copy;
 use crate::element_ids::{
     PR_FILTER_APPLY_ID, PR_FILTER_CLEAR_ID, PR_FILTER_DRAFTS_ID, PR_FILTER_POPOVER_SELECTOR,
     PR_FILTER_SAVE_VIEW_ID, SAVED_ADD_CLAUSE_ID, SAVED_CLAUSE_FIELD_PART, SAVED_CLAUSE_NEGATE_PART,
-    SAVED_CLAUSE_REMOVE_PART, SAVED_CLAUSE_VALUE_PART, SAVED_CLEAR_ID, SAVED_DELETE_CONFIRMATION,
-    SAVED_DRAFTS_ID, SAVED_EDITOR_CANCEL_ID, SAVED_EDITOR_SAVE_ID, SAVED_EDITOR_SELECTOR,
-    SAVED_FILTER_NAME_ID, SAVED_MATCH_ALL_ID, SAVED_MATCH_ANY_ID, SAVED_MODE_BUILDER_ID,
-    SAVED_MODE_RAW_ID, SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID,
-    SAVED_NEW_VIEW_ID, SAVED_PANEL_SELECTOR, SAVED_PREVIEW_ID, SAVED_RAW_ID, SAVED_SAVE_CURRENT_ID,
+    SAVED_CLAUSE_REMOVE_PART, SAVED_CLAUSE_VALUE_PART, SAVED_DELETE_CONFIRMATION,
+    SAVED_EDITOR_CANCEL_ID, SAVED_EDITOR_SAVE_ID, SAVED_EDITOR_SELECTOR, SAVED_FILTER_NAME_ID,
+    SAVED_MATCH_ALL_ID, SAVED_MATCH_ANY_ID, SAVED_MODE_BUILDER_ID, SAVED_MODE_RAW_ID,
+    SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID, SAVED_NEW_VIEW_ID,
+    SAVED_PANEL_SELECTOR, SAVED_PREVIEW_ID, SAVED_RAW_ID, SAVED_SAVE_CURRENT_ID,
     SAVED_VIEW_LIST_ID, SAVED_VIEW_NAME_ID, SAVED_VIEWS_TOGGLE_ID, saved_clause_id,
     saved_clause_option_id, saved_invalid_clause_id, saved_row_action_id, saved_row_selector,
 };
@@ -38,12 +38,6 @@ const INVALID_CLAUSE_VALUE_PART: &str = "value";
 const FILTER_POPOVER_MIN_HEIGHT_PX: f32 = 420.0;
 
 pub type SavedHandler = ActionHandler<SavedAction>;
-
-pub struct SavedPanelView<'a> {
-    pub saved: &'a SavedPullRequests,
-    pub include_drafts: bool,
-    pub filtered: bool,
-}
 
 fn tagged(button: Stateful<Div>, id: &str) -> Stateful<Div> {
     let selector = id.to_owned();
@@ -524,8 +518,7 @@ pub fn filter_popover(
     })
 }
 
-pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler) -> Div {
-    let saved = view.saved;
+pub fn saved_pull_requests_panel(saved: &SavedPullRequests, on_action: &SavedHandler) -> Div {
     let confirmation = saved.confirming().and_then(|(kind, id)| {
         saved.row_name(*kind, id).map(|subject| {
             discard_confirmation(
@@ -546,29 +539,6 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
         .flex_col()
         .gap_3()
         .p_3()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(tagged(
-                    toggle(
-                        SAVED_DRAFTS_ID,
-                        view.include_drafts,
-                        true,
-                        action_click(on_action, SavedAction::ToggleDrafts),
-                    ),
-                    SAVED_DRAFTS_ID,
-                ))
-                .child(muted_text(copy::SAVED_INCLUDE_DRAFTS))
-                .child(link(
-                    SAVED_CLEAR_ID,
-                    copy::SAVED_CLEAR_FILTER,
-                    view.filtered,
-                    SavedAction::ClearFilter,
-                    on_action,
-                )),
-        )
         .child(section_header(
             copy::SAVED_FILTERS_TITLE,
             None,

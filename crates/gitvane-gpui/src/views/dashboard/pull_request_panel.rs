@@ -24,7 +24,7 @@ use crate::model::{
     SavedPullRequests, filter_chips, has_truncated_notice, sync_failure_detail,
 };
 use crate::organisms::{
-    PullRequestCardHandlers, SavedHandler, SavedPanelView, filter_popover, pull_request_card,
+    PullRequestCardHandlers, SavedHandler, filter_popover, pull_request_card,
     saved_pull_requests_panel,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
@@ -399,16 +399,7 @@ impl Render for PullRequestPanel {
             on_row: &on_row,
         };
         let card = pull_request_card(&self.state, self.syncing, handlers);
-        let saved = card.is_some().then(|| {
-            saved_pull_requests_panel(
-                &SavedPanelView {
-                    saved: &self.saved,
-                    include_drafts: self.inbox_filter.include_drafts,
-                    filtered: self.inbox_filter.query.is_some(),
-                },
-                &on_action,
-            )
-        });
+        let saved = card.is_some().then(|| saved_pull_requests_panel(&self.saved, &on_action));
         div()
             .flex()
             .flex_col()

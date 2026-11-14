@@ -1807,8 +1807,6 @@ pub fn remote_fetch_id(remote: &str) -> SharedString {
 pub const SAVED_PANEL_SELECTOR: &str = "saved-panel";
 pub const SAVED_NAMING_SELECTOR: &str = "saved-naming";
 pub const SAVED_EDITOR_SELECTOR: &str = "saved-editor";
-pub const SAVED_DRAFTS_ID: &str = "saved-drafts";
-pub const SAVED_CLEAR_ID: &str = "saved-clear";
 pub const SAVED_SAVE_CURRENT_ID: &str = "saved-save-current";
 pub const SAVED_NEW_VIEW_ID: &str = "saved-new-view";
 pub const SAVED_FILTER_NAME_ID: &str = "saved-filter-name";

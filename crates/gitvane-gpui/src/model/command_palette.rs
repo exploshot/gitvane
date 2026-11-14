@@ -102,7 +102,7 @@ const ACTIONS: [ActionSpec; 11] = [
     action(
         PaletteAction::Surface(RepositorySurface::Stashes),
         "action-stash",
-        copy::PALETTE_ACTION_STASH,
+        copy::ACTION_STASH_CHANGES,
         true,
     ),
     action(

@@ -95,7 +95,7 @@ impl ManagementTab {
             Self::Subtrees => (
                 SUBTREE_FIELDS,
                 Some(copy::SUBTREE_SQUASH),
-                copy::SUBTREE_ADD,
+                copy::ACTION_ADD_SUBTREE,
                 ManagementAction::AddSubtree,
             ),
             Self::BranchHealth => {

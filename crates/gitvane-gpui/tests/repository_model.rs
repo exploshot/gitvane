@@ -992,7 +992,7 @@ fn a_detached_head_disables_new_branch_and_hides_the_chip() {
 }
 
 #[test]
-fn a_collapsed_sidebar_renders_the_header_and_rail_without_sections() {
+fn a_collapsed_sidebar_renders_the_header_without_sections() {
     let mut host = sidebar_host(HashSet::new(), true);
     host.layout.toggle();
     assert!(host.layout.is_collapsed());

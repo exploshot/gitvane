@@ -6,6 +6,8 @@ pub const SIDEBAR_MORE_ACTIONS: &str = "More repository actions";
 pub const SIDEBAR_REVEAL_HEAD: &str = "Scroll the graph to HEAD";
 pub const SECTION_ACTION_WORKTREES: &str = "Manage worktrees";
 pub const SECTION_ACTION_SUBMODULES: &str = "Refresh submodules";
+pub const ACTION_STASH_CHANGES: &str = "Stash changes";
+pub const ACTION_ADD_SUBTREE: &str = "Add subtree";
 
 pub fn sidebar_fetch_remote(remote: &str) -> String {
     format!("Fetch {remote}")

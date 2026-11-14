@@ -120,7 +120,7 @@ fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, 
     match kind {
         RefSectionKind::Stashes => Some((
             IconName::Plus,
-            copy::PALETTE_ACTION_STASH,
+            copy::ACTION_STASH_CHANGES,
             ManagementAction::Open(ManagementTab::Stashes),
         )),
         RefSectionKind::Worktrees => Some((
@@ -135,7 +135,7 @@ fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, 
         )),
         RefSectionKind::Subtrees => Some((
             IconName::Plus,
-            copy::SUBTREE_ADD,
+            copy::ACTION_ADD_SUBTREE,
             ManagementAction::Open(ManagementTab::Subtrees),
         )),
         RefSectionKind::RemoteHost
@@ -273,15 +273,22 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
 }
 
 fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
-    let reveal_button = frame.chip.map(|chip| {
-        let select = Rc::clone(&actions.select);
-        let id = chip.id.clone();
-        HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| select(&id, cx)) }
-    });
+    let reveal_button = match frame.chip {
+        Some(chip) => {
+            let select = Rc::clone(&actions.select);
+            let id = chip.id.clone();
+            HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| select(&id, cx)) }
+        }
+        None => HeaderButton { enabled: false, on_click: Box::new(|_, _, _| {}) },
+    };
     let section_button = |kind: RefSectionKind| {
         let expand = Rc::clone(&actions.toggle);
         let toggle_section = Rc::clone(&actions.toggle_section);
-        let section_collapsed = frame.collapsed_sections.contains(&kind);
+        let section_collapsed = frame
+            .sections
+            .iter()
+            .find(|entry| entry.kind == kind)
+            .is_some_and(|entry| !entry.expanded(frame.collapsed_sections));
         HeaderButton {
             enabled: true,
             on_click: Box::new(move |_, _, cx| {

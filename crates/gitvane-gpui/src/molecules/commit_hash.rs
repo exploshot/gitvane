@@ -8,6 +8,7 @@ use crate::copy;
 use crate::element_ids::{
     DETAIL_HASH_COPIED_SELECTOR, detail_hash_copy_selector, detail_hash_reveal_selector,
 };
+use crate::model::short_oid;
 use crate::theme;
 
 pub type HashAction = Rc<dyn Fn(&str, &mut App)>;
@@ -42,7 +43,7 @@ pub fn hash_copy_button(
 
 pub fn commit_hash(props: &CommitHash) -> Div {
     let palette = theme::palette();
-    let short: String = props.sha.chars().take(theme::SHORT_SHA_LEN).collect();
+    let short = short_oid(props.sha);
     let reveal_selector = detail_hash_reveal_selector(props.sha);
     let copy_selector = detail_hash_copy_selector(props.sha);
     let reveal = {

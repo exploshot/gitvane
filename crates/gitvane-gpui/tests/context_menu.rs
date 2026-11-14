@@ -1,10 +1,16 @@
+use std::sync::Arc;
+
 use gitvane_gpui::model::{
     CommandKind, CommitInspection, ContextCommand, ContextEffect, ContextMenu, ContextTarget,
     HighlightStep, Listing, MenuHighlight, OperationRefusal, RepositoryData, effect, items,
 };
+use gitvane_gpui::runtime::RepositoryRuntime;
+use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, ContextTargetState, RefKind, ResetMode, StashEntry, SubmoduleListing, SubtreeListing,
 };
+use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -432,4 +438,71 @@ fn highlight_stays_unset_when_nothing_is_enabled() {
     highlight.seed(&enabled);
     highlight.step(HighlightStep::Next, &enabled);
     assert_eq!(highlight.index(), None);
+}
+
+fn commit_with(state: impl FnOnce(&mut ContextTargetState)) -> ContextTarget {
+    let mut target = commit(SINGLE_PARENT);
+    if let ContextTarget::Commit { inspection: CommitInspection::Ready(ready), .. } = &mut target {
+        state(ready);
+    }
+    target
+}
+
+#[test]
+fn rebase_from_here_follows_the_engine_replay_verdict() {
+    let main = branch("main", true, HEAD_OID);
+    let blocked = commit_with(|state| {
+        state.rewrite_reachable = false;
+        state.replay_blocked = true;
+    });
+    let outside = commit_with(|state| state.rewrite_reachable = false);
+    assert!(!enabled(&blocked, Some(&main), ContextCommand::RebaseFromHere));
+    assert!(enabled(&outside, Some(&main), ContextCommand::RebaseFromHere));
+    assert!(enabled(&commit(SINGLE_PARENT), Some(&main), ContextCommand::RebaseFromHere));
+}
+
+#[test]
+fn reword_is_disabled_on_a_root_commit() {
+    let main = branch("main", true, HEAD_OID);
+    let root = commit_with(|state| state.has_parent = false);
+    assert!(!enabled(&root, Some(&main), ContextCommand::EditMessage));
+    assert!(enabled(&commit(SINGLE_PARENT), Some(&main), ContextCommand::EditMessage));
+}
+
+#[test]
+fn closing_the_menu_supersedes_a_pending_inspection() {
+    let mut menu = ContextMenu::default();
+    menu.open(commit(SINGLE_PARENT));
+    let pending = menu.generation();
+    menu.close();
+    assert_ne!(pending, menu.generation());
+}
+
+#[test]
+fn an_oversized_patch_file_is_refused_before_it_is_read() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let data = tempfile::tempdir().expect("data");
+    let database = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let session = tokio
+        .block_on(async {
+            DashboardSession::open(
+                database,
+                RecentRepositoryProfile::Development,
+                Arc::new(UnsupportedRemoteReopener),
+            )
+        })
+        .expect("dashboard session");
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::new(session));
+    let files = tempfile::tempdir().expect("files");
+    let oversized = files.path().join("oversized.patch");
+    std::fs::File::create(&oversized)
+        .and_then(|file| file.set_len(git_engine::MAX_PATCH_BYTES as u64 + 1))
+        .expect("sparse patch file");
+    let refused = tokio.block_on(runtime.read_patch_file(oversized)).expect_err("refused");
+    assert!(refused.to_string().contains("size limit"), "{refused}");
+    let directory = tokio.block_on(runtime.read_patch_file(files.path().to_owned()));
+    assert!(directory.expect_err("refused").to_string().contains("not a regular file"));
+    let accepted = files.path().join("small.patch");
+    std::fs::write(&accepted, "diff").expect("small patch");
+    assert_eq!(tokio.block_on(runtime.read_patch_file(accepted)).expect("read"), "diff");
 }

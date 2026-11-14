@@ -16,7 +16,7 @@ use workspace_runtime::history_reveal::page_from_range;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
-    GraphHover, GraphRefView, LoadGate, WorktreeReadout, WorktreeRowView, pass_through,
+    GraphHover, GraphRefView, LoadGate, WorktreeReadout, WorktreeRowView, pass_through, short_oid,
 };
 use crate::theme;
 
@@ -777,7 +777,7 @@ impl GraphModel {
             index,
             sha: node.sha.clone(),
             parents: node.parents.clone(),
-            short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
+            short: short_oid(&node.sha),
             summary: node.summary.clone(),
             author: node.author.name.clone(),
             timestamp: node.author.timestamp,

@@ -16,9 +16,7 @@ use workspace_runtime::jobs::MutationInterruption;
 
 use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
-use crate::stack_commands::{
-    self, ReparentStackPlan, STACK_SERVICES, STACK_UPSTREAM_MERGE_SCAN_LIMIT, StackExecutionScope,
-};
+use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_import_binding::ImportProviderObservations;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
@@ -457,6 +455,7 @@ pub async fn check_upstream_merges(
     path: PathBuf,
     stacks: Vec<Stack>,
     summaries: Vec<StackBranchSummary>,
+    scan_limit: usize,
 ) -> Result<StackUpstreamMergeCheck> {
     let identity = session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
@@ -469,8 +468,8 @@ pub async fn check_upstream_merges(
             unresolved_edges += scan.unresolved_edges;
             probes.extend(scan.probes.into_iter().map(|probe| (stack.id.as_str(), probe)));
         }
-        let mut incomplete = unresolved_edges > 0 || probes.len() > STACK_UPSTREAM_MERGE_SCAN_LIMIT;
-        for (stack_id, probe) in probes.into_iter().take(STACK_UPSTREAM_MERGE_SCAN_LIMIT) {
+        let mut incomplete = unresolved_edges > 0 || probes.len() > scan_limit;
+        for (stack_id, probe) in probes.into_iter().take(scan_limit) {
             let detection = stack_commands::detect_stack_merge_impl(
                 &STACK_SERVICES,
                 repo_path.clone(),

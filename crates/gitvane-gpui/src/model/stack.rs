@@ -1,14 +1,15 @@
-use gitvane_core::stack_commands::ReparentStackPlan;
+use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::{
     ForeignStackTool, PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack,
-    StackBranchPullRequest, StackBranchSummary, StackBranchUnavailable, StackEdge, StackId,
-    StackImportOutcome, StackImportPreview, StackMembershipKeep, StackNode, StackNodeOutcome,
+    StackAffectedRef, StackBranchPullRequest, StackBranchSummary, StackBranchUnavailable,
+    StackEdge, StackId, StackImportOutcome, StackImportPreview, StackMembershipKeep,
+    StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackNode, StackNodeOutcome,
     StackNodePreviewVerdict, StackOperation, StackOperationKind, StackOperationState, StackPause,
     StackPauseReason, StackPreview, StackProvenance, StackProviderBinding, StackRestorePoint,
     StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
     StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionReceipt,
-    StackSubmissionRejection,
+    StackSubmissionRejection, StackSubmissionRemoteTip,
 };
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
@@ -30,6 +31,7 @@ pub enum StackAction {
     SubmitSubtree,
     Submit,
     CheckUpstream,
+    ContinueUpstreamScan,
     ReparentUpstream,
     SelectUpstreamStack,
     DismissUpstream,
@@ -142,7 +144,7 @@ pub enum StackPlan {
     Preview(Stack, Option<String>),
     PreviewSubmission(StackId, Option<String>),
     Submit(Box<StackSubmissionPreview>),
-    CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>),
+    CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>, usize),
     Reparent(Box<ReparentStackPlan>),
     Apply(Stack, Box<StackPreview>),
     Continue { operation_id: String, branch_name: String },
@@ -345,6 +347,31 @@ pub struct StackUpstreamNotice {
     pub tone: BadgeTone,
     pub reparent: bool,
     pub stack_name: Option<String>,
+    pub merge_summary: Option<String>,
+    pub matched: StackGrid,
+    pub unmatched: StackGrid,
+    pub incomplete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StackCell {
+    Text(String),
+    Missing,
+}
+
+impl From<Option<String>> for StackCell {
+    fn from(value: Option<String>) -> Self {
+        match value {
+            Some(text) => Self::Text(text),
+            None => Self::Missing,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StackGrid {
+    pub headers: &'static [&'static str],
+    pub rows: Vec<Vec<StackCell>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,10 +391,12 @@ pub struct StackSections {
     pub table: Vec<StackTableRow>,
     pub trunk: Option<StackTrunkRow>,
     pub upstream: Option<StackUpstreamNotice>,
-    pub submission: Vec<StackEntry>,
+    pub submission: StackGrid,
     pub inspector: Option<StackInspector>,
     pub branches: Vec<StackBranchRow>,
-    pub preview: Vec<StackEntry>,
+    pub preview: StackGrid,
+    pub preview_summary: Vec<StackChip>,
+    pub next_steps: Vec<String>,
     pub operations: Vec<StackEntry>,
     pub pauses: Vec<StackEntry>,
     pub pause_detail: Vec<StackEntry>,
@@ -406,6 +435,7 @@ pub struct StackModel {
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
     upstream: Option<StackUpstreamMergeCheck>,
+    upstream_scan_rounds: usize,
     drafts: [String; FIELD_COUNT],
     form: Option<OpenForm>,
     pending: Option<Pending>,
@@ -904,28 +934,258 @@ fn stack_label(stack: &Stack) -> String {
     }
 }
 
+type MergeDetail<'a> = (StackMergeKind, &'a [StackMergePatchPairing], &'a [String]);
+
+fn merge_detail(detection: &StackMergeDetection) -> Option<MergeDetail<'_>> {
+    match detection {
+        StackMergeDetection::NotMerged => None,
+        StackMergeDetection::Merged { merge_kind, matched } => {
+            Some((*merge_kind, matched.as_slice(), &[]))
+        }
+        StackMergeDetection::PartiallyMerged { merge_kind, matched, unmatched_branch_commits } => {
+            Some((*merge_kind, matched.as_slice(), unmatched_branch_commits.as_slice()))
+        }
+    }
+}
+
+fn merge_kind_label(kind: StackMergeKind) -> &'static str {
+    match kind {
+        StackMergeKind::MergeCommit => copy::STACK_MERGE_KIND_COMMIT,
+        StackMergeKind::Rebase => copy::STACK_MERGE_KIND_REBASE,
+        StackMergeKind::Squash => copy::STACK_MERGE_KIND_SQUASH,
+    }
+}
+
+fn text_cell(text: &str) -> StackCell {
+    StackCell::Text(text.to_owned())
+}
+
 fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUpstreamNotice {
     match &check.banner {
-        Some(banner) => StackUpstreamNotice {
-            line: copy::stack_upstream_merged(
-                &banner.plan.upstream_branch,
-                &banner.plan.edge.child_branch,
-                &banner.plan.edge.parent_branch,
-            ),
-            tone: BadgeTone::Warning,
-            reparent: true,
-            stack_name: stacks
-                .iter()
-                .find(|stack| stack.id.as_str() == banner.plan.stack_id)
-                .map(stack_label),
-        },
+        Some(banner) => {
+            let detail = merge_detail(&banner.plan.detection);
+            StackUpstreamNotice {
+                line: copy::stack_upstream_merged(
+                    &banner.plan.upstream_branch,
+                    &banner.plan.edge.child_branch,
+                    &banner.plan.edge.parent_branch,
+                ),
+                tone: BadgeTone::Warning,
+                reparent: true,
+                stack_name: stacks
+                    .iter()
+                    .find(|stack| stack.id.as_str() == banner.plan.stack_id)
+                    .map(stack_label),
+                merge_summary: detail.map(|(kind, matched, unmatched)| {
+                    copy::stack_merge_summary(
+                        merge_kind_label(kind),
+                        matched.len(),
+                        unmatched.len(),
+                    )
+                }),
+                matched: StackGrid {
+                    headers: copy::STACK_MERGE_MATCHED_COLUMNS,
+                    rows: detail
+                        .into_iter()
+                        .flat_map(|(_, matched, _)| matched)
+                        .map(|pair| {
+                            vec![
+                                StackCell::Text(short_oid(&pair.branch_commit_oid)),
+                                StackCell::Text(short_oid(&pair.upstream_commit_oid)),
+                            ]
+                        })
+                        .collect(),
+                },
+                unmatched: StackGrid {
+                    headers: copy::STACK_MERGE_UNMATCHED_COLUMNS,
+                    rows: detail
+                        .into_iter()
+                        .flat_map(|(_, _, unmatched)| unmatched)
+                        .map(|oid| vec![StackCell::Text(short_oid(oid))])
+                        .collect(),
+                },
+                incomplete: check.incomplete,
+            }
+        }
         None => StackUpstreamNotice {
             line: copy::STACK_UPSTREAM_NONE.to_owned(),
             tone: BadgeTone::Success,
             reparent: false,
             stack_name: None,
+            merge_summary: None,
+            matched: StackGrid::default(),
+            unmatched: StackGrid::default(),
+            incomplete: check.incomplete,
         },
     }
+}
+
+const PREVIEW_VERDICTS: [StackNodePreviewVerdict; 6] = [
+    StackNodePreviewVerdict::Unchanged,
+    StackNodePreviewVerdict::Clean,
+    StackNodePreviewVerdict::AutoResolved,
+    StackNodePreviewVerdict::NeedsResolution,
+    StackNodePreviewVerdict::JoinTreeDiverged,
+    StackNodePreviewVerdict::BlockedByUpstreamConflict,
+];
+
+fn conflicting(verdict: StackNodePreviewVerdict) -> bool {
+    matches!(
+        verdict,
+        StackNodePreviewVerdict::NeedsResolution
+            | StackNodePreviewVerdict::JoinTreeDiverged
+            | StackNodePreviewVerdict::BlockedByUpstreamConflict
+    )
+}
+
+fn verdict_tone(verdict: StackNodePreviewVerdict) -> BadgeTone {
+    match verdict {
+        StackNodePreviewVerdict::Unchanged => BadgeTone::Neutral,
+        StackNodePreviewVerdict::Clean | StackNodePreviewVerdict::AutoResolved => {
+            BadgeTone::Success
+        }
+        _ => BadgeTone::Warning,
+    }
+}
+
+fn moved_oid(reference: &StackAffectedRef) -> Option<&str> {
+    reference.proposed_oid.as_deref().filter(|proposed| *proposed != reference.current_oid)
+}
+
+fn affected_ref<'a>(preview: &'a StackPreview, branch: &str) -> Option<&'a StackAffectedRef> {
+    let name = format!("{}{branch}", copy::GIT_LOCAL_BRANCH_PREFIX);
+    preview.affected_refs.iter().find(|reference| reference.ref_name == name)
+}
+
+fn after_cell(reference: Option<&StackAffectedRef>, verdict: StackNodePreviewVerdict) -> StackCell {
+    match reference.and_then(moved_oid) {
+        Some(oid) if matches!(verdict, StackNodePreviewVerdict::BlockedByUpstreamConflict) => {
+            StackCell::Text(copy::stack_provisional_oid(&short_oid(oid)))
+        }
+        Some(oid) => StackCell::Text(short_oid(oid)),
+        None => text_cell(copy::STACK_PREVIEW_UNCHANGED),
+    }
+}
+
+fn preview_grid(preview: &StackPreview) -> StackGrid {
+    let rows = preview
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let reference = affected_ref(preview, &node.branch_name);
+            let parent = preview
+                .before_edges
+                .iter()
+                .find(|edge| edge.primary && edge.child_branch == node.branch_name)
+                .map(|edge| edge.parent_branch.clone());
+            vec![
+                StackCell::Text((index + 1).to_string()),
+                StackCell::Text(node.branch_name.clone()),
+                parent.into(),
+                reference.map(|found| short_oid(&found.current_oid)).into(),
+                after_cell(reference, node.verdict),
+                text_cell(verdict_label(node.verdict)),
+            ]
+        })
+        .collect();
+    StackGrid { headers: copy::STACK_PREVIEW_COLUMNS, rows }
+}
+
+fn preview_summary(preview: &StackPreview) -> Vec<StackChip> {
+    let moving = preview.affected_refs.iter().filter(|reference| moved_oid(reference).is_some());
+    let mut chips = vec![chip(copy::stack_preview_moving(moving.count()), BadgeTone::Neutral)];
+    chips.extend(PREVIEW_VERDICTS.iter().filter_map(|verdict| {
+        let count = preview.nodes.iter().filter(|node| node.verdict == *verdict).count();
+        (count > 0).then(|| {
+            chip(
+                copy::stack_preview_verdict(verdict_label(*verdict), count),
+                verdict_tone(*verdict),
+            )
+        })
+    }));
+    if preview.nodes.iter().any(|node| conflicting(node.verdict)) {
+        chips.push(chip(copy::STACK_PREVIEW_CONFLICTS, BadgeTone::Warning));
+    }
+    if preview.nodes.is_empty() {
+        chips.push(chip(copy::STACK_PREVIEW_NOTHING, BadgeTone::Neutral));
+    }
+    chips
+}
+
+fn next_steps(preview: &StackPreview, stack: &Stack) -> Vec<String> {
+    let bound = |branch: &str| {
+        stack
+            .nodes
+            .iter()
+            .find(|node| node.branch_name == branch)
+            .and_then(|node| node.provider_binding.as_ref())
+    };
+    let pushes = preview
+        .nodes
+        .iter()
+        .filter(|node| {
+            !matches!(node.verdict, StackNodePreviewVerdict::BlockedByUpstreamConflict)
+                && affected_ref(preview, &node.branch_name).and_then(moved_oid).is_some()
+                && bound(&node.branch_name).is_some()
+        })
+        .map(|node| copy::stack_push_step(&node.branch_name));
+    let retargets = preview.after_edges.iter().filter(|edge| edge.primary).filter_map(|edge| {
+        bound(&edge.child_branch)
+            .filter(|binding| binding.target_branch != edge.parent_branch)
+            .map(|_| copy::stack_retarget_step(&edge.child_branch, &edge.parent_branch))
+    });
+    pushes.chain(retargets).collect()
+}
+
+fn remote_tip_cell(tip: Option<&StackSubmissionRemoteTip>) -> StackCell {
+    match tip {
+        Some(StackSubmissionRemoteTip::AtOid { oid }) => StackCell::Text(short_oid(oid)),
+        Some(StackSubmissionRemoteTip::Absent) => text_cell(copy::STACK_REMOTE_ABSENT),
+        None => text_cell(copy::STACK_REMOTE_UNAVAILABLE),
+    }
+}
+
+fn submission_grid(submission: &StackSubmissionPreview) -> StackGrid {
+    let rows = submission
+        .layers_bottom_to_top
+        .iter()
+        .enumerate()
+        .map(|(index, layer)| {
+            let observed = submission
+                .observed_remote_tips
+                .iter()
+                .find(|observed| observed.branch_name == layer.branch_name)
+                .map(|observed| &observed.tip);
+            let fence = submission
+                .planned_actions
+                .iter()
+                .find_map(|action| match action {
+                    StackSubmissionAction::LeasePush { layer: pushed, lease_fence }
+                        if pushed.branch_name == layer.branch_name =>
+                    {
+                        Some(lease_fence)
+                    }
+                    _ => None,
+                })
+                .or(observed);
+            let base = submission
+                .provider_projection
+                .change_request_bases
+                .iter()
+                .find(|base| base.branch_name == layer.branch_name)
+                .map(|base| base.target_branch.clone());
+            vec![
+                StackCell::Text((index + 1).to_string()),
+                StackCell::Text(layer.branch_name.clone()),
+                StackCell::Text(short_oid(&layer.tip_oid)),
+                remote_tip_cell(fence),
+                remote_tip_cell(observed),
+                base.into(),
+            ]
+        })
+        .collect();
+    StackGrid { headers: copy::STACK_SUBMISSION_COLUMNS, rows }
 }
 
 pub(super) fn paused_pauses(operation: &StackOperation) -> &[StackPause] {
@@ -1269,32 +1529,13 @@ impl StackModel {
                 self.upstream.as_ref().map(|check| upstream_notice(check, &data.listing.stacks));
         }
         if let Some(preview) = &self.preview {
-            sections.preview = preview
-                .nodes
-                .iter()
-                .map(|node| StackEntry {
-                    label: node.branch_name.clone(),
-                    detail: verdict_label(node.verdict).to_owned(),
-                    actions: Vec::new(),
-                })
-                .collect();
+            sections.preview = preview_grid(preview);
+            sections.preview_summary = preview_summary(preview);
+            sections.next_steps =
+                data.selected.iter().flat_map(|stack| next_steps(preview, stack)).collect();
         }
         if let Some(submission) = &self.submission {
-            sections.submission = submission
-                .layers_bottom_to_top
-                .iter()
-                .map(|layer| StackEntry {
-                    label: layer.branch_name.clone(),
-                    detail: copy::stack_submission_layer(
-                        &short_oid(&layer.tip_oid),
-                        layer
-                            .provider_binding
-                            .as_ref()
-                            .map(|binding| binding.change_request_number),
-                    ),
-                    actions: Vec::new(),
-                })
-                .collect();
+            sections.submission = submission_grid(submission);
         }
         StackBody::Sections(Box::new(sections))
     }
@@ -1748,9 +1989,21 @@ impl StackModel {
         ))
     }
 
-    pub fn upstream_plan(&self) -> Result<StackPlan, StackRefusal> {
+    pub fn upstream_plan(&mut self) -> Result<StackPlan, StackRefusal> {
+        self.upstream_scan_rounds = 0;
+        self.scan_plan()
+    }
+
+    pub fn continue_upstream_plan(&mut self) -> Result<StackPlan, StackRefusal> {
+        self.upstream_scan_rounds = self.upstream_scan_rounds.saturating_add(1);
+        self.scan_plan()
+    }
+
+    fn scan_plan(&self) -> Result<StackPlan, StackRefusal> {
         let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
-        Ok(StackPlan::CheckUpstream(data.listing.stacks.clone(), data.summaries.clone()))
+        let limit = STACK_UPSTREAM_MERGE_SCAN_LIMIT
+            .saturating_mul(self.upstream_scan_rounds.saturating_add(1));
+        Ok(StackPlan::CheckUpstream(data.listing.stacks.clone(), data.summaries.clone(), limit))
     }
 
     pub fn upstream_stack_id(&self) -> Result<String, StackRefusal> {

@@ -8,12 +8,15 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
-    STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_DISMISS_UPSTREAM_ID,
-    STACK_EMPTY_CREATE_ID, STACK_EMPTY_SELECTOR, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR,
-    STACK_FORM_SUBMIT_ID, STACK_INSPECTOR_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID,
-    STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_COLUMN_ID,
-    STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID, STACK_REPARENT_ID,
-    STACK_RESTACK_SUBTREE_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMIT_ID, STACK_SUBMIT_SUBTREE_ID,
+    STACK_CONFIRMATION, STACK_CONTINUE_SCAN_ID, STACK_CREATE_ID, STACK_DISCARD_ID,
+    STACK_DISMISS_UPSTREAM_ID, STACK_EMPTY_CREATE_ID, STACK_EMPTY_SELECTOR, STACK_FORM_CANCEL_ID,
+    STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_INSPECTOR_SELECTOR,
+    STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_SUMMARY_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR,
+    STACK_NEXT_STEPS_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_GRID_SELECTOR, STACK_PREVIEW_ID,
+    STACK_PREVIEW_SUBMISSION_ID, STACK_PREVIEW_SUMMARY_SELECTOR, STACK_PROVENANCE_SELECTOR,
+    STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID,
+    STACK_REPARENT_ID, STACK_RESTACK_SUBTREE_ID, STACK_SIDE_COLUMN_ID,
+    STACK_SUBMISSION_GRID_SELECTOR, STACK_SUBMIT_ID, STACK_SUBMIT_SUBTREE_ID,
     STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR,
     STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
     STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR, STACK_UPSTREAM_STACK_ID, STACK_WALK_NEXT_ID,
@@ -22,15 +25,13 @@ use crate::element_ids::{
     stack_clean_up_id, stack_commit_action_id, stack_commit_id, stack_import_action_id,
     stack_import_id, stack_inspector_field_id, stack_mode_id, stack_operation_action_id,
     stack_operation_id, stack_pause_action_id, stack_pause_detail_action_id, stack_pause_detail_id,
-    stack_pause_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
-    stack_rejected_id, stack_restore_action_id, stack_restore_id, stack_step_action_id,
-    stack_step_id, stack_submission_action_id, stack_submission_id, stack_table_cell_id,
-    stack_table_row_id,
+    stack_pause_id, stack_rejected_action_id, stack_rejected_id, stack_restore_action_id,
+    stack_restore_id, stack_step_action_id, stack_step_id, stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{
-    ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
-    StackEntry, StackFormKind, StackInspector, StackMode, StackModeTab, StackSections,
-    StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
+    ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackCell,
+    StackChip, StackEntry, StackFormKind, StackGrid, StackInspector, StackMode, StackModeTab,
+    StackSections, StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
 };
 use crate::molecules::{action_row, empty_state, inspector_field_row, name_column, stack_card};
 use crate::organisms::discard_confirmation;
@@ -155,23 +156,76 @@ fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Option<D
     ))
 }
 
-fn preview_section(sections: &StackSections, on_action: &StackHandler) -> Option<Div> {
-    if sections.preview.is_empty() {
+fn grid_cell(cell: &StackCell) -> SharedString {
+    match cell {
+        StackCell::Text(text) => SharedString::from(text.clone()),
+        StackCell::Missing => SharedString::from(copy::STACK_VALUE_MISSING),
+    }
+}
+
+fn stack_grid(selector: &'static str, grid: &StackGrid) -> Option<Div> {
+    if grid.rows.is_empty() {
         return None;
     }
-    Some(div().flex().flex_col().gap_1().child(section_title(copy::STACK_PREVIEW_TITLE)).children(
-        sections.preview.iter().enumerate().map(|(index, entry)| {
-            action_row(
-                stack_preview_id(index),
-                &entry.label,
-                &entry.detail,
-                &entry.actions,
-                |label| stack_preview_action_id(index, label),
-                on_action,
-                false,
+    Some(
+        div()
+            .debug_selector(move || selector.to_owned())
+            .flex()
+            .flex_col()
+            .child(
+                div().flex().gap_2().px_2().children(
+                    grid.headers.iter().map(|header| grow_cell().child(muted_text(*header))),
+                ),
             )
-        }),
-    ))
+            .children(grid.rows.iter().map(|row| {
+                div()
+                    .flex()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .text_sm()
+                    .children(row.iter().map(|cell| grow_cell().child(grid_cell(cell))))
+            })),
+    )
+}
+
+fn titled(title: &'static str, body: Option<Div>) -> Option<Div> {
+    body.map(|grid| div().flex().flex_col().gap_1().child(section_title(title)).child(grid))
+}
+
+fn preview_section(sections: &StackSections) -> Option<Div> {
+    let grid = stack_grid(STACK_PREVIEW_GRID_SELECTOR, &sections.preview)?;
+    let steps = div()
+        .debug_selector(|| STACK_NEXT_STEPS_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .child(section_title(copy::STACK_NEXT_STEPS_TITLE))
+        .children(match sections.next_steps.is_empty() {
+            true => vec![muted_text(copy::STACK_NEXT_STEPS_NONE)],
+            false => sections.next_steps.iter().map(|step| muted_text(step.clone())).collect(),
+        });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(section_title(copy::STACK_PREVIEW_TITLE))
+            .child(
+                div()
+                    .debug_selector(|| STACK_PREVIEW_SUMMARY_SELECTOR.to_owned())
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(
+                        sections
+                            .preview_summary
+                            .iter()
+                            .map(|chip| badge(chip.label.clone(), chip.tone)),
+                    ),
+            )
+            .child(grid)
+            .child(steps),
+    )
 }
 
 fn scroll_column(id: &'static str, selector: &'static str) -> Stateful<Div> {
@@ -480,33 +534,54 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
 
 fn upstream_banner(notice: &StackUpstreamNotice, on_action: &StackHandler) -> Div {
     div()
-        .debug_selector(|| STACK_UPSTREAM_SELECTOR.to_owned())
         .flex()
-        .items_center()
-        .gap_2()
-        .child(badge(notice.line.clone(), notice.tone))
-        .children(notice.stack_name.as_ref().map(|name| {
-            stack_text_action(
-                STACK_UPSTREAM_STACK_ID,
-                copy::stack_upstream_owner(name),
-                true,
-                action_click(on_action, StackAction::SelectUpstreamStack),
-            )
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .debug_selector(|| STACK_UPSTREAM_SELECTOR.to_owned())
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(badge(notice.line.clone(), notice.tone))
+                .children(notice.stack_name.as_ref().map(|name| {
+                    stack_text_action(
+                        STACK_UPSTREAM_STACK_ID,
+                        copy::stack_upstream_owner(name),
+                        true,
+                        action_click(on_action, StackAction::SelectUpstreamStack),
+                    )
+                }))
+                .children(notice.reparent.then(|| {
+                    stack_button(
+                        STACK_REPARENT_ID,
+                        copy::STACK_ACTION_REPARENT,
+                        true,
+                        action_click(on_action, StackAction::ReparentUpstream),
+                    )
+                }))
+                .children(notice.incomplete.then(|| {
+                    stack_button(
+                        STACK_CONTINUE_SCAN_ID,
+                        copy::STACK_ACTION_CONTINUE_SCAN,
+                        true,
+                        action_click(on_action, StackAction::ContinueUpstreamScan),
+                    )
+                }))
+                .child(stack_text_action(
+                    STACK_DISMISS_UPSTREAM_ID,
+                    copy::STACK_ACTION_DISMISS,
+                    true,
+                    action_click(on_action, StackAction::DismissUpstream),
+                )),
+        )
+        .children(notice.merge_summary.as_ref().map(|summary| {
+            div()
+                .debug_selector(|| STACK_MERGE_SUMMARY_SELECTOR.to_owned())
+                .child(muted_text(summary.clone()))
         }))
-        .children(notice.reparent.then(|| {
-            stack_button(
-                STACK_REPARENT_ID,
-                copy::STACK_ACTION_REPARENT,
-                true,
-                action_click(on_action, StackAction::ReparentUpstream),
-            )
-        }))
-        .child(stack_text_action(
-            STACK_DISMISS_UPSTREAM_ID,
-            copy::STACK_ACTION_DISMISS,
-            true,
-            action_click(on_action, StackAction::DismissUpstream),
-        ))
+        .children(stack_grid(STACK_MERGE_MATCHED_SELECTOR, &notice.matched))
+        .children(stack_grid(STACK_MERGE_UNMATCHED_SELECTOR, &notice.unmatched))
 }
 
 fn empty_block(on_action: &StackHandler) -> Div {
@@ -543,13 +618,10 @@ fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stateful
                 .flatten(),
         )
         .children(lanes.then(|| branch_section(&sections.branches, on_action)).flatten())
-        .children(preview_section(sections, on_action))
-        .children(section(
+        .children(preview_section(sections))
+        .children(titled(
             copy::STACK_SUBMISSION_TITLE,
-            &sections.submission,
-            stack_submission_id,
-            stack_submission_action_id,
-            on_action,
+            stack_grid(STACK_SUBMISSION_GRID_SELECTOR, &sections.submission),
         ))
         .children(section(
             copy::STACK_CANDIDATES,

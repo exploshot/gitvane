@@ -35,7 +35,6 @@ pub const STACK_CREDENTIAL_WARNING: &str = "Credential warning during stack subm
 pub const STACK_CONFIRM_IMPORT_TITLE: &str = "Import these stacks?";
 pub const STACK_CONFIRM_IMPORT_WARNING: &str = "Branches moved into an imported stack leave their existing stack, and a stack left empty is removed.";
 pub const STACK_IMPORT_UNVERIFIED: &str = "Some imported branches could not be verified";
-pub const STACK_SUBMISSION_NEW_PULL_REQUEST: &str = "new pull request";
 pub const STACK_CONFIRM_SUBMIT_TITLE: &str = "Submit these branches?";
 pub const STACK_CONFIRM_SUBMIT_WARNING: &str =
     "Every listed branch is pushed to the remote and its pull request is created or updated.";
@@ -212,13 +211,6 @@ pub fn stack_upstream_merged(upstream: &str, child: &str, parent: &str) -> Strin
 
 pub fn stack_upstream_owner(name: &str) -> String {
     format!("Stack {name}")
-}
-
-pub fn stack_submission_layer(tip: &str, pull_request: Option<u64>) -> String {
-    match pull_request {
-        Some(number) => format!("{tip}{STACK_DETAIL_SEPARATOR}#{number}"),
-        None => format!("{tip}{STACK_DETAIL_SEPARATOR}{STACK_SUBMISSION_NEW_PULL_REQUEST}"),
-    }
 }
 
 pub fn stack_trunk_card(trunk: &str) -> String {
@@ -459,4 +451,62 @@ pub fn stack_anchor_decline(
         )),
         Verdict::Recovered | Verdict::Unrecorded => None,
     }
+}
+
+pub const GIT_LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+pub const STACK_VALUE_MISSING: &str = "\u{2014}";
+pub const STACK_PREVIEW_UNCHANGED: &str = "unchanged";
+pub const STACK_PREVIEW_CONFLICTS: &str = "Some nodes need you before this restack can finish";
+pub const STACK_PREVIEW_NOTHING: &str = "Nothing to restack: the stack already matches its bases";
+pub const STACK_NEXT_STEPS_TITLE: &str = "Next step: push and retarget";
+pub const STACK_NEXT_STEPS_NONE: &str =
+    "No pushes or provider retargets are needed after this restack";
+pub const STACK_REMOTE_ABSENT: &str = "Absent on remote";
+pub const STACK_REMOTE_UNAVAILABLE: &str = "Remote tip unavailable";
+pub const STACK_MERGE_KIND_COMMIT: &str = "Merge commit";
+pub const STACK_MERGE_KIND_REBASE: &str = "Rebase";
+pub const STACK_MERGE_KIND_SQUASH: &str = "Squash";
+pub const STACK_ACTION_CONTINUE_SCAN: &str = "Check the rest";
+pub const STACK_PREVIEW_COLUMNS: &[&str] =
+    &[STACK_COLUMN_NUMBER, STACK_COLUMN_BRANCH, "Parent", "Before", "After", STACK_COLUMN_STATE];
+pub const STACK_SUBMISSION_COLUMNS: &[&str] = &[
+    STACK_COLUMN_NUMBER,
+    STACK_COLUMN_BRANCH,
+    "Local tip",
+    "Lease fence",
+    "Observed remote tip",
+    "PR base",
+];
+pub const STACK_MERGE_MATCHED_COLUMNS: &[&str] = &["Branch commit", "Upstream commit"];
+pub const STACK_MERGE_UNMATCHED_COLUMNS: &[&str] = &["Unmatched commits"];
+
+pub fn stack_preview_moving(count: usize) -> String {
+    match count {
+        1 => "1 ref move".to_owned(),
+        _ => format!("{count} ref moves"),
+    }
+}
+
+pub fn stack_preview_verdict(label: &str, count: usize) -> String {
+    format!("{label}: {count}")
+}
+
+pub fn stack_provisional_oid(oid: &str) -> String {
+    format!("{oid} (provisional, holds conflict markers)")
+}
+
+pub fn stack_push_step(branch: &str) -> String {
+    format!("Push {branch} to its remote")
+}
+
+pub fn stack_retarget_step(branch: &str, target: &str) -> String {
+    format!(
+        "Update the pull request base of {branch} to {target} in its provider (not automated yet)"
+    )
+}
+
+pub fn stack_merge_summary(kind: &str, matched: usize, unmatched: usize) -> String {
+    format!(
+        "Merge kind: {kind}{STACK_DETAIL_SEPARATOR}{matched} matched{STACK_DETAIL_SEPARATOR}{unmatched} unmatched"
+    )
 }

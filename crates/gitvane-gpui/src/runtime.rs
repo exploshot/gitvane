@@ -1022,10 +1022,11 @@ impl RepositoryRuntime {
                     stack_panel::recover_submission(&session, path, stack_id, sink).await?;
                     return Ok(StackOutcome::Recovered);
                 }
-                StackPlan::CheckUpstream(stacks, summaries) => {
-                    let check =
-                        stack_panel::check_upstream_merges(&session, path, stacks, summaries)
-                            .await?;
+                StackPlan::CheckUpstream(stacks, summaries, scan_limit) => {
+                    let check = stack_panel::check_upstream_merges(
+                        &session, path, stacks, summaries, scan_limit,
+                    )
+                    .await?;
                     return Ok(StackOutcome::UpstreamChecked(Box::new(check)));
                 }
                 StackPlan::Reparent(plan) => {

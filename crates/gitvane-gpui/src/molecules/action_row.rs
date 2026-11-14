@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
 use crate::molecules::name_column;
@@ -8,18 +8,11 @@ fn action_cells<A: Clone + 'static>(
     actions: &[(A, &'static str)],
     action_id: impl Fn(&'static str) -> SharedString,
     on_action: &ActionHandler<A>,
-) -> Vec<Div> {
+) -> Vec<Stateful<Div>> {
     actions
         .iter()
         .map(|(action, label)| {
-            let id = action_id(label);
-            let selector = id.to_string();
-            div().debug_selector(move || selector).child(text_action(
-                id,
-                *label,
-                true,
-                action_click(on_action, action.clone()),
-            ))
+            text_action(action_id(label), *label, true, action_click(on_action, action.clone()))
         })
         .collect()
 }

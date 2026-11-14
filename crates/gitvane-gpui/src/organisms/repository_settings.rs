@@ -44,12 +44,13 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
             muted_text(entry.detail.clone()).into_any_element(),
         ],
         entry.actions.iter().map(|(action, label)| {
-            let id = repo_settings_action_id(index, label);
-            let selector = id.to_string();
-            div()
-                .debug_selector(move || selector)
-                .child(text_action(id, *label, true, action_click(on_action, action.clone())))
-                .into_any_element()
+            text_action(
+                repo_settings_action_id(index, label),
+                *label,
+                true,
+                action_click(on_action, action.clone()),
+            )
+            .into_any_element()
         }),
     )
 }
@@ -64,8 +65,6 @@ fn grant_row(
     } else {
         (copy::REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION, BadgeTone::Warning)
     };
-    let id = repo_settings_action_id(index, copy::REPO_SETTINGS_GRANT_REVOKE);
-    let selector = id.to_string();
     settings_row_frame(
         repo_settings_row_id(index),
         [
@@ -80,18 +79,13 @@ fn grant_row(
                 .child(muted_text(grant.granted.clone()))
                 .into_any_element(),
         ],
-        [div()
-            .debug_selector(move || selector)
-            .child(text_action(
-                id,
-                copy::REPO_SETTINGS_GRANT_REVOKE,
-                true,
-                action_click(
-                    on_action,
-                    RepositorySettingsAction::RevokeGrant(grant.identity.clone()),
-                ),
-            ))
-            .into_any_element()],
+        [text_action(
+            repo_settings_action_id(index, copy::REPO_SETTINGS_GRANT_REVOKE),
+            copy::REPO_SETTINGS_GRANT_REVOKE,
+            true,
+            action_click(on_action, RepositorySettingsAction::RevokeGrant(grant.identity.clone())),
+        )
+        .into_any_element()],
     )
 }
 

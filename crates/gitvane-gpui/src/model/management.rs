@@ -183,6 +183,7 @@ pub enum ManagementAction {
     CopyOid(usize),
     PullSubtree(usize),
     PushSubtree(usize),
+    SubmitSubtree,
     RefreshSubmodules,
     AddSubtree,
     ToggleSubtreeForm,
@@ -223,10 +224,15 @@ pub enum ManagementBody {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtreeMode {
+    Pull,
+    Push,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubtreeDraft {
     Add,
-    Pull(usize),
-    Push(usize),
+    Existing { mode: SubtreeMode, prefix: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -489,17 +495,17 @@ impl ManagementModel {
 
     pub fn subtree_input(&self) -> Option<ManagementInput> {
         let add = ManagementTab::Subtrees.input()?;
-        Some(match self.subtree_draft? {
+        Some(match self.subtree_draft.as_ref()? {
             SubtreeDraft::Add => add,
-            SubtreeDraft::Pull(index) => ManagementInput {
+            SubtreeDraft::Existing { mode: SubtreeMode::Pull, .. } => ManagementInput {
                 submit_label: copy::SUBTREE_PULL,
-                submit: ManagementAction::PullSubtree(index),
+                submit: ManagementAction::SubmitSubtree,
                 ..add
             },
-            SubtreeDraft::Push(index) => ManagementInput {
+            SubtreeDraft::Existing { mode: SubtreeMode::Push, .. } => ManagementInput {
                 squash: None,
                 submit_label: copy::SUBTREE_PUSH,
-                submit: ManagementAction::PushSubtree(index),
+                submit: ManagementAction::SubmitSubtree,
                 ..add
             },
         })
@@ -1196,6 +1202,7 @@ impl ManagementModel {
             | ManagementAction::CopyOid(_)
             | ManagementAction::PullSubtree(_)
             | ManagementAction::PushSubtree(_)
+            | ManagementAction::SubmitSubtree
             | ManagementAction::RefreshSubmodules
             | ManagementAction::AddSubtree
             | ManagementAction::ToggleSubtreeForm
@@ -1254,15 +1261,17 @@ impl ManagementModel {
         })
     }
 
-    pub fn draft_subtree(&mut self, draft: SubtreeDraft) -> Result<bool, ManagementRefusal> {
-        let (SubtreeDraft::Pull(index) | SubtreeDraft::Push(index)) = draft else {
-            return Ok(false);
-        };
+    pub fn draft_subtree(
+        &mut self,
+        mode: SubtreeMode,
+        index: usize,
+    ) -> Result<bool, ManagementRefusal> {
         let entry = self.listed_subtree(index)?;
-        if self.subtree_draft == Some(draft) {
+        let prefix = entry.prefix.clone();
+        let draft = SubtreeDraft::Existing { mode, prefix: prefix.clone() };
+        if self.subtree_draft.as_ref() == Some(&draft) {
             return Ok(false);
         }
-        let prefix = entry.prefix.clone();
         let remote = entry.remote_hint.clone().filter(|hint| !hint.is_empty());
         self.clear_drafts();
         self.subtree_draft = Some(draft);
@@ -1277,15 +1286,25 @@ impl ManagementModel {
         Ok(true)
     }
 
-    pub fn subtree_draft_plan(
-        &self,
-        draft: SubtreeDraft,
-    ) -> Result<ManagementPlan, ManagementRefusal> {
-        match draft {
-            SubtreeDraft::Add => self.add_subtree(),
-            SubtreeDraft::Pull(index) => self.subtree_pull_plan(index),
-            SubtreeDraft::Push(index) => self.subtree_push_plan(index),
+    pub fn submit_subtree(&self) -> Result<ManagementPlan, ManagementRefusal> {
+        match self.subtree_draft.as_ref() {
+            Some(SubtreeDraft::Existing { mode, prefix }) => {
+                let index = self.subtree_index(prefix)?;
+                match mode {
+                    SubtreeMode::Pull => self.subtree_pull_plan(index),
+                    SubtreeMode::Push => self.subtree_push_plan(index),
+                }
+            }
+            Some(SubtreeDraft::Add) | None => Err(ManagementRefusal::SubtreeIndex),
         }
+    }
+
+    fn subtree_index(&self, prefix: &str) -> Result<usize, ManagementRefusal> {
+        self.subtrees
+            .as_ref()
+            .and_then(Listing::listed)
+            .and_then(|listing| listing.entries.iter().position(|entry| entry.prefix == prefix))
+            .ok_or(ManagementRefusal::SubtreeIndex)
     }
 
     pub fn subtree_push_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {

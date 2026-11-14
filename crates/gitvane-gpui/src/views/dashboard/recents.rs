@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, div, px};
+use gpui::{
+    ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div, px,
+};
 use workspace_runtime::dashboard::RowFailureSource;
 use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
@@ -10,9 +12,8 @@ use workspace_runtime::dashboard_view::ViewFilter;
 use crate::atoms::{BadgeTone, SurfaceVariant, badge, search_field, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
-    DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_ID, REFRESH_ACTION_SELECTOR,
-    SCOPE_CLEAR_ID, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_ID, SEARCH_FIELD_SELECTOR,
-    SHOW_ALL_ACTION_ID, SHOW_ALL_ACTION_SELECTOR,
+    DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_ID, SCOPE_CLEAR_ID,
+    SEARCH_FIELD_ID, SEARCH_FIELD_SELECTOR, SHOW_ALL_ACTION_ID,
 };
 use crate::molecules::{column_labels, empty_state, panel_header};
 use crate::organisms::{RepositoryRowHandlers, repository_row};
@@ -73,7 +74,7 @@ impl DashboardView {
                 .items_center()
                 .justify_between()
                 .child(badge(copy::filter_pill(label, count), BadgeTone::Warning))
-                .child(div().debug_selector(|| SCOPE_CLEAR_SELECTOR.to_owned()).child(text_action(
+                .child(text_action(
                     SCOPE_CLEAR_ID,
                     copy::CLEAR_STATUS_FILTER,
                     true,
@@ -84,14 +85,14 @@ impl DashboardView {
                             this.select_filter(ViewFilter::Repositories, cx);
                         }
                     }),
-                )))
+                ))
         })
     }
 
-    fn render_refresh(&self, cx: &Context<Self>) -> Option<Div> {
+    fn render_refresh(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let refreshing = self.model.refreshing;
         (self.model.total_rows > 0).then(|| {
-            div().debug_selector(|| REFRESH_ACTION_SELECTOR.to_owned()).child(text_action(
+            text_action(
                 REFRESH_ACTION_ID,
                 copy::REFRESH,
                 !refreshing,
@@ -99,23 +100,23 @@ impl DashboardView {
                     this.user_refresh = true;
                     this.runtime.refresh();
                 }),
-            ))
+            )
         })
     }
 
-    fn render_show_all(&self, cx: &Context<Self>) -> Option<Div> {
+    fn render_show_all(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         (self.model.preview_truncated || self.model.preview_expanded).then(|| {
             let label = if self.model.preview_expanded {
                 copy::SHOW_FEWER_REPOSITORIES
             } else {
                 copy::SHOW_ALL_REPOSITORIES
             };
-            div().debug_selector(|| SHOW_ALL_ACTION_SELECTOR.to_owned()).child(text_action(
+            text_action(
                 SHOW_ALL_ACTION_ID,
                 label,
                 true,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_show_all(cx)),
-            ))
+            )
         })
     }
 

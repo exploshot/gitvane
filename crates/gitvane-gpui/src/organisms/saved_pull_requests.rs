@@ -56,8 +56,7 @@ fn button(
     on_action: &SavedHandler,
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
-    let selector = id.to_string();
-    tagged(action_button(id, label, enabled, action_click(on_action, action)), &selector)
+    action_button(id, label, enabled, action_click(on_action, action))
 }
 
 fn link(
@@ -68,8 +67,7 @@ fn link(
     on_action: &SavedHandler,
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
-    let selector = id.to_string();
-    tagged(text_action(id, label, enabled, action_click(on_action, action)), &selector)
+    text_action(id, label, enabled, action_click(on_action, action))
 }
 
 type Pill = (&'static str, &'static str, bool, SavedAction);

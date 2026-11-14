@@ -8,8 +8,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LOCAL_BASE_ID,
-    REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_CREATE_SELECTOR,
-    REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
+    REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
     REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_OPEN_REVIEW_ID,
     REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID, REPO_PR_SORT_ID,
     REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
@@ -165,13 +164,11 @@ fn local_form(
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(div().debug_selector(|| REPO_PR_LOCAL_CREATE_SELECTOR.to_owned()).child(
-                    text_action(
-                        REPO_PR_LOCAL_CREATE_ID,
-                        copy::REPO_PR_LOCAL_CREATE,
-                        !form.creating(),
-                        action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
-                    ),
+                .child(text_action(
+                    REPO_PR_LOCAL_CREATE_ID,
+                    copy::REPO_PR_LOCAL_CREATE,
+                    !form.creating(),
+                    action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
                 ))
                 .child(text_action(
                     REPO_PR_LOCAL_CANCEL_ID,

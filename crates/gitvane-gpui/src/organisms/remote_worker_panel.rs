@@ -9,8 +9,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     WORKER_EMPTY_SELECTOR, WORKER_INPUT_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_ID,
-    WORKER_LAUNCH_SELECTOR, WORKER_LOGS_ID, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR,
-    WORKER_PROFILE_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
+    WORKER_LOGS_ID, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR, WORKER_PROFILE_SELECTOR,
+    WORKER_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{WorkerRun, bundle_line, outcome_label};
 use crate::molecules::{SelectState, empty_state, muted_row, select_row};
@@ -130,12 +130,12 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                 ),
             )
             .children(panel.blocked.then(|| muted_row(copy::WORKER_BUSY)))
-            .child(div().debug_selector(|| WORKER_LAUNCH_SELECTOR.to_owned()).child(action_button(
+            .child(action_button(
                 WORKER_LAUNCH_ID,
                 copy::WORKER_LAUNCH,
                 panel.launchable && editable,
                 action_click(on_action, WorkerAction::Launch),
-            )))
+            ))
     });
     div()
         .debug_selector(|| WORKER_PANEL_SELECTOR.to_owned())

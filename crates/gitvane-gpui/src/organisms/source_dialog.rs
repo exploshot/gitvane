@@ -35,13 +35,8 @@ fn button(
     label: &'static str,
     action: SourceDialogAction,
     on_action: &Handler,
-) -> Div {
-    div().debug_selector(|| id.to_owned()).child(action_button(
-        id,
-        label,
-        true,
-        action_click(on_action, action),
-    ))
+) -> Stateful<Div> {
+    action_button(id, label, true, action_click(on_action, action))
 }
 
 fn list_row(
@@ -180,11 +175,11 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     .collect()
 }
 
-fn cancel(on_action: &Handler) -> Div {
+fn cancel(on_action: &Handler) -> Stateful<Div> {
     button(SOURCE_DIALOG_CANCEL_ID, copy::DIALOG_CANCEL, SourceDialogAction::Cancel, on_action)
 }
 
-fn submit_row(form: &SourceForm, extra: Option<Div>, on_action: &Handler) -> Div {
+fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handler) -> Div {
     let kind = form.kind();
     let browse = (kind == SourceKind::Clone && form.target() == CloneTarget::Local).then(|| {
         button(SOURCE_BROWSE_ID, copy::CLONE_BROWSE, SourceDialogAction::Browse, on_action)

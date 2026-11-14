@@ -77,15 +77,12 @@ pub fn consequence_confirmation(
             div()
                 .flex()
                 .gap_2()
-                .child(
-                    action_button(
-                        ids.confirm_id,
-                        text.confirm,
-                        consequence.confirmable,
-                        move |event, window, cx| on_confirm(event, window, cx),
-                    )
-                    .debug_selector(move || ids.confirm_id.to_owned()),
-                )
+                .child(action_button(
+                    ids.confirm_id,
+                    text.confirm,
+                    consequence.confirmable,
+                    move |event, window, cx| on_confirm(event, window, cx),
+                ))
                 .child(action_button(
                     ids.cancel_id,
                     copy::ACTION_CANCEL,

@@ -562,6 +562,7 @@ impl ManagedBackend {
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)
+                | ManagedCommand::SetModelMenu(_)
                 | ManagedCommand::CopyText(_) => {
                     Err(Error::Validation { reason: copy::MANAGED_COMMAND_VIEW_ONLY.to_owned() })
                 }

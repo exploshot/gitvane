@@ -94,6 +94,7 @@ pub enum ManagedCommand {
         tool: AccountToolKind,
     },
     CancelModelLogin(String),
+    SetModelMenu(Option<String>),
     CopyText(String),
     ActivateLayer(String),
     RemoveLayer(String),
@@ -200,6 +201,7 @@ pub struct ManagedAction {
     pub label: String,
     pub command: ManagedCommand,
     pub unavailable: Option<&'static str>,
+    pub primary: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,10 +251,11 @@ pub struct ManagedRow {
     pub detail: ManagedDetail,
     pub actions: Vec<ManagedAction>,
     pub provider: Option<ProviderKind>,
+    pub menu: bool,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
-    ManagedAction { label: label.into(), command, unavailable: None }
+    ManagedAction { label: label.into(), command, unavailable: None, primary: false }
 }
 
 pub(super) fn unavailable_action(
@@ -275,6 +278,7 @@ pub(super) fn row(
         detail: detail.into(),
         actions,
         provider: None,
+        menu: false,
     }
 }
 
@@ -503,15 +507,20 @@ fn account_actions(
             revision: revision.clone(),
         },
     )];
-    if subscription && cli_available(snapshot, account.tool) {
-        let label = match account.availability {
-            ModelProviderAvailability::SignedOut => copy::MODEL_ACTION_SIGN_IN,
-            _ => copy::MODEL_ACTION_SIGN_IN_AGAIN,
+    if subscription {
+        let sign_in = ManagedCommand::SignInModel { account: id.clone(), tool: account.tool };
+        let cli = cli_available(snapshot, account.tool);
+        let build = |label| {
+            if cli {
+                action(label, sign_in.clone())
+            } else {
+                unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
+            }
         };
-        actions.push(action(
-            label,
-            ManagedCommand::SignInModel { account: id.clone(), tool: account.tool },
-        ));
+        if matches!(account.availability, ModelProviderAvailability::SignedOut) {
+            actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
+        }
+        actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
     }
     if let (true, Some(command)) = (subscription, &account.login_command) {
         actions
@@ -546,12 +555,23 @@ fn account_actions(
         order.swap(from, to);
         ManagedCommand::ReorderModels { order, revision: revision.clone() }
     };
-    if let Some(above) = index.checked_sub(1) {
-        actions.push(action(copy::MODEL_ACTION_MOVE_UP, moved(index, above)));
-    }
-    if index + 1 < snapshot.accounts.len() {
-        actions.push(action(copy::MODEL_ACTION_MOVE_DOWN, moved(index, index + 1)));
-    }
+    actions.push(match index.checked_sub(1) {
+        Some(above) => action(copy::MODEL_ACTION_MOVE_UP, moved(index, above)),
+        None => unavailable_action(
+            copy::MODEL_ACTION_MOVE_UP,
+            moved(index, index),
+            copy::MODEL_REASON_FIRST,
+        ),
+    });
+    actions.push(if index + 1 < snapshot.accounts.len() {
+        action(copy::MODEL_ACTION_MOVE_DOWN, moved(index, index + 1))
+    } else {
+        unavailable_action(
+            copy::MODEL_ACTION_MOVE_DOWN,
+            moved(index, index),
+            copy::MODEL_REASON_LAST,
+        )
+    });
     actions.push(action(
         copy::ACTION_REMOVE,
         ManagedCommand::BeginRemoveModel {
@@ -581,12 +601,15 @@ fn account_row(
     {
         fields.push(format!("{}: {command}", copy::MODEL_TERMINAL_COMMAND));
     }
-    Ok(row(
-        &account.id,
-        &account.label,
-        fields.join(copy::MODEL_SEPARATOR),
-        account_actions(snapshot, account, index, login),
-    ))
+    Ok(ManagedRow {
+        menu: login.is_none(),
+        ..row(
+            &account.id,
+            &account.label,
+            fields.join(copy::MODEL_SEPARATOR),
+            account_actions(snapshot, account, index, login),
+        )
+    })
 }
 
 pub fn model_provider_rows(

@@ -54,9 +54,18 @@ pub(super) struct ModelProvidersState {
     form: ModelForm,
     generation: u64,
     pub(super) busy: ModelBusy,
+    menu: Option<String>,
 }
 
 impl ModelProvidersState {
+    pub(super) fn menu(&self) -> Option<&str> {
+        self.menu.as_deref()
+    }
+
+    pub(super) fn set_menu(&mut self, row: Option<String>) {
+        self.menu = row;
+    }
+
     pub(super) fn unfocus(&mut self) {
         self.form.focus(None);
     }

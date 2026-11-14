@@ -145,6 +145,7 @@ async fn list_linked(
 
 enum Resolved {
     Settled(RepositoryPullRequests),
+    Local(PathBuf),
     Connected(MappedProviderRepository),
 }
 
@@ -291,9 +292,7 @@ async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Res
         LinkPlan::NotLinked(reason) => {
             Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(reason)))
         }
-        LinkPlan::Local => {
-            Ok(Resolved::Settled(RepositoryPullRequests::Local(list_local(path).await?)))
-        }
+        LinkPlan::Local => Ok(Resolved::Local(path)),
         LinkPlan::Ambiguous(candidates) => {
             Ok(Resolved::Settled(RepositoryPullRequests::Ambiguous(candidates)))
         }
@@ -322,7 +321,7 @@ pub async fn resolve_linked_repository(
 ) -> Result<Option<ProviderRepository>> {
     match resolve_or_unavailable(environment, path).await? {
         Resolved::Connected(mapped) => Ok(Some(mapped.repository)),
-        Resolved::Settled(_) => Ok(None),
+        Resolved::Settled(_) | Resolved::Local(_) => Ok(None),
     }
 }
 
@@ -333,6 +332,7 @@ pub async fn load_repository_pull_requests(
 ) -> Result<RepositoryPullRequests> {
     match resolve_or_unavailable(environment, path).await? {
         Resolved::Settled(settled) => Ok(settled),
+        Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
         Resolved::Connected(mapped) => {
             let page = list_linked(environment, &mapped.repository, state).await?;
             Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {

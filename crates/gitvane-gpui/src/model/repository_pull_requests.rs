@@ -160,6 +160,15 @@ impl PullRequestStateFilter {
         }
     }
 
+    pub fn empty_detail(self) -> &'static str {
+        match self {
+            Self::Open => copy::REPO_PR_EMPTY_OPEN,
+            Self::Closed => copy::REPO_PR_EMPTY_CLOSED,
+            Self::Merged => copy::REPO_PR_EMPTY_MERGED,
+            Self::All => copy::REPO_PR_EMPTY_ALL,
+        }
+    }
+
     pub fn query_state(self) -> Option<PrQueryState> {
         match self {
             Self::Open => Some(PrQueryState::Open),
@@ -299,20 +308,17 @@ pub struct SyncOutcome {
 }
 
 pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
-    match summary {
-        PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => {
-            SyncOutcome { notice: None, reload: true }
-        }
+    let (notice, reload) = match summary {
+        PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => (None, true),
         PrSyncSummary::Synced { status: PrSyncStatus::Partial, .. } => {
-            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_PARTIAL), reload: true }
+            (Some(copy::REPO_PR_SYNC_PARTIAL), true)
         }
         PrSyncSummary::Synced { status: PrSyncStatus::Failed, .. } => {
-            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_FAILED_STATUS), reload: true }
+            (Some(copy::REPO_PR_SYNC_FAILED_STATUS), true)
         }
-        PrSyncSummary::Unsupported => {
-            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_UNSUPPORTED), reload: false }
-        }
-    }
+        PrSyncSummary::Unsupported => (Some(copy::REPO_PR_SYNC_UNSUPPORTED), false),
+    };
+    SyncOutcome { notice, reload }
 }
 
 pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
@@ -365,7 +371,7 @@ impl RepositoryPullRequestsModel {
     pub fn set_query(&mut self, query: String) {
         self.filter.needle = query.to_lowercase();
         self.filter.query = query;
-        self.retain_visible_selection();
+        self.retain_selection();
     }
 
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
@@ -383,18 +389,6 @@ impl RepositoryPullRequestsModel {
 
     pub fn cycle_sort(&mut self) {
         self.filter.sort = self.filter.sort.next();
-    }
-
-    fn retain_visible_selection(&mut self) {
-        let present = match (&self.body, self.selected) {
-            (Some(RepositoryPullRequestsBody::Linked(view)), Some(number)) => {
-                view.visible(&self.filter).iter().any(|row| row.number == number)
-            }
-            _ => false,
-        };
-        if !present {
-            self.deselect();
-        }
     }
 
     pub fn deselect(&mut self) {
@@ -445,8 +439,7 @@ impl RepositoryPullRequestsModel {
         self.body = Some(RepositoryPullRequestsBody::Loading);
         self.repository = None;
         self.sync_wanted = false;
-        self.selected = None;
-        self.ci = None;
+        self.deselect();
         self.gate.begin()
     }
 
@@ -481,8 +474,7 @@ impl RepositoryPullRequestsModel {
         self.repository = None;
         self.sync_wanted = false;
         self.resync = false;
-        self.selected = None;
-        self.ci = None;
+        self.deselect();
         self.filter = PullRequestFilter::default();
         self.preview.set_targets(HashMap::new());
     }
@@ -543,13 +535,12 @@ impl RepositoryPullRequestsModel {
     fn retain_selection(&mut self) {
         let present = match (&self.body, self.selected) {
             (Some(RepositoryPullRequestsBody::Linked(view)), Some(number)) => {
-                view.rows.iter().any(|row| row.number == number)
+                view.visible(&self.filter).iter().any(|row| row.number == number)
             }
             _ => false,
         };
         if !present {
-            self.selected = None;
-            self.ci = None;
+            self.deselect();
         }
     }
 

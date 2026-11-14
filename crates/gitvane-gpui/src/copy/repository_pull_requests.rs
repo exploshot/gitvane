@@ -1,5 +1,13 @@
 pub const REPO_PR_OPEN: &str = "Pull requests";
-pub const REPO_PR_EMPTY: &str = "No open pull requests.";
+pub const REPO_PR_EMPTY: &str = "No pull requests match this filter.";
+pub const REPO_PR_EMPTY_OPEN: &str =
+    "No open pull requests are cached. Sync this repository or show all states.";
+pub const REPO_PR_EMPTY_CLOSED: &str =
+    "No closed pull requests are cached. Sync this repository or show all states.";
+pub const REPO_PR_EMPTY_MERGED: &str =
+    "No merged pull requests are cached. Sync this repository or show all states.";
+pub const REPO_PR_EMPTY_ALL: &str =
+    "No pull requests are cached. Sync this repository to load them.";
 pub const REPO_PR_LOCAL_TITLE: &str = "Local pull requests";
 pub const REPO_PR_LOCAL_EMPTY: &str = "No local pull requests yet.";
 pub const REPO_PR_LOCAL_OPEN: &str = "Open";
@@ -98,7 +106,6 @@ pub const REPO_PR_OPEN_REVIEW: &str = "Open review";
 pub const REPO_PR_NO_REVIEWERS: &str = "No reviewers";
 pub const REPO_PR_REVIEWERS_PREFIX: &str = "Reviewers: ";
 pub const REPO_PR_REVIEWERS_SEPARATOR: &str = ", ";
-pub const REPO_PR_STATE_FILTERED_OUT: &str = "No pull requests in this state.";
 
 pub const REPO_PR_NO_LOCAL_BRANCHES: &str = "No local branches";
 

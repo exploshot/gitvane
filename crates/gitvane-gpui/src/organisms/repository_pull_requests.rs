@@ -308,13 +308,11 @@ fn linked(
         .child(if view.loading {
             div()
         } else if view.rows.is_empty() {
-            let line = match filter.state {
-                PullRequestStateFilter::Open | PullRequestStateFilter::All => copy::REPO_PR_EMPTY,
-                PullRequestStateFilter::Closed | PullRequestStateFilter::Merged => {
-                    copy::REPO_PR_STATE_FILTERED_OUT
-                }
-            };
-            empty_state(line, None, REPO_PR_NOTICE_SELECTOR)
+            empty_state(
+                copy::REPO_PR_EMPTY,
+                Some(filter.state.empty_detail()),
+                REPO_PR_NOTICE_SELECTOR,
+            )
         } else if visible.is_empty() {
             empty_state(
                 copy::REPO_PR_FILTERED_OUT,

@@ -313,8 +313,7 @@ impl DependencyInsightsModel {
         else {
             return;
         };
-        let tokens = DependencyTokens::build(selected, insights);
-        self.tokens = tokens;
+        self.tokens = DependencyTokens::build(selected, insights);
     }
 
     pub fn toggle_detail(&mut self, selected: &str) -> bool {
@@ -386,7 +385,6 @@ impl DependencyInsightsModel {
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
         self.summary = None;
-        self.close_detail();
         let (head, base) = self.scope.clone()?;
         self.generation += 1;
         let mut paths: Vec<String> =

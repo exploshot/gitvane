@@ -2,7 +2,7 @@ use std::path::Path;
 
 use git2::{Repository, Signature, Time};
 use gitvane_core::dependency_local::{DEPENDENCY_SOURCE_FILES, diff_summary, is_dependency_source};
-use shared_types::{DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings};
+use shared_types::{AdvisoryFreshness, DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings};
 
 const MANIFEST: &str = "Cargo.toml";
 const UNTOUCHED_MANIFEST: &str = "package.json";
@@ -56,6 +56,7 @@ fn diff_summary_counts_the_dependencies_a_manifest_commit_adds() {
     assert_eq!(changed.dependencies, 1);
     assert_eq!(summary.insights.len(), changed.dependencies);
     assert!(changed.status.is_some());
+    assert_ne!(changed.freshness, AdvisoryFreshness::Fresh);
     let untouched =
         summary.files.iter().find(|file| file.path == UNTOUCHED_MANIFEST).expect("untouched row");
     assert_eq!(untouched.dependencies, 0);

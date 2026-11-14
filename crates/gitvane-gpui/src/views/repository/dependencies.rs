@@ -209,6 +209,7 @@ impl RepositoryView {
                 if selected.is_some() {
                     self.load_dependency_detail(scan, cx);
                 }
+                self.load_dependencies(cx);
             }
             Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
         }

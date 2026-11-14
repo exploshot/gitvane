@@ -4,25 +4,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
-use gitvane_core::live_jobs::{clone_failure, connection_failure};
+use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
     ReleaseTransportInputs, SshConfigListingFailure, SshProbeFailure, consented_release_transport,
     discover_ssh_binary, list_remote_directory_impl, list_ssh_config_hosts_impl,
-    load_packaged_daemon_catalog, remote_host_specs_impl, start_remote_clone_impl,
+    load_packaged_daemon_catalog, remote_host_specs_impl,
 };
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
 };
 use gitvane_core::remote_reopen::{
-    RemoteHostSummary, RemoteSession, SessionRemoteReopener, consent_target_for_recent,
-    launch_session_worker, list_session_worker_profiles, session_worktree_blocked,
+    RemoteHostSummary, RemoteSession, SessionClone, SessionRemoteReopener, cancel_session_clone,
+    consent_target_for_recent, launch_session_worker, list_session_worker_profiles,
+    session_worktree_blocked, start_session_clone,
 };
 use gitvane_core::remote_workers::{
     RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerProfile,
     RemoteWorkerSubscription, SendOutput,
 };
 use shared_errors::{Error, RemoteConnectError, Result};
-use shared_types::remote_clone::{CloneStartOutcome, RemoteCloneRequest};
+use shared_types::remote_clone::{CloneCancelOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHosts,
 };
@@ -31,10 +32,12 @@ use shared_types::remote_consent::{
     ResourceBundleStatus,
 };
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
+use shared_types::remote_protocol::RemoteCloneJobId;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_source::RemoteSessionsProvider;
+use workspace_runtime::recent_repositories::RemoteRecentLocation;
 
 use crate::runtime::{RuntimeFuture, run_on};
 
@@ -159,8 +162,12 @@ impl RemoteRuntime {
         (self.host_summary_source)(endpoint)
     }
 
+    pub fn location(&self, endpoint: &str) -> Result<RemoteRecentLocation> {
+        self.reopener.location(endpoint)
+    }
+
     pub fn host_name(&self, endpoint: &str) -> Result<String> {
-        Ok(self.reopener.location(endpoint)?.host)
+        Ok(self.location(endpoint)?.host)
     }
 
     pub fn host_specs(&self, request: RemoteHostSpecsRequest) -> RuntimeFuture<RemoteHostSpecs> {
@@ -254,14 +261,23 @@ impl RemoteRuntime {
         &self,
         endpoint: &str,
         request: RemoteCloneRequest,
-    ) -> RuntimeFuture<CloneStartOutcome> {
+    ) -> RuntimeFuture<SessionClone> {
         let session = self.session(endpoint);
         let endpoint = endpoint.to_owned();
         run_on(&self.handle, async move {
-            let session = session?;
-            start_remote_clone_impl(request, |operation| session.request(endpoint, operation))
-                .await
-                .map_err(clone_failure)
+            start_session_clone(session?.as_ref(), endpoint, request).await
+        })
+    }
+
+    pub fn cancel_clone(
+        &self,
+        endpoint: &str,
+        job_id: RemoteCloneJobId,
+    ) -> RuntimeFuture<CloneCancelOutcome> {
+        let session = self.session(endpoint);
+        let endpoint = endpoint.to_owned();
+        run_on(&self.handle, async move {
+            cancel_session_clone(session?.as_ref(), endpoint, &job_id).await
         })
     }
 

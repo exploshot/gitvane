@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use gitvane_core::remote_connections::{ConsentedTransportInputs, consented_transport};
 use gitvane_core::remote_consent::{ConsentEnvironment, DeploymentConsentService};
 use gitvane_core::remote_reopen::{
-    MAX_REMOTE_SESSIONS, RemoteSession, RemoteSessionConnector, RequestFuture, SessionFuture,
-    SessionRemoteReopener, consent_target_for_recent,
+    CloneProgressReceiver, MAX_REMOTE_SESSIONS, RemoteSession, RemoteSessionConnector,
+    RequestFuture, SessionFuture, SessionRemoteReopener, consent_target_for_recent,
 };
 use gitvane_core::remote_workers::{RemoteWorkerOrigin, RemoteWorkerSubscription, SendOutput};
 use providers_remote::{
@@ -170,6 +170,10 @@ impl RemoteSession for FakeSession {
     }
 
     fn worker_output_ended(&self) -> Result<Option<String>, Error> {
+        Err(Error::RemoteSessionUnavailable)
+    }
+
+    fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver, Error> {
         Err(Error::RemoteSessionUnavailable)
     }
 }

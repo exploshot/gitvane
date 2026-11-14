@@ -3,7 +3,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gitvane_core::remote_reopen::{
-    RemoteSession, RequestFuture, SessionFuture, launch_session_worker, session_worktree_blocked,
+    CloneProgressReceiver, RemoteSession, RequestFuture, SessionFuture, launch_session_worker,
+    session_worktree_blocked,
 };
 use gitvane_core::remote_workers::{RemoteWorkerOrigin, RemoteWorkerSubscription, SendOutput};
 use shared_errors::{Error, Result};
@@ -116,6 +117,10 @@ impl RemoteSession for ScriptedSession {
     }
 
     fn worker_output_ended(&self) -> Result<Option<String>> {
+        Err(Error::RemoteSessionUnavailable)
+    }
+
+    fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver> {
         Err(Error::RemoteSessionUnavailable)
     }
 }

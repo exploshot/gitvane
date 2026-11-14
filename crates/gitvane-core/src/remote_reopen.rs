@@ -3,12 +3,17 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use providers_remote::ClientCloneProgress;
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::remote_clone::{
+    CloneCancelOutcome, CloneJobUpdate, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
+};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog, SSH_CONFIG_PORT};
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
-use shared_types::remote_protocol::{ProtocolText, RpcResponse};
+use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcResponse};
+use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
 use workspace_runtime::reads::ReadOperation;
@@ -19,8 +24,9 @@ use workspace_runtime::recent_repositories::{
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 use crate::remote_connections::{
-    HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure, connect_headless_staged,
-    launch_worker_impl, list_worker_profiles_impl,
+    HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure, cancel_remote_clone_impl,
+    connect_headless_staged, launch_worker_impl, list_worker_profiles_impl,
+    start_remote_clone_impl,
 };
 use crate::remote_workers::{
     OutputOwner, RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile,
@@ -35,11 +41,16 @@ const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
 const TASK_ID_ENTROPY_BYTES: usize = 16;
 const OUTPUT_STATE: &str = "remote worker output";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
+const CLONE_PROGRESS_STATE: &str = "remote clone progress";
+pub const MAX_CLONE_PROGRESS_SUBSCRIBERS: usize = 8;
+pub const MAX_PENDING_CLONE_FRAMES: usize = 256;
 
 pub type SessionFuture<'a, T> =
     Pin<Box<dyn Future<Output = std::result::Result<T, RemoteConnectError>> + Send + 'a>>;
 pub type RequestFuture<'a> =
     Pin<Box<dyn Future<Output = Result<RpcResponse<RepositoryResult>>> + Send + 'a>>;
+
+pub type CloneProgressReceiver = mpsc::Receiver<CloneProgressFrame>;
 
 pub trait RemoteSession: Send + Sync {
     fn endpoints(&self) -> Vec<String>;
@@ -52,6 +63,49 @@ pub trait RemoteSession: Send + Sync {
     fn acknowledge_worker_output(&self, subscription: u64, delivered: u64) -> Result<()>;
     fn release_worker_output(&self, subscription: u64) -> Result<()>;
     fn worker_output_ended(&self) -> Result<Option<String>>;
+    fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver>;
+}
+
+pub struct SessionClone {
+    pub start: CloneStartOutcome,
+    pub updates: mpsc::UnboundedReceiver<CloneJobUpdate>,
+}
+
+pub async fn start_session_clone(
+    session: &dyn RemoteSession,
+    endpoint: String,
+    request: RemoteCloneRequest,
+) -> Result<SessionClone> {
+    let mut frames = session.subscribe_clone_progress()?;
+    let start = start_remote_clone_impl(request, |operation| session.request(endpoint, operation))
+        .await
+        .map_err(crate::live_jobs::clone_failure)?;
+    let (sender, updates) = mpsc::unbounded_channel();
+    let job_id = start.job_id.clone();
+    tokio::spawn(async move {
+        while let Some(frame) = frames.recv().await {
+            if frame.job_id != job_id {
+                continue;
+            }
+            let terminal = frame.update.is_terminal();
+            if sender.send(frame.update).is_err() || terminal {
+                break;
+            }
+        }
+    });
+    Ok(SessionClone { start, updates })
+}
+
+pub async fn cancel_session_clone(
+    session: &dyn RemoteSession,
+    endpoint: String,
+    job_id: &RemoteCloneJobId,
+) -> Result<CloneCancelOutcome> {
+    cancel_remote_clone_impl(job_id.as_str().to_owned(), |operation| {
+        session.request(endpoint, operation)
+    })
+    .await
+    .map_err(crate::live_jobs::clone_failure)
 }
 
 impl RemoteWorkerFailure {
@@ -117,12 +171,63 @@ pub trait RemoteSessionConnector: Send + Sync + 'static {
     fn connect(&self, intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>>;
 }
 
+#[derive(Default)]
+struct CloneSubscribers {
+    senders: Vec<mpsc::Sender<CloneProgressFrame>>,
+    ended: bool,
+}
+
+impl CloneSubscribers {
+    fn subscribe(&mut self) -> Result<CloneProgressReceiver> {
+        if self.ended {
+            return Err(Error::RemotePeerClosed);
+        }
+        self.senders.retain(|sender| !sender.is_closed());
+        if self.senders.len() >= MAX_CLONE_PROGRESS_SUBSCRIBERS {
+            return Err(Error::ProcessStateUnavailable {
+                state: CLONE_PROGRESS_STATE,
+                owner: SESSION_OWNER,
+            });
+        }
+        let (sender, receiver) = mpsc::channel(MAX_PENDING_CLONE_FRAMES);
+        self.senders.push(sender);
+        Ok(receiver)
+    }
+
+    fn publish(&mut self, frame: CloneProgressFrame) {
+        self.senders.retain(|sender| sender.try_send(frame.clone()).is_ok());
+    }
+
+    fn end(&mut self) {
+        self.ended = true;
+        self.senders.clear();
+    }
+}
+
+async fn forward_clone_progress(
+    mut progress: ClientCloneProgress,
+    subscribers: Arc<Mutex<CloneSubscribers>>,
+) {
+    while let Ok(frame) = progress.next().await {
+        match subscribers.lock() {
+            Ok(mut state) => state.publish(frame),
+            Err(poisoned) => poisoned.into_inner().publish(frame),
+        }
+    }
+    match subscribers.lock() {
+        Ok(mut state) => state.end(),
+        Err(poisoned) => poisoned.into_inner().end(),
+    }
+}
+
 pub struct HeadlessSession {
     catalog: RemoteConnectionCatalog,
     resource_bundle_status: ResourceBundleStatus,
     connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
     outputs: Arc<Mutex<OutputOwner>>,
     forwarding: tokio::task::JoinHandle<()>,
+    clone_subscribers: Arc<Mutex<CloneSubscribers>>,
+    clone_forwarding: tokio::task::JoinHandle<()>,
 }
 
 impl HeadlessSession {
@@ -130,6 +235,10 @@ impl HeadlessSession {
         mut connection: HeadlessRemoteConnection,
     ) -> std::result::Result<Self, RemoteConnectError> {
         let frames = connection.take_worker_output()?;
+        let clone_progress = connection.take_clone_progress()?;
+        let clone_subscribers = Arc::new(Mutex::new(CloneSubscribers::default()));
+        let clone_forwarding =
+            tokio::spawn(forward_clone_progress(clone_progress, Arc::clone(&clone_subscribers)));
         let catalog = connection.catalog().clone();
         let outputs = Arc::new(Mutex::new(OutputOwner::default()));
         let forwarding = tokio::spawn({
@@ -148,6 +257,8 @@ impl HeadlessSession {
             connection: tokio::sync::RwLock::new(Some(connection)),
             outputs,
             forwarding,
+            clone_subscribers,
+            clone_forwarding,
         })
     }
 
@@ -162,6 +273,7 @@ impl HeadlessSession {
 impl Drop for HeadlessSession {
     fn drop(&mut self) {
         self.forwarding.abort();
+        self.clone_forwarding.abort();
     }
 }
 
@@ -221,6 +333,16 @@ impl RemoteSession for HeadlessSession {
 
     fn worker_output_ended(&self) -> Result<Option<String>> {
         Ok(self.outputs()?.ended().map(str::to_owned))
+    }
+
+    fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver> {
+        self.clone_subscribers
+            .lock()
+            .map_err(|_| Error::ProcessStateUnavailable {
+                state: CLONE_PROGRESS_STATE,
+                owner: SESSION_OWNER,
+            })?
+            .subscribe()
     }
 }
 

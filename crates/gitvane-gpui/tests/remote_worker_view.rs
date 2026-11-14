@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use gitvane_core::remote_consent::DeploymentConsentService;
 use gitvane_core::remote_reopen::{
-    RemoteSession, RemoteSessionConnector, RequestFuture, SessionFuture, SessionRemoteReopener,
+    CloneProgressReceiver, RemoteSession, RemoteSessionConnector, RequestFuture, SessionFuture,
+    SessionRemoteReopener,
 };
 use gitvane_core::remote_workers::{
     OutputOwner, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerOutputUpdate,
@@ -218,6 +219,10 @@ impl RemoteSession for ScriptedSession {
 
     fn worker_output_ended(&self) -> Result<Option<String>> {
         Ok(self.owner.lock().unwrap().ended().map(str::to_owned))
+    }
+
+    fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver> {
+        Err(Error::RemoteSessionUnavailable)
     }
 }
 

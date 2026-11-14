@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::Local;
+use gitvane_core::remote_reopen::SessionClone;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Render, SharedString,
@@ -18,8 +19,9 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
-use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate, RemoteCloneRequest};
-use shared_types::remote_protocol::RemoteCloneJobId;
+use shared_types::remote_clone::{
+    CloneCancelOutcome, CloneCompletion, CloneJobUpdate, RemoteCloneRequest,
+};
 use tokio::runtime::Handle;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
 use workspace_runtime::dashboard_actions::{
@@ -37,10 +39,10 @@ use crate::element_ids::{
 use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
-use crate::model::{DashboardModel, FooterBranch, RowView};
+use crate::model::{DashboardModel, FooterBranch, RowView, cloned_remote_uri};
 use crate::picker::{directory_options, picked_directories};
 use crate::remote::RemoteRuntime;
-use crate::runtime::{CloneUpdates, DashboardRuntime};
+use crate::runtime::{CloneUpdates, DashboardRuntime, RuntimeFuture};
 use crate::theme;
 
 pub use consent::{ConsentDialog, ConsentOutcome};
@@ -315,9 +317,37 @@ impl DashboardView {
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match started.await {
             Ok((outcome, updates)) => {
-                let canceller = clone_cancel(&runtime, &messages, outcome.job_id);
+                let cancelling = runtime.clone();
+                let canceller = clone_cancel(&messages, move || {
+                    cancelling.cancel_clone(outcome.job_id.clone())
+                });
                 let outcome = follow_clone(&jobs, &messages, updates, canceller, cx).await;
                 finish_clone(&this, &runtime, &messages, &jobs, outcome, cx).await;
+            }
+            Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
+        })
+        .detach();
+    }
+
+    pub fn clone_remote(
+        &mut self,
+        remote: Arc<RemoteRuntime>,
+        endpoint: String,
+        request: RemoteCloneRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let starting = remote.start_clone(&endpoint, request);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match starting.await {
+            Ok(SessionClone { start, updates }) => {
+                let cancelling = Arc::clone(&remote);
+                let cancel_endpoint = endpoint.clone();
+                let canceller = clone_cancel(&messages, move || {
+                    cancelling.cancel_clone(&cancel_endpoint, start.job_id.clone())
+                });
+                let completion = follow_clone(&jobs, &messages, updates, canceller, cx).await;
+                finish_remote_clone(&this, &remote, &endpoint, &messages, completion, cx);
             }
             Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
         })
@@ -539,14 +569,12 @@ fn undo_action(
 }
 
 fn clone_cancel(
-    runtime: &DashboardRuntime,
     messages: &Entity<MessageCentre>,
-    job_id: RemoteCloneJobId,
+    cancel: impl Fn() -> RuntimeFuture<CloneCancelOutcome> + 'static,
 ) -> JobCanceller {
-    let runtime = runtime.clone();
     let messages = messages.clone();
     Rc::new(move |_, cx: &mut App| {
-        let cancelling = runtime.cancel_clone(job_id.clone());
+        let cancelling = cancel();
         let messages = messages.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Err(error) = cancelling.await {
@@ -608,7 +636,49 @@ async fn finish_clone(
             let path = PathBuf::from(destination.as_str());
             open_and_report(view, runtime, messages, jobs, path, cx).await;
         }
-        Some(CloneCompletion::Cancelled) => {}
+        unsuccessful => deliver_unsuccessful_clone(messages, unsuccessful, cx),
+    }
+}
+
+fn finish_remote_clone(
+    view: &WeakEntity<DashboardView>,
+    remote: &RemoteRuntime,
+    endpoint: &str,
+    messages: &Entity<MessageCentre>,
+    completion: Option<CloneCompletion>,
+    cx: &mut AsyncApp,
+) {
+    match completion {
+        Some(CloneCompletion::Succeeded { destination, .. }) => {
+            match cloned_repository_uri(remote, endpoint, destination.as_str()) {
+                Ok(uri) => {
+                    if let Some(view) = view.upgrade() {
+                        view.update(cx, |view, cx| view.reopen_remote(uri, cx));
+                    }
+                }
+                Err(error) => Notice::failure(copy::OPEN_FAILED, &error).deliver(messages, cx),
+            }
+        }
+        unsuccessful => deliver_unsuccessful_clone(messages, unsuccessful, cx),
+    }
+}
+
+fn cloned_repository_uri(
+    remote: &RemoteRuntime,
+    endpoint: &str,
+    destination: &str,
+) -> Result<String> {
+    let location = remote.location(endpoint)?;
+    cloned_remote_uri(&location.host, location.port, location.user.as_deref(), destination)
+}
+
+fn deliver_unsuccessful_clone(
+    messages: &Entity<MessageCentre>,
+    completion: Option<CloneCompletion>,
+    cx: &mut AsyncApp,
+) {
+    match completion {
+        Some(CloneCompletion::Succeeded { .. } | CloneCompletion::Cancelled) => {}
         Some(CloneCompletion::Failed { failure, detail }) => {
             let detail = detail.map(|text| text.as_str().to_owned());
             Notice::reopen(copy::clone_failure(failure), detail).deliver(messages, cx);

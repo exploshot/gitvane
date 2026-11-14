@@ -441,11 +441,32 @@ impl SourceForm {
             ("", Some(derived)) => derived,
             (typed, _) => typed,
         };
-        let base = repository_endpoint_uri(&RepositoryEndpoint::Remote {
-            host: host.to_owned(),
-            port,
-            path: path.to_owned(),
-        })?;
-        Ok(format!("{base}{USER_PARAMETER}{user}{LABEL_PARAMETER}{}", encoded(&encoded(label))))
+        remote_open_uri(host, port, path, Some(user), label)
     }
+}
+
+fn remote_open_uri(
+    host: &str,
+    port: Option<u16>,
+    path: &str,
+    user: Option<&str>,
+    label: &str,
+) -> Result<String> {
+    let base = repository_endpoint_uri(&RepositoryEndpoint::Remote {
+        host: host.to_owned(),
+        port,
+        path: path.to_owned(),
+    })?;
+    let user: String = user.into_iter().collect();
+    Ok(format!("{base}{USER_PARAMETER}{user}{LABEL_PARAMETER}{}", encoded(&encoded(label))))
+}
+
+pub fn cloned_remote_uri(
+    host: &str,
+    port: Option<u16>,
+    user: Option<&str>,
+    destination: &str,
+) -> Result<String> {
+    let label = last_segment(destination).ok_or_else(|| validation(copy::REMOTE_PATH_INVALID))?;
+    remote_open_uri(host, port, destination, user, label)
 }

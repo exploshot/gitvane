@@ -8,9 +8,9 @@ use shared_types::{
     RefKind, RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
     StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
     SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
-    SubmodulePresence, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
-    SubtreePushRequest, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
-    WorktreeUnavailableReason,
+    SubmodulePresence, SubmoduleUrlScheme, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
+    SubtreePullRequest, SubtreePushRequest, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -179,6 +179,8 @@ pub enum ManagementAction {
     UpdateSubmodule(usize),
     RemoveSubmodule(usize),
     OpenSubmodule(usize),
+    CloseInspection,
+    CopyOid(usize),
     PullSubtree(usize),
     PushSubtree(usize),
     RefreshSubmodules,
@@ -191,6 +193,21 @@ pub enum ManagementAction {
 pub struct ManagementRow {
     pub label: String,
     pub detail: String,
+    pub actions: Vec<(ManagementAction, &'static str)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectorField {
+    pub label: &'static str,
+    pub text: String,
+    pub copy: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmoduleInspectorView {
+    pub path: String,
+    pub subtitle: String,
+    pub fields: Vec<InspectorField>,
     pub actions: Vec<(ManagementAction, &'static str)>,
 }
 
@@ -477,6 +494,26 @@ impl ManagementModel {
 
     pub fn set_inspection(&mut self, inspection: SubmoduleInspection) {
         self.inspection = Some(inspection);
+    }
+
+    pub fn close_inspection(&mut self) {
+        self.inspection = None;
+    }
+
+    pub fn submodule_inspector(&self) -> Option<SubmoduleInspectorView> {
+        let inspection = self.inspection.as_ref()?;
+        let index = self
+            .submodules
+            .as_ref()?
+            .listed()?
+            .entries
+            .iter()
+            .position(|entry| entry.path == inspection.entry.path)?;
+        Some(inspector_view(index, inspection))
+    }
+
+    pub fn inspector_copy(&self, field: usize) -> Option<String> {
+        self.submodule_inspector()?.fields.into_iter().nth(field)?.copy
     }
 
     pub fn set_subtrees(&mut self, listing: Listing<SubtreeListing>) {
@@ -1072,6 +1109,8 @@ impl ManagementModel {
             | ManagementAction::RemoveSelected
             | ManagementAction::InspectSubmodule(_)
             | ManagementAction::OpenSubmodule(_)
+            | ManagementAction::CloseInspection
+            | ManagementAction::CopyOid(_)
             | ManagementAction::PullSubtree(_)
             | ManagementAction::PushSubtree(_)
             | ManagementAction::RefreshSubmodules
@@ -1207,12 +1246,11 @@ impl ManagementModel {
             None => ManagementBody::Loading,
             Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULES_UNAVAILABLE),
             Some(Listing::Listed(listing)) => {
-                let inspection = self.inspection.as_ref();
                 let entries = listing
                     .entries
                     .iter()
                     .enumerate()
-                    .map(|(index, entry)| submodule_row(index, entry, inspection));
+                    .map(|(index, entry)| submodule_row(index, entry));
                 let issues = listing.issues.iter().map(|issue| ManagementRow {
                     label: copy::SUBMODULE_ISSUE.to_owned(),
                     detail: issue.path.clone().into_iter().collect(),
@@ -1564,14 +1602,6 @@ fn index_pin_line(pin: &SubmoduleIndexPin) -> Option<String> {
     }
 }
 
-fn head_line(head: &SubmoduleHead) -> String {
-    match head {
-        SubmoduleHead::Unborn => copy::SUBMODULE_UNBORN_HEAD.to_owned(),
-        SubmoduleHead::Detached { oid } => short_oid(oid),
-        SubmoduleHead::Branch { name, oid } => format!("{name} {}", short_oid(oid)),
-    }
-}
-
 fn dirty_line(dirty: &SubmoduleDirty) -> String {
     match dirty {
         SubmoduleDirty::Clean => copy::SUBMODULE_CLEAN.to_owned(),
@@ -1582,58 +1612,191 @@ fn dirty_line(dirty: &SubmoduleDirty) -> String {
     }
 }
 
-fn checkout_line(checkout: &SubmoduleCheckout) -> String {
+fn checkout_line(checkout: &SubmoduleCheckout) -> &'static str {
     match checkout {
-        SubmoduleCheckout::Missing => copy::SUBMODULE_MISSING.to_owned(),
-        SubmoduleCheckout::NotARepository => copy::SUBMODULE_NOT_REPOSITORY.to_owned(),
-        SubmoduleCheckout::Refused { .. } => copy::SUBMODULE_REFUSED.to_owned(),
-        SubmoduleCheckout::Unreadable { .. } => copy::SUBMODULE_UNREADABLE.to_owned(),
-        SubmoduleCheckout::Available { head, dirty, .. } => {
-            format!("{}{}{}", head_line(head), copy::DETAIL_SEPARATOR, dirty_line(dirty))
-        }
+        SubmoduleCheckout::Missing => copy::SUBMODULE_MISSING,
+        SubmoduleCheckout::NotARepository => copy::SUBMODULE_NOT_REPOSITORY,
+        SubmoduleCheckout::Refused { .. } => copy::SUBMODULE_REFUSED,
+        SubmoduleCheckout::Unreadable { .. } => copy::SUBMODULE_UNREADABLE,
+        SubmoduleCheckout::Available { .. } => copy::SUBMODULE_AVAILABLE,
     }
 }
 
-fn submodule_row(
-    index: usize,
-    entry: &SubmoduleEntry,
-    inspection: Option<&SubmoduleInspection>,
-) -> ManagementRow {
+fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
     let name = match &entry.metadata {
         SubmoduleMetadata::Configured { name, .. } => name.clone(),
         SubmoduleMetadata::Undeclared => copy::SUBMODULE_UNDECLARED.to_owned(),
-    };
-    let inspected = inspection.filter(|inspected| inspected.entry.path == entry.path);
-    let checkout = inspected.map(|inspected| checkout_line(&inspected.checkout));
-    let openable = inspected
-        .is_some_and(|inspected| matches!(inspected.checkout, SubmoduleCheckout::Available { .. }));
-    let (uninitialised, present, removable) = match entry.presence {
-        SubmodulePresence::Missing | SubmodulePresence::Empty => (true, false, true),
-        SubmodulePresence::Present => (false, true, true),
-        SubmodulePresence::NotARepository | SubmodulePresence::Refused { .. } => {
-            (false, false, false)
-        }
     };
     ManagementRow {
         label: entry.path.clone(),
         detail: join(
             [name, presence_line(&entry.presence).to_owned(), pin_line(&entry.head_pin)]
                 .into_iter()
-                .chain(index_pin_line(&entry.index_pin))
-                .chain(checkout),
+                .chain(index_pin_line(&entry.index_pin)),
         ),
-        actions: [
-            Some((ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)),
-            uninitialised.then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT)),
-            present
-                .then_some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
-            present.then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE)),
-            removable.then_some((ManagementAction::RemoveSubmodule(index), copy::SUBMODULE_REMOVE)),
-            openable.then_some((ManagementAction::OpenSubmodule(index), copy::SUBMODULE_OPEN)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        actions: vec![(ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)],
+    }
+}
+
+fn plain_field(label: &'static str, text: impl Into<String>) -> InspectorField {
+    InspectorField { label, text: text.into(), copy: None }
+}
+
+fn oid_field(label: &'static str, text: String, oid: &str) -> InspectorField {
+    InspectorField { label, text, copy: Some(oid.to_owned()) }
+}
+
+fn pin_field(label: &'static str, pin: &SubmodulePin) -> InspectorField {
+    match pin {
+        SubmodulePin::Pinned { oid } => oid_field(label, short_oid(oid), oid),
+        SubmodulePin::Absent | SubmodulePin::Unborn => plain_field(label, copy::PIN_ABSENT),
+        SubmodulePin::NotGitlink => plain_field(label, copy::PIN_NOT_GITLINK),
+        SubmodulePin::Unavailable => plain_field(label, copy::PIN_UNAVAILABLE),
+    }
+}
+
+fn stage_field(label: &'static str, stage: Option<&str>) -> InspectorField {
+    match stage {
+        Some(oid) => oid_field(label, short_oid(oid), oid),
+        None => plain_field(label, copy::SUBMODULE_NO_STAGE),
+    }
+}
+
+fn index_pin_fields(pin: &SubmoduleIndexPin) -> Vec<InspectorField> {
+    let label = copy::SUBMODULE_FIELD_INDEX_PIN;
+    match pin {
+        SubmoduleIndexPin::Staged { oid } => vec![oid_field(label, short_oid(oid), oid)],
+        SubmoduleIndexPin::Absent => vec![plain_field(label, copy::PIN_ABSENT)],
+        SubmoduleIndexPin::NotGitlink => vec![plain_field(label, copy::PIN_NOT_GITLINK)],
+        SubmoduleIndexPin::Unavailable => vec![plain_field(label, copy::PIN_UNAVAILABLE)],
+        SubmoduleIndexPin::Conflicted { base, ours, theirs } => vec![
+            plain_field(label, copy::PIN_CONFLICTED),
+            stage_field(copy::SUBMODULE_FIELD_BASE, base.as_deref()),
+            stage_field(copy::SUBMODULE_FIELD_OURS, ours.as_deref()),
+            stage_field(copy::SUBMODULE_FIELD_THEIRS, theirs.as_deref()),
+        ],
+    }
+}
+
+fn scheme_line(scheme: SubmoduleUrlScheme) -> &'static str {
+    match scheme {
+        SubmoduleUrlScheme::Https => copy::SUBMODULE_SCHEME_HTTPS,
+        SubmoduleUrlScheme::Http => copy::SUBMODULE_SCHEME_HTTP,
+        SubmoduleUrlScheme::Ssh => copy::SUBMODULE_SCHEME_SSH,
+        SubmoduleUrlScheme::Git => copy::SUBMODULE_SCHEME_GIT,
+        SubmoduleUrlScheme::ScpLike => copy::SUBMODULE_SCHEME_SCP,
+        SubmoduleUrlScheme::File => copy::SUBMODULE_SCHEME_FILE,
+        SubmoduleUrlScheme::Relative => copy::SUBMODULE_SCHEME_RELATIVE,
+    }
+}
+
+fn url_field(metadata: &SubmoduleMetadata) -> InspectorField {
+    let label = copy::SUBMODULE_FIELD_URL;
+    match metadata {
+        SubmoduleMetadata::Configured { url: Some(url), .. } => plain_field(
+            label,
+            join(
+                [url.display.clone(), scheme_line(url.scheme).to_owned()]
+                    .into_iter()
+                    .chain(url.redacted.then(|| copy::SUBMODULE_URL_SANITISED.to_owned())),
+            ),
+        ),
+        SubmoduleMetadata::Configured { url: None, .. } | SubmoduleMetadata::Undeclared => {
+            plain_field(label, copy::SUBMODULE_NO_URL)
+        }
+    }
+}
+
+fn answer_field(label: &'static str, answer: Option<bool>) -> InspectorField {
+    plain_field(
+        label,
+        match answer {
+            Some(true) => copy::SUBMODULE_ANSWER_YES,
+            Some(false) => copy::SUBMODULE_ANSWER_NO,
+            None => copy::SUBMODULE_ANSWER_UNKNOWN,
+        },
+    )
+}
+
+fn child_head_field(head: &SubmoduleHead) -> InspectorField {
+    let label = copy::SUBMODULE_FIELD_CHILD_HEAD;
+    match head {
+        SubmoduleHead::Unborn => plain_field(label, copy::SUBMODULE_UNBORN_HEAD),
+        SubmoduleHead::Detached { oid } => oid_field(label, short_oid(oid), oid),
+        SubmoduleHead::Branch { name, oid } => {
+            oid_field(label, format!("{name} {}", short_oid(oid)), oid)
+        }
+    }
+}
+
+fn checkout_fields(checkout: &SubmoduleCheckout) -> Vec<InspectorField> {
+    let state = plain_field(copy::SUBMODULE_FIELD_CHECKOUT, checkout_line(checkout));
+    match checkout {
+        SubmoduleCheckout::Available {
+            workdir_path,
+            head,
+            dirty,
+            matches_head_pin,
+            matches_index_pin,
+        } => vec![
+            state,
+            plain_field(copy::SUBMODULE_FIELD_WORKDIR, workdir_path.clone()),
+            child_head_field(head),
+            answer_field(copy::SUBMODULE_FIELD_MATCHES_HEAD, *matches_head_pin),
+            answer_field(copy::SUBMODULE_FIELD_MATCHES_INDEX, *matches_index_pin),
+            plain_field(copy::SUBMODULE_FIELD_DIRTY, dirty_line(dirty)),
+        ],
+        SubmoduleCheckout::Missing
+        | SubmoduleCheckout::NotARepository
+        | SubmoduleCheckout::Refused { .. }
+        | SubmoduleCheckout::Unreadable { .. } => vec![state],
+    }
+}
+
+fn inspector_actions(
+    index: usize,
+    inspection: &SubmoduleInspection,
+) -> Vec<(ManagementAction, &'static str)> {
+    let (uninitialised, present, removable) = match inspection.entry.presence {
+        SubmodulePresence::Missing | SubmodulePresence::Empty => (true, false, true),
+        SubmodulePresence::Present => (false, true, true),
+        SubmodulePresence::NotARepository | SubmodulePresence::Refused { .. } => {
+            (false, false, false)
+        }
+    };
+    let openable = matches!(inspection.checkout, SubmoduleCheckout::Available { .. });
+    [
+        uninitialised.then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT)),
+        present.then_some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
+        present.then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE)),
+        removable.then_some((ManagementAction::RemoveSubmodule(index), copy::SUBMODULE_REMOVE)),
+        openable.then_some((ManagementAction::OpenSubmodule(index), copy::SUBMODULE_OPEN)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn inspector_view(index: usize, inspection: &SubmoduleInspection) -> SubmoduleInspectorView {
+    let entry = &inspection.entry;
+    let subtitle = match &entry.metadata {
+        SubmoduleMetadata::Configured { name, .. } => {
+            format!("{}: {name}", copy::SUBMODULE_DECLARED_NAME)
+        }
+        SubmoduleMetadata::Undeclared => copy::SUBMODULE_UNDECLARED.to_owned(),
+    };
+    let fields =
+        [url_field(&entry.metadata), pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, &entry.head_pin)]
+            .into_iter()
+            .chain(index_pin_fields(&entry.index_pin))
+            .chain([plain_field(copy::SUBMODULE_FIELD_PRESENCE, presence_line(&entry.presence))])
+            .chain(checkout_fields(&inspection.checkout))
+            .collect();
+    SubmoduleInspectorView {
+        path: entry.path.clone(),
+        subtitle,
+        fields,
+        actions: inspector_actions(index, inspection),
     }
 }
 

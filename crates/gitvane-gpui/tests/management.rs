@@ -35,7 +35,6 @@ const SUBMODULE_PATH: &str = "vendor/lib";
 const SUBMODULE_WORKDIR: &str = "/work/repo/vendor/lib";
 const SUBTREE_PREFIX: &str = "vendor/tool";
 const SUBTREE_REMOTE: &str = "https://example.test/tool.git";
-const INSPECTED_ACTIONS: usize = 6;
 
 fn fill(model: &mut ManagementModel, fields: &[&str]) {
     for (index, text) in fields.iter().enumerate() {
@@ -382,59 +381,53 @@ fn available_inspection() -> SubmoduleInspection {
     }
 }
 
+fn inspector_actions(
+    presence: SubmodulePresence,
+    checkout: SubmoduleCheckout,
+) -> Vec<ManagementAction> {
+    let mut model = submodule_model(presence.clone());
+    model.set_inspection(SubmoduleInspection { entry: submodule_entry(presence), checkout });
+    model.submodule_inspector().expect("inspector").actions.iter().map(|action| action.0).collect()
+}
+
 #[test]
 fn submodule_init_is_offered_only_for_uninitialised_checkouts() {
-    let missing = rows(submodule_model(SubmodulePresence::Missing).body(&[]));
-    let present = rows(submodule_model(SubmodulePresence::Present).body(&[]));
-    assert_eq!(missing.len(), 1);
-    assert_eq!(present.len(), 1);
-    let has_init = |row: &gitvane_gpui::model::ManagementRow| {
-        row.actions.iter().any(|action| matches!(action.0, ManagementAction::InitSubmodule(0)))
+    let has_init = |presence: SubmodulePresence| {
+        inspector_actions(presence, SubmoduleCheckout::Missing)
+            .contains(&ManagementAction::InitSubmodule(0))
     };
-    assert!(has_init(&missing[0]));
-    assert!(!has_init(&present[0]));
+    assert!(has_init(SubmodulePresence::Missing));
+    assert!(!has_init(SubmodulePresence::Present));
 }
 
 #[test]
 fn submodule_lifecycle_actions_follow_what_the_engine_accepts() {
-    let offered = |presence: SubmodulePresence| -> Vec<ManagementAction> {
-        let listed = rows(submodule_model(presence).body(&[]));
-        assert_eq!(listed.len(), 1);
-        listed[0].actions.iter().map(|action| action.0).collect()
-    };
+    let offered =
+        |presence: SubmodulePresence| inspector_actions(presence, SubmoduleCheckout::Missing);
     assert_eq!(
         offered(SubmodulePresence::Missing),
-        [
-            ManagementAction::InspectSubmodule(0),
-            ManagementAction::InitSubmodule(0),
-            ManagementAction::RemoveSubmodule(0)
-        ]
+        [ManagementAction::InitSubmodule(0), ManagementAction::RemoveSubmodule(0)]
     );
     assert_eq!(offered(SubmodulePresence::Empty), offered(SubmodulePresence::Missing));
     assert_eq!(
         offered(SubmodulePresence::Present),
         [
-            ManagementAction::InspectSubmodule(0),
             ManagementAction::SyncSubmoduleUrl(0),
             ManagementAction::UpdateSubmodule(0),
             ManagementAction::RemoveSubmodule(0)
         ]
     );
-    assert_eq!(offered(SubmodulePresence::NotARepository), [ManagementAction::InspectSubmodule(0)]);
+    assert!(offered(SubmodulePresence::NotARepository).is_empty());
 }
 
 #[test]
 fn submodule_open_is_offered_only_after_an_available_inspection() {
     let mut model = submodule_model(SubmodulePresence::Present);
-    let is_open = |row: &gitvane_gpui::model::ManagementRow| {
-        row.actions.iter().any(|action| matches!(action.0, ManagementAction::OpenSubmodule(0)))
-    };
     assert!(model.submodule_workdir(0).is_none());
-    assert!(!is_open(&rows(model.body(&[]))[0]));
+    assert!(model.submodule_inspector().is_none());
     model.set_inspection(available_inspection());
-    let listed = rows(model.body(&[]));
-    assert_eq!(listed[0].actions.len(), INSPECTED_ACTIONS - 1);
-    assert!(is_open(&listed[0]));
+    let inspector = model.submodule_inspector().expect("inspector");
+    assert!(inspector.actions.iter().any(|action| action.0 == ManagementAction::OpenSubmodule(0)));
     assert_eq!(model.submodule_workdir(0).as_deref(), Some(SUBMODULE_WORKDIR));
 }
 

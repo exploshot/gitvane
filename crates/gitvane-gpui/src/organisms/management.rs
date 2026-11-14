@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, FocusHandle, SharedString, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, FocusHandle, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ClickHandler, action_button, action_click, section_title, text_action, toggle,
@@ -21,7 +21,7 @@ use crate::model::{
 use crate::molecules::{
     DropdownAlign, action_row, dropdown_host, empty_state, field_row, menu_row, option_row,
 };
-use crate::organisms::{consequence_confirmation, settings_card};
+use crate::organisms::{consequence_confirmation, settings_card_with_action};
 use crate::theme;
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
@@ -78,36 +78,33 @@ pub fn management_panel(
         .border_color(rgb(theme::palette().border))
         .child(
             div().flex().items_center().justify_between().child(section_title(tab.label())).child(
-                text_action(
-                    MANAGEMENT_CLOSE_ID,
-                    copy::MANAGE_CLOSE,
-                    true,
-                    action_click(on_action, ManagementAction::Close),
-                ),
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .gap_3()
+                    .children(section_action(tab, on_action))
+                    .child(text_action(
+                        MANAGEMENT_CLOSE_ID,
+                        copy::MANAGE_CLOSE,
+                        true,
+                        action_click(on_action, ManagementAction::Close),
+                    )),
             ),
         )
         .children(form)
         .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
-        .child(management_list(tab, body, on_action))
+        .child(management_rows(tab, body, on_action))
 }
 
-fn management_list(
-    tab: ManagementTab,
-    body: &ManagementBody,
-    on_action: &ManagementHandler,
-) -> Div {
-    let rows = management_rows(tab, body, on_action);
-    if tab != ManagementTab::Submodules {
-        return rows;
-    }
-    div().flex().flex_col().gap_1().child(rows).child(div().flex().justify_end().child(
+fn section_action(tab: ManagementTab, on_action: &ManagementHandler) -> Option<Stateful<Div>> {
+    (tab == ManagementTab::Submodules).then(|| {
         text_action(
             MANAGEMENT_REFRESH_ID,
             copy::MANAGEMENT_REFRESH,
             true,
             action_click(on_action, ManagementAction::RefreshSubmodules),
-        ),
-    ))
+        )
+    })
 }
 
 fn management_rows(
@@ -265,6 +262,8 @@ pub fn management_page(
         .gap_3()
         .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
         .children(sections.into_iter().map(|(tab, body, form)| {
-            settings_card(tab.label()).children(form).child(management_list(tab, &body, on_action))
+            settings_card_with_action(tab.label(), section_action(tab, on_action))
+                .children(form)
+                .child(management_rows(tab, &body, on_action))
         }))
 }

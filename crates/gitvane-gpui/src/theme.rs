@@ -702,6 +702,7 @@ pub const DETAIL_HASH_TEXT_PX: f32 = 11.5;
 pub const DETAIL_HASH_ROW_GAP_PX: f32 = 4.0;
 pub const DETAIL_HASH_CELL_GAP_PX: f32 = 8.0;
 pub const DETAIL_HASH_LABEL_WIDTH_PX: f32 = 44.0;
+pub const SUBMODULE_FIELD_LABEL_WIDTH_PX: f32 = 120.0;
 pub const DETAIL_NOTE_GAP_PX: f32 = 8.0;
 pub const DETAIL_BODY_TEXT_PX: f32 = 12.5;
 pub const DETAIL_BODY_LINE_HEIGHT: f32 = 1.55;

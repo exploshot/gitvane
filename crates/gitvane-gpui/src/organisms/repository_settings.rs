@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div};
+use gpui::{AnyElement, Div, Stateful, div};
 
 use crate::atoms::{
     ActionHandler, SurfaceVariant, action_click, heading, muted_text, pressable, section_title,
@@ -78,6 +78,16 @@ fn section(
 
 pub fn settings_card(title: &'static str) -> Div {
     surface(SurfaceVariant::Standard).p_4().gap_2().child(heading(title))
+}
+
+pub fn settings_card_with_action(title: &'static str, action: Option<Stateful<Div>>) -> Div {
+    let Some(action) = action else {
+        return settings_card(title);
+    };
+    surface(SurfaceVariant::Standard)
+        .p_4()
+        .gap_2()
+        .child(div().flex().items_center().justify_between().child(heading(title)).child(action))
 }
 
 pub fn repository_settings_panel(

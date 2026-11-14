@@ -198,7 +198,11 @@ impl RepositoryView {
         };
         let handler = self.management_handler(cx);
         let sections = vec![
-            (ManagementTab::Submodules, self.management.submodules_body(), None),
+            (
+                ManagementTab::Submodules,
+                self.management.submodules_body(),
+                self.submodule_inspector(&handler),
+            ),
             (
                 ManagementTab::Subtrees,
                 self.management.subtrees_body(),

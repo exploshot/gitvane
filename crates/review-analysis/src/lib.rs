@@ -10,6 +10,7 @@ mod reconciliation;
 mod stacks;
 mod titles;
 mod tokens;
+pub use patch_header::parse_hunk_header;
 pub use reconciliation::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReconciledReviewCapture,

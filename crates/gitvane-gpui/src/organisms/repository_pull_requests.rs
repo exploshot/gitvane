@@ -10,14 +10,15 @@ use crate::element_ids::{
     REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LOCAL_BASE_ID,
     REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_CREATE_SELECTOR,
     REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
-    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
-    REPO_PR_SEARCH_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
-    repo_pr_state_id,
+    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_OPEN_REVIEW_ID,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID, REPO_PR_SORT_ID,
+    REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
 };
 use crate::model::{
     CiInsightsBody, FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm,
     LocalRowView, PreviewPanelView, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, updated_ago,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, ReviewTarget, SyncIndicator,
+    updated_ago,
 };
 use crate::molecules::{
     FIELD_MIN_HEIGHT_PX, SelectState, author_chip, empty_state, labeled_input, pull_request_detail,
@@ -266,6 +267,15 @@ fn aside(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) ->
                         .child(meta_text(copy::pr_number(row.number)))
                         .child(div().child(SharedString::from(row.title.clone()))),
                 )
+                .child(text_action(
+                    REPO_PR_OPEN_REVIEW_ID,
+                    copy::REPO_PR_OPEN_REVIEW,
+                    true,
+                    action_click(
+                        on_action,
+                        RepositoryPullRequestsAction::OpenReview(ReviewTarget::from_row(row)),
+                    ),
+                ))
                 .child(text_action(
                     REPO_PR_CLOSE_DETAIL_ID,
                     copy::REPO_PR_CLOSE_DETAIL,

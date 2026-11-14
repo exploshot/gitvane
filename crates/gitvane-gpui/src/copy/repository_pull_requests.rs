@@ -94,6 +94,7 @@ pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
 pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
 pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
 pub const REPO_PR_CLOSE_DETAIL: &str = "Close";
+pub const REPO_PR_OPEN_REVIEW: &str = "Open review";
 pub const REPO_PR_NO_REVIEWERS: &str = "No reviewers";
 pub const REPO_PR_REVIEWERS_PREFIX: &str = "Reviewers: ";
 pub const REPO_PR_REVIEWERS_SEPARATOR: &str = ", ";

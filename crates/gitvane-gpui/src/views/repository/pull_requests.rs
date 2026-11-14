@@ -82,6 +82,9 @@ impl RepositoryView {
             RepositoryPullRequestsAction::PickLocal(field, branch) => {
                 self.repository_pull_requests.local_form_mut().pick(field, branch);
             }
+            RepositoryPullRequestsAction::OpenReview(target) => {
+                cx.emit(RepositoryEvent::OpenReview(target))
+            }
             RepositoryPullRequestsAction::OpenLocal(key) => self.open_local_review(&key, cx),
         }
         cx.notify();

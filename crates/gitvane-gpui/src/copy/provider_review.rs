@@ -1,0 +1,37 @@
+pub const JOB_LOADING_REVIEW: &str = "Loading pull request review";
+pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
+pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
+pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
+pub const REVIEW_RUNTIME_UNAVAILABLE: &str = "The review runtime is not available";
+pub const REVIEW_OPEN_FAILED: &str = "Could not open the pull request in the browser";
+pub const REVIEW_BACK: &str = "Back";
+pub const REVIEW_REFRESH: &str = "Refresh";
+pub const REVIEW_OPEN_PROVIDER: &str = "Open in provider";
+pub const REVIEW_COPY_OID: &str = "Copy head commit";
+pub const REVIEW_DRAFT: &str = "Draft";
+pub const REVIEW_FORK: &str = "Fork";
+pub const REVIEW_DESCRIPTION_SHOW: &str = "Show description";
+pub const REVIEW_DESCRIPTION_HIDE: &str = "Hide description";
+pub const REVIEW_TAB_FILES: &str = "Files";
+pub const REVIEW_FILES_EMPTY: &str = "This pull request changes no files";
+pub const REVIEW_SELECT_FILE: &str = "Select a file to see its changes";
+pub const REVIEW_PATCH_UNAVAILABLE: &str = "The provider did not return a patch for this file";
+pub const REVIEW_PREVIOUS_FILE: &str = "Previous file";
+pub const REVIEW_NEXT_FILE: &str = "Next file";
+pub const REVIEW_STATE_OPEN: &str = "Open";
+pub const REVIEW_STATE_CLOSED: &str = "Closed";
+pub const REVIEW_STATE_MERGED: &str = "Merged";
+pub const REVIEW_FILE_INDEX_INVALID: &str = "The file position is out of range";
+pub const REVIEW_COUNT_INVALID: &str = "A line count from the provider is out of range";
+
+pub fn review_heading(number: u64, title: &str) -> String {
+    format!("#{number} {title}")
+}
+
+pub fn review_kind_unknown(kind: &str) -> String {
+    format!("The provider reported an unknown change kind: {kind}")
+}
+
+pub fn review_author(author: &str) -> String {
+    format!("by {author}")
+}

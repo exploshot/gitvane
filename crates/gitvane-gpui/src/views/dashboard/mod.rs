@@ -48,7 +48,7 @@ use crate::runtime::{DashboardRuntime, RuntimeFuture};
 use crate::theme;
 
 pub use consent::{ConsentDialog, ConsentOutcome};
-pub use pull_request_panel::{AccountsRestored, PullRequestPanel};
+pub use pull_request_panel::{AccountsRestored, PullRequestPanel, ReviewRequested};
 
 pub struct DashboardView {
     runtime: DashboardRuntime,

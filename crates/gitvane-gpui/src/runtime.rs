@@ -14,7 +14,9 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
-use gitvane_core::provider_commands::{list_provider_issues_impl, provider_issue_browser_url_impl};
+use gitvane_core::provider_commands::{
+    get_provider_review_impl, list_provider_issues_impl, provider_issue_browser_url_impl,
+};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
@@ -31,6 +33,7 @@ use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
     ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderRepository,
+    ProviderReviewDetail,
 };
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -616,6 +619,18 @@ impl RepositoryRuntime {
             )
             .await?;
             Ok(Some((repository, page)))
+        })
+    }
+
+    pub fn provider_review(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<ProviderReviewDetail> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            get_provider_review_impl(providers?.environment.provider().as_ref(), repository, number)
+                .await
         })
     }
 

@@ -20,8 +20,8 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
-    FilterChipTarget, PullRequestCardState, PullRequestRowView, SavedAction, SavedPullRequests,
-    filter_chips, is_browsable, sync_failure_detail,
+    FilterChipTarget, PullRequestCardState, PullRequestRowView, ReviewTarget, SavedAction,
+    SavedPullRequests, filter_chips, sync_failure_detail,
 };
 use crate::organisms::{
     PullRequestCardHandlers, SavedHandler, SavedPanelView, filter_popover, pull_request_card,
@@ -338,16 +338,15 @@ impl PullRequestPanel {
     }
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
-        match &row.web_url {
-            Some(url) if is_browsable(url) => cx.open_url(url),
-            _ => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::PR_OPEN_FAILED, Some(row.title.clone()), cx)
-            }),
-        }
+        cx.emit(ReviewRequested(ReviewTarget::from_row(row)));
     }
 }
 
 impl EventEmitter<AccountsRestored> for PullRequestPanel {}
+
+pub struct ReviewRequested(pub ReviewTarget);
+
+impl EventEmitter<ReviewRequested> for PullRequestPanel {}
 
 impl Render for PullRequestPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

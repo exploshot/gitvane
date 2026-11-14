@@ -28,7 +28,7 @@ fn parse_range(value: &[u8], field: &str) -> Result<(u32, u32)> {
     Ok((parse_unsigned(start, field)?, parse_unsigned(count, field)?))
 }
 
-pub(crate) fn parse_hunk_header(line: &[u8]) -> Result<(u32, u32, u32, u32)> {
+pub fn parse_hunk_header(line: &[u8]) -> Result<(u32, u32, u32, u32)> {
     if !line.starts_with(PATCH_HEADER_PREFIX) {
         return Err(invalid("provider patch hunk header is invalid"));
     }

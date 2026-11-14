@@ -37,11 +37,13 @@ pub struct SwitcherChoice {
     pub detail: Option<SharedString>,
     pub tooltip: SharedString,
     pub meta: Option<&'static str>,
+    pub highlighted: bool,
     pub on_click: ClickHandler,
 }
 
 pub struct SwitcherPanel {
     pub title: &'static str,
+    pub search: Option<AnyElement>,
     pub rows: Vec<AnyElement>,
     pub empty: &'static str,
     pub footer: Vec<AnyElement>,
@@ -109,7 +111,7 @@ pub fn switcher_item_id(trigger_id: &SharedString, index: usize) -> SharedString
 
 pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
     let palette = theme::palette();
-    let SwitcherChoice { id, glyph, title, detail, tooltip, meta, on_click } = choice;
+    let SwitcherChoice { id, glyph, title, detail, tooltip, meta, highlighted, on_click } = choice;
     let selector = id.clone();
     pressable(
         div()
@@ -121,6 +123,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             .py_1()
             .text_sm()
             .text_color(rgb(palette.text))
+            .when(highlighted, |row| row.bg(rgb(palette.surface_raised)))
             .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, palette.text_muted)))
             .child(
                 div()
@@ -147,7 +150,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
 }
 
 fn panel_element(panel: SwitcherPanel) -> AnyElement {
-    let SwitcherPanel { title, rows, empty, footer } = panel;
+    let SwitcherPanel { title, search, rows, empty, footer } = panel;
     let body = if rows.is_empty() {
         vec![
             div()
@@ -171,6 +174,7 @@ fn panel_element(panel: SwitcherPanel) -> AnyElement {
                 .border_color(rgb(theme::palette().border))
                 .child(section_title(title)),
         )
+        .children(search.map(|field| div().px_2().py_1().child(field)))
         .child(
             div()
                 .id(SWITCHER_ROWS_ID)

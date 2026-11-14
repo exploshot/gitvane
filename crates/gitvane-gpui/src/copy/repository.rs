@@ -206,3 +206,7 @@ pub fn branch_tracked_by(full_name: &str, tracker: &str, ahead: u32, behind: u32
         commit_count(behind)
     )
 }
+
+pub const REPOSITORY_SEARCH_PLACEHOLDER: &str = "Search recent repositories…";
+pub const BRANCH_SEARCH_PLACEHOLDER: &str = "Search local branches…";
+pub const BRANCH_SWITCHER_SWITCHING: &str = "Switching branch…";

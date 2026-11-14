@@ -13,6 +13,7 @@ use gitvane_core::repository_pull_requests::{
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
 use providers::contract::identity::AccountScope;
 use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
+use providers::transport::backoff::RetryStop;
 use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture, TransportFault};
 use reqwest::Request;
@@ -32,6 +33,7 @@ const NULL_DEVICE: &str = "/dev/null";
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
 const API_ORIGIN: &str = "https://api.github.com";
 const WEB_ORIGIN: &str = "https://github.com";
+const CANONICAL_WEB_ORIGIN: &str = "https://github.com:443";
 const REPOSITORY_PATH: &str = "/repos/octo/widgets";
 const USER_PATH: &str = "/user";
 const FULL_PATH: &str = "octo/widgets";
@@ -280,23 +282,24 @@ fn a_permission_denied_result_classifies_as_not_visible() {
     assert!(candidate_not_visible(&denied));
 }
 
-#[tokio::test]
-async fn an_internal_server_error_propagates_for_the_message_centre() {
+async fn assert_retries_exhaust_for(status: u16) {
     let error =
-        failed_with(RepositoryAnswer::Status(StatusCode::from_u16(SERVER_ERROR).expect("status")))
-            .await;
+        failed_with(RepositoryAnswer::Status(StatusCode::from_u16(status).expect("status"))).await;
     assert!(
-        matches!(error, Error::ProviderResponse { status_code: SERVER_ERROR, .. }),
+        matches!(&error, Error::Provider { detail, .. }
+            if detail.contains(RetryStop::AttemptsExhausted.detail())),
         "{error:?}"
     );
 }
 
 #[tokio::test]
+async fn an_internal_server_error_propagates_for_the_message_centre() {
+    assert_retries_exhaust_for(SERVER_ERROR).await;
+}
+
+#[tokio::test]
 async fn a_bad_gateway_propagates_for_the_message_centre() {
-    let error =
-        failed_with(RepositoryAnswer::Status(StatusCode::from_u16(BAD_GATEWAY).expect("status")))
-            .await;
-    assert!(matches!(error, Error::ProviderResponse { status_code: BAD_GATEWAY, .. }), "{error:?}");
+    assert_retries_exhaust_for(BAD_GATEWAY).await;
 }
 
 #[tokio::test]
@@ -312,7 +315,7 @@ async fn an_account_outside_the_session_is_not_asked_about_the_candidate() {
         provider_kind: StoredProviderKind::GitHub,
         deployment: StoredDeployment::Cloud,
         host: ProviderHost::parse("github.com").expect("host"),
-        origin: WEB_ORIGIN.to_owned(),
+        origin: CANONICAL_WEB_ORIGIN.to_owned(),
         remote_account_id: VIEWER_ID.to_string(),
         credential_reference: CredentialReference::parse("keychain:github.com/octo")
             .expect("credential"),

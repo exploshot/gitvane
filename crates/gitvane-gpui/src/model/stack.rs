@@ -928,7 +928,7 @@ fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUp
     }
 }
 
-fn paused_pauses(operation: &StackOperation) -> &[StackPause] {
+pub(super) fn paused_pauses(operation: &StackOperation) -> &[StackPause] {
     match &operation.state {
         StackOperationState::Paused { pauses } => pauses,
         _ => &[],
@@ -954,7 +954,6 @@ impl StackModel {
         self.pending = None;
         self.imports_detected = false;
         self.pause_choice = None;
-        self.reported_failures.clear();
         self.gate.begin();
     }
 

@@ -1,20 +1,16 @@
 use shared_types::{
-    StackOperation, StackOperationState, StackPause, StackResolutionTier, StackStepAction,
-    StackStepState,
+    StackOperation, StackPause, StackResolutionTier, StackStepAction, StackStepState,
 };
 
 use crate::copy;
 use crate::model::short_oid;
-use crate::model::stack::{StackAction, StackEntry};
+use crate::model::stack::{StackAction, StackEntry, paused_pauses};
 
 pub fn selected_pause<'a>(
     operation: &'a StackOperation,
     choice: Option<&(String, String)>,
 ) -> Option<&'a StackPause> {
-    let pauses = match &operation.state {
-        StackOperationState::Paused { pauses } => pauses,
-        _ => return None,
-    };
+    let pauses = paused_pauses(operation);
     match choice {
         Some((id, branch)) if id == operation.id.as_str() => {
             pauses.iter().find(|pause| pause.branch_name == *branch)
@@ -27,9 +23,7 @@ pub fn pause_entries(
     operation: &StackOperation,
     choice: Option<&(String, String)>,
 ) -> Vec<StackEntry> {
-    let StackOperationState::Paused { pauses } = &operation.state else {
-        return Vec::new();
-    };
+    let pauses = paused_pauses(operation);
     if pauses.len() < 2 {
         return Vec::new();
     }

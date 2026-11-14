@@ -29,7 +29,7 @@ pub(super) struct WorkersState {
     session: Option<SessionKey>,
     input: String,
     profile_menu_open: bool,
-    truncation_reported: bool,
+    truncation_reported: Option<String>,
     blocked: bool,
     bundle: ResourceBundleStatus,
     pub(super) focus: FocusHandle,
@@ -42,7 +42,7 @@ impl WorkersState {
             session: None,
             input: String::new(),
             profile_menu_open: false,
-            truncation_reported: false,
+            truncation_reported: None,
             blocked: false,
             bundle: ResourceBundleStatus::Unknown,
             focus,
@@ -229,9 +229,17 @@ impl RepositoryView {
     }
 
     fn report_truncation(&mut self, endpoint: &str, cx: &mut Context<Self>) {
-        let truncated = self.workers.model.run(endpoint).is_some_and(|run| run.truncated);
-        if truncated && !self.workers.truncation_reported {
-            self.workers.truncation_reported = true;
+        let Some(lease_id) = self
+            .workers
+            .model
+            .run(endpoint)
+            .filter(|run| run.truncated)
+            .map(|run| run.lease_id.clone())
+        else {
+            return;
+        };
+        if self.workers.truncation_reported.as_ref() != Some(&lease_id) {
+            self.workers.truncation_reported = Some(lease_id);
             self.messages.update(cx, |messages, cx| {
                 messages.push_severity(
                     MessageSeverity::Warning,
@@ -263,6 +271,9 @@ impl RepositoryView {
                             view.workers.blocked = true;
                             view.report_worker_error(copy::WORKER_LEASES_FAILED, &error, cx);
                         }
+                    }
+                    if view.workers.blocked {
+                        view.workers.profile_menu_open = false;
                     }
                     cx.notify();
                 });
@@ -308,7 +319,6 @@ impl RepositoryView {
             self.messages.update(cx, |messages, cx| messages.push(refusal.line(), None, cx));
             return;
         }
-        self.workers.truncation_reported = false;
         let launching = remote.launch_worker(endpoint, profile_id.clone(), input);
         let endpoint = endpoint.to_owned();
         let (messages, jobs) = (self.messages.clone(), self.jobs.clone());

@@ -13,7 +13,7 @@ use crate::element_ids::{
     WORKER_PROFILE_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{WorkerRun, bundle_line, outcome_label};
-use crate::molecules::{empty_state, muted_row, select_row};
+use crate::molecules::{SelectState, empty_state, muted_row, select_row};
 use crate::theme;
 
 const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -100,7 +100,7 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                     WORKER_PROFILE_SELECTOR,
                     copy::WORKER_PROFILE,
                     label,
-                    panel.menu_open && editable,
+                    SelectState { open: panel.menu_open, enabled: editable },
                     WorkerAction::ProfileMenu,
                     panel
                         .profiles

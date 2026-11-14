@@ -55,16 +55,23 @@ pub fn cycle_row(
     )
 }
 
+#[derive(Clone, Copy)]
+pub struct SelectState {
+    pub open: bool,
+    pub enabled: bool,
+}
+
 pub fn select_row<A: Clone + 'static>(
     selector: &'static str,
     label: &'static str,
     value: impl Into<SharedString>,
-    open: bool,
+    state: SelectState,
     set_open: impl Fn(bool) -> A,
     choices: Vec<(impl Into<SharedString>, A)>,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    let panel = open.then(|| {
+    let SelectState { open, enabled } = state;
+    let panel = (open && enabled).then(|| {
         div()
             .flex()
             .flex_col()
@@ -86,7 +93,7 @@ pub fn select_row<A: Clone + 'static>(
         selector.to_owned(),
         [section_title(label).into_any_element()],
         [dropdown_host(
-            text_action(selector, value, true, action_click(on_action, set_open(!open)))
+            text_action(selector, value, enabled, action_click(on_action, set_open(!open)))
                 .debug_selector(move || trigger_selector),
             panel,
             theme::MENU_WIDTH_PX,

@@ -109,6 +109,10 @@ pub enum ManagedCommand {
     PruneGuestLayers,
     RefreshGuestLayers,
     RefreshStorage,
+    BeginRevokeConsent {
+        key: String,
+        destination: String,
+    },
     RevokeConsent(String),
     Fetch(String),
     Push(String),
@@ -195,6 +199,7 @@ pub struct EngineOutcome {
 pub struct ManagedAction {
     pub label: String,
     pub command: ManagedCommand,
+    pub unavailable: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,7 +252,15 @@ pub struct ManagedRow {
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
-    ManagedAction { label: label.into(), command }
+    ManagedAction { label: label.into(), command, unavailable: None }
+}
+
+pub(super) fn unavailable_action(
+    label: impl Into<String>,
+    command: ManagedCommand,
+    reason: &'static str,
+) -> ManagedAction {
+    ManagedAction { unavailable: Some(reason), ..action(label, command) }
 }
 
 pub(super) fn row(

@@ -85,6 +85,13 @@ pub const ENGINE_PATH: &str = "Path";
 pub const ENGINE_BRANCH: &str = "Branch";
 pub const ENGINE_NO_REMOTES: &str = "No remotes configured";
 pub const ENGINE_NO_REMOTES_HINT: &str = "Add a remote to fetch or push";
+pub const ENGINE_REVOKE_TITLE: &str = "Revoke remote deployment consent?";
+pub const ENGINE_REVOKE_WARNING: &str =
+    "GitVane will ask for approval again before deploying to this host.";
+pub const ENGINE_PUSH_DETACHED_HINT: &str = "Check out a local branch before pushing.";
+pub const ENGINE_CONSENT_BUILD: &str = "Build";
+pub const ENGINE_DETAIL_SEPARATOR: &str = "\n";
+pub const ENGINE_VERSION_SEPARATOR: &str = ", ";
 pub const ENGINE_FETCHED: &str = "Fetched";
 pub const ENGINE_PUSHED: &str = "Pushed";
 pub const ENGINE_LOCAL_OID: &str = "Local commit";

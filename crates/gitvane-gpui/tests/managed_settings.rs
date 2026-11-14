@@ -90,7 +90,6 @@ const REPOSITORY_INFO_ROWS: usize = 3;
 const PUSH_OUTCOME_ROWS: usize = 4;
 const FETCH_OUTCOME_HEADER_ROWS: usize = 1;
 const FETCH_AND_PUSH: usize = 2;
-const FETCH_ONLY: usize = 1;
 const GRANT_HOST: &str = "build.example.test";
 const GRANT_PORT: u16 = 22;
 const GRANTED_AT: i64 = 1_700_000_000;
@@ -633,6 +632,12 @@ fn remote_row(rows: &[ManagedRow]) -> &ManagedRow {
     rows.iter().find(|row| row.title == ORIGIN).expect("origin row")
 }
 
+fn assert_push_unavailable(row: &ManagedRow) {
+    assert_eq!(row.actions.len(), FETCH_AND_PUSH);
+    let reasons: Vec<_> = row.actions.iter().map(|action| action.unavailable).collect();
+    assert_eq!(reasons, [None, Some(copy::ENGINE_PUSH_DETACHED_HINT)]);
+}
+
 fn outcome_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<ManagedRow> {
     fixture.view.read_with(cx, |view, _| view.engine_outcome().to_vec())
 }
@@ -654,12 +659,17 @@ fn grant() -> RemoteDeploymentConsentGrant {
 #[test]
 fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() {
     let granted = RemoteDeploymentConsentList::new(vec![grant()], 0);
-    let rows = engine_rows(Some(&granted), None);
+    let rows = engine_rows(Some(&granted), None).expect("rows");
     let revokes: Vec<&ManagedCommand> =
         rows.iter().flat_map(|row| &row.actions).map(|action| &action.command).collect();
-    assert_eq!(revokes, [&ManagedCommand::RevokeConsent(grant().consent_key())]);
+    let begin = ManagedCommand::BeginRevokeConsent {
+        key: grant().consent_key(),
+        destination: format!("{GRANT_HOST}:{GRANT_PORT}"),
+    };
+    assert_eq!(revokes, [&begin]);
     assert_eq!(rows.len(), granted.grants.len() + 1);
-    let empty = engine_rows(Some(&RemoteDeploymentConsentList::new(Vec::new(), 0)), None);
+    let empty =
+        engine_rows(Some(&RemoteDeploymentConsentList::new(Vec::new(), 0)), None).expect("rows");
     assert_eq!(empty.len(), 2);
     assert!(empty.iter().all(|row| row.actions.is_empty()));
 }
@@ -691,9 +701,9 @@ fn engine_rows_offer_push_only_on_a_branch() {
         cherry_picking: false,
     };
     let none = RemoteDeploymentConsentList::new(Vec::new(), 0);
-    let rows = engine_rows(Some(&none), Some((Path::new("/work/repo"), &detached)));
+    let rows = engine_rows(Some(&none), Some((Path::new("/work/repo"), &detached))).expect("rows");
     assert_eq!(rows.len(), 1 + REPOSITORY_INFO_ROWS + detached.remotes.len());
-    assert_eq!(remote_row(&rows).actions.len(), FETCH_ONLY);
+    assert_push_unavailable(remote_row(&rows));
 }
 
 #[gpui::test]
@@ -770,7 +780,7 @@ fn detached_head_offers_fetch_without_push(cx: &mut TestAppContext) {
     let repositories = repositories(&fixture, None);
     git(&repositories.work, &["checkout", "--detach"]);
     let rows = show_engine(&fixture, &repositories.work, window_cx);
-    assert_eq!(remote_row(&rows).actions.len(), FETCH_ONLY);
+    assert_push_unavailable(remote_row(&rows));
 }
 
 #[gpui::test]

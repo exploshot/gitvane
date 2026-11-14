@@ -3,7 +3,9 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{Div, div};
 
-use crate::atoms::{ActionHandler, muted_text, provider_icon, section_title, text_action};
+use crate::atoms::{
+    ActionHandler, muted_text, provider_icon, section_title, text_action, text_tooltip,
+};
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_row_selector};
 use crate::model::{ManagedCommand, ManagedDetail, ManagedRow, ModelBusy};
@@ -22,12 +24,14 @@ pub fn managed_row(
     let actions = row.actions.iter().map(|action| {
         let handler = Rc::clone(on_command);
         let command = action.command.clone();
+        let reason = action.unavailable;
         text_action(
             managed_action_id(&row.id, &action.label),
             action.label.clone(),
-            !busy.blocks(&action.command),
+            reason.is_none() && !busy.blocks(&action.command),
             move |_, _, cx| handler(command.clone(), cx),
         )
+        .when_some(reason, |button, reason| button.tooltip(text_tooltip(reason)))
     });
     let text = [
         section_title(row.title.clone()).into_any_element(),

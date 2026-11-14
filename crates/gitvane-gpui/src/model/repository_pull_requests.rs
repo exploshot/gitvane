@@ -14,7 +14,9 @@ use shared_types::{CiInsights, StaleRemoteUrl};
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, preview_targets};
-use super::pull_requests::{PillView, PullRequestRowView, ci_pill, decision_pill, updated_ago};
+use super::pull_requests::{
+    PillView, PullRequestRowView, author_text, ci_pill, decision_pill, updated_ago,
+};
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -70,7 +72,7 @@ fn linked_row(
         number,
         reference: format!("{} #{number}", repository.full_path),
         pills: [draft, decision, ci, size].into_iter().flatten().collect(),
-        author: pull_request.author.clone(),
+        author: Some(author_text(pull_request.author.as_deref())),
         account: None,
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),

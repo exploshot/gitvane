@@ -35,7 +35,7 @@ pub use diff_line::{
 };
 pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized, provider_icon};
 pub use icon_button::{IconButtonKind, icon_button};
-pub use label::{heading, muted_text, section_title};
+pub use label::{heading, meta_text, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, HoverHandler, MouseDownHandler, action_click,

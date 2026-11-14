@@ -1,4 +1,6 @@
-use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
+use gitvane_core::dashboard_pull_requests::{
+    DashboardPullRequestCounts, DashboardPullRequestFilter,
+};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, MouseDownEvent, SharedString, Window, div, rgb};
 
@@ -11,8 +13,8 @@ use crate::element_ids::{
     pull_request_filter_id, pull_request_filter_selector,
 };
 use crate::model::{
-    FilterChipTarget, FilterCounts, PullRequestCardState, PullRequestCardView,
-    PullRequestGroupView, PullRequestRowView, filter_label,
+    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
+    PullRequestRowView, filter_label,
 };
 use crate::molecules::{DropdownAlign, dropdown_host, pull_request_row};
 use crate::theme;
@@ -50,7 +52,7 @@ fn group(
         .children(group.shows_empty_line.then(|| muted_text(copy::PR_GROUP_EMPTY)))
         .children(group.rows.iter().map(|row| {
             let handler = on_row(row);
-            pull_request_row(row, row.web_url.is_some(), move |event, window, cx| {
+            pull_request_row(row, true, row.web_url.is_some(), move |event, window, cx| {
                 handler(event, window, cx)
             })
         }))
@@ -58,7 +60,7 @@ fn group(
 
 fn filter_tabs(
     active: DashboardPullRequestFilter,
-    counts: FilterCounts,
+    counts: DashboardPullRequestCounts,
     on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
 ) -> Div {
     div().flex().gap_2().children(DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {

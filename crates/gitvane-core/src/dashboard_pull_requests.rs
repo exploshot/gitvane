@@ -108,8 +108,26 @@ pub enum HiddenByFilter {
     Unavailable(String),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DashboardPullRequestCounts {
+    pub all: u32,
+    pub review_requested: u32,
+    pub authored: u32,
+}
+
+impl DashboardPullRequestCounts {
+    pub fn of(self, filter: DashboardPullRequestFilter) -> u32 {
+        match filter {
+            DashboardPullRequestFilter::All => self.all,
+            DashboardPullRequestFilter::ReviewRequested => self.review_requested,
+            DashboardPullRequestFilter::Authored => self.authored,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardPullRequests {
+    pub counts: DashboardPullRequestCounts,
     pub groups: Vec<DashboardPullRequestGroup>,
     pub account_identities: HashMap<String, DashboardAccountIdentity>,
     pub shows_account_login: bool,
@@ -125,6 +143,11 @@ impl DashboardPullRequests {
         listing: &ProviderAccountListing,
     ) -> Result<Self, Error> {
         let directory = AccountDirectory::new(listing)?;
+        let counts = DashboardPullRequestCounts {
+            all: review_requested.all_count,
+            review_requested: review_requested.review_requested_count,
+            authored: review_requested.authored_count,
+        };
         let pages = [review_requested, authored];
         let needs_initial_sweep = needs_initial_sweep(&pages);
         let groups = DASHBOARD_PULL_REQUEST_BUCKETS
@@ -143,6 +166,7 @@ impl DashboardPullRequests {
             })
             .collect();
         Ok(Self {
+            counts,
             groups,
             account_identities,
             shows_account_login: listing.accounts.len() >= DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS,

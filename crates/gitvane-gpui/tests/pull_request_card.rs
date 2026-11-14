@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestFilter,
-    DashboardPullRequestGroup, DashboardPullRequestNotice, DashboardPullRequestRow,
-    DashboardPullRequests, HiddenByFilter,
+    DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestCounts,
+    DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
+    DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
@@ -94,6 +94,7 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
     let mut group = group(PrInboxBucket::Authored, None);
     group.rows = vec![row];
     let source = DashboardPullRequests {
+        counts: DashboardPullRequestCounts::default(),
         groups: vec![group],
         account_identities: HashMap::new(),
         shows_account_login,
@@ -113,6 +114,7 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
 
 fn pull_requests(accounts_exist: bool) -> DashboardPullRequests {
     DashboardPullRequests {
+        counts: DashboardPullRequestCounts::default(),
         groups: vec![
             group(PrInboxBucket::ReviewRequested, None),
             group(PrInboxBucket::Authored, Some(DashboardPullRequestNotice::Truncated)),

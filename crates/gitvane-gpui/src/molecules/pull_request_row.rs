@@ -1,18 +1,15 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, rgb};
 
-use crate::atoms::badge;
+use crate::atoms::{badge, meta_text};
 use crate::copy;
 use crate::element_ids::{pull_request_row_id, pull_request_row_selector};
 use crate::model::PullRequestRowView;
 use crate::theme;
 
-fn meta_text(text: String) -> Div {
-    div().text_xs().text_color(rgb(theme::palette().text_muted)).child(SharedString::from(text))
-}
-
 pub fn pull_request_row(
     row: &PullRequestRowView,
+    shows_repository: bool,
     clickable: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
@@ -43,7 +40,7 @@ pub fn pull_request_row(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(meta_text(row.repository.clone()))
+                .children(shows_repository.then(|| meta_text(row.repository.clone())))
                 .children(row.author.clone().map(meta_text))
                 .children(row.account.clone().map(meta_text))
                 .children(row.updated.clone().map(meta_text))

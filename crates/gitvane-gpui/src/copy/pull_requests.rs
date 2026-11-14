@@ -31,6 +31,7 @@ pub const PR_FILTER_CHIP_DRAFTS_EXCLUDED: &str = "Drafts excluded";
 pub const PR_FILTER_NOT_EDITABLE: &str =
     "The current filter has conditions the builder cannot edit.";
 pub const PR_OPEN_FAILED: &str = "Could not open the pull request in the browser";
+pub const PR_UNKNOWN_AUTHOR: &str = "Unknown author";
 pub const PR_FILTER_ALL: &str = "All";
 pub const PR_FILTER_REVIEW: &str = "Needs my review";
 pub const PR_FILTER_AUTHORED: &str = "My pull requests";

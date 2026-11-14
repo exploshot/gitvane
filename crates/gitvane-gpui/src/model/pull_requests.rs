@@ -1,8 +1,7 @@
-use std::collections::HashSet;
-
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestAccount, DashboardPullRequestFilter, DashboardPullRequestGroup,
-    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
+    DashboardPullRequestAccount, DashboardPullRequestCounts, DashboardPullRequestFilter,
+    DashboardPullRequestGroup, DashboardPullRequestNotice, DashboardPullRequestRow,
+    DashboardPullRequests, HiddenByFilter,
 };
 use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pull_request_inbox::PrInboxBucket;
@@ -66,6 +65,13 @@ pub struct PillView {
     pub tone: BadgeTone,
 }
 
+pub(super) fn author_text(author: Option<&str>) -> String {
+    match author {
+        Some(login) => login.to_owned(),
+        None => copy::PR_UNKNOWN_AUTHOR.to_owned(),
+    }
+}
+
 pub(super) fn ci_pill(label: String) -> PillView {
     let failed = CI_FAILURE_STATES.contains(&label.to_lowercase().as_str());
     PillView { label, tone: if failed { BadgeTone::Danger } else { BadgeTone::Neutral } }
@@ -96,40 +102,10 @@ pub struct PullRequestGroupView {
     pub shows_empty_line: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FilterCounts {
-    pub all: usize,
-    pub review_requested: usize,
-    pub authored: usize,
-}
-
-impl FilterCounts {
-    pub fn of(self, filter: DashboardPullRequestFilter) -> usize {
-        match filter {
-            DashboardPullRequestFilter::All => self.all,
-            DashboardPullRequestFilter::ReviewRequested => self.review_requested,
-            DashboardPullRequestFilter::Authored => self.authored,
-        }
-    }
-
-    fn from_groups(groups: &[DashboardPullRequestGroup]) -> Self {
-        let in_bucket = |bucket: PrInboxBucket| -> usize {
-            groups.iter().filter(|group| group.bucket == bucket).map(|group| group.rows.len()).sum()
-        };
-        let distinct: HashSet<String> =
-            groups.iter().flat_map(|group| &group.rows).map(row_key).collect();
-        Self {
-            all: distinct.len(),
-            review_requested: in_bucket(PrInboxBucket::ReviewRequested),
-            authored: in_bucket(PrInboxBucket::Authored),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCardView {
     pub filter: DashboardPullRequestFilter,
-    pub counts: FilterCounts,
+    pub counts: DashboardPullRequestCounts,
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
     pub hidden: Option<u32>,
@@ -177,10 +153,6 @@ fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
     [draft, decision, ci, size].into_iter().flatten().collect()
 }
 
-fn row_key(row: &DashboardPullRequestRow) -> String {
-    format!("{}-{}", row.inbox_row.connection_id, row.inbox_row.pull_request.id)
-}
-
 fn row_view(
     row: &DashboardPullRequestRow,
     shows_account_login: bool,
@@ -196,13 +168,13 @@ fn row_view(
     };
     let inbox = &row.inbox_row;
     PullRequestRowView {
-        key: row_key(row),
+        key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
         title: inbox.pull_request.title.clone(),
         repository: inbox.repository_full_path.clone(),
         number: row.number,
         reference: format!("{} #{}", inbox.repository_full_path, row.number),
         pills: pills(row),
-        author: inbox.pull_request.author.clone(),
+        author: Some(author_text(inbox.pull_request.author.as_deref())),
         account,
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
@@ -247,7 +219,7 @@ impl PullRequestCardState {
         }
         Self::Ready(PullRequestCardView {
             filter,
-            counts: FilterCounts::from_groups(&pull_requests.groups),
+            counts: pull_requests.counts,
             groups: pull_requests
                 .groups_for(filter)
                 .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))

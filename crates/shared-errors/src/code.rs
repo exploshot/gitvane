@@ -589,6 +589,7 @@ define_error_codes! {
     Error::SubmoduleUrlUnusable { .. } => "submodule_url_unusable", Refused,
     Error::SubtreeTrailerMalformed { .. } => "subtree_trailer_malformed", InvalidInput,
     Error::SubtreeMutationRefused { .. } => "subtree_mutation_refused", Refused,
+    Error::SubtreeUpstreamShared { .. } => "subtree_upstream_shared", Refused,
     Error::SubtreeMergeConflict { .. } => "subtree_merge_conflict", Conflict,
     Error::GitRefNotFound { .. } => "git_ref_not_found", NotFound,
     Error::SubmoduleRemovalRefused { .. } => "submodule_removal_refused", Refused,

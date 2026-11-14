@@ -1021,6 +1021,11 @@ pub enum Error {
         reason: SubtreeMutationRefusal,
     },
 
+    #[error(
+        "subtree '{prefix}' cannot be pushed because its recorded history already belongs to subtree '{owner_prefix}'; push '{owner_prefix}' instead, or add '{prefix}' again from its own repository"
+    )]
+    SubtreeUpstreamShared { prefix: String, owner_prefix: String },
+
     #[error("subtree pull at '{prefix}' conflicted in {}", render_conflict_paths(paths))]
     SubtreeMergeConflict { prefix: String, paths: Vec<String> },
 

@@ -99,6 +99,28 @@ pub fn text_action(
     )
 }
 
+pub fn back_action(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let accent = theme::palette().accent;
+    pressable(
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_sm()
+            .text_color(rgb(accent))
+            .child(icon_sized(IconName::ChevronLeft, IconSize::Tiny, accent))
+            .child(label.into()),
+        id,
+        enabled,
+        on_click,
+    )
+}
+
 pub fn control_button(
     id: impl Into<ElementId>,
     glyph: IconName,

@@ -1,4 +1,6 @@
-use chrono::{DateTime, Local};
+use std::rc::Rc;
+
+use chrono::DateTime;
 use gitvane_core::remote_integrations::{
     RemoteIntegration, RemoteIntegrationStatus, remote_integrations,
 };
@@ -12,6 +14,7 @@ use crate::copy;
 use crate::element_ids;
 
 use super::ManagementConfirmation;
+use super::times::local_label;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositorySettingsTab {
@@ -60,6 +63,7 @@ impl RepositorySettingsTab {
 pub enum RepositorySettingsAction {
     Select(RepositorySettingsTab),
     Close,
+    Authorize,
     ToggleStructuralMerge,
     ToggleOsSandbox,
     RevokeGrant(String),
@@ -104,10 +108,24 @@ impl RepositorySettingsRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryGrantRow {
+    pub identity: String,
+    pub path: String,
+    pub granted: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryAccessBody {
+    pub authorizing: bool,
+    pub grants: Option<Rc<[RepositoryGrantRow]>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositorySettingsBody {
-    Loading,
     Notice(&'static str),
     Rows(Vec<RepositorySettingsRow>),
+    Access(RepositoryAccessBody),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,8 +156,11 @@ pub struct RepositorySettingsModel {
     settings: Option<RepositorySettings>,
     accounts: Option<Vec<ProviderAccount>>,
     trackers: Vec<TrackerConnection>,
-    grants: Option<Vec<GrantEntry>>,
+    grants: Option<Rc<[RepositoryGrantRow]>>,
+    unreadable: usize,
+    reported_unreadable: usize,
     pending_change: Option<PendingChange>,
+    authorizing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,13 +168,6 @@ pub enum PendingChange {
     Revoke(String),
     Disconnect(String),
     RemoveTracker(String),
-}
-
-#[derive(Debug)]
-struct GrantEntry {
-    identity: String,
-    path: String,
-    detail: String,
 }
 
 fn provider_label(kind: ProviderKind) -> &'static str {
@@ -193,7 +207,7 @@ fn state_text(enabled: bool) -> &'static str {
     if enabled { copy::REPO_SETTINGS_ENABLED } else { copy::REPO_SETTINGS_DISABLED }
 }
 
-fn grant_entry(grant: &RepositoryGrantView) -> Result<GrantEntry> {
+fn grant_entry(grant: &RepositoryGrantView) -> Result<RepositoryGrantRow> {
     let granted = DateTime::from_timestamp(grant.granted_at_unix_seconds, 0).ok_or_else(|| {
         Error::Validation {
             reason: format!(
@@ -203,20 +217,11 @@ fn grant_entry(grant: &RepositoryGrantView) -> Result<GrantEntry> {
             ),
         }
     })?;
-    let status = if grant.active {
-        copy::REPO_SETTINGS_GRANT_ACTIVE
-    } else {
-        copy::REPO_SETTINGS_GRANT_RESTORED
-    };
-    let granted = format!(
-        "{}: {}",
-        copy::REPO_SETTINGS_GRANT_GRANTED,
-        granted.with_timezone(&Local).format(copy::REPO_SETTINGS_GRANT_TIME_FORMAT)
-    );
-    Ok(GrantEntry {
+    Ok(RepositoryGrantRow {
         identity: grant.identity.clone(),
         path: grant.canonical_path.clone(),
-        detail: [granted.as_str(), status].join(copy::REPO_SETTINGS_STATUS_SEPARATOR),
+        granted: format!("{}: {}", copy::REPO_SETTINGS_GRANT_GRANTED, local_label(granted)),
+        active: grant.active,
     })
 }
 
@@ -233,6 +238,10 @@ impl RepositorySettingsModel {
     pub fn close(&mut self) {
         self.tab = None;
         self.pending_change = None;
+    }
+
+    pub fn set_authorizing(&mut self, authorizing: bool) {
+        self.authorizing = authorizing;
     }
 
     pub fn set_settings(&mut self, settings: RepositorySettings) {
@@ -286,8 +295,17 @@ impl RepositorySettingsModel {
     pub fn set_grants(&mut self, grants: RepositoryGrantList) -> Result<()> {
         let entries = grants.grants.iter().map(grant_entry).collect::<Result<Vec<_>>>()?;
         self.pending_change = None;
-        self.grants = Some(entries);
+        self.grants = Some(entries.into());
+        self.unreadable = grants.unreadable_count;
         Ok(())
+    }
+
+    pub fn take_unreadable_report(&mut self) -> Option<usize> {
+        if self.unreadable == self.reported_unreadable {
+            return None;
+        }
+        self.reported_unreadable = self.unreadable;
+        (self.unreadable > 0).then_some(self.unreadable)
     }
 
     pub fn toggle_operation(
@@ -310,7 +328,7 @@ impl RepositorySettingsModel {
         }
     }
 
-    fn grant(&self, identity: &str) -> Option<&GrantEntry> {
+    fn grant(&self, identity: &str) -> Option<&RepositoryGrantRow> {
         self.grants.as_ref()?.iter().find(|entry| entry.identity == identity)
     }
 
@@ -381,21 +399,19 @@ impl RepositorySettingsModel {
 
     pub fn body(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
         match self.tab? {
-            RepositorySettingsTab::General => Some(self.general(context)),
+            RepositorySettingsTab::General => self.general(context),
             RepositorySettingsTab::Integrations => Some(self.integrations_body(context.remotes)),
-            RepositorySettingsTab::Agents => Some(self.agents()),
+            RepositorySettingsTab::Agents => self.agents(),
             RepositorySettingsTab::Rules => {
                 Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
             }
-            RepositorySettingsTab::Access => Some(self.access()),
+            RepositorySettingsTab::Access => Some(RepositorySettingsBody::Access(self.access())),
             RepositorySettingsTab::Submodules => None,
         }
     }
 
-    fn general(&self, context: RepositorySettingsContext<'_>) -> RepositorySettingsBody {
-        let Some(settings) = self.settings else {
-            return RepositorySettingsBody::Loading;
-        };
+    fn general(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
+        let settings = self.settings?;
         let remotes = if context.remotes.is_empty() {
             copy::REPO_SETTINGS_NO_REMOTES.to_owned()
         } else {
@@ -407,7 +423,7 @@ impl RepositorySettingsModel {
                 .join(copy::REPO_SETTINGS_REMOTE_SEPARATOR)
         };
         let enabled = settings.structural_merge();
-        RepositorySettingsBody::Rows(vec![
+        Some(RepositorySettingsBody::Rows(vec![
             RepositorySettingsRow::plain(copy::REPO_SETTINGS_PATH, context.path),
             RepositorySettingsRow::plain(copy::REPO_SETTINGS_BRANCH, context.head.label()),
             RepositorySettingsRow::plain(copy::REPO_SETTINGS_REMOTES, remotes),
@@ -417,7 +433,7 @@ impl RepositorySettingsModel {
                 enabled,
                 RepositorySettingsAction::ToggleStructuralMerge,
             ),
-        ])
+        ]))
     }
 
     fn integrations_body(&self, remotes: &[RemoteEntry]) -> RepositorySettingsBody {
@@ -455,44 +471,24 @@ impl RepositorySettingsModel {
         RepositorySettingsBody::Rows(rows)
     }
 
-    fn agents(&self) -> RepositorySettingsBody {
-        let Some(settings) = self.settings else {
-            return RepositorySettingsBody::Loading;
-        };
+    fn agents(&self) -> Option<RepositorySettingsBody> {
+        let settings = self.settings?;
         let enabled = settings.os_sandbox_agents();
         let state = if enabled {
             copy::REPO_SETTINGS_AGENTS_ENABLED
         } else {
             copy::REPO_SETTINGS_AGENTS_DISABLED
         };
-        RepositorySettingsBody::Rows(vec![RepositorySettingsRow::toggle(
+        Some(RepositorySettingsBody::Rows(vec![RepositorySettingsRow::toggle(
             copy::REPO_SETTINGS_AGENTS_SANDBOX,
             &[state, copy::REPO_SETTINGS_AGENTS_DESCRIPTION]
                 .join(copy::REPO_SETTINGS_STATUS_SEPARATOR),
             enabled,
             RepositorySettingsAction::ToggleOsSandbox,
-        )])
+        )]))
     }
 
-    fn access(&self) -> RepositorySettingsBody {
-        let Some(entries) = &self.grants else {
-            return RepositorySettingsBody::Loading;
-        };
-        if entries.is_empty() {
-            return RepositorySettingsBody::Notice(copy::REPO_SETTINGS_GRANTS_EMPTY);
-        }
-        RepositorySettingsBody::Rows(
-            entries
-                .iter()
-                .map(|entry| RepositorySettingsRow {
-                    label: entry.path.clone(),
-                    detail: entry.detail.clone(),
-                    actions: vec![(
-                        RepositorySettingsAction::RevokeGrant(entry.identity.clone()),
-                        copy::REPO_SETTINGS_GRANT_REVOKE,
-                    )],
-                })
-                .collect(),
-        )
+    fn access(&self) -> RepositoryAccessBody {
+        RepositoryAccessBody { authorizing: self.authorizing, grants: self.grants.clone() }
     }
 }

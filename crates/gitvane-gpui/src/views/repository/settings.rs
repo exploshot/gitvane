@@ -1,17 +1,16 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, ClickEvent, Context, Div, WeakEntity, Window, div};
+use gpui::{App, AsyncApp, Context, Div, SharedString, WeakEntity, Window};
 use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
-use crate::atoms::action_button;
 use crate::copy;
-use crate::element_ids::AUTHORIZE_GRANT_ID;
 use crate::jobs::track;
+use crate::messages::MessageSeverity;
 use crate::model::{
     ManagementTab, PendingChange, RepositoryHead, RepositorySettingsAction,
-    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab, repository_name,
 };
 use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
 use crate::picker::{directory_options, picked_directories};
@@ -69,6 +68,7 @@ impl RepositoryView {
                 }
             },
             RepositorySettingsAction::CancelRevoke => self.settings.cancel_revoke(),
+            RepositorySettingsAction::Authorize => self.authorize_grant(cx),
             RepositorySettingsAction::ConnectRemote(remote) => self.connect_remote(&remote, cx),
             RepositorySettingsAction::DisconnectRemote(remote) => {
                 self.settings.request_disconnect(&remote)
@@ -129,11 +129,10 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
-                        Ok(value) => {
-                            if let Err(error) = apply(&mut view.settings, value) {
-                                view.report_operation_error(failure, &error, cx);
-                            }
-                        }
+                        Ok(value) => match apply(&mut view.settings, value) {
+                            Ok(()) => view.report_unreadable_grants(cx),
+                            Err(error) => view.report_operation_error(failure, &error, cx),
+                        },
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }
                     cx.notify();
@@ -141,6 +140,20 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    fn report_unreadable_grants(&mut self, cx: &mut Context<Self>) {
+        if let Some(count) = self.settings.take_unreadable_report() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::grants_unreadable(count),
+                    None,
+                    None,
+                    cx,
+                )
+            });
+        }
     }
 
     fn spawn_grant_revocation(&mut self, identity: String, cx: &mut Context<Self>) {
@@ -180,11 +193,10 @@ impl RepositoryView {
         };
         Some(repository_settings_panel(
             tab,
+            repository_name(&self.path).map(SharedString::from),
             self.settings.body(context).as_ref(),
             self.settings.confirmation(),
-            self.access_sections(tab, cx).or_else(|| {
-                self.integrations_sections(cx).or_else(|| self.submodule_sections(window, cx))
-            }),
+            self.integrations_sections(cx).or_else(|| self.submodule_sections(window, cx)),
             &self.settings_handler(cx),
         ))
     }
@@ -213,37 +225,33 @@ impl RepositoryView {
         ))
     }
 
-    fn access_sections(&self, tab: RepositorySettingsTab, cx: &mut Context<Self>) -> Option<Div> {
-        (tab == RepositorySettingsTab::Access).then(|| {
-            div().child(action_button(
-                AUTHORIZE_GRANT_ID,
-                copy::REPO_SETTINGS_AUTHORIZE,
-                true,
-                cx.listener(|this, _: &ClickEvent, _, cx| this.authorize_grant(cx)),
-            ))
-        })
-    }
-
     fn authorize_grant(&mut self, cx: &mut Context<Self>) {
+        self.settings.set_authorizing(true);
         let picked = cx.prompt_for_paths(directory_options(copy::REPO_SETTINGS_AUTHORIZE_PROMPT));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Some(path) = picked_directories(picked, &messages, cx).await.into_iter().next()
-            else {
-                return;
+            let chosen = picked_directories(picked, &messages, cx).await.into_iter().next();
+            let outcome = match chosen {
+                Some(path) => {
+                    let granting = runtime.authorize_repository(path);
+                    let outcome =
+                        track(&jobs, &messages, copy::JOB_AUTHORIZING_GRANT, granting, cx).await;
+                    runtime.refresh_recents();
+                    Some(outcome)
+                }
+                None => None,
             };
-            let granting = runtime.authorize_repository(path);
-            let outcome = track(&jobs, &messages, copy::JOB_AUTHORIZING_GRANT, granting, cx).await;
-            runtime.refresh_recents();
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    view.settings.set_authorizing(false);
                     match outcome {
-                        Ok(_) => view.load_grants(cx),
-                        Err(error) => {
+                        Some(Ok(_)) => view.load_grants(cx),
+                        Some(Err(error)) => {
                             view.report_operation_error(copy::GRANT_AUTHORIZE_FAILED, &error, cx)
                         }
+                        None => {}
                     }
                     cx.notify();
                 });

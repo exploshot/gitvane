@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div, rgb};
+use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
-use crate::atoms::heading;
+use crate::atoms::{heading, muted_text};
 use crate::element_ids::{SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR};
 use crate::theme;
 
@@ -13,12 +13,13 @@ pub fn settings_page(body: impl IntoElement) -> AnyElement {
         .min_w_0()
         .p_4()
         .overflow_y_scroll()
-        .child(body)
+        .child(div().w_full().max_w(px(theme::SETTINGS_PAGE_MAX_WIDTH_PX)).child(body))
         .into_any_element()
 }
 
 pub fn settings_shell(
     title: &'static str,
+    subtitle: Option<SharedString>,
     controls: Option<impl IntoIterator<Item = AnyElement>>,
     close: impl IntoElement,
     tree: impl IntoElement,
@@ -32,15 +33,10 @@ pub fn settings_shell(
         .p_3()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(heading(title))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .children(controls.into_iter().flatten())
-                .child(close),
-        );
+        .child(div().flex().items_center().gap_3().child(close).child(
+            div().flex().flex_col().child(heading(title)).children(subtitle.map(muted_text)),
+        ))
+        .child(div().flex().items_center().gap_2().children(controls.into_iter().flatten()));
     div()
         .flex()
         .flex_col()

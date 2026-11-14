@@ -6,7 +6,6 @@ pub const REPO_SETTINGS_TAB_AGENTS: &str = "Agent accounts";
 pub const REPO_SETTINGS_TAB_RULES: &str = "Rules, skills & MCP";
 pub const REPO_SETTINGS_TAB_ACCESS: &str = "Repository access";
 pub const REPO_SETTINGS_TAB_SUBMODULES: &str = "Submodules & subtrees";
-pub const REPO_SETTINGS_LOADING: &str = "Loading";
 pub const REPO_SETTINGS_PATH: &str = "Repository path";
 pub const REPO_SETTINGS_BRANCH: &str = "Current branch";
 pub const REPO_SETTINGS_DETACHED: &str = "Detached HEAD";
@@ -32,22 +31,24 @@ pub const REPO_SETTINGS_STATUS_SEPARATOR: &str = " \u{b7} ";
 pub const REPO_SETTINGS_LOGIN_SEPARATOR: &str = ", ";
 pub const REPO_SETTINGS_GRANTS_EMPTY: &str = "No repositories are authorized";
 pub const REPO_SETTINGS_GRANT_GRANTED: &str = "Granted";
-pub const REPO_SETTINGS_GRANT_ACTIVE: &str = "Active";
-pub const REPO_SETTINGS_GRANT_RESTORED: &str = "Restored";
+pub const REPO_SETTINGS_GRANT_ACTIVE: &str = "Active in this session";
+pub const REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION: &str = "Needs authorization";
 pub const REPO_SETTINGS_GRANT_REVOKE: &str = "Revoke";
 pub const REPO_SETTINGS_GRANT_TIMESTAMP_INVALID: &str = "Grant time is out of range";
-pub const REPO_SETTINGS_REVOKE_TITLE: &str = "Revoke repository access?";
+pub const REPO_SETTINGS_REVOKE_TITLE: &str = "Revoke access to";
 pub const REPO_SETTINGS_REVOKE_WARNING: &str =
     "GitVane will no longer be allowed to open this repository until it is authorized again.";
 pub const REPO_SETTINGS_REVOKE_OPEN_REPOSITORY: &str =
     "This repository is open and cannot have its own access revoked";
 pub const REPO_SETTINGS_REVOKE_STALE: &str = "This repository is no longer in the access list";
-pub const REPO_SETTINGS_GRANT_TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
 pub const JOB_LOADING_SETTINGS: &str = "Loading repository settings";
 pub const JOB_LOADING_ACCOUNTS: &str = "Loading provider accounts";
 pub const JOB_LOADING_GRANTS: &str = "Loading repository access";
 pub const JOB_SAVING_REPOSITORY_SETTING: &str = "Saving repository setting";
 pub const REPO_SETTINGS_AUTHORIZE: &str = "Choose folder to authorize";
+pub const REPO_SETTINGS_AUTHORIZING: &str = "Choosing folder\u{2026}";
+pub const REPO_SETTINGS_ACCESS_DESCRIPTION: &str = "Every repository this application has been granted access to, on disk. Nothing here expires automatically \u{2014} revoke a repository explicitly to take access back.";
+pub const REPO_SETTINGS_ACCESS_HELP: &str = "Choose the repository again in the system folder picker to grant access, then return to its saved tab and retry loading it.";
 pub const REPO_SETTINGS_AUTHORIZE_PROMPT: &str = "Authorize";
 pub const JOB_AUTHORIZING_GRANT: &str = "Authorizing repository access";
 pub const GRANT_AUTHORIZE_FAILED: &str = "Could not authorize repository";
@@ -82,4 +83,9 @@ pub const INTEGRATIONS_UNAVAILABLE: &str = "Integrations are unavailable in this
 
 pub fn remote_not_connected(remote: &str) -> String {
     format!("{REMOTE_NOT_CONNECTED_PREFIX}{remote}")
+}
+pub const REPO_SETTINGS_GRANT_DATE_FORMAT: &str = "%b %-d, %Y, %-I:%M %p";
+
+pub fn grants_unreadable(count: usize) -> String {
+    format!("Unreadable repository access records: {count}")
 }

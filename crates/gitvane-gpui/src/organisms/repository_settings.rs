@@ -1,24 +1,25 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div};
+use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, SurfaceVariant, action_click, heading, muted_text, pressable, section_title,
-    surface, text_action,
+    ActionHandler, BadgeTone, SurfaceVariant, action_button, action_click, back_action, badge,
+    heading, muted_text, pressable, section_title, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_NOTICE_SELECTOR,
-    REPO_SETTINGS_PANEL_SELECTOR, repo_settings_action_id, repo_settings_row_id,
-    repo_settings_tab_id,
+    AUTHORIZE_GRANT_ID, DISCARD_CONFIRMATION, REPO_SETTINGS_CLOSE_ID,
+    REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, repo_settings_action_id,
+    repo_settings_row_id, repo_settings_tab_id,
 };
 use crate::model::{
-    ManagementConfirmation, RepositorySettingsAction, RepositorySettingsBody,
-    RepositorySettingsRow, RepositorySettingsTab,
+    ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow, RepositorySettingsAction,
+    RepositorySettingsBody, RepositorySettingsRow, RepositorySettingsTab,
 };
 use crate::molecules::{empty_state, settings_row_frame};
 use crate::organisms::{
     discard_confirmation, settings_page, settings_shell, settings_tree_frame, settings_tree_row,
 };
+use crate::theme;
 
 pub type RepositorySettingsHandler = ActionHandler<RepositorySettingsAction>;
 
@@ -53,6 +54,79 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
     )
 }
 
+fn grant_row(
+    index: usize,
+    grant: &RepositoryGrantRow,
+    on_action: &RepositorySettingsHandler,
+) -> Div {
+    let (status, tone) = if grant.active {
+        (copy::REPO_SETTINGS_GRANT_ACTIVE, BadgeTone::Success)
+    } else {
+        (copy::REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION, BadgeTone::Warning)
+    };
+    let id = repo_settings_action_id(index, copy::REPO_SETTINGS_GRANT_REVOKE);
+    let selector = id.to_string();
+    settings_row_frame(
+        repo_settings_row_id(index),
+        [
+            section_title(grant.path.clone())
+                .font_family(theme::MONO_FONT_FAMILY)
+                .into_any_element(),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(badge(status, tone))
+                .child(muted_text(grant.granted.clone()))
+                .into_any_element(),
+        ],
+        [div()
+            .debug_selector(move || selector)
+            .child(text_action(
+                id,
+                copy::REPO_SETTINGS_GRANT_REVOKE,
+                true,
+                action_click(
+                    on_action,
+                    RepositorySettingsAction::RevokeGrant(grant.identity.clone()),
+                ),
+            ))
+            .into_any_element()],
+    )
+}
+
+fn access(body: &RepositoryAccessBody, on_action: &RepositorySettingsHandler) -> Div {
+    let label = if body.authorizing {
+        copy::REPO_SETTINGS_AUTHORIZING
+    } else {
+        copy::REPO_SETTINGS_AUTHORIZE
+    };
+    let grants = match &body.grants {
+        Some(grants) if grants.is_empty() => Some(div().child(empty_state(
+            copy::REPO_SETTINGS_GRANTS_EMPTY,
+            None,
+            REPO_SETTINGS_NOTICE_SELECTOR,
+        ))),
+        Some(grants) => Some(div().flex().flex_col().children(
+            grants.iter().enumerate().map(|(index, grant)| grant_row(index, grant, on_action)),
+        )),
+        None => None,
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(muted_text(copy::REPO_SETTINGS_ACCESS_DESCRIPTION))
+        .child(muted_text(copy::REPO_SETTINGS_ACCESS_HELP))
+        .child(div().flex().child(action_button(
+            AUTHORIZE_GRANT_ID,
+            label,
+            !body.authorizing,
+            action_click(on_action, RepositorySettingsAction::Authorize),
+        )))
+        .children(grants)
+}
+
 fn section(
     tab: RepositorySettingsTab,
     body: &RepositorySettingsBody,
@@ -60,11 +134,6 @@ fn section(
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     let content = match body {
-        RepositorySettingsBody::Loading => div().child(empty_state(
-            copy::REPO_SETTINGS_LOADING,
-            None,
-            REPO_SETTINGS_NOTICE_SELECTOR,
-        )),
         RepositorySettingsBody::Notice(line) => {
             div().child(empty_state(line, None, REPO_SETTINGS_NOTICE_SELECTOR))
         }
@@ -72,6 +141,7 @@ fn section(
             .flex()
             .flex_col()
             .children(rows.iter().enumerate().map(|(index, entry)| row(index, entry, on_action))),
+        RepositorySettingsBody::Access(body) => access(body, on_action),
     };
     settings_card(tab.label()).child(content).children(sections)
 }
@@ -82,6 +152,7 @@ pub fn settings_card(title: &'static str) -> Div {
 
 pub fn repository_settings_panel(
     tab: RepositorySettingsTab,
+    name: Option<SharedString>,
     body: Option<&RepositorySettingsBody>,
     confirmation: Option<ManagementConfirmation>,
     sections: Option<Div>,
@@ -108,8 +179,9 @@ pub fn repository_settings_panel(
         });
     settings_shell(
         copy::REPO_SETTINGS_TITLE,
+        name,
         None::<Vec<AnyElement>>,
-        text_action(
+        back_action(
             REPO_SETTINGS_CLOSE_ID,
             copy::REPO_SETTINGS_CLOSE,
             true,

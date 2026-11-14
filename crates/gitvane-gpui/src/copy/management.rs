@@ -125,6 +125,7 @@ pub const SUBTREE_NONE: &str = "None recorded";
 pub const SUBTREE_PULL: &str = "Pull";
 pub const SUBTREE_PUSH: &str = "Push";
 pub const JOB_PUSHING_SUBTREE: &str = "Pushing subtree";
+pub const SUBTREE_PUSH_SKIPPED: &str = "The subtree push skipped history it could not verify";
 pub const SUBTREE_PUSH_FAILED: &str = "Could not push the subtree";
 pub const JOB_PULLING_SUBTREE: &str = "Pulling subtree";
 pub const SUBTREE_PULL_FAILED: &str = "Could not pull the subtree";

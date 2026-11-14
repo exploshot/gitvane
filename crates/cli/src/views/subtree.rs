@@ -1,11 +1,13 @@
 use super::{render_table, sanitize};
-use shared_types::{SubtreeEntry, SubtreeListing};
+use shared_types::{SubtreeEntry, SubtreeListing, SubtreePushOutcome};
 
 const TITLE: &str = "Subtrees";
 const HEADERS: [&str; 3] = ["PREFIX", "REMOTE", "LAST SYNC"];
 const NO_SUBTREES: &str = "Subtrees\nNo subtrees.\n";
 const INCOMPLETE: &str =
     "Listing incomplete: older commits may be unscanned or have unreadable metadata.\n";
+const SKIPPED_WARNING: &str = "Warning: provenance checks skipped some history";
+const SKIPPED_SEPARATOR: &str = ", ";
 const REMOTE_UNRECORDED: &str = "remote not recorded";
 
 pub fn list(listing: &SubtreeListing) -> String {
@@ -37,8 +39,20 @@ pub fn entry(action: &str, entry: &SubtreeEntry, requested_remote: &str) -> Stri
     )
 }
 
-pub fn pushed(action: &str, prefix: &str, remote: &str, commit: &str) -> String {
-    format!("{action} {} to {} at {}\n", sanitize(prefix), sanitize(remote), sanitize(commit))
+pub fn pushed(action: &str, prefix: &str, remote: &str, outcome: &SubtreePushOutcome) -> String {
+    let mut rendered = format!(
+        "{action} {} to {} at {}\n",
+        sanitize(prefix),
+        sanitize(remote),
+        sanitize(&outcome.split_commit)
+    );
+    if !outcome.skipped.is_empty() {
+        rendered.push_str(&format!(
+            "{SKIPPED_WARNING}: {}\n",
+            outcome.skipped.lines().join(SKIPPED_SEPARATOR)
+        ));
+    }
+    rendered
 }
 
 fn row(entry: &SubtreeEntry) -> [String; 3] {

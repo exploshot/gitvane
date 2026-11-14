@@ -14,6 +14,7 @@ use git2::{
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
 use shared_types::{
     ConfiguredSubtreeRemote, SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry,
+    SubtreeProvenanceSkips, SubtreePushOutcome,
 };
 
 use crate::conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths};
@@ -270,7 +271,7 @@ pub fn push_subtree_with_remote(
     git_ref: &str,
     configured_remote: Option<&ConfiguredSubtreeRemote>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<String, Error> {
+) -> Result<SubtreePushOutcome, Error> {
     let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, PUSH_TIMED_OUT_REASON);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
@@ -290,12 +291,12 @@ pub fn push_subtree_with_remote(
     ) {
         return Err(refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlUnsupportedForm));
     }
-    let split =
+    let (split, skipped) =
         split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path, checkpoint)?;
     checkpoint()?;
     push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;
     checkpoint()?;
-    Ok(split.to_string())
+    Ok(SubtreePushOutcome { split_commit: split.to_string(), skipped })
 }
 
 fn push_destination(operation: &'static str, prefix: &str, git_ref: &str) -> Result<String, Error> {
@@ -361,15 +362,10 @@ fn split_prefix_history(
     head: &Commit<'_>,
     prefix_path: &Path,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<Oid, Error> {
-    let scope = SplitScope {
-        operation,
-        prefix,
-        repo,
-        prefix_path,
-        foreign_upstream: foreign_upstream_history(operation, prefix, repo, head.id(), checkpoint)?,
-        checkpoint,
-    };
+) -> Result<(Oid, SubtreeProvenanceSkips), Error> {
+    let (foreign_upstream, skipped) =
+        foreign_upstream_history(operation, prefix, repo, head.id(), checkpoint)?;
+    let scope = SplitScope { operation, prefix, repo, prefix_path, foreign_upstream, checkpoint };
     let mut mapped: HashMap<Oid, Option<Oid>> = HashMap::new();
     let mut pending = vec![head.id()];
     while let Some(&oid) = pending.last() {
@@ -394,11 +390,12 @@ fn split_prefix_history(
             SplitStep::Needs(parents) => pending.extend(parents),
         }
     }
-    mapped
+    let split = mapped
         .get(&head.id())
         .copied()
         .flatten()
-        .ok_or_else(|| refused(operation, prefix, SubtreeMutationRefusal::NoPriorSubtree))
+        .ok_or_else(|| refused(operation, prefix, SubtreeMutationRefusal::NoPriorSubtree))?;
+    Ok((split, skipped))
 }
 
 fn split_step(
@@ -518,7 +515,8 @@ fn foreign_upstream_history(
     repo: &Repository,
     head: Oid,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<HashSet<Oid>, Error> {
+) -> Result<(HashSet<Oid>, SubtreeProvenanceSkips), Error> {
+    let mut skipped = SubtreeProvenanceSkips::default();
     let mut starts = vec![head];
     for reference in repo.references().map_err(|err| git_err(operation, err))? {
         let reference = reference.map_err(|err| git_err(operation, err))?;
@@ -528,7 +526,10 @@ fn foreign_upstream_history(
                 if matches!(
                     err.code(),
                     ErrorCode::NotFound | ErrorCode::Peel | ErrorCode::InvalidSpec
-                ) => {}
+                ) =>
+            {
+                skipped.unpeelable_refs += 1
+            }
             Err(err) => return Err(git_err(operation, err)),
         }
     }
@@ -538,7 +539,11 @@ fn foreign_upstream_history(
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
         let trailers = match parse_subtree_split_claim(&oid.to_string(), commit.message_bytes()) {
             Ok(Some(trailers)) => trailers,
-            Ok(None) | Err(Error::SubtreeTrailerMalformed { .. }) => continue,
+            Ok(None) => continue,
+            Err(Error::SubtreeTrailerMalformed { .. }) => {
+                skipped.malformed_trailers += 1;
+                continue;
+            }
             Err(err) => return Err(err),
         };
         let Some(split) = trailers.split_commit.filter(|_| trailers.prefix != prefix) else {
@@ -547,12 +552,12 @@ fn foreign_upstream_history(
         let split = Oid::from_str(&split).map_err(|err| git_err(operation, err))?;
         match repo.find_commit(split) {
             Ok(_) => tips.push(split),
-            Err(err) if err.code() == ErrorCode::NotFound => {}
+            Err(err) if err.code() == ErrorCode::NotFound => skipped.missing_split_tips += 1,
             Err(err) => return Err(git_err(operation, err)),
         }
     }
     let upstream = history_from(operation, repo, &tips, false, checkpoint)?;
-    Ok(upstream.into_iter().collect())
+    Ok((upstream.into_iter().collect(), skipped))
 }
 
 fn require_split_history_off_mainline(

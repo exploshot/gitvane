@@ -45,11 +45,7 @@ pub enum SubtreeCommand {
     Push {
         #[arg(long, help = "Existing subtree directory", value_parser = crate::parse_text)]
         prefix: String,
-        #[arg(
-            long = "remote",
-            help = "Remote URL or local repository path",
-            value_parser = crate::parse_text
-        )]
+        #[arg(help = "Remote URL or local repository path", value_parser = crate::parse_text)]
         remote_url: String,
         #[arg(long = "branch", help = "Remote branch to update", value_parser = crate::parse_text)]
         git_ref: String,
@@ -105,13 +101,13 @@ pub async fn run(command: SubtreeCommand, target: &Target, mcp: bool) -> Result<
             let request =
                 SubtreePushRequest { prefix, remote_url, git_ref, configured_remote: None };
             let result = target.mutate(MutationOperation::PushSubtree { request }).await?;
-            let MutationResult::PushSubtree(commit) = &result else {
+            let MutationResult::PushSubtree(outcome) = &result else {
                 return Err(result_mismatch(PUSH_COMMAND));
             };
             Output::new(
                 PUSH_COMMAND,
                 &result,
-                views::subtree_pushed(PUSH_COMPLETE, &view_prefix, &view_remote, commit),
+                views::subtree_pushed(PUSH_COMPLETE, &view_prefix, &view_remote, outcome),
             )
         }
     }

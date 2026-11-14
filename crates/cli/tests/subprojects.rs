@@ -47,7 +47,7 @@ const ALIAS_SUBMODULE_PATH: &str = "alias/lib";
 #[cfg(unix)]
 const ALIAS_SUBTREE_PREFIX: &str = "alias/tree";
 const TEST_GRANT: &str = "repository";
-const TOOL_COUNT: usize = 9;
+const TOOL_COUNT: usize = 10;
 #[cfg(unix)]
 const FAKE_DAEMON_TOKEN: [u8; 32] = [7; 32];
 #[cfg(unix)]
@@ -469,19 +469,12 @@ fn subtree_push_publishes_the_prefix_history_to_a_file_remote_branch() {
 
     let (exit, pushed) = json_in(
         &parent.path,
-        [
-            "subtree",
-            "push",
-            "--prefix",
-            SUBTREE_PREFIX,
-            "--remote",
-            destination_url,
-            "--branch",
-            PUSH_BRANCH,
-        ],
+        ["subtree", "push", "--prefix", SUBTREE_PREFIX, destination_url, "--branch", PUSH_BRANCH],
     );
     assert_eq!(exit, 0, "{pushed}");
-    let commit: String = assert_typed_result(&pushed, "subtree.push", "pushSubtree");
+    let outcome: shared_types::SubtreePushOutcome =
+        assert_typed_result(&pushed, "subtree.push", "pushSubtree");
+    let commit = outcome.split_commit;
     let tip = destination.find_reference(PUSH_BRANCH_REF).unwrap().peel_to_commit().unwrap();
     assert_eq!(tip.id().to_string(), commit);
     assert!(tip.tree().unwrap().get_name(REMOTE_FILE).is_some());
@@ -677,6 +670,7 @@ fn mcp_advertises_and_executes_all_subproject_commands() {
         "subtree.list",
         "subtree.add",
         "subtree.pull",
+        "subtree.push",
     ] {
         assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
     }

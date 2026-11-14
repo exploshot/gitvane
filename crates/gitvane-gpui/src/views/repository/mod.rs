@@ -14,9 +14,8 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
-    ImageBlobRead, MessageAvailability, MessageInsights, RefKind, RepositoryStatus,
-    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
-    WorktreeUnavailableReason,
+    ImageBlobRead, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
+    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::mutations::MutationOperation;
@@ -596,7 +595,7 @@ impl RepositoryView {
                 }
                 self.refresh_working(cx);
                 self.load_identity(cx);
-                self.load_commit_prefix(0, cx);
+                self.load_commit_prefix(cx);
                 self.load_command_options(cx);
                 self.graph.set_refs(&data.branches);
                 self.graph_menu_highlight = MenuHighlight::default();
@@ -1965,13 +1964,13 @@ impl RepositoryView {
         }
     }
 
-    fn load_commit_prefix(&mut self, attempt: u32, cx: &mut Context<Self>) {
+    fn load_commit_prefix(&mut self, cx: &mut Context<Self>) {
         let generation = self.insight_loads.begin();
         let loading = self.runtime.message_insights(self.path.clone());
         self.spawn_tracked(
             copy::JOB_LOADING_MESSAGE_INSIGHTS,
             loading,
-            move |view, outcome, cx| view.apply_commit_prefix(generation, attempt, outcome, cx),
+            move |view, outcome, cx| view.apply_commit_prefix(generation, outcome, cx),
             cx,
         );
     }
@@ -1979,7 +1978,6 @@ impl RepositoryView {
     fn apply_commit_prefix(
         &mut self,
         generation: u64,
-        attempt: u32,
         outcome: Result<MessageInsights>,
         cx: &mut Context<Self>,
     ) {
@@ -1990,30 +1988,10 @@ impl RepositoryView {
         match outcome {
             Ok(insights) => {
                 self.commit_prefix = commit_prefix(&insights);
-                if insights.availability == MessageAvailability::Indexing
-                    && attempt < theme::MESSAGE_INSIGHTS_MAX_RETRIES
-                {
-                    self.retry_commit_prefix(attempt + 1, cx);
-                }
             }
             Err(error) => self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx),
         }
         cx.notify();
-    }
-
-    fn retry_commit_prefix(&mut self, attempt: u32, cx: &mut Context<Self>) {
-        let generation = self.insight_loads.current();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(theme::MESSAGE_INSIGHTS_RETRY).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.insight_loads.admits(generation) {
-                        view.load_commit_prefix(attempt, cx);
-                    }
-                });
-            }
-        })
-        .detach();
     }
 
     fn apply_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {

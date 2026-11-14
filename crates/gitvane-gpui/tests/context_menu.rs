@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{
     CommandKind, CommitInspection, ContextCommand, ContextEffect, ContextMenu, ContextTarget,
-    Listing, OperationRefusal, RepositoryData, effect, items,
+    HighlightStep, Listing, MenuHighlight, OperationRefusal, RepositoryData, effect, items,
 };
 use shared_types::{
     BranchRef, ContextTargetState, RefKind, ResetMode, StashEntry, SubmoduleListing, SubtreeListing,
@@ -405,4 +405,31 @@ fn stash_menu_pops_the_selected_entry() {
         MutationOperation::PopStash { request }
             if request.index == 0 && request.oid == HEAD_OID && !request.reinstate_index
     ));
+}
+
+#[test]
+fn highlight_skips_disabled_rows_and_wraps() {
+    let enabled = [false, true, false, true];
+    let mut highlight = MenuHighlight::default();
+    highlight.seed(&enabled);
+    assert_eq!(highlight.index(), Some(1));
+    highlight.step(HighlightStep::Next, &enabled);
+    assert_eq!(highlight.index(), Some(3));
+    highlight.step(HighlightStep::Next, &enabled);
+    assert_eq!(highlight.index(), Some(1));
+    highlight.step(HighlightStep::Previous, &enabled);
+    assert_eq!(highlight.index(), Some(3));
+    highlight.step(HighlightStep::First, &enabled);
+    assert_eq!(highlight.index(), Some(1));
+    highlight.step(HighlightStep::Last, &enabled);
+    assert_eq!(highlight.index(), Some(3));
+}
+
+#[test]
+fn highlight_stays_unset_when_nothing_is_enabled() {
+    let enabled = [false, false];
+    let mut highlight = MenuHighlight::default();
+    highlight.seed(&enabled);
+    highlight.step(HighlightStep::Next, &enabled);
+    assert_eq!(highlight.index(), None);
 }

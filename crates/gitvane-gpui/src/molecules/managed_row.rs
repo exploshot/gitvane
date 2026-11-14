@@ -10,7 +10,9 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_menu_id, managed_row_selector};
 use crate::model::{ManagedAction, ManagedCommand, ManagedDetail, ManagedRow, ModelBusy};
-use crate::molecules::{DropdownAlign, dropdown_host, reason_menu_row, settings_row_frame};
+use crate::molecules::{
+    DropdownAlign, dropdown_host, open_on_arrows, reason_menu_row, settings_row_frame,
+};
 use crate::theme;
 
 fn menu_control(
@@ -31,6 +33,13 @@ fn menu_control(
         IconButtonKind::Compact { enabled },
         move |_, _, cx| toggle(ManagedCommand::SetModelMenu(toggled.clone()), cx),
     );
+    let trigger = if open || !enabled {
+        trigger
+    } else {
+        let opener = Rc::clone(on_command);
+        let opened = ManagedCommand::SetModelMenu(Some(row.id.clone()));
+        open_on_arrows(trigger, move |_, cx| opener(opened.clone(), cx))
+    };
     let panel = (open && enabled).then(|| {
         div()
             .flex()

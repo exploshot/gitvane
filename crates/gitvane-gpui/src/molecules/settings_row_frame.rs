@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, rgb};
 
 use super::menu_row::menu_row;
-use super::popover::{DropdownAlign, dropdown_host};
+use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{ActionHandler, action_click, section_title, text_action, text_input};
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -89,12 +89,20 @@ pub fn select_row<A: Clone + 'static>(
     let dismiss = Rc::clone(on_action);
     let close = set_open(false);
     let trigger_selector = select_trigger_selector(selector);
+    let trigger = text_action(selector, value, enabled, action_click(on_action, set_open(!open)))
+        .debug_selector(move || trigger_selector);
+    let trigger = if open || !enabled {
+        trigger
+    } else {
+        let opener = Rc::clone(on_action);
+        let opened = set_open(true);
+        open_on_arrows(trigger, move |_, cx| opener(opened.clone(), cx))
+    };
     settings_row_frame(
         selector.to_owned(),
         [section_title(label).into_any_element()],
         [dropdown_host(
-            text_action(selector, value, enabled, action_click(on_action, set_open(!open)))
-                .debug_selector(move || trigger_selector),
+            trigger,
             panel,
             theme::MENU_WIDTH_PX,
             DropdownAlign::End,

@@ -10,6 +10,7 @@ use super::management::{
     ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
     drop_stash_plan, pop_stash_plan,
 };
+use super::menu_highlight::{HighlightStep, MenuHighlight};
 use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
@@ -876,6 +877,7 @@ struct Open {
     confirm: Option<Confirmation>,
     choosing_mainline: bool,
     prompt: Option<Prompt>,
+    highlight: MenuHighlight,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -940,7 +942,29 @@ impl ContextMenu {
 
     pub fn open(&mut self, target: ContextTarget) {
         self.generation += 1;
-        self.open = Some(Open { target, confirm: None, choosing_mainline: false, prompt: None });
+        self.open = Some(Open {
+            target,
+            confirm: None,
+            choosing_mainline: false,
+            prompt: None,
+            highlight: MenuHighlight::default(),
+        });
+    }
+
+    pub fn highlight(&self) -> Option<usize> {
+        self.open.as_ref().and_then(|open| open.highlight.index())
+    }
+
+    pub fn seed_highlight(&mut self, enabled: &[bool]) {
+        if let Some(open) = self.open.as_mut() {
+            open.highlight.seed(enabled);
+        }
+    }
+
+    pub fn step_highlight(&mut self, step: HighlightStep, enabled: &[bool]) {
+        if let Some(open) = self.open.as_mut() {
+            open.highlight.step(step, enabled);
+        }
     }
 
     pub fn close(&mut self) {
@@ -1028,6 +1052,7 @@ impl ContextMenu {
         }
         if command == ContextCommand::Revert && is_merge(&open.target) {
             open.choosing_mainline = true;
+            open.highlight = MenuHighlight::default();
             return Ok(None);
         }
         if command.destructive() {
@@ -1107,4 +1132,5 @@ pub enum ContextAction {
     Submit,
     Cancel,
     Dismiss,
+    Move(HighlightStep),
 }

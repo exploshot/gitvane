@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, KeyDownEvent, MouseButton, MouseDownEvent,
-    PathPromptOptions, Pixels, Point, SharedString, WeakEntity, Window,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, PathPromptOptions, Pixels, Point, SharedString, Size, WeakEntity, Window,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
@@ -286,6 +286,7 @@ impl RepositoryView {
                 self.toolbar_menu = None;
                 self.context.open(target);
                 self.context_position = position;
+                self.context_focus_pending = true;
             }
             Err(refusal) => self.messages.update(cx, |messages, cx| {
                 messages.push_severity(MessageSeverity::Warning, refusal, None, None, cx)
@@ -297,6 +298,10 @@ impl RepositoryView {
     pub(super) fn context_action(&mut self, action: ContextAction, cx: &mut Context<Self>) {
         match action {
             ContextAction::Dismiss => self.context.close(),
+            ContextAction::Move(step) => {
+                let enabled = self.context_enabled();
+                self.context.step_highlight(step, &enabled);
+            }
             ContextAction::Cancel => self.context.cancel_prompt(),
             ContextAction::Activate(command) => {
                 let head = self.context_head();
@@ -325,6 +330,49 @@ impl RepositoryView {
             },
         }
         cx.notify();
+    }
+
+    fn context_enabled(&self) -> Vec<bool> {
+        match (self.context.target(), &self.state) {
+            (Some(target), RepositoryState::Ready(data)) => enabled_flags(
+                self.context.mainline_choices(),
+                &context_items(target, data.head_branch()),
+            ),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn settle_context_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.context.is_open();
+        match (&self.context_return, open) {
+            (ContextReturn::Idle, true) => {
+                self.context_return = ContextReturn::Holding {
+                    previous: window.focused(cx),
+                    viewport: window.viewport_size(),
+                };
+            }
+            (ContextReturn::Holding { viewport, .. }, true)
+                if *viewport != window.viewport_size() =>
+            {
+                self.context.close();
+            }
+            (ContextReturn::Holding { .. }, false) => {
+                if let ContextReturn::Holding { previous: Some(previous), .. } =
+                    std::mem::take(&mut self.context_return)
+                {
+                    window.focus(&previous, cx);
+                }
+                self.surface_was_open = false;
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn dismiss_context_on_scroll(&mut self, cx: &mut Context<Self>) {
+        if self.context.is_open() && !self.context.awaiting_input() {
+            self.context.close();
+            cx.notify();
+        }
     }
 
     fn context_head(&self) -> Option<shared_types::BranchRef> {
@@ -406,6 +454,8 @@ impl RepositoryView {
             return None;
         };
         let items = context_items(target, data.head_branch());
+        let enabled = enabled_flags(self.context.mainline_choices(), &items);
+        self.context.seed_highlight(&enabled);
         let registry = cx.global::<ShortcutRegistry>();
         let items: Vec<(ContextItem, Option<SharedString>)> = items
             .into_iter()
@@ -473,6 +523,8 @@ impl RepositoryView {
                     items: &items,
                     mainlines: self.context.mainline_choices(),
                     position: self.context_position,
+                    highlight: self.context.highlight(),
+                    focus: &self.context_focus,
                 },
                 field,
                 &handler,
@@ -486,4 +538,21 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.context_action(action, cx))
         })
     }
+}
+
+fn enabled_flags(mainlines: Option<&[String]>, items: &[ContextItem]) -> Vec<bool> {
+    match mainlines {
+        Some(parents) => vec![true; parents.len()],
+        None => items.iter().map(|item| item.enabled).collect(),
+    }
+}
+
+#[derive(Default)]
+pub(super) enum ContextReturn {
+    #[default]
+    Idle,
+    Holding {
+        previous: Option<FocusHandle>,
+        viewport: Size<Pixels>,
+    },
 }

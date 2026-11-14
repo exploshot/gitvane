@@ -3,11 +3,12 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Deferred, Div, MouseDownEvent, Pixels, Point, Window,
-    anchored, canvas, deferred, div, point, px, rgb,
+    Anchor, AnyElement, App, Bounds, Deferred, Div, MouseDownEvent, Pixels, Point, Stateful,
+    Window, anchored, canvas, deferred, div, point, px, rgb,
 };
 
 use crate::atoms::{SurfaceVariant, surface};
+use crate::element_ids::{KEY_DOWN, KEY_UP};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,18 @@ pub fn popover_host(
         .child(canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {}).absolute().size_full())
         .child(trigger)
         .children(popover.map(|popover| div().absolute().top_0().left_0().child(popover)))
+}
+
+pub fn open_on_arrows(
+    trigger: Stateful<Div>,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    trigger.tab_index(0).on_key_down(move |event, window, cx| {
+        if event.keystroke.key == KEY_DOWN || event.keystroke.key == KEY_UP {
+            on_open(window, cx);
+            cx.stop_propagation();
+        }
+    })
 }
 
 pub fn hovercard_host(panel: AnyElement, width_px: f32, pointer: Point<Pixels>) -> Deferred {

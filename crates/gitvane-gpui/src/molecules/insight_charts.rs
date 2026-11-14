@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{ActionHandler, action_click, muted_text, pressable, text_action};
+use crate::atoms::{ActionHandler, action_click, muted_text, pressable, text_action, text_tooltip};
 use crate::copy;
 use crate::element_ids::{
     INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR, insights_bar_selector,
@@ -9,21 +9,56 @@ use crate::element_ids::{
     insights_punch_id,
 };
 use crate::model::{
-    BarCell, CalendarCell, CommitLine, InsightsAction, InsightsPick, PunchCell, StatTile,
+    BarCell, CalendarCell, CommitLine, InsightsAction, InsightsPick, PunchCell, StatTile, StatTone,
+    day_label, group_thousands,
 };
 use crate::theme;
 
 pub type InsightsHandler = ActionHandler<InsightsAction>;
 
 pub fn stat_tile(tile: &StatTile) -> Div {
+    div().flex_1().min_w_0().flex().flex_col().gap_1().child(muted_text(tile.label)).child(
+        div()
+            .text_lg()
+            .text_color(rgb(match tile.tone {
+                StatTone::Neutral => theme::palette().text,
+                StatTone::Positive => theme::palette().success,
+                StatTone::Negative => theme::palette().danger,
+            }))
+            .child(SharedString::from(tile.value.clone())),
+    )
+}
+
+pub fn heat_legend() -> Div {
     div()
-        .flex_1()
-        .min_w_0()
         .flex()
-        .flex_col()
+        .items_center()
         .gap_1()
-        .child(muted_text(tile.label))
-        .child(div().text_lg().child(SharedString::from(tile.value.clone())))
+        .child(muted_text(copy::INSIGHTS_LESS))
+        .children(theme::INSIGHTS_HEAT_OPACITY.iter().map(|opacity| {
+            div()
+                .size(px(theme::INSIGHTS_PUNCH_MIN_RADIUS_PX * 2.0))
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(theme::palette().border))
+                .child(div().size_full().bg(rgb(theme::palette().success)).opacity(*opacity))
+        }))
+        .child(muted_text(copy::INSIGHTS_MORE_ACTIVITY))
+}
+
+pub fn churn_legend() -> Div {
+    let key = |label: &'static str, color: u32| {
+        div()
+            .text_sm()
+            .text_color(rgb(color))
+            .child(SharedString::from(format!("{}{label}", copy::INSIGHTS_LEGEND_BULLET)))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(key(copy::INSIGHTS_ADDITIONS, theme::palette().success))
+        .child(key(copy::INSIGHTS_DELETIONS, theme::palette().danger))
 }
 
 pub fn heat_calendar(columns: &[Vec<Option<CalendarCell>>], on_action: &InsightsHandler) -> Div {
@@ -67,6 +102,12 @@ pub fn heat_calendar(columns: &[Vec<Option<CalendarCell>>], on_action: &Insights
                                 InsightsAction::Pick(InsightsPick::Day(cell.day)),
                             ),
                         )
+                        .when_some(day_label(cell.day), |element, label| {
+                            element.tooltip(text_tooltip(copy::insights_day_tooltip(
+                                &label,
+                                &group_thousands(cell.commits),
+                            )))
+                        })
                         .into_any_element(),
                         None => div().w_full().aspect_square().into_any_element(),
                     }

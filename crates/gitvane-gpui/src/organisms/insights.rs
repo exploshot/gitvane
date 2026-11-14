@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div, px};
+use gpui::{AnyElement, Div, Stateful, div, px};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{action_click, muted_text, section_title, tab_pill, text_action};
@@ -17,25 +17,44 @@ use crate::model::{
     grouping_label, grouping_slug,
 };
 use crate::molecules::{
-    InsightsHandler, bar_chart, churn_segments, commit_lines, empty_state, heat_calendar,
-    punch_grid, stat_tile, volume_segments,
+    InsightsHandler, bar_chart, churn_legend, churn_segments, commit_lines, empty_state,
+    heat_calendar, heat_legend, punch_grid, stat_tile, volume_segments,
 };
 use crate::theme;
 
-fn chart_section(title: &'static str, selector: &'static str, chart: Div) -> Div {
+fn chart_section(
+    title: &'static str,
+    selector: &'static str,
+    extras: Vec<AnyElement>,
+    chart: Div,
+) -> Div {
     div()
         .debug_selector(move || selector.to_owned())
         .w_full()
         .flex()
         .flex_col()
         .gap_1()
-        .child(section_title(title))
+        .child(div().flex().items_center().gap_2().child(section_title(title)).children(extras))
         .child(chart)
+}
+
+fn grouping_tabs(grouping: ActivityGrouping, on_action: &InsightsHandler) -> Div {
+    div().flex().items_center().gap_2().children(GROUPINGS.map(|option| {
+        let selector = insights_group_selector(grouping_slug(option));
+        tab_pill(
+            div().debug_selector(move || selector.clone()).child(text_action(
+                insights_group_id(grouping_slug(option)),
+                grouping_label(option),
+                true,
+                action_click(on_action, InsightsAction::Group(option)),
+            )),
+            grouping == option,
+        )
+    }))
 }
 
 fn controls(
     preset: Option<InsightsPreset>,
-    grouping: ActivityGrouping,
     fields: (Stateful<Div>, Stateful<Div>),
     on_action: &InsightsHandler,
 ) -> Div {
@@ -56,23 +75,16 @@ fn controls(
                 preset == Some(option),
             )
         }))
+        .child(muted_text(copy::INSIGHTS_CUSTOM_RANGE))
         .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.0))
         .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.1))
-        .children(GROUPINGS.map(|option| {
-            let selector = insights_group_selector(grouping_slug(option));
-            tab_pill(
-                div().debug_selector(move || selector.clone()).child(text_action(
-                    insights_group_id(grouping_slug(option)),
-                    grouping_label(option),
-                    true,
-                    action_click(on_action, InsightsAction::Group(option)),
-                )),
-                grouping == option,
-            )
-        }))
 }
 
-fn ready_body(ready: &InsightsReady, on_action: &InsightsHandler) -> Div {
+fn ready_body(
+    ready: &InsightsReady,
+    grouping: ActivityGrouping,
+    on_action: &InsightsHandler,
+) -> Div {
     let largest_more =
         ready.largest_more.then_some((copy::INSIGHTS_SHOW_MORE, InsightsAction::ShowMoreLargest));
     let matches_more =
@@ -83,45 +95,62 @@ fn ready_body(ready: &InsightsReady, on_action: &InsightsHandler) -> Div {
         .flex()
         .flex_col()
         .gap_3()
-        .child(
+        .children(ready.counts_complete.then(|| {
             div()
                 .debug_selector(|| INSIGHTS_STATS_SELECTOR.to_owned())
                 .w_full()
                 .flex()
                 .gap_4()
-                .children(ready.stats.iter().map(stat_tile)),
-        )
-        .child(chart_section(
-            copy::INSIGHTS_CALENDAR,
-            INSIGHTS_CALENDAR_SELECTOR,
-            heat_calendar(&ready.calendar, on_action),
-        ))
-        .child(chart_section(
-            copy::INSIGHTS_PUNCH_CARD,
-            INSIGHTS_PUNCH_SELECTOR,
-            punch_grid(&ready.punch, PUNCH_HOURS, on_action),
-        ))
-        .child(
+                .children(ready.stats.iter().map(stat_tile))
+        }))
+        .children(ready.counts_complete.then(|| {
+            chart_section(
+                copy::INSIGHTS_CALENDAR,
+                INSIGHTS_CALENDAR_SELECTOR,
+                vec![heat_legend().into_any_element()],
+                heat_calendar(&ready.calendar, on_action),
+            )
+        }))
+        .children(ready.counts_complete.then(|| {
+            chart_section(
+                copy::INSIGHTS_PUNCH_CARD,
+                INSIGHTS_PUNCH_SELECTOR,
+                Vec::new(),
+                punch_grid(&ready.punch, PUNCH_HOURS, on_action),
+            )
+        }))
+        .children(ready.counts_complete.then(|| {
             chart_section(
                 copy::INSIGHTS_VOLUME,
                 INSIGHTS_VOLUME_SELECTOR,
+                vec![
+                    muted_text(ready.volume_summary.clone()).into_any_element(),
+                    grouping_tabs(grouping, on_action).into_any_element(),
+                ],
                 bar_chart(&ready.volume, volume_segments, INSIGHTS_VOLUME_BARS_SELECTOR, on_action),
             )
-            .flex_1(),
-        )
-        .child(
+            .flex_1()
+        }))
+        .children(ready.lines_complete.then(|| {
             chart_section(
                 copy::INSIGHTS_CHURN,
                 INSIGHTS_CHURN_SELECTOR,
+                vec![
+                    muted_text(ready.churn_summary.clone()).into_any_element(),
+                    churn_legend().into_any_element(),
+                ],
                 bar_chart(&ready.volume, churn_segments, INSIGHTS_CHURN_BARS_SELECTOR, on_action),
             )
-            .flex_1(),
-        )
-        .child(chart_section(
-            copy::INSIGHTS_LARGEST,
-            INSIGHTS_LARGEST_SELECTOR,
-            commit_lines(&ready.largest, largest_more, INSIGHTS_SHOW_MORE_ID, on_action),
-        ))
+            .flex_1()
+        }))
+        .children(ready.lines_complete.then(|| {
+            chart_section(
+                copy::INSIGHTS_LARGEST,
+                INSIGHTS_LARGEST_SELECTOR,
+                Vec::new(),
+                commit_lines(&ready.largest, largest_more, INSIGHTS_SHOW_MORE_ID, on_action),
+            )
+        }))
         .children(ready.selection.clone().map(|label| {
             div()
                 .debug_selector(|| INSIGHTS_MATCHES_SELECTOR.to_owned())
@@ -164,7 +193,7 @@ pub fn insights_panel(
         InsightsBody::Empty => {
             div().child(empty_state(copy::INSIGHTS_EMPTY, None, INSIGHTS_NOTICE_SELECTOR))
         }
-        InsightsBody::Ready(ready) => ready_body(ready, on_action),
+        InsightsBody::Ready(ready) => ready_body(ready, grouping, on_action),
     };
     div()
         .debug_selector(|| INSIGHTS_PANEL_SELECTOR.to_owned())
@@ -180,7 +209,13 @@ pub fn insights_panel(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(section_title(copy::INSIGHTS_HEADING))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(section_title(copy::INSIGHTS_HEADING))
+                        .child(muted_text(copy::INSIGHTS_ACTIVITY)),
+                )
                 .child(text_action(
                     INSIGHTS_REFRESH_ID,
                     copy::INSIGHTS_REFRESH,
@@ -188,6 +223,6 @@ pub fn insights_panel(
                     action_click(on_action, InsightsAction::Refresh),
                 )),
         )
-        .child(controls(preset, grouping, fields, on_action))
+        .child(controls(preset, fields, on_action))
         .child(content)
 }

@@ -157,8 +157,8 @@ pub use history_purge::{
 pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
     InsightsModel, InsightsPick, InsightsPreset, InsightsReady, POLL_INTERVAL, PUNCH_HOURS,
-    PunchCell, StatTile, day_label, epoch_day, grouping_label, grouping_slug, heat_level,
-    parse_day, period_through, weekday_row,
+    PunchCell, StatTile, StatTone, day_label, epoch_day, group_thousands, grouping_label,
+    grouping_slug, heat_level, parse_day, period_through, weekday_row,
 };
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,

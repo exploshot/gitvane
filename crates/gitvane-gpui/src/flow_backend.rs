@@ -43,18 +43,23 @@ impl FlowBackend {
         })
     }
 
-    pub fn import(&self, path: PathBuf) -> RuntimeFuture<FlowListing> {
+    pub fn import_yaml(&self, yaml: String) -> RuntimeFuture<FlowListing> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
-            let created = flow_library::import_file(&store, path).await?;
+            let created = flow_library::import_yaml(&store, &yaml).await?;
             listing(&store, Some(created)).await
         })
     }
 
-    pub fn duplicate(&self, id: String, name: String) -> RuntimeFuture<FlowListing> {
+    pub fn read_file(&self, path: PathBuf) -> RuntimeFuture<String> {
+        run_on(&self.handle, flow_library::read_flow_file_async(path))
+    }
+
+    pub fn duplicate(&self, id: String) -> RuntimeFuture<FlowListing> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
-            let created = flow_library::duplicate_as_new(&store, id, name).await?;
+            let source = store.get_flow(id.clone()).await?;
+            let created = flow_library::duplicate_as_new(&store, id, source.summary.name).await?;
             listing(&store, Some(created)).await
         })
     }

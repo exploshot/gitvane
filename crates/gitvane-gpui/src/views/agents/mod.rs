@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, PathPromptOptions, Render, WeakEntity, Window,
+    Keystroke, MouseButton, MouseDownEvent, PathPromptOptions, Render, WeakEntity, Window,
 };
 
 use super::settings::report_to;
@@ -21,13 +21,18 @@ use crate::organisms::flow_library;
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 
+const PASTE_KEY: &str = "v";
+
+fn is_paste(keystroke: &Keystroke) -> bool {
+    keystroke.key == PASTE_KEY && (keystroke.modifiers.platform || keystroke.modifiers.control)
+}
+
 pub struct AgentsView {
     backend: FlowBackend,
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     focus: FocusHandle,
     model: FlowLibraryModel,
-    loaded: bool,
 }
 
 impl AgentsView {
@@ -43,7 +48,6 @@ impl AgentsView {
             jobs,
             focus: cx.focus_handle(),
             model: FlowLibraryModel::default(),
-            loaded: false,
         }
     }
 
@@ -51,8 +55,8 @@ impl AgentsView {
         window.focus(&self.focus, cx);
     }
 
-    pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
-        if self.loaded || self.model.pending() {
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.model.pending() {
             return;
         }
         let work = self.backend.load();
@@ -85,7 +89,6 @@ impl AgentsView {
                 view.model.set_pending(false);
                 match outcome {
                     Ok(listing) => {
-                        view.loaded = true;
                         view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
                         view.model.apply(listing);
                     }
@@ -119,6 +122,20 @@ impl AgentsView {
         );
     }
 
+    fn submit_import(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_import() {
+            return;
+        }
+        let work = self.backend.import_yaml(self.model.text(FlowField::ImportText).to_owned());
+        self.run(
+            copy::JOB_IMPORTING_FLOW,
+            copy::FLOWS_IMPORT_FAILED,
+            copy::FLOWS_ACTION_GROUP,
+            work,
+            cx,
+        );
+    }
+
     fn pick_import(&mut self, cx: &mut Context<Self>) {
         self.model.set_pending(true);
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -127,44 +144,42 @@ impl AgentsView {
             multiple: false,
             prompt: Some(copy::FLOWS_IMPORT_PROMPT.into()),
         });
+        let (backend, jobs, messages) =
+            (self.backend.clone(), self.jobs.clone(), self.messages.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = match picked.await {
-                Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
-                Ok(Ok(None)) => Ok(None),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
+            let outcome: Result<Option<String>, (&'static str, String)> = async {
+                let paths = picked
+                    .await
+                    .map_err(|error| (copy::FLOWS_PICK_FAILED, error.to_string()))?
+                    .map_err(|error| (copy::FLOWS_PICK_FAILED, error.to_string()))?;
+                let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
+                    return Ok(None);
+                };
+                track(&jobs, &messages, copy::JOB_READING_FLOW_FILE, backend.read_file(path), cx)
+                    .await
+                    .map(Some)
+                    .map_err(|error| (copy::FLOWS_IMPORT_FAILED, error.to_string()))
+            }
+            .await;
             let Some(view) = this.upgrade() else {
                 return;
             };
-            view.update(cx, |view, cx| match outcome {
-                Ok(Some(path)) => {
-                    let work = view.backend.import(path);
-                    view.run(
-                        copy::JOB_IMPORTING_FLOW,
-                        copy::FLOWS_IMPORT_FAILED,
-                        copy::FLOWS_ACTION_GROUP,
-                        work,
-                        cx,
-                    );
-                }
-                Ok(None) => {
-                    view.model.set_pending(false);
-                    cx.notify();
-                }
-                Err(reason) => {
-                    view.model.set_pending(false);
-                    report_to(
+            view.update(cx, |view, cx| {
+                view.model.set_pending(false);
+                match outcome {
+                    Ok(Some(text)) => view.model.set_text(FlowField::ImportText, text),
+                    Ok(None) => {}
+                    Err((failure, reason)) => report_to(
                         &view.messages,
                         copy::FLOWS_ACTION_GROUP,
                         MessageKind::FlowLibraryFailed,
                         None,
-                        copy::FLOWS_PICK_FAILED,
+                        failure,
                         reason,
                         cx,
-                    );
-                    cx.notify();
+                    ),
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -172,16 +187,24 @@ impl AgentsView {
 
     fn flow_action(&mut self, action: FlowAction, cx: &mut Context<Self>) {
         match action {
-            FlowAction::Import | FlowAction::Duplicate { .. } | FlowAction::SetArchived { .. }
+            FlowAction::OpenImport
+            | FlowAction::PickImportFile
+            | FlowAction::SubmitImport
+            | FlowAction::Duplicate(_)
+            | FlowAction::SetArchived { .. }
                 if self.model.pending() => {}
             FlowAction::Focus(field) => self.model.focus(Some(field)),
             FlowAction::OpenNew => self.model.open_new(),
             FlowAction::CloseNew => self.model.close_new(),
             FlowAction::Create => self.submit(cx),
-            FlowAction::Import => self.pick_import(cx),
+            FlowAction::OpenImport => self.model.open_import(),
+            FlowAction::CloseImport => self.model.close_import(),
+            FlowAction::SubmitImport => self.submit_import(cx),
+            FlowAction::PickImportFile => self.pick_import(cx),
             FlowAction::Open(id) => self.model.select(id),
-            FlowAction::Duplicate { id, name } => {
-                let work = self.backend.duplicate(id, name);
+            FlowAction::Back => self.model.deselect(),
+            FlowAction::Duplicate(id) => {
+                let work = self.backend.duplicate(id);
                 self.run(
                     copy::JOB_DUPLICATING_FLOW,
                     copy::FLOWS_DUPLICATE_FAILED,
@@ -207,10 +230,20 @@ impl AgentsView {
         let Some(field) = self.model.focused() else {
             return;
         };
-        match field_key(self.model.text(field), &event.keystroke, false) {
+        let multiline = field == FlowField::ImportText;
+        if multiline && is_paste(&event.keystroke) {
+            if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let text = format!("{}{pasted}", self.model.text(field));
+                self.model.set_text(field, text);
+                cx.notify();
+            }
+            return;
+        }
+        match field_key(self.model.text(field), &event.keystroke, multiline) {
             FieldKey::Edit(text) => self.model.set_text(field, text),
             FieldKey::Submit if field == FlowField::NewName => self.submit(cx),
             FieldKey::Leave if self.model.creating() => self.model.close_new(),
+            FieldKey::Leave if self.model.importing() => self.model.close_import(),
             FieldKey::Submit | FieldKey::Next | FieldKey::Leave | FieldKey::Idle => return,
         }
         cx.notify();

@@ -1031,7 +1031,7 @@ impl AppShell {
         if self.focus_agents
             && let Some(agents) = &self.agents
         {
-            agents.update(cx, |view, cx| view.ensure_loaded(cx));
+            agents.update(cx, |view, cx| view.reload(cx));
         }
         cx.notify();
     }

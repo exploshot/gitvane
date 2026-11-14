@@ -137,9 +137,7 @@ pub use diff_syntax::{
 };
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
-pub use flow_library::{
-    FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_duplicate_name, flow_state_label,
-};
+pub use flow_library::{FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{
     CommitRowView, GraphModel, GraphRow, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,

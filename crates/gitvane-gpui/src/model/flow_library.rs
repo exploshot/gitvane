@@ -6,6 +6,7 @@ use crate::copy;
 pub enum FlowField {
     Search,
     NewName,
+    ImportText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,9 +15,13 @@ pub enum FlowAction {
     OpenNew,
     CloseNew,
     Create,
-    Import,
+    OpenImport,
+    CloseImport,
+    SubmitImport,
+    PickImportFile,
     Open(String),
-    Duplicate { id: String, name: String },
+    Back,
+    Duplicate(String),
     SetArchived { id: String, archived: bool },
 }
 
@@ -30,7 +35,10 @@ pub struct FlowLibraryModel {
     summaries: Vec<FlowSummary>,
     query: String,
     new_name: String,
+    import_text: String,
     creating: bool,
+    importing: bool,
+    loaded: bool,
     pending: bool,
     focus: Option<FlowField>,
     selected: Option<String>,
@@ -41,7 +49,9 @@ impl FlowLibraryModel {
         if let Some(id) = listing.opened {
             self.selected = Some(id);
             self.close_new();
+            self.close_import();
         }
+        self.loaded = true;
         self.summaries = listing.summaries;
     }
 
@@ -63,6 +73,18 @@ impl FlowLibraryModel {
 
     pub fn select(&mut self, id: String) {
         self.selected = Some(id);
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn importing(&self) -> bool {
+        self.importing
+    }
+
+    pub fn can_import(&self) -> bool {
+        !self.pending && !self.import_text.trim().is_empty()
     }
 
     pub fn count(&self) -> usize {
@@ -105,6 +127,7 @@ impl FlowLibraryModel {
         match field {
             FlowField::Search => &self.query,
             FlowField::NewName => &self.new_name,
+            FlowField::ImportText => &self.import_text,
         }
     }
 
@@ -112,10 +135,12 @@ impl FlowLibraryModel {
         match field {
             FlowField::Search => self.query = text,
             FlowField::NewName => self.new_name = text,
+            FlowField::ImportText => self.import_text = text,
         }
     }
 
     pub fn open_new(&mut self) {
+        self.close_import();
         self.creating = true;
         self.focus = Some(FlowField::NewName);
     }
@@ -123,6 +148,18 @@ impl FlowLibraryModel {
     pub fn close_new(&mut self) {
         self.creating = false;
         self.new_name.clear();
+        self.focus = Some(FlowField::Search);
+    }
+
+    pub fn open_import(&mut self) {
+        self.close_new();
+        self.importing = true;
+        self.focus = Some(FlowField::ImportText);
+    }
+
+    pub fn close_import(&mut self) {
+        self.importing = false;
+        self.import_text.clear();
         self.focus = Some(FlowField::Search);
     }
 }
@@ -135,8 +172,4 @@ pub fn flow_state_label(summary: &FlowSummary) -> String {
         copy::FLOW_VERSION_PREFIX,
         summary.latest_version
     )
-}
-
-pub fn flow_duplicate_name(summary: &FlowSummary) -> String {
-    format!("{}{}", summary.name, copy::FLOW_DUPLICATE_SUFFIX)
 }

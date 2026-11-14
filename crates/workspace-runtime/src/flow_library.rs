@@ -73,9 +73,13 @@ pub async fn set_archived(store: &SqlStore, id: String, archived: bool) -> Resul
     store.set_flow_archived(id, archived).await
 }
 
-pub async fn import_file(store: &SqlStore, path: PathBuf) -> Result<FlowRecord> {
-    let yaml = tokio::task::spawn_blocking(move || read_flow_file(&path))
+pub async fn read_flow_file_async(path: PathBuf) -> Result<String> {
+    tokio::task::spawn_blocking(move || read_flow_file(&path))
         .await
-        .map_err(|_| flow_error(FlowRejection::FileUnreadable))??;
+        .map_err(|_| flow_error(FlowRejection::FileUnreadable))?
+}
+
+pub async fn import_file(store: &SqlStore, path: PathBuf) -> Result<FlowRecord> {
+    let yaml = read_flow_file_async(path).await?;
     import_yaml(store, &yaml).await
 }

@@ -110,12 +110,15 @@ fn section_action(
             true,
             action_click(on_action, ManagementAction::RefreshSubmodules),
         )),
-        ManagementTab::Subtrees => Some(text_action(
-            MANAGEMENT_SUBTREE_FORM_ID,
-            if form_open { copy::ACTION_CANCEL } else { copy::SUBTREE_ADD },
-            true,
-            action_click(on_action, ManagementAction::ToggleSubtreeForm),
-        )),
+        ManagementTab::Subtrees => Some(
+            text_action(
+                MANAGEMENT_SUBTREE_FORM_ID,
+                if form_open { copy::ACTION_CANCEL } else { copy::SUBTREE_ADD },
+                true,
+                action_click(on_action, ManagementAction::ToggleSubtreeForm),
+            )
+            .debug_selector(|| MANAGEMENT_SUBTREE_FORM_ID.to_owned()),
+        ),
         _ => None,
     }
 }

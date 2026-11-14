@@ -951,7 +951,9 @@ fn the_add_subtree_arm_refuses_an_unfilled_draft_to_the_message_centre() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     open_management_tab(window, SLUG_SUBTREES);
     assert!(summaries(&mounted, window).is_empty());
+    settle(window, |cx| support::bounds(cx, MANAGEMENT_SUBTREE_FORM_ID.to_owned()).is_some());
     click_support::click(window, MANAGEMENT_SUBTREE_FORM_ID.to_owned());
+    settle(window, |cx| support::bounds(cx, MANAGEMENT_SUBMIT_ID.to_owned()).is_some());
     click_support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
     wait_for_summary(&mounted, window, copy::REFUSAL_SUBTREE_SPEC);
     drop(mounted.view);

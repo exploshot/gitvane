@@ -5,14 +5,13 @@ use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
     JOBS_PANEL_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
     SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, SOURCE_MENU_ID,
-    SOURCE_OPEN_ID, STATUS_BAR_SELECTOR, TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
-    TAB_NEW_ID, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, job_row_selector, shortcut_row_selector,
-    tab_close_id, tab_local_selector, tab_menu_repository_id, toast_details_selector,
-    toast_dismiss_selector,
+    SOURCE_OPEN_ID, STATUS_BAR_SELECTOR, TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID,
+    TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, job_row_selector, shortcut_row_selector, tab_close_id,
+    tab_local_selector, toast_details_selector, toast_dismiss_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
-use gitvane_gpui::model::{ManagedPage, SettingsDestination, ShellPage, shell_entries};
+use gitvane_gpui::model::{ManagedPage, SettingsDestination};
 use gitvane_gpui::molecules::ToastKind;
 use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::shortcuts::{
@@ -457,8 +456,8 @@ fn opening_settings_without_an_attached_view_reports_to_the_message_centre() {
     assert_eq!(summaries, vec![copy::SETTINGS_UNAVAILABLE.to_owned()]);
 }
 
-const CHROME_CONTROLS: [&str; 6] =
-    [NAV_BACK_ID, NAV_FORWARD_ID, TAB_NEW_ID, TAB_MENU_ID, SOURCE_OPEN_ID, SOURCE_MENU_ID];
+const CHROME_CONTROLS: [&str; 5] =
+    [NAV_BACK_ID, NAV_FORWARD_ID, TAB_NEW_ID, SOURCE_OPEN_ID, SOURCE_MENU_ID];
 
 #[test]
 
@@ -476,37 +475,12 @@ fn the_top_bar_shows_the_dashboard_tab_and_every_chrome_control() {
 
 #[test]
 
-fn the_overflow_menu_lists_each_tab_and_closes_after_a_pick() {
+fn the_overflow_menu_is_hidden_without_repository_tabs() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
-    let rows = [TAB_MENU_DASHBOARD_ID.to_owned(), tab_menu_repository_id(0).to_string()];
-    let listed =
-        |mounted: &mut Mounted| rows.iter().filter(|id| mounted.present((*id).clone())).count();
-    assert_eq!(listed(&mut mounted), 0);
-    mounted.click(TAB_MENU_ID);
-    mounted.redraw();
-    assert_eq!(listed(&mut mounted), shell_entries(ShellPage::Dashboard, 0, None).len());
-    assert!(mounted.present(TAB_MENU_DASHBOARD_ID.to_owned()));
-    mounted.click(TAB_MENU_DASHBOARD_ID);
-    mounted.redraw();
-    assert_eq!(listed(&mut mounted), 0);
-}
-
-#[test]
-
-fn the_overflow_menu_closes_on_an_outside_click() {
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
-    mounted.redraw();
-    mounted.click(TAB_MENU_ID);
-    mounted.redraw();
-    assert!(mounted.present(TAB_MENU_DASHBOARD_ID.to_owned()));
-    mounted.click(STATUS_BAR_SELECTOR);
-    mounted.redraw();
-    assert!(!mounted.present(TAB_MENU_DASHBOARD_ID.to_owned()));
+    assert!(!mounted.present(TAB_MENU_ID.to_owned()));
 }
 
 const OVERFLOW_TOASTS: usize = 5;

@@ -1,9 +1,10 @@
 use std::path::Path;
 
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::settings::ShellPage;
+use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeAction {
@@ -31,10 +32,16 @@ pub enum WindowControlAction {
     Close,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteHealth {
+    Connected,
+    Disconnected,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabStatus {
     Local,
-    Remote { host: String },
+    Remote { host: String, health: RemoteHealth },
     Unresolved,
     Restoring,
     Unavailable,
@@ -48,7 +55,11 @@ impl TabStatus {
         match parse_repository_endpoint(text) {
             Ok(RepositoryEndpoint::Local { .. }) => Self::Local,
             Ok(RepositoryEndpoint::Remote { .. }) => match host_of(text) {
-                Ok(host) => Self::Remote { host },
+                Ok(host) => Self::Remote { host, health: RemoteHealth::Connected },
+                Err(Error::RemoteSessionUnavailable) => Self::Remote {
+                    host: copy::TAB_REMOTE_FALLBACK_HOST.to_owned(),
+                    health: RemoteHealth::Disconnected,
+                },
                 Err(_) => Self::Unresolved,
             },
             Err(_) => Self::Unresolved,

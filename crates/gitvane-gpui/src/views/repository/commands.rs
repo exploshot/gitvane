@@ -117,7 +117,12 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn warn(&mut self, summary: &'static str, detail: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn warn(
+        &self,
+        summary: &'static str,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(MessageSeverity::Warning, summary, detail, None, cx)
         });

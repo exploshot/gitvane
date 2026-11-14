@@ -270,9 +270,7 @@ impl RepositoryView {
     }
 
     pub(super) fn refuse_management(&mut self, line: &'static str, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
-        });
+        self.warn(line, None, cx);
     }
 
     fn push_management_lines(

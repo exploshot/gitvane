@@ -6,7 +6,6 @@ use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_END, KEY_ENTER, KEY_HOME, KEY_UP};
-use crate::messages::MessageSeverity;
 use crate::model::{
     ContextCommand, ContextTarget, GraphRefAction, GraphRefView, HighlightStep, MenuHighlight,
     effect,
@@ -174,15 +173,7 @@ impl RepositoryView {
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
             }
-            None => self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Warning,
-                    copy::REFUSAL_TARGET_CHANGED,
-                    None,
-                    None,
-                    cx,
-                )
-            }),
+            None => self.warn(copy::REFUSAL_TARGET_CHANGED, None, cx),
         }
     }
 }

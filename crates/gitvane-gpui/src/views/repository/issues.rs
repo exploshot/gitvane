@@ -19,7 +19,6 @@ use crate::element_ids::{
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
 };
 use crate::jobs::{retry_superseded, track};
-use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable, issue_shortcut,
@@ -122,7 +121,7 @@ impl RepositoryView {
                             if is_browsable(&url) {
                                 cx.open_url(&url);
                             } else {
-                                view.warn_issues(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
+                                view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
                             }
                         },
                         cx,
@@ -232,7 +231,7 @@ impl RepositoryView {
 
     fn continue_provider_issues(&mut self, cx: &mut Context<Self>) {
         if self.issues.take_cursor_repeated() {
-            self.warn_issues(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
+            self.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
         } else if let Some((generation, cursor)) = self.issues.begin_provider_continuation() {
             self.load_provider_issues(generation, cursor, cx);
         }
@@ -279,17 +278,11 @@ impl RepositoryView {
             return;
         }
         if stale {
-            self.warn_issues(copy::ISSUES_STALE, None, cx);
+            self.warn(copy::ISSUES_STALE, None, cx);
         }
         if detail.is_some() {
-            self.warn_issues(copy::ISSUES_LIST_FAILURE, detail, cx);
+            self.warn(copy::ISSUES_LIST_FAILURE, detail, cx);
         }
-    }
-
-    fn warn_issues(&self, line: &'static str, detail: Option<String>, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, line, detail, None, cx)
-        });
     }
 
     fn spawn_issue_write<T: 'static>(

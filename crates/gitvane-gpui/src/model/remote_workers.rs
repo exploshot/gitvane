@@ -205,13 +205,17 @@ impl RemoteWorkersModel {
         state.selected.and_then(|index| state.profiles.get(index))
     }
 
-    pub fn cycle_profile(&mut self, endpoint: &str) {
-        let Some(state) = self.endpoints.get_mut(endpoint).and_then(|s| s.profiles.as_mut()) else {
-            return;
-        };
-        if let Some(index) = state.selected {
-            state.selected = Some((index + 1) % state.profiles.len());
+    pub fn select_profile(&mut self, endpoint: &str, index: usize) -> Result<(), WorkerRefusal> {
+        let state = self
+            .endpoints
+            .get_mut(endpoint)
+            .and_then(|state| state.profiles.as_mut())
+            .ok_or(WorkerRefusal::ProfilesUnavailable)?;
+        if index >= state.profiles.len() {
+            return Err(WorkerRefusal::UnknownProfile);
         }
+        state.selected = Some(index);
+        Ok(())
     }
 
     pub fn profiles_loaded(&self, endpoint: &str) -> bool {

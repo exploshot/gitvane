@@ -18,6 +18,7 @@ use super::RepositoryView;
 use crate::atoms::edited_text;
 use crate::copy;
 use crate::jobs::track;
+use crate::messages::MessageSeverity;
 use crate::model::{RemoteWorkersModel, SessionKey};
 use crate::organisms::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 use crate::remote::{RemoteRuntime, WorkerOutput};
@@ -27,6 +28,8 @@ pub(super) struct WorkersState {
     model: RemoteWorkersModel,
     session: Option<SessionKey>,
     input: String,
+    profile_menu_open: bool,
+    truncation_reported: Option<String>,
     blocked: bool,
     bundle: ResourceBundleStatus,
     pub(super) focus: FocusHandle,
@@ -38,6 +41,8 @@ impl WorkersState {
             model: RemoteWorkersModel::default(),
             session: None,
             input: String::new(),
+            profile_menu_open: false,
+            truncation_reported: None,
             blocked: false,
             bundle: ResourceBundleStatus::Unknown,
             focus,
@@ -218,7 +223,32 @@ impl RepositoryView {
             if finished {
                 self.refresh_worker_blocked(remote, endpoint, cx);
             }
+            self.report_truncation(endpoint, cx);
             cx.notify();
+        }
+    }
+
+    fn report_truncation(&mut self, endpoint: &str, cx: &mut Context<Self>) {
+        let Some(lease_id) = self
+            .workers
+            .model
+            .run(endpoint)
+            .filter(|run| run.truncated)
+            .map(|run| run.lease_id.clone())
+        else {
+            return;
+        };
+        if self.workers.truncation_reported.as_ref() != Some(&lease_id) {
+            self.workers.truncation_reported = Some(lease_id);
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::WORKER_TRUNCATED,
+                    None,
+                    None,
+                    cx,
+                )
+            });
         }
     }
 
@@ -242,6 +272,9 @@ impl RepositoryView {
                             view.report_worker_error(copy::WORKER_LEASES_FAILED, &error, cx);
                         }
                     }
+                    if view.workers.blocked {
+                        view.workers.profile_menu_open = false;
+                    }
                     cx.notify();
                 });
             }
@@ -251,9 +284,21 @@ impl RepositoryView {
 
     fn worker_action(&mut self, action: WorkerAction, cx: &mut Context<Self>) {
         let Some(endpoint) = self.worker_endpoint() else { return };
+        let editable = !self.workers.model.pending(&endpoint) && !self.workers.blocked;
         match action {
-            WorkerAction::CycleProfile => self.workers.model.cycle_profile(&endpoint),
-            WorkerAction::Launch => self.launch_worker(&endpoint, cx),
+            WorkerAction::ProfileMenu(open) => self.workers.profile_menu_open = open && editable,
+            WorkerAction::PickProfile(index) if editable => {
+                self.workers.profile_menu_open = false;
+                if let Err(refusal) = self.workers.model.select_profile(&endpoint, index) {
+                    self.messages
+                        .update(cx, |messages, cx| messages.push(refusal.line(), None, cx));
+                }
+            }
+            WorkerAction::PickProfile(_) => self.workers.profile_menu_open = false,
+            WorkerAction::Launch => {
+                self.workers.profile_menu_open = false;
+                self.launch_worker(&endpoint, cx);
+            }
         }
         cx.notify();
     }
@@ -327,6 +372,7 @@ impl RepositoryView {
         let panel = WorkerPanel {
             profiles,
             selected,
+            menu_open: self.workers.profile_menu_open,
             input: &self.workers.input,
             input_focused: self.workers.focus.is_focused(window),
             loading: model.profiles_loading(&endpoint),

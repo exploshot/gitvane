@@ -13,6 +13,7 @@ pub const WORKER_CAPACITY: &str = "The worker output limit was reached.";
 pub const WORKER_INPUT_INVALID: &str = "Enter a task within the permitted size.";
 pub const WORKER_AWAITING_RELEASE: &str =
     "Waiting for the authoritative lease state before restoring worktree controls.";
+pub const WORKER_TRUNCATED: &str = "Earlier output was truncated.";
 pub const WORKER_OUTCOME_EXITED: &str = "Exited with code";
 pub const WORKER_OUTCOME_SIGNALED: &str = "Stopped by signal";
 pub const WORKER_OUTCOME_FENCED: &str = "Stopped by the lease authority";

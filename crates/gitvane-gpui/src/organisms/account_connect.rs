@@ -18,7 +18,7 @@ use crate::model::{
     token_kind_text,
 };
 use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, select_row,
+    FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, label_actions_row, labeled_input, select_row,
 };
 
 const TRUSTED_ROOT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -190,7 +190,7 @@ pub fn account_connect(
                 ACCOUNT_KIND_ID,
                 copy::ACCOUNT_PROVIDER,
                 form.kind_label(),
-                form.menu() == Some(AccountMenu::Kind),
+                SelectState { open: form.menu() == Some(AccountMenu::Kind), enabled: true },
                 |open| menu_action(open, AccountMenu::Kind),
                 IntegrationKind::ALL
                     .iter()
@@ -204,7 +204,7 @@ pub fn account_connect(
                 ACCOUNT_DEPLOYMENT_ID,
                 copy::ACCOUNT_HOSTING,
                 form.deployment_label(),
-                form.menu() == Some(AccountMenu::Deployment),
+                SelectState { open: form.menu() == Some(AccountMenu::Deployment), enabled: true },
                 |open| menu_action(open, AccountMenu::Deployment),
                 DEPLOYMENTS
                     .iter()
@@ -220,7 +220,7 @@ pub fn account_connect(
                 ACCOUNT_TOKEN_KIND_ID,
                 copy::ACCOUNT_TOKEN_KIND,
                 form.token_kind_label(),
-                form.menu() == Some(AccountMenu::TokenKind),
+                SelectState { open: form.menu() == Some(AccountMenu::TokenKind), enabled: true },
                 |open| menu_action(open, AccountMenu::TokenKind),
                 TOKEN_KINDS
                     .iter()

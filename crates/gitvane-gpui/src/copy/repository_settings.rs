@@ -32,7 +32,7 @@ pub const REPO_SETTINGS_LOGIN_SEPARATOR: &str = ", ";
 pub const REPO_SETTINGS_GRANTS_EMPTY: &str = "No repositories are authorized";
 pub const REPO_SETTINGS_GRANT_GRANTED: &str = "Granted";
 pub const REPO_SETTINGS_GRANT_ACTIVE: &str = "Active in this session";
-pub const REPO_SETTINGS_GRANT_RESTORED: &str = "Needs authorization";
+pub const REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION: &str = "Needs authorization";
 pub const REPO_SETTINGS_GRANT_REVOKE: &str = "Revoke";
 pub const REPO_SETTINGS_GRANT_TIMESTAMP_INVALID: &str = "Grant time is out of range";
 pub const REPO_SETTINGS_REVOKE_TITLE: &str = "Revoke access to";
@@ -83,4 +83,9 @@ pub const INTEGRATIONS_UNAVAILABLE: &str = "Integrations are unavailable in this
 
 pub fn remote_not_connected(remote: &str) -> String {
     format!("{REMOTE_NOT_CONNECTED_PREFIX}{remote}")
+}
+pub const REPO_SETTINGS_GRANT_DATE_FORMAT: &str = "%b %-d, %Y, %-I:%M %p";
+
+pub fn grants_unreadable(count: usize) -> String {
+    format!("Unreadable repository access records: {count}")
 }

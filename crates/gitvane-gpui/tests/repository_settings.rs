@@ -201,7 +201,7 @@ fn rules_is_an_unavailable_notice_and_submodules_defers_to_management() {
 
 fn access_grants(model: &RepositorySettingsModel) -> Option<Vec<RepositoryGrantRow>> {
     match model.body(context(&[], RepositoryHead::Detached)) {
-        Some(RepositorySettingsBody::Access(body)) => body.grants,
+        Some(RepositorySettingsBody::Access(body)) => body.grants.map(|grants| grants.to_vec()),
         other => panic!("expected the access body, got {other:?}"),
     }
 }

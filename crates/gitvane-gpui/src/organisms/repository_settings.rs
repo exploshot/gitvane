@@ -62,7 +62,7 @@ fn grant_row(
     let (status, tone) = if grant.active {
         (copy::REPO_SETTINGS_GRANT_ACTIVE, BadgeTone::Success)
     } else {
-        (copy::REPO_SETTINGS_GRANT_RESTORED, BadgeTone::Warning)
+        (copy::REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION, BadgeTone::Warning)
     };
     let id = repo_settings_action_id(index, copy::REPO_SETTINGS_GRANT_REVOKE);
     let selector = id.to_string();

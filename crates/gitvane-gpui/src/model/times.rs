@@ -48,7 +48,7 @@ where
 }
 
 pub fn local_label(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local).format(copy::FETCHED_FORMAT).to_string()
+    at.with_timezone(&Local).format(copy::REPO_SETTINGS_GRANT_DATE_FORMAT).to_string()
 }
 
 pub fn fetched_label(millis: Option<i64>) -> String {

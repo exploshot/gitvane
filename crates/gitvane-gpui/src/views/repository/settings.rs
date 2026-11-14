@@ -7,6 +7,7 @@ use shared_errors::Result;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
+use crate::messages::MessageSeverity;
 use crate::model::{
     ManagementTab, PendingChange, RepositoryHead, RepositorySettingsAction,
     RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab, repository_name,
@@ -128,11 +129,10 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
-                        Ok(value) => {
-                            if let Err(error) = apply(&mut view.settings, value) {
-                                view.report_operation_error(failure, &error, cx);
-                            }
-                        }
+                        Ok(value) => match apply(&mut view.settings, value) {
+                            Ok(()) => view.report_unreadable_grants(cx),
+                            Err(error) => view.report_operation_error(failure, &error, cx),
+                        },
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }
                     cx.notify();
@@ -140,6 +140,20 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    fn report_unreadable_grants(&mut self, cx: &mut Context<Self>) {
+        if let Some(count) = self.settings.take_unreadable_report() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::grants_unreadable(count),
+                    None,
+                    None,
+                    cx,
+                )
+            });
+        }
     }
 
     fn spawn_grant_revocation(&mut self, identity: String, cx: &mut Context<Self>) {

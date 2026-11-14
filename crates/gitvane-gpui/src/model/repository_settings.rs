@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use chrono::DateTime;
 use gitvane_core::remote_integrations::{
     RemoteIntegration, RemoteIntegrationStatus, remote_integrations,
@@ -116,7 +118,7 @@ pub struct RepositoryGrantRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryAccessBody {
     pub authorizing: bool,
-    pub grants: Option<Vec<RepositoryGrantRow>>,
+    pub grants: Option<Rc<[RepositoryGrantRow]>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,7 +156,9 @@ pub struct RepositorySettingsModel {
     settings: Option<RepositorySettings>,
     accounts: Option<Vec<ProviderAccount>>,
     trackers: Vec<TrackerConnection>,
-    grants: Option<Vec<RepositoryGrantRow>>,
+    grants: Option<Rc<[RepositoryGrantRow]>>,
+    unreadable: usize,
+    reported_unreadable: usize,
     pending_change: Option<PendingChange>,
     authorizing: bool,
 }
@@ -291,8 +295,17 @@ impl RepositorySettingsModel {
     pub fn set_grants(&mut self, grants: RepositoryGrantList) -> Result<()> {
         let entries = grants.grants.iter().map(grant_entry).collect::<Result<Vec<_>>>()?;
         self.pending_change = None;
-        self.grants = Some(entries);
+        self.grants = Some(entries.into());
+        self.unreadable = grants.unreadable_count;
         Ok(())
+    }
+
+    pub fn take_unreadable_report(&mut self) -> Option<usize> {
+        if self.unreadable == self.reported_unreadable {
+            return None;
+        }
+        self.reported_unreadable = self.unreadable;
+        (self.unreadable > 0).then_some(self.unreadable)
     }
 
     pub fn toggle_operation(

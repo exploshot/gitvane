@@ -27,8 +27,8 @@ use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 use workspace_runtime::signing_rows::{self, SigningKey};
 
 use crate::atoms::{
-    ActionHandler, edited_query, edited_text, pressable, search_field, section_title, tab_pill,
-    text_action,
+    ActionHandler, back_action, edited_query, edited_text, pressable, search_field, section_title,
+    tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -1234,7 +1234,7 @@ impl Render for SettingsView {
             &on_managed,
         );
         let page = self.render_page(&page, cx);
-        let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(text_action(
+        let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(back_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,
             true,

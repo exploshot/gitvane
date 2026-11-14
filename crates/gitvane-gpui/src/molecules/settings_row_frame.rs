@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, di
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host};
 use crate::atoms::{ActionHandler, action_click, section_title, text_action, text_input};
-use crate::element_ids::choice_id;
+use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
 
 pub const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
@@ -81,11 +81,13 @@ pub fn select_row<A: Clone + 'static>(
     });
     let dismiss = Rc::clone(on_action);
     let close = set_open(false);
+    let trigger_selector = select_trigger_selector(selector);
     settings_row_frame(
         selector.to_owned(),
         [section_title(label).into_any_element()],
         [dropdown_host(
-            text_action(selector, value, true, action_click(on_action, set_open(!open))),
+            text_action(selector, value, true, action_click(on_action, set_open(!open)))
+                .debug_selector(move || trigger_selector),
             panel,
             theme::MENU_WIDTH_PX,
             DropdownAlign::End,

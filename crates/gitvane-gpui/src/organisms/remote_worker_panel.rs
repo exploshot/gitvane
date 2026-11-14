@@ -10,7 +10,7 @@ use crate::copy;
 use crate::element_ids::{
     WORKER_EMPTY_SELECTOR, WORKER_INPUT_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_ID,
     WORKER_LAUNCH_SELECTOR, WORKER_LOGS_ID, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR,
-    WORKER_PROFILE_SELECTOR, WORKER_TRUNCATED_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
+    WORKER_PROFILE_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{WorkerRun, bundle_line, outcome_label};
 use crate::molecules::{empty_state, muted_row, select_row};
@@ -78,11 +78,6 @@ fn run_view(run: &WorkerRun, blocked: bool) -> Div {
         .children(
             (run.outcome.is_some() && blocked).then(|| muted_text(copy::WORKER_AWAITING_RELEASE)),
         )
-        .children(run.truncated.then(|| {
-            div()
-                .debug_selector(|| WORKER_TRUNCATED_SELECTOR.to_owned())
-                .child(muted_text(copy::WORKER_TRUNCATED))
-        }))
         .child(log_view(run))
 }
 

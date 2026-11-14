@@ -1156,6 +1156,12 @@ pub fn managed_row_selector(row: &str) -> String {
     format!("{MANAGED_ROW_PREFIX}{row}")
 }
 
+const SELECT_TRIGGER_SUFFIX: &str = "-trigger";
+
+pub fn select_trigger_selector(selector: &str) -> String {
+    format!("{selector}{SELECT_TRIGGER_SUFFIX}")
+}
+
 pub fn choice_id(menu: &str, index: usize) -> SharedString {
     SharedString::from(format!("{menu}{ACCOUNT_CHOICE_INFIX}{index}"))
 }
@@ -1227,7 +1233,6 @@ pub const WORKER_INPUT_ID: &str = "remote-worker-input";
 pub const WORKER_LAUNCH_ID: &str = "remote-worker-launch";
 pub const WORKER_LOGS_ID: &str = "remote-worker-logs-scroll";
 pub const WORKER_LOGS_SELECTOR: &str = "remote-worker-logs";
-pub const WORKER_TRUNCATED_SELECTOR: &str = "remote-worker-truncated";
 pub const WORKER_PROFILE_SELECTOR: &str = "remote-worker-profile-control";
 pub const WORKER_INPUT_SELECTOR: &str = "remote-worker-input-control";
 pub const WORKER_LAUNCH_SELECTOR: &str = "remote-worker-launch-control";

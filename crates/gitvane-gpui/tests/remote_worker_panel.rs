@@ -8,6 +8,7 @@ use gitvane_core::remote_workers::{
 use gitvane_gpui::element_ids::{
     WORKER_EMPTY_SELECTOR, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_LOGS_SELECTOR,
     WORKER_PANEL_SELECTOR, WORKER_PROFILE_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
+    select_trigger_selector,
 };
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{RemoteWorkersModel, SessionKey, WorkerRun};
@@ -181,8 +182,9 @@ fn unavailable_notice_follows_bundle_status_and_failed_verification_hides_the_fo
 fn controls_dispatch_their_actions() {
     let mut cx = TestAppContext::single();
     let (actions, window) = mount(&mut cx, host());
+    click_support::click(window, select_trigger_selector(WORKER_PROFILE_SELECTOR));
     click_support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
-    let expected = vec![WorkerAction::Launch];
+    let expected = vec![WorkerAction::ProfileMenu(true), WorkerAction::Launch];
     assert_eq!(*actions.borrow(), expected);
 }
 
@@ -191,6 +193,7 @@ fn pending_or_blocked_panels_ignore_every_control() {
     for (pending, blocked) in [(true, false), (false, true), (true, true)] {
         let mut cx = TestAppContext::single();
         let (actions, window) = mount(&mut cx, PanelHost { pending, blocked, ..host() });
+        click_support::click(window, select_trigger_selector(WORKER_PROFILE_SELECTOR));
         click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
         click_support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
         assert!(actions.borrow().is_empty());

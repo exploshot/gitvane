@@ -11,7 +11,7 @@ use gpui::{
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
 
-use super::RepositoryView;
+use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{
@@ -21,7 +21,9 @@ use crate::element_ids::{
 use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
-use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail};
+use crate::model::{
+    CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable, issue_shortcut,
+};
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
     issues_panel,
@@ -38,21 +40,38 @@ struct IssuesInput {
     write: fn(&mut IssuesModel, String),
 }
 
+fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
+    branches
+        .iter()
+        .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+        .map(|branch| branch.name.clone())
+        .collect()
+}
+
 impl RepositoryView {
     pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         if action.writes() && self.issues.write_busy() {
             return;
         }
+        self.sync_issue_branches();
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::LoadMore => {
                 if let Some((generation, cursor)) = self.issues.begin_more() {
                     self.load_issues(generation, cursor, cx);
                 }
+                if let Some((generation, cursor)) = self.issues.begin_provider_more() {
+                    self.load_provider_issues(generation, cursor, cx);
+                }
             }
             IssuesAction::CycleState => self.issues.cycle_state(),
             IssuesAction::CycleSort => self.issues.cycle_sort(),
-            IssuesAction::CycleSource => self.issues.cycle_source(),
+            IssuesAction::CycleSource => {
+                self.issues.cycle_source();
+                if let Some((generation, cursor)) = self.issues.begin_provider() {
+                    self.load_provider_issues(generation, cursor, cx);
+                }
+            }
             IssuesAction::CycleScope => {
                 self.issues.cycle_scope();
                 self.refresh_issues(cx);
@@ -93,7 +112,22 @@ impl RepositoryView {
                 cx,
             ),
             IssuesAction::OpenIssue(index) => {
-                if let Some(target) = self.issues.target(index) {
+                if let Some((repository, number)) = self.issues.provider_target(index) {
+                    let resolving = self.runtime.provider_issue_url(repository, number);
+                    self.spawn_issue_write(
+                        copy::JOB_OPENING_PROVIDER_ISSUE,
+                        copy::ISSUE_OPEN_FAILED,
+                        resolving,
+                        |view, url, cx| {
+                            if is_browsable(&url) {
+                                cx.open_url(&url);
+                            } else {
+                                view.warn_issues(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
+                            }
+                        },
+                        cx,
+                    );
+                } else if let Some(target) = self.issues.target(index) {
                     let opening = self.runtime.open_issue(
                         self.path.clone(),
                         target.connection_id,
@@ -141,8 +175,57 @@ impl RepositoryView {
     }
 
     pub(super) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
+        self.sync_issue_branches();
         let generation = self.issues.begin_refresh();
         self.load_issues(generation, IssueCursor::new(), cx);
+        if let Some((generation, cursor)) = self.issues.begin_provider() {
+            self.load_provider_issues(generation, cursor, cx);
+        }
+    }
+
+    fn sync_issue_branches(&mut self) {
+        if let RepositoryState::Ready(data) = &self.state {
+            self.issues.set_branches(local_branch_names(&data.branches));
+        }
+    }
+
+    fn load_provider_issues(
+        &mut self,
+        generation: u64,
+        cursor: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let appended = cursor.is_some();
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let reading =
+            retry_superseded(move || runtime.provider_issues(path.clone(), cursor.clone()));
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_PROVIDER_ISSUES, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(batch) => {
+                            view.issues.apply_provider(generation, batch, appended);
+                        }
+                        Err(error) => {
+                            if view.issues.apply_provider_failed(generation) {
+                                view.report_operation_error(
+                                    copy::ISSUES_PROVIDER_LOAD_FAILED,
+                                    &error,
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
@@ -307,11 +390,7 @@ impl RepositoryView {
                 },
             )
         };
-        let names: Vec<String> = branches
-            .iter()
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-            .map(|branch| branch.name.clone())
-            .collect();
+        let names = local_branch_names(branches);
         let visible = self.issues.visible();
         let indexed_view =
             |index: usize| Some((index, self.issues.view(index, &names)?, *visible.get(index)?));
@@ -386,7 +465,20 @@ impl RepositoryView {
                     self.issues_action(IssuesAction::SelectIssue(index), cx);
                 }
             }
-            Some(CardKey::Open | CardKey::Dismiss) | None => {}
+            Some(CardKey::Dismiss) => {
+                self.issue_card.dismiss();
+                self.issues_action(IssuesAction::CloseDetail, cx);
+            }
+            Some(CardKey::Open) => {}
+            None => {
+                let shortcut = self
+                    .issues
+                    .cursor_index()
+                    .and_then(|index| issue_shortcut(&event.keystroke, index));
+                if let Some(action) = shortcut {
+                    self.issues_action(action, cx);
+                }
+            }
         }
     }
 

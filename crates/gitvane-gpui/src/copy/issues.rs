@@ -19,6 +19,7 @@ pub const ISSUE_UNASSIGNED: &str = "unassigned";
 
 pub const ISSUES_SCOPE_OPEN: &str = "Open issues";
 pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
+pub const ISSUES_SCOPE_MENTIONED: &str = "Mentioned";
 pub const ISSUES_FILTER_OPEN: &str = "Open";
 pub const ISSUES_FILTER_IN_PROGRESS: &str = "In progress";
 pub const ISSUES_SORT_UPDATED: &str = "Sort: updated";
@@ -27,10 +28,14 @@ pub const ISSUES_SORT_LABEL: &str = "Sort: id";
 
 pub const JOB_LOADING_ISSUES: &str = "Loading issues";
 pub const JOB_OPENING_ISSUE: &str = "Opening issue";
+pub const JOB_LOADING_PROVIDER_ISSUES: &str = "Loading provider issues";
+pub const JOB_OPENING_PROVIDER_ISSUE: &str = "Opening provider issue";
 pub const JOB_LINKING_ISSUES: &str = "Linking issue tracker";
 pub const JOB_STARTING_ISSUE_WORK: &str = "Creating issue branch";
 pub const ISSUES_LOAD_FAILED: &str = "Could not load tracker issues";
 pub const ISSUE_OPEN_FAILED: &str = "Could not open the issue";
+pub const ISSUES_PROVIDER_LOAD_FAILED: &str = "Could not load provider issues";
+pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe issue address";
 pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
 pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";
@@ -53,6 +58,8 @@ pub fn issues_failure_field(path: &str) -> String {
 pub const ISSUE_DETAILS: &str = "Details";
 pub const ISSUE_DETAILS_CLOSE: &str = "Close details";
 pub const ISSUES_SOURCE_ALL: &str = "All sources";
+pub const ISSUES_SOURCE_GITHUB: &str = "GitHub";
+pub const ISSUES_SOURCE_GITLAB: &str = "GitLab";
 pub const ISSUES_SOURCE_YOUTRACK: &str = "YouTrack";
 pub const ISSUES_SOURCE_JIRA: &str = "Jira";
 pub const ISSUES_SOURCE_UNKNOWN: &str = "Unknown source";

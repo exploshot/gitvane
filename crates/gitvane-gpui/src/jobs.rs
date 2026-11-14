@@ -168,6 +168,9 @@ impl BackgroundJobs {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let job = self.job_mut(id)?;
+        if job.stage == JobStage::Queued {
+            job.started_at = Instant::now();
+        }
         job.stage = JobStage::Running;
         job.completed = completed;
         job.total = total;

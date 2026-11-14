@@ -6,7 +6,7 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 use crate::copy;
 
 const RELATIVE_NOW_SECONDS: i64 = 45;
-const SECONDS_PER_MINUTE: i64 = 60;
+pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
 const SECONDS_PER_HOUR: i64 = 3_600;
 const SECONDS_PER_DAY: i64 = 86_400;
 const RELATIVE_UNITS: [(i64, i64, &str); 3] = [

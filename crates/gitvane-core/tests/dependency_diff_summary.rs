@@ -54,6 +54,7 @@ fn diff_summary_counts_the_dependencies_a_manifest_commit_adds() {
     assert!(!summary.online);
     let changed = summary.files.iter().find(|file| file.path == MANIFEST).expect("manifest row");
     assert_eq!(changed.dependencies, 1);
+    assert_eq!(summary.insights.len(), changed.dependencies);
     assert!(changed.status.is_some());
     let untouched =
         summary.files.iter().find(|file| file.path == UNTOUCHED_MANIFEST).expect("untouched row");

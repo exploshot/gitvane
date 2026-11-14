@@ -57,6 +57,10 @@ pub const MENU_REASON_NOT_LINEAR: &str = "Needs a single-parent commit";
 pub const MENU_REASON_ROOT_COMMIT: &str = "A root commit has no parent";
 pub const MENU_REASON_OUTSIDE_HEAD: &str =
     "This commit is not reachable from the current checked-out branch.";
+pub const MENU_REASON_INSPECTING: &str = "Checking this commit";
+pub const MENU_REASON_INSPECT_FAILED: &str = "This commit could not be checked";
+pub const MENU_REASON_NO_OLDER_NEIGHBOR: &str = "There is no older commit to move below";
+pub const CONTEXT_INSPECT_FAILED: &str = "Could not check the commit";
 pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
 
 pub const PROMPT_RENAME: &str = "New branch name";
@@ -117,8 +121,6 @@ pub const CONFIRM_WARNING_RESET_HARD: &str =
 pub const CONFIRM_WARNING_DROP_COMMIT: &str = "History is rewritten without this commit.";
 pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes this commit.";
 pub const CONFIRM_WARNING_DROP_STASH: &str = "The stash entry is deleted permanently.";
-pub const CONFIRM_WARNING_PURGE_HISTORY: &str =
-    "This opens the history purge, which rewrites commits to remove the file.";
 pub const CONFIRM_WARNING_GENERIC: &str = "This action changes the repository.";
 
 pub fn parent_choice(number: usize, short_sha: &str, summary: Option<&str>) -> String {

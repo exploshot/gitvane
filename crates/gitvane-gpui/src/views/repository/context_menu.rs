@@ -18,8 +18,9 @@ use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
 use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
-    CommandAction, ContextAction, ContextEffect, ContextTarget, IssueTarget, IssuesAction,
-    ManagementAction, ManagementTab, apply_patch_plan, items as context_items,
+    CommandAction, CommitInspection, ContextAction, ContextEffect, ContextItem, ContextTarget,
+    IssueTarget, IssuesAction, ManagementAction, ManagementTab, apply_patch_plan,
+    items as context_items,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -78,14 +79,11 @@ impl RepositoryView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let head = self.context_head();
         let target = self
             .graph
             .detail(sha)
             .map(|(node, _)| ContextTarget::Commit {
-                outside_head: head
-                    .as_ref()
-                    .is_some_and(|head| self.graph.excludes_ancestor(&head.target_sha, sha)),
+                inspection: CommitInspection::Inspecting,
                 sha: sha.to_owned(),
                 parents: (1..)
                     .zip(&node.parents)
@@ -95,7 +93,37 @@ impl RepositoryView {
                 body: node.body.clone(),
             })
             .ok_or(copy::REFUSAL_COMMIT_UNKNOWN);
+        let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
+        if opened {
+            self.inspect_commit_target(sha.to_owned(), cx);
+        }
+    }
+
+    fn inspect_commit_target(&mut self, sha: String, cx: &mut Context<Self>) {
+        let generation = self.context.generation();
+        let inspecting = self.runtime.inspect_context_target(self.path.clone(), sha);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = inspecting.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    let inspection = match outcome {
+                        Ok(state) => CommitInspection::Ready(state),
+                        Err(error) => {
+                            if generation == view.context.generation() {
+                                view.messages.update(cx, |messages, cx| {
+                                    messages.push_error(copy::CONTEXT_INSPECT_FAILED, &error, cx)
+                                });
+                            }
+                            CommitInspection::Failed
+                        }
+                    };
+                    view.context.resolve_inspection(generation, inspection);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn parent_choice(&self, number: usize, parent: &str) -> String {
@@ -379,9 +407,12 @@ impl RepositoryView {
         };
         let items = context_items(target, data.head_branch());
         let registry = cx.global::<ShortcutRegistry>();
-        let shortcuts: Vec<Option<SharedString>> = items
-            .iter()
-            .map(|item| item.command.shortcut_id().and_then(|id| registry.chord_label(id)))
+        let items: Vec<(ContextItem, Option<SharedString>)> = items
+            .into_iter()
+            .map(|item| {
+                let chord = item.command.shortcut_id().and_then(|id| registry.chord_label(id));
+                (item, chord)
+            })
             .collect();
         if self.context_focus_pending {
             window.focus(&self.context_focus, cx);
@@ -440,7 +471,6 @@ impl RepositoryView {
             field => Some(context_menu(
                 &ContextMenuView {
                     items: &items,
-                    shortcuts: &shortcuts,
                     mainlines: self.context.mainline_choices(),
                     position: self.context_position,
                 },

@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -600,24 +600,6 @@ impl GraphModel {
 
     pub fn index_of(&self, sha: &str) -> Option<usize> {
         self.rows.index_of(sha)
-    }
-
-    pub fn excludes_ancestor(&self, head: &str, sha: &str) -> bool {
-        let mut seen = HashSet::new();
-        let mut pending = vec![head];
-        while let Some(current) = pending.pop() {
-            if current == sha {
-                return false;
-            }
-            if !seen.insert(current) {
-                continue;
-            }
-            match self.detail(current) {
-                Some((node, _)) => pending.extend(node.parents.iter().map(String::as_str)),
-                None => return false,
-            }
-        }
-        true
     }
 
     pub fn range(&self, from: &str, to: &str) -> Option<Vec<String>> {

@@ -25,6 +25,7 @@ use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
+use shared_types::ContextTargetState;
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
@@ -834,6 +835,20 @@ impl RepositoryRuntime {
                 })
             })
             .await
+        })
+    }
+
+    pub fn inspect_context_target(
+        &self,
+        path: PathBuf,
+        commit_oid: String,
+    ) -> RuntimeFuture<ContextTargetState> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::ContextTarget { commit_oid, branch_name: None })
+                .await?
+                .into_context_target()
         })
     }
 

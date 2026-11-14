@@ -11,8 +11,8 @@ use crate::element_ids::{
     pull_request_filter_id, pull_request_filter_selector,
 };
 use crate::model::{
-    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
-    PullRequestRowView, filter_label,
+    FilterChipTarget, FilterCounts, PullRequestCardState, PullRequestCardView,
+    PullRequestGroupView, PullRequestRowView, filter_label,
 };
 use crate::molecules::{DropdownAlign, dropdown_host, pull_request_row};
 use crate::theme;
@@ -58,17 +58,24 @@ fn group(
 
 fn filter_tabs(
     active: DashboardPullRequestFilter,
+    counts: FilterCounts,
     on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
 ) -> Div {
     div().flex().gap_2().children(DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
         let selector = pull_request_filter_selector(filter);
         let handler = on_filter(filter);
-        div().debug_selector(move || selector).child(action_button(
-            pull_request_filter_id(filter),
-            filter_label(filter),
-            filter != active,
-            move |event, window, cx| handler(event, window, cx),
-        ))
+        div()
+            .debug_selector(move || selector)
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(action_button(
+                pull_request_filter_id(filter),
+                filter_label(filter),
+                filter != active,
+                move |event, window, cx| handler(event, window, cx),
+            ))
+            .child(count_badge(counts.of(filter).to_string()))
     }))
 }
 
@@ -103,7 +110,7 @@ fn ready(view: &PullRequestCardView, handlers: &PullRequestCardHandlers<'_>) -> 
         .flex()
         .flex_col()
         .gap_3()
-        .child(filter_tabs(view.filter, handlers.on_filter))
+        .child(filter_tabs(view.filter, view.counts, handlers.on_filter))
         .children((!view.chips.is_empty()).then(|| chips(view, handlers.on_chip)))
         .children(view.groups.iter().map(|view| group(view, handlers.on_row)))
         .children(filtered_empty.then(|| {

@@ -678,6 +678,17 @@ fn truncated_git_output(value: &str, limit: usize) -> (String, bool) {
     (value[..end].to_owned(), end < value.len())
 }
 
+fn redacted_git_output(value: &str, cap: usize, host_paths: &HostPaths) -> (String, bool) {
+    let margin = host_paths.longest_needle_bytes();
+    let (window, precut) = truncated_git_output(value, cap.saturating_add(margin));
+    let mut redacted = host_paths.redact(&window);
+    if precut {
+        redacted = truncated_git_output(&redacted, redacted.len().saturating_sub(margin)).0;
+    }
+    let (output, capped) = truncated_git_output(&redacted, cap);
+    (output, precut || capped)
+}
+
 fn failure(
     method: RpcMethod,
     error: Error,
@@ -701,10 +712,8 @@ fn failure(
             response_bytes.saturating_sub(GIT_EXIT_ENVELOPE_RESERVE_BYTES)
                 / (GIT_EXIT_STREAM_COUNT * JSON_ESCAPE_EXPANSION),
         );
-        let (stdout, stdout_truncated) =
-            truncated_git_output(&host_paths.redact(stdout), stream_cap);
-        let (stderr, stderr_truncated) =
-            truncated_git_output(&host_paths.redact(stderr), stream_cap);
+        let (stdout, stdout_truncated) = redacted_git_output(stdout, stream_cap, host_paths);
+        let (stderr, stderr_truncated) = redacted_git_output(stderr, stream_cap, host_paths);
         return Ok(RpcFailure {
             code: RpcFailureCode::GitExit,
             message: ProtocolText::try_from(GIT_COMMAND_FAILED.to_owned())?,
@@ -738,7 +747,7 @@ fn failure(
     // see NGG-243
     if let Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id } = &error {
         let refusal = RemoteOccupiedRefusal {
-            worktree: host_paths.relative_worktree(worktree_path)?,
+            worktree: host_paths.relative_worktree(worktree_path),
             owner: owner.clone(),
             task_id: task_id.clone(),
         };

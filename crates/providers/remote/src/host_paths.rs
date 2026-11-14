@@ -1,13 +1,13 @@
 use crate::connection::transport;
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::remote_catalog::RepositoryGrants;
 use std::cmp::Reverse;
 use std::env::VarError;
-use std::io::ErrorKind;
 use std::path::Path;
 
 const REDACTED_REPOSITORY: &str = "<repository>";
 const REDACTED_HOME: &str = "<home>";
+const REDACTED_WORKTREE: &str = "<worktree>";
 const HOME_VARIABLE: &str = "HOME";
 const PATH_SEPARATOR: char = '/';
 
@@ -21,16 +21,36 @@ fn root_form(path: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn canonical_root(path: &str) -> Result<Option<String>> {
-    match std::fs::canonicalize(path) {
-        Ok(canonical) => canonical
-            .into_os_string()
-            .into_string()
-            .map(|text| root_form(&text))
-            .map_err(|_| transport("repository root is not valid UTF-8")),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(transport("repository root canonicalisation failed")),
+fn canonical_root(path: &str) -> Option<String> {
+    std::fs::canonicalize(path)
+        .ok()
+        .and_then(|canonical| canonical.into_os_string().into_string().ok())
+        .and_then(|text| root_form(&text))
+}
+
+fn continues_component(character: char) -> bool {
+    character.is_alphanumeric() || character == '_' || character == '-'
+}
+
+fn redact_path(text: &str, needle: &str, replacement: &str, strip_separator: bool) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (start, _) in text.match_indices(needle) {
+        let end = start + needle.len();
+        let next = text[end..].chars().next();
+        if next.is_some_and(continues_component) {
+            continue;
+        }
+        redacted.push_str(&text[cursor..start]);
+        if strip_separator && next == Some(PATH_SEPARATOR) {
+            cursor = end + PATH_SEPARATOR.len_utf8();
+        } else {
+            redacted.push_str(replacement);
+            cursor = end;
+        }
     }
+    redacted.push_str(&text[cursor..]);
+    redacted
 }
 
 fn host_home() -> Result<Option<String>> {
@@ -46,7 +66,7 @@ impl HostPaths {
         let mut roots = Vec::new();
         for repository in &catalog.repositories {
             roots.extend(root_form(&repository.repository_path));
-            roots.extend(canonical_root(&repository.repository_path)?);
+            roots.extend(canonical_root(&repository.repository_path));
         }
         roots.sort_by(|left, right| {
             Reverse(left.len()).cmp(&Reverse(right.len())).then(left.cmp(right))
@@ -55,33 +75,31 @@ impl HostPaths {
         Ok(Self { roots, home: host_home()? })
     }
 
+    pub(crate) fn longest_needle_bytes(&self) -> usize {
+        self.roots.iter().chain(&self.home).map(String::len).fold(0, usize::max)
+    }
+
     pub(crate) fn redact(&self, text: &str) -> String {
         let mut redacted = text.to_owned();
         for root in &self.roots {
-            redacted = redacted
-                .replace(&format!("{root}{PATH_SEPARATOR}"), "")
-                .replace(root.as_str(), REDACTED_REPOSITORY);
+            redacted = redact_path(&redacted, root, REDACTED_REPOSITORY, true);
         }
         match &self.home {
-            Some(home) => redacted.replace(home.as_str(), REDACTED_HOME),
+            Some(home) => redact_path(&redacted, home, REDACTED_HOME, false),
             None => redacted,
         }
     }
 
-    pub(crate) fn relative_worktree(&self, worktree: &str) -> Result<String> {
+    pub(crate) fn relative_worktree(&self, worktree: &str) -> String {
         let path = Path::new(worktree);
         let below_root = self
             .roots
             .iter()
             .find_map(|root| path.strip_prefix(root).ok())
             .filter(|relative| !relative.as_os_str().is_empty());
-        below_root
-            .or_else(|| path.file_name().map(Path::new))
-            .ok_or_else(|| transport("occupied worktree path has no final component"))?
-            .to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| Error::RemoteTransport {
-                reason: "occupied worktree path is not valid UTF-8",
-            })
+        match below_root.or_else(|| path.file_name().map(Path::new)).and_then(Path::to_str) {
+            Some(shown) => shown.to_owned(),
+            None => REDACTED_WORKTREE.to_owned(),
+        }
     }
 }

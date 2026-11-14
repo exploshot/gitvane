@@ -621,9 +621,7 @@ fn lease_blocker(
     failed: &workspace_runtime::branch_hygiene::BranchCleanupFailure<Failure>,
 ) -> Option<String> {
     match &failed.error {
-        Failure::Local(shared_errors::Error::WorktreeOccupiedByAgent { worktree_path, .. })
-            if failed.worktree_path.as_ref() == Some(worktree_path) =>
-        {
+        Failure::Local(shared_errors::Error::WorktreeOccupiedByAgent { .. }) => {
             Some(failed.error.message())
         }
         Failure::Local(shared_errors::Error::RepositoryLeaseBusy) => {

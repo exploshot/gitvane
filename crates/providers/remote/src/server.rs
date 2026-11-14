@@ -48,6 +48,7 @@ use crate::connection::{
     self, AuthSecret, Cancellation, ENDPOINT, HANDSHAKE_TIMEOUT, Heartbeat, HeartbeatTick,
     REQUEST_BUFFER_COPIES, Socket, TICK, TransportLimits, send, transport,
 };
+use crate::host_paths::HostPaths;
 
 const READ_CANCELLATION_GRACE: Duration = Duration::from_millis(250);
 #[derive(Default)]
@@ -391,6 +392,7 @@ impl<H: ReadHandler> RemoteServer<H> {
         catalog: RepositoryGrants,
         streams: Streams,
     ) -> Result<()> {
+        let host_paths = Arc::new(HostPaths::from_catalog(&catalog)?);
         type Validated = (RepositoryInvalidation, Arc<dyn Fn() -> Result<()> + Send + Sync>);
         let Streams { events, progress, workers } = streams;
         let event_failure = match &events {
@@ -550,7 +552,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id: request.id, grant_id: request.grant_id.clone(),
-                                                    error: failure(request.method, Error::RemoteRequestCapacityBusy, self.limits.response_bytes)?,
+                                                    error: failure(request.method, Error::RemoteRequestCapacityBusy, self.limits.response_bytes, &host_paths)?,
                                                 });
                                                 send(&mut socket, connection::message(binding.encode_response(&response, &request)?)?).await?;
                                                 continue;
@@ -571,6 +573,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                         let response_bytes = self.limits.response_bytes;
                                         let completed = completed.clone();
                                         let client_version = client_version.clone();
+                                        let task_host_paths = Arc::clone(&host_paths);
                                         let daemon_version = welcome.daemon_version.clone();
                                         let task = tokio::spawn(async move {
                                             let id = request.id;
@@ -596,7 +599,7 @@ impl<H: ReadHandler> RemoteServer<H> {
                                                     jsonrpc: JsonRpcVersion::V2, protocol_version: request.protocol_version,
                                                     session_id: request.session_id.clone(), incarnation: request.incarnation.clone(),
                                                     id, grant_id: request.grant_id.clone(),
-                                                    error: failure(request.method, workspace_runtime::database_compatibility::daemon_database_error(error, &client_version, &daemon_version), response_bytes)?,
+                                                    error: failure(request.method, workspace_runtime::database_compatibility::daemon_database_error(error, &client_version, &daemon_version), response_bytes, &task_host_paths)?,
                                                 }),
                                             };
                                             let response = codec.encode_response(&response, &request);
@@ -675,7 +678,12 @@ fn truncated_git_output(value: &str, limit: usize) -> (String, bool) {
     (value[..end].to_owned(), end < value.len())
 }
 
-fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<RpcFailure> {
+fn failure(
+    method: RpcMethod,
+    error: Error,
+    response_bytes: usize,
+    host_paths: &HostPaths,
+) -> Result<RpcFailure> {
     if method == RpcMethod::RepositoryTransport && matches!(&error, Error::MissingCredential { .. })
     {
         return Ok(RpcFailure {
@@ -693,8 +701,10 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
             response_bytes.saturating_sub(GIT_EXIT_ENVELOPE_RESERVE_BYTES)
                 / (GIT_EXIT_STREAM_COUNT * JSON_ESCAPE_EXPANSION),
         );
-        let (stdout, stdout_truncated) = truncated_git_output(stdout, stream_cap);
-        let (stderr, stderr_truncated) = truncated_git_output(stderr, stream_cap);
+        let (stdout, stdout_truncated) =
+            truncated_git_output(&host_paths.redact(stdout), stream_cap);
+        let (stderr, stderr_truncated) =
+            truncated_git_output(&host_paths.redact(stderr), stream_cap);
         return Ok(RpcFailure {
             code: RpcFailureCode::GitExit,
             message: ProtocolText::try_from(GIT_COMMAND_FAILED.to_owned())?,
@@ -728,7 +738,7 @@ fn failure(method: RpcMethod, error: Error, response_bytes: usize) -> Result<Rpc
     // see NGG-243
     if let Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id } = &error {
         let refusal = RemoteOccupiedRefusal {
-            worktree: worktree_path.clone(),
+            worktree: host_paths.relative_worktree(worktree_path)?,
             owner: owner.clone(),
             task_id: task_id.clone(),
         };

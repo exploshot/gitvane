@@ -59,6 +59,8 @@ const SCRIPTED_INCARNATION: &str = "scripted-incarnation";
 const SCRIPTED_VERSION: &str = "scripted-version";
 const AFTER_TERMINAL_READ_VALUE: u32 = 2;
 const GRANT: &str = "fixture-grant-one";
+const HOST_REPOSITORY_ROOT: &str = "/fixture/repository";
+const HOST_WORKTREE_RELATIVE: &str = "worktrees/feature";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
 const HIGHER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
@@ -85,6 +87,8 @@ enum Operation {
     DatabaseNewer { value: u32 },
     OldDatabaseNewer { value: u32 },
     UncertainMutation { value: u32 },
+    GitExitMutation { value: u32 },
+    OccupiedMutation { value: u32 },
     UncertainTransport { value: u32 },
     Padded { value: u32, padding: String },
     PaddedMutation { padding: String },
@@ -118,7 +122,9 @@ impl RpcOperation for Operation {
             | Self::RefusedMutation { .. }
             | Self::InvalidMutation { .. }
             | Self::DatabaseNewer { .. }
-            | Self::OldDatabaseNewer { .. } => RpcMethod::RepositoryMutation,
+            | Self::OldDatabaseNewer { .. }
+            | Self::GitExitMutation { .. }
+            | Self::OccupiedMutation { .. } => RpcMethod::RepositoryMutation,
             Self::PaddedMutation { .. } => RpcMethod::RepositoryMutation,
             Self::UncertainMutation { .. } => RpcMethod::RepositoryMutation,
             Self::UncertainTransport { .. } => RpcMethod::RepositoryTransport,
@@ -175,6 +181,8 @@ impl ReadHandler for Handler {
             | Operation::DatabaseNewer { value }
             | Operation::OldDatabaseNewer { value }
             | Operation::UncertainMutation { value }
+            | Operation::GitExitMutation { value }
+            | Operation::OccupiedMutation { value }
             | Operation::UncertainTransport { value }
             | Operation::Padded { value, .. } => value == result,
             Operation::PaddedMutation { padding } => padding.len() == *result as usize,
@@ -209,6 +217,21 @@ impl ReadHandler for Handler {
                     message:
                         "gv is older than the database schema (found version 126, expected 125)"
                             .to_owned(),
+                });
+            }
+            Operation::GitExitMutation { .. } => {
+                return Err(Error::GitExit {
+                    operation: "fixture",
+                    exit_code: 128,
+                    stdout: String::new(),
+                    stderr: format!("fatal: cannot lock {HOST_REPOSITORY_ROOT}/.git/index.lock"),
+                });
+            }
+            Operation::OccupiedMutation { .. } => {
+                return Err(Error::WorktreeOccupiedByAgent {
+                    worktree_path: format!("{HOST_REPOSITORY_ROOT}/{HOST_WORKTREE_RELATIVE}"),
+                    owner: "remote:fixture-owner".to_owned(),
+                    task_id: "occupying-task".to_owned(),
                 });
             }
             Operation::UncertainMutation { .. } | Operation::UncertainTransport { .. } => {
@@ -485,7 +508,7 @@ async fn scripted_handshake(
         repositories: vec![GrantedRepository {
             grant_id: grant()?,
             label: ProtocolText::try_from("Scripted repository".to_owned())?,
-            repository_path: "/fixture/repository".to_owned(),
+            repository_path: HOST_REPOSITORY_ROOT.to_owned(),
         }],
     };
     catalog.validate()?;
@@ -2411,6 +2434,50 @@ async fn remote_mutation_preserves_missing_mainline_refusal() -> TestResult {
         failure.error.message.as_str(),
         format!("commit {:040x} is a merge but no -m option was given", 7)
     );
+    client.close().await?;
+    timeout(WAIT, task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_git_exit_and_occupied_refusal_carry_no_host_path() -> TestResult {
+    let server = Arc::new(RemoteServer::new(
+        EventHandler {
+            reads: Handler(Arc::new(State::default())),
+            events: std::sync::Mutex::new(None),
+        },
+        AuthSecret::from_bytes([7; 32]),
+        RemoteIncarnationId::try_from("fixture-incarnation".to_owned())?,
+        ProtocolText::try_from("fixture".to_owned())?,
+        limits(),
+    )?);
+    let (stream, task) = pair(server).await?;
+    let client = RemoteClient::<Operation, u32>::connect_private_stream(
+        stream,
+        &AuthSecret::from_bytes([7; 32]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let RpcResponse::Failure(git) =
+        client.request(grant()?, Operation::GitExitMutation { value: 1 }).await?
+    else {
+        panic!("a failing git exit must fail");
+    };
+    let RpcResponse::Failure(occupied) =
+        client.request(grant()?, Operation::OccupiedMutation { value: 2 }).await?
+    else {
+        panic!("an occupied worktree must refuse");
+    };
+    let exit = git.error.git_exit.as_ref().ok_or("missing git exit")?;
+    assert!(!exit.stderr.is_empty());
+    assert!(exit.stderr.contains(".git/index.lock"));
+    let refusal = occupied.error.data.as_ref().ok_or("missing occupied payload")?;
+    assert_eq!(refusal.worktree, HOST_WORKTREE_RELATIVE);
+    for failure in [&git, &occupied] {
+        let wire = serde_json::to_string(&failure.error)?;
+        assert!(!wire.contains(HOST_REPOSITORY_ROOT), "{wire}");
+    }
     client.close().await?;
     timeout(WAIT, task).await???;
     Ok(())

@@ -5,6 +5,7 @@ pub use host_credentials::HostSshAgent;
 
 mod client;
 mod connection;
+mod host_paths;
 mod server;
 
 pub use client::{RemoteClient, shutdown_driver};

@@ -193,7 +193,7 @@ fn number_bounds_clamp_in_both_directions() {
         .iter()
         .filter_map(|descriptor| match descriptor.kind {
             SettingKind::Number { min, max, step, unit } => {
-                Some(NumberBounds { min, max, step, unit })
+                Some(NumberBounds { min, max, step, unit, default: min })
             }
             _ => None,
         })

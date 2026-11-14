@@ -91,6 +91,7 @@ pub struct NumberBounds {
     pub max: u64,
     pub step: u64,
     pub unit: NumberUnit,
+    pub default: u64,
 }
 
 impl NumberBounds {
@@ -217,6 +218,12 @@ fn pointer(key: &str) -> String {
     format!("{POINTER_SEPARATOR}{}", key.replace(KEY_SEPARATOR, POINTER_SEPARATOR))
 }
 
+fn default_number(key: &'static str) -> Result<u64> {
+    lookup(&json(&AppSettings::default())?, key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| refusal(key, SettingsEditRejection::StoredNumberInvalid))
+}
+
 fn display(descriptor: &SettingDescriptor, value: Option<&Value>) -> Result<SettingDisplay> {
     let key = descriptor.key;
     match (descriptor.kind, value) {
@@ -231,11 +238,13 @@ fn display(descriptor: &SettingDescriptor, value: Option<&Value>) -> Result<Sett
         }
         (SettingKind::Number { min, max, step, unit }, Some(Value::Number(number))) => number
             .as_u64()
-            .map(|value| SettingDisplay::Number {
-                value,
-                bounds: NumberBounds { min, max, step, unit },
-            })
-            .ok_or_else(|| refusal(key, SettingsEditRejection::StoredNumberInvalid)),
+            .ok_or_else(|| refusal(key, SettingsEditRejection::StoredNumberInvalid))
+            .and_then(|value| {
+                Ok(SettingDisplay::Number {
+                    value,
+                    bounds: NumberBounds { min, max, step, unit, default: default_number(key)? },
+                })
+            }),
         (SettingKind::Text, Some(Value::String(text))) => Ok(SettingDisplay::Text(text.clone())),
         (SettingKind::Text, Some(Value::Null)) => Ok(SettingDisplay::Text(String::new())),
         (SettingKind::Bindings, Some(value)) => stored(key, value).map(SettingDisplay::Bindings),

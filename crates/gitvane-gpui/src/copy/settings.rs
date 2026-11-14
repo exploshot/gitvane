@@ -34,6 +34,7 @@ pub const SETTINGS_RULE_PLACEHOLDER: &str = "Add: kind source => derived";
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_ARROW: &str = "=>";
 pub const SETTINGS_RULE_NONE: &str = "No rules";
+pub const SETTINGS_NUMBER_DEFAULT: &str = "Reset to default";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
 
 pub fn number_rejection(reason: &str, text: &str, range: &str) -> String {

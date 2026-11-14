@@ -6,6 +6,8 @@ use crate::copy;
 use crate::model::ManagedPage;
 use crate::theme::AppearanceDraft;
 use shared_errors::{Error, Result, SettingsEditRejection};
+use shared_types::AgentSettingsStatus;
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
 };
@@ -15,7 +17,18 @@ use workspace_runtime::signing_rows::SigningRow;
 pub const ACCENT_KEY: &str = "appearance.accent";
 pub const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
 pub const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
+const MICRO_VM_ONLY_KEYS: [&str; 4] = [
+    "sandboxing.networkPolicy",
+    "sandboxing.cpuCount",
+    "sandboxing.memoryBytes",
+    "sandboxing.outputBytes",
+];
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
+
+pub fn setting_enabled(key: &str, status: Option<&AgentSettingsStatus>) -> bool {
+    !MICRO_VM_ONLY_KEYS.contains(&key)
+        || status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPage {

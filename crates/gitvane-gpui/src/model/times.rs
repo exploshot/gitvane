@@ -8,8 +8,8 @@ use crate::copy;
 
 const RELATIVE_NOW_SECONDS: i64 = 45;
 pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
-const SECONDS_PER_HOUR: i64 = 3_600;
-const SECONDS_PER_DAY: i64 = 86_400;
+pub(crate) const SECONDS_PER_HOUR: i64 = 3_600;
+pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
 const RELATIVE_UNITS: [(i64, i64, &str); 3] = [
     (SECONDS_PER_MINUTE, 1, "s"),
     (SECONDS_PER_HOUR, SECONDS_PER_MINUTE, "m"),

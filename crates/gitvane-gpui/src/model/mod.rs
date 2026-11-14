@@ -106,6 +106,7 @@ pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
+    commit_prefix,
 };
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,

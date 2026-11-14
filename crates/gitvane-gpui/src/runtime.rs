@@ -1623,6 +1623,16 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn message_insights(&self, path: PathBuf) -> RuntimeFuture<shared_types::MessageInsights> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::MessageInsights { message: None })
+                .await?
+                .into_message_insights()
+        })
+    }
+
     pub fn changelog(
         &self,
         path: PathBuf,

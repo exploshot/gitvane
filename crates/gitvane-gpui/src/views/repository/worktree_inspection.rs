@@ -130,6 +130,7 @@ impl RepositoryView {
         let target = PathBuf::from(path);
         if target == self.path {
             self.close_inspection();
+            self.refresh_amend_notices(cx);
             self.select_working(0, cx);
             return true;
         }

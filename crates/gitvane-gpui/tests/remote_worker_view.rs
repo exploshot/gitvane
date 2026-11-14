@@ -1315,6 +1315,7 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
                 RepositoryEvent::Open(path) => format!("open:{}", path.display()),
                 RepositoryEvent::OpenSubmodule(path) => format!("submodule:{}", path.display()),
                 RepositoryEvent::OpenDependencySettings => "dependency-settings".to_owned(),
+                RepositoryEvent::RemoveRecent(path) => format!("remove:{path}"),
             };
             seen.borrow_mut().push(entry);
         })

@@ -93,9 +93,7 @@ pub const TAB_CLOSE_PREFIX: &str = "Close ";
 pub const TAB_LOCAL: &str = "Local";
 pub const TAB_UNAVAILABLE: &str = "Unavailable";
 pub const TAB_RESTORING: &str = "Restoring";
-pub const TAB_RESTORING_BODY: &str = "Access to this repository is being restored.";
-pub const TAB_UNAVAILABLE_BODY: &str =
-    "This repository could not be opened. Close the tab or restore the folder.";
+pub const TAB_UNAVAILABLE_BODY: &str = "This repository could not be opened.";
 pub const WINDOW_MINIMIZE: &str = "Minimize window";
 pub const WINDOW_MAXIMIZE: &str = "Maximize window";
 pub const WINDOW_RESTORE: &str = "Restore window";

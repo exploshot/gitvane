@@ -1201,10 +1201,6 @@ pub fn source_field_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SOURCE_FIELD_PREFIX}{slug}"))
 }
 
-pub fn local_pull_request_field_id(index: usize) -> SharedString {
-    SharedString::from(format!("{REPO_PR_LOCAL_FIELD_PREFIX}{index}"))
-}
-
 pub fn repo_pr_state_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_STATE_PREFIX}{index}"))
 }
@@ -1541,7 +1537,7 @@ pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_SORT_ID: &str = "repo-pr-sort";
-pub const REPO_PR_SHOW_ALL_STATES_ID: &str = "repo-pr-show-all-states";
+pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";
 pub const REPO_PR_LOCAL_HEAD_ID: &str = "repo-pr-local-head";
@@ -1554,7 +1550,6 @@ pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";
 pub const REPO_PR_ROW_PREFIX: &str = "repo-pr-";
 pub const REPO_PR_LOCAL_CREATE_ID: &str = "repo-pr-local-create";
 pub const REPO_PR_LOCAL_FORM_SELECTOR: &str = "repo-pr-local-form";
-const REPO_PR_LOCAL_FIELD_PREFIX: &str = "repo-pr-local-field-";
 pub const PR_SHOW_ALL_ID: &str = "pr-show-all";
 pub const PR_SHOW_ALL_SELECTOR: &str = "pr-show-all";
 pub const REPO_PR_LOCAL_CREATE_SELECTOR: &str = "repo-pr-local-create";

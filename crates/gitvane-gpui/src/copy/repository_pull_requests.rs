@@ -88,7 +88,6 @@ pub const REPO_PR_STATE_ALL: &str = "All";
 pub const REPO_PR_SORT_NUMBER_DESC: &str = "Sort: Newest number";
 pub const REPO_PR_SORT_NUMBER_ASC: &str = "Sort: Oldest number";
 pub const REPO_PR_SORT_TITLE_ASC: &str = "Sort: Title A-Z";
-pub const REPO_PR_SHOW_ALL_STATES: &str = "Show all states";
 pub const REPO_PR_FILTERED_OUT: &str = "No pull requests match your search.";
 pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
     "Clear the search field or choose a different filter.";
@@ -99,7 +98,8 @@ pub const REPO_PR_NO_REVIEWERS: &str = "No reviewers";
 pub const REPO_PR_REVIEWERS_PREFIX: &str = "Reviewers: ";
 pub const REPO_PR_REVIEWERS_SEPARATOR: &str = ", ";
 pub const REPO_PR_STATE_FILTERED_OUT: &str = "No pull requests in this state.";
-pub const REPO_PR_STATE_FILTERED_OUT_DETAIL: &str = "Show all states to see every pull request.";
+
+pub const REPO_PR_NO_LOCAL_BRANCHES: &str = "No local branches";
 
 pub fn repo_pr_synced(ago: &str) -> String {
     format!("Synced {ago}")

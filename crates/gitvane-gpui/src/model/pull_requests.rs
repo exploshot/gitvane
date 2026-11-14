@@ -102,6 +102,7 @@ pub struct PullRequestRowDetail {
     pub branches: Option<String>,
     pub labels: Option<Vec<String>>,
     pub reviewers: Option<Vec<String>>,
+    pub decision: Option<PillView>,
     pub description: Option<String>,
 }
 

@@ -234,6 +234,7 @@ async fn refused_with(status: u16) {
     let loaded = load_repository_pull_requests(
         &fixture.environment,
         fixture.repository.path().to_path_buf(),
+        None,
     )
     .await
     .expect("not visible is not an error");
@@ -253,6 +254,7 @@ async fn failed_with(answer: RepositoryAnswer) -> Error {
     let error = load_repository_pull_requests(
         &fixture.environment,
         fixture.repository.path().to_path_buf(),
+        None,
     )
     .await
     .expect_err("a provider failure propagates");
@@ -322,6 +324,7 @@ async fn an_account_outside_the_session_is_not_asked_about_the_candidate() {
     let loaded = load_repository_pull_requests(
         &fixture.environment,
         fixture.repository.path().to_path_buf(),
+        None,
     )
     .await
     .expect("load");

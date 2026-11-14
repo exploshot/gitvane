@@ -121,6 +121,7 @@ async fn list_local(path: PathBuf) -> Result<Vec<git_engine::LocalPullRequest>> 
 async fn list_linked(
     environment: &ProviderEnvironment,
     repository: &ProviderRepository,
+    state: Option<PrQueryState>,
 ) -> Result<PrPageResponse> {
     let connection = environment.provider().connection(&repository.connection_id).await?;
     repository_identity(connection.adapter.scope(), repository)?;
@@ -134,7 +135,7 @@ async fn list_linked(
     list_cached_pull_requests_for_scope(
         environment.store(),
         scope,
-        Some(PrQueryState::Open),
+        state,
         FIRST_PAGE,
         REPOSITORY_PULL_REQUEST_PAGE_SIZE,
         &SystemClock,
@@ -146,6 +147,7 @@ async fn link_connected(
     environment: &ProviderEnvironment,
     linked: LinkedProviderRepository,
     linked_remote_id: Option<String>,
+    state: Option<PrQueryState>,
 ) -> Result<RepositoryPullRequests> {
     let listing = environment.provider().accounts().await?;
     let Some(account) =
@@ -164,7 +166,7 @@ async fn link_connected(
         },
     )
     .await?;
-    let page = list_linked(environment, &mapped.repository).await?;
+    let page = list_linked(environment, &mapped.repository, state).await?;
     Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
         repository: mapped.repository,
         stale_remote_url: mapped.stale_remote_url,
@@ -278,6 +280,7 @@ async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Disc
 async fn resolve(
     environment: &ProviderEnvironment,
     path: PathBuf,
+    state: Option<PrQueryState>,
 ) -> Result<RepositoryPullRequests> {
     let discovery = discover(environment, &path).await?;
     match plan_link(discovery.resolution) {
@@ -290,7 +293,7 @@ async fn resolve(
         LinkPlan::Local => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
         LinkPlan::Ambiguous(candidates) => Ok(RepositoryPullRequests::Ambiguous(candidates)),
         LinkPlan::Connect { repository, linked_remote_id } => {
-            link_connected(environment, repository, linked_remote_id).await
+            link_connected(environment, repository, linked_remote_id, state).await
         }
     }
 }
@@ -298,8 +301,9 @@ async fn resolve(
 pub async fn load_repository_pull_requests(
     environment: &ProviderEnvironment,
     path: PathBuf,
+    state: Option<PrQueryState>,
 ) -> Result<RepositoryPullRequests> {
-    match resolve(environment, path).await {
+    match resolve(environment, path, state).await {
         Err(error) => match unavailable_reason(&error) {
             Some(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
             None => Err(error),

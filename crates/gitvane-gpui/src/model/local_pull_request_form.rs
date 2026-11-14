@@ -11,10 +11,6 @@ pub enum LocalPullRequestField {
     Title,
 }
 
-impl LocalPullRequestField {
-    pub const ORDERED: [Self; 1] = [Self::Title];
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalPullRequestDraft {
     pub title: String,
@@ -54,10 +50,6 @@ impl LocalPullRequestForm {
     pub fn pick(&mut self, field: LocalPullRequestField, branch: String) {
         self.set_text(field, branch);
         self.menu = None;
-    }
-
-    pub fn focus_next(&mut self) {
-        self.focus.advance(&LocalPullRequestField::ORDERED);
     }
 
     pub fn text(&self, field: LocalPullRequestField) -> &str {

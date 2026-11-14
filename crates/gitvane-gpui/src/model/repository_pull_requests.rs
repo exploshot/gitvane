@@ -110,6 +110,7 @@ fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRowDetail {
         branches,
         labels,
         reviewers,
+        decision: pull_request.review_decision.map(decision_pill),
         description: display.description.clone().filter(|text| !text.trim().is_empty()),
     }
 }
@@ -156,14 +157,13 @@ impl PullRequestStateFilter {
         }
     }
 
-    fn admits(self, state: &PrQueryState) -> bool {
-        matches!(
-            (self, state),
-            (Self::All, _)
-                | (Self::Open, PrQueryState::Open)
-                | (Self::Closed, PrQueryState::Closed)
-                | (Self::Merged, PrQueryState::Merged)
-        )
+    pub fn query_state(self) -> Option<PrQueryState> {
+        match self {
+            Self::Open => Some(PrQueryState::Open),
+            Self::Closed => Some(PrQueryState::Closed),
+            Self::Merged => Some(PrQueryState::Merged),
+            Self::All => None,
+        }
     }
 }
 
@@ -203,15 +203,10 @@ pub struct PullRequestFilter {
 }
 
 impl PullRequestFilter {
-    fn matches_text(&self, row: &PullRequestRowView) -> bool {
+    fn matches(&self, row: &PullRequestRowView) -> bool {
         let needle = &self.needle;
         row.title.to_lowercase().contains(needle)
             || row.author.as_ref().is_some_and(|author| author.to_lowercase().contains(needle))
-    }
-
-    fn matches(&self, row: &PullRequestRowView) -> bool {
-        row.detail.state.as_ref().is_some_and(|state| self.state.admits(state))
-            && self.matches_text(row)
     }
 }
 
@@ -224,10 +219,10 @@ pub enum SyncIndicator {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FreshnessView {
     pub indicator: Option<SyncIndicator>,
-    pub tooltip: String,
+    pub fetched_at: Option<i64>,
 }
 
-fn freshness_view(freshness: &PrCacheFreshness, now_seconds: i64) -> FreshnessView {
+fn freshness_view(freshness: &PrCacheFreshness) -> FreshnessView {
     let (indicator, fetched_at) = match freshness {
         PrCacheFreshness::Fresh { fetched_at } => (None, Some(*fetched_at)),
         PrCacheFreshness::Stale {
@@ -237,11 +232,7 @@ fn freshness_view(freshness: &PrCacheFreshness, now_seconds: i64) -> FreshnessVi
         PrCacheFreshness::Stale { fetched_at, .. } => (Some(SyncIndicator::Failed), *fetched_at),
         PrCacheFreshness::Offline => (Some(SyncIndicator::Failed), None),
     };
-    let tooltip = match fetched_at {
-        Some(fetched) => copy::repo_pr_synced(&updated_ago(now_seconds, fetched)),
-        None => copy::REPO_PR_NEVER_SYNCED.to_owned(),
-    };
-    FreshnessView { indicator, tooltip }
+    FreshnessView { indicator, fetched_at }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,11 +244,6 @@ pub struct LinkedView {
 }
 
 impl LinkedView {
-    pub fn state_hides_rows(&self, filter: &PullRequestFilter) -> bool {
-        filter.state != PullRequestStateFilter::All
-            && self.rows.iter().any(|row| filter.matches_text(row))
-    }
-
     pub fn row(&self, number: u64) -> Option<&PullRequestRowView> {
         self.rows.iter().find(|row| row.number == number)
     }
@@ -377,9 +363,10 @@ impl RepositoryPullRequestsModel {
         self.retain_visible_selection();
     }
 
-    pub fn set_state_filter(&mut self, state: PullRequestStateFilter) {
+    pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
+        let changed = self.filter.state != state;
         self.filter.state = state;
-        self.retain_visible_selection();
+        changed
     }
 
     pub fn cycle_sort(&mut self) {
@@ -563,7 +550,7 @@ impl RepositoryPullRequestsModel {
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(LinkedView {
             rows,
-            freshness: freshness_view(&linked.page.freshness, now_seconds),
+            freshness: freshness_view(&linked.page.freshness),
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
             truncated: linked.page.truncated,
         }))

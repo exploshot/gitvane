@@ -48,6 +48,13 @@ pub fn pull_request_detail(detail: &PullRequestRowDetail, expanded: bool) -> Opt
                     })),
             )
             .children(reviewers.map(|list| meta_text(reviewers_line(list))))
+            .children(
+                detail
+                    .decision
+                    .as_ref()
+                    .filter(|_| expanded)
+                    .map(|pill| badge(pill.label.clone(), pill.tone)),
+            )
             .children(description)
     })
 }

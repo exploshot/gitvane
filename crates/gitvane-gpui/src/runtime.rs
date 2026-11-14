@@ -25,6 +25,7 @@ use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -578,10 +579,14 @@ impl RepositoryRuntime {
             .ok_or_else(|| Error::Validation { reason: PROVIDERS_UNAVAILABLE.to_owned() })
     }
 
-    pub fn repository_pull_requests(&self, path: PathBuf) -> RuntimeFuture<RepositoryPullRequests> {
+    pub fn repository_pull_requests(
+        &self,
+        path: PathBuf,
+        state: Option<PrQueryState>,
+    ) -> RuntimeFuture<RepositoryPullRequests> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            load_repository_pull_requests(&providers?.environment, path).await
+            load_repository_pull_requests(&providers?.environment, path, state).await
         })
     }
 

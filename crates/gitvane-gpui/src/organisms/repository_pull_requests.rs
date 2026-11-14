@@ -10,14 +10,14 @@ use crate::element_ids::{
     REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LOCAL_BASE_ID,
     REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_CREATE_SELECTOR,
     REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
-    REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID,
-    REPO_PR_SHOW_ALL_STATES_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_field_id,
-    local_pull_request_row_id, repo_pr_state_id,
+    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
+    REPO_PR_SEARCH_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
+    repo_pr_state_id,
 };
 use crate::model::{
     CiInsightsBody, FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm,
     LocalRowView, PreviewPanelView, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
 use crate::molecules::{
     FIELD_MIN_HEIGHT_PX, SelectState, author_chip, empty_state, labeled_input, pull_request_detail,
@@ -36,6 +36,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub local_form: &'a LocalPullRequestForm,
     pub preview: Option<&'a PreviewPanelView>,
     pub filter: &'a PullRequestFilter,
+    pub now_seconds: i64,
     pub branches: Vec<&'a str>,
 }
 
@@ -93,12 +94,19 @@ fn branch_select(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let chosen = form.text(field);
-    let value = if chosen.is_empty() { copy::REPO_PR_LOCAL_BRANCH_PLACEHOLDER } else { chosen };
+    let value = match (chosen.is_empty(), branches.is_empty()) {
+        (false, _) => chosen,
+        (true, false) => copy::REPO_PR_LOCAL_BRANCH_PLACEHOLDER,
+        (true, true) => copy::REPO_PR_NO_LOCAL_BRANCHES,
+    };
     select_row(
         selector,
         label,
         value,
-        SelectState { open: form.menu() == Some(field), enabled: !form.creating() },
+        SelectState {
+            open: form.menu() == Some(field),
+            enabled: !form.creating() && !branches.is_empty(),
+        },
         move |open| RepositoryPullRequestsAction::SetLocalMenu(open.then_some(field)),
         branches
             .iter()
@@ -140,7 +148,7 @@ fn local_form(
             on_action,
         ))
         .child(labeled_input(
-            local_pull_request_field_id(0),
+            REPO_PR_LOCAL_TITLE_ID,
             copy::REPO_PR_LOCAL_TITLE_FIELD,
             form.text(LocalPullRequestField::Title),
             copy::REPO_PR_LOCAL_TITLE_PLACEHOLDER,
@@ -237,32 +245,6 @@ fn filter_toolbar(filter: &PullRequestFilter, on_action: &RepositoryPullRequests
         )
 }
 
-fn filtered_out(
-    view: &LinkedView,
-    filter: &PullRequestFilter,
-    on_action: &RepositoryPullRequestsHandler,
-) -> Div {
-    let state_hides = view.state_hides_rows(filter);
-    let (line, detail) = if state_hides {
-        (copy::REPO_PR_STATE_FILTERED_OUT, copy::REPO_PR_STATE_FILTERED_OUT_DETAIL)
-    } else {
-        (copy::REPO_PR_FILTERED_OUT, copy::REPO_PR_FILTERED_OUT_DETAIL)
-    };
-    div().child(empty_state(line, Some(detail), REPO_PR_NOTICE_SELECTOR)).children(
-        state_hides.then(|| {
-            action_button(
-                REPO_PR_SHOW_ALL_STATES_ID,
-                copy::REPO_PR_SHOW_ALL_STATES,
-                true,
-                action_click(
-                    on_action,
-                    RepositoryPullRequestsAction::SetStateFilter(PullRequestStateFilter::All),
-                ),
-            )
-        }),
-    )
-}
-
 fn aside(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
     div()
         .debug_selector(|| REPO_PR_ASIDE_SELECTOR.to_owned())
@@ -315,11 +297,19 @@ fn linked(
         .flex_col()
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
-        .children((!view.rows.is_empty()).then(|| filter_toolbar(filter, on_action)))
+        .child(filter_toolbar(filter, on_action))
         .child(if view.rows.is_empty() {
-            empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
+            let line = match filter.state {
+                PullRequestStateFilter::Open => copy::REPO_PR_EMPTY,
+                _ => copy::REPO_PR_STATE_FILTERED_OUT,
+            };
+            empty_state(line, None, REPO_PR_NOTICE_SELECTOR)
         } else if visible.is_empty() {
-            filtered_out(view, filter, on_action)
+            empty_state(
+                copy::REPO_PR_FILTERED_OUT,
+                Some(copy::REPO_PR_FILTERED_OUT_DETAIL),
+                REPO_PR_NOTICE_SELECTOR,
+            )
         } else {
             list(&visible, selected, on_action)
         })
@@ -347,6 +337,7 @@ fn body_content(
 
 fn sync_control(
     freshness: &FreshnessView,
+    now_seconds: i64,
     label: &'static str,
     syncing: bool,
     on_action: &RepositoryPullRequestsHandler,
@@ -358,6 +349,10 @@ fn sync_control(
             SyncIndicator::Failed => palette.danger,
         })
     });
+    let tooltip = match freshness.fetched_at {
+        Some(fetched) => copy::repo_pr_synced(&updated_ago(now_seconds, fetched)),
+        None => copy::REPO_PR_NEVER_SYNCED.to_owned(),
+    };
     div().flex().items_center().gap_1().children(dot).child(
         action_button(
             REPO_PR_SYNC_ID,
@@ -365,7 +360,7 @@ fn sync_control(
             !syncing,
             action_click(on_action, RepositoryPullRequestsAction::Sync),
         )
-        .tooltip(text_tooltip(SharedString::from(freshness.tooltip.clone()))),
+        .tooltip(text_tooltip(SharedString::from(tooltip))),
     )
 }
 
@@ -405,7 +400,13 @@ pub fn repository_pull_requests_panel(
                             action_click(on_action, RepositoryPullRequestsAction::Refresh),
                         ))
                         .children(freshness.map(|freshness| {
-                            sync_control(freshness, sync_label, view.syncing, on_action)
+                            sync_control(
+                                freshness,
+                                view.now_seconds,
+                                sync_label,
+                                view.syncing,
+                                on_action,
+                            )
                         })),
                 ),
         )

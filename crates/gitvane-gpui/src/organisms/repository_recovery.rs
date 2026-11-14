@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, div};
+use gpui::{Div, Stateful, div};
 
 use crate::atoms::{ClickHandler, action_button, muted_text};
 use crate::copy;

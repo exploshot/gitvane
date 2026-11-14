@@ -285,7 +285,6 @@ pub fn summary_tab_id(filter: ViewFilter) -> SharedString {
 
 pub const PR_CARD_SELECTOR: &str = "pull-request-card";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
-pub const PR_SYNC_ACTION_SELECTOR: &str = "pull-request-sync";
 pub const PR_FILTERS_ID: &str = "pull-request-filters";
 pub const PR_FILTER_POPOVER_SELECTOR: &str = "pull-request-filter-popover";
 pub const PR_FILTER_DRAFTS_ID: &str = "pull-request-filter-drafts";
@@ -1615,8 +1614,6 @@ pub const REPO_PR_ROW_PREFIX: &str = "repo-pr-";
 pub const REPO_PR_LOCAL_CREATE_ID: &str = "repo-pr-local-create";
 pub const REPO_PR_LOCAL_FORM_SELECTOR: &str = "repo-pr-local-form";
 pub const PR_SHOW_ALL_ID: &str = "pr-show-all";
-pub const PR_SHOW_ALL_SELECTOR: &str = "pr-show-all";
-pub const REPO_PR_LOCAL_CREATE_SELECTOR: &str = "repo-pr-local-create";
 const REPO_PR_LOCAL_ROW_PREFIX: &str = "repo-pr-local-row-";
 pub const LOCAL_REVIEW_PANEL_SELECTOR: &str = "local-review-panel";
 pub const LOCAL_REVIEW_CHECK_SELECTOR: &str = "local-review-check";

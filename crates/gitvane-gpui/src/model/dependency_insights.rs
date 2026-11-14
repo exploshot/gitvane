@@ -125,8 +125,11 @@ pub(super) fn status_copy(status: Option<DependencyInsightStatus>) -> (&'static 
     }
 }
 
-pub(super) fn insight_state(insight: &DependencyInsight) -> (&'static str, BadgeTone) {
-    match (&insight.status, &insight.provenance.freshness) {
+pub(super) fn insight_state(
+    status: DependencyInsightStatus,
+    freshness: AdvisoryFreshness,
+) -> (&'static str, BadgeTone) {
+    match (status, freshness) {
         (DependencyInsightStatus::Clear, AdvisoryFreshness::Stale) => {
             (copy::DEPENDENCY_STATUS_STALE, BadgeTone::Warning)
         }
@@ -136,22 +139,23 @@ pub(super) fn insight_state(insight: &DependencyInsight) -> (&'static str, Badge
         (DependencyInsightStatus::Clear, AdvisoryFreshness::Invalid) => {
             (copy::DEPENDENCY_STATUS_INVALID, BadgeTone::Danger)
         }
-        (status, _) => status_copy(Some(*status)),
+        (status, _) => status_copy(Some(status)),
     }
 }
 
+fn file_state(file: &DependencyFileSummary) -> (&'static str, BadgeTone, String) {
+    let (status, tone) = match file.status {
+        Some(status) => insight_state(status, file.freshness),
+        None => status_copy(None),
+    };
+    let clear = file.status == Some(DependencyInsightStatus::Clear)
+        && file.freshness == AdvisoryFreshness::Fresh;
+    (status, tone, copy::dependency_summary_line(file.dependencies, file.advisories, clear))
+}
+
 fn row_view(file: &DependencyFileSummary) -> DependencyRowView {
-    let (status, tone) = status_copy(file.status);
-    DependencyRowView {
-        path: file.path.clone(),
-        status,
-        tone,
-        summary: copy::dependency_summary_line(
-            file.dependencies,
-            file.advisories,
-            file.status == Some(DependencyInsightStatus::Clear),
-        ),
-    }
+    let (status, tone, summary) = file_state(file);
+    DependencyRowView { path: file.path.clone(), status, tone, summary }
 }
 
 fn release_text(releases: &ReleaseAvailability) -> String {
@@ -253,19 +257,11 @@ fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
 
 fn detail_view(detail: &DependencyDetail) -> DependencyDetailView {
     let file = summarize_file(&detail.path, &detail.insights);
-    let outdated = detail
-        .insights
-        .iter()
-        .find(|insight| insight.provenance.freshness != AdvisoryFreshness::Fresh);
-    let (status, tone) = match (file.status, outdated) {
-        (Some(DependencyInsightStatus::Clear), Some(insight)) => insight_state(insight),
-        _ => status_copy(file.status),
-    };
-    let clear = file.status == Some(DependencyInsightStatus::Clear) && outdated.is_none();
+    let (status, tone, summary) = file_state(&file);
     DependencyDetailView {
         status,
         tone,
-        summary: copy::dependency_summary_line(file.dependencies, file.advisories, clear),
+        summary,
         online: detail.online,
         rows: detail.insights.iter().map(detail_row).collect(),
         comparison: comparison_lines(&detail.comparison),
@@ -307,18 +303,17 @@ impl DependencyInsightsModel {
         self.slots.contains_key(selected)
     }
 
-    pub fn focus_tokens(&mut self, selected: &str) -> bool {
-        if let Some(slot) = self.slots.get(selected) {
-            if self.tokens.path() != selected
-                && let Some(detail) = &slot.detail
-            {
-                self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
-            }
-            return false;
-        }
-        self.summary
-            .as_ref()
-            .is_some_and(|summary| summary.files.iter().any(|file| file.path == selected))
+    pub fn focus_tokens(&mut self, selected: &str) {
+        let Some(insights) = self
+            .slots
+            .get(selected)
+            .and_then(|slot| slot.detail.as_ref())
+            .map(|detail| &detail.insights)
+            .or_else(|| self.summary.as_ref().map(|summary| &summary.insights))
+        else {
+            return;
+        };
+        self.tokens = DependencyTokens::build(selected, insights);
     }
 
     pub fn toggle_detail(&mut self, selected: &str) -> bool {
@@ -345,19 +340,18 @@ impl DependencyInsightsModel {
         Some(DependencyDetailLoad { generation, head, base })
     }
 
-    pub fn apply_detail(&mut self, generation: u64, scan: bool, detail: DependencyDetail) -> bool {
+    pub fn apply_detail(&mut self, generation: u64, scan: bool, detail: DependencyDetail) {
         let Some(slot) = self.slots.get_mut(&detail.path) else {
-            return false;
+            return;
         };
         if slot.generation != generation {
-            return false;
+            return;
         }
         if self.tokens.path() == detail.path {
             self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
         }
         slot.scanned = scan;
         slot.detail = Some(detail);
-        true
     }
 
     pub fn line_tokens(&self, path: &str, new_lineno: Option<u32>, text: &str) -> Vec<LineToken> {
@@ -391,7 +385,6 @@ impl DependencyInsightsModel {
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
         self.summary = None;
-        self.close_detail();
         let (head, base) = self.scope.clone()?;
         self.generation += 1;
         let mut paths: Vec<String> =

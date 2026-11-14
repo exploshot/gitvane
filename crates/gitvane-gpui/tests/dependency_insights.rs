@@ -23,9 +23,11 @@ fn summary(status: Option<DependencyInsightStatus>) -> DependencyDiffSummary {
         files: vec![DependencyFileSummary {
             path: MANIFEST.to_owned(),
             status,
+            freshness: shared_types::AdvisoryFreshness::Fresh,
             dependencies: 3,
             advisories: 0,
         }],
+        insights: Vec::new(),
     }
 }
 

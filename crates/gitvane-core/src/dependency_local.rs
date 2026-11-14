@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
-    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope, DependencyComparison,
-    DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
+    AdvisoryFreshness, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope,
+    DependencyComparison, DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
     DependencyInsightSettings, DependencyInsightStatus, Ecosystem, PackageSource,
 };
 
@@ -39,6 +39,7 @@ const INVALID_VISIBLE_SELECTION: &str =
 pub struct DependencyFileSummary {
     pub path: String,
     pub status: Option<DependencyInsightStatus>,
+    pub freshness: AdvisoryFreshness,
     pub dependencies: usize,
     pub advisories: usize,
 }
@@ -47,6 +48,7 @@ pub struct DependencyFileSummary {
 pub struct DependencyDiffSummary {
     pub online: bool,
     pub files: Vec<DependencyFileSummary>,
+    pub insights: Vec<DependencyInsight>,
 }
 
 pub fn is_dependency_source(path: &str) -> bool {
@@ -128,6 +130,9 @@ pub fn summarize_file(path: &str, head: &[DependencyInsight]) -> DependencyFileS
         status: STATUS_PRIORITY
             .into_iter()
             .find(|status| own.iter().any(|insight| insight.status == *status)),
+        freshness: own.iter().fold(AdvisoryFreshness::Fresh, |worst, insight| {
+            worst.max(insight.provenance.freshness)
+        }),
         dependencies: own.len(),
         advisories: own.iter().map(|insight| insight.findings.len()).sum(),
     }
@@ -160,6 +165,11 @@ pub fn diff_summary(
     Ok(DependencyDiffSummary {
         online: online_scan_available(settings),
         files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
+        insights: head
+            .iter()
+            .filter(|insight| paths.iter().any(|path| belongs_to_file(insight, path)))
+            .cloned()
+            .collect(),
     })
 }
 

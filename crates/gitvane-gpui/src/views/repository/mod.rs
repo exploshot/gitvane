@@ -1508,7 +1508,9 @@ impl RepositoryView {
         let title = file.title.clone();
         self.open_diff(cx);
         self.scroll_to_file(&title, cx);
-        self.load_dependency_tokens(cx);
+        if let Some(selected) = self.detail.selected_path() {
+            self.dependencies.focus_tokens(selected);
+        }
         cx.notify();
     }
 

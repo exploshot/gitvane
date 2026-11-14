@@ -44,8 +44,10 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(summary) => {
-                if self.dependencies.apply(generation, summary) {
-                    self.load_dependency_tokens(cx);
+                if self.dependencies.apply(generation, summary)
+                    && let Some(selected) = self.detail.selected_path()
+                {
+                    self.dependencies.focus_tokens(selected);
                 }
             }
             Err(error) => {
@@ -118,15 +120,6 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn load_dependency_tokens(&mut self, cx: &mut Context<Self>) {
-        let Some(selected) = self.detail.selected_path() else {
-            return;
-        };
-        if self.dependencies.focus_tokens(selected) {
-            self.load_dependency_detail(false, cx);
-        }
-    }
-
     fn load_dependency_detail(&mut self, scan: bool, cx: &mut Context<Self>) {
         let Some(manifest) = self.detail.selected_path().map(str::to_owned) else {
             return;
@@ -169,11 +162,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(detail) => {
-                if self.dependencies.apply_detail(generation, scan, detail) {
-                    self.load_dependency_tokens(cx);
-                }
-            }
+            Ok(detail) => self.dependencies.apply_detail(generation, scan, detail),
             Err(error) => {
                 if self.dependencies.fail_detail(manifest, generation) {
                     self.report_operation_error(copy::DEPENDENCY_DETAIL_FAILED, &error, cx);
@@ -220,6 +209,7 @@ impl RepositoryView {
                 if selected.is_some() {
                     self.load_dependency_detail(scan, cx);
                 }
+                self.load_dependencies(cx);
             }
             Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
         }

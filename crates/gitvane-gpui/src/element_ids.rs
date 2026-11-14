@@ -1338,6 +1338,13 @@ pub const CONTEXT_SLUG_COPY_PATH: &str = "copy-path";
 pub const CONTEXT_SLUG_OPEN_DEFAULT: &str = "open-default";
 pub const CONTEXT_SLUG_REVEAL_FILE: &str = "reveal-file";
 pub const CONTEXT_SLUG_PURGE_HISTORY: &str = "purge-history";
+pub const CONTEXT_SLUG_INSPECT_WORKTREE: &str = "inspect-worktree";
+pub const CONTEXT_SLUG_OPEN_WORKTREE_TAB: &str = "open-worktree-tab";
+pub const CONTEXT_SLUG_REMOVE_WORKTREE: &str = "remove-worktree";
+pub const CONTEXT_SLUG_REMOVE_WORKTREE_WITH_BRANCH: &str = "remove-worktree-with-branch";
+pub const CONTEXT_SLUG_STAGE_FILE: &str = "stage-file";
+pub const CONTEXT_SLUG_UNSTAGE_FILE: &str = "unstage-file";
+pub const CONTEXT_SLUG_IGNORE_FILE: &str = "ignore-file";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 const CONTEXT_MAINLINE_PREFIX: &str = "context-mainline-";
 pub fn context_mainline_id(parent: u32) -> SharedString {

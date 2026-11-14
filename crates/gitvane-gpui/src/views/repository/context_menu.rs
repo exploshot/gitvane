@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -18,7 +19,7 @@ use crate::jobs::track;
 use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextTarget, IssueTarget, IssuesAction,
-    apply_patch_plan, items as context_items,
+    ManagementAction, ManagementTab, apply_patch_plan, items as context_items,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -34,6 +35,16 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let target = match &self.state {
+            RepositoryState::Ready(data) if data.names_registered_only(id) => return,
+            RepositoryState::Ready(data) if data.names_worktree(id) => {
+                data.worktree_entry(id).map(|(index, worktree)| ContextTarget::Worktree {
+                    index,
+                    path: worktree.path.clone(),
+                    has_branch: worktree.branch_name.is_some(),
+                    locked: worktree.locked,
+                    current: Path::new(&worktree.path) == self.path,
+                })
+            }
             RepositoryState::Ready(data) => data.context_target(id),
             _ => None,
         }
@@ -301,6 +312,33 @@ impl RepositoryView {
             }
             ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
             ContextEffect::Issue(target, action) => self.act_on_issue(&target, action, cx),
+            ContextEffect::InspectWorktree(path) => {
+                self.select_worktree(&path, cx);
+            }
+            ContextEffect::OpenWorktreeTab(index) => {
+                self.management_action(ManagementAction::OpenWorktree(index), cx)
+            }
+            ContextEffect::RemoveWorktree { index, with_branch } => {
+                self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx);
+                let removal = if with_branch {
+                    ManagementAction::RemoveWorktreeWithBranch(index)
+                } else {
+                    ManagementAction::RemoveWorktree(index)
+                };
+                self.management_action(removal, cx);
+            }
+            ContextEffect::ToggleWorkingFile { path, group } => {
+                match self.shown().index_of(&path, group) {
+                    Some(index) => self.toggle_working(index, cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
+                }
+            }
+            ContextEffect::IgnoreWorkingFile { path, group } => {
+                match self.shown().index_of(&path, group) {
+                    Some(index) => self.ignore_working(index, cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
+                }
+            }
         }
     }
 

@@ -35,6 +35,16 @@ pub const MENU_COPY_PATH: &str = "Copy path";
 pub const MENU_OPEN_DEFAULT: &str = "Open in default program";
 pub const MENU_REVEAL_FILE: &str = "Reveal in file manager";
 pub const MENU_PURGE_HISTORY: &str = "Purge from history...";
+pub const MENU_INSPECT_WORKTREE: &str = "Inspect worktree";
+pub const MENU_OPEN_WORKTREE_TAB: &str = "Open worktree in new tab";
+pub const MENU_REMOVE_WORKTREE: &str = "Remove worktree";
+pub const MENU_REMOVE_WORKTREE_WITH_BRANCH: &str = "Remove worktree and delete branch";
+pub const MENU_STAGE_FILE: &str = "Stage";
+pub const MENU_UNSTAGE_FILE: &str = "Unstage";
+pub const MENU_IGNORE_FILE: &str = "Ignore";
+pub const MENU_REASON_WORKTREE_REMOVAL: &str =
+    "This worktree cannot be removed while it is current or locked.";
+pub const MENU_REASON_WORKTREE_NO_BRANCH: &str = "This worktree has no branch to delete.";
 pub const WORKDIR_FILE_FAILED: &str = "Could not open the file";
 pub const MENU_REASON_CURRENT_BRANCH: &str = "This is the current branch";
 pub const MENU_REASON_NOT_CURRENT_BRANCH: &str = "Only the current branch";

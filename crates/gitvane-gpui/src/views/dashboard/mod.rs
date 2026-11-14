@@ -195,6 +195,7 @@ impl DashboardView {
         }
         self.activation = Some(cx.observe_window_activation(window, |this, window, _| {
             if window.is_window_active() {
+                this.user_refresh = false;
                 this.runtime.refresh();
             }
         }));

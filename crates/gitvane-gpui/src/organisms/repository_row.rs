@@ -131,18 +131,17 @@ fn overflow_menu(
     dismiss_menu: MouseDownHandler,
 ) -> Div {
     let trigger_selector = repository_menu_selector(&row.path);
-    let trigger = div().debug_selector(move || trigger_selector).child(
-        div()
-            .id(repository_menu_id(&row.path))
-            .px_2()
-            .rounded_md()
-            .cursor_pointer()
-            .on_click(move |event, window, cx| {
-                cx.stop_propagation();
-                toggle_menu(event, window, cx)
-            })
-            .child(icon(IconName::Ellipsis, theme::palette().text_secondary)),
-    );
+    let trigger = div()
+        .id(repository_menu_id(&row.path))
+        .debug_selector(move || trigger_selector)
+        .px_2()
+        .rounded_md()
+        .cursor_pointer()
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            toggle_menu(event, window, cx)
+        })
+        .child(icon(IconName::Ellipsis, theme::palette().text_secondary));
     div()
         .relative()
         .flex_none()
@@ -203,9 +202,7 @@ pub fn repository_row(
         .debug_selector(move || selector)
         .cursor_pointer()
         .on_click(move |event: &ClickEvent, window, cx| open_row(event, window, cx))
-        .when_some(row.last_opened.as_deref(), |card, date| {
-            card.tooltip(text_tooltip(copy::last_opened(date)))
-        })
+        .tooltip(text_tooltip(copy::last_opened(&row.last_opened)))
         .flex()
         .items_center()
         .gap(px(theme::CELL_GAP_PX))

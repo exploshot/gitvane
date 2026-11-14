@@ -33,25 +33,22 @@ fn empty_copy(reason: EmptyReason) -> Option<EmptyLine> {
 }
 
 impl DashboardView {
-    fn render_search(&self, search_focused: bool, cx: &Context<Self>) -> Div {
-        div().debug_selector(|| SEARCH_FIELD_SELECTOR.to_owned()).child(
-            search_field(
-                SEARCH_FIELD_ID,
-                &self.filter().query,
-                copy::SEARCH_PLACEHOLDER,
-                search_focused,
-            )
-            .track_focus(&self.search_focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    window.focus(&this.search_focus, cx)
-                }),
-            )
-            .on_key_down(
-                cx.listener(|this, event: &KeyDownEvent, _, cx| this.search_key(event, cx)),
-            ),
+    fn render_search(&self, search_focused: bool, cx: &Context<Self>) -> Stateful<Div> {
+        search_field(
+            SEARCH_FIELD_ID,
+            &self.filter().query,
+            copy::SEARCH_PLACEHOLDER,
+            search_focused,
         )
+        .debug_selector(|| SEARCH_FIELD_SELECTOR.to_owned())
+        .track_focus(&self.search_focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                window.focus(&this.search_focus, cx)
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.search_key(event, cx)))
     }
 
     fn render_scope_strip(&self, cx: &Context<Self>) -> Option<Div> {

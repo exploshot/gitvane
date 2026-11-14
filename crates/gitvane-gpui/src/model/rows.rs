@@ -60,7 +60,7 @@ pub struct RowView {
     pub body: RowBody,
     pub actions: RecentActions,
     pub failure: Option<RowFailureSource>,
-    pub last_opened: Option<String>,
+    pub last_opened: String,
 }
 
 pub(crate) fn title_of(row: &DashboardRow) -> String {

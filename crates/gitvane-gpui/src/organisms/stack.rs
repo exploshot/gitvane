@@ -29,9 +29,9 @@ use crate::element_ids::{
     stack_restore_id, stack_step_action_id, stack_step_id, stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{
-    ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackCell,
-    StackChip, StackEntry, StackFormKind, StackGrid, StackInspector, StackMode, StackModeTab,
-    StackSections, StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
+    ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
+    StackEntry, StackFormKind, StackGrid, StackInspector, StackMode, StackModeTab, StackSections,
+    StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
 };
 use crate::molecules::{action_row, empty_state, inspector_field_row, name_column, stack_card};
 use crate::organisms::discard_confirmation;
@@ -156,10 +156,10 @@ fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Option<D
     ))
 }
 
-fn grid_cell(cell: &StackCell) -> SharedString {
+fn grid_cell(cell: &Option<String>) -> SharedString {
     match cell {
-        StackCell::Text(text) => SharedString::from(text.clone()),
-        StackCell::Missing => SharedString::from(copy::STACK_VALUE_MISSING),
+        Some(text) => SharedString::from(text.clone()),
+        None => SharedString::from(copy::STACK_VALUE_MISSING),
     }
 }
 

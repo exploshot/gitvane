@@ -144,7 +144,7 @@ pub enum StackPlan {
     Preview(Stack, Option<String>),
     PreviewSubmission(StackId, Option<String>),
     Submit(Box<StackSubmissionPreview>),
-    CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>, usize),
+    CheckUpstream(Vec<Stack>, Vec<StackBranchSummary>, std::ops::Range<usize>),
     Reparent(Box<ReparentStackPlan>),
     Apply(Stack, Box<StackPreview>),
     Continue { operation_id: String, branch_name: String },
@@ -353,25 +353,10 @@ pub struct StackUpstreamNotice {
     pub incomplete: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StackCell {
-    Text(String),
-    Missing,
-}
-
-impl From<Option<String>> for StackCell {
-    fn from(value: Option<String>) -> Self {
-        match value {
-            Some(text) => Self::Text(text),
-            None => Self::Missing,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackGrid {
     pub headers: &'static [&'static str],
-    pub rows: Vec<Vec<StackCell>>,
+    pub rows: Vec<Vec<Option<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -956,10 +941,6 @@ fn merge_kind_label(kind: StackMergeKind) -> &'static str {
     }
 }
 
-fn text_cell(text: &str) -> StackCell {
-    StackCell::Text(text.to_owned())
-}
-
 fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUpstreamNotice {
     match &check.banner {
         Some(banner) => {
@@ -990,8 +971,8 @@ fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUp
                         .flat_map(|(_, matched, _)| matched)
                         .map(|pair| {
                             vec![
-                                StackCell::Text(short_oid(&pair.branch_commit_oid)),
-                                StackCell::Text(short_oid(&pair.upstream_commit_oid)),
+                                Some(short_oid(&pair.branch_commit_oid)),
+                                Some(short_oid(&pair.upstream_commit_oid)),
                             ]
                         })
                         .collect(),
@@ -1001,10 +982,10 @@ fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUp
                     rows: detail
                         .into_iter()
                         .flat_map(|(_, _, unmatched)| unmatched)
-                        .map(|oid| vec![StackCell::Text(short_oid(oid))])
+                        .map(|oid| vec![Some(short_oid(oid))])
                         .collect(),
                 },
-                incomplete: check.incomplete,
+                incomplete: false,
             }
         }
         None => StackUpstreamNotice {
@@ -1057,13 +1038,16 @@ fn affected_ref<'a>(preview: &'a StackPreview, branch: &str) -> Option<&'a Stack
     preview.affected_refs.iter().find(|reference| reference.ref_name == name)
 }
 
-fn after_cell(reference: Option<&StackAffectedRef>, verdict: StackNodePreviewVerdict) -> StackCell {
+fn after_cell(
+    reference: Option<&StackAffectedRef>,
+    verdict: StackNodePreviewVerdict,
+) -> Option<String> {
     match reference.and_then(moved_oid) {
         Some(oid) if matches!(verdict, StackNodePreviewVerdict::BlockedByUpstreamConflict) => {
-            StackCell::Text(copy::stack_provisional_oid(&short_oid(oid)))
+            Some(copy::stack_provisional_oid(&short_oid(oid)))
         }
-        Some(oid) => StackCell::Text(short_oid(oid)),
-        None => text_cell(copy::STACK_PREVIEW_UNCHANGED),
+        Some(oid) => Some(short_oid(oid)),
+        None => Some(copy::STACK_PREVIEW_UNCHANGED.to_owned()),
     }
 }
 
@@ -1080,12 +1064,12 @@ fn preview_grid(preview: &StackPreview) -> StackGrid {
                 .find(|edge| edge.primary && edge.child_branch == node.branch_name)
                 .map(|edge| edge.parent_branch.clone());
             vec![
-                StackCell::Text((index + 1).to_string()),
-                StackCell::Text(node.branch_name.clone()),
-                parent.into(),
-                reference.map(|found| short_oid(&found.current_oid)).into(),
+                Some((index + 1).to_string()),
+                Some(node.branch_name.clone()),
+                parent,
+                reference.map(|found| short_oid(&found.current_oid)),
                 after_cell(reference, node.verdict),
-                text_cell(verdict_label(node.verdict)),
+                Some(verdict_label(node.verdict).to_owned()),
             ]
         })
         .collect();
@@ -1113,6 +1097,13 @@ fn preview_summary(preview: &StackPreview) -> Vec<StackChip> {
     chips
 }
 
+fn settled_move(preview: &StackPreview, branch: &str) -> bool {
+    preview.nodes.iter().any(|node| {
+        node.branch_name == branch
+            && !matches!(node.verdict, StackNodePreviewVerdict::BlockedByUpstreamConflict)
+    }) && affected_ref(preview, branch).and_then(moved_oid).is_some()
+}
+
 fn next_steps(preview: &StackPreview, stack: &Stack) -> Vec<String> {
     let bound = |branch: &str| {
         stack
@@ -1125,24 +1116,26 @@ fn next_steps(preview: &StackPreview, stack: &Stack) -> Vec<String> {
         .nodes
         .iter()
         .filter(|node| {
-            !matches!(node.verdict, StackNodePreviewVerdict::BlockedByUpstreamConflict)
-                && affected_ref(preview, &node.branch_name).and_then(moved_oid).is_some()
-                && bound(&node.branch_name).is_some()
+            settled_move(preview, &node.branch_name) && bound(&node.branch_name).is_some()
         })
         .map(|node| copy::stack_push_step(&node.branch_name));
-    let retargets = preview.after_edges.iter().filter(|edge| edge.primary).filter_map(|edge| {
-        bound(&edge.child_branch)
-            .filter(|binding| binding.target_branch != edge.parent_branch)
-            .map(|_| copy::stack_retarget_step(&edge.child_branch, &edge.parent_branch))
-    });
+    let retargets = preview
+        .after_edges
+        .iter()
+        .filter(|edge| edge.primary && settled_move(preview, &edge.child_branch))
+        .filter_map(|edge| {
+            bound(&edge.child_branch)
+                .filter(|binding| binding.target_branch != edge.parent_branch)
+                .map(|_| copy::stack_retarget_step(&edge.child_branch, &edge.parent_branch))
+        });
     pushes.chain(retargets).collect()
 }
 
-fn remote_tip_cell(tip: Option<&StackSubmissionRemoteTip>) -> StackCell {
+fn remote_tip_cell(tip: Option<&StackSubmissionRemoteTip>) -> Option<String> {
     match tip {
-        Some(StackSubmissionRemoteTip::AtOid { oid }) => StackCell::Text(short_oid(oid)),
-        Some(StackSubmissionRemoteTip::Absent) => text_cell(copy::STACK_REMOTE_ABSENT),
-        None => text_cell(copy::STACK_REMOTE_UNAVAILABLE),
+        Some(StackSubmissionRemoteTip::AtOid { oid }) => Some(short_oid(oid)),
+        Some(StackSubmissionRemoteTip::Absent) => Some(copy::STACK_REMOTE_ABSENT.to_owned()),
+        None => Some(copy::STACK_REMOTE_UNAVAILABLE.to_owned()),
     }
 }
 
@@ -1176,12 +1169,12 @@ fn submission_grid(submission: &StackSubmissionPreview) -> StackGrid {
                 .find(|base| base.branch_name == layer.branch_name)
                 .map(|base| base.target_branch.clone());
             vec![
-                StackCell::Text((index + 1).to_string()),
-                StackCell::Text(layer.branch_name.clone()),
-                StackCell::Text(short_oid(&layer.tip_oid)),
+                Some((index + 1).to_string()),
+                Some(layer.branch_name.clone()),
+                Some(short_oid(&layer.tip_oid)),
                 remote_tip_cell(fence),
                 remote_tip_cell(observed),
-                base.into(),
+                base,
             ]
         })
         .collect();
@@ -1990,20 +1983,27 @@ impl StackModel {
     }
 
     pub fn upstream_plan(&mut self) -> Result<StackPlan, StackRefusal> {
+        let plan = self.scan_plan(0)?;
         self.upstream_scan_rounds = 0;
-        self.scan_plan()
+        Ok(plan)
     }
 
     pub fn continue_upstream_plan(&mut self) -> Result<StackPlan, StackRefusal> {
-        self.upstream_scan_rounds = self.upstream_scan_rounds.saturating_add(1);
-        self.scan_plan()
+        let rounds = self.upstream_scan_rounds.saturating_add(1);
+        let plan = self.scan_plan(rounds)?;
+        self.upstream_scan_rounds = rounds;
+        Ok(plan)
     }
 
-    fn scan_plan(&self) -> Result<StackPlan, StackRefusal> {
+    fn scan_plan(&self, rounds: usize) -> Result<StackPlan, StackRefusal> {
         let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
-        let limit = STACK_UPSTREAM_MERGE_SCAN_LIMIT
-            .saturating_mul(self.upstream_scan_rounds.saturating_add(1));
-        Ok(StackPlan::CheckUpstream(data.listing.stacks.clone(), data.summaries.clone(), limit))
+        let start = STACK_UPSTREAM_MERGE_SCAN_LIMIT.saturating_mul(rounds);
+        let end = start.saturating_add(STACK_UPSTREAM_MERGE_SCAN_LIMIT);
+        Ok(StackPlan::CheckUpstream(
+            data.listing.stacks.clone(),
+            data.summaries.clone(),
+            start..end,
+        ))
     }
 
     pub fn upstream_stack_id(&self) -> Result<String, StackRefusal> {

@@ -455,7 +455,7 @@ pub async fn check_upstream_merges(
     path: PathBuf,
     stacks: Vec<Stack>,
     summaries: Vec<StackBranchSummary>,
-    scan_limit: usize,
+    scan: std::ops::Range<usize>,
 ) -> Result<StackUpstreamMergeCheck> {
     let identity = session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
@@ -468,8 +468,8 @@ pub async fn check_upstream_merges(
             unresolved_edges += scan.unresolved_edges;
             probes.extend(scan.probes.into_iter().map(|probe| (stack.id.as_str(), probe)));
         }
-        let mut incomplete = unresolved_edges > 0 || probes.len() > scan_limit;
-        for (stack_id, probe) in probes.into_iter().take(scan_limit) {
+        let mut incomplete = unresolved_edges > 0 || probes.len() > scan.end;
+        for (stack_id, probe) in probes.into_iter().skip(scan.start).take(scan.len()) {
             let detection = stack_commands::detect_stack_merge_impl(
                 &STACK_SERVICES,
                 repo_path.clone(),

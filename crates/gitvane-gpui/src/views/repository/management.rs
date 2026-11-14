@@ -15,7 +15,7 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab,
-    RepositorySettingsTab, RepositorySubview, SubtreeDraft,
+    RepositorySettingsTab, RepositorySubview, SubtreeMode,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -138,10 +138,13 @@ impl RepositoryView {
                 }
             }
             ManagementAction::PullSubtree(index) => {
-                self.act_on_subtree(SubtreeDraft::Pull(index), cx)
+                self.act_on_subtree(SubtreeMode::Pull, index, cx)
             }
             ManagementAction::PushSubtree(index) => {
-                self.act_on_subtree(SubtreeDraft::Push(index), cx)
+                self.act_on_subtree(SubtreeMode::Push, index, cx)
+            }
+            ManagementAction::SubmitSubtree => {
+                self.spawn_or_refuse(self.management.submit_subtree(), cx)
             }
             ManagementAction::RefreshSubmodules => self.reload(cx),
             ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
@@ -189,10 +192,10 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn act_on_subtree(&mut self, draft: SubtreeDraft, cx: &mut Context<Self>) {
-        match self.management.draft_subtree(draft) {
+    fn act_on_subtree(&mut self, mode: SubtreeMode, index: usize, cx: &mut Context<Self>) {
+        match self.management.draft_subtree(mode, index) {
             Ok(true) => cx.notify(),
-            Ok(false) => self.spawn_or_refuse(self.management.subtree_draft_plan(draft), cx),
+            Ok(false) => self.spawn_or_refuse(self.management.submit_subtree(), cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
     }

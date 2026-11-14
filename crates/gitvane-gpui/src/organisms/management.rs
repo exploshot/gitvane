@@ -44,12 +44,12 @@ pub fn management_toolbar(
             } else {
                 tab.label().to_owned()
             };
-            div().debug_selector(|| management_tab_id(tab.slug()).to_string()).child(action_button(
+            action_button(
                 management_tab_id(tab.slug()),
                 label,
                 enabled,
                 action_click(on_action, ManagementAction::Open(tab)),
-            ))
+            )
         }))
 }
 
@@ -247,16 +247,17 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
                 ),
             )
         }))
-        .child(div().flex().justify_end().child(
-            div().debug_selector(|| MANAGEMENT_SUBMIT_ID.to_owned()).flex_shrink_0().child(
+        .child(
+            div().flex().justify_end().child(
                 action_button(
                     MANAGEMENT_SUBMIT_ID,
                     spec.submit_label,
                     true,
                     action_click(on_action, spec.submit),
-                ),
+                )
+                .flex_shrink_0(),
             ),
-        ))
+        )
 }
 
 pub fn confirmation_card(

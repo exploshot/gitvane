@@ -8,9 +8,8 @@ use crate::atoms::ClickHandler;
 use crate::atoms::{BadgeTone, action_button, badge, count_badge, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
-    PR_CARD_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_SHOW_ALL_ID,
-    PR_SHOW_ALL_SELECTOR, PR_SYNC_ACTION_ID, PR_SYNC_ACTION_SELECTOR, pull_request_filter_chip_id,
-    pull_request_filter_id, pull_request_filter_selector,
+    PR_CARD_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
+    pull_request_filter_chip_id, pull_request_filter_id, pull_request_filter_selector,
 };
 use crate::model::{
     FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
@@ -88,15 +87,13 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
         .items_center()
         .gap_2()
         .children(view.chips.iter().enumerate().map(|(index, chip)| {
-            let id = pull_request_filter_chip_id(index);
-            let selector = id.to_string();
             let handler = on_chip(chip.target);
-            div().debug_selector(move || selector).child(action_button(
-                id,
+            action_button(
+                pull_request_filter_chip_id(index),
                 copy::pr_filter_chip(&chip.label),
                 true,
                 move |event, window, cx| handler(event, window, cx),
-            ))
+            )
         }))
         .children(view.hidden.filter(|count| *count > 0).map(|count| {
             div()
@@ -116,12 +113,12 @@ fn ready(view: &PullRequestCardView, handlers: &PullRequestCardHandlers<'_>) -> 
         .children((!view.chips.is_empty()).then(|| chips(view, handlers.on_chip)))
         .children(view.groups.iter().map(|view| group(view, handlers.on_row)))
         .children(filtered_empty.then(|| {
-            div().debug_selector(|| PR_SHOW_ALL_SELECTOR.to_owned()).child(action_button(
+            action_button(
                 PR_SHOW_ALL_ID,
                 copy::PR_SHOW_ALL,
                 true,
                 (handlers.on_filter)(DashboardPullRequestFilter::All),
-            ))
+            )
         }))
 }
 
@@ -135,12 +132,9 @@ fn filters_control(
         .flex()
         .items_center()
         .gap_1()
-        .child(div().debug_selector(|| PR_FILTERS_ID.to_owned()).child(action_button(
-            PR_FILTERS_ID,
-            copy::PR_FILTERS,
-            true,
-            move |event, window, cx| on_filters(event, window, cx),
-        )))
+        .child(action_button(PR_FILTERS_ID, copy::PR_FILTERS, true, move |event, window, cx| {
+            on_filters(event, window, cx)
+        }))
         .children((active > 0).then(|| count_badge(active.to_string())));
     dropdown_host(trigger, panel, FILTER_POPOVER_WIDTH_PX, DropdownAlign::End, on_dismiss)
 }
@@ -188,16 +182,12 @@ pub fn pull_request_card(
                                 handlers.filters_panel,
                                 handlers.on_dismiss_filters,
                             ))
-                            .child(
-                                div().debug_selector(|| PR_SYNC_ACTION_SELECTOR.to_owned()).child(
-                                    action_button(
-                                        PR_SYNC_ACTION_ID,
-                                        if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
-                                        !syncing,
-                                        move |event, window, cx| on_sync(event, window, cx),
-                                    ),
-                                ),
-                            ),
+                            .child(action_button(
+                                PR_SYNC_ACTION_ID,
+                                if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
+                                !syncing,
+                                move |event, window, cx| on_sync(event, window, cx),
+                            )),
                     ),
             )
             .child(body),

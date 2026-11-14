@@ -39,13 +39,22 @@ fn framed_button(
     )
 }
 
+fn selectable(
+    id: impl Into<ElementId>,
+    build: impl FnOnce(ElementId) -> Stateful<Div>,
+) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let selector = id.clone();
+    build(id).debug_selector(move || selector.to_string())
+}
+
 pub fn action_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    framed_button(id, label, false, enabled, on_click)
+    selectable(id, |id| framed_button(id, label, false, enabled, on_click))
 }
 
 pub fn primary_button(
@@ -91,12 +100,14 @@ pub fn text_action(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(
-        div().text_sm().text_color(rgb(theme::palette().accent)).child(label.into()),
-        id,
-        enabled,
-        on_click,
-    )
+    selectable(id, |id| {
+        pressable(
+            div().text_sm().text_color(rgb(theme::palette().accent)).child(label.into()),
+            id,
+            enabled,
+            on_click,
+        )
+    })
 }
 
 pub fn back_action(

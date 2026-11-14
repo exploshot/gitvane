@@ -5,10 +5,7 @@ use workspace_runtime::dashboard::AttentionKind;
 use crate::atoms::ClickHandler;
 use crate::atoms::{IconName, SurfaceVariant, muted_text, surface, text_action};
 use crate::copy;
-use crate::element_ids::{
-    ATTENTION_CLEAR_SELECTOR, ATTENTION_FOOTER_ID, ATTENTION_FOOTER_SELECTOR,
-    ATTENTION_PANEL_SELECTOR,
-};
+use crate::element_ids::{ATTENTION_CLEAR_SELECTOR, ATTENTION_FOOTER_ID, ATTENTION_PANEL_SELECTOR};
 use crate::model::{AttentionGroupView, AttentionState, AttentionView};
 use crate::molecules::{attention_row, panel_header};
 use crate::theme;
@@ -47,12 +44,12 @@ fn footer(incomplete: usize, on_status: ClickHandler) -> Div {
         .items_center()
         .gap_2()
         .child(muted_text(SharedString::from(copy::attention_incomplete(incomplete))))
-        .child(div().debug_selector(|| ATTENTION_FOOTER_SELECTOR.to_owned()).child(text_action(
+        .child(text_action(
             ATTENTION_FOOTER_ID,
             copy::SHOW_STATUS,
             true,
             move |event, window, cx| on_status(event, window, cx),
-        )))
+        ))
 }
 
 pub fn attention_panel(

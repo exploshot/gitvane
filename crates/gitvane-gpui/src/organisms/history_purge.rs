@@ -427,12 +427,12 @@ pub fn history_purge_panel(
                 .items_center()
                 .justify_between()
                 .child(section_title(copy::HISTORY_PURGE_TITLE))
-                .child(div().debug_selector(|| PURGE_CLOSE_ID.to_owned()).child(text_action(
+                .child(text_action(
                     PURGE_CLOSE_ID,
                     copy::HISTORY_PURGE_CLOSE,
                     true,
                     action_click(on_action, PurgeAction::Close),
-                ))),
+                )),
         )
         .child(body)
         .child(previous_section(model, on_action))

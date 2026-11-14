@@ -79,10 +79,9 @@ fn primary_button(
     action: RecentAction,
     reopening: bool,
     handler: Rc<ClickHandler>,
-) -> Div {
-    let selector = repository_action_selector(path, action);
+) -> Stateful<Div> {
     let enabled = !(reopening && action == RecentAction::ReopenRemote);
-    div().debug_selector(move || selector).child(action_button(
+    action_button(
         repository_action_id(path, action),
         primary_label(action),
         enabled,
@@ -90,7 +89,7 @@ fn primary_button(
             cx.stop_propagation();
             handler(event, window, cx)
         },
-    ))
+    )
 }
 
 fn menu_item(path: &str, handler: MouseDownHandler) -> Div {

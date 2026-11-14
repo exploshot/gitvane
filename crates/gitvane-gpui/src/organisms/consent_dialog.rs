@@ -6,9 +6,8 @@ use crate::atoms::ClickHandler;
 use crate::atoms::{action_button, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
-    CONSENT_APPROVE_ID, CONSENT_APPROVE_SELECTOR, CONSENT_ARTIFACT_DIGEST_ID, CONSENT_DECLINE_ID,
-    CONSENT_DECLINE_SELECTOR, CONSENT_DIALOG_SELECTOR, CONSENT_RESOURCE_DIGEST_ID,
-    consent_detail_selector,
+    CONSENT_APPROVE_ID, CONSENT_ARTIFACT_DIGEST_ID, CONSENT_DECLINE_ID, CONSENT_DIALOG_SELECTOR,
+    CONSENT_RESOURCE_DIGEST_ID, consent_detail_selector,
 };
 use crate::theme;
 
@@ -106,21 +105,17 @@ pub fn consent_dialog(
             div()
                 .flex()
                 .gap_2()
-                .child(div().debug_selector(|| CONSENT_APPROVE_SELECTOR.to_owned()).child(
-                    action_button(
-                        CONSENT_APPROVE_ID,
-                        copy::CONSENT_APPROVE,
-                        approvable,
-                        move |event, window, cx| on_approve(event, window, cx),
-                    ),
+                .child(action_button(
+                    CONSENT_APPROVE_ID,
+                    copy::CONSENT_APPROVE,
+                    approvable,
+                    move |event, window, cx| on_approve(event, window, cx),
                 ))
-                .child(div().debug_selector(|| CONSENT_DECLINE_SELECTOR.to_owned()).child(
-                    action_button(
-                        CONSENT_DECLINE_ID,
-                        copy::CONSENT_DECLINE,
-                        declinable,
-                        move |event, window, cx| on_decline(event, window, cx),
-                    ),
+                .child(action_button(
+                    CONSENT_DECLINE_ID,
+                    copy::CONSENT_DECLINE,
+                    declinable,
+                    move |event, window, cx| on_decline(event, window, cx),
                 )),
         )
 }

@@ -121,9 +121,14 @@ impl RepositoryView {
         self.graph.row_display(id, &self.graph_query)
     }
 
-    fn move_row_cursor(&mut self, movement: CardMove, cx: &mut Context<Self>) {
+    fn move_row_cursor(
+        &mut self,
+        movement: CardMove,
+        current: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         let total = self.graph.match_count(&self.graph_query);
-        let Some(target) = cursor_target(movement, self.cursor_row(), total) else {
+        let Some(target) = cursor_target(movement, current, total) else {
             return;
         };
         let Some(key) = self.graph.row_at(target, &self.graph_query) else {
@@ -139,14 +144,15 @@ impl RepositoryView {
     }
 
     pub(super) fn graph_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let focused = self.cursor_row().and_then(|row| self.graph.row_at(row, &self.graph_query));
+        let current = self.cursor_row();
+        let focused = current.and_then(|row| self.graph.row_at(row, &self.graph_query));
         if CardKey::focuses_refs(&event.keystroke) {
             if let Some(GraphRowKey::Commit(sha)) = focused {
                 self.focus_refs(&sha, cx);
             }
             return;
         }
-        let Some(key) = CardKey::of_row(&event.keystroke) else {
+        let Some(key) = CardKey::of(&event.keystroke) else {
             return;
         };
         match (key, focused) {
@@ -160,7 +166,7 @@ impl RepositoryView {
             (CardKey::Select, Some(GraphRowKey::Worktree(path))) => {
                 self.select_worktree(&path, cx);
             }
-            (CardKey::Move(movement), _) => self.move_row_cursor(movement, cx),
+            (CardKey::Move(movement), _) => self.move_row_cursor(movement, current, cx),
             (CardKey::Open | CardKey::Select, _) => {}
         }
     }

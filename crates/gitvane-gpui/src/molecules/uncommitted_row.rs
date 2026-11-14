@@ -106,14 +106,21 @@ fn open_button(path: &str, pending: bool, on_open: ClickHandler) -> Stateful<Div
             .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
             .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
         uncommitted_open_id(path),
-        !pending,
+        true,
         move |event, window, cx| {
             cx.stop_propagation();
-            on_open(event, window, cx)
+            if !pending {
+                on_open(event, window, cx)
+            }
         },
     )
-    .when(!pending, |button| {
-        button.group_hover(OPEN_GROUP, |hover| hover.opacity(theme::GRAPH_WIP_OPEN_VISIBLE_OPACITY))
+    .when(pending, |button| button.cursor_default())
+    .group_hover(OPEN_GROUP, move |hover| {
+        hover.opacity(if pending {
+            theme::DISABLED_OPACITY
+        } else {
+            theme::GRAPH_WIP_OPEN_VISIBLE_OPACITY
+        })
     })
 }
 
@@ -240,5 +247,5 @@ pub fn uncommitted_row(
     let id = uncommitted_row_id(path);
     let row = pressable(base, id, true, move |event, window, cx| select(event, window, cx));
     graph_row_states(row, state.selected, false)
-        .when(state.cursor, |element| element.border_1().border_color(rgb(palette.accent)))
+        .when(state.cursor, |element| element.h_full().border_1().border_color(rgb(palette.accent)))
 }

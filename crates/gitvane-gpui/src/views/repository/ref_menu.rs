@@ -48,10 +48,7 @@ impl RepositoryView {
         if self.graph.refs_for(sha).is_empty() {
             return;
         }
-        self.graph_menu_epoch += 1;
-        self.graph_menu = Some(sha.to_owned());
-        self.graph_menu_pinned = true;
-        cx.notify();
+        self.toggle_menu(sha, cx);
     }
 
     pub(super) fn close_ref_menu(&mut self, cx: &mut Context<Self>) {

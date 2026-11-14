@@ -91,6 +91,7 @@ pub struct CommitRowState<'a> {
     pub member: bool,
     pub cursor: bool,
     pub now: i64,
+    pub issue_prefixes: &'a [String],
 }
 
 pub fn commit_row(
@@ -101,7 +102,7 @@ pub fn commit_row(
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { hover, selected, member, cursor, now } = state;
+    let CommitRowState { hover, selected, member, cursor, now, issue_prefixes } = state;
     let selector = commit_row_selector(&view.sha);
     let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
@@ -120,6 +121,8 @@ pub fn commit_row(
             Rc::new(Cell::new(Bounds::<Pixels>::default())),
             theme::GRAPH_MENU_WIDTH_PX,
         )
+        .flex_shrink()
+        .min_w_0()
     });
     let marker = (!view.unlinked_worktrees.is_empty())
         .then(|| worktree_marker(&view.sha, &view.unlinked_worktrees));
@@ -144,7 +147,7 @@ pub fn commit_row(
             ))
             .child(subject_text(
                 graph_cell(columns, GraphColumn::Message, true),
-                issue_text(SharedString::from(view.summary.clone())),
+                issue_text(SharedString::from(view.summary.clone()), issue_prefixes),
                 selected,
             ))
             .child(author_text(

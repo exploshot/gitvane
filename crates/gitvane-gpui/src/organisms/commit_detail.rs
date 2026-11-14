@@ -56,6 +56,7 @@ pub struct CommitDetail<'a> {
     pub scroll: &'a ScrollHandle,
     pub inspection_scroll: &'a ScrollHandle,
     pub layout: &'a SplitLayout,
+    pub issue_prefixes: &'a [String],
 }
 
 fn intent_handler(on_intent: &IntentAction, intent: DetailIntent) -> ClickHandler {
@@ -335,6 +336,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
                     copied: props.model.copied(),
                     on_reveal: &hash_action(&actions.on_intent, DetailIntent::Navigate),
                     on_copy: &hash_action(&actions.on_intent, DetailIntent::CopyHash),
+                    issue_prefixes: props.issue_prefixes,
                 })
             }))
             .child(files(props, actions))

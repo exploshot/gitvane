@@ -255,7 +255,7 @@ impl GraphModel {
             row.occupy(repository, worktrees);
         }
         self.worktree_heads.clear();
-        for tree in worktrees {
+        for tree in worktrees.iter().filter(|tree| Path::new(&tree.path) != repository) {
             if let Some(head) = &tree.head_oid {
                 self.worktree_heads.entry(head.clone()).or_default().push(tree.path.clone());
             }

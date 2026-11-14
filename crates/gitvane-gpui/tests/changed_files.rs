@@ -100,6 +100,7 @@ impl Render for Host {
                 scroll: &self.scroll,
                 inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
+                issue_prefixes: &[],
             },
             &actions,
         )

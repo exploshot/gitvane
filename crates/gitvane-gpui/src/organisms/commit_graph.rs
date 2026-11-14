@@ -55,6 +55,7 @@ pub struct CommitGraph<'a> {
     pub cursor: Option<&'a str>,
     pub uncommitted_selected: Option<&'a str>,
     pub open_pending: bool,
+    pub issue_prefixes: &'a [String],
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -138,6 +139,7 @@ fn commit_item(
             member: props.members.contains(&view.sha),
             cursor: props.cursor == Some(view.sha.as_str()),
             now: props.now,
+            issue_prefixes: props.issue_prefixes,
         },
         props.columns,
         menu,

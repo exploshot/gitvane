@@ -7,7 +7,6 @@ use crate::model::detail::initials;
 use crate::model::times::relative_long;
 use crate::theme;
 
-const ROW_SELECT_SPACE_KEY: &str = "space";
 const ROW_FOCUS_REFS_KEY: &str = "right";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,23 +36,16 @@ impl CardKey {
             ("up", false, _) => Some(Self::Move(CardMove::Previous)),
             ("home", false, _) => Some(Self::Move(CardMove::First)),
             ("end", false, _) => Some(Self::Move(CardMove::Last)),
-            ("enter", false, _) => Some(Self::Select),
+            ("enter" | "space", false, _) => Some(Self::Select),
             ("escape", false, _) => Some(Self::Dismiss),
             _ => None,
         }
     }
 
-    pub fn of_row(keystroke: &Keystroke) -> Option<Self> {
-        let modifiers = &keystroke.modifiers;
-        let bare = !(modifiers.control || modifiers.shift || modifiers.platform || modifiers.alt);
-        Self::of(keystroke)
-            .or_else(|| (bare && keystroke.key == ROW_SELECT_SPACE_KEY).then_some(Self::Select))
-    }
-
     pub fn focuses_refs(keystroke: &Keystroke) -> bool {
         let modifiers = &keystroke.modifiers;
-        let bare = !(modifiers.control || modifiers.shift || modifiers.platform || modifiers.alt);
-        bare && keystroke.key == ROW_FOCUS_REFS_KEY
+        let held = modifiers.control || modifiers.shift || modifiers.platform || modifiers.alt;
+        !held && keystroke.key == ROW_FOCUS_REFS_KEY
     }
 }
 

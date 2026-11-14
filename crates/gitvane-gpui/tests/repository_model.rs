@@ -479,19 +479,17 @@ fn a_failed_tag_read_leaves_the_load_ready_with_tags_marked_unavailable() {
         sections.iter().filter(|section| section.kind == RefSectionKind::Tags).collect();
     assert_eq!(tags.len(), 1);
     assert_eq!(tags[0].row_count(), 0);
-    assert_eq!(tags[0].groups[0].heading.as_deref(), Some(copy::TAGS_UNAVAILABLE));
+    assert!(tags[0].unavailable);
+    assert_eq!(tags[0].count_label(), copy::SECTION_COUNT_UNAVAILABLE);
+    assert!(tags[0].groups.iter().all(|group| group.heading.is_none()));
     assert!(!labels(&loaded, "", RefSectionKind::Branches).is_empty());
 }
 
 #[test]
 fn a_failed_listing_read_marks_only_its_section_unavailable() {
     let detail = |operation| Error::Git { operation, detail: "listing read failed".to_owned() };
-    let cases = [
-        (RefSectionKind::Worktrees, copy::WORKTREES_UNAVAILABLE),
-        (RefSectionKind::Submodules, copy::SUBMODULES_UNAVAILABLE),
-        (RefSectionKind::Subtrees, copy::SUBTREES_UNAVAILABLE),
-    ];
-    for (failed, heading) in cases {
+    let cases = [RefSectionKind::Worktrees, RefSectionKind::Submodules, RefSectionKind::Subtrees];
+    for failed in cases {
         let fixture = data();
         let populated = [
             (RefSectionKind::Worktrees, listed_worktree_count(&fixture)),
@@ -524,8 +522,10 @@ fn a_failed_listing_read_marks_only_its_section_unavailable() {
             assert_eq!(section.len(), 1);
             if kind == failed {
                 assert_eq!(section[0].row_count(), 0);
-                assert_eq!(section[0].groups[0].heading.as_deref(), Some(heading));
+                assert!(section[0].unavailable);
+                assert_eq!(section[0].count_label(), copy::SECTION_COUNT_UNAVAILABLE);
             } else {
+                assert!(!section[0].unavailable);
                 assert_eq!(section[0].row_count(), count);
             }
         }
@@ -585,11 +585,9 @@ fn ref_selection_resolves_the_commit_the_graph_must_focus() {
     assert_eq!(fixture.ref_target("tag:absent"), None);
     assert_eq!(fixture.ref_target("tag:v1"), Some("refs/tags/v1".to_owned()));
     assert_eq!(fixture.ref_target("worktree:/work/repo"), None);
-    if let Listing::Listed(worktrees) = &mut fixture.worktrees {
-        worktrees[0].head_oid = Some("c".repeat(40));
-    }
-    assert_eq!(fixture.ref_target("worktree:/work/repo"), Some("c".repeat(40)));
-    assert_eq!(fixture.ref_target("worktree:/work/absent"), None);
+    assert!(fixture.names_worktree("worktree:/work/repo"));
+    assert_eq!(fixture.worktree_path("worktree:/work/repo"), Some("/work/repo"));
+    assert_eq!(fixture.worktree_path("worktree:/work/absent"), None);
     assert_eq!(fixture.ref_target("branch:refs/missing"), None);
 }
 

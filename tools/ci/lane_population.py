@@ -408,7 +408,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/issue_intake': '1356c92e552be44e337ccf25a789664877926860e21b3f01958bd272821c8124',
     'gitvane-gpui/operations': 'c8f9fc840e48f3d4c81bc32569d79921c9d75b8a8c40e938def227a0791eb983',
     'gitvane-gpui/management': 'e155026658c98dcc396f991fb563a84dc021ad47cf24cedc8fac861544728d2b',
-    'gitvane-gpui/context_menu': '4e777f3765dd53225e78e3947d5b70a6819abc5eed48bc95c7b90478245447a6',
+    'gitvane-gpui/context_menu': '9da98265a60b954b0fc440570d6d338ba0e8012739d21fc63c5f4631a97d8f1f',
     'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
     'gitvane-gpui/dependency_placement': '314d2bc4ad57d8ba69b14179b5725495145b99c0550d47e55cc625c5f8dbb697',
     'gitvane-gpui/splitter_paint': '050d3933aabae00470279cbd6e765d8a1d676026902fa565430f8ccea717daca',

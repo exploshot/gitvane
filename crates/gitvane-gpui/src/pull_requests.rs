@@ -15,7 +15,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
-    upsert_saved_pr_view_impl,
+    reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
@@ -130,6 +130,14 @@ impl PullRequestRuntime {
         })
     }
 
+    pub fn reorder_views(&self, account_id: String, ordered_ids: Vec<String>) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            reorder_saved_pr_views_impl(environment.store(), account_id, ordered_ids, &SystemClock)
+                .await
+        })
+    }
+
     pub fn preview_view(
         &self,
         account_id: String,
@@ -194,6 +202,7 @@ async fn load_saved(store: &store::SqlStore) -> Result<SavedSnapshot> {
         snapshot.views.push(SavedViewEntry { view, matches });
     }
     snapshot.rejected_views = page.rejected;
+    snapshot.views_truncated = page.truncated;
     snapshot.account_id = Some(account_id);
     Ok(snapshot)
 }

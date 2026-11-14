@@ -1205,6 +1205,10 @@ pub fn local_pull_request_field_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_LOCAL_FIELD_PREFIX}{index}"))
 }
 
+pub fn repo_pr_state_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_STATE_PREFIX}{index}"))
+}
+
 pub fn local_pull_request_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_LOCAL_ROW_PREFIX}{index}"))
 }
@@ -1286,6 +1290,14 @@ pub const CONTEXT_PROMPT_ID: &str = "context-menu-prompt";
 pub const CONTEXT_PROMPT_SELECTOR: &str = "context-menu-prompt";
 pub const CONTEXT_PROMPT_SUBMIT_ID: &str = "context-menu-submit";
 pub const CONTEXT_PROMPT_CANCEL_ID: &str = "context-menu-cancel";
+pub const CONTEXT_CONFIRM_SELECTOR: &str = "context-menu-confirmation";
+pub const CONTEXT_CONFIRM_ID: &str = "context-menu-confirm";
+pub const CONTEXT_CONFIRM_CANCEL_ID: &str = "context-menu-confirm-cancel";
+pub const CONTEXT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: CONTEXT_CONFIRM_ID,
+    cancel_id: CONTEXT_CONFIRM_CANCEL_ID,
+    selector: CONTEXT_CONFIRM_SELECTOR,
+};
 pub const CONTEXT_SLUG_CHECKOUT: &str = "checkout";
 pub const CONTEXT_SLUG_CHECKOUT_COMMIT: &str = "checkout-commit";
 pub const CONTEXT_SLUG_MERGE: &str = "merge";
@@ -1327,6 +1339,10 @@ pub const CONTEXT_SLUG_OPEN_DEFAULT: &str = "open-default";
 pub const CONTEXT_SLUG_REVEAL_FILE: &str = "reveal-file";
 pub const CONTEXT_SLUG_PURGE_HISTORY: &str = "purge-history";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
+const CONTEXT_MAINLINE_PREFIX: &str = "context-mainline-";
+pub fn context_mainline_id(parent: u32) -> SharedString {
+    SharedString::from(format!("{CONTEXT_MAINLINE_PREFIX}{parent}"))
+}
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
 }
@@ -1523,6 +1539,11 @@ pub fn stack_commit_action_id(branch: usize, commit: usize) -> SharedString {
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
+pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
+pub const REPO_PR_SORT_ID: &str = "repo-pr-sort";
+pub const REPO_PR_SHOW_ALL_STATES_ID: &str = "repo-pr-show-all-states";
+pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
+const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
 pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";
@@ -1701,6 +1722,13 @@ pub fn saved_row_selector(kind: &str, id: &str) -> String {
 
 pub fn saved_row_action_id(kind: &str, id: &str, label: &str) -> SharedString {
     SharedString::from(format!("saved-{kind}-{id}-{label}"))
+}
+
+pub const SAVED_VIEWS_TOGGLE_ID: &str = "saved-views-toggle";
+pub const SAVED_VIEW_LIST_ID: &str = "saved-view-list";
+
+pub fn saved_invalid_clause_id(index: usize, part: &str) -> SharedString {
+    SharedString::from(format!("saved-invalid-{index}-{part}"))
 }
 
 pub const SAVED_CLAUSE_FIELD_PART: &str = "field";

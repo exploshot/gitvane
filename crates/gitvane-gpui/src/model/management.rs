@@ -394,6 +394,7 @@ pub struct ManagementModel {
     drafts: [String; MANAGEMENT_FIELD_COUNT],
     focus: FieldFocus<usize>,
     squash: bool,
+    branch_form: bool,
     subtree_draft: Option<SubtreeDraft>,
     worktrees: Option<Listing<Vec<Worktree>>>,
     current_worktree: PathBuf,
@@ -484,7 +485,21 @@ impl ManagementModel {
         self.drafts = Default::default();
         self.focus = FieldFocus::on(PRIMARY_FIELD);
         self.squash = false;
+        self.branch_form = false;
         self.subtree_draft = None;
+    }
+
+    pub fn open_branch_form(&mut self) {
+        self.clear_drafts();
+        self.branch_form = true;
+    }
+
+    pub fn close_branch_form(&mut self) {
+        self.branch_form = false;
+    }
+
+    pub fn branch_form_open(&self) -> bool {
+        self.branch_form
     }
 
     pub fn toggle_subtree_form(&mut self) {

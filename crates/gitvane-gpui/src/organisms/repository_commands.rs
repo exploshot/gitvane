@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -46,6 +47,7 @@ pub struct ToolbarState<'a> {
     pub compact: bool,
     pub remote_host: Option<String>,
     pub open_menu: Option<ToolbarMenu>,
+    pub branch_form: Cell<Option<AnyElement>>,
     pub command_panel: Option<CommandPanelState<'a>>,
     pub shortcuts: &'a ShortcutRegistry,
     pub focus: &'a FocusRing,
@@ -208,7 +210,8 @@ fn menu_split(
         menu.enabled(state.readiness),
         action_click(on_menu, MenuAction::Toggle(menu)),
     );
-    let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
+    let form = (menu == ToolbarMenu::Branch).then(|| state.branch_form.take()).flatten();
+    let panel = form.or_else(|| (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu)));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
         ghost_split(primary, chevron),

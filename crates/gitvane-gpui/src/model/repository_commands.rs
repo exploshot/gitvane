@@ -178,6 +178,7 @@ pub enum MenuChoice {
     Operation(OperationAction),
     Management(ManagementAction),
     Command(CommandAction),
+    NewBranch,
     CompareWithCurrent,
 }
 
@@ -221,7 +222,11 @@ impl ToolbarMenu {
         let branches = MenuChoice::Management(ManagementAction::Open(ManagementTab::Branches));
         match self {
             Self::Branch => vec![
-                MenuItem::new(element_ids::SLUG_MENU_NEW_BRANCH, copy::MENU_NEW_BRANCH, branches),
+                MenuItem::new(
+                    element_ids::SLUG_MENU_NEW_BRANCH,
+                    copy::MENU_NEW_BRANCH,
+                    MenuChoice::NewBranch,
+                ),
                 MenuItem::new(
                     element_ids::OPERATION_INTEGRATE_SLUG,
                     copy::OPS_INTEGRATE,

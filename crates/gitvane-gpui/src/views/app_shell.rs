@@ -728,6 +728,8 @@ impl AppShell {
         let deactivated = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.cancel_tab_drag(cx);
+            } else if let Some(view) = this.shown_repository_view().cloned() {
+                view.update(cx, |view, cx| view.refresh_pull_requests_on_focus(cx));
             }
         });
         self.window_observers = Some((resized, deactivated));
@@ -1353,6 +1355,10 @@ impl AppShell {
             self.toggle_palette(window, cx);
         }
         self.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
+    }
+
+    fn shown_repository_view(&self) -> Option<&Entity<RepositoryView>> {
+        self.repository_view().filter(|_| self.navigation.page() == ShellPage::Workspace)
     }
 
     pub fn repository_view(&self) -> Option<&Entity<RepositoryView>> {

@@ -122,6 +122,7 @@ async fn list_linked(
     environment: &ProviderEnvironment,
     repository: &ProviderRepository,
     state: Option<PrQueryState>,
+    page: u32,
 ) -> Result<PrPageResponse> {
     let connection = environment.provider().connection(&repository.connection_id).await?;
     repository_identity(connection.adapter.scope(), repository)?;
@@ -136,7 +137,7 @@ async fn list_linked(
         environment.store(),
         scope,
         state,
-        FIRST_PAGE,
+        page,
         REPOSITORY_PULL_REQUEST_PAGE_SIZE,
         &SystemClock,
     )
@@ -145,6 +146,7 @@ async fn list_linked(
 
 enum Resolved {
     Settled(RepositoryPullRequests),
+    Local(PathBuf),
     Connected(MappedProviderRepository),
 }
 
@@ -291,9 +293,7 @@ async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Res
         LinkPlan::NotLinked(reason) => {
             Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(reason)))
         }
-        LinkPlan::Local => {
-            Ok(Resolved::Settled(RepositoryPullRequests::Local(list_local(path).await?)))
-        }
+        LinkPlan::Local => Ok(Resolved::Local(path)),
         LinkPlan::Ambiguous(candidates) => {
             Ok(Resolved::Settled(RepositoryPullRequests::Ambiguous(candidates)))
         }
@@ -322,7 +322,7 @@ pub async fn resolve_linked_repository(
 ) -> Result<Option<ProviderRepository>> {
     match resolve_or_unavailable(environment, path).await? {
         Resolved::Connected(mapped) => Ok(Some(mapped.repository)),
-        Resolved::Settled(_) => Ok(None),
+        Resolved::Settled(_) | Resolved::Local(_) => Ok(None),
     }
 }
 
@@ -333,8 +333,9 @@ pub async fn load_repository_pull_requests(
 ) -> Result<RepositoryPullRequests> {
     match resolve_or_unavailable(environment, path).await? {
         Resolved::Settled(settled) => Ok(settled),
+        Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
         Resolved::Connected(mapped) => {
-            let page = list_linked(environment, &mapped.repository, state).await?;
+            let page = list_linked(environment, &mapped.repository, state, FIRST_PAGE).await?;
             Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
                 repository: mapped.repository,
                 stale_remote_url: mapped.stale_remote_url,
@@ -342,6 +343,15 @@ pub async fn load_repository_pull_requests(
             })))
         }
     }
+}
+
+pub async fn load_repository_pull_requests_page(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+    state: Option<PrQueryState>,
+    page: u32,
+) -> Result<PrPageResponse> {
+    list_linked(environment, repository, state, page).await
 }
 
 pub async fn sync_repository_pull_requests(

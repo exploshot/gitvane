@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
@@ -153,7 +155,7 @@ pub struct InsightsModel {
     pending: Option<LoadedWindow>,
     failed: bool,
     generation: u64,
-    job: Option<u64>,
+    job: Rc<Cell<Option<u64>>>,
     reported_unavailable: Option<&'static str>,
 }
 
@@ -172,7 +174,7 @@ impl Default for InsightsModel {
             pending: None,
             failed: false,
             generation: 0,
-            job: None,
+            job: Rc::default(),
             reported_unavailable: None,
         }
     }
@@ -343,6 +345,7 @@ impl InsightsModel {
     pub fn close(&mut self) {
         self.open = false;
         self.generation += 1;
+        self.reported_unavailable = None;
     }
 
     pub fn grouping(&self) -> ActivityGrouping {
@@ -519,15 +522,19 @@ impl InsightsModel {
     }
 
     pub fn job(&self) -> Option<u64> {
-        self.job
+        self.job.get()
     }
 
-    pub fn set_job(&mut self, job: u64) {
-        self.job = Some(job);
+    pub fn set_job(&self, job: u64) {
+        self.job.set(Some(job));
     }
 
-    pub fn take_job(&mut self) -> Option<u64> {
+    pub fn take_job(&self) -> Option<u64> {
         self.job.take()
+    }
+
+    pub fn job_cell(&self) -> Rc<Cell<Option<u64>>> {
+        Rc::clone(&self.job)
     }
 
     pub fn changed_unavailable_line(&mut self) -> Option<&'static str> {

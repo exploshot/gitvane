@@ -9,11 +9,11 @@ use gpui::{
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
-use super::RepositoryView;
+use super::{RepositoryView, finish_orphaned_history_job};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
-use crate::jobs::{JobOutcome, retry_superseded, settle};
+use crate::jobs::{JobOutcome, retry_superseded};
 use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
 use crate::molecules::InsightsHandler;
 use crate::organisms::insights_panel;
@@ -79,7 +79,8 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let reading = retry_superseded(move || runtime.activity(path.clone(), query.clone()));
-        let job = self.insights_job(cx);
+        self.start_insights_job(cx);
+        let job = self.insights.job_cell();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -88,19 +89,17 @@ impl RepositoryView {
                 Some(view) => {
                     view.update(cx, |view, cx| view.apply_insights(generation, outcome, cx));
                 }
-                None => settle(&jobs, &messages, job, JobOutcome::Cancelled, cx),
+                None => finish_orphaned_history_job(&job, &jobs, &messages, cx),
             }
         })
         .detach();
     }
 
-    fn insights_job(&mut self, cx: &mut Context<Self>) -> u64 {
-        if let Some(id) = self.insights.job() {
-            return id;
+    fn start_insights_job(&mut self, cx: &mut Context<Self>) {
+        if self.insights.job().is_none() {
+            let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_INSIGHTS, cx));
+            self.insights.set_job(id);
         }
-        let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_INSIGHTS, cx));
-        self.insights.set_job(id);
-        id
     }
 
     fn settle_insights_job(&mut self, outcome: JobOutcome, cx: &mut Context<Self>) {
@@ -158,16 +157,22 @@ impl RepositoryView {
     }
 
     fn schedule_insights_poll(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let job = self.insights.job_cell();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(POLL_INTERVAL).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.insights.is_current(generation) {
-                        view.load_insights(cx);
-                    } else {
-                        view.release_closed_insights_job(cx);
-                    }
-                });
+            match this.upgrade() {
+                Some(view) => {
+                    view.update(cx, |view, cx| {
+                        if view.insights.is_current(generation) {
+                            view.load_insights(cx);
+                        } else {
+                            view.release_closed_insights_job(cx);
+                        }
+                    });
+                }
+                None => finish_orphaned_history_job(&job, &jobs, &messages, cx),
             }
         })
         .detach();

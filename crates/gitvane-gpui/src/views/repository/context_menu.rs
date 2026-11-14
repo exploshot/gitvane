@@ -20,7 +20,7 @@ use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
     CommandAction, CommitInspection, ContextAction, ContextEffect, ContextItem, ContextTarget,
     IssueTarget, IssuesAction, ManagementAction, ManagementTab, apply_patch_plan,
-    items as context_items,
+    items as context_items, short_oid,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -127,7 +127,7 @@ impl RepositoryView {
     }
 
     fn parent_choice(&self, number: usize, parent: &str) -> String {
-        let short: String = parent.chars().take(theme::SHORT_SHA_LEN).collect();
+        let short = short_oid(parent);
         let summary = self.graph.detail(parent).map(|(node, _)| node.summary.as_str());
         copy::parent_choice(number, &short, summary)
     }
@@ -147,8 +147,7 @@ impl RepositoryView {
     }
 
     fn compare_commit_with_workdir(&mut self, sha: String, cx: &mut Context<Self>) {
-        let short: String = sha.chars().take(theme::SHORT_SHA_LEN).collect();
-        let subject = copy::workdir_compare_subject(&short);
+        let subject = copy::workdir_compare_subject(&short_oid(&sha));
         self.dependencies.clear();
         self.compare_file = None;
         let loading =
@@ -184,7 +183,7 @@ impl RepositoryView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(copy::PATCH_PICK_PROMPT.into()),
+            prompt: Some(copy::MENU_APPLY_PATCH.into()),
         });
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
@@ -198,7 +197,7 @@ impl RepositoryView {
                 &jobs,
                 &messages,
                 copy::JOB_APPLYING_PATCH,
-                runtime.read_text_file(source),
+                runtime.read_patch_file(source),
                 cx,
             )
             .await;

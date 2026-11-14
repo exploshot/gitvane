@@ -117,3 +117,21 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
     let failures = messages.read_with(&*window, |messages, _| messages.entries().len());
     assert_eq!(failures, 0);
 }
+
+#[test]
+fn an_oversized_patch_file_is_refused_before_it_is_read() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), session);
+    let files = tempfile::tempdir().expect("files");
+    let oversized = files.path().join("oversized.patch");
+    std::fs::File::create(&oversized)
+        .and_then(|file| file.set_len(git_engine::MAX_PATCH_BYTES as u64 + 1))
+        .expect("sparse patch file");
+    let refused = tokio.block_on(runtime.read_patch_file(oversized)).expect_err("refused");
+    assert!(refused.to_string().contains("size limit"), "{refused}");
+    let accepted = files.path().join("small.patch");
+    std::fs::write(&accepted, "diff").expect("small patch");
+    assert_eq!(tokio.block_on(runtime.read_patch_file(accepted)).expect("read"), "diff");
+}

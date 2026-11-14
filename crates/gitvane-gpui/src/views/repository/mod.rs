@@ -66,8 +66,8 @@ use crate::model::{
     SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, stash_label, stash_part_target, unavailable_line, watch_start_effect,
-    worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    short_oid, sidebar_sections, stash_label, stash_part_target, unavailable_line,
+    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -1372,8 +1372,7 @@ impl RepositoryView {
     }
 
     fn load_short_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
-        let short = |sha: &str| sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
-        let subject = copy::compare_subject(&short(&old), &short(&new));
+        let subject = copy::compare_subject(&short_oid(&old), &short_oid(&new));
         self.load_compare(subject, old, new, cx);
     }
 
@@ -1591,7 +1590,7 @@ impl RepositoryView {
     }
 
     fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
-        let short = sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
+        let short = short_oid(sha);
         self.dependencies.set_commit(sha, &parents);
         self.dismiss_dependency_card();
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);

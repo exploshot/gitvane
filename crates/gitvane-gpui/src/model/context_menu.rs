@@ -12,13 +12,13 @@ use super::management::{
 };
 use super::menu_highlight::{HighlightStep, MenuHighlight};
 use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
+use super::rebase::short_oid;
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
 use super::{IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RepositorySurface};
 use crate::copy;
 use crate::element_ids as ids;
 use crate::shortcuts::{STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
-use crate::theme;
 
 const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
@@ -455,16 +455,21 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         ContextTarget::Commit { parents, inspection, .. } => {
             let parents = parents.len();
             let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
-            let (inspected, movable) = match inspection {
-                CommitInspection::Inspecting => {
-                    (Some(copy::MENU_REASON_INSPECTING), Some(copy::MENU_REASON_INSPECTING))
-                }
-                CommitInspection::Failed => {
-                    (Some(copy::MENU_REASON_INSPECT_FAILED), Some(copy::MENU_REASON_INSPECT_FAILED))
-                }
+            let (inspected, movable, replayable) = match inspection {
+                CommitInspection::Inspecting => (
+                    Some(copy::MENU_REASON_INSPECTING),
+                    Some(copy::MENU_REASON_INSPECTING),
+                    Some(copy::MENU_REASON_INSPECTING),
+                ),
+                CommitInspection::Failed => (
+                    Some(copy::MENU_REASON_INSPECT_FAILED),
+                    Some(copy::MENU_REASON_INSPECT_FAILED),
+                    Some(copy::MENU_REASON_INSPECT_FAILED),
+                ),
                 CommitInspection::Ready(state) => (
                     needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD),
                     needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR),
+                    needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE),
                 ),
             };
             let rewritable = headed.or(inspected);
@@ -487,7 +492,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 gated(C::Revert, needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT)),
                 gated(C::DropCommit, linear),
                 gated(C::MoveDown, linear.or(movable)),
-                gated(C::RebaseFromHere, headed),
+                gated(C::RebaseFromHere, headed.or(replayable)),
                 item(C::ApplyPatch, true),
                 item(C::CreatePatch, true),
                 split(item(C::CompareWorkdir, true)),
@@ -912,10 +917,9 @@ fn subject(target: &ContextTarget) -> String {
         ContextTarget::Branch(branch) | ContextTarget::Remote(branch) => branch.name.clone(),
         ContextTarget::Tag(name) => name.clone(),
         ContextTarget::Stash(entry) => entry.message.clone(),
-        ContextTarget::Commit { sha, summary, .. } => copy::confirm_commit_subject(
-            &sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>(),
-            summary,
-        ),
+        ContextTarget::Commit { sha, summary, .. } => {
+            copy::confirm_commit_subject(&short_oid(sha), summary)
+        }
         ContextTarget::WorkingFile { path, .. }
         | ContextTarget::File { path, .. }
         | ContextTarget::Worktree { path, .. } => path.clone(),

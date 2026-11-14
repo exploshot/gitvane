@@ -118,7 +118,8 @@ const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const ISSUE_KEY_SEPARATOR: char = '-';
 const EXPORT_OPERATION: &str = "export_text";
-const READ_TEXT_OPERATION: &str = "read_text_file";
+const READ_PATCH_OPERATION: &str = "read_patch_file";
+const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
@@ -837,14 +838,20 @@ impl RepositoryRuntime {
         run_on(&self.handle, open_tracked_issue(issues, path, issue_id, None))
     }
 
-    pub fn read_text_file(&self, source: PathBuf) -> RuntimeFuture<String> {
+    pub fn read_patch_file(&self, source: PathBuf) -> RuntimeFuture<String> {
         run_on(&self.handle, async move {
-            run_blocking(READ_TEXT_OPERATION, move || {
-                std::fs::read_to_string(&source).map_err(|error| Error::Repo {
-                    operation: READ_TEXT_OPERATION,
+            run_blocking(READ_PATCH_OPERATION, move || {
+                let refuse = |detail: String| Error::Repo {
+                    operation: READ_PATCH_OPERATION,
                     path: Some(source.clone()),
-                    detail: error.to_string(),
-                })
+                    detail,
+                };
+                let length =
+                    std::fs::metadata(&source).map_err(|error| refuse(error.to_string()))?.len();
+                if length > git_engine::MAX_PATCH_BYTES as u64 {
+                    return Err(refuse(PATCH_FILE_TOO_LARGE.to_owned()));
+                }
+                std::fs::read_to_string(&source).map_err(|error| refuse(error.to_string()))
             })
             .await
         })

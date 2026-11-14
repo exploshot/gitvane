@@ -61,6 +61,8 @@ pub const MENU_REASON_INSPECTING: &str = "Checking this commit";
 pub const MENU_REASON_INSPECT_FAILED: &str = "This commit could not be checked";
 pub const MENU_REASON_NO_OLDER_NEIGHBOR: &str = "There is no older commit to move below";
 pub const CONTEXT_INSPECT_FAILED: &str = "Could not check the commit";
+pub const MENU_REASON_MERGE_IN_RANGE: &str =
+    "A merge commit lies between here and the current branch";
 pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
 
 pub const PROMPT_RENAME: &str = "New branch name";
@@ -92,7 +94,6 @@ pub const PATCH_APPLY_FAILED: &str = "Could not apply the patch";
 pub const PATCH_CREATE_FAILED: &str = "Could not create the patch";
 pub const PATCH_READ_FAILED: &str = "Could not read the patch file";
 pub const PATCH_COPIED: &str = "Patch copied to the clipboard";
-pub const PATCH_PICK_PROMPT: &str = "Apply patch";
 
 pub fn workdir_compare_subject(sha: &str) -> String {
     format!("{sha}..{WORKDIR_COMPARE_LABEL}")

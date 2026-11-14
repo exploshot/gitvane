@@ -165,9 +165,17 @@ fn provider_label(kind: ProviderKind) -> &'static str {
     }
 }
 
-fn tracker_detail(tracker: &TrackerConnection, prefixes: &str) -> String {
-    let keys =
-        (!prefixes.is_empty()).then(|| format!("{}: {prefixes}", copy::REPO_SETTINGS_PREFIXES));
+fn tracker_detail(
+    tracker: &TrackerConnection,
+    binding: Option<&RepositoryTrackerBinding>,
+) -> String {
+    let keys = binding.map(|binding| {
+        format!(
+            "{}: {}",
+            copy::REPO_SETTINGS_PREFIXES,
+            binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR)
+        )
+    });
     [tracker_label(tracker.source), tracker.base_url.as_str()]
         .into_iter()
         .chain(keys.as_deref())
@@ -263,13 +271,8 @@ impl RepositorySettingsModel {
         self.bindings = bindings;
     }
 
-    pub fn prefixes_text(&self, connection_id: &str) -> String {
-        self.bindings
-            .iter()
-            .find(|binding| binding.connection_id == connection_id)
-            .map(|binding| binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR))
-            .into_iter()
-            .collect()
+    pub fn binding(&self, connection_id: &str) -> Option<&RepositoryTrackerBinding> {
+        self.bindings.iter().find(|binding| binding.connection_id == connection_id)
     }
 
     pub fn tracker(&self, connection_id: &str) -> Option<&TrackerConnection> {
@@ -466,7 +469,7 @@ impl RepositorySettingsModel {
         });
         let tracker_rows = self.trackers.iter().map(|tracker| RepositorySettingsRow {
             label: tracker.label.clone(),
-            detail: tracker_detail(tracker, &self.prefixes_text(&tracker.connection_id)),
+            detail: tracker_detail(tracker, self.binding(&tracker.connection_id)),
             actions: vec![
                 (
                     RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),

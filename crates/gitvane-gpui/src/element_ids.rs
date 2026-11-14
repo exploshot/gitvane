@@ -872,6 +872,7 @@ pub const REBASE_ABORT_CANCEL_ID: &str = "rebase-abort-cancel";
 pub const INTEGRATION_MORE_ID: &str = "integration-more-commits";
 pub const INTEGRATION_COMMITS_ID: &str = "integration-moved-commits";
 const OPERATION_BUTTON_PREFIX: &str = "operation-";
+const ACCOUNT_CHOICE_INFIX: &str = "-choice-";
 const INTEGRATION_CHOICE_PREFIX: &str = "integration-choice-";
 const RECOVERY_CONTINUE_PREFIX: &str = "recovery-continue-";
 const RECOVERY_ABORT_PREFIX: &str = "recovery-abort-";
@@ -1131,7 +1132,7 @@ pub fn managed_row_selector(row: &str) -> String {
 }
 
 pub fn account_choice_id(menu: &str, index: usize) -> SharedString {
-    SharedString::from(format!("{menu}-choice-{index}"))
+    SharedString::from(format!("{menu}{ACCOUNT_CHOICE_INFIX}{index}"))
 }
 
 pub fn account_field_id(label: &str) -> SharedString {

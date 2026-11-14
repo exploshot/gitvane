@@ -1,10 +1,12 @@
-use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, MouseDownEvent, SharedString, Window, div, rgb,
-};
+use std::rc::Rc;
 
+use gpui::prelude::*;
+use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, rgb};
+
+use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host};
-use crate::atoms::{section_title, text_action, text_input};
+use crate::atoms::{ActionHandler, action_click, section_title, text_action, text_input};
+use crate::element_ids::account_choice_id;
 use crate::theme;
 
 pub const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
@@ -53,23 +55,41 @@ pub fn cycle_row(
     )
 }
 
-pub fn select_row(
+pub fn select_row<A: Clone + 'static>(
     selector: &'static str,
     label: &'static str,
     value: &'static str,
-    panel: Option<AnyElement>,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    open: bool,
+    set_open: impl Fn(bool) -> A,
+    choices: Vec<(&'static str, A)>,
+    on_action: &ActionHandler<A>,
 ) -> Div {
+    let panel = open.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .children(choices.into_iter().enumerate().map(|(index, (text, action))| {
+                menu_row(
+                    account_choice_id(selector, index),
+                    text,
+                    true,
+                    false,
+                    action_click(on_action, action),
+                )
+            }))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_action);
+    let close = set_open(false);
     settings_row_frame(
         selector.to_owned(),
         [section_title(label).into_any_element()],
         [dropdown_host(
-            text_action(selector, value, true, on_toggle),
+            text_action(selector, value, true, action_click(on_action, set_open(!open))),
             panel,
             theme::MENU_WIDTH_PX,
             DropdownAlign::End,
-            on_dismiss,
+            move |_, _, cx| dismiss(close.clone(), cx),
         )
         .into_any_element()],
     )

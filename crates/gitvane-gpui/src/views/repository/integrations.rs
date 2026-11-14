@@ -47,29 +47,50 @@ impl RepositoryView {
             stored(RepositorySettingsModel::set_accounts),
             cx,
         );
-        match &self.integrations.backend {
-            Some(backend) => {
-                let listing = backend.trackers();
-                self.spawn_settings_read(
-                    copy::JOB_LOADING_TRACKERS,
-                    copy::TRACKERS_LOAD_FAILED,
-                    listing,
-                    stored(RepositorySettingsModel::set_trackers),
-                    cx,
-                );
-            }
-            None => self.report_integrations_unavailable(copy::TRACKERS_LOAD_FAILED, cx),
+        let Some(backend) = self.integrations_backend(copy::TRACKERS_LOAD_FAILED, cx) else {
+            return;
+        };
+        let listing = backend.trackers();
+        self.spawn_settings_read(
+            copy::JOB_LOADING_TRACKERS,
+            copy::TRACKERS_LOAD_FAILED,
+            listing,
+            stored(RepositorySettingsModel::set_trackers),
+            cx,
+        );
+        let bindings = backend.tracker_bindings(self.path.clone());
+        self.spawn_settings_read(
+            copy::JOB_LOADING_TRACKER_BINDINGS,
+            copy::TRACKER_BINDINGS_LOAD_FAILED,
+            bindings,
+            stored(RepositorySettingsModel::set_bindings),
+            cx,
+        );
+    }
+
+    fn integrations_backend(
+        &mut self,
+        summary: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<ManagedBackend> {
+        let backend = self.integrations.backend.clone();
+        if backend.is_none() {
+            self.report_integrations_unavailable(summary, cx);
         }
-        if let Some(backend) = &self.integrations.backend {
-            let listing = backend.tracker_bindings(self.path.clone());
-            self.spawn_settings_read(
-                copy::JOB_LOADING_TRACKER_BINDINGS,
-                copy::TRACKER_BINDINGS_LOAD_FAILED,
-                listing,
-                stored(RepositorySettingsModel::set_bindings),
-                cx,
-            );
+        backend
+    }
+
+    fn editing_backend(
+        &mut self,
+        summary: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<(ManagedBackend, String)> {
+        let backend = self.integrations_backend(summary, cx)?;
+        let editing = self.integrations.form.editing().map(str::to_owned);
+        if editing.is_none() {
+            self.report_integrations_unavailable(summary, cx);
         }
+        editing.map(|connection_id| (backend, connection_id))
     }
 
     pub(super) fn integrations_sections(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -137,8 +158,8 @@ impl RepositoryView {
     }
 
     fn submit_integration(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.integrations.backend.clone() else {
-            return self.report_integrations_unavailable(copy::ACCOUNT_CONNECT_FAILED, cx);
+        let Some(backend) = self.integrations_backend(copy::ACCOUNT_CONNECT_FAILED, cx) else {
+            return;
         };
         let request = match self.integrations.form.request() {
             Ok(request) => request,
@@ -212,24 +233,28 @@ impl RepositoryView {
     pub(super) fn edit_tracker(&mut self, connection_id: &str, cx: &mut Context<Self>) {
         match self.settings.tracker(connection_id) {
             Some(tracker) => {
-                let prefixes = self.settings.prefixes_text(connection_id);
-                self.integrations.form.begin_edit(tracker, prefixes);
+                self.integrations.form.begin_edit(tracker, self.settings.binding(connection_id));
             }
             None => self.report_integrations_unavailable(copy::TRACKER_EDIT_FAILED, cx),
         }
     }
 
     fn bind_prefixes(&mut self, cx: &mut Context<Self>) {
-        let (Some(backend), Some(connection_id)) = (
-            self.integrations.backend.clone(),
-            self.integrations.form.editing().map(str::to_owned),
-        ) else {
-            return self.report_integrations_unavailable(copy::TRACKER_BIND_FAILED, cx);
+        let Some((backend, connection_id)) = self.editing_backend(copy::TRACKER_BIND_FAILED, cx)
+        else {
+            return;
         };
+        let prefixes = self.integrations.form.prefix_keys();
+        if prefixes.is_empty() {
+            let error = Error::Validation {
+                reason: copy::account_field_required(AccountField::Prefixes.label()),
+            };
+            return self.report_operation_error(copy::ACCOUNT_FORM_INCOMPLETE, &error, cx);
+        }
         let binding = RepositoryTrackerBinding {
             repository_path: self.path.display().to_string(),
             connection_id,
-            prefixes: self.integrations.form.prefix_keys(),
+            prefixes,
         };
         let binding_change = backend.bind_tracker(binding);
         self.spawn_integration_change(
@@ -242,11 +267,9 @@ impl RepositoryView {
     }
 
     fn clear_prefixes(&mut self, cx: &mut Context<Self>) {
-        let (Some(backend), Some(connection_id)) = (
-            self.integrations.backend.clone(),
-            self.integrations.form.editing().map(str::to_owned),
-        ) else {
-            return self.report_integrations_unavailable(copy::TRACKER_UNBIND_FAILED, cx);
+        let Some((backend, connection_id)) = self.editing_backend(copy::TRACKER_UNBIND_FAILED, cx)
+        else {
+            return;
         };
         let unbinding = backend.unbind_tracker(self.path.display().to_string(), connection_id);
         self.spawn_integration_change(

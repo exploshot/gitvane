@@ -3,7 +3,7 @@ use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
-use shared_types::{TrackerConnection, TrackerSource};
+use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
 
 use crate::copy;
 use crate::model::form_focus::FieldFocus;
@@ -207,7 +207,6 @@ pub struct AccountForm {
     email: String,
     label: String,
     prefixes: String,
-    prefix_binding: bool,
     editing: Option<String>,
     menu: Option<AccountMenu>,
 }
@@ -230,7 +229,6 @@ impl Default for AccountForm {
             email: String::new(),
             label: String::new(),
             prefixes: String::new(),
-            prefix_binding: false,
             editing: None,
             menu: None,
         }
@@ -256,12 +254,15 @@ impl AccountForm {
 
     fn clear_edit(&mut self) {
         self.editing = None;
-        self.prefix_binding = false;
         self.label.clear();
         self.prefixes.clear();
     }
 
-    pub fn begin_edit(&mut self, connection: &TrackerConnection, prefixes: String) {
+    pub fn begin_edit(
+        &mut self,
+        connection: &TrackerConnection,
+        binding: Option<&RepositoryTrackerBinding>,
+    ) {
         self.kind = match connection.source {
             TrackerSource::YouTrack => IntegrationKind::YouTrack,
             TrackerSource::Jira => IntegrationKind::Jira,
@@ -272,8 +273,10 @@ impl AccountForm {
         self.base_url = connection.base_url.clone();
         self.email.clear();
         self.token.clear();
-        self.prefixes = prefixes;
-        self.prefix_binding = true;
+        self.prefixes = match binding {
+            Some(binding) => binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR),
+            None => String::new(),
+        };
         self.editing = Some(connection.connection_id.clone());
         self.menu = None;
         self.visibility = Visibility::Open;
@@ -289,7 +292,7 @@ impl AccountForm {
     }
 
     pub fn prefix_binding(&self) -> bool {
-        self.prefix_binding
+        self.editing.is_some()
     }
 
     pub fn prefix_keys(&self) -> Vec<String> {
@@ -359,12 +362,19 @@ impl AccountForm {
     }
 
     pub fn focus(&mut self, field: Option<AccountField>) {
-        self.focus.set(field);
+        if !self.read_only(field) {
+            self.focus.set(field);
+        }
+    }
+
+    fn read_only(&self, field: Option<AccountField>) -> bool {
+        self.editing.is_some() && field == Some(AccountField::BaseUrl)
     }
 
     pub fn focus_next(&mut self) {
         let mut fields = self.kind.fields().to_vec();
-        if self.prefix_binding {
+        fields.retain(|field| !self.read_only(Some(*field)));
+        if self.prefix_binding() {
             fields.push(AccountField::Prefixes);
         }
         self.focus.advance(&fields);

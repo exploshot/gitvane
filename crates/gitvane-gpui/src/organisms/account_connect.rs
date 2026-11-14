@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 use shared_types::provider::ProviderSignInStatus;
@@ -12,14 +10,14 @@ use crate::element_ids::{
     ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID,
     ACCOUNT_SIGN_IN_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID,
     ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID,
-    account_choice_id, account_field_id,
+    account_field_id,
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
     SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, menu_row, select_row,
+    FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, select_row,
 };
 
 const TRUSTED_ROOT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -50,40 +48,8 @@ fn field_row(
     )
 }
 
-fn choice_row(
-    selector: &'static str,
-    label: &'static str,
-    value: &'static str,
-    menu: AccountMenu,
-    form: &AccountForm,
-    choices: Vec<(&'static str, AccountAction)>,
-    on_action: &ActionHandler<AccountAction>,
-) -> Div {
-    let open = form.menu() == Some(menu);
-    let panel = open.then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .children(choices.into_iter().enumerate().map(|(index, (text, action))| {
-                menu_row(
-                    account_choice_id(selector, index),
-                    text,
-                    true,
-                    false,
-                    action_click(on_action, action),
-                )
-            }))
-            .into_any_element()
-    });
-    let dismiss = Rc::clone(on_action);
-    select_row(
-        selector,
-        label,
-        value,
-        panel,
-        action_click(on_action, AccountAction::SetMenu((!open).then_some(menu))),
-        move |_, _, cx| dismiss(AccountAction::SetMenu(None), cx),
-    )
+fn menu_action(open: bool, menu: AccountMenu) -> AccountAction {
+    AccountAction::SetMenu(open.then_some(menu))
 }
 
 fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) -> Div {
@@ -206,12 +172,12 @@ pub fn account_connect(
         let provider = !form.integration().is_tracker();
         let editing = form.editing().is_some();
         let kind = (!editing).then(|| {
-            choice_row(
+            select_row(
                 ACCOUNT_KIND_ID,
                 copy::ACCOUNT_PROVIDER,
                 form.kind_label(),
-                AccountMenu::Kind,
-                form,
+                form.menu() == Some(AccountMenu::Kind),
+                |open| menu_action(open, AccountMenu::Kind),
                 IntegrationKind::ALL
                     .iter()
                     .map(|kind| (kind.label(), AccountAction::PickKind(*kind)))
@@ -220,12 +186,12 @@ pub fn account_connect(
             )
         });
         let hosting = provider.then(|| {
-            choice_row(
+            select_row(
                 ACCOUNT_DEPLOYMENT_ID,
                 copy::ACCOUNT_HOSTING,
                 form.deployment_label(),
-                AccountMenu::Deployment,
-                form,
+                form.menu() == Some(AccountMenu::Deployment),
+                |open| menu_action(open, AccountMenu::Deployment),
                 DEPLOYMENTS
                     .iter()
                     .map(|deployment| {
@@ -236,12 +202,12 @@ pub fn account_connect(
             )
         });
         let token_kind = provider.then(|| {
-            choice_row(
+            select_row(
                 ACCOUNT_TOKEN_KIND_ID,
                 copy::ACCOUNT_TOKEN_KIND,
                 form.token_kind_label(),
-                AccountMenu::TokenKind,
-                form,
+                form.menu() == Some(AccountMenu::TokenKind),
+                |open| menu_action(open, AccountMenu::TokenKind),
                 TOKEN_KINDS
                     .iter()
                     .map(|kind| (token_kind_text(*kind), AccountAction::PickTokenKind(*kind)))

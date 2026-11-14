@@ -121,9 +121,18 @@ impl SettingsView {
                 self.accounts.form.pick_deployment(deployment)
             }
             AccountAction::PickTokenKind(kind) => self.accounts.form.pick_token_kind(kind),
-            AccountAction::CancelEdit
-            | AccountAction::BindPrefixes
-            | AccountAction::ClearPrefixes => {}
+            AccountAction::CancelEdit => self.accounts.form.cancel_edit(),
+            AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {
+                let error =
+                    Error::Validation { reason: copy::ACCOUNT_PREFIXES_UNAVAILABLE.to_owned() };
+                self.report_account(
+                    copy::ACCOUNT_FORM_GROUP,
+                    None,
+                    copy::ACCOUNT_FORM_INCOMPLETE,
+                    error.to_string(),
+                    cx,
+                );
+            }
             AccountAction::Focus(field) => self.accounts.form.focus(Some(field)),
             AccountAction::Submit => self.submit_account(cx),
         }

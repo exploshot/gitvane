@@ -122,9 +122,7 @@ async fn transport(
 fn settled(persistence: TrackerPersistence) -> Result<()> {
     match persistence {
         TrackerPersistence::Connected(_) => Ok(()),
-        TrackerPersistence::Partial { metadata_error, .. } => Err(Error::Validation {
-            reason: format!("{}: {metadata_error}", copy::TRACKER_PARTIAL),
-        }),
+        TrackerPersistence::Partial { metadata_error, .. } => Err(*metadata_error),
     }
 }
 
@@ -363,17 +361,16 @@ impl ManagedBackend {
         repository: PathBuf,
     ) -> RuntimeFuture<Vec<RepositoryTrackerBinding>> {
         let store = Arc::clone(&self.store);
-        run_on(
-            &self.handle,
-            async move { store::get_repository_tracker_bindings(&store, &repository) },
-        )
+        run_on(&self.handle, async move {
+            blocking(move || store::get_repository_tracker_bindings(&store, &repository)).await
+        })
     }
 
     pub fn bind_tracker(&self, binding: RepositoryTrackerBinding) -> RuntimeFuture<()> {
         let service = Arc::clone(&self.trackers);
         run_on(&self.handle, async move {
             put_binding_admitted(&service, binding, |store, binding| async move {
-                put_binding_impl(&store, &binding)
+                blocking(move || put_binding_impl(&store, &binding)).await
             })
             .await
         })
@@ -387,7 +384,7 @@ impl ManagedBackend {
                 repository,
                 connection_id,
                 |store, repository, connection_id| async move {
-                    remove_binding_impl(&store, &repository, &connection_id)
+                    blocking(move || remove_binding_impl(&store, &repository, &connection_id)).await
                 },
             )
             .await

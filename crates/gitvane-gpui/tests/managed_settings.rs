@@ -527,6 +527,10 @@ fn guest_status(name: &str, installed: bool, corrupt: bool) -> GuestLayerStatus 
     }
 }
 
+fn unavailable(row: &ManagedRow, label: &str) -> Option<&'static str> {
+    row.actions.iter().find(|action| action.label == label).and_then(|action| action.unavailable)
+}
+
 fn labels(row: &ManagedRow) -> Vec<&str> {
     row.actions.iter().map(|action| action.label.as_str()).collect()
 }
@@ -1163,12 +1167,12 @@ fn model_rows_show_tiles_capacity_and_account_actions_within_bounds() {
     assert_eq!(labels(&rows[1]), vec![copy::MODEL_ACTION_CONNECT]);
     let first = &rows[MODEL_TILE_ROWS + 1];
     let second = &rows[MODEL_TILE_ROWS + 2];
-    assert!(!labels(first).contains(&copy::MODEL_ACTION_MOVE_UP));
+    assert_eq!(unavailable(first, copy::MODEL_ACTION_MOVE_UP), Some(copy::MODEL_REASON_FIRST));
     assert!(labels(first).contains(&copy::MODEL_ACTION_MOVE_DOWN));
     assert!(!labels(first).contains(&copy::MODEL_ACTION_FEWER_RUNS));
     assert!(labels(second).contains(&copy::MODEL_ACTION_FEWER_RUNS));
     assert!(labels(second).contains(&copy::MODEL_ACTION_MOVE_UP));
-    assert!(!labels(second).contains(&copy::MODEL_ACTION_MOVE_DOWN));
+    assert_eq!(unavailable(second, copy::MODEL_ACTION_MOVE_DOWN), Some(copy::MODEL_REASON_LAST));
     assert!(labels(second).contains(&copy::MODEL_ACTION_RENAME));
 }
 

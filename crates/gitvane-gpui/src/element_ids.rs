@@ -1193,6 +1193,12 @@ pub fn managed_row_selector(row: &str) -> String {
     format!("{MANAGED_ROW_PREFIX}{row}")
 }
 
+const MANAGED_MENU_PREFIX: &str = "managed-menu-";
+
+pub fn managed_menu_id(row: &str) -> SharedString {
+    SharedString::from(format!("{MANAGED_MENU_PREFIX}{row}"))
+}
+
 const SELECT_TRIGGER_SUFFIX: &str = "-trigger";
 
 pub fn select_trigger_selector(selector: &str) -> String {

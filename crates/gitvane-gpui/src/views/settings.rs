@@ -405,6 +405,11 @@ impl SettingsView {
             cx.notify();
             return;
         }
+        if let ManagedCommand::SetModelMenu(row) = &command {
+            self.models.set_menu(row.clone());
+            cx.notify();
+            return;
+        }
         if self.models.busy.blocks(&command) || self.run_model_view_command(&command, cx) {
             return;
         }
@@ -1077,15 +1082,15 @@ impl SettingsView {
         rows: &[ManagedRow],
         extra: &[ManagedRow],
         busy: &ModelBusy,
+        open_menu: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         let entity = cx.entity();
         let on_command: ActionHandler<ManagedCommand> =
             Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
-        div()
-            .flex()
-            .flex_col()
-            .children(rows.iter().chain(extra).map(|row| managed_row(row, &on_command, busy)))
+        div().flex().flex_col().children(
+            rows.iter().chain(extra).map(|row| managed_row(row, &on_command, busy, open_menu)),
+        )
     }
 
     fn retry_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1108,7 +1113,7 @@ impl SettingsView {
             ManagedState::Failed => div().child(self.retry_button(cx)),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(rows) => {
-                Self::managed_list(rows, &self.outcome, &self.models.busy, cx)
+                Self::managed_list(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
             }
         };
         let section = match self.managed_page() {
@@ -1137,7 +1142,7 @@ impl SettingsView {
             return None;
         }
         self.agent_status.as_ref().map(|status| {
-            Self::managed_list(&agent_status_rows(status), &[], &ModelBusy::default(), cx)
+            Self::managed_list(&agent_status_rows(status), &[], &ModelBusy::default(), None, cx)
         })
     }
 

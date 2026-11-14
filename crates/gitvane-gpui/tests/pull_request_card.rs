@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
 use gitvane_core::dashboard_pull_requests::{
     DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestCounts,
     DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
@@ -8,13 +9,14 @@ use gitvane_core::dashboard_pull_requests::{
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    PullRequestCardState, PullRequestRowView, filter_label, has_truncated_notice, is_browsable,
-    notice_text, updated_ago,
+    PullRequestCardState, PullRequestRowView, SavedField, SavedPullRequests, filter_label,
+    has_truncated_notice, is_browsable, notice_text, updated_ago,
 };
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxRow};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrReviewDecision, PullRequestDisplay};
+use shared_types::saved_pr_view_ipc::SavedPrViewMatchPreview;
 
 const NOW: i64 = 1_000_000;
 const LOGIN: &str = "octo";
@@ -291,4 +293,23 @@ fn group_views_carry_notices_and_empty_lines() {
     assert!(has_truncated_notice(&pull_requests(true)));
     assert_eq!(authored.account_notices.len(), 1);
     assert_eq!(authored.account_notices[0], format!("{LOGIN}: {}", copy::PR_NOTICE_RECONNECT));
+}
+
+#[test]
+fn saved_view_save_requires_a_preview_of_the_current_conditions() {
+    let mut saved = SavedPullRequests::default();
+    saved.begin_view(&dashboard_default_filter()).unwrap();
+    saved.set_text(SavedField::ViewName, "mine".to_owned()).unwrap();
+    saved.set_text(SavedField::ClauseValue(0), LOGIN.to_owned()).unwrap();
+    assert!(saved.view_input().is_err());
+    let editor = saved.clause_editor().unwrap();
+    let query = editor.query().unwrap();
+    let found = SavedPrViewMatchPreview { matched: 3, truncated: false, limit: 50 };
+    editor.record_preview(query, found);
+    assert_eq!(editor.current_preview(), Some(found));
+    assert!(editor.can_save());
+    assert!(saved.view_input().is_ok());
+    saved.set_text(SavedField::ClauseValue(0), "other".to_owned()).unwrap();
+    assert_eq!(saved.editor().unwrap().current_preview(), None);
+    assert!(saved.view_input().is_err());
 }

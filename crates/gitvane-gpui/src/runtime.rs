@@ -14,6 +14,7 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::provider_commands::{list_provider_issues_impl, provider_issue_browser_url_impl};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
@@ -27,7 +28,9 @@ use shared_errors::{Error, Result};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
-use shared_types::provider::{ProviderAccount, ProviderRepository};
+use shared_types::provider::{
+    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderRepository,
+};
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
@@ -587,6 +590,47 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             load_repository_pull_requests(&providers?.environment, path, state).await
+        })
+    }
+
+    pub fn provider_issues(
+        &self,
+        path: PathBuf,
+        cursor: Option<String>,
+    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderIssuePage)>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let RepositoryPullRequests::Linked(linked) =
+                load_repository_pull_requests(&environment, path).await?
+            else {
+                return Ok(None);
+            };
+            let repository = linked.repository;
+            let page = list_provider_issues_impl(
+                environment.provider().as_ref(),
+                repository.clone(),
+                cursor,
+                ProviderIssueState::Open,
+            )
+            .await?;
+            Ok(Some((repository, page)))
+        })
+    }
+
+    pub fn provider_issue_url(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<String> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            provider_issue_browser_url_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
         })
     }
 

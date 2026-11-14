@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Div, Pixels, Point, SharedString, div, px, rgb};
-use shared_types::{TrackerIssuePreview, TrackerSource, TrackerStateCategory};
+use shared_types::{TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, avatar, badge, icon_badge,
@@ -13,7 +13,7 @@ use crate::element_ids::{
     ISSUE_MENU_SLUG, ISSUES_HEADINGS_SELECTOR, issue_action_id, issue_row_id,
 };
 use crate::model::times::relative_short;
-use crate::model::{IssuesAction, initials, source_name};
+use crate::model::{IssueOrigin, IssuesAction, initials, source_name};
 use crate::theme;
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -61,12 +61,14 @@ fn state_tone(category: TrackerStateCategory) -> BadgeTone {
     }
 }
 
-fn source_cell(source: Option<TrackerSource>) -> Div {
+fn source_cell(source: Option<IssueOrigin>) -> Div {
     let content = match source {
         Some(source) => {
             let glyph = match source {
-                TrackerSource::YouTrack => IconName::Server,
-                TrackerSource::Jira => IconName::Globe,
+                IssueOrigin::GitHub => IconName::Github,
+                IssueOrigin::GitLab => IconName::Gitlab,
+                IssueOrigin::YouTrack => IconName::Server,
+                IssueOrigin::Jira => IconName::Globe,
             };
             icon_badge(glyph, source_name(source), BadgeTone::Neutral).into_any_element()
         }
@@ -88,7 +90,7 @@ fn assignee_cell(issue: &TrackerIssuePreview) -> Div {
 pub fn issue_row(
     index: usize,
     issue: &TrackerIssuePreview,
-    source: Option<TrackerSource>,
+    source: Option<IssueOrigin>,
     now: i64,
     on_action: &ActionHandler<IssuesAction>,
     on_menu: &IssueMenu,

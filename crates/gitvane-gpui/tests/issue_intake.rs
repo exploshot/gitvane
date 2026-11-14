@@ -3,6 +3,9 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     IssueSort, IssueStateFilter, IssuesAction, IssuesBody, IssuesModel, failure_detail, hover_key,
 };
+use shared_types::provider::{
+    ProviderIssue, ProviderIssuePage, ProviderKind, ProviderRepository, ProviderRequestState,
+};
 use shared_types::{
     BranchCreateRequest, TrackerConnection, TrackerField, TrackerIssueListFailure,
     TrackerIssuePreview, TrackerProject, TrackerSource, TrackerStateCategory,
@@ -259,4 +262,62 @@ fn the_same_issue_key_on_two_connections_resolves_to_its_own_row() {
     assert!(first.is_some() && second.is_some());
     assert_ne!(first, second);
     assert!(model.index_of("NGG-1").is_none());
+}
+
+fn provider_batch(
+    numbers: &[u64],
+    next: Option<&str>,
+) -> Option<(ProviderRepository, ProviderIssuePage)> {
+    let repository = ProviderRepository {
+        connection_id: "gh".to_owned(),
+        remote_id: "1".to_owned(),
+        full_path: "owner/repo".to_owned(),
+        web_url: "https://github.com/owner/repo".to_owned(),
+        can_write: true,
+    };
+    let items = numbers
+        .iter()
+        .map(|number| ProviderIssue {
+            number: *number,
+            id: number.to_string(),
+            title: format!("Provider {number}"),
+            author: "octo".to_owned(),
+            state: ProviderRequestState::Open,
+            assignee: None,
+            assignees: Vec::new(),
+            labels: Vec::new(),
+            source: ProviderKind::GitHub,
+            web_url: format!("https://github.com/owner/repo/issues/{number}"),
+            updated_at_millis: None,
+            description: None,
+            comment_count: None,
+            details: None,
+        })
+        .collect();
+    let page =
+        ProviderIssuePage { items, records: Vec::new(), next_cursor: next.map(str::to_owned) };
+    Some((repository, page))
+}
+
+#[test]
+fn provider_issues_page_filter_by_source_and_mention() {
+    let mut model = loaded(true);
+    let Some((generation, None)) = model.begin_provider() else {
+        panic!("expected a first provider page");
+    };
+    assert!(model.apply_provider(generation, provider_batch(&[1, 2], Some("page-2")), false));
+    assert!(model.has_more());
+    let Some((generation, Some(cursor))) = model.begin_provider_more() else {
+        panic!("expected a next provider page");
+    };
+    assert_eq!(cursor, "page-2");
+    assert!(model.apply_provider(generation, provider_batch(&[3], None), true));
+    assert!(!model.has_more());
+    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 3);
+    model.cycle_source();
+    assert_eq!(rows(&model), ["#1", "#2", "#3"]);
+    model.set_branches(vec!["issue/2-fix".to_owned()]);
+    model.cycle_scope();
+    model.cycle_scope();
+    assert_eq!(rows(&model), ["#2"]);
 }

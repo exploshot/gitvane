@@ -17,6 +17,7 @@ const WORK_SLUG_LIMIT: usize = 48;
 const WORK_SLUG_FALLBACK: &str = "work";
 const SLUG_SEPARATOR: char = '-';
 const KEY_SEPARATOR: char = '-';
+pub const PROVIDER_ISSUE_PREFIX: char = '#';
 const INVALID_ISSUE_ID: &str = "issue id is not a tracker key";
 const INVALID_PREFIX: &str = "issue prefix is not a tracker key prefix";
 const STORAGE_TASK_FAILED: &str = "issue intake storage task failed";
@@ -70,10 +71,7 @@ pub fn key_prefix(input: &str) -> Result<String> {
 }
 
 pub fn work_branch_name(issue_id: &str, summary: &str) -> Result<String> {
-    let (prefix, number) = issue_id
-        .rsplit_once(KEY_SEPARATOR)
-        .filter(|(prefix, number)| valid_key_prefix(prefix) && valid_key_number(number))
-        .ok_or_else(|| Error::Validation { reason: INVALID_ISSUE_ID.to_owned() })?;
+    let reference = work_reference(issue_id)?;
     let mut slug = String::new();
     for character in summary.chars().flat_map(char::to_lowercase) {
         if character.is_ascii_alphanumeric() {
@@ -85,7 +83,19 @@ pub fn work_branch_name(issue_id: &str, summary: &str) -> Result<String> {
     slug.truncate(WORK_SLUG_LIMIT);
     let slug = slug.trim_end_matches(SLUG_SEPARATOR);
     let slug = if slug.is_empty() { WORK_SLUG_FALLBACK } else { slug };
-    Ok(format!("{WORK_BRANCH_PREFIX}{prefix}{KEY_SEPARATOR}{number}{SLUG_SEPARATOR}{slug}"))
+    Ok(format!("{WORK_BRANCH_PREFIX}{reference}{SLUG_SEPARATOR}{slug}"))
+}
+
+fn work_reference(issue_id: &str) -> Result<String> {
+    let invalid = || Error::Validation { reason: INVALID_ISSUE_ID.to_owned() };
+    match issue_id.strip_prefix(PROVIDER_ISSUE_PREFIX) {
+        Some(number) => valid_key_number(number).then(|| number.to_owned()).ok_or_else(invalid),
+        None => issue_id
+            .rsplit_once(KEY_SEPARATOR)
+            .filter(|(prefix, number)| valid_key_prefix(prefix) && valid_key_number(number))
+            .map(|(prefix, number)| format!("{prefix}{KEY_SEPARATOR}{number}"))
+            .ok_or_else(invalid),
+    }
 }
 
 pub async fn read_tracker_bindings(

@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
     FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    WeakEntity, Window, deferred, div, px, rgb,
+    Subscription, WeakEntity, Window, deferred, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -299,6 +299,7 @@ pub struct RepositoryView {
     repository_pull_requests: RepositoryPullRequestsModel,
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
+    pull_requests_activation: Option<Subscription>,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
     stop: Option<WatchStop>,
@@ -477,6 +478,7 @@ impl RepositoryView {
             repository_pull_requests: RepositoryPullRequestsModel::default(),
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
+            pull_requests_activation: None,
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop: None,
@@ -4350,6 +4352,7 @@ async fn follow(
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.observe_pull_request_activation(window, cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());

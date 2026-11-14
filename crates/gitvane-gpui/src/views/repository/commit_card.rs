@@ -56,7 +56,7 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let Some((key, entered)) = self.dependencies.pointer(token) else {
+        let Some((key, entered)) = self.dependencies_mut(self.shown_slot()).pointer(token) else {
             return;
         };
         self.hover_card(|view| &mut view.dependency_card, &key, entered, pointer, cx);

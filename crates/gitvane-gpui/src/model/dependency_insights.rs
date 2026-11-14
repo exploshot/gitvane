@@ -97,6 +97,7 @@ pub struct DependencyLoad {
 struct DetailSlot {
     generation: u64,
     scanned: bool,
+    pending: bool,
     detail: Option<DependencyDetail>,
 }
 
@@ -224,8 +225,11 @@ fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
         title,
         severity: severity_text(&finding.severity),
         summary: finding.summary.clone(),
-        fixed: copy::dependency_finding_fixed(&finding.fixed_versions),
-        affected_versions: copy::dependency_affected_versions(&finding.affected_versions),
+        fixed: copy::dependency_named_line(copy::DEPENDENCY_FIXED_IN, &finding.fixed_versions),
+        affected_versions: copy::dependency_named_line(
+            copy::DEPENDENCY_AFFECTED_VERSIONS,
+            &finding.affected_versions,
+        ),
         ranges: finding.affected_ranges.iter().map(range_text).collect(),
         licence: finding.source_licence.clone(),
     }
@@ -290,7 +294,7 @@ fn evidence_lines(side: &str, bundles: &[AdvisoryBundleProvenance]) -> Vec<Strin
         .map(|bundle| {
             let provenance = &bundle.provenance;
             copy::dependency_named_line(
-                &format!("{side} · {}", bundle.ecosystem.name()),
+                &copy::dependency_evidence_label(side, bundle.ecosystem.name()),
                 [
                     copy::dependency_corpus_state(
                         freshness_label(provenance.freshness),
@@ -347,6 +351,20 @@ fn detail_view(detail: &DependencyDetail, name: &str) -> DependencyDetailView {
         .collect(),
         corpus: corpus_lines(&detail.corpus),
     }
+}
+
+fn failure_lines(insights: &[DependencyInsight]) -> Option<Vec<String>> {
+    insights.iter().any(|insight| insight.status == DependencyInsightStatus::Failed).then(|| {
+        insights
+            .iter()
+            .filter_map(|insight| insight.failure_reason.as_ref())
+            .map(|reason| match reason {
+                DependencyInsightFailureReason::RejectedAdvisoryRecords { identifiers } => {
+                    copy::dependency_named_line(copy::DEPENDENCY_REJECTED_RECORDS, identifiers)
+                }
+            })
+            .collect()
+    })
 }
 
 impl DependencyInsightsModel {
@@ -413,17 +431,23 @@ impl DependencyInsightsModel {
         let generation = self.detail_generation;
         self.slots
             .entry(path.to_owned())
-            .and_modify(|slot| slot.generation = generation)
-            .or_insert(DetailSlot { generation, scanned: false, detail: None });
+            .and_modify(|slot| {
+                slot.generation = generation;
+                slot.pending = true;
+            })
+            .or_insert(DetailSlot { generation, scanned: false, pending: true, detail: None });
         Some(DependencyDetailLoad { generation, head, base })
     }
 
-    pub fn apply_detail(&mut self, generation: u64, scan: bool, detail: DependencyDetail) {
-        let Some(slot) = self.slots.get_mut(&detail.path) else {
-            return;
-        };
+    pub fn apply_detail(
+        &mut self,
+        generation: u64,
+        scan: bool,
+        detail: DependencyDetail,
+    ) -> Option<Vec<String>> {
+        let slot = self.slots.get_mut(&detail.path)?;
         if slot.generation != generation {
-            return;
+            return None;
         }
         if self.tokens.path() == detail.path {
             self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
@@ -435,8 +459,11 @@ impl DependencyInsightsModel {
         {
             *file = summarize_file(&detail.path, &detail.insights);
         }
+        let report = scan.then(|| failure_lines(&detail.insights)).flatten();
         slot.scanned = scan;
+        slot.pending = false;
         slot.detail = Some(detail);
+        report
     }
 
     pub fn line_tokens(&self, path: &str, new_lineno: Option<u32>, text: &str) -> Vec<LineToken> {
@@ -464,6 +491,8 @@ impl DependencyInsightsModel {
         }
         if slot.detail.is_none() {
             self.slots.remove(path);
+        } else if let Some(slot) = self.slots.get_mut(path) {
+            slot.pending = false;
         }
         true
     }
@@ -500,24 +529,10 @@ impl DependencyInsightsModel {
     }
 
     pub fn take_failure_report(&mut self) -> Option<Vec<String>> {
-        let insights = &self.summary.as_ref()?.insights;
-        let failed =
-            insights.iter().any(|insight| insight.status == DependencyInsightStatus::Failed);
-        if self.failure_reported || !failed {
-            return None;
-        }
+        let lines =
+            failure_lines(&self.summary.as_ref()?.insights).filter(|_| !self.failure_reported)?;
         self.failure_reported = true;
-        Some(
-            insights
-                .iter()
-                .filter_map(|insight| insight.failure_reason.as_ref())
-                .map(|reason| match reason {
-                    DependencyInsightFailureReason::RejectedAdvisoryRecords { identifiers } => {
-                        copy::dependency_named_line(copy::DEPENDENCY_REJECTED_RECORDS, identifiers)
-                    }
-                })
-                .collect(),
-        )
+        Some(lines)
     }
 
     pub fn view(&self, selected: &str) -> Option<DependencyBannerView> {
@@ -529,7 +544,7 @@ impl DependencyInsightsModel {
         }
         Some(DependencyBannerView {
             online: summary.online,
-            loading: self.slots.get(selected).is_some_and(|slot| slot.detail.is_none()),
+            loading: self.slots.get(selected).is_some_and(|slot| slot.pending),
             rows,
         })
     }

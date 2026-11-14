@@ -42,6 +42,7 @@ fn online_pill(view: &DependencyBannerView) -> impl IntoElement {
 
 pub fn dependency_banner(
     view: &DependencyBannerView,
+    history: bool,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
     let scan = view.online.then(|| {
@@ -69,13 +70,13 @@ pub fn dependency_banner(
                 .items_center()
                 .gap_2()
                 .child(section_title(copy::DEPENDENCY_TITLE))
-                .child(
+                .children(history.then(|| {
                     div()
                         .id(ElementId::from(DEPENDENCY_HISTORY_TAG_ID))
                         .debug_selector(|| DEPENDENCY_HISTORY_TAG_ID.to_owned())
                         .tooltip(text_tooltip(copy::DEPENDENCY_HISTORY_TOOLTIP))
-                        .child(badge(copy::DEPENDENCY_HISTORY_TAG, BadgeTone::Neutral)),
-                )
+                        .child(badge(copy::DEPENDENCY_HISTORY_TAG, BadgeTone::Neutral))
+                }))
                 .child(
                     div()
                         .ml_auto()

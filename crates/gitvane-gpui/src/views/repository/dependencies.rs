@@ -11,17 +11,60 @@ use shared_types::AdvisoryCorpusSyncOutcome;
 use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
 use crate::copy;
 use crate::jobs::track;
-use crate::model::{DependencyAction, TokenPointer};
+use crate::model::{DependencyAction, DependencyInsightsModel, TokenPointer};
 use crate::molecules::{dependency_hovercard, hovercard_host};
 use crate::organisms::{dependency_banner, dependency_detail_pane};
 use crate::runtime::DependencyDetailRequest;
 use crate::theme;
 
-use super::{RepositoryEvent, RepositoryView};
+use super::{DiffSlot, RepositoryEvent, RepositoryView};
 
 impl RepositoryView {
-    pub(super) fn load_dependencies(&mut self, cx: &mut Context<Self>) {
-        let Some(load) = self.dependencies.begin(&self.diff.new_paths()) else {
+    pub(super) fn comparing(&self) -> bool {
+        self.diff.subject().is_some() && self.diff.subject() == self.compare_subject.as_deref()
+    }
+
+    pub(super) fn dependencies_in(&self, slot: DiffSlot) -> &DependencyInsightsModel {
+        match slot {
+            DiffSlot::History => &self.dependencies,
+            DiffSlot::Review => &self.review_dependencies,
+        }
+    }
+
+    pub(super) fn dependencies_mut(&mut self, slot: DiffSlot) -> &mut DependencyInsightsModel {
+        match slot {
+            DiffSlot::History => &mut self.dependencies,
+            DiffSlot::Review => &mut self.review_dependencies,
+        }
+    }
+
+    fn dependency_path(&self) -> Option<&str> {
+        self.dependency_path_in(self.shown_slot())
+    }
+
+    fn dependency_path_in(&self, slot: DiffSlot) -> Option<&str> {
+        match slot {
+            DiffSlot::Review => self.review_diff.new_path(self.local_review.selected_file()?),
+            DiffSlot::History if self.comparing() => self.diff.new_path(self.compare_file?),
+            DiffSlot::History => self.detail.selected_path(),
+        }
+    }
+
+    fn focus_dependency_tokens(&mut self, slot: DiffSlot) {
+        if let Some(path) = self.dependency_path_in(slot).map(str::to_owned) {
+            self.dependencies_mut(slot).focus_tokens(&path);
+        }
+    }
+
+    pub(super) fn select_dependency_file(&mut self) {
+        let slot = self.shown_slot();
+        self.dependencies_mut(slot).dismiss_detail();
+        self.focus_dependency_tokens(slot);
+    }
+
+    pub(super) fn load_dependencies(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        let changed = self.slot_diff(slot).new_paths();
+        let Some(load) = self.dependencies_mut(slot).begin(&changed) else {
             return;
         };
         let reading =
@@ -33,7 +76,7 @@ impl RepositoryView {
             let outcome =
                 track(&jobs, &messages, copy::JOB_LOADING_DEPENDENCIES, reading, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_dependencies(generation, outcome, cx));
+                view.update(cx, |view, cx| view.apply_dependencies(slot, generation, outcome, cx));
             }
         })
         .detach();
@@ -41,21 +84,21 @@ impl RepositoryView {
 
     fn apply_dependencies(
         &mut self,
+        slot: DiffSlot,
         generation: u64,
         outcome: Result<DependencyDiffSummary>,
         cx: &mut Context<Self>,
     ) {
         match outcome {
             Ok(summary) => {
-                if self.dependencies.apply(generation, summary) {
-                    if let Some(selected) = self.detail.selected_path() {
-                        self.dependencies.focus_tokens(selected);
-                    }
-                    self.report_dependency_failure(cx);
+                if self.dependencies_mut(slot).apply(generation, summary) {
+                    self.focus_dependency_tokens(slot);
+                    let reasons = self.dependencies_mut(slot).take_failure_report();
+                    self.report_dependency_failure(reasons, cx);
                 }
             }
             Err(error) => {
-                if self.dependencies.fail(generation) {
+                if self.dependencies_mut(slot).fail(generation) {
                     self.report_operation_error(copy::DEPENDENCY_FAILED, &error, cx);
                 }
             }
@@ -63,8 +106,8 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn report_dependency_failure(&mut self, cx: &mut Context<Self>) {
-        let Some(reasons) = self.dependencies.take_failure_report() else {
+    fn report_dependency_failure(&mut self, reasons: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let Some(reasons) = reasons else {
             return;
         };
         let detail = (!reasons.is_empty()).then(|| reasons.join("\n"));
@@ -79,23 +122,25 @@ impl RepositoryView {
     }
 
     pub(super) fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let selected = self.detail.selected_path()?;
-        let view = self.dependencies.view(selected)?;
-        Some(dependency_banner(&view, &self.dependency_handler(cx)))
+        let selected = self.dependency_path()?;
+        let slot = self.shown_slot();
+        let view = self.dependencies_in(slot).view(selected)?;
+        let history = slot == DiffSlot::History && !self.comparing();
+        Some(dependency_banner(&view, history, &self.dependency_handler(cx)))
     }
 
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let selected = self.detail.selected_path()?;
-        let view = self.dependencies.detail_view(selected)?;
+        let selected = self.dependency_path()?;
+        let view = self.dependencies_in(self.shown_slot()).detail_view(selected)?;
         Some(dependency_detail_pane(&view, &self.dependency_handler(cx)))
     }
 
     fn open_dependency_detail(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(selected) = self.detail.selected_path().map(str::to_owned) else {
+        let Some(selected) = self.dependency_path().map(str::to_owned) else {
             return;
         };
         self.dismiss_dependency_card();
-        if self.dependencies.open_detail(&selected, name) {
+        if self.dependencies_mut(self.shown_slot()).open_detail(&selected, name) {
             self.load_dependency_detail(false, cx);
         }
         cx.notify();
@@ -111,11 +156,12 @@ impl RepositoryView {
     pub(super) fn dismiss_dependency_card(&mut self) {
         self.dependency_card.dismiss();
         self.dependencies.clear_token_hover();
+        self.review_dependencies.clear_token_hover();
     }
 
     pub(super) fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
         let key = self.dependency_card.open()?.to_owned();
-        let card = self.dependencies.token_card(&key)?;
+        let card = self.dependencies_in(self.shown_slot()).token_card(&key)?;
         let entity = cx.entity();
         let closer = cx.entity();
         let opener = cx.entity();
@@ -148,12 +194,14 @@ impl RepositoryView {
 
     fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
         match action {
-            DependencyAction::CloseDetail => self.dependencies.dismiss_detail(),
+            DependencyAction::CloseDetail => {
+                self.dependencies_mut(self.shown_slot()).dismiss_detail()
+            }
             DependencyAction::Refresh => {
-                let Some(selected) = self.detail.selected_path() else {
+                let Some(selected) = self.dependency_path() else {
                     return;
                 };
-                let scan = self.dependencies.scanned(selected);
+                let scan = self.dependencies_in(self.shown_slot()).scanned(selected);
                 self.load_dependency_detail(scan, cx);
             }
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
@@ -164,10 +212,11 @@ impl RepositoryView {
     }
 
     fn load_dependency_detail(&mut self, scan: bool, cx: &mut Context<Self>) {
-        let Some(manifest) = self.detail.selected_path().map(str::to_owned) else {
+        let Some(manifest) = self.dependency_path().map(str::to_owned) else {
             return;
         };
-        let Some(load) = self.dependencies.begin_detail(&manifest) else {
+        let slot = self.shown_slot();
+        let Some(load) = self.dependencies_mut(slot).begin_detail(&manifest) else {
             return;
         };
         let reading = self.runtime.dependency_detail(DependencyDetailRequest {
@@ -189,7 +238,7 @@ impl RepositoryView {
             let outcome = track(&jobs, &messages, label, reading, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.apply_dependency_detail(&manifest, generation, scan, outcome, cx)
+                    view.apply_dependency_detail(slot, &manifest, generation, scan, outcome, cx)
                 });
             }
         })
@@ -198,6 +247,7 @@ impl RepositoryView {
 
     fn apply_dependency_detail(
         &mut self,
+        slot: DiffSlot,
         manifest: &str,
         generation: u64,
         scan: bool,
@@ -205,9 +255,12 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(detail) => self.dependencies.apply_detail(generation, scan, detail),
+            Ok(detail) => {
+                let reasons = self.dependencies_mut(slot).apply_detail(generation, scan, detail);
+                self.report_dependency_failure(reasons, cx);
+            }
             Err(error) => {
-                if self.dependencies.fail_detail(manifest, generation) {
+                if self.dependencies_mut(slot).fail_detail(manifest, generation) {
                     self.report_operation_error(copy::DEPENDENCY_DETAIL_FAILED, &error, cx);
                 }
             }
@@ -245,14 +298,19 @@ impl RepositoryView {
                     };
                     self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
                 }
-                let selected =
-                    self.detail.selected_path().filter(|path| self.dependencies.tracked(path));
-                let scan = selected.is_some_and(|path| self.dependencies.scanned(path));
-                self.dependencies.retain_slot(selected);
+                let slot = self.shown_slot();
+                let selected = self
+                    .dependency_path()
+                    .filter(|path| self.dependencies_in(slot).tracked(path))
+                    .map(str::to_owned);
+                let scan = selected
+                    .as_deref()
+                    .is_some_and(|path| self.dependencies_in(slot).scanned(path));
+                self.dependencies_mut(slot).retain_slot(selected.as_deref());
                 if selected.is_some() {
                     self.load_dependency_detail(scan, cx);
                 }
-                self.load_dependencies(cx);
+                self.load_dependencies(slot, cx);
             }
             Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
         }

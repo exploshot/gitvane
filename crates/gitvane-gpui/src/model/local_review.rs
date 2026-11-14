@@ -306,6 +306,10 @@ impl LocalReviewModel {
         self.file = index;
     }
 
+    pub fn selected_file(&self) -> Option<usize> {
+        self.file
+    }
+
     pub fn ask(&mut self, choice: MergeChoice) {
         self.pending = Some(choice);
     }

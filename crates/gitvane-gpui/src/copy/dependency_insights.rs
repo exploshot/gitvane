@@ -32,6 +32,7 @@ pub const DEPENDENCY_SCAN_ONLINE: &str = "Scan public dependencies online";
 pub const DEPENDENCY_NO_FINDINGS: &str = "No advisory records returned";
 pub const DEPENDENCY_AFFECTED_VERSIONS: &str = "Exact affected versions";
 pub const DEPENDENCY_UNKNOWN: &str = "unknown";
+pub const DEPENDENCY_FIXED_IN: &str = "Fixed in";
 pub const DEPENDENCY_REJECTED_RECORDS: &str = "Rejected advisory records";
 pub const DEPENDENCY_RANGE_FIXED: &str = "fixed";
 pub const DEPENDENCY_RANGE_LAST_AFFECTED: &str = "last affected (inclusive)";
@@ -49,7 +50,6 @@ pub const DEPENDENCY_COMPARE_TITLE: &str = "Compared with parent revision";
 pub const DEPENDENCY_EVIDENCE_TITLE: &str = "Advisory evidence";
 pub const DEPENDENCY_CORPUS_TITLE: &str = "Advisory corpus";
 pub const DEPENDENCY_UNRESOLVED: &str = "unresolved";
-pub const DEPENDENCY_NONE: &str = "none";
 pub const DEPENDENCY_WITHDRAWN: &str = "withdrawn";
 pub const DEPENDENCY_RELEASE_UNKNOWN: &str = "Release information unavailable";
 pub const DEPENDENCY_RELEASE_OFFLINE: &str = "Release information unavailable offline";
@@ -94,33 +94,10 @@ pub fn dependency_versions(declared: &str, resolved: Option<&str>) -> String {
 
 pub fn dependency_release(within: Option<&str>, overall: Option<&str>) -> String {
     format!(
-        "Within constraint: {}{DEPENDENCY_SEPARATOR}Latest stable: {}",
-        version_or_none(within),
-        version_or_none(overall)
+        "{}{DEPENDENCY_SEPARATOR}{}",
+        dependency_named_line("Within constraint", within),
+        dependency_named_line("Latest stable", overall)
     )
-}
-
-fn version_or_none(version: Option<&str>) -> String {
-    match version {
-        Some(version) => version.to_owned(),
-        None => DEPENDENCY_NONE.to_owned(),
-    }
-}
-
-pub fn dependency_finding_fixed(fixed: &[String]) -> String {
-    if fixed.is_empty() {
-        format!("Fixed in: {DEPENDENCY_NONE}")
-    } else {
-        format!("Fixed in: {}", fixed.join(", "))
-    }
-}
-
-pub fn dependency_affected_versions(versions: &[String]) -> String {
-    if versions.is_empty() {
-        format!("{DEPENDENCY_AFFECTED_VERSIONS}: {DEPENDENCY_NONE}")
-    } else {
-        format!("{DEPENDENCY_AFFECTED_VERSIONS}: {}", versions.join(", "))
-    }
 }
 
 pub fn dependency_range(
@@ -161,7 +138,14 @@ pub fn dependency_corpus_records(records: u64, bytes: u64, budget: u64) -> Strin
 }
 
 pub fn dependency_corpus_state(freshness: &str, revision: Option<&str>) -> String {
-    format!("Freshness: {freshness}{DEPENDENCY_SEPARATOR}Revision: {}", version_or_none(revision))
+    format!(
+        "Freshness: {freshness}{DEPENDENCY_SEPARATOR}{}",
+        dependency_named_line("Revision", revision)
+    )
+}
+
+pub fn dependency_evidence_label(side: &str, ecosystem: &str) -> String {
+    format!("{side}{DEPENDENCY_SEPARATOR}{ecosystem}")
 }
 
 pub const FETCHED_FORMAT: &str = "%b %-d, %Y, %-I:%M %p";

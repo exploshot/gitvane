@@ -741,6 +741,7 @@ pub const COMPOSER_AMEND_ID: &str = "composer-amend";
 pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
 pub const COMPOSER_RETARGET_ID: &str = "composer-amend-retarget";
 pub const COMPOSER_STAGED_SELECTOR: &str = "composer-staged-count";
+pub const COMPOSER_GUIDANCE_SELECTOR: &str = "composer-guidance";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";
 pub const DISCARD_CONFIRM_ID: &str = "discard-confirm";
 pub const DISCARD_CANCEL_ID: &str = "discard-cancel";

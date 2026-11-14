@@ -56,7 +56,6 @@ pub const WORKING_COLUMN_ACTION: &str = "Action";
 pub const COMPOSER_AMEND_WARNING: &str = "Amending rewrites the previous commit";
 pub const COMPOSER_AMEND_RETARGET: &str = "Target current HEAD";
 pub const COMPOSER_AMEND_COMMIT: &str = "Amend";
-pub const AMEND_NOTICE_GROUP: &str = "composer-amend";
 pub const COMPOSER_SUMMARY_PLACEHOLDER: &str = "Summary";
 pub const COMPOSER_DESCRIPTION_PLACEHOLDER: &str = "Description";
 pub const COMPOSER_AMEND: &str = "Amend previous commit";

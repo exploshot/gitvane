@@ -6,8 +6,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMPOSER_AMEND_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_RETARGET_ID,
-    COMPOSER_SELECTOR, COMPOSER_STAGED_SELECTOR,
+    COMPOSER_AMEND_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_GUIDANCE_SELECTOR,
+    COMPOSER_RETARGET_ID, COMPOSER_SELECTOR, COMPOSER_STAGED_SELECTOR,
 };
 use crate::model::AmendState;
 use crate::molecules::panel_header;
@@ -75,6 +75,11 @@ pub fn commit_composer(
                         SharedString::from(copy::staged_count_line(props.staged)),
                     )),
                 )
+                .children((props.staged == 0 && !props.amend).then(|| {
+                    div()
+                        .debug_selector(|| COMPOSER_GUIDANCE_SELECTOR.to_owned())
+                        .child(muted_text(copy::COMPOSER_NOTHING_STAGED))
+                }))
                 .children((props.amend_state == AmendState::Moved).then(|| {
                     text_action(
                         COMPOSER_RETARGET_ID,

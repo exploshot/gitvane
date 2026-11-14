@@ -233,9 +233,9 @@ pub use repository_commands::{
     policy_label, remote_host_label,
 };
 pub use repository_pull_requests::{
-    LinkedView, LocalRowView, PullRequestFilter, PullRequestSort, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
-    SyncOutcome, needs_sync, sync_outcome,
+    FreshnessView, LinkedView, LocalRowView, PullRequestFilter, PullRequestSort,
+    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    RepositoryPullRequestsModel, SyncIndicator, SyncOutcome, needs_sync, sync_outcome,
 };
 pub use repository_settings::{
     PendingChange, RepositoryAccessBody, RepositoryGrantRow, RepositoryHead,

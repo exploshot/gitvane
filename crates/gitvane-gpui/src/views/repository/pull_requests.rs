@@ -4,8 +4,8 @@ use gpui::{
     App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement, WeakEntity,
 };
-use shared_types::CiInsights;
 use shared_types::provider::ProviderRepository;
+use shared_types::{BranchRef, CiInsights, RefKind};
 
 use super::RepositoryView;
 use crate::atoms::{edited_filter, edited_text};
@@ -69,6 +69,14 @@ impl RepositoryView {
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
                 self.repository_pull_requests.local_form_mut().clear();
+            }
+            RepositoryPullRequestsAction::CloseDetail => self.repository_pull_requests.deselect(),
+            RepositoryPullRequestsAction::SetLocalMenu(menu) => {
+                self.repository_pull_requests.blur_search();
+                self.repository_pull_requests.local_form_mut().set_menu(menu);
+            }
+            RepositoryPullRequestsAction::PickLocal(field, branch) => {
+                self.repository_pull_requests.local_form_mut().pick(field, branch);
             }
             RepositoryPullRequestsAction::OpenLocal(key) => self.open_local_review(&key, cx),
         }
@@ -252,6 +260,10 @@ impl RepositoryView {
         }
         let Some(field) = self.repository_pull_requests.local_form().focused() else {
             match event.keystroke.key.as_str() {
+                KEY_ESCAPE if self.repository_pull_requests.local_form().menu().is_some() => {
+                    self.repository_pull_requests.local_form_mut().set_menu(None);
+                    cx.notify();
+                }
                 KEY_ESCAPE => self.show_history(cx),
                 KEY_UP | KEY_DOWN => {
                     let forward = event.keystroke.key == KEY_DOWN;
@@ -315,7 +327,11 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn pull_requests_panel(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn pull_requests_panel(
+        &self,
+        branches: &[BranchRef],
+        cx: &mut Context<Self>,
+    ) -> Div {
         let model = &self.repository_pull_requests;
         let preview = model.preview_panel();
         repository_pull_requests_panel(
@@ -327,6 +343,11 @@ impl RepositoryView {
                 local_form: model.local_form(),
                 preview: preview.as_ref(),
                 filter: model.filter(),
+                branches: branches
+                    .iter()
+                    .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+                    .map(|branch| branch.name.as_str())
+                    .collect(),
             },
             &self.pull_requests_handler(cx),
         )

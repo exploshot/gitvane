@@ -4011,7 +4011,7 @@ impl RepositoryView {
                     self.history_columns(data, window, cx).into_any_element()
                 }
                 RepositorySubview::PullRequests => {
-                    self.pull_requests_surface(window, cx).into_any_element()
+                    self.pull_requests_surface(&data.branches, window, cx).into_any_element()
                 }
                 RepositorySubview::Stacks => {
                     Self::subview_body(self.subview, self.stack_panel(window, cx))

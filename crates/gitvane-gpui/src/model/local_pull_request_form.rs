@@ -1,9 +1,8 @@
+use git_engine::MAX_LOCAL_PULL_REQUEST_TITLE_BYTES;
 use shared_errors::{Error, Result};
 
 use crate::copy;
 use crate::model::form_focus::FieldFocus;
-
-const TITLE_MAX_CHARS: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalPullRequestField {
@@ -13,23 +12,7 @@ pub enum LocalPullRequestField {
 }
 
 impl LocalPullRequestField {
-    pub const ORDERED: [Self; 3] = [Self::Base, Self::Head, Self::Title];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Base => copy::REPO_PR_LOCAL_BASE,
-            Self::Head => copy::REPO_PR_LOCAL_HEAD,
-            Self::Title => copy::REPO_PR_LOCAL_TITLE_FIELD,
-        }
-    }
-
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::Base => copy::REPO_PR_LOCAL_BASE_PLACEHOLDER,
-            Self::Head => copy::REPO_PR_LOCAL_HEAD_PLACEHOLDER,
-            Self::Title => copy::REPO_PR_LOCAL_TITLE_PLACEHOLDER,
-        }
-    }
+    pub const ORDERED: [Self; 1] = [Self::Title];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +26,7 @@ pub struct LocalPullRequestDraft {
 pub struct LocalPullRequestForm {
     creating: bool,
     focus: FieldFocus<LocalPullRequestField>,
+    menu: Option<LocalPullRequestField>,
     base: String,
     head: String,
     title: String,
@@ -55,6 +39,21 @@ impl LocalPullRequestForm {
 
     pub fn focus(&mut self, field: Option<LocalPullRequestField>) {
         self.focus.set(field);
+        self.menu = None;
+    }
+
+    pub fn menu(&self) -> Option<LocalPullRequestField> {
+        self.menu
+    }
+
+    pub fn set_menu(&mut self, menu: Option<LocalPullRequestField>) {
+        self.menu = menu;
+        self.focus.set(None);
+    }
+
+    pub fn pick(&mut self, field: LocalPullRequestField, branch: String) {
+        self.set_text(field, branch);
+        self.menu = None;
     }
 
     pub fn focus_next(&mut self) {
@@ -73,7 +72,7 @@ impl LocalPullRequestForm {
         match field {
             LocalPullRequestField::Base => self.base = text,
             LocalPullRequestField::Head => self.head = text,
-            LocalPullRequestField::Title if text.chars().count() <= TITLE_MAX_CHARS => {
+            LocalPullRequestField::Title if text.len() <= MAX_LOCAL_PULL_REQUEST_TITLE_BYTES => {
                 self.title = text;
             }
             LocalPullRequestField::Title => {}
@@ -85,6 +84,7 @@ impl LocalPullRequestForm {
         self.head.clear();
         self.title.clear();
         self.focus.set(None);
+        self.menu = None;
     }
 
     pub fn creating(&self) -> bool {

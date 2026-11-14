@@ -68,9 +68,8 @@ pub const CI_UNAVAILABLE_NO_HISTORY: &str = "No check history is available for t
 pub const CI_UNAVAILABLE_INCOMPLETE: &str =
     "The available check history is incomplete. Retry later.";
 pub const REPO_PR_LOCAL_BASE: &str = "Base";
-pub const REPO_PR_LOCAL_BASE_PLACEHOLDER: &str = "main";
+pub const REPO_PR_LOCAL_BRANCH_PLACEHOLDER: &str = "Select a branch";
 pub const REPO_PR_LOCAL_HEAD: &str = "Head";
-pub const REPO_PR_LOCAL_HEAD_PLACEHOLDER: &str = "feature";
 pub const REPO_PR_LOCAL_TITLE_FIELD: &str = "Title";
 pub const REPO_PR_LOCAL_TITLE_PLACEHOLDER: &str = "Describe the change";
 pub const REPO_PR_LOCAL_CREATE: &str = "Create local pull request";
@@ -94,6 +93,17 @@ pub const REPO_PR_FILTERED_OUT: &str = "No pull requests match your search.";
 pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
     "Clear the search field or choose a different filter.";
 pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
+pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
+pub const REPO_PR_CLOSE_DETAIL: &str = "Close";
+pub const REPO_PR_NO_REVIEWERS: &str = "No reviewers";
+pub const REPO_PR_REVIEWERS_PREFIX: &str = "Reviewers: ";
+pub const REPO_PR_REVIEWERS_SEPARATOR: &str = ", ";
+pub const REPO_PR_STATE_FILTERED_OUT: &str = "No pull requests in this state.";
+pub const REPO_PR_STATE_FILTERED_OUT_DETAIL: &str = "Show all states to see every pull request.";
+
+pub fn repo_pr_synced(ago: &str) -> String {
+    format!("Synced {ago}")
+}
 
 pub fn repo_pr_checks(success: i64, failure: i64, pending: i64) -> String {
     format!("{success} passed, {failure} failed, {pending} pending")

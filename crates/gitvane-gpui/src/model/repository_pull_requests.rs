@@ -95,14 +95,21 @@ fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRowDetail {
         .as_ref()
         .zip(display.base_branch.as_ref())
         .map(|(head, base)| copy::repo_pr_branches(head, base));
-    let labels =
-        display.labels.iter().flatten().map(|label| label.name.clone()).collect::<Vec<_>>();
+    let labels = display
+        .labels
+        .as_ref()
+        .map(|labels| labels.iter().map(|label| label.name.clone()).collect());
+    let reviewers = display
+        .reviewers
+        .as_ref()
+        .map(|reviewers| reviewers.iter().map(|reviewer| reviewer.login.clone()).collect());
     PullRequestRowDetail {
         state: Some(pull_request.state.clone()),
         checks,
         comments: display.comment_count.map(copy::repo_pr_comments),
         branches,
         labels,
+        reviewers,
         description: display.description.clone().filter(|text| !text.trim().is_empty()),
     }
 }
@@ -189,32 +196,72 @@ impl PullRequestSort {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestFilter {
     pub query: String,
+    needle: String,
     pub state: PullRequestStateFilter,
     pub sort: PullRequestSort,
     pub search_focused: bool,
 }
 
 impl PullRequestFilter {
-    fn matches(&self, row: &PullRequestRowView) -> bool {
-        let needle = self.query.to_lowercase();
-        let admitted = row.detail.state.as_ref().is_some_and(|state| self.state.admits(state));
-        admitted
-            && (row.title.to_lowercase().contains(&needle)
-                || row
-                    .author
-                    .as_ref()
-                    .is_some_and(|author| author.to_lowercase().contains(&needle)))
+    fn matches_text(&self, row: &PullRequestRowView) -> bool {
+        let needle = &self.needle;
+        row.title.to_lowercase().contains(needle)
+            || row.author.as_ref().is_some_and(|author| author.to_lowercase().contains(needle))
     }
+
+    fn matches(&self, row: &PullRequestRowView) -> bool {
+        row.detail.state.as_ref().is_some_and(|state| self.state.admits(state))
+            && self.matches_text(row)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncIndicator {
+    Stale,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreshnessView {
+    pub indicator: Option<SyncIndicator>,
+    pub tooltip: String,
+}
+
+fn freshness_view(freshness: &PrCacheFreshness, now_seconds: i64) -> FreshnessView {
+    let (indicator, fetched_at) = match freshness {
+        PrCacheFreshness::Fresh { fetched_at } => (None, Some(*fetched_at)),
+        PrCacheFreshness::Stale {
+            fetched_at,
+            reason: PrStaleReason::RefreshInProgress | PrStaleReason::RefreshStalled,
+        } => (Some(SyncIndicator::Stale), *fetched_at),
+        PrCacheFreshness::Stale { fetched_at, .. } => (Some(SyncIndicator::Failed), *fetched_at),
+        PrCacheFreshness::Offline => (Some(SyncIndicator::Failed), None),
+    };
+    let tooltip = match fetched_at {
+        Some(fetched) => copy::repo_pr_synced(&updated_ago(now_seconds, fetched)),
+        None => copy::REPO_PR_NEVER_SYNCED.to_owned(),
+    };
+    FreshnessView { indicator, tooltip }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedView {
     pub rows: Vec<PullRequestRowView>,
+    pub freshness: FreshnessView,
     pub stale_remote: Option<String>,
     pub truncated: bool,
 }
 
 impl LinkedView {
+    pub fn state_hides_rows(&self, filter: &PullRequestFilter) -> bool {
+        filter.state != PullRequestStateFilter::All
+            && self.rows.iter().any(|row| filter.matches_text(row))
+    }
+
+    pub fn row(&self, number: u64) -> Option<&PullRequestRowView> {
+        self.rows.iter().find(|row| row.number == number)
+    }
+
     pub fn visible(&self, filter: &PullRequestFilter) -> Vec<&PullRequestRowView> {
         let mut rows: Vec<&PullRequestRowView> =
             self.rows.iter().filter(|row| filter.matches(row)).collect();
@@ -247,6 +294,9 @@ pub enum RepositoryPullRequestsAction {
     CycleSort,
     CreateLocal,
     CancelLocal,
+    CloseDetail,
+    SetLocalMenu(Option<LocalPullRequestField>),
+    PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
     Preview(PreviewAction),
 }
@@ -322,6 +372,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn set_query(&mut self, query: String) {
+        self.filter.needle = query.to_lowercase();
         self.filter.query = query;
         self.retain_visible_selection();
     }
@@ -343,9 +394,13 @@ impl RepositoryPullRequestsModel {
             _ => false,
         };
         if !present {
-            self.selected = None;
-            self.ci = None;
+            self.deselect();
         }
+    }
+
+    pub fn deselect(&mut self) {
+        self.selected = None;
+        self.ci = None;
     }
 
     pub fn preview(&self) -> &PreviewModel {
@@ -508,6 +563,7 @@ impl RepositoryPullRequestsModel {
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(LinkedView {
             rows,
+            freshness: freshness_view(&linked.page.freshness, now_seconds),
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
             truncated: linked.page.truncated,
         }))

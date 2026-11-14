@@ -403,10 +403,15 @@ fn prepare_pool_transition(
 }
 
 pub(crate) fn capacity_sample_key(snapshot: &Snapshot, observed_at_ms: i64) -> Result<RecordKey> {
-    let same_instant = snapshot
+    let highest_surviving = snapshot
         .scan_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new().i64(observed_at_ms))?
-        .len();
-    let ordinal = u64::try_from(same_instant).map_err(|_| persistence())?;
+        .last()
+        .map(|(key, _)| key.trailing_u64().ok_or_else(persistence))
+        .transpose()?;
+    let ordinal = match highest_surviving {
+        Some(highest) => highest.checked_add(1).ok_or_else(persistence)?,
+        None => 0,
+    };
     Ok(RecordKey::new().i64(observed_at_ms).u64(ordinal))
 }
 

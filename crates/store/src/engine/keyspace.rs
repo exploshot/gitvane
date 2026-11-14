@@ -239,6 +239,11 @@ impl RecordKey {
         String::from_utf8(bytes).ok()
     }
 
+    pub fn trailing_u64(&self) -> Option<u64> {
+        let (_, tail) = self.0.split_last_chunk::<{ u64::BITS as usize / 8 }>()?;
+        Some(u64::from_be_bytes(*tail))
+    }
+
     pub fn from_encoded(bytes: &[u8]) -> Self {
         Self(bytes.to_vec())
     }

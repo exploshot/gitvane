@@ -278,17 +278,24 @@ fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
         let id = chip.id.clone();
         HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| select(&id, cx)) }
     });
-    let section_button = |tab: ManagementTab| {
-        let handler = Rc::clone(&actions.section_action);
+    let section_button = |kind: RefSectionKind| {
+        let expand = Rc::clone(&actions.toggle);
+        let toggle_section = Rc::clone(&actions.toggle_section);
+        let section_collapsed = frame.collapsed_sections.contains(&kind);
         HeaderButton {
             enabled: true,
-            on_click: Box::new(move |_, _, cx| handler(ManagementAction::Open(tab), cx)),
+            on_click: Box::new(move |_, _, cx| {
+                expand(cx);
+                if section_collapsed {
+                    toggle_section(kind, cx);
+                }
+            }),
         }
     };
     sidebar_rail(
         reveal_button,
-        section_button(ManagementTab::Stashes),
-        section_button(ManagementTab::Worktrees),
+        section_button(RefSectionKind::Stashes),
+        section_button(RefSectionKind::Worktrees),
     )
 }
 

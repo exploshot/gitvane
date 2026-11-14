@@ -56,6 +56,7 @@ fn menu_item(
         managed_action_id(&row.id, &action.label),
         action.label.clone(),
         action.unavailable.map(SharedString::from),
+        None,
         matches!(action.command, ManagedCommand::BeginRemoveModel { .. }),
         move |_, _, cx| {
             handler(ManagedCommand::SetModelMenu(None), cx);

@@ -654,12 +654,12 @@ fn grant() -> RemoteDeploymentConsentGrant {
 #[test]
 fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() {
     let granted = RemoteDeploymentConsentList::new(vec![grant()], 0);
-    let rows = engine_rows(&granted, None);
+    let rows = engine_rows(Some(&granted), None);
     let revokes: Vec<&ManagedCommand> =
         rows.iter().flat_map(|row| &row.actions).map(|action| &action.command).collect();
     assert_eq!(revokes, [&ManagedCommand::RevokeConsent(grant().consent_key())]);
     assert_eq!(rows.len(), granted.grants.len() + 1);
-    let empty = engine_rows(&RemoteDeploymentConsentList::new(Vec::new(), 0), None);
+    let empty = engine_rows(Some(&RemoteDeploymentConsentList::new(Vec::new(), 0)), None);
     assert_eq!(empty.len(), 2);
     assert!(empty.iter().all(|row| row.actions.is_empty()));
 }
@@ -691,7 +691,7 @@ fn engine_rows_offer_push_only_on_a_branch() {
         cherry_picking: false,
     };
     let none = RemoteDeploymentConsentList::new(Vec::new(), 0);
-    let rows = engine_rows(&none, Some((Path::new("/work/repo"), &detached)));
+    let rows = engine_rows(Some(&none), Some((Path::new("/work/repo"), &detached)));
     assert_eq!(rows.len(), 1 + REPOSITORY_INFO_ROWS + detached.remotes.len());
     assert_eq!(remote_row(&rows).actions.len(), FETCH_ONLY);
 }

@@ -985,6 +985,7 @@ pub const SETTINGS_SEARCH_ID: &str = "settings-search";
 pub const SETTINGS_PAGE_ID: &str = "settings-page-scroll";
 pub const SETTINGS_OPEN_FILE_ID: &str = "settings-open-file";
 pub const SETTINGS_CLOSE_ID: &str = "settings-close";
+pub const SETTINGS_MANAGED_RETRY_ID: &str = "settings-managed-retry";
 pub const APPEARANCE_PREVIEW_SELECTOR: &str = "settings-appearance-preview";
 pub const SETTINGS_EMPTY_SELECTOR: &str = "settings-empty";
 pub const SETTINGS_UNAVAILABLE_SELECTOR: &str = "settings-unavailable";

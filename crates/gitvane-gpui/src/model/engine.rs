@@ -72,10 +72,18 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
 }
 
 pub fn engine_rows(
-    grants: &RemoteDeploymentConsentList,
+    grants: Option<&RemoteDeploymentConsentList>,
     repository: Option<(&Path, &RepositoryData)>,
 ) -> Vec<ManagedRow> {
-    let mut rows = consent_rows(grants);
+    let mut rows = match grants {
+        Some(grants) => consent_rows(grants),
+        None => vec![row(
+            format!("{CONSENT_ROW_PREFIX}unavailable"),
+            copy::ENGINE_REMOTE_UNAVAILABLE,
+            copy::ENGINE_REMOTE_UNAVAILABLE_HINT,
+            Vec::new(),
+        )],
+    };
     match repository {
         Some((path, data)) => rows.extend(repository_rows(path, data)),
         None => rows.push(row(

@@ -5,7 +5,7 @@ use workspace_runtime::guest_layers;
 
 pub const MANAGED_SECTION: &str = "Managed";
 pub const MANAGED_EMPTY: &str = "Nothing is configured here yet.";
-pub const MANAGED_LOADING: &str = "Loading";
+pub const MANAGED_RETRY: &str = "Retry";
 pub const MANAGED_LOAD_FAILED: &str = "The managed settings could not be loaded";
 pub const MANAGED_MUTATION_FAILED: &str = "The managed setting could not be changed";
 pub const MANAGED_LOAD_GROUP: &str = "settings-managed-load";
@@ -78,6 +78,8 @@ pub const ENGINE_CONSENT_EMPTY: &str = "No remote deployments are approved";
 pub const ENGINE_CONSENT_EMPTY_HINT: &str = "Approve a host when connecting to a remote repository";
 pub const ENGINE_NO_REPOSITORY: &str = "No repository is open";
 pub const ENGINE_NO_REPOSITORY_HINT: &str = "Open a repository to see its remotes";
+pub const ENGINE_REMOTE_UNAVAILABLE: &str = "Remote deployments are unavailable";
+pub const ENGINE_REMOTE_UNAVAILABLE_HINT: &str = "The remote runtime is not running";
 pub const ENGINE_REPOSITORY: &str = "Repository";
 pub const ENGINE_PATH: &str = "Path";
 pub const ENGINE_BRANCH: &str = "Branch";

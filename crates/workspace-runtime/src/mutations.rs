@@ -31,8 +31,8 @@ use shared_types::{
     StashSaveRequest,
 };
 use shared_types::{
-    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, SubtreePushRequest, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState,
+    SubtreeAddRequest, SubtreeEntry, SubtreePullRequest, SubtreePushOutcome, SubtreePushRequest,
+    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeState,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -424,7 +424,7 @@ pub enum MutationResult {
 
     AddSubtree(SubtreeEntry),
     PullSubtree(SubtreeEntry),
-    PushSubtree(String),
+    PushSubtree(SubtreePushOutcome),
 
     SaveStash(StashEntry),
     ApplyStash(StashListing),
@@ -610,7 +610,7 @@ impl MutationResult {
         into_remove_submodule => RemoveSubmodule: (),
         into_add_subtree => AddSubtree: SubtreeEntry,
         into_pull_subtree => PullSubtree: SubtreeEntry,
-        into_push_subtree => PushSubtree: String,
+        into_push_subtree => PushSubtree: SubtreePushOutcome,
         into_save_stash => SaveStash: StashEntry,
         into_apply_stash => ApplyStash: StashListing,
         into_pop_stash => PopStash: StashListing,

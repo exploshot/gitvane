@@ -481,7 +481,9 @@ fn subtree_push_publishes_the_prefix_history_to_a_file_remote_branch() {
         ],
     );
     assert_eq!(exit, 0, "{pushed}");
-    let commit: String = assert_typed_result(&pushed, "subtree.push", "pushSubtree");
+    let outcome: shared_types::SubtreePushOutcome =
+        assert_typed_result(&pushed, "subtree.push", "pushSubtree");
+    let commit = outcome.split_commit;
     let tip = destination.find_reference(PUSH_BRANCH_REF).unwrap().peel_to_commit().unwrap();
     assert_eq!(tip.id().to_string(), commit);
     assert!(tip.tree().unwrap().get_name(REMOTE_FILE).is_some());

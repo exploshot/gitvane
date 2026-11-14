@@ -56,3 +56,26 @@ pub struct SubtreePullRequest {
     #[specta(skip)]
     pub configured_remote: Option<ConfiguredSubtreeRemote>,
 }
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtreeProvenanceSkips {
+    pub malformed_trailers: usize,
+    pub missing_split_tips: usize,
+    pub unpeelable_refs: usize,
+}
+
+impl SubtreeProvenanceSkips {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtreePushOutcome {
+    pub split_commit: String,
+    pub skipped: SubtreeProvenanceSkips,
+}

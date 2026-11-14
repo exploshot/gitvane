@@ -413,6 +413,18 @@ impl RepositoryView {
                             )
                         });
                     }
+                    let skipped =
+                        results.iter().flatten().flat_map(subtree_skips).collect::<Vec<_>>();
+                    if !skipped.is_empty() {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_lines(
+                                MessageSeverity::Warning,
+                                copy::SUBTREE_PUSH_SKIPPED,
+                                &skipped,
+                                cx,
+                            )
+                        });
+                    }
                     view.management.clear_drafts();
                 }
                 view.reload(cx);
@@ -529,6 +541,13 @@ fn prune_attention(result: &MutationResult) -> Vec<String> {
         .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
         .map(cleanup_line);
     staged.chain(cleanup).collect()
+}
+
+fn subtree_skips(result: &MutationResult) -> Vec<String> {
+    match result {
+        MutationResult::PushSubtree(outcome) => copy::subtree_skip_lines(&outcome.skipped),
+        _ => Vec::new(),
+    }
 }
 
 fn cleanup_line(outcome: &MergeCleanupRecoveryOutcome) -> String {

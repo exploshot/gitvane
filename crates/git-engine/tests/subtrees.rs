@@ -605,7 +605,7 @@ fn push_subtree_publishes_split_history_of_the_prefix_only() {
 
     let tip =
         destination.find_reference("refs/heads/split-target").unwrap().peel_to_commit().unwrap();
-    assert_eq!(tip.id().to_string(), pushed);
+    assert_eq!(tip.id().to_string(), pushed.split_commit);
     let mut walk = destination.revwalk().unwrap();
     walk.push(tip.id()).unwrap();
     let published = walk.count();
@@ -909,7 +909,7 @@ fn push_subtree_ignores_a_malformed_split_trailer_for_a_foreign_prefix() {
     main.commit_with_message("local change under the prefix");
     let destination_directory = tempfile::tempdir().unwrap();
     let destination = Repository::init_bare(destination_directory.path()).unwrap();
-    git_engine::push_subtree_with_remote(
+    let outcome = git_engine::push_subtree_with_remote(
         &main.path_argument(),
         "vendor/lib",
         &destination_directory.path().to_string_lossy(),
@@ -918,6 +918,8 @@ fn push_subtree_ignores_a_malformed_split_trailer_for_a_foreign_prefix() {
         &no_checkpoint,
     )
     .unwrap();
+    assert_eq!(outcome.skipped.malformed_trailers, 1);
+    assert_eq!(outcome.skipped.missing_split_tips, 0);
     assert!(destination.find_reference(SPLIT_TARGET_REF).is_ok());
 }
 

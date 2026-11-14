@@ -155,23 +155,25 @@ fn list_field(label: &'static str, items: &[String], empty: &'static str) -> Div
 }
 
 fn linked_field(issue: &TrackerIssuePreview) -> Div {
-    let body =
-        if issue.linked_issues.is_empty() {
-            muted_text(copy::ISSUE_NO_LINKED_ISSUES)
-        } else {
-            div().flex().flex_col().gap_1().children(issue.linked_issues.iter().map(|linked| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(linked.issue_id.clone())
-                    .child(muted_text(linked.link_type.clone()))
-                    .child(linked.summary.clone())
-                    .children(linked.state.as_ref().map(|state| {
-                        badge(SharedString::from(state.name.clone()), BadgeTone::Neutral)
-                    }))
-            }))
-        };
+    let body = if issue.linked_issues.is_empty() {
+        muted_text(copy::ISSUE_NO_LINKED_ISSUES)
+    } else {
+        div().flex().flex_col().gap_1().children(issue.linked_issues.iter().map(|linked| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(div().flex_none().child(muted_text(linked.link_type.clone())))
+                .child(div().flex_none().child(linked.issue_id.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(linked.summary.clone()))
+                .children(linked.state.as_ref().map(|state| {
+                    div()
+                        .flex_none()
+                        .child(badge(SharedString::from(state.name.clone()), BadgeTone::Neutral))
+                }))
+        }))
+    };
     div().flex().flex_col().child(muted_text(copy::ISSUE_LINKED_ISSUES)).child(body)
 }
 
@@ -304,7 +306,7 @@ pub fn issues_panel(
         detail,
     } = props;
     let list = match body {
-        IssuesBody::Loading => div().into_any_element(),
+        IssuesBody::Loading | IssuesBody::Withheld => div().into_any_element(),
         IssuesBody::Notice(line) => {
             div().child(empty_state(line, None, ISSUES_NOTICE_SELECTOR)).into_any_element()
         }

@@ -591,6 +591,7 @@ impl RepositoryView {
                 self.load_identity(cx);
                 self.load_command_options(cx);
                 self.graph.set_refs(&data.branches);
+                self.graph_menu_highlight = MenuHighlight::default();
                 if let Listing::Listed(worktrees) = &data.worktrees {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
@@ -1330,7 +1331,7 @@ impl RepositoryView {
         self.supersede_reveal();
         self.close_inspection();
         self.shown_stash = None;
-        self.graph_menu = None;
+        self.close_ref_menu(cx);
         self.card.dismiss();
         self.card.set_cursor(Some(sha.to_owned()));
         match gesture {

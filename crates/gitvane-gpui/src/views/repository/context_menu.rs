@@ -281,7 +281,7 @@ impl RepositoryView {
     ) {
         match target {
             Ok(target) => {
-                self.graph_menu = None;
+                self.close_ref_menu(cx);
                 self.toolbar_menu = None;
                 self.context.open(target);
                 self.context_position = position;

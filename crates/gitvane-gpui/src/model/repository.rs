@@ -294,9 +294,13 @@ impl RepositoryData {
             .map(|worktree| worktree.path.as_str())
     }
 
-    pub fn submodule_index(&self, id: &str) -> Option<usize> {
-        let path = id.strip_prefix(SUBMODULE_ID_PREFIX)?;
-        self.submodules.listed()?.entries.iter().position(|entry| entry.path == path)
+    pub fn worktree_entry(&self, id: &str) -> Option<(usize, &Worktree)> {
+        let path = id.strip_prefix(WORKTREE_ID_PREFIX)?;
+        self.worktrees.listed()?.iter().enumerate().find(|(_, worktree)| worktree.path == path)
+    }
+
+    pub fn names_registered_only(&self, id: &str) -> bool {
+        id.starts_with(SUBMODULE_ID_PREFIX) || id.starts_with(SUBTREE_ID_PREFIX)
     }
 
     pub fn ref_target(&self, id: &str) -> Option<String> {

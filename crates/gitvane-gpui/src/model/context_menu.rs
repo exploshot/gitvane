@@ -40,6 +40,7 @@ pub enum ContextTarget {
     WorkingFile { path: String, group: WorkingGroup },
     File { index: usize, path: String },
     Issue(IssueTarget),
+    Worktree { index: usize, path: String, has_branch: bool, locked: bool, current: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +85,13 @@ pub enum ContextCommand {
     CompareWorkdir,
     ApplyPatch,
     CreatePatch,
+    InspectWorktree,
+    OpenWorktreeTab,
+    RemoveWorktree,
+    RemoveWorktreeWithBranch,
+    StageFile,
+    UnstageFile,
+    IgnoreFile,
 }
 
 impl ContextCommand {
@@ -129,6 +137,13 @@ impl ContextCommand {
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
             Self::ApplyPatch => copy::MENU_APPLY_PATCH,
             Self::CreatePatch => copy::MENU_CREATE_PATCH,
+            Self::InspectWorktree => copy::MENU_INSPECT_WORKTREE,
+            Self::OpenWorktreeTab => copy::MENU_OPEN_WORKTREE_TAB,
+            Self::RemoveWorktree => copy::MENU_REMOVE_WORKTREE,
+            Self::RemoveWorktreeWithBranch => copy::MENU_REMOVE_WORKTREE_WITH_BRANCH,
+            Self::StageFile => copy::MENU_STAGE_FILE,
+            Self::UnstageFile => copy::MENU_UNSTAGE_FILE,
+            Self::IgnoreFile => copy::MENU_IGNORE_FILE,
         }
     }
 
@@ -174,6 +189,13 @@ impl ContextCommand {
             Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
             Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
             Self::CreatePatch => ids::CONTEXT_SLUG_CREATE_PATCH,
+            Self::InspectWorktree => ids::CONTEXT_SLUG_INSPECT_WORKTREE,
+            Self::OpenWorktreeTab => ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB,
+            Self::RemoveWorktree => ids::CONTEXT_SLUG_REMOVE_WORKTREE,
+            Self::RemoveWorktreeWithBranch => ids::CONTEXT_SLUG_REMOVE_WORKTREE_WITH_BRANCH,
+            Self::StageFile => ids::CONTEXT_SLUG_STAGE_FILE,
+            Self::UnstageFile => ids::CONTEXT_SLUG_UNSTAGE_FILE,
+            Self::IgnoreFile => ids::CONTEXT_SLUG_IGNORE_FILE,
         }
     }
 
@@ -256,7 +278,14 @@ impl ContextCommand {
             | Self::CompareWorkdir
             | Self::CherryPick
             | Self::ApplyPatch
-            | Self::CreatePatch => None,
+            | Self::CreatePatch
+            | Self::InspectWorktree
+            | Self::OpenWorktreeTab
+            | Self::RemoveWorktree
+            | Self::RemoveWorktreeWithBranch
+            | Self::StageFile
+            | Self::UnstageFile
+            | Self::IgnoreFile => None,
         }
     }
 }
@@ -284,6 +313,11 @@ pub enum ContextEffect {
     OpenWorkingFile(String),
     RevealWorkingFile(String),
     PurgeFromHistory(String),
+    InspectWorktree(String),
+    OpenWorktreeTab(usize),
+    RemoveWorktree { index: usize, with_branch: bool },
+    ToggleWorkingFile { path: String, group: WorkingGroup },
+    IgnoreWorkingFile { path: String, group: WorkingGroup },
     Issue(IssueTarget, fn(usize) -> IssuesAction),
 }
 
@@ -303,6 +337,25 @@ fn split(item: ContextItem) -> ContextItem {
     ContextItem { separated: true, ..item }
 }
 
+fn tip_items(headed: Option<&'static str>, worktree: bool) -> Vec<ContextItem> {
+    use ContextCommand as C;
+    let create = split(item(C::CreateBranch, true));
+    let worktree = worktree.then(|| item(C::CreateWorktree, true));
+    [create]
+        .into_iter()
+        .chain(worktree)
+        .chain([
+            gated(C::ResetSoft, headed),
+            gated(C::ResetMixed, headed),
+            gated(C::ResetHard, headed),
+            split(item(C::CreateTag, true)),
+            item(C::CreateAnnotatedTag, true),
+            split(item(C::CopyName, true)),
+            item(C::CopySha, true),
+        ])
+        .collect()
+}
+
 pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
     use ContextCommand as C;
     match target {
@@ -319,12 +372,14 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 item(C::SetUpstream, true),
                 split(gated(C::Push, current)),
                 gated(C::Pull, current),
-                split(item(C::CreateTag, true)),
-                item(C::CopyName, true),
             ]
+            .into_iter()
+            .chain(tip_items(headed, true))
+            .collect()
         }
         ContextTarget::Remote(_) => {
-            vec![item(C::Checkout, true), split(item(C::CreateTag, true)), item(C::CopyName, true)]
+            let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
+            std::iter::once(item(C::Checkout, true)).chain(tip_items(headed, false)).collect()
         }
         ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), split(item(C::CopyName, true))],
         ContextTarget::Stash(_) => {
@@ -364,13 +419,32 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 item(C::CreateAnnotatedTag, true),
             ]
         }
-        ContextTarget::WorkingFile { .. } => vec![
-            item(C::OpenDiff, true),
-            item(C::CopyPath, true),
-            split(item(C::OpenDefault, true)),
-            item(C::RevealFile, true),
-            split(item(C::PurgeHistory, true)),
-        ],
+        ContextTarget::WorkingFile { group, .. } => {
+            let stage = if *group == WorkingGroup::Staged { C::UnstageFile } else { C::StageFile };
+            let mut menu =
+                vec![item(stage, true), item(C::OpenDiff, true), item(C::CopyPath, true)];
+            if group.edits_source() {
+                menu.push(item(C::IgnoreFile, true));
+            }
+            menu.extend([
+                split(item(C::OpenDefault, true)),
+                item(C::RevealFile, true),
+                split(item(C::PurgeHistory, true)),
+            ]);
+            menu
+        }
+        ContextTarget::Worktree { has_branch, locked, current, .. } => {
+            let removable = needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL);
+            vec![
+                item(C::InspectWorktree, true),
+                item(C::OpenWorktreeTab, true),
+                split(gated(C::RemoveWorktree, removable)),
+                gated(
+                    C::RemoveWorktreeWithBranch,
+                    removable.or(needs(*has_branch, copy::MENU_REASON_WORKTREE_NO_BRANCH)),
+                ),
+            ]
+        }
     }
 }
 
@@ -516,10 +590,31 @@ fn effect_on_mainline(
         (ContextTarget::WorkingFile { path, .. }, C::PurgeHistory) => {
             Ok(ContextEffect::PurgeFromHistory(path.clone()))
         }
+        (ContextTarget::WorkingFile { path, group }, C::StageFile | C::UnstageFile) => {
+            Ok(ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group })
+        }
+        (ContextTarget::WorkingFile { path, group }, C::IgnoreFile) => {
+            Ok(ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group })
+        }
+        (ContextTarget::Worktree { path, .. }, C::InspectWorktree) => {
+            Ok(ContextEffect::InspectWorktree(path.clone()))
+        }
+        (ContextTarget::Worktree { index, .. }, C::OpenWorktreeTab) => {
+            Ok(ContextEffect::OpenWorktreeTab(*index))
+        }
+        (ContextTarget::Worktree { index, .. }, C::RemoveWorktree) => {
+            Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: false })
+        }
+        (ContextTarget::Worktree { index, .. }, C::RemoveWorktreeWithBranch) => {
+            Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: true })
+        }
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
             plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
         }
-        (ContextTarget::Commit { sha, .. }, C::CopySha) => Ok(ContextEffect::Copy(sha.clone())),
+        (_, C::CopySha) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::Copy(oid.to_owned()))
+        }
         (ContextTarget::Commit { sha, .. }, C::SelectCommit) => {
             Ok(ContextEffect::SelectCommit(sha.clone()))
         }
@@ -568,16 +663,24 @@ fn effect_on_mainline(
                 },
             )
         }
-        (ContextTarget::Commit { sha, .. }, C::ResetSoft) => {
-            reset(command, sha, head, ResetMode::Soft)
-        }
-        (ContextTarget::Commit { sha, .. }, C::ResetMixed) => {
-            reset(command, sha, head, ResetMode::Mixed)
-        }
-        (ContextTarget::Commit { sha, .. }, C::ResetHard) => {
-            reset(command, sha, head, ResetMode::Hard)
+        (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            let mode = match command {
+                C::ResetSoft => ResetMode::Soft,
+                C::ResetMixed => ResetMode::Mixed,
+                _ => ResetMode::Hard,
+            };
+            reset(command, oid, head, mode)
         }
         _ => Err(OperationRefusal::ActionUnsupported),
+    }
+}
+
+fn tip_oid(target: &ContextTarget) -> Option<&str> {
+    match target {
+        ContextTarget::Branch(branch) | ContextTarget::Remote(branch) => Some(&branch.target_sha),
+        ContextTarget::Commit { sha, .. } => Some(sha),
+        _ => None,
     }
 }
 
@@ -610,45 +713,51 @@ pub fn submit(
                 upstream_ref: name.to_owned(),
             },
         },
-        (
-            ContextTarget::Branch(BranchRef { target_sha: oid, .. })
-            | ContextTarget::Remote(BranchRef { target_sha: oid, .. })
-            | ContextTarget::Commit { sha: oid, .. },
-            C::CreateTag,
-        ) => MutationOperation::CreateTag {
-            request: TagCreateRequest {
-                tag_name: name.to_owned(),
-                target_oid: oid.clone(),
-                annotation: None,
-                sign: false,
-            },
-        },
-        (ContextTarget::Commit { sha, .. }, C::CreateAnnotatedTag) => {
+        (_, C::CreateTag) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            MutationOperation::CreateTag {
+                request: TagCreateRequest {
+                    tag_name: name.to_owned(),
+                    target_oid: oid.to_owned(),
+                    annotation: None,
+                    sign: false,
+                },
+            }
+        }
+        (_, C::CreateAnnotatedTag) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             let message = second.ok_or(OperationRefusal::EmptyName)?;
             MutationOperation::CreateTag {
                 request: TagCreateRequest {
                     tag_name: name.to_owned(),
-                    target_oid: sha.clone(),
+                    target_oid: oid.to_owned(),
                     annotation: Some(TagAnnotation { message: message.to_owned() }),
                     sign: false,
                 },
             }
         }
-        (ContextTarget::Commit { sha, .. }, C::CreateWorktree) => {
+        (_, C::CreateWorktree) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             let path = second.ok_or(OperationRefusal::EmptyName)?;
             MutationOperation::AddDetachedWorktree {
                 name: name.to_owned(),
                 worktree_path: path.to_owned(),
-                commit_oid: sha.clone(),
+                commit_oid: oid.to_owned(),
                 placement: WorktreePlacement::UserChosenPath,
             }
         }
         (ContextTarget::Commit { sha, .. }, C::EditMessage) => MutationOperation::HistoryEdit {
             edit: HistoryEdit::Reword { commit_oid: sha.clone(), message: name.to_owned() },
         },
-        (ContextTarget::Commit { sha, .. }, C::CreateBranch) => MutationOperation::CreateBranch {
-            request: BranchCreateRequest { branch_name: name.to_owned(), start_point: sha.clone() },
-        },
+        (_, C::CreateBranch) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            MutationOperation::CreateBranch {
+                request: BranchCreateRequest {
+                    branch_name: name.to_owned(),
+                    start_point: oid.to_owned(),
+                },
+            }
+        }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
     operation_plan(command, operation)
@@ -704,7 +813,9 @@ fn subject(target: &ContextTarget) -> String {
             &sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>(),
             summary,
         ),
-        ContextTarget::WorkingFile { path, .. } | ContextTarget::File { path, .. } => path.clone(),
+        ContextTarget::WorkingFile { path, .. }
+        | ContextTarget::File { path, .. }
+        | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
     }
 }

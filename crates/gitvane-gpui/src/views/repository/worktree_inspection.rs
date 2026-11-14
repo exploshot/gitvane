@@ -122,15 +122,15 @@ impl RepositoryView {
         self.inspected = inspected;
     }
 
-    pub(super) fn select_worktree(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(super) fn select_worktree(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
         if !self.release_source(cx) {
-            return;
+            return false;
         }
         let target = PathBuf::from(path);
         if target == self.path {
             self.close_inspection();
             self.select_working(0, cx);
-            return;
+            return true;
         }
         let (stop, watching) = self.runtime.watch(target.clone());
         self.show_worktree(Some(InspectedWorktree { path: target.clone(), stop }));
@@ -144,6 +144,7 @@ impl RepositoryView {
         })
         .detach();
         cx.notify();
+        true
     }
 
     pub(super) fn inspects(&self, path: &Path) -> bool {

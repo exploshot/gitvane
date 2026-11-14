@@ -990,8 +990,12 @@ impl RepositoryView {
             }
             RepositoryState::Ready(data) if data.names_worktree(id) => {
                 let path = data.worktree_path(id).map(str::to_owned);
-                self.selected = Some(id.to_owned());
-                self.select_listed_worktree(path, cx);
+                if self.shown_stash.is_some() {
+                    self.clear_selection();
+                }
+                if self.select_listed_worktree(path, cx) {
+                    self.selected = Some(id.to_owned());
+                }
             }
             _ => {
                 self.selected = Some(id.to_owned());
@@ -1004,12 +1008,15 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn select_listed_worktree(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+    fn select_listed_worktree(&mut self, path: Option<String>, cx: &mut Context<Self>) -> bool {
         match path {
             Some(path) => self.select_worktree(&path, cx),
-            None => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::WORKTREE_PATH_UNAVAILABLE, None, cx)
-            }),
+            None => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::WORKTREE_PATH_UNAVAILABLE, None, cx)
+                });
+                false
+            }
         }
     }
 

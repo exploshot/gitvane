@@ -146,22 +146,33 @@ pub const STACK_PAUSE_CONFLICT: &str = "conflict";
 pub const STACK_PAUSE_JOIN: &str = "join tree diverged";
 pub const STACK_PAUSE_CANCELLED: &str = "cancelled";
 
+pub const STACK_RESTORE_BRANCHES_SLUG: &str = "branches";
+pub const STACK_RESTORE_EMPTY: &str = "No restore points yet.";
+pub const STACK_RESTORE_SHOW_FEWER: &str = "Show fewer";
+pub const STACK_RESTORE_BRANCH_ARROW: &str = " → ";
 pub const STACK_RESTORE_UNKNOWN_STACK: &str = "Unknown stack";
-pub const STACK_REFUSED_INVALID_REF: &str = "A saved restore ref has an invalid name";
-pub const STACK_REFUSED_OPERATION_UNAVAILABLE: &str = "The operation journal is gone";
-pub const STACK_REFUSED_STACK_UNAVAILABLE: &str = "The stack was deleted";
-pub const STACK_REFUSED_OPERATION_MISMATCH: &str = "The operation no longer matches this stack";
-pub const STACK_REFUSED_OPERATION_UNFINISHED: &str = "This restack did not finish";
-pub const STACK_REFUSED_OPERATION_IN_FLIGHT: &str = "Another stack operation is running";
+pub const STACK_REFUSED_INVALID_REF: &str =
+    "A saved restore ref has an invalid name and cannot be used.";
+pub const STACK_REFUSED_OPERATION_UNAVAILABLE: &str =
+    "The operation journal is gone, so this restore point cannot be safely replayed.";
+pub const STACK_REFUSED_STACK_UNAVAILABLE: &str =
+    "The stack was deleted, so this restore point cannot be replayed.";
+pub const STACK_REFUSED_OPERATION_MISMATCH: &str =
+    "The operation no longer matches this stack restore point.";
+pub const STACK_REFUSED_OPERATION_UNFINISHED: &str =
+    "This restack did not finish, so its restore point cannot be replayed.";
+pub const STACK_REFUSED_OPERATION_IN_FLIGHT: &str =
+    "Another stack operation is running; finish it before restoring.";
 pub const STACK_REFUSED_STACK_CHANGED: &str = "Stack changed";
-pub const STACK_REFUSED_POINT_MISSING: &str = "A branch has no restore ref";
-pub const STACK_REFUSED_BRANCH_MISSING: &str = "A branch no longer exists";
-pub const STACK_REFUSED_TIP_DIVERGED: &str = "A branch moved after this restack";
-pub const STACK_REFUSED_CHECKOUT_STALE: &str = "A worktree still holds the restacked files";
-pub const STACK_REFUSED_CHECKOUT_STALE_UNREFRESHABLE: &str =
-    "The current worktree still holds the restacked files";
-pub const STACK_REFUSED_CHECKOUT_MISSING: &str = "A locked worktree directory is missing";
-pub const STACK_REFUSED_ALREADY_APPLIED: &str = "Already applied";
+pub const STACK_REFUSED_POINT_MISSING: &str = "A branch in this stack has no restore ref.";
+pub const STACK_REFUSED_BRANCH_MISSING: &str = "A branch in this stack no longer exists.";
+pub const STACK_REFUSED_TIP_DIVERGED: &str =
+    "A branch moved after this restack; restoring it would discard work.";
+pub const STACK_REFUSED_CHECKOUT_STALE: &str =
+    "A worktree still holds the restacked files of a branch this restore already moved back.";
+pub const STACK_REFUSED_CHECKOUT_STALE_UNREFRESHABLE: &str = "The main or current worktree still holds the restacked files of a branch this restore moved back. Check that branch out again there to refresh it.";
+pub const STACK_REFUSED_CHECKOUT_MISSING: &str = "A branch in this restore point is checked out in a locked worktree whose directory is missing. Restore or unlock that worktree first.";
+pub const STACK_REFUSED_ALREADY_APPLIED: &str = "This restore point has already been applied.";
 
 pub const STACK_CONFIRM_APPLY_TITLE: &str = "Restack this stack?";
 pub const STACK_CONFIRM_APPLY_WARNING: &str =
@@ -217,6 +228,14 @@ pub const STACK_DONE: &str = "Stack updated";
 
 pub fn stack_restore_label(stack: &str) -> String {
     format!("Before restack \u{b7} {stack}")
+}
+
+pub fn stack_restore_show_all(count: usize) -> String {
+    format!("Show all ({count})")
+}
+
+pub fn stack_restore_show_branches(count: usize) -> String {
+    format!("Show {}", stack_branch_count(count))
 }
 
 pub fn stack_branch_count(count: usize) -> String {

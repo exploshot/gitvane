@@ -165,6 +165,12 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
+            StackAction::ToggleRestore(index) => {
+                if let Err(refusal) = self.stack.toggle_restore(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::ToggleRestoreOverflow => self.stack.toggle_restore_overflow(),
             StackAction::History(index) => self.reveal_stack_history(index, None, cx),
             StackAction::HistoryCommit(index, commit) => {
                 self.reveal_stack_history(index, Some(commit), cx);

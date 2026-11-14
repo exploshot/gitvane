@@ -21,6 +21,7 @@ use crate::model::times::relative_long;
 use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
 const MILLIS_PER_SECOND: i64 = 1000;
+const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
@@ -67,6 +68,8 @@ pub enum StackAction {
     OpenPullRequest(usize),
     CopyName(usize),
     ToggleCommits(usize),
+    ToggleRestore(usize),
+    ToggleRestoreOverflow,
     History(usize),
     HistoryCommit(usize, usize),
     Confirm,
@@ -276,6 +279,18 @@ pub struct StackEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackRestoreRow {
+    pub label: String,
+    pub count: String,
+    pub age: Option<String>,
+    pub pills: Vec<StackChip>,
+    pub disclosure: String,
+    pub expanded: bool,
+    pub branches: Vec<String>,
+    pub actions: Vec<(StackAction, &'static str)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCard {
     pub name: String,
     pub trunk: String,
@@ -408,7 +423,8 @@ pub struct StackSections {
     pub rejected: Vec<StackEntry>,
     pub imports: Vec<StackEntry>,
     pub import_review: Vec<StackEntry>,
-    pub restore_points: Vec<StackEntry>,
+    pub restore_points: Vec<StackRestoreRow>,
+    pub restore_overflow: Option<String>,
     pub can_preview: bool,
     pub can_apply: bool,
     pub can_submit: bool,
@@ -447,6 +463,8 @@ pub struct StackModel {
     form: Option<OpenForm>,
     pending: Option<Pending>,
     expanded: Vec<String>,
+    expanded_restores: Vec<String>,
+    all_restores: bool,
     mode: StackMode,
     focus: Option<String>,
     pause_choice: Option<(String, String)>,
@@ -775,26 +793,53 @@ fn restore_label(data: &StackPanelData, point: &StackRestorePoint) -> String {
     copy::stack_restore_label(&name)
 }
 
+fn restore_pill(reason: StackRestorePointRefusal) -> StackChip {
+    let tone = match reason {
+        StackRestorePointRefusal::StackChanged => BadgeTone::Neutral,
+        _ => BadgeTone::Warning,
+    };
+    StackChip { label: restore_refusal_label(reason).to_owned(), tone }
+}
+
 fn restore_entry(
     index: usize,
     data: &StackPanelData,
     point: &StackRestorePoint,
     now: i64,
-) -> StackEntry {
-    let mut parts = vec![copy::stack_branch_count(point.branches.len())];
-    parts.extend(
-        point.written_at_unix_ms.map(|written| relative_long(now, written / MILLIS_PER_SECOND)),
-    );
+    expanded: bool,
+) -> StackRestoreRow {
     let mut actions = Vec::new();
+    let mut pills = Vec::new();
     match &point.status {
         StackRestorePointStatus::Restorable => {
             actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
         }
-        StackRestorePointStatus::Refused { reason } => {
-            parts.push(restore_refusal_label(*reason).to_owned());
-        }
+        StackRestorePointStatus::Refused { reason } => pills.push(restore_pill(*reason)),
     }
-    StackEntry { label: restore_label(data, point), detail: joined(parts), actions }
+    let branches = point
+        .branches
+        .iter()
+        .map(|branch| {
+            format!(
+                "{}{}{}",
+                branch.branch_name,
+                copy::STACK_RESTORE_BRANCH_ARROW,
+                short_oid(&branch.target_oid)
+            )
+        })
+        .collect();
+    StackRestoreRow {
+        label: restore_label(data, point),
+        count: copy::stack_branch_count(point.branches.len()),
+        age: point
+            .written_at_unix_ms
+            .map(|written| relative_long(now, written / MILLIS_PER_SECOND)),
+        pills,
+        disclosure: copy::stack_restore_show_branches(point.branches.len()),
+        expanded,
+        branches: if expanded { branches } else { Vec::new() },
+        actions,
+    }
 }
 
 fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
@@ -1299,9 +1344,20 @@ fn awaiting_clean_up(operation: &StackOperation) -> bool {
     operation.kind == StackOperationKind::Restack && operation.state == StackOperationState::Aborted
 }
 
+fn toggle_member(list: &mut Vec<String>, value: String) {
+    match list.iter().position(|member| *member == value) {
+        Some(position) => {
+            list.remove(position);
+        }
+        None => list.push(value),
+    }
+}
+
 impl StackModel {
     pub fn close(&mut self) {
         self.expanded.clear();
+        self.expanded_restores.clear();
+        self.all_restores = false;
         self.preview = None;
         self.pending = None;
         self.imports_detected = false;
@@ -1762,8 +1818,14 @@ impl StackModel {
                 .restore_points
                 .iter()
                 .enumerate()
-                .map(|(index, point)| restore_entry(index, data, point, now))
+                .take(self.visible_restores(data))
+                .map(|(index, point)| {
+                    let expanded =
+                        self.expanded_restores.iter().any(|id| id == point.operation_id.as_str());
+                    restore_entry(index, data, point, now, expanded)
+                })
                 .collect(),
+            restore_overflow: self.restore_overflow(data),
             ..StackSections::default()
         };
         if let Some(selected) = &data.selected {
@@ -2039,13 +2101,39 @@ impl StackModel {
     pub fn toggle_commits(&mut self, index: usize) -> Result<(), StackRefusal> {
         let name =
             self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
-        match self.expanded.iter().position(|open| *open == name) {
-            Some(position) => {
-                self.expanded.remove(position);
-            }
-            None => self.expanded.push(name),
-        }
+        toggle_member(&mut self.expanded, name);
         Ok(())
+    }
+
+    pub fn toggle_restore(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let id = self
+            .data
+            .as_ref()
+            .and_then(|data| data.restore_points.get(index))
+            .ok_or(StackRefusal::UnknownRow)?
+            .operation_id
+            .as_str()
+            .to_owned();
+        toggle_member(&mut self.expanded_restores, id);
+        Ok(())
+    }
+
+    pub fn toggle_restore_overflow(&mut self) {
+        self.all_restores = !self.all_restores;
+    }
+
+    fn visible_restores(&self, data: &StackPanelData) -> usize {
+        if self.all_restores { data.restore_points.len() } else { RESTORE_POINT_VISIBLE_LIMIT }
+    }
+
+    fn restore_overflow(&self, data: &StackPanelData) -> Option<String> {
+        (data.restore_points.len() > RESTORE_POINT_VISIBLE_LIMIT).then(|| {
+            if self.all_restores {
+                copy::STACK_RESTORE_SHOW_FEWER.to_owned()
+            } else {
+                copy::stack_restore_show_all(data.restore_points.len())
+            }
+        })
     }
 
     pub fn history_oid(&self, index: usize, commit: Option<usize>) -> Result<String, StackRefusal> {

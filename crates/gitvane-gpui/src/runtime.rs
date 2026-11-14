@@ -1005,6 +1005,13 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::Remotes {}).await?.into_list_remotes()
+        })
+    }
+
     pub fn read_stacks(
         &self,
         path: PathBuf,

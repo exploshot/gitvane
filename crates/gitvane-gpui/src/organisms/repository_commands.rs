@@ -126,18 +126,18 @@ fn command_run_button(
     on_action: &CommandHandler,
 ) -> Stateful<Div> {
     let label = kind.label();
-    let (glyph, shown, action, enabled) = if state.readiness.running == Some(kind) {
-        (IconName::LoaderCircle, label, CommandAction::Run(kind), false)
+    let glyph = if state.readiness.running == Some(kind) {
+        IconName::LoaderCircle
     } else {
-        (command_glyph(kind), label, CommandAction::Run(kind), state.readiness.idle())
+        command_glyph(kind)
     };
     state.control(
         command_run_id(kind.slug()),
         glyph,
-        Some(SharedString::from(shown)),
-        tooltip(shown, Some(kind.shortcut_id()), state),
-        enabled,
-        action_click(on_action, action),
+        Some(SharedString::from(label)),
+        tooltip(label, Some(kind.shortcut_id()), state),
+        state.readiness.idle(),
+        action_click(on_action, CommandAction::Run(kind)),
     )
 }
 

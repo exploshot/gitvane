@@ -309,10 +309,10 @@ impl DependencyInsightsModel {
 
     pub fn focus_tokens(&mut self, selected: &str) -> bool {
         if let Some(slot) = self.slots.get(selected) {
-            if self.tokens.path() != selected {
-                if let Some(detail) = &slot.detail {
-                    self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
-                }
+            if self.tokens.path() != selected
+                && let Some(detail) = &slot.detail
+            {
+                self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
             }
             return false;
         }
@@ -330,21 +330,22 @@ impl DependencyInsightsModel {
         !self.slots.contains_key(selected)
     }
 
-    pub fn begin_detail(&mut self, path: &str, scan: bool) -> Option<DependencyDetailLoad> {
+    pub fn retain_slot(&mut self, selected: Option<&str>) {
+        self.slots.retain(|path, _| Some(path.as_str()) == selected);
+    }
+
+    pub fn begin_detail(&mut self, path: &str) -> Option<DependencyDetailLoad> {
         let (head, base) = self.scope.clone()?;
         self.detail_generation += 1;
         let generation = self.detail_generation;
-        let slot = self.slots.entry(path.to_owned()).or_insert(DetailSlot {
-            generation,
-            scanned: scan,
-            detail: None,
-        });
-        slot.generation = generation;
-        slot.scanned = scan;
+        self.slots
+            .entry(path.to_owned())
+            .and_modify(|slot| slot.generation = generation)
+            .or_insert(DetailSlot { generation, scanned: false, detail: None });
         Some(DependencyDetailLoad { generation, head, base })
     }
 
-    pub fn apply_detail(&mut self, generation: u64, detail: DependencyDetail) -> bool {
+    pub fn apply_detail(&mut self, generation: u64, scan: bool, detail: DependencyDetail) -> bool {
         let Some(slot) = self.slots.get_mut(&detail.path) else {
             return false;
         };
@@ -354,6 +355,7 @@ impl DependencyInsightsModel {
         if self.tokens.path() == detail.path {
             self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
         }
+        slot.scanned = scan;
         slot.detail = Some(detail);
         true
     }

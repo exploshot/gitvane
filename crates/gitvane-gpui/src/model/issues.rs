@@ -386,10 +386,6 @@ fn is_target(issue: &TrackerIssuePreview, target: &IssueTarget) -> bool {
     issue.connection_id == target.connection_id && issue.issue_id == target.issue_id
 }
 
-fn same_issue(left: &TrackerIssuePreview, right: &TrackerIssuePreview) -> bool {
-    left.connection_id == right.connection_id && left.issue_id == right.issue_id
-}
-
 fn mentions_provider_work_branch(branch: &str, number: &str) -> bool {
     branch
         .strip_prefix(WORK_BRANCH_PREFIX)
@@ -498,7 +494,7 @@ impl IssuesModel {
     fn origin_of(&self, issue: &TrackerIssuePreview) -> Option<IssueOrigin> {
         self.provider_entries()
             .iter()
-            .find(|entry| same_issue(&entry.preview, issue))
+            .find(|entry| std::ptr::eq(&entry.preview, issue))
             .map(|entry| entry.origin)
             .or_else(|| {
                 let listing = self.listing.as_ref()?;
@@ -515,7 +511,7 @@ impl IssuesModel {
         let ProviderListing::Linked(linked) = &self.provider else {
             return None;
         };
-        let entry = linked.entries.iter().find(|entry| same_issue(&entry.preview, issue))?;
+        let entry = linked.entries.iter().find(|entry| std::ptr::eq(&entry.preview, issue))?;
         Some((linked.repository.clone(), entry.number))
     }
 
@@ -630,24 +626,33 @@ impl IssuesModel {
     }
 
     pub fn visible(&self) -> Vec<&TrackerIssuePreview> {
+        self.tagged().into_iter().map(|(issue, _)| issue).collect()
+    }
+
+    fn tagged(&self) -> Vec<(&TrackerIssuePreview, Option<IssueOrigin>)> {
         let needle = self.draft.trim().to_lowercase();
-        let tracker = self.listing.iter().flat_map(|listing| listing.issues.iter());
-        let provider = self.provider_entries().iter().map(|entry| &entry.preview);
-        let mut shown: Vec<&TrackerIssuePreview> = tracker
+        let tracker = self.listing.iter().flat_map(|listing| {
+            listing.issues.iter().map(move |issue| {
+                (issue, source_of(listing, &issue.connection_id).map(IssueOrigin::from))
+            })
+        });
+        let provider =
+            self.provider_entries().iter().map(|entry| (&entry.preview, Some(entry.origin)));
+        let mut shown: Vec<(&TrackerIssuePreview, Option<IssueOrigin>)> = tracker
             .chain(provider)
-            .filter(|issue| self.state.admits(issue.state_category))
-            .filter(|issue| self.source.is_none_or(|wanted| self.origin_of(issue) == Some(wanted)))
-            .filter(|issue| self.filter != IssueFilter::Mentioned || self.is_mentioned(issue))
-            .filter(|issue| {
+            .filter(|(issue, _)| self.state.admits(issue.state_category))
+            .filter(|(_, origin)| self.source.is_none_or(|wanted| *origin == Some(wanted)))
+            .filter(|(issue, _)| self.filter != IssueFilter::Mentioned || self.is_mentioned(issue))
+            .filter(|(issue, _)| {
                 needle.is_empty()
                     || issue.issue_id.to_lowercase().contains(&needle)
                     || issue.summary.to_lowercase().contains(&needle)
             })
             .collect();
         match self.sort {
-            IssueSort::Updated => shown.sort_by_key(|issue| Reverse(issue.updated_at_millis)),
-            IssueSort::Title => shown.sort_by_key(|issue| issue.summary.to_lowercase()),
-            IssueSort::Id => shown.sort_by(|left, right| left.issue_id.cmp(&right.issue_id)),
+            IssueSort::Updated => shown.sort_by_key(|(issue, _)| Reverse(issue.updated_at_millis)),
+            IssueSort::Title => shown.sort_by_key(|(issue, _)| issue.summary.to_lowercase()),
+            IssueSort::Id => shown.sort_by(|left, right| left.0.issue_id.cmp(&right.0.issue_id)),
         }
         shown
     }
@@ -656,36 +661,37 @@ impl IssuesModel {
         if self.status == LoadStatus::Loading {
             return IssuesBody::Loading;
         }
-        let Some(listing) = &self.listing else {
-            return IssuesBody::Notice(copy::ISSUES_NO_RESULTS);
-        };
         let provider_rows = !self.provider_entries().is_empty();
-        if listing.connections.is_empty() && !provider_rows {
-            return IssuesBody::Notice(copy::ISSUES_NO_CONNECTION);
+        match &self.listing {
+            None if !provider_rows => return IssuesBody::Notice(copy::ISSUES_NO_RESULTS),
+            Some(listing) if listing.connections.is_empty() && !provider_rows => {
+                return IssuesBody::Notice(copy::ISSUES_NO_CONNECTION);
+            }
+            Some(listing) if !listing.linked && !provider_rows => {
+                return IssuesBody::Unlinked(
+                    listing
+                        .connections
+                        .iter()
+                        .enumerate()
+                        .map(|(index, connection)| IssueRow {
+                            label: connection.label.clone(),
+                            detail: connection.base_url.clone(),
+                            actions: vec![(IssuesAction::Link(index), copy::ISSUE_LINK)],
+                        })
+                        .collect(),
+                );
+            }
+            _ => {}
         }
-        if !listing.linked && !provider_rows {
-            return IssuesBody::Unlinked(
-                listing
-                    .connections
-                    .iter()
-                    .enumerate()
-                    .map(|(index, connection)| IssueRow {
-                        label: connection.label.clone(),
-                        detail: connection.base_url.clone(),
-                        actions: vec![(IssuesAction::Link(index), copy::ISSUE_LINK)],
-                    })
-                    .collect(),
-            );
-        }
-        let visible = self.visible();
+        let visible = self.tagged();
         if visible.is_empty() {
             return IssuesBody::Notice(copy::ISSUES_NO_RESULTS);
         }
         IssuesBody::Rows(
             visible
                 .into_iter()
-                .map(|issue| IssueEntry {
-                    source: self.origin_of(issue),
+                .map(|(issue, source)| IssueEntry {
+                    source,
                     id: issue.issue_id.clone(),
                     hover_key: hover_key(&issue.connection_id, &issue.issue_id),
                     cursor: self.cursor.as_ref().is_some_and(|target| is_target(issue, target)),

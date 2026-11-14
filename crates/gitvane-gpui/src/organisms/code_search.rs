@@ -78,7 +78,7 @@ pub fn code_search_panel(
         .child(
             div()
                 .debug_selector(|| CODE_SEARCH_STATUS_SELECTOR.to_owned())
-                .child(muted_text(model.status().line())),
+                .children(model.status().line().map(muted_text)),
         )
         .child(
             div()

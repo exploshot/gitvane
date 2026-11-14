@@ -101,6 +101,10 @@ fn notice(line: &'static str, detail: Option<&'static str>) -> AnyElement {
     empty_state(line, detail, DETAIL_EMPTY_SELECTOR).p_3().into_any_element()
 }
 
+fn pending_body() -> AnyElement {
+    div().flex_1().debug_selector(|| DETAIL_EMPTY_SELECTOR.to_owned()).into_any_element()
+}
+
 fn detail_row(
     model: &DetailModel,
     position: usize,
@@ -171,10 +175,9 @@ fn inspection_list(
     on_intent: &IntentAction,
 ) -> AnyElement {
     match inspection.status() {
-        InspectionStatus::Closed | InspectionStatus::Loading => {
-            notice(copy::INSPECTION_LOADING, None)
+        InspectionStatus::Closed | InspectionStatus::Loading | InspectionStatus::Failed => {
+            pending_body()
         }
-        InspectionStatus::Failed => notice(copy::INSPECTION_FAILED, None),
         InspectionStatus::Unavailable(reason) => notice(reason.line(), Some(reason.detail())),
         InspectionStatus::Ready if inspection.is_empty() => notice(
             inspection.mode().map_or(copy::INSPECTION_NO_LINES, InspectionMode::empty_line),
@@ -314,8 +317,7 @@ fn files(props: &CommitDetail, actions: &DetailActions) -> Div {
 pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
     let body = match props.model.status() {
         DetailStatus::Idle => clock_notice(copy::DETAIL_IDLE, None, None),
-        DetailStatus::Loading => notice(copy::DETAIL_LOADING, None),
-        DetailStatus::Failed => notice(copy::DETAIL_LOAD_FAILED, None),
+        DetailStatus::Loading | DetailStatus::Failed => pending_body(),
         DetailStatus::Unavailable(Unavailable::Commit) => clock_notice(
             Unavailable::Commit.line(),
             Some(copy::DETAIL_SELECTED_GUIDANCE),

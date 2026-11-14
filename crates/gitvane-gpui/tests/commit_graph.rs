@@ -11,12 +11,11 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     CENTRE_BAR_SELECTOR, COMMIT_CARD_PIN_SELECTOR, COMMIT_CARD_ROOT_SELECTOR,
     COMMIT_CARD_STATUS_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR,
-    GRAPH_NO_MATCHES_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR, GRAPH_STATUS_SELECTOR,
-    commit_card_copy_selector, commit_card_ref_selector, commit_overflow_selector,
-    commit_ref_chip_selector, commit_row_selector, graph_ref_action_selector,
-    graph_ref_row_selector, uncommitted_count_selector, uncommitted_counts_selector,
-    uncommitted_current_selector, uncommitted_name_selector, uncommitted_open_selector,
-    uncommitted_row_selector,
+    GRAPH_NO_MATCHES_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR, commit_card_copy_selector,
+    commit_card_ref_selector, commit_overflow_selector, commit_ref_chip_selector,
+    commit_row_selector, graph_ref_action_selector, graph_ref_row_selector,
+    uncommitted_count_selector, uncommitted_counts_selector, uncommitted_current_selector,
+    uncommitted_name_selector, uncommitted_open_selector, uncommitted_row_selector,
 };
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
@@ -726,19 +725,16 @@ fn an_active_query_keeps_paging_until_the_history_is_searched() {
 }
 
 #[test]
-fn the_status_line_counts_matches_and_says_when_the_search_is_partial() {
+fn the_match_count_grows_as_the_search_pages_in() {
     let mut model = GraphModel::default();
     let generation = model.begin_reload();
     issue(&mut model);
     model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
     assert_eq!(model.match_count("commit 7"), 1);
     assert_eq!(model.match_count("commit 1"), 11);
-    assert_eq!(model.status_line(""), None);
-    assert_eq!(model.status_line("commit 7"), Some(copy::history_search_status(1, false)));
     let next = issue(&mut model);
     model.apply(next.generation, Ok(page(SNAPSHOT, PAGE_ROWS, PAGE_ROWS, false)));
     assert_eq!(model.match_count("commit 7"), 11);
-    assert_eq!(model.status_line("commit 7"), Some(copy::history_search_status(11, true)));
 }
 
 struct Fixture {
@@ -1220,7 +1216,6 @@ fn a_completed_search_without_matches_shows_the_empty_state_with_no_rows() {
     let window = mount_graph(&mut cx, loaded(PAGE_ROWS), "no-such-commit");
     assert!(present(window, GRAPH_NO_MATCHES_SELECTOR));
     assert!(!present(window, GRAPH_LIST_SELECTOR));
-    assert!(present(window, GRAPH_STATUS_SELECTOR));
 }
 #[test]
 fn a_partial_search_keeps_the_list_and_a_matching_one_hides_the_empty_state() {

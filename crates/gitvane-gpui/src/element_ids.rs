@@ -452,7 +452,6 @@ pub const COMPARE_FORM_SELECTOR: &str = "compare-form";
 pub const GRAPH_NO_MATCHES_SELECTOR: &str = "graph-no-matches";
 pub const GRAPH_LIST_ID: &str = "graph-list";
 pub const GRAPH_LIST_SELECTOR: &str = "graph-list";
-pub const GRAPH_STATUS_SELECTOR: &str = "graph-status";
 pub const GRAPH_MENU_ID: &str = "graph-ref-menu";
 pub const GRAPH_MENU_SELECTOR: &str = "graph-ref-menu";
 pub const GRAPH_EMPTY_SELECTOR: &str = "graph-empty";

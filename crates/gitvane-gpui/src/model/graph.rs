@@ -102,11 +102,8 @@ pub enum GraphStatus {
 impl GraphStatus {
     pub fn line(self) -> Option<&'static str> {
         match self {
-            Self::Loading => None,
             Self::Empty => Some(copy::HISTORY_EMPTY),
-            Self::Complete => Some(copy::HISTORY_COMPLETE),
-            Self::Limited => Some(copy::HISTORY_LIMITED),
-            Self::Failed => Some(copy::HISTORY_LOAD_FAILED),
+            Self::Loading | Self::Complete | Self::Limited | Self::Failed => None,
         }
     }
 }
@@ -565,17 +562,6 @@ impl GraphModel {
         !query.trim().is_empty()
             && self.status() == GraphStatus::Complete
             && self.match_count(query) == 0
-    }
-
-    pub fn status_line(&self, query: &str) -> Option<String> {
-        if query.trim().is_empty() {
-            self.status().line().map(str::to_owned)
-        } else {
-            Some(copy::history_search_status(
-                self.match_count(query),
-                self.status() == GraphStatus::Complete,
-            ))
-        }
     }
 
     pub fn locate(&self, sha: &str) -> Option<(usize, Vec<String>)> {

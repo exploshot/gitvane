@@ -1,6 +1,5 @@
 pub const DETAIL_TITLE: &str = "Commit details";
 pub const DETAIL_IDLE: &str = "Select a commit to see its details";
-pub const DETAIL_LOADING: &str = "Loading commit details…";
 pub const DETAIL_LOAD_FAILED: &str = "Could not load the commit details";
 pub const DETAIL_COMMIT_MISSING: &str = "Commit unavailable";
 pub const DETAIL_COMMIT_MISSING_LINE: &str =
@@ -73,7 +72,6 @@ pub const DETAIL_VIEW_LIST: &str = "List";
 pub const DETAIL_DIRECTORY_COLLAPSED: &str = "▸";
 pub const DETAIL_DIRECTORY_EXPANDED: &str = "▾";
 pub const DETAIL_STATS_FAILED: &str = "Could not load the line counts";
-pub const INSPECTION_LOADING: &str = "Loading…";
 pub const INSPECTION_FAILED: &str = "Could not load the file inspection";
 pub const INSPECTION_NO_HISTORY: &str = "This file has no history";
 pub const INSPECTION_NO_LINES: &str = "This file has no lines";

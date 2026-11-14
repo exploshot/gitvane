@@ -83,11 +83,9 @@ pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
 pub const HISTORY_NO_MATCHES: &str = "No matches";
 pub const HISTORY_SEARCH_PLACEHOLDER: &str = "Search commits";
 pub const HISTORY_EMPTY: &str = "No commits yet";
-pub const HISTORY_COMPLETE: &str = "All commits loaded";
 pub const REF_TARGET_UNAVAILABLE: &str = "The ref has no commit to show in history";
 pub const COMMIT_UNREACHABLE: &str = "The commit is not reachable from any ref";
 pub const JOB_REVEALING_COMMIT: &str = "Locating commit in history";
-pub const HISTORY_LIMITED: &str = "Commit limit reached; older history is not shown";
 pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 
 pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory name";
@@ -95,18 +93,11 @@ pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory 
 pub fn compare_subject(old: &str, new: &str) -> String {
     format!("{old}..{new}")
 }
-pub const HISTORY_SEARCH_COMPLETE: &str = "matches in all commits";
-pub const HISTORY_SEARCH_PARTIAL: &str = "matches so far, still searching";
-pub fn history_search_status(matches: usize, complete: bool) -> String {
-    let scope = if complete { HISTORY_SEARCH_COMPLETE } else { HISTORY_SEARCH_PARTIAL };
-    format!("{matches} {scope}")
-}
 pub const CODE_SEARCH_PLACEHOLDER: &str = "String or regex";
 pub const CODE_SEARCH_RUN: &str = "Search";
 pub const CODE_SEARCH_MODE_STRING: &str = "String (-S)";
 pub const CODE_SEARCH_MODE_REGEX: &str = "Changed lines (-G)";
 pub const CODE_SEARCH_IDLE: &str = "Search the code history";
-pub const CODE_SEARCH_SEARCHING: &str = "Searching…";
 pub const CODE_SEARCH_EMPTY: &str = "No matching commits";
 pub const CODE_SEARCH_FOUND: &str = "Matching commits";
 pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result bound";

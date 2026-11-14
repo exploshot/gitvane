@@ -239,14 +239,16 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
 pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let model = props.model;
     let notice = match model.status() {
-        DiffStatus::Idle => Some(copy::DIFF_IDLE),
-        DiffStatus::Loading => Some(copy::DIFF_LOADING),
-        DiffStatus::Failed => Some(copy::DIFF_LOAD_FAILED),
-        DiffStatus::Ready if model.is_empty() => Some(copy::DIFF_NO_CHANGES),
+        DiffStatus::Idle => Some(Some(copy::DIFF_IDLE)),
+        DiffStatus::Loading | DiffStatus::Failed => Some(None),
+        DiffStatus::Ready if model.is_empty() => Some(Some(copy::DIFF_NO_CHANGES)),
         DiffStatus::Ready => None,
     };
     let body = match notice {
-        Some(line) => empty_state(line, None, DIFF_EMPTY_SELECTOR).p_3().into_any_element(),
+        Some(Some(line)) => empty_state(line, None, DIFF_EMPTY_SELECTOR).p_3().into_any_element(),
+        Some(None) => {
+            div().flex_1().debug_selector(|| DIFF_EMPTY_SELECTOR.to_owned()).into_any_element()
+        }
         None => {
             let total = model.len();
             let window = scrolled_rows(props.scroll, total, theme::DIFF_ROW_HEIGHT_PX);

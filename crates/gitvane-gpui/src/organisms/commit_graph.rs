@@ -7,11 +7,11 @@ use gpui::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::ClickHandler;
-use crate::atoms::{muted_text, scrolled_rows, virtual_list};
+use crate::atoms::{scrolled_rows, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
-    GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
+    GRAPH_NO_MATCHES_SELECTOR,
 };
 use crate::model::{
     CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
@@ -226,11 +226,4 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .min_h_0()
         .child(graph_column_header(props.columns, handlers.on_column))
         .child(body)
-        .children(props.model.status_line(props.query).map(|line| {
-            div()
-                .debug_selector(|| GRAPH_STATUS_SELECTOR.to_owned())
-                .px(px(theme::PANEL_PADDING_X_PX))
-                .py_1()
-                .child(muted_text(line))
-        }))
 }

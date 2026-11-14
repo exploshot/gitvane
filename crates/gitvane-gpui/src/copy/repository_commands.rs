@@ -50,6 +50,13 @@ pub fn pull_current_line(branch: Option<&str>) -> String {
     }
 }
 
+pub fn push_branch_line(branch: Option<&str>) -> String {
+    match branch {
+        Some(name) => name.to_owned(),
+        None => PULL_DETACHED.to_owned(),
+    }
+}
+
 pub fn remotes_count_label(count: usize) -> String {
     let noun = if count == 1 { "remote" } else { "remotes" };
     format!("{count} {noun}")

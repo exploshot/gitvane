@@ -2108,9 +2108,11 @@ impl RepositoryView {
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
         self.close_panels();
         self.switcher_menu = None;
-        self.centre_tab = CentreTab::Changes;
+        self.show_subview(RepositorySubview::History, cx);
+        self.clear_selection();
+        self.close_inspection();
+        self.set_centre_tab(CentreTab::Changes, cx);
         self.summary_focus_pending = true;
-        cx.notify();
     }
 
     fn menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {

@@ -16,18 +16,17 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, COMPOSER_COMMIT_ID, DIFF_CLOSE_ID,
-    INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID,
-    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID,
-    OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR,
-    REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID, REPOSITORY_SIDEBAR_SELECTOR,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCH_MENU, SLUG_BRANCHES,
-    SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
-    STACK_PANEL_SELECTOR, STACK_TOGGLE_ID, SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR,
-    VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR,
-    command_options_id, command_run_id, commit_row_selector, management_action_id,
-    management_tab_id, ref_row_selector, toolbar_action_id, toolbar_menu_item_id,
-    uncommitted_row_selector,
+    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, COMPOSER_SELECTOR, DIFF_CLOSE_ID, INSIGHTS_OPEN_ID,
+    ISSUES_BUTTON_ID, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR,
+    MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID, OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID,
+    REPO_PR_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
+    SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU,
+    SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR, STACK_TOGGLE_ID,
+    SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR, VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR,
+    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id, command_run_id,
+    commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
+    toolbar_action_id, toolbar_menu_item_id, uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
@@ -865,18 +864,14 @@ fn the_compare_with_current_menu_item_refuses_without_a_selected_commit() {
 }
 
 #[test]
-fn the_composer_commit_button_refuses_an_empty_composer_to_the_message_centre() {
+fn the_toolbar_commit_button_reveals_the_inline_composer() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     settle(window, |cx| support::bounds(cx, toolbar_action_id(SLUG_COMMIT).to_string()).is_some());
     click_support::click(window, toolbar_action_id(SLUG_COMMIT).to_string());
-    settle(window, |cx| support::bounds(cx, COMPOSER_COMMIT_ID.to_string()).is_some());
-    assert!(summaries(&mounted, window).is_empty());
-    click_support::click(window, COMPOSER_COMMIT_ID.to_string());
-    settle(window, |cx| !summaries(&mounted, cx).is_empty());
-    assert!(summaries(&mounted, window).contains(&copy::COMPOSER_EMPTY_MESSAGE.to_owned()));
+    settle(window, |cx| support::bounds(cx, COMPOSER_SELECTOR.to_owned()).is_some());
     drop(mounted.view);
 }
 

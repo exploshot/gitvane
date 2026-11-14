@@ -396,7 +396,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/selection_check': '84d3464377cdcb7f9bff1e998c01fc12822072bffbc9dbf34dc51242e0a04563',
     'gitvane-gpui/watch_refresh': 'ce663264ef0dd2e5b3f273f07600686fa59ef914e3fa8e99ffe95558905d9f08',
     'gitvane-gpui/messages_tracing': '6ac923bf43571caad7002b4d8b49ae70c0599744fb8ecff2693f44c5c4fbb86c',
-    'gitvane-gpui/remote_worker_view': '7d3321cd6d196028e3f98b501f0122cfbcc5d1c211b115453ce2c0146caeff0a',
+    'gitvane-gpui/remote_worker_view': 'b909083c23af9aad82451aa5d260d1c826b1badb6331c06aec6bc6102985efbe',
     'gitvane-gpui/remote_workers': '3a67801fcf620ee61a15d77c22a6d064b0d8578c0ad091028a9d45efcb5ccadf',
     'gitvane-gpui/remote_worker_panel': 'a55f1306dd0c835e1c132f4508ff5f0a72c48f9559990fc1af430d176143a9d4',
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',

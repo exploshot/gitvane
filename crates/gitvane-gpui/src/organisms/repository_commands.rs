@@ -340,6 +340,8 @@ fn command_panel(
         ],
         CommandKind::Pull => {
             let mut rows = vec![
+                muted_row(copy::PULL_HINT),
+                muted_row(copy::pull_current_line(panel.branch)),
                 option_row(
                     copy::COMMAND_POLICY_LABEL,
                     choice_group(
@@ -356,15 +358,17 @@ fn command_panel(
                         state,
                     ),
                 ),
-                muted_row(copy::PULL_HINT),
-                muted_row(copy::pull_current_line(panel.branch)),
             ];
             if draft.pull_policy == PullPolicy::Rebase {
                 rows.push(muted_row(copy::PULL_REBASE_HINT));
             }
             rows
         }
-        CommandKind::Push => vec![remote_row, muted_row(copy::PUSH_HINT)],
+        CommandKind::Push => vec![
+            remote_row,
+            muted_row(copy::push_branch_line(panel.branch)),
+            muted_row(copy::PUSH_HINT),
+        ],
     };
     div()
         .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())

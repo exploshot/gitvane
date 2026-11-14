@@ -4012,7 +4012,7 @@ impl RepositoryView {
                 card_copied: self.card.copied(),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),
-                open_pending: self.shown().mutating(),
+                open_pending: self.shown().mutating() || self.checkout_pending,
                 issue_prefixes: self.settings.issue_prefixes(),
             },
             &CommitGraphHandlers {

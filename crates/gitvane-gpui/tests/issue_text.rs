@@ -5,7 +5,7 @@ fn prefixes() -> Vec<String> {
 }
 
 fn keys<'a>(text: &'a str, prefixes: &[String]) -> Vec<&'a str> {
-    issue_ranges(text, prefixes).into_iter().filter_map(|range| text.get(range)).collect()
+    issue_ranges(text, prefixes).filter_map(|range| text.get(range)).collect()
 }
 
 #[test]

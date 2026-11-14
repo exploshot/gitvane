@@ -1,29 +1,58 @@
 use gpui::prelude::*;
-use gpui::{Div, IntoElement, div, px, rgb};
+use gpui::{AnyElement, Div, IntoElement, div, px, rgb};
 use shared_types::settings_schema::SettingCategory;
 
-use crate::atoms::{ActionHandler, action_click, muted_text, pressable, section_title};
+use crate::atoms::{
+    ActionHandler, IconName, IconSize, action_click, icon_sized, meta_text, pressable,
+};
 use crate::copy;
 use crate::element_ids::{
     SETTINGS_EMPTY_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_TREE_SELECTOR, managed_page_id,
     settings_category_id, settings_category_selector,
 };
-use crate::model::{CategoryEntry, ManagedPage};
+use crate::model::{CategoryEntry, ManagedPage, SettingsGroup};
 use crate::molecules::empty_state;
 use crate::theme;
 
-pub fn settings_tree_row(label: &'static str, active: bool, count: Option<usize>) -> Div {
+fn category_icon(category: SettingCategory) -> IconName {
+    match category {
+        SettingCategory::General => IconName::Settings,
+        SettingCategory::Appearance => IconName::Palette,
+        SettingCategory::Git => IconName::GitMerge,
+        SettingCategory::PullRequests => IconName::GitPullRequest,
+        SettingCategory::Review => IconName::ScanSearch,
+        SettingCategory::Dependencies => IconName::Tag,
+        SettingCategory::Performance => IconName::Clock,
+        SettingCategory::Keyboard => IconName::Keyboard,
+        SettingCategory::Agents => IconName::Bot,
+        SettingCategory::Sandboxing => IconName::Shield,
+        SettingCategory::Worktrees => IconName::FolderTree,
+    }
+}
+
+fn page_icon(page: ManagedPage) -> IconName {
+    match page {
+        ManagedPage::GitAccounts => IconName::Globe,
+        ManagedPage::ModelProviders => IconName::Layers,
+        ManagedPage::GuestImage => IconName::Server,
+        ManagedPage::UserLayers => IconName::FolderDown,
+        ManagedPage::EngineRemotes => IconName::GitBranch,
+        ManagedPage::About => IconName::Info,
+    }
+}
+
+pub fn settings_tree_row(label: &'static str, active: bool, icon: Option<IconName>) -> Div {
     div()
         .flex()
         .items_center()
-        .justify_between()
+        .gap_2()
         .px_3()
         .py_1()
         .rounded_md()
         .text_sm()
         .bg(rgb(if active { theme::palette().surface_raised } else { theme::palette().surface }))
+        .children(icon.map(|name| icon_sized(name, IconSize::Control, theme::palette().text_muted)))
         .child(label)
-        .children(count.map(|count| muted_text(count.to_string())))
 }
 
 pub fn settings_tree_frame() -> Div {
@@ -48,31 +77,48 @@ pub fn settings_tree(
     managed: Option<ManagedPage>,
     on_managed: &ActionHandler<ManagedPage>,
 ) -> Div {
-    let rows = entries.iter().map(|entry| {
-        let label = copy::category_label(entry.category);
-        let active = managed.is_none() && Some(entry.category) == selected;
-        pressable(
-            settings_tree_row(label, active, Some(entry.count))
-                .debug_selector(|| settings_category_selector(label)),
-            settings_category_id(label),
-            true,
-            action_click(on_select, entry.category),
-        )
-    });
-    let managed_rows = pages.iter().copied().map(|page| {
-        let label = copy::page_label(page);
-        pressable(
-            settings_tree_row(label, managed == Some(page), None),
-            managed_page_id(label),
-            true,
-            action_click(on_managed, page),
-        )
-    });
+    let group = |group: SettingsGroup| {
+        let categories = entries
+            .iter()
+            .filter(move |entry| SettingsGroup::of_category(entry.category) == group)
+            .map(|entry| {
+                let label = copy::category_label(entry.category);
+                let active = managed.is_none() && Some(entry.category) == selected;
+                pressable(
+                    settings_tree_row(label, active, Some(category_icon(entry.category)))
+                        .debug_selector(|| settings_category_selector(label)),
+                    settings_category_id(label),
+                    true,
+                    action_click(on_select, entry.category),
+                )
+                .into_any_element()
+            });
+        let managed_rows =
+            pages.iter().copied().filter(move |page| SettingsGroup::of_page(*page) == group).map(
+                |page| {
+                    let label = copy::page_label(page);
+                    pressable(
+                        settings_tree_row(label, managed == Some(page), Some(page_icon(page))),
+                        managed_page_id(label),
+                        true,
+                        action_click(on_managed, page),
+                    )
+                    .into_any_element()
+                },
+            );
+        let rows: Vec<AnyElement> = categories.chain(managed_rows).collect();
+        (!rows.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(meta_text(copy::group_label(group)))
+                .children(rows)
+        })
+    };
     settings_tree_frame()
         .child(div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(search))
-        .children(rows)
-        .children((!pages.is_empty()).then(|| section_title(copy::MANAGED_SECTION)))
-        .children(managed_rows)
+        .children(SettingsGroup::ALL.into_iter().filter_map(group))
         .children(
             (entries.is_empty() && pages.is_empty())
                 .then(|| empty_state(copy::SETTINGS_NO_MATCHES, None, SETTINGS_EMPTY_SELECTOR)),

@@ -78,6 +78,7 @@ impl PullRequestPanel {
             SavedAction::Focus(field) => self.saved.focus(Some(field)),
             SavedAction::Apply(kind, id) => self.apply_saved(kind, &id, cx),
             SavedAction::Edit(id) => {
+                self.saved.close_filters();
                 if let Err(error) = self.saved.edit_view(&id) {
                     self.report_saved(copy::SAVED_INVALID, &error, cx);
                 }
@@ -88,6 +89,7 @@ impl PullRequestPanel {
                 self.saved.take_confirmed();
             }
             SavedAction::NewView => {
+                self.saved.close_filters();
                 if let Err(error) = self.saved.begin_view(&dashboard_default_filter()) {
                     self.report_saved(copy::SAVED_INVALID, &error, cx);
                 }
@@ -160,8 +162,11 @@ impl PullRequestPanel {
     fn toggle_filters(&mut self, cx: &mut Context<Self>) {
         if self.saved.draft().is_some() {
             self.saved.close_filters();
-        } else if let Err(error) = self.saved.open_filters(&self.inbox_filter) {
-            self.report_saved(copy::SAVED_INVALID, &error, cx);
+        } else {
+            self.saved.close_editor();
+            if let Err(error) = self.saved.open_filters(&self.inbox_filter) {
+                self.report_saved(copy::SAVED_INVALID, &error, cx);
+            }
         }
     }
 

@@ -1,6 +1,6 @@
 use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestAccount, DashboardPullRequestFilter, DashboardPullRequestGroup,
-    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests,
+    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
 };
 use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pull_request_inbox::PrInboxBucket;
@@ -92,7 +92,7 @@ pub struct PullRequestCardView {
     pub filter: DashboardPullRequestFilter,
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
-    pub hidden: u32,
+    pub hidden: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,7 +203,10 @@ impl PullRequestCardState {
                 .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
                 .collect(),
             chips: Vec::new(),
-            hidden: pull_requests.hidden_by_filter,
+            hidden: match pull_requests.hidden_by_filter {
+                HiddenByFilter::Count(count) => Some(count),
+                HiddenByFilter::NotFiltered | HiddenByFilter::Unavailable(_) => None,
+            },
         })
     }
 

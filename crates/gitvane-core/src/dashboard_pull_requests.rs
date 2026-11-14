@@ -102,13 +102,20 @@ pub struct DashboardAccountIdentity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HiddenByFilter {
+    NotFiltered,
+    Count(u32),
+    Unavailable(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardPullRequests {
     pub groups: Vec<DashboardPullRequestGroup>,
     pub account_identities: HashMap<String, DashboardAccountIdentity>,
     pub shows_account_login: bool,
     pub accounts_exist: bool,
     pub needs_initial_sweep: bool,
-    pub hidden_by_filter: u32,
+    pub hidden_by_filter: HiddenByFilter,
 }
 
 impl DashboardPullRequests {
@@ -141,7 +148,7 @@ impl DashboardPullRequests {
             shows_account_login: listing.accounts.len() >= DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS,
             accounts_exist: accounts_exist(listing),
             needs_initial_sweep,
-            hidden_by_filter: 0,
+            hidden_by_filter: HiddenByFilter::NotFiltered,
         })
     }
 
@@ -212,7 +219,7 @@ pub async fn load_dashboard_pull_requests(
     )
     .await?;
     let hidden_by_filter = if *filter == dashboard_default_filter() {
-        0
+        HiddenByFilter::NotFiltered
     } else {
         let unfiltered = list_pull_request_inbox_service(
             provider,
@@ -220,8 +227,11 @@ pub async fn load_dashboard_pull_requests(
             dashboard_inbox_request(PrInboxBucket::Authored, &dashboard_default_filter()),
             &SystemClock,
         )
-        .await?;
-        unfiltered.all_count.saturating_sub(authored.all_count)
+        .await;
+        match unfiltered {
+            Ok(page) => HiddenByFilter::Count(page.all_count.saturating_sub(authored.all_count)),
+            Err(error) => HiddenByFilter::Unavailable(error.to_string()),
+        }
     };
     let listing = provider.cached_accounts().await?;
     let mut loaded = DashboardPullRequests::build(review_requested, authored, &listing)?;

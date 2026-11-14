@@ -11,7 +11,7 @@ use crate::element_ids::{
     pull_request_filter_id, pull_request_filter_selector,
 };
 use crate::model::{
-    FilterChip, FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
+    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
     PullRequestRowView, filter_label,
 };
 use crate::molecules::{DropdownAlign, dropdown_host, pull_request_row};
@@ -89,10 +89,10 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
                 move |event, window, cx| handler(event, window, cx),
             ))
         }))
-        .children((view.hidden > 0).then(|| {
+        .children(view.hidden.filter(|count| *count > 0).map(|count| {
             div()
                 .debug_selector(|| PR_HIDDEN_COUNT_SELECTOR.to_owned())
-                .child(muted_text(copy::pr_hidden_by_filter(view.hidden)))
+                .child(muted_text(copy::pr_hidden_by_filter(count)))
         }))
 }
 
@@ -143,8 +143,7 @@ pub fn pull_request_card(
 ) -> Option<Div> {
     let body = match state {
         PullRequestCardState::Hidden => return None,
-        PullRequestCardState::Loading => div(),
-        PullRequestCardState::Unavailable => div().child(muted_text(copy::PR_GROUP_EMPTY)),
+        PullRequestCardState::Loading | PullRequestCardState::Unavailable => div(),
         PullRequestCardState::Ready(view) => ready(view, &handlers),
     };
     let active = match state {

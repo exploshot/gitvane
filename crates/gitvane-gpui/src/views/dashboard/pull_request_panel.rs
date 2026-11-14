@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestFilter, DashboardPullRequests, dashboard_default_filter,
+    DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
 };
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
@@ -32,6 +32,14 @@ use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 mod saved;
 
 pub struct AccountsRestored;
+
+fn hidden_count_key() -> MessageKey {
+    MessageKey {
+        group: copy::PR_HIDDEN_COUNT_GROUP.to_owned(),
+        kind: MessageKind::PullRequestPollFailed,
+        code: None,
+    }
+}
 
 fn load_failure_key() -> MessageKey {
     MessageKey {
@@ -250,8 +258,21 @@ impl PullRequestPanel {
     }
 
     fn apply(&mut self, loaded: DashboardPullRequests, now: i64, cx: &mut Context<Self>) {
-        let key = load_failure_key();
-        self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+        let load_key = load_failure_key();
+        let hidden_key = hidden_count_key();
+        let hidden_failure = match &loaded.hidden_by_filter {
+            HiddenByFilter::Unavailable(reason) => Some(reason.clone()),
+            HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
+        };
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_key(&load_key, cx);
+            match hidden_failure {
+                Some(reason) => {
+                    messages.push_keyed(hidden_key, copy::PR_HIDDEN_COUNT_FAILED, Some(reason), cx)
+                }
+                None => messages.dismiss_key(&hidden_key, cx),
+            }
+        });
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild();

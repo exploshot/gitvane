@@ -252,6 +252,16 @@ impl RepositoryView {
         });
     }
 
+    fn push_management_lines(
+        &mut self,
+        severity: MessageSeverity,
+        summary: &'static str,
+        lines: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        self.messages.update(cx, |messages, cx| messages.push_lines(severity, summary, lines, cx));
+    }
+
     fn spawn_tracked<T: Send + 'static>(
         &mut self,
         job: &'static str,
@@ -404,26 +414,22 @@ impl RepositoryView {
                     if attention.is_empty() {
                         view.announce(copy::MANAGEMENT_DONE, cx);
                     } else {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_lines(
-                                MessageSeverity::Error,
-                                copy::WORKTREES_PRUNE_UNRECOVERED,
-                                &attention,
-                                cx,
-                            )
-                        });
+                        view.push_management_lines(
+                            MessageSeverity::Error,
+                            copy::WORKTREES_PRUNE_UNRECOVERED,
+                            &attention,
+                            cx,
+                        );
                     }
                     let skipped =
                         results.iter().flatten().flat_map(subtree_skips).collect::<Vec<_>>();
                     if !skipped.is_empty() {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_lines(
-                                MessageSeverity::Warning,
-                                copy::SUBTREE_PUSH_SKIPPED,
-                                &skipped,
-                                cx,
-                            )
-                        });
+                        view.push_management_lines(
+                            MessageSeverity::Warning,
+                            copy::SUBTREE_PUSH_SKIPPED,
+                            &skipped,
+                            cx,
+                        );
                     }
                     view.management.clear_drafts();
                 }
@@ -545,7 +551,7 @@ fn prune_attention(result: &MutationResult) -> Vec<String> {
 
 fn subtree_skips(result: &MutationResult) -> Vec<String> {
     match result {
-        MutationResult::PushSubtree(outcome) => copy::subtree_skip_lines(&outcome.skipped),
+        MutationResult::PushSubtree(outcome) => outcome.skipped.lines(),
         _ => Vec::new(),
     }
 }

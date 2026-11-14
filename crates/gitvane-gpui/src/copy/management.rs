@@ -1,5 +1,3 @@
-use shared_types::SubtreeProvenanceSkips;
-
 pub const MANAGE_WORKTREES: &str = "Worktrees";
 pub const MANAGE_STASHES: &str = "Stashes";
 pub const MANAGE_SUBMODULES: &str = "Submodules";
@@ -128,9 +126,6 @@ pub const SUBTREE_PULL: &str = "Pull";
 pub const SUBTREE_PUSH: &str = "Push";
 pub const JOB_PUSHING_SUBTREE: &str = "Pushing subtree";
 pub const SUBTREE_PUSH_SKIPPED: &str = "The subtree push skipped history it could not verify";
-const SKIPPED_MALFORMED_TRAILERS: &str = "commits with unreadable subtree metadata";
-const SKIPPED_MISSING_SPLIT_TIPS: &str = "recorded upstream commits missing from this repository";
-const SKIPPED_UNPEELABLE_REFS: &str = "refs that do not point at a commit";
 pub const SUBTREE_PUSH_FAILED: &str = "Could not push the subtree";
 pub const JOB_PULLING_SUBTREE: &str = "Pulling subtree";
 pub const SUBTREE_PULL_FAILED: &str = "Could not pull the subtree";
@@ -331,16 +326,4 @@ pub fn blocker_outside_rewritable_range(oid: &str) -> String {
 
 pub fn blocker_merge_commit(oid: &str) -> String {
     format!("{oid} is a merge commit, which this operation does not support.")
-}
-
-pub fn subtree_skip_lines(skipped: &SubtreeProvenanceSkips) -> Vec<String> {
-    [
-        (skipped.malformed_trailers, SKIPPED_MALFORMED_TRAILERS),
-        (skipped.missing_split_tips, SKIPPED_MISSING_SPLIT_TIPS),
-        (skipped.unpeelable_refs, SKIPPED_UNPEELABLE_REFS),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(count, label)| format!("{count} {label}"))
-    .collect()
 }

@@ -1,5 +1,5 @@
 use super::{render_table, sanitize};
-use shared_types::{SubtreeEntry, SubtreeListing, SubtreeProvenanceSkips, SubtreePushOutcome};
+use shared_types::{SubtreeEntry, SubtreeListing, SubtreePushOutcome};
 
 const TITLE: &str = "Subtrees";
 const HEADERS: [&str; 3] = ["PREFIX", "REMOTE", "LAST SYNC"];
@@ -7,6 +7,7 @@ const NO_SUBTREES: &str = "Subtrees\nNo subtrees.\n";
 const INCOMPLETE: &str =
     "Listing incomplete: older commits may be unscanned or have unreadable metadata.\n";
 const SKIPPED_WARNING: &str = "Warning: provenance checks skipped some history";
+const SKIPPED_SEPARATOR: &str = ", ";
 const REMOTE_UNRECORDED: &str = "remote not recorded";
 
 pub fn list(listing: &SubtreeListing) -> String {
@@ -46,16 +47,12 @@ pub fn pushed(action: &str, prefix: &str, remote: &str, outcome: &SubtreePushOut
         sanitize(&outcome.split_commit)
     );
     if !outcome.skipped.is_empty() {
-        rendered.push_str(&skipped_warning(&outcome.skipped));
+        rendered.push_str(&format!(
+            "{SKIPPED_WARNING}: {}\n",
+            outcome.skipped.lines().join(SKIPPED_SEPARATOR)
+        ));
     }
     rendered
-}
-
-fn skipped_warning(skipped: &SubtreeProvenanceSkips) -> String {
-    format!(
-        "{SKIPPED_WARNING}: {} malformed trailers, {} missing split tips, {} unreadable refs\n",
-        skipped.malformed_trailers, skipped.missing_split_tips, skipped.unpeelable_refs
-    )
 }
 
 fn row(entry: &SubtreeEntry) -> [String; 3] {

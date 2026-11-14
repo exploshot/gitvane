@@ -67,9 +67,25 @@ pub struct SubtreeProvenanceSkips {
     pub unpeelable_refs: usize,
 }
 
+const SKIPPED_MALFORMED_TRAILERS: &str = "commits with unreadable subtree metadata";
+const SKIPPED_MISSING_SPLIT_TIPS: &str = "recorded upstream commits missing from this repository";
+const SKIPPED_UNPEELABLE_REFS: &str = "refs that do not point at a commit";
+
 impl SubtreeProvenanceSkips {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        [
+            (self.malformed_trailers, SKIPPED_MALFORMED_TRAILERS),
+            (self.missing_split_tips, SKIPPED_MISSING_SPLIT_TIPS),
+            (self.unpeelable_refs, SKIPPED_UNPEELABLE_REFS),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, label)| format!("{count} {label}"))
+        .collect()
     }
 }
 

@@ -289,6 +289,15 @@ pub struct ManagementConfirmation {
 }
 
 impl ManagementConfirmation {
+    pub fn revoke_consent(destination: String) -> Self {
+        Self {
+            title: copy::ENGINE_REVOKE_TITLE,
+            warning: copy::ENGINE_REVOKE_WARNING,
+            confirm: copy::ENGINE_REVOKE_CONFIRM,
+            subject: destination,
+        }
+    }
+
     pub fn remove_tracker(label: String) -> Self {
         Self {
             title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,

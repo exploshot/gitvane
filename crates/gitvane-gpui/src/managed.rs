@@ -478,7 +478,7 @@ impl ManagedBackend {
                         None => None,
                     };
                     let repository = loaded.as_ref().map(|(path, data)| (path.as_path(), data));
-                    Ok(engine_rows(grants.as_ref(), repository))
+                    engine_rows(grants.as_ref(), repository)
                 }
                 ManagedPage::About => {
                     let cache = cache.ok_or_else(|| Error::Validation {
@@ -558,6 +558,7 @@ impl ManagedBackend {
                 ManagedCommand::BeginRenameModel { .. }
                 | ManagedCommand::BeginRemoveModel { .. }
                 | ManagedCommand::BeginRemoveTracker(_)
+                | ManagedCommand::BeginRevokeConsent { .. }
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)

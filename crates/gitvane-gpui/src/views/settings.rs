@@ -1,5 +1,6 @@
 mod accounts;
 mod danger;
+mod engine;
 mod layers;
 mod model_providers;
 
@@ -128,6 +129,7 @@ pub struct SettingsView {
     agent_status: Option<AgentSettingsStatus>,
     agent_status_loading: bool,
     accounts: accounts::AccountsState,
+    engine: engine::EngineState,
     layers: layers::LayersState,
     models: model_providers::ModelProvidersState,
 }
@@ -162,6 +164,7 @@ impl SettingsView {
             agent_status: None,
             agent_status_loading: false,
             accounts: accounts::AccountsState::default(),
+            engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
             models: model_providers::ModelProvidersState::default(),
         };
@@ -230,6 +233,7 @@ impl SettingsView {
         self.repository = repository;
         self.outcome.clear();
         self.accounts.clear_tracker_removal();
+        self.engine.clear_revoke();
         self.load_signing(cx);
         if self.managed_page() == Some(ManagedPage::EngineRemotes) {
             self.load_managed(ManagedPage::EngineRemotes, cx);
@@ -298,6 +302,7 @@ impl SettingsView {
         }
         self.outcome.clear();
         self.accounts.clear_tracker_removal();
+        self.engine.clear_revoke();
         self.accounts.unfocus();
         self.layers.unfocus();
         self.models.unfocus();
@@ -391,6 +396,11 @@ impl SettingsView {
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
         if let ManagedCommand::BeginRemoveTracker(tracker) = &command {
             self.accounts.begin_tracker_removal(tracker.clone());
+            cx.notify();
+            return;
+        }
+        if let ManagedCommand::BeginRevokeConsent { key, destination } = &command {
+            self.engine.begin_revoke(key.clone(), destination.clone());
             cx.notify();
             return;
         }
@@ -941,6 +951,7 @@ impl SettingsView {
         self.danger_confirming = false;
         self.change_model(|model| model.select(category), cx);
         self.accounts.clear_tracker_removal();
+        self.engine.clear_revoke();
         self.accounts.unfocus();
         self.layers.unfocus();
         self.models.unfocus();
@@ -1103,6 +1114,7 @@ impl SettingsView {
             Some(ManagedPage::GitAccounts) => Some(self.accounts_section(cx)),
             Some(ManagedPage::ModelProviders) => Some(self.model_providers_section(cx)),
             Some(ManagedPage::UserLayers) => Some(self.layers_section(cx)),
+            Some(ManagedPage::EngineRemotes) => Some(self.engine_section(cx)),
             _ => None,
         };
         div()

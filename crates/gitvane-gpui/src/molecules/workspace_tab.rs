@@ -43,7 +43,6 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
         TabStatus::Remote { host, health } => {
             let (tone, label) = match health {
                 RemoteHealth::Connected => (BadgeTone::Success, copy::TAB_HEALTH_CONNECTED),
-                RemoteHealth::Reconnecting => (BadgeTone::Warning, copy::TAB_HEALTH_RECONNECTING),
                 RemoteHealth::Disconnected => (BadgeTone::Danger, copy::TAB_HEALTH_DISCONNECTED),
             };
             let selector = tab_remote_health_selector(index);

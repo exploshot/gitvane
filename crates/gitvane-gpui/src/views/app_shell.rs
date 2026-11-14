@@ -1469,7 +1469,7 @@ impl Render for AppShell {
                 shell.update(cx, |shell, _| shell.begin_tab_drag(index, event))
             })
         };
-        let mut lookup_failures: Vec<(String, String)> = Vec::new();
+        let mut lookups: Vec<(String, Option<String>)> = Vec::new();
         let repositories: Vec<RepositoryTab> = self
             .tabs
             .tabs()
@@ -1481,18 +1481,21 @@ impl Render for AppShell {
                     TabContent::Restoring => TabStatus::Restoring,
                     TabContent::Unavailable => TabStatus::Unavailable,
                     TabContent::Open(_) | TabContent::Deferred => {
-                        let status = TabStatus::for_path(&open.path, |endpoint| match &remote {
-                            Some(remote) => remote.host_name(endpoint).inspect_err(|error| {
-                                if !matches!(error, Error::RemoteSessionUnavailable) {
-                                    lookup_failures.push((endpoint.to_owned(), error.to_string()))
-                                }
-                            }),
+                        TabStatus::for_path(&open.path, |endpoint| match &remote {
+                            Some(remote) => {
+                                let host = remote.host_name(endpoint);
+                                let failure = host
+                                    .as_ref()
+                                    .err()
+                                    .filter(|error| {
+                                        !matches!(error, Error::RemoteSessionUnavailable)
+                                    })
+                                    .map(ToString::to_string);
+                                lookups.push((endpoint.to_owned(), failure));
+                                host
+                            }
                             None => Err(Error::RemoteSessionUnavailable),
-                        });
-                        match open.content {
-                            TabContent::Deferred => status.awaiting_connection(),
-                            _ => status,
-                        }
+                        })
                     }
                 },
                 offset_px: match &self.tab_drag {
@@ -1501,11 +1504,15 @@ impl Render for AppShell {
                 },
             })
             .collect();
-        for (endpoint, detail) in lookup_failures {
-            if self.host_lookup_reports.first_report(&endpoint, &detail) {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::TAB_HOST_LOOKUP_FAILED, Some(detail), cx)
-                });
+        for (endpoint, failure) in lookups {
+            match failure {
+                Some(detail) if self.host_lookup_reports.first_report(&endpoint, &detail) => {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(copy::TAB_HOST_LOOKUP_FAILED, Some(detail), cx)
+                    });
+                }
+                Some(_) => {}
+                None => self.host_lookup_reports.recovered(&endpoint),
             }
         }
         let account_lines: Vec<String> = match self.account_menu_open {

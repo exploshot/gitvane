@@ -249,7 +249,7 @@ static SPECS: [ShortcutSpec; 16] = [
     spec(
         CLOSE_TAB_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_TAB_LABELS.0,
+        copy::SHORTCUT_CLOSE_TAB_LABEL,
         Chord::fixed(true, false, false, "w"),
         &NO_ALIASES,
         None,
@@ -258,7 +258,7 @@ static SPECS: [ShortcutSpec; 16] = [
     spec(
         MOVE_TAB_LEFT_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_TAB_LABELS.1,
+        copy::SHORTCUT_MOVE_TAB_LEFT_LABEL,
         Chord::fixed(false, true, false, "left"),
         &NO_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
@@ -267,7 +267,7 @@ static SPECS: [ShortcutSpec; 16] = [
     spec(
         MOVE_TAB_RIGHT_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
-        copy::SHORTCUT_TAB_LABELS.2,
+        copy::SHORTCUT_MOVE_TAB_RIGHT_LABEL,
         Chord::fixed(false, true, false, "right"),
         &NO_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),

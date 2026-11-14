@@ -36,7 +36,6 @@ pub enum WindowControlAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteHealth {
     Connected,
-    Reconnecting,
     Disconnected,
 }
 
@@ -67,15 +66,6 @@ impl TabStatus {
             Err(_) => Self::Unresolved,
         }
     }
-
-    pub fn awaiting_connection(self) -> Self {
-        match self {
-            Self::Remote { host, health: RemoteHealth::Disconnected } => {
-                Self::Remote { host, health: RemoteHealth::Reconnecting }
-            }
-            other => other,
-        }
-    }
 }
 
 #[derive(Debug, Default)]
@@ -86,6 +76,10 @@ pub struct HostLookupReports {
 impl HostLookupReports {
     pub fn first_report(&mut self, endpoint: &str, detail: &str) -> bool {
         self.seen.insert((endpoint.to_owned(), detail.to_owned()))
+    }
+
+    pub fn recovered(&mut self, endpoint: &str) {
+        self.seen.retain(|(seen, _)| seen != endpoint);
     }
 }
 

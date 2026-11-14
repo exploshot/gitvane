@@ -626,7 +626,7 @@ fn reopen_in_flight_disables_the_action() {
         .dashboard
         .update(&mut *mounted.cx, |view, cx| view.reopen_remote(REMOTE.to_owned(), cx));
     mounted.wait_until("reopen in flight", |mounted| {
-        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.is_opening())
+        mounted.dashboard.read_with(&*mounted.cx, |view, _| view.is_reopening(REMOTE))
             && fixture.reopener.connects.load(Ordering::SeqCst) == 1
     });
     let center = button.map(|bounds| bounds.center());
@@ -639,7 +639,7 @@ fn reopen_in_flight_disables_the_action() {
         .update(&mut *mounted.cx, |view, cx| view.reopen_remote(REMOTE.to_owned(), cx));
     mounted.redraw();
     assert_eq!(fixture.reopener.connects.load(Ordering::SeqCst), 1);
-    assert!(mounted.dashboard.read_with(&*mounted.cx, |view, _| view.is_opening()));
+    assert!(mounted.dashboard.read_with(&*mounted.cx, |view, _| view.is_reopening(REMOTE)));
 }
 
 #[test]

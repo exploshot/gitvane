@@ -46,6 +46,7 @@ fn header_row(
     group: WorkingGroup,
     count: usize,
     filtered: bool,
+    bulk_enabled: bool,
     on_bulk: &WorkingGroupAction,
 ) -> AnyElement {
     let bulk = Rc::clone(on_bulk);
@@ -58,10 +59,13 @@ fn header_row(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(muted_text(SharedString::from(copy::group_count(group.label(), count))))
-        .children(group.bulk_label(filtered).map(|label| {
-            text_action(working_bulk_id(group.label()), label, true, move |_, _, cx| {
-                bulk(group, cx)
-            })
+        .children((group != WorkingGroup::Untracked).then(|| {
+            text_action(
+                working_bulk_id(group.label()),
+                group.bulk_label(filtered),
+                bulk_enabled,
+                move |_, _, cx| bulk(group, cx),
+            )
         }))
         .into_any_element()
 }
@@ -71,12 +75,13 @@ fn file_row(
     index: usize,
     row: &WorkingRow,
     actions: &WorkingActions,
+    enabled: bool,
 ) -> AnyElement {
     let select = Rc::clone(&actions.select);
     let toggle = Rc::clone(&actions.toggle);
     let ignore = Rc::clone(&actions.ignore);
     let context = Rc::clone(&actions.context);
-    let ignorable = row.group == WorkingGroup::Unstaged;
+    let ignorable = row.group.edits_source();
     div()
         .debug_selector(move || working_row_selector(index))
         .on_mouse_down(MouseButton::Right, move |event, _, cx| context(index, event.position, cx))
@@ -103,15 +108,16 @@ fn file_row(
                     text_action(
                         working_ignore_id(index),
                         copy::ACTION_IGNORE,
-                        true,
+                        enabled,
                         move |_, _, cx| ignore(index, cx),
                     )
                 }))
-                .children(row.group.action_label().map(|label| {
-                    text_action(working_action_id(index), label, true, move |_, _, cx| {
-                        toggle(index, cx)
-                    })
-                })),
+                .child(text_action(
+                    working_action_id(index),
+                    row.group.action_label(),
+                    enabled,
+                    move |_, _, cx| toggle(index, cx),
+                )),
         )
         .into_any_element()
 }
@@ -148,15 +154,18 @@ fn column_header() -> AnyElement {
 
 fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     let model = props.model;
+    let idle = !model.mutating();
     let items = model.items();
     let window = scrolled_rows(props.scroll, items.len(), theme::COMMIT_ROW_HEIGHT_PX);
     let rows = items[window.clone()]
         .iter()
         .map(|item| match item {
             WorkingItem::Header { group, count, filtered } => {
-                header_row(*group, *count, *filtered, &actions.bulk)
+                let bulk_enabled =
+                    idle && *group != WorkingGroup::Untracked && model.bulk_count(*group) > 0;
+                header_row(*group, *count, *filtered, bulk_enabled, &actions.bulk)
             }
-            WorkingItem::File { index, row } => file_row(model, *index, row, actions),
+            WorkingItem::File { index, row } => file_row(model, *index, row, actions, idle),
         })
         .collect();
     virtual_list(
@@ -173,8 +182,7 @@ fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
 
 pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &WorkingActions) -> Div {
     let body = match props.model.status() {
-        WorkingStatus::Loading => notice(copy::WORKING_LOADING, None),
-        WorkingStatus::Failed => notice(copy::WORKING_LOAD_FAILED, None),
+        WorkingStatus::Loading | WorkingStatus::Failed => div().into_any_element(),
         WorkingStatus::Unavailable(reason) => {
             notice(copy::WORKING_UNAVAILABLE, Some(unavailable_line(reason)))
         }

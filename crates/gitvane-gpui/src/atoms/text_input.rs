@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{ElementId, Keystroke, SharedString, Stateful, div, rgb};
+use gpui::{App, ElementId, Keystroke, SharedString, Stateful, div, rgb};
 
 use crate::atoms::edited_query;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
@@ -7,6 +7,15 @@ use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
 const LINE_BREAK: char = '\n';
+const PASTE_KEY: &str = "v";
+
+pub fn is_paste(keystroke: &Keystroke) -> bool {
+    keystroke.key == PASTE_KEY && (keystroke.modifiers.platform || keystroke.modifiers.control)
+}
+
+pub fn pasted_text(text: &str, cx: &App) -> Option<String> {
+    cx.read_from_clipboard().and_then(|item| item.text()).map(|pasted| format!("{text}{pasted}"))
+}
 
 pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool) -> Option<String> {
     if multiline && keystroke.key == KEY_ENTER {

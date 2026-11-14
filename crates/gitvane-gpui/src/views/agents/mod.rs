@@ -3,12 +3,13 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    Keystroke, MouseButton, MouseDownEvent, PathPromptOptions, Render, WeakEntity, Window,
+    MouseButton, MouseDownEvent, PathPromptOptions, Render, WeakEntity, Window, div,
 };
 
 use super::settings::report_to;
 use crate::atoms::{
-    ActionHandler, FieldKey, SurfaceVariant, field_key, heading, muted_text, surface,
+    ActionHandler, FieldKey, SurfaceVariant, field_key, heading, is_paste, muted_text, pasted_text,
+    surface,
 };
 use workspace_runtime::flows;
 
@@ -19,15 +20,9 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
 use crate::model::{FlowAction, FlowField, FlowLibraryModel, FlowListing};
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, tab_track, untitled_panel_header};
-use crate::organisms::flow_library;
+use crate::organisms::{flow_header_actions, flow_library};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
-
-const PASTE_KEY: &str = "v";
-
-fn is_paste(keystroke: &Keystroke) -> bool {
-    keystroke.key == PASTE_KEY && (keystroke.modifiers.platform || keystroke.modifiers.control)
-}
 
 pub struct AgentsView {
     backend: FlowBackend,
@@ -236,8 +231,7 @@ impl AgentsView {
         };
         let multiline = field == FlowField::ImportText;
         if multiline && is_paste(&event.keystroke) {
-            if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                let text = format!("{}{pasted}", self.model.text(field));
+            if let Some(text) = pasted_text(self.model.text(field), cx) {
                 match flows::ensure_yaml_within_limit(&text) {
                     Ok(()) => self.model.set_text(field, text),
                     Err(error) => report_to(
@@ -281,10 +275,17 @@ impl AgentsView {
         .into_any_element()
     }
 
-    fn header(&self) -> Div {
+    fn header(&self, on_action: &ActionHandler<FlowAction>) -> Div {
         untitled_panel_header()
-            .child(heading(copy::AGENTS_TITLE))
-            .child(muted_text(copy::FLOWS_SUBTITLE))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(heading(copy::AGENTS_TITLE))
+                    .child(muted_text(copy::FLOWS_SUBTITLE)),
+            )
+            .children(flow_header_actions(&self.model, on_action))
     }
 }
 
@@ -304,7 +305,7 @@ impl Render for AgentsView {
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
-            .child(self.header())
+            .child(self.header(&on_action))
             .child(bar)
             .child(flow_library(&self.model, &on_action))
     }

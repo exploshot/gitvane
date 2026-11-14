@@ -1595,7 +1595,7 @@ async fn vm_start_timeout_forces_stop_and_quarantines_after_failed_teardown() {
         .outcome
         .expect_err("start timeout refused");
     assert!(matches!(
-        error.error,
+        *error.error,
         WorkerError::Operation(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty()
     ));
     assert!(cleanup.load(Ordering::Acquire));
@@ -1633,7 +1633,7 @@ async fn vm_start_error_forces_stop_and_quarantines_after_failed_teardown() {
         .outcome
         .expect_err("start error refused");
     assert!(matches!(
-        error.error,
+        *error.error,
         WorkerError::Operation(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty()
     ));
     assert!(cleanup.load(Ordering::Acquire));
@@ -1683,7 +1683,7 @@ async fn fake_guest_acknowledgement_timeout_stops_and_quarantines() {
         .outcome
         .expect_err("acknowledgement timeout refused");
     assert!(matches!(
-        error.error,
+        *error.error,
         WorkerError::Operation(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty()
     ));
     assert!(started.load(Ordering::Acquire));
@@ -2076,7 +2076,7 @@ async fn fake_teardown_residue_quarantines() {
     let completion = worker.wait().await;
     assert!(!completion.teardown_confirmed);
     let error = completion.outcome.expect_err("teardown refused");
-    assert!(matches!(error.error, WorkerError::Operation(Error::MicroVmTeardown { .. })));
+    assert!(matches!(*error.error, WorkerError::Operation(Error::MicroVmTeardown { .. })));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].status, LeaseStatus::Quarantined);
@@ -2198,7 +2198,7 @@ async fn uncertain_native_stop_quarantines_lease() {
     )
     .expect("start protocol task");
     let error = worker.wait().await.outcome.expect_err("uncertain stop");
-    assert!(matches!(error.error, WorkerError::Operation(Error::MicroVmTeardown { .. })));
+    assert!(matches!(*error.error, WorkerError::Operation(Error::MicroVmTeardown { .. })));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].status, LeaseStatus::Quarantined);
@@ -2221,7 +2221,7 @@ async fn session_panic_quarantines_before_permit_drop() {
     )
     .expect("start");
     let error = worker.wait().await.outcome.expect_err("session panic");
-    assert!(matches!(error.error, WorkerError::JoinFailed));
+    assert!(matches!(*error.error, WorkerError::JoinFailed));
     let leases = service.snapshot().expect("leases");
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].status, LeaseStatus::Quarantined);

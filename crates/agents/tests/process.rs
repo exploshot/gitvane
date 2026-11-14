@@ -361,7 +361,8 @@ async fn assert_exit_survives_teardown_residue(code: u8) {
     assert!(!completion.teardown_confirmed);
     let error = completion.outcome.expect_err("typed teardown refusal");
     assert_eq!(error.outcome, Some(WorkerOutcome::Exited { code }));
-    let WorkerError::Operation(Error::MicroVmTeardown { session_id, residue }) = error.error else {
+    let WorkerError::Operation(Error::MicroVmTeardown { session_id, residue }) = *error.error
+    else {
         panic!("expected teardown refusal");
     };
     assert_eq!(session_id, escaped_session_id());
@@ -1133,7 +1134,7 @@ async fn monitor_panic_kills_and_reaps_child_group_before_releasing_lease() {
     assert_eq!(ids.len(), 1);
     std::fs::write(root.path().join(PANIC_RELEASE), b"").unwrap();
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
-    assert!(matches!(error.error, WorkerError::JoinFailed));
+    assert!(matches!(*error.error, WorkerError::JoinFailed));
     assert!(group_gone(ids[0]));
     assert!(service.snapshot().unwrap().is_empty());
 }
@@ -1401,7 +1402,7 @@ async fn profile_working_directory_must_match_leased_worktree() {
         .with_working_directory(Arc::new(File::open(&active_checkout).unwrap()));
     let (process, mut output) = fixture.launch(profile, None, limits()).unwrap();
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
-    assert!(matches!(error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+    assert!(matches!(*error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
     let updates = collect(&fixture.service, &mut output).await;
     assert_eq!(terminal(&updates), WorkerOutcome::LaunchFailed {});
     assert!(!active_checkout.join(LAUNCH_MARKER).exists());
@@ -1610,7 +1611,7 @@ async fn broken_lease_stays_fenced_while_term_ignoring_group_drains() {
     assert!(fixture.occupied());
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(
-        matches!(result, Err(error) if matches!(error.error, WorkerError::Lease(LeaseError::Fenced)))
+        matches!(result, Err(error) if matches!(*error.error, WorkerError::Lease(LeaseError::Fenced)))
     );
     assert!(broken.elapsed() >= TERM_IGNORED_GRACE);
     assert_eq!(terminal(&collect(&fixture.service, &mut output).await), WorkerOutcome::Fenced {});
@@ -1627,7 +1628,7 @@ async fn cancel_terminates_group_then_releases() {
     assert_eq!(ids.len(), 1);
     process.cancel();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
-    assert!(matches!(result, Err(error) if matches!(error.error, WorkerError::Cancelled)));
+    assert!(matches!(result, Err(error) if matches!(*error.error, WorkerError::Cancelled)));
     assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
     assert!(group_gone(ids[0]));
     assert!(fixture.released());
@@ -1661,7 +1662,7 @@ async fn cancel_propagates_non_fencing_checkpoint_failure() {
     process.cancel();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(
-        matches!(result, Err(ref error) if matches!(error.error, WorkerError::StoppingFailed { ref cause, ref completion }
+        matches!(result, Err(ref error) if matches!(*error.error, WorkerError::StoppingFailed { ref cause, ref completion }
             if matches!(**cause, WorkerError::Cancelled | WorkerError::Lease(LeaseError::InvalidClock))
                 && matches!(**completion, WorkerError::Lease(LeaseError::InvalidClock))))
     );
@@ -1772,7 +1773,7 @@ async fn advisory_release_failure_keeps_process_exit_and_output() {
     let expected = WorkerOutcome::Exited { code: NONZERO_EXIT };
     assert_eq!(error.outcome, Some(expected));
     assert!(matches!(
-        error.error,
+        *error.error,
         WorkerError::Operation(Error::Repo { operation: "agent_lease_advisory", .. })
     ));
     let updates = collect(&fixture.service, &mut output).await;
@@ -1913,7 +1914,7 @@ async fn prestart_cancel_or_revocation_delivers_launch_failed_after_release() {
         }
         let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
         if refusing {
-            assert!(matches!(error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
+            assert!(matches!(*error.error, WorkerError::Lease(LeaseError::AuthorityRefused)));
         } else {
             assert!(cancelled(&error.error));
         }
@@ -2040,7 +2041,7 @@ async fn early_stdin_close_with_successful_exit_fails_task_delivery() {
         fixture.launch(shell("exec 0<&-; exit 0"), Some(&input), limits()).unwrap();
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
     assert!(matches!(
-        error.error,
+        *error.error,
         WorkerError::Operation(Error::Agent {
             operation: agents::WORKER_PROCESS_INPUT_OPERATION,
             ..
@@ -2059,7 +2060,7 @@ async fn buffered_input_unread_by_successful_child_fails_task_delivery() {
         fixture.launch(shell(BUFFERED_INPUT_EXIT), Some(INPUT), limits()).unwrap();
     let error = tokio::time::timeout(WAIT, process.wait()).await.unwrap().unwrap_err();
     assert!(matches!(
-        error.error,
+        *error.error,
         WorkerError::Operation(Error::Agent {
             operation: agents::WORKER_PROCESS_INPUT_OPERATION,
             ..

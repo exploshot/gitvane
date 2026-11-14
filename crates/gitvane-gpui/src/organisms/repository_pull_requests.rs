@@ -323,14 +323,12 @@ fn linked(
             list(&visible, selected, on_action)
         })
         .children(view.truncated.then(|| muted_text(copy::REPO_PR_TRUNCATED)))
-        .children(view.has_more.then(|| {
-            text_action(
-                REPO_PR_LOAD_MORE_ID,
-                copy::REPO_PR_LOAD_MORE,
-                !view.paging,
-                action_click(on_action, RepositoryPullRequestsAction::LoadMore),
-            )
-        }))
+        .children((view.has_more && !view.loading).then_some(text_action(
+            REPO_PR_LOAD_MORE_ID,
+            copy::INSIGHTS_LOAD_MORE,
+            !view.paging,
+            action_click(on_action, RepositoryPullRequestsAction::LoadMore),
+        )))
         .children(selected.and_then(|number| view.row(number)).map(|row| aside(row, on_action)))
 }
 

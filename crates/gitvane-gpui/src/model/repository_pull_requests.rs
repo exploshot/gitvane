@@ -391,6 +391,9 @@ impl RepositoryPullRequestsModel {
             view.rows.clear();
             view.truncated = false;
             view.loading = true;
+            view.page = 0;
+            view.has_more = false;
+            view.paging = false;
             self.selected = None;
             self.ci = None;
         }
@@ -456,6 +459,17 @@ impl RepositoryPullRequestsModel {
     pub fn begin_reload(&mut self) -> u64 {
         self.sync_wanted = false;
         self.gate.begin()
+    }
+
+    pub fn begin_focus_reload(&mut self) -> Option<(u64, bool)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        if self.selected.is_some() {
+            return None;
+        }
+        let auto_sync = view.freshness.indicator != Some(SyncIndicator::Failed);
+        Some((self.begin_reload(), auto_sync))
     }
 
     pub fn begin_sync(&mut self) -> Option<ProviderRepository> {
@@ -610,6 +624,10 @@ impl RepositoryPullRequestsModel {
         else {
             return Ok(());
         };
+        view.paging = false;
+        if page.page != view.page + 1 {
+            return Ok(());
+        }
         let fresh: Vec<&NormalizedPullRequest> = page
             .items
             .iter()
@@ -623,7 +641,6 @@ impl RepositoryPullRequestsModel {
         view.rows.extend(rows);
         view.page = page.page;
         view.has_more = has_more(page);
-        view.paging = false;
         view.truncated |= page.truncated;
         Ok(())
     }

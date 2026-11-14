@@ -50,7 +50,6 @@ pub const REPO_PR_LOAD_FAILED: &str = "Could not load repository pull requests";
 pub const REPO_PR_SYNC_FAILED: &str = "Could not sync repository pull requests";
 pub const REPO_PR_CI_FAILED: &str = "Could not load CI trends";
 pub const JOB_LOADING_REPO_PRS: &str = "Loading repository pull requests";
-pub const REPO_PR_LOAD_MORE: &str = "Load more";
 pub const REPO_PR_LOAD_MORE_FAILED: &str = "Could not load more pull requests";
 pub const JOB_LOADING_MORE_REPO_PRS: &str = "Loading more pull requests";
 pub const JOB_SYNCING_REPO_PRS: &str = "Syncing repository pull requests";

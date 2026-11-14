@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use gpui::{
     App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement, WeakEntity, Window,
+    ParentElement, WeakEntity,
 };
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, CiInsights, RefKind};
@@ -171,32 +171,14 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn observe_pull_request_activation(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.pull_requests_activation.is_some() {
+    pub fn refresh_pull_requests_on_focus(&mut self, cx: &mut Context<Self>) {
+        if self.subview != RepositorySubview::PullRequests {
             return;
         }
-        self.pull_requests_activation =
-            Some(cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() && this.subview == RepositorySubview::PullRequests {
-                    this.refresh_pull_requests_on_focus(cx);
-                }
-            }));
-    }
-
-    fn refresh_pull_requests_on_focus(&mut self, cx: &mut Context<Self>) {
-        if !matches!(
-            self.repository_pull_requests.body(),
-            Some(RepositoryPullRequestsBody::Linked(_))
-        ) {
-            return;
+        if let Some((generation, auto_sync)) = self.repository_pull_requests.begin_focus_reload() {
+            self.spawn_repository_pull_requests_load(generation, auto_sync, cx);
+            cx.notify();
         }
-        let generation = self.repository_pull_requests.begin_reload();
-        self.spawn_repository_pull_requests_load(generation, true, cx);
-        cx.notify();
     }
 
     fn load_more_repository_pull_requests(&mut self, cx: &mut Context<Self>) {

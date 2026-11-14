@@ -144,6 +144,9 @@ impl RepositoryView {
     }
 
     pub(super) fn graph_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.ref_menu_key(event, cx) {
+            return;
+        }
         let current = self.cursor_row();
         let focused = current.and_then(|row| self.graph.row_at(row, &self.graph_query));
         if CardKey::focuses_refs(&event.keystroke) {

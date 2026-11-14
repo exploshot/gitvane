@@ -9,6 +9,7 @@ use crate::element_ids::{
     graph_ref_action_id, graph_ref_action_selector, graph_ref_row_id, graph_ref_row_selector,
 };
 use crate::model::{GraphRefAction, GraphRefView, RefTone};
+use crate::molecules::menu_highlight;
 use crate::theme;
 
 fn kind_detail(tone: RefTone) -> &'static str {
@@ -37,7 +38,12 @@ fn current_pill() -> Div {
         .child(copy::GRAPH_REF_MENU_CURRENT)
 }
 
-fn action_button(entry: &GraphRefView, label: &'static str, on_act: ClickHandler) -> Stateful<Div> {
+fn action_button(
+    entry: &GraphRefView,
+    label: &'static str,
+    pending: bool,
+    on_act: ClickHandler,
+) -> Stateful<Div> {
     let palette = theme::palette();
     let selector = graph_ref_action_selector(&entry.id);
     pressable(
@@ -54,19 +60,25 @@ fn action_button(entry: &GraphRefView, label: &'static str, on_act: ClickHandler
             .bg(rgb(palette.surface_raised))
             .child(label),
         graph_ref_action_id(&entry.id),
-        true,
+        !pending,
         move |event: &ClickEvent, window, cx| {
             cx.stop_propagation();
             on_act(event, window, cx)
         },
     )
+    .when(pending, |button| button.tooltip(text_tooltip(copy::GRAPH_REF_MENU_BUSY)))
 }
 
 pub fn ref_menu_title(entry: &GraphRefView) -> SharedString {
     SharedString::from(entry.id.clone())
 }
 
-pub fn ref_menu_row(entry: &GraphRefView, on_act: ClickHandler) -> Stateful<Div> {
+pub fn ref_menu_row(
+    entry: &GraphRefView,
+    pending: bool,
+    highlighted: bool,
+    on_act: ClickHandler,
+) -> Stateful<Div> {
     let palette = theme::palette();
     let text = tone_colors(entry.tone).text;
     let detail = match &entry.worktree {
@@ -80,7 +92,7 @@ pub fn ref_menu_row(entry: &GraphRefView, on_act: ClickHandler) -> Stateful<Div>
         GraphRefAction::None => None,
     };
     let row_selector = graph_ref_row_selector(&entry.id);
-    div()
+    let row = div()
         .id(graph_ref_row_id(&entry.id))
         .debug_selector(move || row_selector)
         .tooltip(text_tooltip(title.clone()))
@@ -106,7 +118,7 @@ pub fn ref_menu_row(entry: &GraphRefView, on_act: ClickHandler) -> Stateful<Div>
         .when(entry.worktree.is_some(), |row| {
             row.child(icon_sized(IconName::FolderTree, IconSize::Chip, palette.teal))
         })
-        .when_some(action, |row, label| row.child(action_button(entry, label, on_act)))
+        .when_some(action, |row, label| row.child(action_button(entry, label, pending, on_act)))
         .when(entry.action == GraphRefAction::None && !entry.current(), |row| {
             row.child(
                 div()
@@ -115,5 +127,6 @@ pub fn ref_menu_row(entry: &GraphRefView, on_act: ClickHandler) -> Stateful<Div>
                     .text_color(rgb(palette.text_muted))
                     .child(copy::GRAPH_REF_MENU_READ_ONLY),
             )
-        })
+        });
+    menu_highlight(row, highlighted)
 }

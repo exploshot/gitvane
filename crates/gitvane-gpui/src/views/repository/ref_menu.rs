@@ -1,12 +1,16 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
+use crate::element_ids::{KEY_DOWN, KEY_END, KEY_ENTER, KEY_HOME, KEY_UP};
 use crate::messages::MessageSeverity;
-use crate::model::{ContextCommand, ContextTarget, GraphRefAction, GraphRefView, effect};
+use crate::model::{
+    ContextCommand, ContextTarget, GraphRefAction, GraphRefView, HighlightStep, MenuHighlight,
+    effect,
+};
 use crate::theme;
 
 impl RepositoryView {
@@ -40,6 +44,7 @@ impl RepositoryView {
         self.graph_menu_epoch += 1;
         let close = self.graph_menu.as_deref() == Some(sha) && self.graph_menu_pinned;
         self.graph_menu = (!close).then(|| sha.to_owned());
+        self.graph_menu_highlight = MenuHighlight::default();
         self.graph_menu_pinned = !close;
         cx.notify();
     }
@@ -55,6 +60,7 @@ impl RepositoryView {
         self.graph_menu_epoch += 1;
         self.graph_menu = None;
         self.graph_menu_pinned = false;
+        self.graph_menu_highlight = MenuHighlight::default();
         cx.notify();
     }
 
@@ -82,6 +88,7 @@ impl RepositoryView {
                         return;
                     }
                     view.graph_menu = entered.then_some(sha);
+                    view.graph_menu_highlight = MenuHighlight::default();
                     view.graph_menu_pinned = false;
                     cx.notify();
                 });
@@ -90,7 +97,51 @@ impl RepositoryView {
         .detach();
     }
 
+    pub(super) fn ref_actions_pending(&self) -> bool {
+        self.shown().mutating() || self.checkout_pending
+    }
+
+    pub(super) fn ref_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(sha) = self.graph_menu.clone() else {
+            return false;
+        };
+        let step = match event.keystroke.key.as_str() {
+            KEY_DOWN => HighlightStep::Next,
+            KEY_UP => HighlightStep::Previous,
+            KEY_HOME => HighlightStep::First,
+            KEY_END => HighlightStep::Last,
+            KEY_ENTER => return self.run_highlighted_ref(&sha, cx),
+            _ => return false,
+        };
+        let enabled: Vec<bool> = self
+            .graph
+            .refs_for(&sha)
+            .iter()
+            .map(|entry| entry.action != GraphRefAction::None)
+            .collect();
+        self.graph_menu_highlight.step(step, &enabled);
+        cx.notify();
+        true
+    }
+
+    fn run_highlighted_ref(&mut self, sha: &str, cx: &mut Context<Self>) -> bool {
+        let entry = self
+            .graph_menu_highlight
+            .index()
+            .and_then(|index| self.graph.refs_for(sha).into_iter().nth(index));
+        match entry {
+            Some(entry) => {
+                self.ref_action(&entry, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub(super) fn ref_action(&mut self, entry: &GraphRefView, cx: &mut Context<Self>) {
+        if self.ref_actions_pending() {
+            return;
+        }
         self.close_ref_menu(cx);
         match entry.action {
             GraphRefAction::None => {}

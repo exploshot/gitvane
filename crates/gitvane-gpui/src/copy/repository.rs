@@ -156,6 +156,7 @@ pub const GRAPH_REF_KIND_REMOTE: &str = "Remote branch";
 pub const GRAPH_REF_KIND_TAG: &str = "Tag";
 pub const GRAPH_REF_MENU_SWITCH: &str = "Switch branch";
 pub const GRAPH_REF_MENU_OPEN_WORKTREE: &str = "Open worktree";
+pub const GRAPH_REF_MENU_BUSY: &str = "Wait for the current repository operation to finish.";
 
 pub fn graph_ref_worktree(path: &str) -> String {
     format!("Checked out in {path}")

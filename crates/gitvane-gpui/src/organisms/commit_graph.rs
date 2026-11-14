@@ -47,6 +47,7 @@ pub struct CommitGraph<'a> {
     pub columns: &'a GraphColumns,
     pub now: i64,
     pub menu: Option<&'a str>,
+    pub menu_highlight: Option<usize>,
     pub hover: Option<&'a GraphHover>,
     pub card: Option<&'a CommitCardView>,
     pub card_anchor: Point<Pixels>,
@@ -72,14 +73,18 @@ pub struct CommitGraphHandlers<'a> {
     pub on_focus: &'a CommitFocus,
 }
 
-fn ref_menu(row: &CommitRowView, handlers: &CommitGraphHandlers) -> AnyElement {
+fn ref_menu(
+    row: &CommitRowView,
+    props: &CommitGraph,
+    handlers: &CommitGraphHandlers,
+) -> AnyElement {
     let sha = row.sha.clone();
     let hover = Rc::clone(handlers.on_hover);
-    let rows = row.refs.iter().map(|entry| {
+    let rows = row.refs.iter().enumerate().map(|(index, entry)| {
         let act = Rc::clone(handlers.on_act);
         let target = entry.clone();
         let handler: ClickHandler = Box::new(move |_, _, cx| act(&target, cx));
-        ref_menu_row(entry, handler)
+        ref_menu_row(entry, props.open_pending, props.menu_highlight == Some(index), handler)
     });
     div()
         .id(GRAPH_MENU_ID)
@@ -119,7 +124,7 @@ fn commit_item(
     view: CommitRowView,
     rail: RowRail,
 ) -> AnyElement {
-    let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view, handlers));
+    let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view, props, handlers));
     let select = Rc::clone(handlers.on_select);
     let overflow = Rc::clone(handlers.on_menu);
     let request = Rc::clone(handlers.on_context);

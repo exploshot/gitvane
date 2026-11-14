@@ -1102,6 +1102,7 @@ impl Render for GraphHost {
             columns: &self.columns,
             now: 0,
             menu: self.menu.as_deref(),
+            menu_highlight: None,
             hover: self.hover.as_ref(),
             uncommitted_selected: self.wip_selected.then_some(CHECKOUT),
             open_pending: false,

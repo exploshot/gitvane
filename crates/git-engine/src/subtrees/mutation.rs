@@ -22,7 +22,7 @@ use crate::remotes::classify_remote_url;
 use crate::repository::{git_err, open_repository};
 use crate::scan_checkpoint::{SCAN_TIME_BUDGET, with_deadline};
 use crate::submodules::gitmodules::sanitized_url;
-use crate::subtrees::trailers::parse_subtree_trailers;
+use crate::subtrees::trailers::{parse_subtree_split_claim, parse_subtree_trailers};
 
 const ADD_OPERATION: &str = "add_subtree";
 const PULL_OPERATION: &str = "pull_subtree";
@@ -519,19 +519,24 @@ fn foreign_upstream_history(
     head: Oid,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<HashSet<Oid>, Error> {
-    let branch_pattern = format!("{LOCAL_BRANCH_REF_PREFIX}*");
-    let branch_tips = repo
-        .references_glob(&branch_pattern)
-        .map_err(|err| git_err(operation, err))?
-        .map(|reference| reference.and_then(|reference| reference.peel_to_commit()).map(|c| c.id()))
-        .collect::<Result<Vec<Oid>, git2::Error>>()
-        .map_err(|err| git_err(operation, err))?;
-    let starts = [vec![head], branch_tips].concat();
+    let mut starts = vec![head];
+    for reference in repo.references().map_err(|err| git_err(operation, err))? {
+        let reference = reference.map_err(|err| git_err(operation, err))?;
+        match reference.peel_to_commit() {
+            Ok(tip) => starts.push(tip.id()),
+            Err(err)
+                if matches!(
+                    err.code(),
+                    ErrorCode::NotFound | ErrorCode::Peel | ErrorCode::InvalidSpec
+                ) => {}
+            Err(err) => return Err(git_err(operation, err)),
+        }
+    }
     let mut tips = Vec::new();
     for oid in history_from(operation, repo, &starts, false, checkpoint)? {
         checkpoint()?;
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
-        let trailers = match parse_subtree_trailers(&oid.to_string(), commit.message_bytes()) {
+        let trailers = match parse_subtree_split_claim(&oid.to_string(), commit.message_bytes()) {
             Ok(Some(trailers)) => trailers,
             Ok(None) | Err(Error::SubtreeTrailerMalformed { .. }) => continue,
             Err(err) => return Err(err),

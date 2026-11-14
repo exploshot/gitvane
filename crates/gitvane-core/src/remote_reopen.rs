@@ -41,7 +41,8 @@ const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
 const TASK_ID_ENTROPY_BYTES: usize = 16;
 const OUTPUT_STATE: &str = "remote worker output";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
-const CLONE_PROGRESS_STATE: &str = "remote clone progress";
+const CLONE_PROGRESS_OVERFLOW: &str =
+    "remote clone progress overflowed before the job id was known";
 pub const MAX_CLONE_PROGRESS_SUBSCRIBERS: usize = 8;
 pub const MAX_PENDING_CLONE_FRAMES: usize = 256;
 
@@ -49,8 +50,6 @@ pub type SessionFuture<'a, T> =
     Pin<Box<dyn Future<Output = std::result::Result<T, RemoteConnectError>> + Send + 'a>>;
 pub type RequestFuture<'a> =
     Pin<Box<dyn Future<Output = Result<RpcResponse<RepositoryResult>>> + Send + 'a>>;
-
-pub type CloneProgressReceiver = mpsc::Receiver<CloneProgressFrame>;
 
 pub trait RemoteSession: Send + Sync {
     fn endpoints(&self) -> Vec<String>;
@@ -68,7 +67,7 @@ pub trait RemoteSession: Send + Sync {
 
 pub struct SessionClone {
     pub start: CloneStartOutcome,
-    pub updates: mpsc::UnboundedReceiver<CloneJobUpdate>,
+    pub updates: CloneProgressReceiver,
 }
 
 pub async fn start_session_clone(
@@ -76,24 +75,18 @@ pub async fn start_session_clone(
     endpoint: String,
     request: RemoteCloneRequest,
 ) -> Result<SessionClone> {
-    let mut frames = session.subscribe_clone_progress()?;
-    let start = start_remote_clone_impl(request, |operation| session.request(endpoint, operation))
-        .await
-        .map_err(crate::live_jobs::clone_failure)?;
-    let (sender, updates) = mpsc::unbounded_channel();
-    let job_id = start.job_id.clone();
-    tokio::spawn(async move {
-        while let Some(frame) = frames.recv().await {
-            if frame.job_id != job_id {
-                continue;
-            }
-            let terminal = frame.update.is_terminal();
-            if sender.send(frame.update).is_err() || terminal {
-                break;
-            }
-        }
-    });
-    Ok(SessionClone { start, updates })
+    let updates = session.subscribe_clone_progress()?;
+    let start =
+        start_remote_clone_impl(request, |operation| session.request(endpoint.clone(), operation))
+            .await
+            .map_err(crate::live_jobs::clone_failure)?;
+    match updates.bind(start.job_id.clone()) {
+        Ok(()) => Ok(SessionClone { start, updates }),
+        Err(error) => Err(match cancel_session_clone(session, endpoint, &start.job_id).await {
+            Ok(_) => error,
+            Err(cleanup) => error.with_cleanup(cleanup),
+        }),
+    }
 }
 
 pub async fn cancel_session_clone(
@@ -171,36 +164,132 @@ pub trait RemoteSessionConnector: Send + Sync + 'static {
     fn connect(&self, intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>>;
 }
 
+enum CloneRoute {
+    Pending { frames: Vec<CloneProgressFrame>, overflowed: bool },
+    Job(RemoteCloneJobId),
+}
+
+struct CloneSubscriber {
+    id: u64,
+    route: CloneRoute,
+    sender: mpsc::Sender<CloneJobUpdate>,
+}
+
+impl CloneSubscriber {
+    fn accept(&mut self, frame: &CloneProgressFrame) -> bool {
+        match &mut self.route {
+            CloneRoute::Pending { frames, overflowed } => {
+                if frames.len() < MAX_PENDING_CLONE_FRAMES {
+                    frames.push(frame.clone());
+                } else {
+                    *overflowed = true;
+                }
+                true
+            }
+            CloneRoute::Job(job) if *job != frame.job_id => true,
+            CloneRoute::Job(_) => match self.sender.try_send(frame.update.clone()) {
+                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => !frame.update.is_terminal(),
+                Err(mpsc::error::TrySendError::Closed(_)) => false,
+            },
+        }
+    }
+}
+
 #[derive(Default)]
 struct CloneSubscribers {
-    senders: Vec<mpsc::Sender<CloneProgressFrame>>,
-    ended: bool,
+    subscribers: Vec<CloneSubscriber>,
+    next_id: u64,
+    ended: Option<Error>,
 }
 
 impl CloneSubscribers {
-    fn subscribe(&mut self) -> Result<CloneProgressReceiver> {
-        if self.ended {
-            return Err(Error::RemotePeerClosed);
+    fn subscribe(&mut self) -> Result<(u64, mpsc::Receiver<CloneJobUpdate>)> {
+        if let Some(error) = &self.ended {
+            return Err(error.clone());
         }
-        self.senders.retain(|sender| !sender.is_closed());
-        if self.senders.len() >= MAX_CLONE_PROGRESS_SUBSCRIBERS {
-            return Err(Error::ProcessStateUnavailable {
-                state: CLONE_PROGRESS_STATE,
-                owner: SESSION_OWNER,
-            });
+        if self.subscribers.len() >= MAX_CLONE_PROGRESS_SUBSCRIBERS {
+            return Err(Error::RemoteRequestCapacityBusy);
         }
         let (sender, receiver) = mpsc::channel(MAX_PENDING_CLONE_FRAMES);
-        self.senders.push(sender);
-        Ok(receiver)
+        let id = self.next_id;
+        self.next_id += 1;
+        self.subscribers.push(CloneSubscriber {
+            id,
+            route: CloneRoute::Pending { frames: Vec::new(), overflowed: false },
+            sender,
+        });
+        Ok((id, receiver))
     }
 
-    fn publish(&mut self, frame: CloneProgressFrame) {
-        self.senders.retain(|sender| sender.try_send(frame.clone()).is_ok());
+    fn bind(&mut self, id: u64, job: RemoteCloneJobId) -> Result<()> {
+        let Some(subscriber) = self.subscribers.iter_mut().find(|subscriber| subscriber.id == id)
+        else {
+            return Err(match &self.ended {
+                Some(error) => error.clone(),
+                None => Error::RemoteSessionUnavailable,
+            });
+        };
+        let route = std::mem::replace(&mut subscriber.route, CloneRoute::Job(job.clone()));
+        let CloneRoute::Pending { frames, overflowed } = route else {
+            return Ok(());
+        };
+        if overflowed {
+            return Err(Error::RemoteTransport { reason: CLONE_PROGRESS_OVERFLOW });
+        }
+        let mut finished = false;
+        for frame in frames.into_iter().filter(|frame| frame.job_id == job) {
+            finished |= frame.update.is_terminal();
+            subscriber
+                .sender
+                .try_send(frame.update)
+                .map_err(|_| Error::RemoteTransport { reason: CLONE_PROGRESS_OVERFLOW })?;
+        }
+        if finished {
+            self.subscribers.retain(|subscriber| subscriber.id != id);
+        }
+        Ok(())
     }
 
-    fn end(&mut self) {
-        self.ended = true;
-        self.senders.clear();
+    fn publish(&mut self, frame: &CloneProgressFrame) {
+        self.subscribers.retain_mut(|subscriber| subscriber.accept(frame));
+    }
+
+    fn release(&mut self, id: u64) {
+        self.subscribers.retain(|subscriber| subscriber.id != id);
+    }
+
+    fn end(&mut self, error: Error) {
+        self.ended = Some(error);
+        self.subscribers.clear();
+    }
+}
+
+fn clone_subscribers(shared: &Mutex<CloneSubscribers>) -> MutexGuard<'_, CloneSubscribers> {
+    match shared.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+pub struct CloneProgressReceiver {
+    id: u64,
+    router: Arc<Mutex<CloneSubscribers>>,
+    updates: mpsc::Receiver<CloneJobUpdate>,
+}
+
+impl CloneProgressReceiver {
+    fn bind(&self, job: RemoteCloneJobId) -> Result<()> {
+        clone_subscribers(&self.router).bind(self.id, job)
+    }
+
+    pub async fn recv(&mut self) -> Option<CloneJobUpdate> {
+        self.updates.recv().await
+    }
+}
+
+impl Drop for CloneProgressReceiver {
+    fn drop(&mut self) {
+        clone_subscribers(&self.router).release(self.id);
     }
 }
 
@@ -208,16 +297,13 @@ async fn forward_clone_progress(
     mut progress: ClientCloneProgress,
     subscribers: Arc<Mutex<CloneSubscribers>>,
 ) {
-    while let Ok(frame) = progress.next().await {
-        match subscribers.lock() {
-            Ok(mut state) => state.publish(frame),
-            Err(poisoned) => poisoned.into_inner().publish(frame),
+    let ended = loop {
+        match progress.next().await {
+            Ok(frame) => clone_subscribers(&subscribers).publish(&frame),
+            Err(error) => break error,
         }
-    }
-    match subscribers.lock() {
-        Ok(mut state) => state.end(),
-        Err(poisoned) => poisoned.into_inner().end(),
-    }
+    };
+    clone_subscribers(&subscribers).end(ended);
 }
 
 pub struct HeadlessSession {
@@ -336,13 +422,8 @@ impl RemoteSession for HeadlessSession {
     }
 
     fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver> {
-        self.clone_subscribers
-            .lock()
-            .map_err(|_| Error::ProcessStateUnavailable {
-                state: CLONE_PROGRESS_STATE,
-                owner: SESSION_OWNER,
-            })?
-            .subscribe()
+        let (id, updates) = clone_subscribers(&self.clone_subscribers).subscribe()?;
+        Ok(CloneProgressReceiver { id, router: Arc::clone(&self.clone_subscribers), updates })
     }
 }
 

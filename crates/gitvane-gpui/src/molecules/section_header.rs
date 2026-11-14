@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    IconButtonKind, IconName, IconSize, count_badge, icon_button, icon_sized, pressable,
+    ClickHandler, IconButtonKind, IconName, IconSize, count_badge, icon_button, icon_sized,
+    pressable,
 };
 use crate::element_ids::{section_action_selector, section_selector};
 use crate::theme;
@@ -10,7 +11,7 @@ use crate::theme;
 pub struct SectionAction {
     pub icon: IconName,
     pub label: &'static str,
-    pub on_click: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    pub on_click: ClickHandler,
 }
 
 pub fn section_header(

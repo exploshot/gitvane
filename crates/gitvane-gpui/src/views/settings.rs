@@ -1254,6 +1254,7 @@ impl Render for SettingsView {
         });
         settings_shell(
             copy::SETTINGS_TITLE,
+            None,
             controls,
             close,
             tree,

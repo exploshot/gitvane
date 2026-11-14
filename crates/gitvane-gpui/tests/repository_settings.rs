@@ -1,8 +1,9 @@
 use gitvane_core::remote_integrations::{RemoteIntegrationStatus, remote_integrations};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
-    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab, RevokeRefusal,
+    PendingChange, RepositoryGrantRow, RepositoryHead, RepositorySettingsAction,
+    RepositorySettingsBody, RepositorySettingsContext, RepositorySettingsModel,
+    RepositorySettingsTab, RevokeRefusal,
 };
 use shared_types::RemoteEntry;
 use shared_types::provider::{ProviderAccount, ProviderDeployment, ProviderKind};
@@ -90,10 +91,7 @@ fn general_shows_path_branch_remotes_and_structural_merge_toggle() {
     let remotes = remotes();
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::General);
-    assert_eq!(
-        model.body(context(&remotes, RepositoryHead::Branch(BRANCH))),
-        Some(RepositorySettingsBody::Loading)
-    );
+    assert_eq!(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))), None);
     model.set_settings(RepositorySettings::default());
     let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))));
     assert_eq!(rows.len(), GENERAL_ROWS);
@@ -137,10 +135,7 @@ fn toggles_flip_the_stored_value_into_a_typed_operation() {
 fn agents_show_description_and_sandbox_toggle() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Agents);
-    assert_eq!(
-        model.body(context(&[], RepositoryHead::Detached)),
-        Some(RepositorySettingsBody::Loading)
-    );
+    assert_eq!(model.body(context(&[], RepositoryHead::Detached)), None);
     model.set_settings(RepositorySettings::default());
     let rows = rows(model.body(context(&[], RepositoryHead::Detached)));
     assert_eq!(rows.len(), AGENT_ROWS);
@@ -204,31 +199,29 @@ fn rules_is_an_unavailable_notice_and_submodules_defers_to_management() {
     assert_eq!(model.tab(), None);
 }
 
+fn access_grants(model: &RepositorySettingsModel) -> Option<Vec<RepositoryGrantRow>> {
+    match model.body(context(&[], RepositoryHead::Detached)) {
+        Some(RepositorySettingsBody::Access(body)) => body.grants,
+        other => panic!("expected the access body, got {other:?}"),
+    }
+}
+
 #[test]
 fn access_lists_grants_with_revoke_by_identity() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Access);
-    assert_eq!(
-        model.body(context(&[], RepositoryHead::Detached)),
-        Some(RepositorySettingsBody::Loading)
-    );
+    assert_eq!(access_grants(&model), None);
     model.set_grants(grants()).expect("valid grants");
-    let rows = rows(model.body(context(&[], RepositoryHead::Detached)));
+    let rows = access_grants(&model).expect("loaded grants");
     assert_eq!(rows.len(), EXPECTED_GRANTS);
-    assert_eq!(rows[0].label, "/work/a");
-    assert!(rows[0].detail.ends_with(copy::REPO_SETTINGS_GRANT_ACTIVE));
-    assert!(rows[1].detail.ends_with(copy::REPO_SETTINGS_GRANT_RESTORED));
-    assert_eq!(
-        rows[1].actions.first().map(|(action, _)| action.clone()),
-        Some(RepositorySettingsAction::RevokeGrant("b".to_owned()))
-    );
+    assert_eq!(rows[0].path, "/work/a");
+    assert!(rows[0].active);
+    assert!(!rows[1].active);
+    assert_eq!(rows[1].identity, "b");
     model
         .set_grants(RepositoryGrantList { grants: Vec::new(), unreadable_count: 0 })
         .expect("empty");
-    assert_eq!(
-        model.body(context(&[], RepositoryHead::Detached)),
-        Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_GRANTS_EMPTY))
-    );
+    assert_eq!(access_grants(&model), Some(Vec::new()));
 }
 
 #[test]
@@ -261,8 +254,5 @@ fn grants_with_an_out_of_range_time_are_a_typed_error_not_a_silent_drop() {
     let error = model.set_grants(list).expect_err("out-of-range timestamp");
     assert!(error.to_string().contains("/work/c"));
     model.open(RepositorySettingsTab::Access);
-    assert_eq!(
-        model.body(context(&[], RepositoryHead::Detached)),
-        Some(RepositorySettingsBody::Loading)
-    );
+    assert_eq!(access_grants(&model), None);
 }

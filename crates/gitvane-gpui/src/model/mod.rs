@@ -233,9 +233,9 @@ pub use repository_pull_requests::{
     RepositoryPullRequestsModel, SyncOutcome, needs_sync, sync_outcome,
 };
 pub use repository_settings::{
-    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
-    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsRow,
-    RepositorySettingsTab, RevokeRefusal,
+    PendingChange, RepositoryAccessBody, RepositoryGrantRow, RepositoryHead,
+    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{

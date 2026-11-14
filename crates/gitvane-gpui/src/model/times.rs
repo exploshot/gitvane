@@ -1,7 +1,7 @@
 use std::fmt::Display;
 use std::time::SystemTime;
 
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Local, TimeZone, Utc};
 
 use crate::copy;
 
@@ -45,6 +45,10 @@ where
     Tz::Offset: Display,
 {
     DateTime::<Utc>::from(at).with_timezone(zone).format(copy::MESSAGE_TIME_FORMAT).to_string()
+}
+
+pub fn local_label(at: DateTime<Utc>) -> String {
+    at.with_timezone(&Local).format(copy::FETCHED_FORMAT).to_string()
 }
 
 pub fn fetched_label(millis: Option<i64>) -> String {

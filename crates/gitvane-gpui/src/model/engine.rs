@@ -1,13 +1,11 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use chrono::DateTime;
-use shared_errors::{Error, Result};
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
 use shared_types::{FetchOutcome, PushOutcome};
 
 use super::managed::{action, row, unavailable_action};
-use super::times::local_label;
+use super::times::grant_time_label;
 use super::{ManagedCommand, ManagedRow, RepositoryData};
 use crate::copy;
 
@@ -18,12 +16,13 @@ pub(super) const REPOSITORY_ROW_ID: &str = "engine-repository";
 const PATH_ROW_ID: &str = "engine-path";
 pub(super) const BRANCH_ROW_ID: &str = "engine-branch";
 
-fn consent_detail(grant: &RemoteDeploymentConsentGrant) -> Result<String> {
-    let granted = DateTime::from_timestamp(grant.granted_at_unix_seconds, 0).ok_or_else(|| {
-        Error::Validation {
-            reason: format!("{}: {}", copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID, grant.host),
-        }
-    })?;
+fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
+    let key = grant.consent_key();
+    let destination = copy::consent_destination(grant.user.as_deref(), &grant.host, grant.port);
+    let (granted, failure) = match grant_time_label(grant.granted_at_unix_seconds, &grant.host) {
+        Ok(label) => (Some(format!("{}: {label}", copy::ENGINE_CONSENT_GRANTED)), None),
+        Err(error) => (None, Some(error.to_string())),
+    };
     let versions = grant
         .artifacts
         .iter()
@@ -39,41 +38,23 @@ fn consent_detail(grant: &RemoteDeploymentConsentGrant) -> Result<String> {
             .proxy_command
             .as_ref()
             .map(|command| format!("{}: {command}", copy::ENGINE_CONSENT_PROXY_COMMAND)),
-        Some(format!("{}: {}", copy::ENGINE_CONSENT_GRANTED, local_label(granted))),
+        granted,
         Some(versions)
             .filter(|versions| !versions.is_empty())
             .map(|versions| format!("{}: {versions}", copy::ENGINE_CONSENT_BUILD)),
     ];
-    Ok(lines.into_iter().flatten().collect::<Vec<_>>().join(copy::ENGINE_DETAIL_SEPARATOR))
-}
-
-fn consent_rows(grants: &RemoteDeploymentConsentList) -> Result<Vec<ManagedRow>> {
-    if grants.grants.is_empty() {
-        return Ok(vec![row(
-            format!("{CONSENT_ROW_PREFIX}empty"),
-            copy::ENGINE_CONSENT_EMPTY,
-            copy::ENGINE_CONSENT_EMPTY_HINT,
-            Vec::new(),
-        )]);
+    ManagedRow {
+        failure,
+        ..row(
+            format!("{CONSENT_ROW_PREFIX}{key}"),
+            destination.clone(),
+            lines.into_iter().flatten().collect::<Vec<_>>().join(copy::ENGINE_DETAIL_SEPARATOR),
+            vec![action(
+                copy::ACTION_REVOKE,
+                ManagedCommand::BeginRevokeConsent { key, destination },
+            )],
+        )
     }
-    grants
-        .grants
-        .iter()
-        .map(|grant| {
-            let key = grant.consent_key();
-            let destination =
-                copy::consent_destination(grant.user.as_deref(), &grant.host, grant.port);
-            Ok(row(
-                format!("{CONSENT_ROW_PREFIX}{key}"),
-                destination.clone(),
-                consent_detail(grant)?,
-                vec![action(
-                    copy::ACTION_REVOKE,
-                    ManagedCommand::BeginRevokeConsent { key, destination },
-                )],
-            ))
-        })
-        .collect()
 }
 
 fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
@@ -95,21 +76,20 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
     }
     rows.extend(data.remotes.iter().map(|remote| {
         let fetch = action(copy::COMMAND_FETCH, ManagedCommand::Fetch(remote.name.clone()));
-        let push = action(copy::COMMAND_PUSH, ManagedCommand::Push(remote.name.clone()));
         let push = match branch {
-            Some(_) => push,
+            Some(_) => action(copy::COMMAND_PUSH, ManagedCommand::Push(remote.name.clone())),
             None => unavailable_action(
                 copy::COMMAND_PUSH,
                 ManagedCommand::Push(remote.name.clone()),
-                copy::ENGINE_PUSH_DETACHED_HINT,
+                copy::COMMAND_NO_BRANCH_PUSH,
             ),
         };
-        let detail = match branch {
-            Some(_) => remote.sanitized_url.clone(),
-            None => [remote.sanitized_url.as_str(), copy::ENGINE_PUSH_DETACHED_HINT]
-                .join(copy::ENGINE_DETAIL_SEPARATOR),
-        };
-        row(format!("{REMOTE_ROW_PREFIX}{}", remote.name), &remote.name, detail, vec![fetch, push])
+        row(
+            format!("{REMOTE_ROW_PREFIX}{}", remote.name),
+            &remote.name,
+            &remote.sanitized_url,
+            vec![fetch, push],
+        )
     }));
     rows
 }
@@ -117,9 +97,15 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
 pub fn engine_rows(
     grants: Option<&RemoteDeploymentConsentList>,
     repository: Option<(&Path, &RepositoryData)>,
-) -> Result<Vec<ManagedRow>> {
+) -> Vec<ManagedRow> {
     let mut rows = match grants {
-        Some(grants) => consent_rows(grants)?,
+        Some(grants) if grants.grants.is_empty() => vec![row(
+            format!("{CONSENT_ROW_PREFIX}empty"),
+            copy::ENGINE_CONSENT_EMPTY,
+            copy::ENGINE_CONSENT_EMPTY_HINT,
+            Vec::new(),
+        )],
+        Some(grants) => grants.grants.iter().map(consent_row).collect(),
         None => vec![row(
             format!("{CONSENT_ROW_PREFIX}unavailable"),
             copy::ENGINE_REMOTE_UNAVAILABLE,
@@ -136,7 +122,7 @@ pub fn engine_rows(
             Vec::new(),
         )),
     }
-    Ok(rows)
+    rows
 }
 
 pub fn fetch_outcome_rows(outcome: &FetchOutcome) -> Vec<ManagedRow> {

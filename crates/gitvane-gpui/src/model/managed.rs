@@ -252,6 +252,7 @@ pub struct ManagedRow {
     pub actions: Vec<ManagedAction>,
     pub provider: Option<ProviderKind>,
     pub menu: bool,
+    pub failure: Option<String>,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
@@ -279,6 +280,7 @@ pub(super) fn row(
         actions,
         provider: None,
         menu: false,
+        failure: None,
     }
 }
 

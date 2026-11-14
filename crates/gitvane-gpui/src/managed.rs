@@ -478,7 +478,7 @@ impl ManagedBackend {
                         None => None,
                     };
                     let repository = loaded.as_ref().map(|(path, data)| (path.as_path(), data));
-                    engine_rows(grants.as_ref(), repository)
+                    Ok(engine_rows(grants.as_ref(), repository))
                 }
                 ManagedPage::About => {
                     let cache = cache.ok_or_else(|| Error::Validation {

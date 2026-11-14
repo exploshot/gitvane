@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use chrono::DateTime;
 use gitvane_core::remote_integrations::{
     RemoteIntegration, RemoteIntegrationStatus, remote_integrations,
 };
@@ -14,7 +13,7 @@ use crate::copy;
 use crate::element_ids;
 
 use super::ManagementConfirmation;
-use super::times::local_label;
+use super::times::grant_time_label;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositorySettingsTab {
@@ -229,19 +228,11 @@ fn state_text(enabled: bool) -> &'static str {
 }
 
 fn grant_entry(grant: &RepositoryGrantView) -> Result<RepositoryGrantRow> {
-    let granted = DateTime::from_timestamp(grant.granted_at_unix_seconds, 0).ok_or_else(|| {
-        Error::Validation {
-            reason: format!(
-                "{}: {}",
-                copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID,
-                grant.canonical_path
-            ),
-        }
-    })?;
+    let granted = grant_time_label(grant.granted_at_unix_seconds, &grant.canonical_path)?;
     Ok(RepositoryGrantRow {
         identity: grant.identity.clone(),
         path: grant.canonical_path.clone(),
-        granted: format!("{}: {}", copy::REPO_SETTINGS_GRANT_GRANTED, local_label(granted)),
+        granted: format!("{}: {}", copy::REPO_SETTINGS_GRANT_GRANTED, granted),
         active: grant.active,
     })
 }

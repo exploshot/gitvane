@@ -14,7 +14,7 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::{retry_superseded, track};
-use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, epoch_day};
+use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
 use crate::molecules::InsightsHandler;
 use crate::organisms::insights_panel;
 
@@ -60,6 +60,10 @@ impl RepositoryView {
                 self.load_insights(true, cx);
             }
             InsightsAction::ShowMoreLargest => self.insights.show_more_largest(),
+            InsightsAction::OpenCommit(oid) => {
+                self.show_subview(RepositorySubview::History, cx);
+                self.reveal_commit(&oid, cx);
+            }
             InsightsAction::LoadMoreMatches => {
                 self.insights.load_more_matches();
                 self.load_insights(true, cx);

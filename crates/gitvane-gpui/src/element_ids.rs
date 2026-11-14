@@ -1356,6 +1356,9 @@ pub fn insights_calendar_column_selector(index: usize) -> String {
 pub fn insights_bar_selector(chart: &str, index: usize) -> String {
     format!("{chart}-bar-{index}")
 }
+pub fn insights_commit_id(section: &str, oid: &str) -> SharedString {
+    SharedString::from(format!("{section}-{oid}"))
+}
 pub fn insights_period_id(start_day: i64) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))
 }

@@ -127,13 +127,13 @@ pub fn category_description(category: SettingCategory) -> &'static str {
 pub fn page_description(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => {
-            "Connect or disconnect GitHub and GitLab accounts used for repository issues and pull requests."
+            "Connect or disconnect GitHub and GitLab accounts and the YouTrack and Jira issue trackers used for repository issues and pull requests."
         }
         ManagedPage::ModelProviders => "Manage model providers and their connections.",
         ManagedPage::GuestImage => "Inspect the guest image that agent microVMs boot from.",
         ManagedPage::UserLayers => "Manage the user layers added to the guest image.",
         ManagedPage::EngineRemotes => {
-            "Configure branch integration, inspect remotes and review deployment approvals."
+            "Inspect remotes, fetch and push, and review deployment approvals."
         }
         ManagedPage::About => {
             "Inspect the local cache database and the application identity reported by this installation."
@@ -146,8 +146,6 @@ pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
 pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
 pub const SIGNING_EFFECTIVE_GROUP: &str = "Active repository";
 pub const SIGNING_NO_REPOSITORY: &str = "Open a repository to inspect effective values.";
-pub const SETTINGS_ENGINE_OPTIONS_NOTE: &str =
-    "These options apply to the next operation only. They are not saved.";
 pub const SIGNING_DEFAULT_SOURCE: &str = "default";
 
 pub fn signing_label(key: SigningKey) -> &'static str {

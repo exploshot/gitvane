@@ -2,16 +2,14 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, IntoElement, div, px, rgb};
 use shared_types::settings_schema::SettingCategory;
 
-use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_click, icon_sized, meta_text, pressable,
-};
+use crate::atoms::{ActionHandler, IconName, IconSize, action_click, icon_sized, pressable};
 use crate::copy;
 use crate::element_ids::{
     SETTINGS_EMPTY_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_TREE_SELECTOR, managed_page_id,
     settings_category_id, settings_category_selector,
 };
 use crate::model::{CategoryEntry, ManagedPage, SettingsGroup};
-use crate::molecules::empty_state;
+use crate::molecules::{empty_state, group_heading};
 use crate::theme;
 
 fn category_icon(category: SettingCategory) -> IconName {
@@ -37,7 +35,7 @@ fn page_icon(page: ManagedPage) -> IconName {
         ManagedPage::GuestImage => IconName::Server,
         ManagedPage::UserLayers => IconName::FolderDown,
         ManagedPage::EngineRemotes => IconName::GitBranch,
-        ManagedPage::About => IconName::Info,
+        ManagedPage::About => IconName::Database,
     }
 }
 
@@ -106,13 +104,19 @@ pub fn settings_tree(
                     .into_any_element()
                 },
             );
-        let rows: Vec<AnyElement> = categories.chain(managed_rows).collect();
+        let categories: Vec<AnyElement> = categories.collect();
+        let managed_rows: Vec<AnyElement> = managed_rows.collect();
+        let rows = if group == SettingsGroup::Git {
+            managed_rows.into_iter().chain(categories).collect::<Vec<_>>()
+        } else {
+            categories.into_iter().chain(managed_rows).collect::<Vec<_>>()
+        };
         (!rows.is_empty()).then(|| {
             div()
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(meta_text(copy::group_label(group)))
+                .child(group_heading(copy::group_label(group), None))
                 .children(rows)
         })
     };

@@ -12,8 +12,7 @@ use std::sync::mpsc::{TryRecvError, channel};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, SharedString, Subscription, WeakEntity,
-    Window, div,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
@@ -1289,8 +1288,7 @@ impl Render for SettingsView {
         });
         settings_shell(
             copy::SETTINGS_TITLE,
-            (self.managed_page() == Some(ManagedPage::EngineRemotes))
-                .then(|| SharedString::from(copy::SETTINGS_ENGINE_OPTIONS_NOTE)),
+            None,
             controls,
             close,
             tree,

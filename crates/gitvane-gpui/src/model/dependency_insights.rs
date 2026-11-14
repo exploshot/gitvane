@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, is_dependency_source,
     summarize_file,
@@ -82,6 +84,13 @@ pub struct DependencyLoad {
     pub paths: Vec<String>,
 }
 
+#[derive(Debug)]
+struct DetailSlot {
+    generation: u64,
+    scanned: bool,
+    detail: Option<DependencyDetail>,
+}
+
 #[derive(Debug, Default)]
 pub struct DependencyInsightsModel {
     scope: Option<(String, Option<String>)>,
@@ -89,8 +98,7 @@ pub struct DependencyInsightsModel {
     summary: Option<DependencyDiffSummary>,
     detail_generation: u64,
     detail_for: Option<String>,
-    scanned: bool,
-    detail: Option<DependencyDetail>,
+    slots: HashMap<String, DetailSlot>,
     tokens: DependencyTokens,
 }
 
@@ -114,6 +122,21 @@ pub(super) fn status_copy(status: Option<DependencyInsightStatus>) -> (&'static 
             (copy::DEPENDENCY_STATUS_FAILED, BadgeTone::Danger)
         }
         None => (copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral),
+    }
+}
+
+pub(super) fn insight_state(insight: &DependencyInsight) -> (&'static str, BadgeTone) {
+    match (&insight.status, &insight.provenance.freshness) {
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Stale) => {
+            (copy::DEPENDENCY_STATUS_STALE, BadgeTone::Warning)
+        }
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Absent) => {
+            (copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral)
+        }
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Invalid) => {
+            (copy::DEPENDENCY_STATUS_INVALID, BadgeTone::Danger)
+        }
+        (status, _) => status_copy(Some(*status)),
     }
 }
 
@@ -230,8 +253,15 @@ fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
 
 fn detail_view(detail: &DependencyDetail) -> DependencyDetailView {
     let file = summarize_file(&detail.path, &detail.insights);
-    let (status, tone) = status_copy(file.status);
-    let clear = file.status == Some(DependencyInsightStatus::Clear);
+    let outdated = detail
+        .insights
+        .iter()
+        .find(|insight| insight.provenance.freshness != AdvisoryFreshness::Fresh);
+    let (status, tone) = match (file.status, outdated) {
+        (Some(DependencyInsightStatus::Clear), Some(insight)) => insight_state(insight),
+        _ => status_copy(file.status),
+    };
+    let clear = file.status == Some(DependencyInsightStatus::Clear) && outdated.is_none();
     DependencyDetailView {
         status,
         tone,
@@ -261,8 +291,7 @@ impl DependencyInsightsModel {
     fn close_detail(&mut self) {
         self.detail_generation += 1;
         self.detail_for = None;
-        self.scanned = false;
-        self.detail = None;
+        self.slots.clear();
         self.tokens = DependencyTokens::default();
     }
 
@@ -270,32 +299,64 @@ impl DependencyInsightsModel {
         self.detail_for.as_deref() == Some(selected)
     }
 
-    pub fn scanned(&self) -> bool {
-        self.scanned
+    pub fn scanned(&self, selected: &str) -> bool {
+        self.slots.get(selected).is_some_and(|slot| slot.scanned)
+    }
+
+    pub fn tracked(&self, selected: &str) -> bool {
+        self.slots.contains_key(selected)
+    }
+
+    pub fn focus_tokens(&mut self, selected: &str) -> bool {
+        if let Some(slot) = self.slots.get(selected) {
+            if self.tokens.path() != selected
+                && let Some(detail) = &slot.detail
+            {
+                self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
+            }
+            return false;
+        }
+        self.summary
+            .as_ref()
+            .is_some_and(|summary| summary.files.iter().any(|file| file.path == selected))
     }
 
     pub fn toggle_detail(&mut self, selected: &str) -> bool {
-        let was_open = self.detail_open(selected);
-        self.close_detail();
-        if !was_open {
-            self.detail_for = Some(selected.to_owned());
-        }
-        !was_open
-    }
-
-    pub fn begin_detail(&mut self, scan: bool) -> Option<DependencyDetailLoad> {
-        let (head, base) = self.scope.clone()?;
-        self.scanned = scan;
-        self.detail_generation += 1;
-        Some(DependencyDetailLoad { generation: self.detail_generation, head, base })
-    }
-
-    pub fn apply_detail(&mut self, generation: u64, detail: DependencyDetail) -> bool {
-        if generation != self.detail_generation {
+        if self.detail_open(selected) {
+            self.detail_for = None;
             return false;
         }
-        self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
-        self.detail = Some(detail);
+        self.detail_for = Some(selected.to_owned());
+        !self.slots.contains_key(selected)
+    }
+
+    pub fn retain_slot(&mut self, selected: Option<&str>) {
+        self.slots.retain(|path, _| Some(path.as_str()) == selected);
+    }
+
+    pub fn begin_detail(&mut self, path: &str) -> Option<DependencyDetailLoad> {
+        let (head, base) = self.scope.clone()?;
+        self.detail_generation += 1;
+        let generation = self.detail_generation;
+        self.slots
+            .entry(path.to_owned())
+            .and_modify(|slot| slot.generation = generation)
+            .or_insert(DetailSlot { generation, scanned: false, detail: None });
+        Some(DependencyDetailLoad { generation, head, base })
+    }
+
+    pub fn apply_detail(&mut self, generation: u64, scan: bool, detail: DependencyDetail) -> bool {
+        let Some(slot) = self.slots.get_mut(&detail.path) else {
+            return false;
+        };
+        if slot.generation != generation {
+            return false;
+        }
+        if self.tokens.path() == detail.path {
+            self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
+        }
+        slot.scanned = scan;
+        slot.detail = Some(detail);
         true
     }
 
@@ -315,8 +376,17 @@ impl DependencyInsightsModel {
         self.tokens.clear_hover();
     }
 
-    pub fn fail_detail(&mut self, generation: u64) -> bool {
-        generation == self.detail_generation
+    pub fn fail_detail(&mut self, path: &str, generation: u64) -> bool {
+        let Some(slot) = self.slots.get(path) else {
+            return false;
+        };
+        if slot.generation != generation {
+            return false;
+        }
+        if slot.detail.is_none() {
+            self.slots.remove(path);
+        }
+        true
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
@@ -365,9 +435,10 @@ impl DependencyInsightsModel {
             },
             detail_open: self.detail_open(selected),
             detail: self
-                .detail
-                .as_ref()
-                .filter(|detail| detail.path == selected && self.detail_open(selected))
+                .slots
+                .get(selected)
+                .and_then(|slot| slot.detail.as_ref())
+                .filter(|_| self.detail_open(selected))
                 .map(detail_view),
             rows,
         })

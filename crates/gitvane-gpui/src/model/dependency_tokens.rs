@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use shared_types::{DependencyInsight, SourceSpan};
 
-use super::dependency_insights::{DependencyDetailRowView, detail_row, status_copy};
+use super::dependency_insights::{DependencyDetailRowView, detail_row, insight_state};
 use crate::atoms::BadgeTone;
 
 const TOKEN_QUOTES: [char; 2] = ['"', '\''];
@@ -66,7 +66,7 @@ impl DependencyTokens {
     pub fn build(path: &str, insights: &[DependencyInsight]) -> Self {
         let mut tokens = Self { path: path.to_owned(), ..Self::default() };
         for insight in insights {
-            let (status, tone) = status_copy(Some(insight.status));
+            let (status, tone) = insight_state(insight);
             let card = DependencyCardView {
                 ecosystem: insight.identity.ecosystem.name().to_owned(),
                 status,
@@ -126,6 +126,10 @@ impl DependencyTokens {
             .collect();
         tokens.sort_by_key(|token| token.range.start);
         tokens
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
     }
 
     pub fn card(&self, key: &str) -> Option<&DependencyCardView> {

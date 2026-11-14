@@ -44,7 +44,9 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(summary) => {
-                self.dependencies.apply(generation, summary);
+                if self.dependencies.apply(generation, summary) {
+                    self.load_dependency_tokens(cx);
+                }
             }
             Err(error) => {
                 if self.dependencies.fail(generation) {
@@ -103,7 +105,10 @@ impl RepositoryView {
                 }
             }
             DependencyAction::Refresh => {
-                let scan = self.dependencies.scanned();
+                let Some(selected) = self.detail.selected_path() else {
+                    return;
+                };
+                let scan = self.dependencies.scanned(selected);
                 self.load_dependency_detail(scan, cx);
             }
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
@@ -113,18 +118,27 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(super) fn load_dependency_tokens(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.detail.selected_path() else {
+            return;
+        };
+        if self.dependencies.focus_tokens(selected) {
+            self.load_dependency_detail(false, cx);
+        }
+    }
+
     fn load_dependency_detail(&mut self, scan: bool, cx: &mut Context<Self>) {
         let Some(manifest) = self.detail.selected_path().map(str::to_owned) else {
             return;
         };
-        let Some(load) = self.dependencies.begin_detail(scan) else {
+        let Some(load) = self.dependencies.begin_detail(&manifest) else {
             return;
         };
         let reading = self.runtime.dependency_detail(DependencyDetailRequest {
             path: self.path.clone(),
             head: load.head,
             base: load.base,
-            manifest,
+            manifest: manifest.clone(),
             scan,
         });
         let label = if scan {
@@ -138,7 +152,9 @@ impl RepositoryView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, label, reading, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_dependency_detail(generation, outcome, cx));
+                view.update(cx, |view, cx| {
+                    view.apply_dependency_detail(&manifest, generation, scan, outcome, cx)
+                });
             }
         })
         .detach();
@@ -146,16 +162,20 @@ impl RepositoryView {
 
     fn apply_dependency_detail(
         &mut self,
+        manifest: &str,
         generation: u64,
+        scan: bool,
         outcome: Result<DependencyDetail>,
         cx: &mut Context<Self>,
     ) {
         match outcome {
             Ok(detail) => {
-                self.dependencies.apply_detail(generation, detail);
+                if self.dependencies.apply_detail(generation, scan, detail) {
+                    self.load_dependency_tokens(cx);
+                }
             }
             Err(error) => {
-                if self.dependencies.fail_detail(generation) {
+                if self.dependencies.fail_detail(manifest, generation) {
                     self.report_operation_error(copy::DEPENDENCY_DETAIL_FAILED, &error, cx);
                 }
             }
@@ -193,12 +213,11 @@ impl RepositoryView {
                     };
                     self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
                 }
-                let open = self
-                    .detail
-                    .selected_path()
-                    .is_some_and(|selected| self.dependencies.detail_open(selected));
-                if open {
-                    let scan = self.dependencies.scanned();
+                let selected =
+                    self.detail.selected_path().filter(|path| self.dependencies.tracked(path));
+                let scan = selected.is_some_and(|path| self.dependencies.scanned(path));
+                self.dependencies.retain_slot(selected);
+                if selected.is_some() {
                     self.load_dependency_detail(scan, cx);
                 }
             }

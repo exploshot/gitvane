@@ -42,6 +42,7 @@ pub const KEY_TAB: &str = "tab";
 pub const KEY_UP: &str = "up";
 pub const KEY_DOWN: &str = "down";
 pub const FOOTER_DETACHED_SELECTOR: &str = "footer-detached";
+pub const FOOTER_REVIEW_SELECTOR: &str = "footer-review";
 pub const FOOTER_CHANGES_SELECTOR: &str = "footer-changes";
 pub const FOOTER_UNAVAILABLE_SELECTOR: &str = "footer-unavailable";
 pub const FOOTER_BRANCH_SELECTOR: &str = "footer-branch";
@@ -346,6 +347,7 @@ const PALETTE_ROW_PREFIX: &str = "command-palette-row-";
 const JOB_ROW_PREFIX: &str = "job-row-";
 const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
 const JOB_CANCEL_PREFIX: &str = "job-cancel-";
+const JOB_OPEN_PREFIX: &str = "job-open-";
 const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
 
 pub fn job_cancel_id(id: u64) -> SharedString {
@@ -353,6 +355,13 @@ pub fn job_cancel_id(id: u64) -> SharedString {
 }
 pub fn job_cancel_selector(id: u64) -> String {
     format!("{JOB_CANCEL_PREFIX}{id}")
+}
+
+pub fn job_open_id(id: u64) -> SharedString {
+    SharedString::from(format!("{JOB_OPEN_PREFIX}{id}"))
+}
+pub fn job_open_selector(id: u64) -> String {
+    format!("{JOB_OPEN_PREFIX}{id}")
 }
 
 pub fn job_row_selector(id: u64) -> String {

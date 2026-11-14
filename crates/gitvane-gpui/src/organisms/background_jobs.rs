@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
@@ -13,9 +14,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     FOOTER_JOBS_ID, FOOTER_JOBS_SELECTOR, JOBS_PANEL_SELECTOR, job_cancel_id, job_cancel_selector,
-    job_row_selector,
+    job_open_id, job_open_selector, job_row_selector,
 };
-use crate::jobs::{ActiveJob, BackgroundJobs, FinishedJob, JobCanceller, JobOutcome, JobStage};
+use crate::jobs::{
+    ActiveJob, BackgroundJobs, FinishedJob, JobCanceller, JobOpener, JobOutcome, JobStage,
+};
 use crate::molecules::popover_host;
 use crate::theme;
 
@@ -101,7 +104,8 @@ fn job_row(
     label: SharedString,
     bar: Option<Div>,
     status: Option<SharedString>,
-    cancel: Option<Stateful<Div>>,
+    elapsed: Duration,
+    action: Option<Stateful<Div>>,
 ) -> Div {
     let selector = job_row_selector(id);
     div()
@@ -116,7 +120,14 @@ fn job_row(
         .children(
             status.map(|status| div().text_color(rgb(theme::palette().text_muted)).child(status)),
         )
-        .children(cancel)
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_family(theme::MONO_FONT_FAMILY)
+                .text_color(rgb(theme::palette().text_muted))
+                .child(copy::elapsed_label(elapsed)),
+        )
+        .children(action)
 }
 
 fn cancel_control(
@@ -145,11 +156,24 @@ fn active_row(job: &ActiveJob, jobs: &BackgroundJobs, on_cancel: &JobCanceller) 
         job.label.clone(),
         Some(job_bar(job)),
         status,
+        job.elapsed(Instant::now()),
         cancel_control(job, jobs, on_cancel),
     )
 }
 
-fn finished_row(job: &FinishedJob) -> Div {
+fn open_control(job: &FinishedJob, on_open: &JobOpener) -> Option<Stateful<Div>> {
+    let id = job.id;
+    let selector = job_open_selector(id);
+    job.openable.clone().map(|destination| {
+        let handler = Rc::clone(on_open);
+        text_action(job_open_id(id), copy::JOB_OPEN, true, move |_, _, cx| {
+            handler(destination.clone(), cx)
+        })
+        .debug_selector(move || selector)
+    })
+}
+
+fn finished_row(job: &FinishedJob, on_open: &JobOpener) -> Div {
     let (mark, color) = outcome_icon(job.outcome);
     job_row(
         job.id,
@@ -157,7 +181,8 @@ fn finished_row(job: &FinishedJob) -> Div {
         job.label.clone(),
         None,
         Some(SharedString::from(outcome_text(job.outcome))),
-        None,
+        job.elapsed,
+        open_control(job, on_open),
     )
 }
 
@@ -165,7 +190,7 @@ fn section(title: &'static str) -> Div {
     div().text_xs().text_color(rgb(theme::palette().text_muted)).pt_2().child(title)
 }
 
-pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller) -> Div {
+pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller, on_open: &JobOpener) -> Div {
     let idle = !jobs.visible();
     let running = jobs.running().collect::<Vec<_>>();
     let queued = jobs.queued().collect::<Vec<_>>();
@@ -183,5 +208,5 @@ pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller) -> Div {
         .children((!queued.is_empty()).then(|| section(copy::JOBS_QUEUED)))
         .children(queued.into_iter().map(|job| active_row(job, jobs, on_cancel)))
         .children((!jobs.finished().is_empty()).then(|| section(copy::JOBS_RECENT)))
-        .children(jobs.finished().iter().rev().map(finished_row))
+        .children(jobs.finished().iter().rev().map(|job| finished_row(job, on_open)))
 }

@@ -20,6 +20,7 @@ pub const CLONE_DESTINATION_MISMATCH: &str =
     "Remote clone destination differs from the requested one.";
 pub const CLONE_CANCEL_FAILED: &str = "Could not cancel the clone.";
 pub const CLONE_START_FAILED: &str = "Could not start the clone.";
+pub const CLONE_RECORD_FAILED: &str = "Cloned repository could not be added to recents.";
 pub const CLONE_PROGRESS_LOST: &str = "Clone progress notifications unavailable.";
 pub const JOB_CLONING: &str = "Cloning repository";
 pub const REMOTE_TITLE: &str = "Connect to a remote host";

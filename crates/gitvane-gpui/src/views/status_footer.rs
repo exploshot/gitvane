@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent,
-    Pixels, Render, WeakEntity, Window, div,
+    Pixels, Render, SharedString, Task, WeakEntity, Window, div,
 };
 use shared_errors::Result;
 use shared_types::profile_writer::ProfileWriterState;
@@ -13,7 +13,7 @@ use workspace_runtime::profile_writer::derive_profile_writer_state;
 use crate::atoms::edited_query;
 use crate::copy;
 use crate::element_ids::{JOBS_PANEL_SELECTOR, KEY_ESCAPE};
-use crate::jobs::{BackgroundJobs, JobCanceller};
+use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{group_messages, unread_rows};
 use crate::molecules::{MessagesTrigger, messages_trigger, profile_writer_badge};
@@ -84,6 +84,8 @@ pub struct StatusFooter {
     profile_writer: Option<ProfileWriterState>,
     messages_popover: Popover,
     jobs_popover: Popover,
+    jobs_tick: Option<Task<()>>,
+    review_label: Option<SharedString>,
     shortcuts_open: bool,
     shortcuts_query: String,
     seen_below: u64,
@@ -108,6 +110,8 @@ impl StatusFooter {
             profile_writer: None,
             messages_popover: Popover::new(cx),
             jobs_popover: Popover::new(cx),
+            jobs_tick: None,
+            review_label: None,
             shortcuts_open: false,
             shortcuts_query: String::new(),
             seen_below: 0,
@@ -159,7 +163,40 @@ impl StatusFooter {
 
     pub fn toggle_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.jobs_popover.toggle(window, cx);
+        self.jobs_tick = self.jobs_popover.open.then(|| Self::tick_jobs(cx));
         cx.notify();
+    }
+
+    fn tick_jobs(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(theme::JOBS_ELAPSED_TICK).await;
+                let Some(footer) = this.upgrade() else {
+                    return;
+                };
+                if !footer.update(cx, |footer, cx| footer.tick_open_jobs(cx)) {
+                    return;
+                }
+            }
+        })
+    }
+
+    fn tick_open_jobs(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.jobs_popover.open {
+            cx.notify();
+        }
+        self.jobs_popover.open
+    }
+
+    pub fn review_label(&self) -> Option<&SharedString> {
+        self.review_label.as_ref()
+    }
+
+    pub fn set_review_label(&mut self, label: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.review_label != label {
+            self.review_label = label;
+            cx.notify();
+        }
     }
 
     pub fn toggle_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -309,6 +346,7 @@ impl Render for StatusFooter {
         let dashboard = self.dashboard.read(cx);
         let state = StatusBarState {
             repository: repository_label(dashboard.filter().current.as_deref()),
+            review: self.review_label.clone(),
             branch: dashboard.footer_branch(),
             unavailable: dashboard.footer_unavailable(),
             messages: messages_trigger(
@@ -320,9 +358,13 @@ impl Render for StatusFooter {
         let jobs_entity = self.jobs.clone();
         let cancel_job: JobCanceller =
             Rc::new(move |id, cx: &mut App| jobs_entity.update(cx, |jobs, cx| jobs.cancel(id, cx)));
+        let dashboard_entity = self.dashboard.clone();
+        let open_job: JobOpener = Rc::new(move |path, cx: &mut App| {
+            dashboard_entity.update(cx, |dashboard, cx| dashboard.open_path(path, cx))
+        });
         let jobs = self.jobs.read(cx);
         let jobs_panel_element = self.jobs_popover.open.then(|| {
-            jobs_panel(jobs, &cancel_job)
+            jobs_panel(jobs, &cancel_job, &open_job)
                 .id(JOBS_PANEL_SELECTOR)
                 .track_focus(&self.jobs_popover.panel_focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {

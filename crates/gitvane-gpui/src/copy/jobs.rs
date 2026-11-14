@@ -1,3 +1,7 @@
+use std::time::Duration;
+
+use crate::model::times::SECONDS_PER_MINUTE;
+
 pub const JOB_OPENING_REPOSITORY: &str = "Opening repository";
 pub const JOB_UNTRACKED: &str = "A background job finished without being tracked";
 pub const JOBS_HEADING: &str = "Background jobs";
@@ -10,6 +14,7 @@ pub const JOB_FINISHED: &str = "Finished";
 pub const JOB_FAILED: &str = "Failed";
 pub const JOB_CANCELLED: &str = "Cancelled";
 pub const JOB_CANCEL: &str = "Cancel";
+pub const JOB_OPEN: &str = "Open";
 
 pub fn more_jobs(others: usize) -> String {
     format!("+{others}")
@@ -25,4 +30,13 @@ pub const FORCE_QUIT: &str = "Force quit";
 
 pub fn count_label(completed: u32) -> String {
     format!("{completed}")
+}
+
+pub fn elapsed_label(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs();
+    let seconds_per_minute = SECONDS_PER_MINUTE.unsigned_abs();
+    match seconds / seconds_per_minute {
+        0 => format!("{seconds}s"),
+        minutes => format!("{minutes}m {:02}s", seconds % seconds_per_minute),
+    }
 }

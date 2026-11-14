@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Context, Entity, SharedString};
 use shared_errors::{Error, JobCancellationCause, Result};
@@ -35,9 +37,14 @@ pub struct ActiveJob {
     pub stage: JobStage,
     pub completed: u32,
     pub total: Option<u32>,
+    pub started_at: Instant,
 }
 
 impl ActiveJob {
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.started_at)
+    }
+
     pub fn percent(&self) -> Option<u8> {
         let total = self.total.filter(|total| *total > 0)?;
         let scaled = u64::from(self.completed) * PERCENT_SCALE / u64::from(total);
@@ -50,9 +57,12 @@ pub struct FinishedJob {
     pub id: u64,
     pub label: SharedString,
     pub outcome: JobOutcome,
+    pub elapsed: Duration,
+    pub openable: Option<PathBuf>,
 }
 
 pub type JobCanceller = Rc<dyn Fn(u64, &mut App)>;
+pub type JobOpener = Rc<dyn Fn(PathBuf, &mut App)>;
 
 pub struct BackgroundJobs {
     active: Vec<ActiveJob>,
@@ -130,7 +140,14 @@ impl BackgroundJobs {
     fn admit(&mut self, label: SharedString, stage: JobStage, cx: &mut Context<Self>) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.active.push(ActiveJob { id, label, stage, completed: 0, total: None });
+        self.active.push(ActiveJob {
+            id,
+            label,
+            stage,
+            completed: 0,
+            total: None,
+            started_at: Instant::now(),
+        });
         cx.notify();
         id
     }
@@ -151,6 +168,9 @@ impl BackgroundJobs {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let job = self.job_mut(id)?;
+        if job.stage == JobStage::Queued {
+            job.started_at = Instant::now();
+        }
         job.stage = JobStage::Running;
         job.completed = completed;
         job.total = total;
@@ -187,10 +207,27 @@ impl BackgroundJobs {
     }
 
     pub fn finish(&mut self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) -> Result<()> {
+        self.finish_openable(id, outcome, None, cx)
+    }
+
+    pub fn finish_openable(
+        &mut self,
+        id: u64,
+        outcome: JobOutcome,
+        openable: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
         let job = self.active.remove(index);
         self.cancellers.remove(&job.id);
-        self.finished.push(FinishedJob { id: job.id, label: job.label, outcome });
+        let elapsed = job.elapsed(Instant::now());
+        self.finished.push(FinishedJob {
+            id: job.id,
+            label: job.label,
+            outcome,
+            elapsed,
+            openable,
+        });
         let overflow = self.finished.len().saturating_sub(theme::JOB_HISTORY_LIMIT);
         self.finished.drain(..overflow);
         cx.notify();

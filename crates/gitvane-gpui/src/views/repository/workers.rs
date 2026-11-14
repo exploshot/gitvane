@@ -12,6 +12,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::ResourceBundleStatus;
+use shared_types::remote_workers::MAX_WORKER_TASK_INPUT_BYTES;
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::RepositoryView;
@@ -399,7 +400,9 @@ impl RepositoryView {
                     }),
                 )
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if let Some(text) = edited_text(&this.workers.input, &event.keystroke, true) {
+                    if let Some(text) = edited_text(&this.workers.input, &event.keystroke, true)
+                        && text.len() <= MAX_WORKER_TASK_INPUT_BYTES
+                    {
                         this.workers.input = text;
                         cx.notify();
                     }

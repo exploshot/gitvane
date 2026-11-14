@@ -71,7 +71,7 @@ pub const DEPENDENCY_INCOMPARABLE: &str = "Incomparable dependencies";
 const DEPENDENCY_SEPARATOR: &str = " · ";
 const DEPENDENCY_ARROW: &str = "→";
 
-fn plural(count: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 

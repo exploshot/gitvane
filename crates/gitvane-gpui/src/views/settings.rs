@@ -18,7 +18,7 @@ use gpui::{
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
-use store::SqlStore;
+use store::{SqlStore, get_workspace_session};
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
     ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingValue, SettingsDocument,
@@ -69,6 +69,8 @@ pub(super) fn report_to(
     let key = MessageKey { group: group.to_owned(), kind, code };
     messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
 }
+
+const NO_SAVED_TABS: usize = 0;
 
 fn load_state(
     store: &SqlStore,
@@ -129,6 +131,7 @@ pub struct SettingsView {
     outcome: Vec<ManagedRow>,
     agent_status: Option<AgentSettingsStatus>,
     agent_status_loading: bool,
+    saved_tabs: Option<usize>,
     accounts: accounts::AccountsState,
     engine: engine::EngineState,
     layers: layers::LayersState,
@@ -164,12 +167,14 @@ impl SettingsView {
             outcome: Vec::new(),
             agent_status: None,
             agent_status_loading: false,
+            saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             engine: engine::EngineState::default(),
             layers: layers::LayersState::default(),
             models: model_providers::ModelProvidersState::default(),
         };
         view.refresh_shortcuts(cx);
+        view.refresh_saved_tabs(cx);
         view.start_watch(cx);
         view
     }
@@ -500,6 +505,7 @@ impl SettingsView {
         self.model.replace(state, target);
         self.clear_editing(cx);
         self.refresh_shortcuts(cx);
+        self.refresh_saved_tabs(cx);
         self.start_watch(cx);
         cx.notify();
     }
@@ -650,10 +656,37 @@ impl SettingsView {
         }
     }
 
+    fn refresh_saved_tabs(&mut self, cx: &mut Context<Self>) {
+        match get_workspace_session(&self.store) {
+            Ok(session) => {
+                self.saved_tabs = Some(match session {
+                    Some(session) => session.tabs.len(),
+                    None => NO_SAVED_TABS,
+                });
+                self.messages.update(cx, |messages, cx| {
+                    messages.dismiss_group(copy::SETTINGS_SESSION_READ_GROUP, cx)
+                });
+            }
+            Err(error) => {
+                self.saved_tabs = None;
+                report_to(
+                    &self.messages,
+                    copy::SETTINGS_SESSION_READ_GROUP,
+                    MessageKind::SettingsFailed,
+                    None,
+                    copy::SETTINGS_SESSION_READ_FAILED,
+                    error.to_string(),
+                    cx,
+                );
+            }
+        }
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
         let state = load_state(&self.store, &self.messages, self.model.common(), cx);
         self.model.reload(state);
         self.refresh_shortcuts(cx);
+        self.refresh_saved_tabs(cx);
         cx.notify();
     }
 
@@ -1155,6 +1188,7 @@ impl SettingsView {
             agent_status: self.agent_status.as_ref(),
             repository: self.repository.as_deref(),
             shortcuts: self.shortcuts.entries().len(),
+            saved_tabs: self.saved_tabs,
         })
     }
 

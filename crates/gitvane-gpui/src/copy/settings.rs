@@ -193,9 +193,30 @@ pub const EFFECT_KEYBOARD: &str = "Shortcuts can be changed in Settings.";
 pub const EFFECT_BACKEND: &str = "Isolation in use";
 pub const EFFECT_NETWORK: &str = "Network";
 pub const EFFECT_NETWORK_OFF: &str = "Off";
-pub const EFFECT_ENGINE_SCOPE: &str = "Applies to this repository.";
-pub const EFFECT_ENGINE_NO_REPOSITORY: &str = "No repository is open.";
+pub const EFFECT_ENGINE_SCOPE: &str =
+    "Fetch and push apply to this repository and its current branch.";
+pub const EFFECT_ENGINE_NO_REPOSITORY: &str =
+    "No repository is open, so remote operations are unavailable.";
+pub const EFFECT_BRANCH_LOADING: &str = "Loading branches\u{2026}";
+pub const EFFECT_DETACHED: &str = "Detached HEAD";
+pub const EFFECT_SESSION_NONE: &str = "No tabs will be restored on the next launch.";
+pub const EFFECT_SESSION_OFF: &str =
+    "The next launch will start without reopening the saved workspace.";
+pub const EFFECT_STORE_RECORDS: &str = "Cache records";
+pub const EFFECT_STORE_SNAPSHOT: &str = "Counts reflect the latest read of the cache database.";
+pub const EFFECT_DISK: &str = "Disk usage unavailable";
+pub const EFFECT_DISK_REASON: &str = "The store reports record counts, not disk usage in bytes.";
+pub const EFFECT_APPLICATION: &str = "This installation";
+pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session for Settings";
+pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
 const EFFECT_LINE_SEPARATOR: &str = ": ";
+
+pub fn effect_session_tabs(count: usize) -> String {
+    format!(
+        "{} will be restored on the next launch.",
+        super::dependency_insights::plural(count, "tab", "tabs")
+    )
+}
 
 pub fn effect_line(label: &str, value: &str) -> String {
     format!("{label}{EFFECT_LINE_SEPARATOR}{value}")

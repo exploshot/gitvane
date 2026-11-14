@@ -1124,6 +1124,7 @@ fn second_sign_in_click_while_the_first_is_beginning_starts_no_second_attempt(
 }
 
 const MODEL_TILE_ROWS: usize = 2;
+const MODEL_CAPACITY_ROWS: usize = 2;
 const MODEL_ACCOUNT_IDS: [&str; 2] = ["first-account", "second-account"];
 const MODEL_REVISION: &str = "revision-1";
 const SUBSCRIPTION_CAP: usize = 1;
@@ -1162,11 +1163,11 @@ fn model_snapshot(claude: bool, codex: bool) -> ModelProviderSnapshot {
 #[test]
 fn model_rows_show_tiles_capacity_and_account_actions_within_bounds() {
     let rows = model_provider_rows(&model_snapshot(false, true), &[]).expect("rows");
-    assert_eq!(rows.len(), MODEL_TILE_ROWS + 1 + MODEL_ACCOUNT_IDS.len());
+    assert_eq!(rows.len(), MODEL_TILE_ROWS + MODEL_CAPACITY_ROWS + MODEL_ACCOUNT_IDS.len());
     assert_eq!(labels(&rows[0]), vec![copy::MODEL_ACTION_COPY_INSTALL]);
     assert_eq!(labels(&rows[1]), vec![copy::MODEL_ACTION_CONNECT]);
-    let first = &rows[MODEL_TILE_ROWS + 1];
-    let second = &rows[MODEL_TILE_ROWS + 2];
+    let first = &rows[MODEL_TILE_ROWS + MODEL_CAPACITY_ROWS];
+    let second = &rows[MODEL_TILE_ROWS + MODEL_CAPACITY_ROWS + 1];
     assert_eq!(unavailable(first, copy::MODEL_ACTION_MOVE_UP), Some(copy::MODEL_REASON_FIRST));
     assert!(labels(first).contains(&copy::MODEL_ACTION_MOVE_DOWN));
     assert!(!labels(first).contains(&copy::MODEL_ACTION_FEWER_RUNS));
@@ -1187,7 +1188,9 @@ fn a_running_sign_in_offers_cancel_and_hides_connect() {
     let rows = model_provider_rows(&model_snapshot(true, true), &[login]).expect("rows");
     assert_eq!(labels(&rows[1]), vec![copy::MODEL_ACTION_CANCEL]);
     assert!(labels(&rows[0]).is_empty());
-    assert!(labels(&rows[MODEL_TILE_ROWS + 1]).contains(&copy::MODEL_ACTION_CANCEL));
+    assert!(
+        labels(&rows[MODEL_TILE_ROWS + MODEL_CAPACITY_ROWS]).contains(&copy::MODEL_ACTION_CANCEL)
+    );
 }
 
 #[gpui::test]

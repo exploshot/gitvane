@@ -418,16 +418,21 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
     row(tile.id, name, detail, actions)
 }
 
-fn capacity_row(snapshot: &ModelProviderSnapshot) -> ManagedRow {
-    let detail = format!(
-        "{}: {}{}{}: {}",
-        copy::MODEL_AVAILABLE_CAPACITY,
-        snapshot.available_capacity,
-        copy::MODEL_SEPARATOR,
-        copy::MODEL_COOLING_CAPACITY,
-        snapshot.cooling_capacity
-    );
-    row(element_ids::MODEL_CAPACITY_ID, copy::MODEL_CAPACITY_TITLE, detail, Vec::new())
+fn capacity_rows(snapshot: &ModelProviderSnapshot) -> [ManagedRow; 2] {
+    [
+        row(
+            element_ids::MODEL_CAPACITY_ID,
+            copy::MODEL_AVAILABLE_CAPACITY,
+            snapshot.available_capacity.to_string(),
+            Vec::new(),
+        ),
+        row(
+            element_ids::MODEL_COOLING_CAPACITY_ID,
+            copy::MODEL_COOLING_CAPACITY,
+            snapshot.cooling_capacity.to_string(),
+            Vec::new(),
+        ),
+    ]
 }
 
 fn model_status(
@@ -623,7 +628,7 @@ pub fn model_provider_rows(
         .enumerate()
         .map(|(index, account)| account_row(snapshot, account, index, logins))
         .collect::<Result<Vec<_>>>()?;
-    Ok(tiles.chain([capacity_row(snapshot)]).chain(accounts).collect())
+    Ok(tiles.chain(capacity_rows(snapshot)).chain(accounts).collect())
 }
 
 fn availability_label(availability: ModelProviderAvailability) -> &'static str {

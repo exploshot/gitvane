@@ -158,7 +158,9 @@ impl ComposerModel {
 
     pub fn apply_prefix(&mut self, prefix: &str) {
         let subject = self.summary.trim_start();
-        self.summary = format!("{prefix}{subject}");
+        let ticket = ticket_prefix_len(subject);
+        let (ticket, rest) = subject.split_at(ticket);
+        self.summary = format!("{ticket}{prefix}{rest}");
         self.field = ComposerField::Summary;
     }
 
@@ -240,6 +242,35 @@ impl ComposerModel {
     fn draft(&self) -> Self {
         Self { field: ComposerField::Summary, ..self.clone() }
     }
+}
+
+fn ticket_prefix_len(subject: &str) -> usize {
+    let key_end = match subject.chars().next() {
+        Some('[') => subject.find(']').map(|at| at + 1),
+        Some('(') => subject.find(')').map(|at| at + 1),
+        _ => Some(subject.find(char::is_whitespace).unwrap_or(subject.len())),
+    };
+    let Some(key_end) = key_end else { return 0 };
+    let key = subject[..key_end].trim_matches(['[', ']', '(', ')']);
+    let key = key.strip_suffix(':').unwrap_or(key);
+    if !is_ticket_key(key) {
+        return 0;
+    }
+    let after = &subject[key_end..];
+    let after = after.strip_prefix(':').unwrap_or(after);
+    let spaces = after.len() - after.trim_start_matches([' ', '\t']).len();
+    if spaces == 0 {
+        return 0;
+    }
+    subject.len() - after.len() + spaces
+}
+
+fn is_ticket_key(key: &str) -> bool {
+    let Some((project, number)) = key.split_once('-') else { return false };
+    (2..=12).contains(&project.len())
+        && project.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        && !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub fn commit_prefix(insights: &MessageInsights) -> Option<String> {

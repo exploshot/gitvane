@@ -283,7 +283,7 @@ impl RepositoryView {
         self.messages.update(cx, |messages, cx| messages.push_lines(severity, summary, lines, cx));
     }
 
-    fn spawn_tracked<T: Send + 'static>(
+    pub(super) fn spawn_tracked<T: Send + 'static>(
         &mut self,
         job: &'static str,
         work: RuntimeFuture<T>,

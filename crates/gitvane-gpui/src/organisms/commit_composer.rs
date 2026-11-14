@@ -96,13 +96,13 @@ pub fn commit_composer(
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(muted_text(line))
-                        .child(text_action(
+                        .child(muted_text(line).min_w_0())
+                        .child(div().flex_shrink_0().child(text_action(
                             COMPOSER_SUGGESTION_ID,
                             copy::COMPOSER_SUGGESTION_APPLY,
                             !props.committing,
                             move |event, window, cx| on_suggestion(event, window, cx),
-                        ))
+                        )))
                 }))
                 .children(props.identity.clone().filter(|_| !props.author_editing).map(muted_text))
                 .child(

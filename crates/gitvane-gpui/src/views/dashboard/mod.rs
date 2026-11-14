@@ -366,10 +366,10 @@ impl DashboardView {
                     follow_clone(&jobs, &messages, id, true, async || updates.recv().await, cx)
                         .await;
                 if let Some(CloneCompletion::Succeeded { destination, .. }) = &completion {
-                    if let Err(error) =
-                        runtime.open_repository(PathBuf::from(destination.as_str())).await
-                    {
-                        Notice::failure(copy::CLONE_RECORD_FAILED, &error).deliver(&messages, cx);
+                    match runtime.open_repository(PathBuf::from(destination.as_str())).await {
+                        Ok(_) => runtime.refresh(),
+                        Err(error) => Notice::failure(copy::CLONE_RECORD_FAILED, &error)
+                            .deliver(&messages, cx),
                     }
                 }
                 deliver_unsuccessful_clone(&messages, completion, cx);

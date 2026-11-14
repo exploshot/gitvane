@@ -14,8 +14,9 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
-    ImageBlobRead, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
-    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeUnavailableReason,
+    ImageBlobRead, MessageAvailability, MessageInsights, RefKind, RepositoryStatus,
+    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::mutations::MutationOperation;
@@ -173,6 +174,7 @@ pub struct RepositoryView {
     state: RepositoryState,
     loads: LoadGate,
     lease_loads: LoadGate,
+    insight_loads: LoadGate,
     selection_checks: SelectionChecks,
     filter: String,
     filter_focus: FocusHandle,
@@ -352,6 +354,7 @@ impl RepositoryView {
             state: if remote { RepositoryState::Remote } else { RepositoryState::Loading },
             loads: LoadGate::default(),
             lease_loads: LoadGate::default(),
+            insight_loads: LoadGate::default(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
@@ -513,15 +516,12 @@ impl RepositoryView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let generation = self.loads.begin();
         let loading = self.runtime.load(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_REPOSITORY, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_load(generation, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_REPOSITORY,
+            loading,
+            move |view, outcome, cx| view.apply_load(generation, outcome, cx),
+            cx,
+        );
     }
 
     fn apply_load(
@@ -596,7 +596,7 @@ impl RepositoryView {
                 }
                 self.refresh_working(cx);
                 self.load_identity(cx);
-                self.load_commit_prefix(cx);
+                self.load_commit_prefix(0, cx);
                 self.load_command_options(cx);
                 self.graph.set_refs(&data.branches);
                 self.graph_menu_highlight = MenuHighlight::default();
@@ -758,17 +758,12 @@ impl RepositoryView {
         }
         let generation = self.selection_checks.begin();
         let checking = self.runtime.unreachable_commits(self.path.clone(), selected.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_CHECKING_SELECTION, checking, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.apply_selection_check(generation, &selected, outcome, cx)
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_CHECKING_SELECTION,
+            checking,
+            move |view, outcome, cx| view.apply_selection_check(generation, &selected, outcome, cx),
+            cx,
+        );
     }
 
     fn apply_selection_check(
@@ -1500,15 +1495,12 @@ impl RepositoryView {
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
         let loading = self.runtime.file_inspection(self.path.clone(), request);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, mode.job_label(), loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_inspection(generation, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            mode.job_label(),
+            loading,
+            move |view, outcome, cx| view.apply_inspection(generation, outcome, cx),
+            cx,
+        );
         cx.notify();
     }
 
@@ -1610,15 +1602,12 @@ impl RepositoryView {
     ) {
         let generation = self.slot_diff_mut(slot).begin(subject);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_DIFF, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_diff(generation, outcome, slot, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_DIFF,
+            loading,
+            move |view, outcome, cx| view.apply_diff(generation, outcome, slot, cx),
+            cx,
+        );
     }
 
     fn apply_diff(
@@ -1678,15 +1667,12 @@ impl RepositoryView {
 
     fn load_context(&mut self, load: ContextLoad, cx: &mut Context<Self>) {
         let loading = self.runtime.diff_context(self.shown_path(), load.request.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CONTEXT, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_context(&load, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_CONTEXT,
+            loading,
+            move |view, outcome, cx| view.apply_context(&load, outcome, cx),
+            cx,
+        );
     }
 
     fn apply_context(
@@ -1762,15 +1748,12 @@ impl RepositoryView {
             WorkingTarget::Inspected => (self.inspected_working.begin(), self.shown_path()),
         };
         let loading = self.runtime.status(path);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_WORKING, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_working(generation, target, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_WORKING,
+            loading,
+            move |view, outcome, cx| view.apply_working(generation, target, outcome, cx),
+            cx,
+        );
     }
 
     fn apply_working(
@@ -1962,15 +1945,12 @@ impl RepositoryView {
 
     fn load_identity(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.commit_identity(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_IDENTITY, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_identity(outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_IDENTITY,
+            loading,
+            move |view, outcome, cx| view.apply_identity(outcome, cx),
+            cx,
+        );
     }
 
     fn apply_identity(&mut self, outcome: Result<Option<CommitIdentity>>, cx: &mut Context<Self>) {
@@ -1985,26 +1965,55 @@ impl RepositoryView {
         }
     }
 
-    fn load_commit_prefix(&mut self, cx: &mut Context<Self>) {
+    fn load_commit_prefix(&mut self, attempt: u32, cx: &mut Context<Self>) {
+        let generation = self.insight_loads.begin();
         let loading = self.runtime.message_insights(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_MESSAGE_INSIGHTS, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_commit_prefix(outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_MESSAGE_INSIGHTS,
+            loading,
+            move |view, outcome, cx| view.apply_commit_prefix(generation, attempt, outcome, cx),
+            cx,
+        );
     }
 
-    fn apply_commit_prefix(&mut self, outcome: Result<MessageInsights>, cx: &mut Context<Self>) {
+    fn apply_commit_prefix(
+        &mut self,
+        generation: u64,
+        attempt: u32,
+        outcome: Result<MessageInsights>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.insight_loads.admits(generation) {
+            return;
+        }
+        self.commit_prefix = None;
         match outcome {
-            Ok(insights) => self.commit_prefix = commit_prefix(&insights),
+            Ok(insights) => {
+                self.commit_prefix = commit_prefix(&insights);
+                if insights.availability == MessageAvailability::Indexing
+                    && attempt < theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                {
+                    self.retry_commit_prefix(attempt + 1, cx);
+                }
+            }
             Err(error) => self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx),
         }
         cx.notify();
+    }
+
+    fn retry_commit_prefix(&mut self, attempt: u32, cx: &mut Context<Self>) {
+        let generation = self.insight_loads.current();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::MESSAGE_INSIGHTS_RETRY).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.insight_loads.admits(generation) {
+                        view.load_commit_prefix(attempt, cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn apply_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2040,18 +2049,12 @@ impl RepositoryView {
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_WORKING_DIFF, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.apply_diff(generation, outcome, DiffSlot::History, cx)
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_WORKING_DIFF,
+            loading,
+            move |view, outcome, cx| view.apply_diff(generation, outcome, DiffSlot::History, cx),
+            cx,
+        );
     }
 
     fn toggle_working(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -2099,21 +2102,18 @@ impl RepositoryView {
         }
         let target = self.working_target();
         let running = self.runtime.mutate_all(self.shown_path(), operations);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, running, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.working_model_mut(target).finish();
-                    match outcome {
-                        Ok(_) => view.finish_mutation(commit, cx),
-                        Err(error) => view.fail_mutation(failure, commit, error, cx),
-                    }
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            job,
+            running,
+            move |view, outcome, cx| {
+                view.working_model_mut(target).finish();
+                match outcome {
+                    Ok(_) => view.finish_mutation(commit, cx),
+                    Err(error) => view.fail_mutation(failure, commit, error, cx),
+                }
+            },
+            cx,
+        );
     }
 
     fn finish_mutation(&mut self, commit: bool, cx: &mut Context<Self>) {
@@ -3202,24 +3202,20 @@ impl RepositoryView {
             return;
         };
         let loading = self.runtime.history_search(self.path.clone(), request);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_CODE_SEARCH, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if let CodeSearchEffect::Failed(detail) =
-                        view.code_search.apply(generation, outcome)
-                    {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push(copy::CODE_SEARCH_FAILED, Some(detail), cx)
-                        });
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_CODE_SEARCH,
+            loading,
+            move |view, outcome, cx| {
+                if let CodeSearchEffect::Failed(detail) =
+                    view.code_search.apply(generation, outcome)
+                {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push(copy::CODE_SEARCH_FAILED, Some(detail), cx)
+                    });
+                }
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -3389,15 +3385,12 @@ impl RepositoryView {
         };
         let generation = self.source.begin_open(&file);
         let loading = self.runtime.working_file(self.shown_path(), file.to_string());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_OPENING_FILE, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_source_read(generation, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_OPENING_FILE,
+            loading,
+            move |view, outcome, cx| view.apply_source_read(generation, outcome, cx),
+            cx,
+        );
         cx.notify();
     }
 
@@ -3424,15 +3417,12 @@ impl RepositoryView {
             return;
         };
         let saving = self.runtime.save_working_file(self.shown_path(), request);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_SAVING_FILE, saving, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_source_save(generation, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_SAVING_FILE,
+            saving,
+            move |view, outcome, cx| view.apply_source_save(generation, outcome, cx),
+            cx,
+        );
         cx.notify();
     }
 

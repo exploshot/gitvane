@@ -136,7 +136,6 @@ impl RepositoryView {
         }
         let (stop, watching) = self.runtime.watch(target.clone());
         self.show_worktree(Some(InspectedWorktree { path: target.clone(), stop }));
-        self.refresh_amend_notices(cx);
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail.reset();

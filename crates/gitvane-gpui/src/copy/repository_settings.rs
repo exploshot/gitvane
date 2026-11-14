@@ -67,7 +67,19 @@ pub const TRACKERS_LOAD_FAILED: &str = "Could not load issue trackers";
 pub const ACCOUNT_DISCONNECT_FAILED: &str = "The account could not be disconnected";
 pub const TRACKER_REMOVE_FAILED: &str = "The issue tracker could not be removed";
 pub const TRACKER_CONNECT_FAILED: &str = "The issue tracker could not be connected";
-pub const TRACKER_EMAIL_REQUIRED: &str = "Jira needs an account email";
+pub const TRACKER_EMAIL_REQUIRED: &str = "Jira Cloud needs an account email";
+pub const REPO_SETTINGS_EDIT: &str = "Edit";
+pub const REPO_SETTINGS_PREFIXES: &str = "Project keys";
+pub const REPO_SETTINGS_PREFIX_SEPARATOR: &str = ", ";
+pub const TRACKER_EDIT_FAILED: &str = "The issue tracker could not be edited";
+pub const TRACKER_BIND_FAILED: &str = "The project key override could not be saved";
+pub const TRACKER_UNBIND_FAILED: &str = "The project key override could not be cleared";
+pub const TRACKER_BINDINGS_LOAD_FAILED: &str = "Project key overrides could not be loaded";
+pub const TRACKER_PARTIAL: &str = "Connection setup is incomplete. Remove the connection and \
+    connect again";
+pub const JOB_LOADING_TRACKER_BINDINGS: &str = "Loading project key overrides";
+pub const JOB_BINDING_TRACKER: &str = "Saving project key override";
+pub const JOB_UNBINDING_TRACKER: &str = "Clearing project key override";
 pub const REPO_SETTINGS_DISCONNECT_TITLE: &str = "Disconnect this account?";
 pub const REPO_SETTINGS_DISCONNECT_WARNING: &str =
     "The account is removed from GitVane for every repository, not only this one.";

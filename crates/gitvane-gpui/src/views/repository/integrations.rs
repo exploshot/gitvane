@@ -6,6 +6,7 @@ use gpui::{
     WeakEntity, div,
 };
 use shared_errors::Error;
+use shared_types::RepositoryTrackerBinding;
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -14,8 +15,8 @@ use crate::copy;
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::model::{
-    AccountAction, AccountForm, AccountRequest, IntegrationKind, RepositorySettingsModel,
-    RepositorySettingsTab,
+    AccountAction, AccountField, AccountForm, AccountRequest, IntegrationKind,
+    RepositorySettingsModel, RepositorySettingsTab,
 };
 use crate::organisms::account_connect;
 use crate::runtime::RuntimeFuture;
@@ -59,6 +60,16 @@ impl RepositoryView {
             }
             None => self.report_integrations_unavailable(copy::TRACKERS_LOAD_FAILED, cx),
         }
+        if let Some(backend) = &self.integrations.backend {
+            let listing = backend.tracker_bindings(self.path.clone());
+            self.spawn_settings_read(
+                copy::JOB_LOADING_TRACKER_BINDINGS,
+                copy::TRACKER_BINDINGS_LOAD_FAILED,
+                listing,
+                stored(RepositorySettingsModel::set_bindings),
+                cx,
+            );
+        }
     }
 
     pub(super) fn integrations_sections(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -93,6 +104,7 @@ impl RepositoryView {
         };
         let text = self.integrations.form.text(field);
         match field_key(text, &event.keystroke, field.multiline()) {
+            FieldKey::Submit if field == AccountField::Prefixes => self.bind_prefixes(cx),
             FieldKey::Submit => self.submit_integration(cx),
             FieldKey::Next => self.integrations.form.focus_next(),
             FieldKey::Leave => self.integrations.form.focus(None),
@@ -106,9 +118,13 @@ impl RepositoryView {
         let form = &mut self.integrations.form;
         match action {
             AccountAction::Toggle => form.toggle(form.visible(false)),
-            AccountAction::CycleKind => form.cycle_kind(),
-            AccountAction::CycleDeployment => form.cycle_deployment(),
-            AccountAction::CycleTokenKind => form.cycle_token_kind(),
+            AccountAction::SetMenu(menu) => form.set_menu(menu),
+            AccountAction::PickKind(kind) => form.select_kind(kind),
+            AccountAction::PickDeployment(deployment) => form.pick_deployment(deployment),
+            AccountAction::PickTokenKind(kind) => form.pick_token_kind(kind),
+            AccountAction::CancelEdit => form.cancel_edit(),
+            AccountAction::BindPrefixes => self.bind_prefixes(cx),
+            AccountAction::ClearPrefixes => self.clear_prefixes(cx),
             AccountAction::Focus(field) => form.focus(Some(field)),
             AccountAction::Submit => self.submit_integration(cx),
             AccountAction::SignIn
@@ -193,6 +209,55 @@ impl RepositoryView {
         );
     }
 
+    pub(super) fn edit_tracker(&mut self, connection_id: &str, cx: &mut Context<Self>) {
+        match self.settings.tracker(connection_id) {
+            Some(tracker) => {
+                let prefixes = self.settings.prefixes_text(connection_id);
+                self.integrations.form.begin_edit(tracker, prefixes);
+            }
+            None => self.report_integrations_unavailable(copy::TRACKER_EDIT_FAILED, cx),
+        }
+    }
+
+    fn bind_prefixes(&mut self, cx: &mut Context<Self>) {
+        let (Some(backend), Some(connection_id)) = (
+            self.integrations.backend.clone(),
+            self.integrations.form.editing().map(str::to_owned),
+        ) else {
+            return self.report_integrations_unavailable(copy::TRACKER_BIND_FAILED, cx);
+        };
+        let binding = RepositoryTrackerBinding {
+            repository_path: self.path.display().to_string(),
+            connection_id,
+            prefixes: self.integrations.form.prefix_keys(),
+        };
+        let binding_change = backend.bind_tracker(binding);
+        self.spawn_integration_change(
+            copy::JOB_BINDING_TRACKER,
+            copy::TRACKER_BIND_FAILED,
+            binding_change,
+            |_| {},
+            cx,
+        );
+    }
+
+    fn clear_prefixes(&mut self, cx: &mut Context<Self>) {
+        let (Some(backend), Some(connection_id)) = (
+            self.integrations.backend.clone(),
+            self.integrations.form.editing().map(str::to_owned),
+        ) else {
+            return self.report_integrations_unavailable(copy::TRACKER_UNBIND_FAILED, cx);
+        };
+        let unbinding = backend.unbind_tracker(self.path.display().to_string(), connection_id);
+        self.spawn_integration_change(
+            copy::JOB_UNBINDING_TRACKER,
+            copy::TRACKER_UNBIND_FAILED,
+            unbinding,
+            |form| form.set_text(AccountField::Prefixes, String::new()),
+            cx,
+        );
+    }
+
     pub(super) fn remove_tracker(&mut self, connection_id: &str, cx: &mut Context<Self>) {
         let (Some(tracker), Some(backend)) =
             (self.settings.tracker(connection_id).cloned(), self.integrations.backend.clone())
@@ -230,6 +295,7 @@ impl RepositoryView {
                         }
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }
+                    view.load_integrations(cx);
                     cx.notify();
                 });
             }

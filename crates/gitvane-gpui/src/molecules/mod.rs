@@ -115,7 +115,8 @@ pub use row_columns::{
 };
 pub use section_header::section_header;
 pub use settings_row_frame::{
-    FIELD_MIN_HEIGHT_PX, cycle_row, field_row, label_actions_row, labeled_input, settings_row_frame,
+    FIELD_MIN_HEIGHT_PX, cycle_row, field_row, label_actions_row, labeled_input, select_row,
+    settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{HeaderButton, sidebar_header};

@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::issue_trackers::{
-    TrackerService, connect_impl, connect_jira_impl, disconnect_impl, list_connections_impl,
+    TrackerPersistence, TrackerService, connect_impl, connect_jira_impl, disconnect_impl,
+    list_connections_impl, put_binding_admitted, put_binding_impl, remove_binding_admitted,
+    remove_binding_impl,
 };
 use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
@@ -17,8 +19,8 @@ use shared_types::provider::{
 };
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{
-    AgentSettingsStatus, RepositoryCommandOptions, TrackerConnection, TrackerSource,
-    derive_tracker_connection,
+    AgentSettingsStatus, RepositoryCommandOptions, RepositoryTrackerBinding, TrackerConnection,
+    TrackerSource, derive_tracker_connection,
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
@@ -115,6 +117,15 @@ async fn transport(
     let rows = transport_rows(&result)?;
     let report: CommandReport = plan.report(result)?;
     Ok(EngineOutcome { report, warning: settlement.warning, rows })
+}
+
+fn settled(persistence: TrackerPersistence) -> Result<()> {
+    match persistence {
+        TrackerPersistence::Connected(_) => Ok(()),
+        TrackerPersistence::Partial { metadata_error, .. } => Err(Error::Validation {
+            reason: format!("{}: {metadata_error}", copy::TRACKER_PARTIAL),
+        }),
+    }
 }
 
 #[derive(Clone)]
@@ -324,19 +335,62 @@ impl ManagedBackend {
     pub fn connect_tracker(&self, request: TrackerRequest) -> RuntimeFuture<()> {
         let service = Arc::clone(&self.trackers);
         run_on(&self.handle, async move {
-            let TrackerRequest { source, base_url, email, token } = request;
-            let connection = derive_tracker_connection(source, &base_url)?;
-            match (source, email) {
-                (TrackerSource::YouTrack, _) => {
-                    connect_impl(&service, connection, token).await.map(|_| ())
-                }
+            let TrackerRequest { source, base_url, email, token, label, connection_id } = request;
+            let mut connection = derive_tracker_connection(source, &base_url)?;
+            if let Some(label) = label {
+                connection.label = label;
+            }
+            if let Some(connection_id) = connection_id {
+                connection.connection_id = connection_id;
+            }
+            let persistence = match (source, email) {
+                (TrackerSource::YouTrack, _) => connect_impl(&service, connection, token).await?,
                 (TrackerSource::Jira, Some(email)) => {
-                    connect_jira_impl(&service, connection, email, token).await.map(|_| ())
+                    connect_jira_impl(&service, connection, email, token).await?
                 }
                 (TrackerSource::Jira, None) => {
-                    Err(Error::Validation { reason: copy::TRACKER_EMAIL_REQUIRED.to_owned() })
+                    return Err(Error::Validation {
+                        reason: copy::TRACKER_EMAIL_REQUIRED.to_owned(),
+                    });
                 }
-            }
+            };
+            settled(persistence)
+        })
+    }
+
+    pub fn tracker_bindings(
+        &self,
+        repository: PathBuf,
+    ) -> RuntimeFuture<Vec<RepositoryTrackerBinding>> {
+        let store = Arc::clone(&self.store);
+        run_on(
+            &self.handle,
+            async move { store::get_repository_tracker_bindings(&store, &repository) },
+        )
+    }
+
+    pub fn bind_tracker(&self, binding: RepositoryTrackerBinding) -> RuntimeFuture<()> {
+        let service = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move {
+            put_binding_admitted(&service, binding, |store, binding| async move {
+                put_binding_impl(&store, &binding)
+            })
+            .await
+        })
+    }
+
+    pub fn unbind_tracker(&self, repository: String, connection_id: String) -> RuntimeFuture<()> {
+        let service = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move {
+            remove_binding_admitted(
+                &service,
+                repository,
+                connection_id,
+                |store, repository, connection_id| async move {
+                    remove_binding_impl(&store, &repository, &connection_id)
+                },
+            )
+            .await
         })
     }
 

@@ -1031,7 +1031,7 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     assert!(request.proxy.is_none() && request.trusted_root_pem.is_none());
     assert!(AccountField::Token.masked());
     assert_eq!(AccountField::ALL.iter().filter(|field| field.masked()).count(), 1);
-    form.cycle_deployment();
+    form.pick_deployment(ProviderDeployment::SelfHosted);
     assert_eq!(form.request().err(), Some(AccountField::ApiOrigin));
     form.set_text(AccountField::ApiOrigin, "https://api.example.test".to_owned());
     assert_eq!(form.request().err(), Some(AccountField::WebOrigin));

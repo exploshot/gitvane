@@ -1,6 +1,9 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, rgb};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, ElementId, MouseDownEvent, SharedString, Window, div, rgb,
+};
 
+use super::popover::{DropdownAlign, dropdown_host};
 use crate::atoms::{section_title, text_action, text_input};
 use crate::theme;
 
@@ -47,6 +50,28 @@ pub fn cycle_row(
         selector.to_owned(),
         [section_title(label).into_any_element()],
         [text_action(selector, value, true, on_click).into_any_element()],
+    )
+}
+
+pub fn select_row(
+    selector: &'static str,
+    label: &'static str,
+    value: &'static str,
+    panel: Option<AnyElement>,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    settings_row_frame(
+        selector.to_owned(),
+        [section_title(label).into_any_element()],
+        [dropdown_host(
+            text_action(selector, value, true, on_toggle),
+            panel,
+            theme::MENU_WIDTH_PX,
+            DropdownAlign::End,
+            on_dismiss,
+        )
+        .into_any_element()],
     )
 }
 

@@ -73,6 +73,7 @@ impl RepositoryView {
             RepositorySettingsAction::DisconnectRemote(remote) => {
                 self.settings.request_disconnect(&remote)
             }
+            RepositorySettingsAction::EditTracker(id) => self.edit_tracker(&id, cx),
             RepositorySettingsAction::RemoveTracker(id) => {
                 self.settings.request_tracker_removal(&id)
             }

@@ -10,7 +10,6 @@ use gpui::{
     Window, deferred, div, px, rgb,
 };
 
-use crate::atoms::muted_text;
 use crate::atoms::{ActionHandler, FocusRing, edited_query, edited_text};
 use crate::copy;
 use crate::element_ids::{
@@ -27,12 +26,11 @@ use crate::model::{
     ShellPage, SourceDialogAction, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect,
     TabStatus, palette_entries, repository_tab_label, shell_entries,
 };
-use crate::molecules::{
-    WindowControlHandler, empty_state, perform_window_control, window_resize_edges,
-};
+use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
-    PickHandler, RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, command_palette,
-    icon_rail, shortcuts_modal, source_dialog, tab_strip,
+    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, TabBoundsSink, TabPressHandler,
+    TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal, source_dialog,
+    tab_strip,
 };
 use crate::picker::{directory_options, picked_directories};
 use crate::quit;
@@ -399,6 +397,13 @@ impl AppShell {
             self.navigation.reveal(ShellPage::Dashboard);
         }
         self.tab_changed(cx);
+    }
+
+    fn remove_unavailable(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.index_of(Path::new(&path)) {
+            self.close_tab(index, cx);
+        }
+        self.dashboard.update(cx, |dashboard, cx| dashboard.remove_recent(path, cx));
     }
 
     fn close_view(&mut self, view: EntityId, cx: &mut Context<Self>) {
@@ -1057,6 +1062,11 @@ impl AppShell {
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }
+            RepositoryEvent::RemoveRecent(path) => {
+                let path = path.clone();
+                this.dashboard.update(cx, |dashboard, cx| dashboard.remove_recent(path, cx));
+                this.close_view(view.entity_id(), cx);
+            }
         })
         .detach();
         view
@@ -1300,20 +1310,40 @@ impl Render for AppShell {
                 (ShellPage::Agents, _, Some(agents), _) => agents.clone().into_any_element(),
                 (ShellPage::Workspace, _, _, Some(open)) => match open.view() {
                     Some(view) => view.clone().into_any_element(),
+                    None if matches!(open.content, TabContent::Restoring) => div()
+                        .size_full()
+                        .debug_selector(|| TAB_RESTORING_BODY_ID.to_owned())
+                        .into_any_element(),
                     None => {
-                        let (body, id) = match open.content {
-                            TabContent::Restoring => {
-                                (copy::TAB_RESTORING_BODY, TAB_RESTORING_BODY_ID)
-                            }
-                            _ => (copy::TAB_UNAVAILABLE_BODY, TAB_UNAVAILABLE_BODY_ID),
-                        };
-                        empty_state(body, None, id)
-                            .size_full()
-                            .items_center()
-                            .justify_center()
-                            .text_color(rgb(palette.text_secondary))
-                            .child(muted_text(open.path.display().to_string()))
-                            .into_any_element()
+                        let path = open.path.clone();
+                        let shell = cx.entity();
+                        let reopen = (shell.clone(), path.clone());
+                        let remove = (shell.clone(), path.clone());
+                        repository_recovery(
+                            path.display().to_string(),
+                            Some(RecoveryNotice { line: copy::TAB_UNAVAILABLE_BODY, detail: None }),
+                            TAB_UNAVAILABLE_BODY_ID,
+                            RecoveryHandlers {
+                                reopen: Box::new(move |_, _, cx| {
+                                    let path = reopen.1.clone();
+                                    reopen.0.update(cx, |shell, cx| shell.open_repository(path, cx))
+                                }),
+                                locate: Box::new(move |_, _, cx| {
+                                    shell.update(cx, |shell, cx| {
+                                        shell
+                                            .dashboard
+                                            .update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
+                                    })
+                                }),
+                                remove: Box::new(move |_, _, cx| {
+                                    let path = remove.1.display().to_string();
+                                    remove
+                                        .0
+                                        .update(cx, |shell, cx| shell.remove_unavailable(path, cx))
+                                }),
+                            },
+                        )
+                        .into_any_element()
                     }
                 },
                 _ => self.dashboard.clone().into_any_element(),

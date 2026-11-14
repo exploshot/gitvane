@@ -31,6 +31,7 @@ mod release;
 mod remote_worker_panel;
 mod repository_commands;
 mod repository_pull_requests;
+mod repository_recovery;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
@@ -103,6 +104,7 @@ pub use repository_commands::{
 pub use repository_pull_requests::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
+pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
     RepositorySettingsHandler, repository_settings_panel, settings_card, settings_card_with_action,

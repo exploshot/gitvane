@@ -71,20 +71,21 @@ use crate::model::{
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
     Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
-    empty_state, file_selector, hunk_actions, menu_row, segmented_control, switcher_button,
-    switcher_dropdown, switcher_item_id,
+    file_selector, hunk_actions, menu_row, segmented_control, switcher_button, switcher_dropdown,
+    switcher_item_id,
 };
 use crate::organisms::{
     AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommandPanelState, CommitAction,
     CommitComposer, CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect,
     CompareRun, ComposerHandlers, DependencyLens, DetailActions, DetailIntent, DiffViewer,
     FileAction, FileContext, FocusAction, HunkAction, IntentAction, LayoutAction, LineAction,
-    MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction,
-    SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, compare_form_panel, diff_viewer, discard_confirmation, inspector_panel,
-    repository_sidebar, repository_toolbar_actions, source_editor, working_tree,
+    MenuHandler, RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions,
+    SidebarFrame, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
+    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
+    WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel, commit_composer,
+    commit_detail, commit_graph, commit_rows_scope, compare_form_panel, diff_viewer,
+    discard_confirmation, inspector_panel, repository_recovery, repository_sidebar,
+    repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -143,6 +144,7 @@ pub enum RepositoryEvent {
     OpenSubmodule(PathBuf),
     OpenRecent(String),
     PickRepository,
+    RemoveRecent(String),
     AccountsChanged,
     OpenDependencySettings,
 }
@@ -907,6 +909,34 @@ impl RepositoryView {
                 .border_color(rgb(theme::palette().border))
                 .bg(rgb(theme::palette().surface_raised))
                 .child(panel),
+        )
+    }
+
+    fn recovery_body(
+        &self,
+        notice: Option<RecoveryNotice>,
+        selector: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let reopen = cx.entity();
+        let locate = cx.entity();
+        let remove = cx.entity();
+        let path = self.path.clone();
+        repository_recovery(
+            self.path.display().to_string(),
+            notice,
+            selector,
+            RecoveryHandlers {
+                reopen: Box::new(move |_, _, cx| reopen.update(cx, |view, cx| view.reload(cx))),
+                locate: Box::new(move |_, _, cx| {
+                    locate.update(cx, |_, cx| cx.emit(RepositoryEvent::PickRepository))
+                }),
+                remove: Box::new(move |_, _, cx| {
+                    remove.update(cx, |_, cx| {
+                        cx.emit(RepositoryEvent::RemoveRecent(path.display().to_string()))
+                    })
+                }),
+            },
         )
     }
 
@@ -4091,21 +4121,18 @@ impl Render for RepositoryView {
                 let data = data.clone();
                 self.ready(&data, window, cx)
             }
-            RepositoryState::Loading => div().flex_1().p_4().child(empty_state(
-                copy::REPOSITORY_LOADING,
-                None,
-                REPOSITORY_LOADING_SELECTOR,
-            )),
-            RepositoryState::Failed => div().flex_1().p_4().child(empty_state(
-                copy::REPOSITORY_LOAD_FAILED,
-                None,
-                REPOSITORY_FAILED_SELECTOR,
-            )),
-            RepositoryState::Unavailable(reason) => div().flex_1().p_4().child(empty_state(
-                copy::REPOSITORY_UNAVAILABLE,
-                Some(unavailable_line(*reason)),
+            RepositoryState::Loading => {
+                div().flex_1().debug_selector(|| REPOSITORY_LOADING_SELECTOR.to_owned())
+            }
+            RepositoryState::Failed => self.recovery_body(None, REPOSITORY_FAILED_SELECTOR, cx),
+            RepositoryState::Unavailable(reason) => self.recovery_body(
+                Some(RecoveryNotice {
+                    line: copy::REPOSITORY_UNAVAILABLE,
+                    detail: Some(unavailable_line(*reason)),
+                }),
                 REPOSITORY_UNAVAILABLE_SELECTOR,
-            )),
+                cx,
+            ),
             RepositoryState::Remote => self.remote_body(window, cx),
         };
         let surface_open = self.surface_open();

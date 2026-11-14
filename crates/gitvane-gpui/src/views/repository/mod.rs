@@ -1621,6 +1621,8 @@ impl RepositoryView {
                 self.load_images(generation, slot, cx);
                 if slot == DiffSlot::History {
                     self.show_untracked_when_tracked_empty(cx);
+                } else {
+                    self.refresh_review_coupling(cx);
                 }
             }
             DiffEffect::Failed(detail) => self

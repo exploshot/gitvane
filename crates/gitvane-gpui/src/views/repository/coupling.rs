@@ -16,7 +16,19 @@ impl RepositoryView {
     }
 
     pub(super) fn refresh_coupling(&mut self, cx: &mut Context<Self>) {
+        if self.local_review.is_open() {
+            return;
+        }
         let paths = self.working.staged_paths();
+        self.analyze_coupling(paths, cx);
+    }
+
+    pub(super) fn refresh_review_coupling(&mut self, cx: &mut Context<Self>) {
+        let paths = self.review_diff.new_paths();
+        self.analyze_coupling(paths, cx);
+    }
+
+    fn analyze_coupling(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         if paths == self.coupling_paths {
             return;
         }

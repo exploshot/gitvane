@@ -1,24 +1,27 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, action_button, action_click, muted_text, pressable, section_title,
-    text_action,
+    ActionHandler, BadgeTone, ClickHandler, action_button, action_click, badge, muted_text,
+    pressable, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CANCEL_AGENT_ID, LOCAL_REVIEW_CHECK_SELECTOR,
-    LOCAL_REVIEW_CLOSE_ID, LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID,
-    LOCAL_REVIEW_PANEL_SELECTOR, LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID,
-    LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID, local_review_accept_id,
+    LOCAL_REVIEW_CLOSE_ID, LOCAL_REVIEW_LAYOUT_ID, LOCAL_REVIEW_MERGE_CONFIRMATION,
+    LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_META_SELECTOR, LOCAL_REVIEW_PANEL_SELECTOR,
+    LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID,
+    LOCAL_REVIEW_SQUASH_ID, local_review_accept_id, local_review_check_row_id,
     local_review_field_id, local_review_file_id, local_review_reject_id, local_review_resolve_id,
     local_review_thread_id,
 };
 use crate::model::{
-    AgentReviewDigest, AgentSuggestionRow, LocalReviewAction, LocalReviewField, LocalReviewView,
-    MergeChoice, ThreadCommentView, ThreadView,
+    AgentReviewDigest, AgentSuggestionRow, CheckRowView, LocalReviewAction, LocalReviewField,
+    LocalReviewMeta, LocalReviewTab, LocalReviewView, MergeChoice, ThreadCommentView, ThreadView,
 };
-use crate::molecules::{FIELD_MIN_HEIGHT_PX, file_selector, labeled_input};
+use crate::molecules::{
+    CentreTabView, FIELD_MIN_HEIGHT_PX, centre_tab, file_selector, labeled_input, tab_track,
+};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -89,7 +92,22 @@ fn files(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(section_title(copy::LOCAL_REVIEW_FILES_TITLE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(section_title(copy::LOCAL_REVIEW_FILES_TITLE))
+                .child(
+                    text_action(
+                        LOCAL_REVIEW_LAYOUT_ID,
+                        view.layout.other().label(),
+                        true,
+                        action_click(on_action, LocalReviewAction::SetLayout(view.layout.other())),
+                    )
+                    .debug_selector(|| LOCAL_REVIEW_LAYOUT_ID.to_owned()),
+                ),
+        )
         .children(
             view.files
                 .as_ref()
@@ -296,6 +314,112 @@ fn actions(busy: bool, agent_running: bool, on_action: &LocalReviewHandler) -> D
     }))
 }
 
+fn meta_line(meta: &LocalReviewMeta) -> Div {
+    div()
+        .debug_selector(|| LOCAL_REVIEW_META_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(muted_text(SharedString::from(format!(
+            "{}{}{}",
+            meta.base,
+            copy::LOCAL_REVIEW_OID_ARROW,
+            meta.head
+        ))))
+        .child(badge(meta.state, BadgeTone::Neutral))
+}
+
+fn check_rows(checks: &[CheckRowView]) -> Div {
+    div().flex().flex_col().gap_1().children(checks.iter().enumerate().map(|(index, check)| {
+        let id = local_review_check_row_id(index);
+        div()
+            .debug_selector(move || id.to_string())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(div().min_w_0().child(SharedString::from(check.name.clone())))
+            .child(badge(check.status.clone(), check.tone))
+    }))
+}
+
+fn checks(view: &LocalReviewView<'_>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .debug_selector(|| LOCAL_REVIEW_CHECK_SELECTOR.to_owned())
+                .child(muted_text(SharedString::from(view.check_line.clone()))),
+        )
+        .child(check_rows(&view.checks))
+}
+
+fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
+        .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))
+        .children(
+            view.threads.iter().enumerate().map(|(index, view)| thread(index, view, on_action)),
+        )
+        .child(field(view, 2, LocalReviewField::Reply, on_action))
+        .child(
+            action_button(
+                LOCAL_REVIEW_SEND_REPLY_ID,
+                copy::LOCAL_REVIEW_SEND_REPLY,
+                !view.busy,
+                action_click(on_action, LocalReviewAction::SendReply),
+            )
+            .debug_selector(|| LOCAL_REVIEW_SEND_REPLY_ID.to_owned()),
+        )
+}
+
+fn tab_count(view: &LocalReviewView<'_>, tab: LocalReviewTab) -> Option<usize> {
+    match tab {
+        LocalReviewTab::Files => view.files.as_ref().map(Vec::len),
+        LocalReviewTab::Comments => Some(view.threads.len()),
+        LocalReviewTab::Agent => view.agent.map(|digest| digest.suggestions.len()),
+        LocalReviewTab::Checks => Some(view.checks.len()),
+    }
+}
+
+fn tabs(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+    tab_track(
+        LocalReviewTab::ORDERED
+            .into_iter()
+            .map(|tab| {
+                centre_tab(
+                    &CentreTabView {
+                        id: tab.id(),
+                        label: tab.label(),
+                        count: tab_count(view, tab),
+                        selected: view.tab == tab,
+                    },
+                    action_click(on_action, LocalReviewAction::SelectTab(tab)),
+                )
+                .into_any_element()
+            })
+            .collect::<Vec<AnyElement>>(),
+    )
+}
+
+fn tab_body(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+    match view.tab {
+        LocalReviewTab::Files => files(view, on_action),
+        LocalReviewTab::Comments => comments(view, on_action),
+        LocalReviewTab::Agent => div()
+            .flex()
+            .flex_col()
+            .child(agent_review(view.agent, view.busy, on_action))
+            .child(agent_history(view.history)),
+        LocalReviewTab::Checks => checks(view),
+    }
+}
+
 pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
     div()
         .debug_selector(|| LOCAL_REVIEW_PANEL_SELECTOR.to_owned())
@@ -322,31 +446,11 @@ pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHan
                     .debug_selector(|| LOCAL_REVIEW_CLOSE_ID.to_owned()),
                 ),
         )
-        .child(
-            div()
-                .debug_selector(|| LOCAL_REVIEW_CHECK_SELECTOR.to_owned())
-                .child(muted_text(SharedString::from(view.check_line.clone()))),
-        )
+        .child(meta_line(&view.meta))
         .child(field(view, 0, LocalReviewField::Head, on_action))
         .child(field(view, 1, LocalReviewField::Target, on_action))
         .child(actions(view.busy, view.agent_running, on_action))
-        .child(files(view, on_action))
-        .child(agent_review(view.agent, view.busy, on_action))
-        .child(agent_history(view.history))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
-        .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
-        .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))
-        .children(
-            view.threads.iter().enumerate().map(|(index, view)| thread(index, view, on_action)),
-        )
-        .child(field(view, 2, LocalReviewField::Reply, on_action))
-        .child(
-            action_button(
-                LOCAL_REVIEW_SEND_REPLY_ID,
-                copy::LOCAL_REVIEW_SEND_REPLY,
-                !view.busy,
-                action_click(on_action, LocalReviewAction::SendReply),
-            )
-            .debug_selector(|| LOCAL_REVIEW_SEND_REPLY_ID.to_owned()),
-        )
+        .child(tabs(view, on_action))
+        .child(tab_body(view, on_action))
 }

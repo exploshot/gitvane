@@ -1,13 +1,21 @@
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::{
-    LocalCheckRun, LocalCheckVerdict, LocalPullRequestRecord, LocalReviewAuthor, LocalReviewThread,
+    LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
+    LocalPullRequestState, LocalReviewAuthor, LocalReviewThread,
 };
 use workspace_runtime::local_agent_review::ReviewCancel;
 
+use super::diff::DiffLayout;
 use super::form_focus::FieldFocus;
+use super::rebase::short_oid;
 use super::repository::LoadGate;
+use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::element_ids::{
+    LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID, LOCAL_REVIEW_TAB_COMMENTS_ID,
+    LOCAL_REVIEW_TAB_FILES_ID,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalReviewSnapshot {
@@ -66,8 +74,41 @@ impl LocalReviewField {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LocalReviewTab {
+    #[default]
+    Files,
+    Comments,
+    Agent,
+    Checks,
+}
+
+impl LocalReviewTab {
+    pub const ORDERED: [Self; 4] = [Self::Files, Self::Comments, Self::Agent, Self::Checks];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Files => copy::LOCAL_REVIEW_TAB_FILES,
+            Self::Comments => copy::LOCAL_REVIEW_TAB_COMMENTS,
+            Self::Agent => copy::LOCAL_REVIEW_TAB_AGENT,
+            Self::Checks => copy::LOCAL_REVIEW_TAB_CHECKS,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Files => LOCAL_REVIEW_TAB_FILES_ID,
+            Self::Comments => LOCAL_REVIEW_TAB_COMMENTS_ID,
+            Self::Agent => LOCAL_REVIEW_TAB_AGENT_ID,
+            Self::Checks => LOCAL_REVIEW_TAB_CHECKS_ID,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalReviewAction {
+    SelectTab(LocalReviewTab),
+    SetLayout(DiffLayout),
     Close,
     Focus(LocalReviewField),
     AdvanceHead,
@@ -100,9 +141,27 @@ pub struct ThreadView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalReviewMeta {
+    pub base: String,
+    pub head: String,
+    pub state: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRowView {
+    pub name: String,
+    pub status: String,
+    pub tone: BadgeTone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalReviewView<'a> {
     pub header: String,
+    pub meta: LocalReviewMeta,
+    pub tab: LocalReviewTab,
+    pub layout: DiffLayout,
     pub check_line: String,
+    pub checks: Vec<CheckRowView>,
     pub threads: Vec<ThreadView>,
     pub files: Option<Vec<SharedString>>,
     pub selected_file: Option<usize>,
@@ -128,6 +187,7 @@ pub struct LocalReviewModel {
     focus: FieldFocus<LocalReviewField>,
     selected: Option<String>,
     file: Option<usize>,
+    tab: LocalReviewTab,
     pending: Option<MergeChoice>,
     busy: bool,
     agent_run: Option<ReviewCancel>,
@@ -151,6 +211,38 @@ fn check_line(check: Option<&LocalCheckRun>) -> String {
             copy::LOCAL_REVIEW_CHECK_RED_PREFIX,
             failed.join(copy::LOCAL_REVIEW_FAILED_SEPARATOR)
         ),
+    }
+}
+
+fn check_row(name: &str, status: &LocalCheckStatus) -> CheckRowView {
+    let (label, tone) = match status {
+        LocalCheckStatus::Passed => {
+            (copy::LOCAL_REVIEW_CHECK_PASSED.to_owned(), BadgeTone::Success)
+        }
+        LocalCheckStatus::Failed { exit_code } => (
+            format!("{}{}", copy::LOCAL_REVIEW_CHECK_FAILED_EXIT_PREFIX, exit_code),
+            BadgeTone::Danger,
+        ),
+        LocalCheckStatus::TeardownFailed { .. } => {
+            (copy::LOCAL_REVIEW_CHECK_TEARDOWN_FAILED.to_owned(), BadgeTone::Danger)
+        }
+        LocalCheckStatus::TimedOut => {
+            (copy::LOCAL_REVIEW_CHECK_TIMED_OUT.to_owned(), BadgeTone::Warning)
+        }
+        LocalCheckStatus::Unavailable { .. } => {
+            (copy::LOCAL_REVIEW_CHECK_UNAVAILABLE.to_owned(), BadgeTone::Warning)
+        }
+        LocalCheckStatus::LaunchFailed { .. } => {
+            (copy::LOCAL_REVIEW_CHECK_LAUNCH_FAILED.to_owned(), BadgeTone::Danger)
+        }
+    };
+    CheckRowView { name: name.to_owned(), status: label, tone }
+}
+
+fn state_label(state: LocalPullRequestState) -> &'static str {
+    match state {
+        LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
+        LocalPullRequestState::Closed => copy::LOCAL_REVIEW_STATE_CLOSED,
     }
 }
 
@@ -306,6 +398,10 @@ impl LocalReviewModel {
         self.file = index;
     }
 
+    pub fn select_tab(&mut self, tab: LocalReviewTab) {
+        self.tab = tab;
+    }
+
     pub fn selected_file(&self) -> Option<usize> {
         self.file
     }
@@ -381,7 +477,11 @@ impl LocalReviewModel {
             })
     }
 
-    pub fn view(&self, files: Option<Vec<SharedString>>) -> Option<LocalReviewView<'_>> {
+    pub fn view(
+        &self,
+        files: Option<Vec<SharedString>>,
+        layout: DiffLayout,
+    ) -> Option<LocalReviewView<'_>> {
         let snapshot = self.snapshot.as_ref()?;
         Some(LocalReviewView {
             header: format!(
@@ -390,7 +490,20 @@ impl LocalReviewModel {
                 copy::LOCAL_REVIEW_HEADER_SEPARATOR,
                 snapshot.record.id.as_str()
             ),
+            meta: LocalReviewMeta {
+                base: short_oid(snapshot.record.base_oid.as_str()),
+                head: short_oid(snapshot.record.head_oid.as_str()),
+                state: state_label(snapshot.record.state),
+            },
+            tab: self.tab,
+            layout,
             check_line: check_line(snapshot.check.as_ref()),
+            checks: snapshot
+                .check
+                .iter()
+                .flat_map(|run| run.checks.iter())
+                .map(|result| check_row(&result.name, &result.status))
+                .collect(),
             threads: snapshot
                 .threads
                 .iter()

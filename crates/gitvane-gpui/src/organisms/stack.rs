@@ -9,8 +9,8 @@ use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
     STACK_CONFIRMATION, STACK_CONTINUE_SCAN_ID, STACK_CREATE_ID, STACK_DISCARD_ID,
-    STACK_DISMISS_UPSTREAM_ID, STACK_EMPTY_CREATE_ID, STACK_EMPTY_SELECTOR, STACK_FORM_CANCEL_ID,
-    STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_INSPECTOR_SELECTOR,
+    STACK_DISMISS_UPSTREAM_ID, STACK_EMPTY_CREATE_ID, STACK_EMPTY_IMPORT_ID, STACK_EMPTY_SELECTOR,
+    STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_INSPECTOR_SELECTOR,
     STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_SUMMARY_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR,
     STACK_NEXT_STEPS_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_GRID_SELECTOR, STACK_PREVIEW_ID,
     STACK_PREVIEW_SUBMISSION_ID, STACK_PREVIEW_SUMMARY_SELECTOR, STACK_PROVENANCE_SELECTOR,
@@ -31,8 +31,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
-    StackEntry, StackFormKind, StackGrid, StackInspector, StackMode, StackModeTab, StackSections,
-    StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
+    StackEmpty, StackEntry, StackFormKind, StackGrid, StackInspector, StackMode, StackModeTab,
+    StackSections, StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
 };
 use crate::molecules::{action_row, empty_state, inspector_field_row, name_column, stack_card};
 use crate::organisms::discard_confirmation;
@@ -585,22 +585,31 @@ fn upstream_banner(notice: &StackUpstreamNotice, on_action: &StackHandler) -> Di
         .children(stack_grid(STACK_MERGE_UNMATCHED_SELECTOR, &notice.unmatched))
 }
 
-fn empty_block(on_action: &StackHandler) -> Div {
+fn empty_block(empty: &StackEmpty, on_action: &StackHandler) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(empty_state(
-            copy::STACK_EMPTY_TITLE,
-            Some(copy::STACK_EMPTY_REASON),
-            STACK_EMPTY_SELECTOR,
-        ))
-        .child(stack_button(
-            STACK_EMPTY_CREATE_ID,
-            copy::STACK_ACTION_CREATE,
-            true,
-            action_click(on_action, StackAction::OpenCreate),
-        ))
+        .child(empty_state(empty.title, Some(empty.detail), STACK_EMPTY_SELECTOR))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(stack_button(
+                    STACK_EMPTY_CREATE_ID,
+                    copy::STACK_ACTION_CREATE,
+                    true,
+                    action_click(on_action, StackAction::OpenCreate),
+                ))
+                .children(empty.can_import.then(|| {
+                    stack_button(
+                        STACK_EMPTY_IMPORT_ID,
+                        copy::STACK_ACTION_IMPORT_STACK,
+                        true,
+                        action_click(on_action, StackAction::OpenImport),
+                    )
+                })),
+        )
 }
 
 fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div> {
@@ -609,7 +618,7 @@ fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stateful
     scroll_column(STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR)
         .flex_1()
         .min_w_0()
-        .children(sections.stacks.is_empty().then(|| empty_block(on_action)))
+        .children(sections.stacks.is_empty().then(|| empty_block(&sections.empty, on_action)))
         .children(sections.title.as_ref().map(|title| title_block(title, on_action)))
         .children(sections.title.as_ref().map(|_| restack_actions(sections, on_action)))
         .children(sections.upstream.as_ref().map(|notice| upstream_banner(notice, on_action)))

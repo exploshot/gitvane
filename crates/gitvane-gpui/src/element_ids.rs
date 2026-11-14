@@ -1528,6 +1528,7 @@ pub const STACK_MERGE_SUMMARY_SELECTOR: &str = "stack-merge-summary";
 pub const STACK_MERGE_MATCHED_SELECTOR: &str = "stack-merge-matched";
 pub const STACK_MERGE_UNMATCHED_SELECTOR: &str = "stack-merge-unmatched";
 pub const STACK_EMPTY_CREATE_ID: &str = "stack-empty-create";
+pub const STACK_EMPTY_IMPORT_ID: &str = "stack-empty-import";
 pub const STACK_TRUNK_ROW_SELECTOR: &str = "stack-trunk-row";
 pub const STACK_DISCARD_ID: &str = "stack-discard";
 pub const STACK_RENAME_ID: &str = "stack-rename";

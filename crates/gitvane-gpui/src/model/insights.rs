@@ -228,7 +228,7 @@ pub fn group_thousands(value: u64) -> String {
     let lead = digits.len() % THOUSANDS_GROUP;
     let mut grouped = String::with_capacity(digits.len() * 2);
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (index + THOUSANDS_GROUP - lead) % THOUSANDS_GROUP == 0 {
+        if index > 0 && (index + THOUSANDS_GROUP - lead).is_multiple_of(THOUSANDS_GROUP) {
             grouped.push(THOUSANDS_SEPARATOR);
         }
         grouped.push(digit);

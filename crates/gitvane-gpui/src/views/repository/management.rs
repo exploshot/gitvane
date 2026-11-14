@@ -137,18 +137,21 @@ impl RepositoryView {
                     cx.write_to_clipboard(ClipboardItem::new_string(oid));
                 }
             }
-            ManagementAction::PullSubtree(index) => {
-                self.spawn_or_refuse(self.management.subtree_pull_plan(index), cx)
-            }
-            ManagementAction::PushSubtree(index) => {
-                match self.management.draft_subtree_push(index) {
-                    Ok(true) => cx.notify(),
-                    Ok(false) => self.spawn_or_refuse(self.management.subtree_push_plan(index), cx),
-                    Err(refusal) => self.refuse_management(refusal.line(), cx),
-                }
-            }
+            ManagementAction::PullSubtree(index) => match self.management.draft_subtree(index) {
+                Ok(true) => cx.notify(),
+                Ok(false) => self.spawn_or_refuse(self.management.subtree_pull_plan(index), cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::PushSubtree(index) => match self.management.draft_subtree(index) {
+                Ok(true) => cx.notify(),
+                Ok(false) => self.spawn_or_refuse(self.management.subtree_push_plan(index), cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             ManagementAction::RefreshSubmodules => self.reload(cx),
             ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
+            ManagementAction::ToggleSubtreeForm => self.management.toggle_subtree_form(),
+            ManagementAction::CopySubtreeSplit(index) => self.copy_subtree_oid(index, false, cx),
+            ManagementAction::CopySubtreeLastSync(index) => self.copy_subtree_oid(index, true, cx),
             ManagementAction::Confirm => {
                 if self.management.pending_blocked() {
                     let refusal = self.management.pending_refusal();
@@ -188,6 +191,13 @@ impl RepositoryView {
             ManagementAction::Cancel => self.management.cancel(),
         }
         cx.notify();
+    }
+
+    fn copy_subtree_oid(&mut self, index: usize, last_sync: bool, cx: &mut Context<Self>) {
+        match self.management.subtree_oid(index, last_sync) {
+            Some(oid) => cx.write_to_clipboard(ClipboardItem::new_string(oid)),
+            None => self.refuse_management(copy::REFUSAL_SUBTREE_INDEX, cx),
+        }
     }
 
     pub(super) fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
@@ -497,7 +507,10 @@ impl RepositoryView {
             (self.settings.tab() == Some(RepositorySettingsTab::Submodules))
                 .then_some(ManagementTab::Subtrees)
         })?;
-        tab.input()
+        match tab {
+            ManagementTab::Subtrees => self.management.subtree_input(),
+            other => other.input(),
+        }
     }
 
     pub(super) fn management_form(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

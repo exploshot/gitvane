@@ -153,6 +153,9 @@ pub const UNKNOWN_VALUE: &str = "\u{2014}";
 pub const SUBTREE_EMPTY: &str = "No subtree history detected";
 pub const SUBTREE_INCOMPLETE: &str =
     "Subtree history is incomplete; older commits may be unscanned or unreadable";
+pub const SUBTREE_INCOMPLETE_BADGE: &str = "Incomplete history";
+pub const SUBTREE_COPY_SPLIT: &str = "Copy split";
+pub const SUBTREE_COPY_LAST_SYNC: &str = "Copy last sync";
 pub const SUBTREE_SPLIT: &str = "Split commit";
 pub const SUBTREE_LAST_SYNC: &str = "Last synced commit";
 pub const SUBTREE_NONE: &str = "None recorded";

@@ -185,6 +185,9 @@ pub enum ManagementAction {
     PushSubtree(usize),
     RefreshSubmodules,
     AddSubtree,
+    ToggleSubtreeForm,
+    CopySubtreeSplit(usize),
+    CopySubtreeLastSync(usize),
     Confirm,
     Cancel,
 }
@@ -216,6 +219,7 @@ pub enum ManagementBody {
     Loading,
     Notice(&'static str),
     Rows(Vec<ManagementRow>),
+    Incomplete(Vec<ManagementRow>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,6 +370,7 @@ pub struct ManagementModel {
     drafts: [String; MANAGEMENT_FIELD_COUNT],
     focus: FieldFocus<usize>,
     squash: bool,
+    subtree_form: bool,
     worktrees: Option<Listing<Vec<Worktree>>>,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
     leases_reading: bool,
@@ -454,6 +459,39 @@ impl ManagementModel {
         self.drafts = Default::default();
         self.focus = FieldFocus::on(PRIMARY_FIELD);
         self.squash = false;
+        self.subtree_form = false;
+    }
+
+    pub fn subtree_form_open(&self) -> bool {
+        self.subtree_form
+    }
+
+    pub fn toggle_subtree_form(&mut self) {
+        let open = !self.subtree_form;
+        self.clear_drafts();
+        self.subtree_form = open;
+    }
+
+    pub fn subtree_input(&self) -> Option<ManagementInput> {
+        let add = ManagementTab::Subtrees.input().filter(|_| self.subtree_form)?;
+        Some(match self.drafted_subtree() {
+            Some(index) => ManagementInput {
+                submit_label: copy::SUBTREE_PULL,
+                submit: ManagementAction::PullSubtree(index),
+                ..add
+            },
+            None => add,
+        })
+    }
+
+    fn drafted_subtree(&self) -> Option<usize> {
+        let prefix = self.drafts[PRIMARY_FIELD].trim();
+        self.subtrees.as_ref()?.listed()?.entries.iter().position(|entry| entry.prefix == prefix)
+    }
+
+    pub fn subtree_oid(&self, index: usize, last_sync: bool) -> Option<String> {
+        let entry = self.listed_subtree(index).ok()?;
+        if last_sync { Some(entry.last_sync_commit.clone()) } else { entry.split_commit.clone() }
     }
 
     pub fn focus_field(&mut self, field: usize) {
@@ -1139,6 +1177,9 @@ impl ManagementModel {
             | ManagementAction::PushSubtree(_)
             | ManagementAction::RefreshSubmodules
             | ManagementAction::AddSubtree
+            | ManagementAction::ToggleSubtreeForm
+            | ManagementAction::CopySubtreeSplit(_)
+            | ManagementAction::CopySubtreeLastSync(_)
             | ManagementAction::Confirm
             | ManagementAction::Cancel => None,
         }
@@ -1192,15 +1233,23 @@ impl ManagementModel {
         })
     }
 
-    pub fn draft_subtree_push(&mut self, index: usize) -> Result<bool, ManagementRefusal> {
+    pub fn draft_subtree(&mut self, index: usize) -> Result<bool, ManagementRefusal> {
         let entry = self.listed_subtree(index)?;
-        if self.drafts[PRIMARY_FIELD].trim() == entry.prefix {
+        if self.subtree_form && self.drafts[PRIMARY_FIELD].trim() == entry.prefix {
             return Ok(false);
         }
         let prefix = entry.prefix.clone();
+        let remote = entry.remote_hint.clone().filter(|hint| !hint.is_empty());
         self.clear_drafts();
+        self.subtree_form = true;
         self.drafts[PRIMARY_FIELD] = prefix;
-        self.focus_field(TERTIARY_FIELD);
+        match remote {
+            Some(remote) => {
+                self.drafts[SECONDARY_FIELD] = remote;
+                self.focus_field(TERTIARY_FIELD);
+            }
+            None => self.focus_field(SECONDARY_FIELD),
+        }
         Ok(true)
     }
 
@@ -1296,12 +1345,11 @@ impl ManagementModel {
             Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREES_UNAVAILABLE),
             Some(Listing::Listed(listing)) => {
                 let entries = listing.entries.iter().enumerate().map(subtree_row);
-                let incomplete = (!listing.complete).then(|| ManagementRow {
-                    label: copy::SUBTREE_INCOMPLETE.to_owned(),
-                    detail: String::new(),
-                    actions: Vec::new(),
-                });
-                rows_or(entries.chain(incomplete), copy::SUBTREE_EMPTY)
+                if listing.complete {
+                    rows_or(entries, copy::SUBTREE_EMPTY)
+                } else {
+                    ManagementBody::Incomplete(entries.collect())
+                }
             }
         }
     }
@@ -1835,16 +1883,27 @@ fn subtree_row((index, entry): (usize, &SubtreeEntry)) -> ManagementRow {
         Some(oid) => short_oid(oid),
         None => copy::SUBTREE_NONE.to_owned(),
     };
+    let copy_split = entry
+        .split_commit
+        .as_ref()
+        .map(|_| (ManagementAction::CopySubtreeSplit(index), copy::SUBTREE_COPY_SPLIT));
+    let copy_last_sync =
+        (ManagementAction::CopySubtreeLastSync(index), copy::SUBTREE_COPY_LAST_SYNC);
     ManagementRow {
         label: entry.prefix.clone(),
         detail: join([
             format!("{} {split}", copy::SUBTREE_SPLIT),
             format!("{} {}", copy::SUBTREE_LAST_SYNC, short_oid(&entry.last_sync_commit)),
         ]),
-        actions: vec![
-            (ManagementAction::PullSubtree(index), copy::SUBTREE_PULL),
-            (ManagementAction::PushSubtree(index), copy::SUBTREE_PUSH),
-        ],
+        actions: [
+            Some((ManagementAction::PullSubtree(index), copy::SUBTREE_PULL)),
+            Some((ManagementAction::PushSubtree(index), copy::SUBTREE_PUSH)),
+            copy_split,
+            Some(copy_last_sync),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     }
 }
 

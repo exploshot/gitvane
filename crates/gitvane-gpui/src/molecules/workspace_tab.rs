@@ -32,20 +32,6 @@ pub struct WorkspaceTab {
     pub offset_px: f32,
 }
 
-fn health_dot(index: usize, health: RemoteHealth) -> impl IntoElement {
-    let palette = theme::palette();
-    let (color, label) = match health {
-        RemoteHealth::Connected => (palette.success, copy::TAB_HEALTH_CONNECTED),
-        RemoteHealth::Disconnected => (palette.danger, copy::TAB_HEALTH_DISCONNECTED),
-    };
-    let selector = tab_remote_health_selector(index);
-    status_dot(color)
-        .flex_none()
-        .id(selector.clone())
-        .debug_selector(move || selector.clone())
-        .tooltip(text_tooltip(label))
-}
-
 fn status_pills(index: usize, status: TabStatus) -> Div {
     let pills = div().flex().flex_none().items_center().gap(px(theme::TAB_STATUS_GAP_PX));
     match status {
@@ -54,17 +40,30 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
                 .debug_selector(move || tab_local_selector(index))
                 .child(badge(copy::TAB_LOCAL, BadgeTone::Neutral)),
         ),
-        TabStatus::Remote { host, health } => pills
-            .min_w_0()
-            .max_w(px(theme::TAB_REMOTE_STATUS_MAX_WIDTH_PX))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .debug_selector(move || tab_remote_host_selector(index))
-                    .child(icon_badge(IconName::Server, host, BadgeTone::Info)),
-            )
-            .child(health_dot(index, health)),
+        TabStatus::Remote { host, health } => {
+            let (tone, label) = match health {
+                RemoteHealth::Connected => (BadgeTone::Success, copy::TAB_HEALTH_CONNECTED),
+                RemoteHealth::Disconnected => (BadgeTone::Danger, copy::TAB_HEALTH_DISCONNECTED),
+            };
+            let selector = tab_remote_health_selector(index);
+            pills
+                .min_w_0()
+                .max_w(px(theme::TAB_REMOTE_STATUS_MAX_WIDTH_PX))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .debug_selector(move || tab_remote_host_selector(index))
+                        .child(icon_badge(IconName::Server, host, BadgeTone::Info)),
+                )
+                .child(
+                    status_dot(tone.color())
+                        .flex_none()
+                        .id(selector.clone())
+                        .debug_selector(move || selector.clone())
+                        .tooltip(text_tooltip(label)),
+                )
+        }
         TabStatus::Restoring => pills.child(
             div()
                 .debug_selector(move || tab_restoring_selector(index))

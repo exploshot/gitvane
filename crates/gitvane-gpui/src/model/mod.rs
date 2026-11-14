@@ -259,7 +259,9 @@ pub use settings::{
     SettingsDestination, SettingsGroup, SettingsModel, SettingsPage, SettingsState,
     ShellNavigation, ShellPage, setting_enabled,
 };
-pub use shell_chrome::{ChromeAction, RemoteHealth, ShellHistory, TabStatus, WindowControlAction};
+pub use shell_chrome::{
+    ChromeAction, HostLookupReports, RemoteHealth, ShellHistory, TabStatus, WindowControlAction,
+};
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,

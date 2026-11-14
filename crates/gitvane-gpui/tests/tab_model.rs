@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use gitvane_gpui::model::{TabEntry, TabModel};
+use gitvane_gpui::model::{HostLookupReports, TabEntry, TabModel};
 
 #[derive(Debug, Clone, PartialEq)]
 struct NamedTab(PathBuf);
@@ -121,4 +121,13 @@ fn moving_the_active_tab_by_one_stops_at_both_ends() {
     assert!(model.move_active(-1));
     assert!(!model.move_active(-1));
     assert_eq!(names(&model), ["b", "a", "c"]);
+}
+
+#[test]
+fn a_host_lookup_failure_is_reported_once_per_endpoint_and_detail() {
+    let mut reports = HostLookupReports::default();
+    assert!(reports.first_report("ssh://host/repo", "no route"));
+    assert!(!reports.first_report("ssh://host/repo", "no route"));
+    assert!(reports.first_report("ssh://host/repo", "timed out"));
+    assert!(reports.first_report("ssh://other/repo", "no route"));
 }

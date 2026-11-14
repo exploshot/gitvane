@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use shared_errors::{Error, Result};
@@ -64,6 +65,21 @@ impl TabStatus {
             },
             Err(_) => Self::Unresolved,
         }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct HostLookupReports {
+    seen: HashSet<(String, String)>,
+}
+
+impl HostLookupReports {
+    pub fn first_report(&mut self, endpoint: &str, detail: &str) -> bool {
+        self.seen.insert((endpoint.to_owned(), detail.to_owned()))
+    }
+
+    pub fn recovered(&mut self, endpoint: &str) {
+        self.seen.retain(|(seen, _)| seen != endpoint);
     }
 }
 

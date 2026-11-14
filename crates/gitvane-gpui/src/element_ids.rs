@@ -72,6 +72,7 @@ const TAB_CLOSE_PREFIX: &str = "tab-close-";
 pub const TAB_NEW_ID: &str = "tab-new";
 pub const TAB_MENU_ID: &str = "tab-menu";
 const TAB_MENU_REPOSITORY_PREFIX: &str = "tab-menu-repository-";
+const TAB_MENU_SELECTED_PREFIX: &str = "tab-menu-selected-";
 const TAB_LOCAL_PREFIX: &str = "tab-local-";
 const TAB_REMOTE_HOST_PREFIX: &str = "tab-remote-host-";
 const TAB_REMOTE_HEALTH_PREFIX: &str = "tab-remote-health-";
@@ -245,6 +246,10 @@ pub fn tab_repository_id(index: usize) -> SharedString {
 
 pub fn tab_close_id(index: usize) -> SharedString {
     format!("{TAB_CLOSE_PREFIX}{index}").into()
+}
+
+pub fn tab_menu_selected_selector(index: usize) -> String {
+    format!("{TAB_MENU_SELECTED_PREFIX}{index}")
 }
 
 pub fn tab_menu_repository_id(index: usize) -> SharedString {

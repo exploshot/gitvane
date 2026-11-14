@@ -96,6 +96,7 @@ pub const TAB_LOCAL: &str = "Local";
 pub const TAB_REMOTE_FALLBACK_HOST: &str = "Remote host";
 pub const TAB_HEALTH_CONNECTED: &str = "Connected";
 pub const TAB_HEALTH_DISCONNECTED: &str = "Disconnected";
+pub const TAB_HOST_LOOKUP_FAILED: &str = "Could not resolve the remote host of an open tab";
 pub const TAB_UNAVAILABLE: &str = "Unavailable";
 pub const TAB_RESTORING: &str = "Restoring";
 pub const TAB_UNAVAILABLE_BODY: &str = "This repository could not be opened.";

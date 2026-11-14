@@ -131,17 +131,21 @@ pub struct SavedRow {
 }
 
 impl SavedRow {
-    fn rejected(id: &str, name: &str, editable: bool) -> Self {
+    fn listed(id: &str, name: &str, detail: String, editable: bool) -> Self {
         Self {
             id: id.to_owned(),
             name: name.to_owned(),
-            detail: String::new(),
+            detail,
+            applicable: true,
             editable,
-            applicable: false,
-            rejected: true,
+            rejected: false,
             can_move_up: false,
             can_move_down: false,
         }
+    }
+
+    fn rejected(id: &str, name: &str) -> Self {
+        Self { applicable: false, rejected: true, ..Self::listed(id, name, String::new(), false) }
     }
 }
 
@@ -287,6 +291,10 @@ fn check_name_length(name: &str) -> Result<()> {
         return Err(invalid(&copy::saved_name_too_long(SAVED_NAME_MAX_CHARS)));
     }
     Ok(())
+}
+
+fn member_field(member: &Value) -> Option<String> {
+    member.as_object().and_then(|object| object.keys().next().cloned())
 }
 
 fn boolean(value: &str) -> Result<bool> {
@@ -459,28 +467,36 @@ impl ViewEditor {
             invalid: Vec::new(),
         };
         let root = match serde_json::from_str::<Value>(text) {
-            Ok(Value::Object(map)) => Some(map),
-            Ok(_) | Err(_) => None,
-        };
-        let Some(root) = root else {
-            editor.raw = Some(text.to_owned());
-            editor.invalid.push(copy::SAVED_INVALID_CLAUSE.to_owned());
-            return Ok(editor);
+            Ok(Value::Object(map)) => map,
+            Ok(_) => {
+                editor.raw = Some(text.to_owned());
+                editor.invalid.push(copy::SAVED_INVALID_CLAUSE.to_owned());
+                return Ok(editor);
+            }
+            Err(error) => return Err(Error::Validation { reason: error.to_string() }),
         };
         editor.any = root.contains_key(OR_KEY);
         let members = match root.get(AND_KEY).or_else(|| root.get(OR_KEY)).cloned() {
             Some(Value::Array(members)) => members,
-            _ => vec![Value::Object(root)],
+            Some(_) => {
+                editor.invalid.push(copy::SAVED_INVALID_CLAUSE.to_owned());
+                Vec::new()
+            }
+            None => vec![Value::Object(root)],
         };
         for member in members {
-            let text = member.to_string();
-            match serde_json::from_value::<PrQuery>(member) {
+            let field = member_field(&member);
+            let reason = match serde_json::from_value::<PrQuery>(member) {
                 Ok(query) => match Clause::from_query(&query) {
-                    Some(clause) => editor.clauses.push(clause),
-                    None => editor.invalid.push(text),
+                    Some(clause) => {
+                        editor.clauses.push(clause);
+                        continue;
+                    }
+                    None => copy::SAVED_INVALID_CLAUSE.to_owned(),
                 },
-                Err(_) => editor.invalid.push(text),
-            }
+                Err(error) => error.to_string(),
+            };
+            editor.invalid.push(copy::saved_invalid_condition(field.as_deref(), &reason));
         }
         Ok(editor)
     }
@@ -589,6 +605,7 @@ impl SavedPullRequests {
         }
         self.reported = current;
         self.snapshot = snapshot;
+        self.active = 0;
         fresh
     }
 
@@ -627,9 +644,12 @@ impl SavedPullRequests {
     }
 
     pub fn set_text(&mut self, field: SavedField, text: String) -> Result<()> {
-        if matches!(field, SavedField::FilterName | SavedField::ViewName) {
-            check_name_length(&text)?;
-        }
+        let text = match field {
+            SavedField::FilterName | SavedField::ViewName => {
+                text.chars().take(SAVED_NAME_MAX_CHARS).collect()
+            }
+            _ => text,
+        };
         let slot = match (field, self.draft.as_mut().or(self.editor.as_mut())) {
             (SavedField::List, _) => None,
             (SavedField::FilterName, _) => self.naming.as_mut(),
@@ -646,51 +666,39 @@ impl SavedPullRequests {
 
     pub fn rows(&self, kind: SavedKind) -> Vec<SavedRow> {
         match kind {
-            SavedKind::Filter => {
-                self.snapshot
-                    .filters
-                    .iter()
-                    .map(|filter| SavedRow {
-                        id: filter.id.clone(),
-                        name: filter.name.clone(),
-                        detail: if filter.filter.include_drafts {
-                            String::new()
-                        } else {
-                            copy::SAVED_DRAFTS_HIDDEN.to_owned()
-                        },
-                        editable: false,
-                        applicable: true,
-                        rejected: false,
-                        can_move_up: false,
-                        can_move_down: false,
-                    })
-                    .chain(
-                        self.snapshot.rejected_filters.iter().map(|rejected| {
-                            SavedRow::rejected(&rejected.id, &rejected.name, false)
-                        }),
-                    )
-                    .collect()
-            }
+            SavedKind::Filter => self
+                .snapshot
+                .filters
+                .iter()
+                .map(|filter| {
+                    let detail = if filter.filter.include_drafts {
+                        String::new()
+                    } else {
+                        copy::SAVED_DRAFTS_HIDDEN.to_owned()
+                    };
+                    SavedRow::listed(&filter.id, &filter.name, detail, false)
+                })
+                .chain(
+                    self.snapshot
+                        .rejected_filters
+                        .iter()
+                        .map(|rejected| SavedRow::rejected(&rejected.id, &rejected.name)),
+                )
+                .collect(),
             SavedKind::View => self.view_rows(),
         }
     }
 
     fn view_rows(&self) -> Vec<SavedRow> {
         let evaluable = self.snapshot.views.iter().map(|entry| {
-            let row = SavedRow {
-                id: entry.view.id.clone(),
-                name: entry.view.name.clone(),
-                detail: copy::saved_match_count(entry.matches.matched, entry.matches.truncated),
-                editable: true,
-                applicable: true,
-                rejected: false,
-                can_move_up: false,
-                can_move_down: false,
-            };
+            let detail = copy::saved_match_count(entry.matches.matched, entry.matches.truncated);
+            let row = SavedRow::listed(&entry.view.id, &entry.view.name, detail, true);
             (entry.view.sort_order, row)
         });
         let rejected = self.snapshot.rejected_views.iter().map(|rejected| {
-            (rejected.sort_order, SavedRow::rejected(&rejected.id, &rejected.name, true))
+            let editable = rejected.filter_json.is_some();
+            let row = SavedRow { editable, ..SavedRow::rejected(&rejected.id, &rejected.name) };
+            (rejected.sort_order, row)
         });
         let mut ordered: Vec<(i32, SavedRow)> = evaluable.chain(rejected).collect();
         ordered.sort_by(|(left_order, left), (right_order, right)| {
@@ -738,6 +746,10 @@ impl SavedPullRequests {
 
     pub fn toggle_views(&mut self) {
         self.views_collapsed = !self.views_collapsed;
+        self.active = 0;
+        if self.focus.current() == Some(SavedField::List) {
+            self.focus.set(None);
+        }
     }
 
     pub fn view_count(&self) -> usize {
@@ -756,8 +768,8 @@ impl SavedPullRequests {
         };
     }
 
-    pub fn active_view_id(&self) -> Option<String> {
-        self.view_rows().into_iter().nth(self.active).filter(|row| row.applicable).map(|row| row.id)
+    pub fn active_row(&self) -> Option<SavedRow> {
+        self.view_rows().into_iter().nth(self.active)
     }
 
     pub fn row_name(&self, kind: SavedKind, id: &str) -> Option<String> {

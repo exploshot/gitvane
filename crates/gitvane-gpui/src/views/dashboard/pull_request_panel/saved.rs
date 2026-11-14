@@ -77,12 +77,7 @@ impl PullRequestPanel {
             SavedAction::CancelNaming => self.saved.cancel_naming(),
             SavedAction::Focus(field) => self.saved.focus(Some(field)),
             SavedAction::Apply(kind, id) => self.apply_saved(kind, &id, cx),
-            SavedAction::Edit(id) => {
-                self.saved.close_filters();
-                if let Err(error) = self.saved.edit_view(&id) {
-                    self.report_saved(copy::SAVED_INVALID, &error, cx);
-                }
-            }
+            SavedAction::Edit(id) => self.edit_saved_view(&id, cx),
             SavedAction::AskDelete(kind, id) => self.saved.ask_delete(kind, id),
             SavedAction::ConfirmDelete => self.confirm_delete(cx),
             SavedAction::CancelDelete => {
@@ -122,6 +117,13 @@ impl PullRequestPanel {
         cx.notify();
     }
 
+    fn edit_saved_view(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.saved.close_filters();
+        if let Err(error) = self.saved.edit_view(id) {
+            self.report_saved(copy::SAVED_INVALID, &error, cx);
+        }
+    }
+
     pub(super) fn saved_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let Some(field) = self.saved.focused() else {
             return;
@@ -129,11 +131,11 @@ impl PullRequestPanel {
         match event.keystroke.key.as_str() {
             KEY_DOWN if field == SavedField::List => self.saved.step_active(ViewMove::Down),
             KEY_UP if field == SavedField::List => self.saved.step_active(ViewMove::Up),
-            KEY_ENTER if field == SavedField::List => {
-                if let Some(id) = self.saved.active_view_id() {
-                    self.apply_saved(SavedKind::View, &id, cx);
-                }
-            }
+            KEY_ENTER if field == SavedField::List => match self.saved.active_row() {
+                Some(row) if row.applicable => self.apply_saved(SavedKind::View, &row.id, cx),
+                Some(row) => self.edit_saved_view(&row.id, cx),
+                None => {}
+            },
             KEY_ESCAPE => self.saved.focus(None),
             _ if field == SavedField::List => {}
             KEY_ENTER if field == SavedField::FilterName => self.submit_naming(cx),

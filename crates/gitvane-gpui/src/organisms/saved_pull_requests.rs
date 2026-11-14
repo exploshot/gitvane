@@ -100,7 +100,8 @@ fn field(
 }
 
 fn section_header(
-    title: &'static str,
+    title: impl Into<SharedString>,
+    leading: Option<AnyElement>,
     action_label: &'static str,
     action_id: &'static str,
     enabled: bool,
@@ -109,7 +110,9 @@ fn section_header(
 ) -> Div {
     label_actions_row(
         title,
-        [link(action_id, action_label, enabled, action, on_action).into_any_element()],
+        leading
+            .into_iter()
+            .chain([link(action_id, action_label, enabled, action, on_action).into_any_element()]),
     )
 }
 
@@ -181,25 +184,6 @@ fn view_list(saved: &SavedPullRequests, on_action: &SavedHandler) -> Stateful<Di
         .id(SAVED_VIEW_LIST_ID)
         .debug_selector(move || selector)
         .on_click(action_click(on_action, SavedAction::Focus(SavedField::List)))
-}
-
-fn views_header(saved: &SavedPullRequests, enabled: bool, on_action: &SavedHandler) -> Div {
-    let title = if saved.account_id().is_some() {
-        copy::saved_views_title(saved.view_count())
-    } else {
-        copy::SAVED_VIEWS_TITLE.to_owned()
-    };
-    let toggle_label =
-        if saved.views_collapsed() { copy::SAVED_EXPAND } else { copy::SAVED_COLLAPSE };
-    label_actions_row(
-        title,
-        [
-            link(SAVED_VIEWS_TOGGLE_ID, toggle_label, true, SavedAction::ToggleViews, on_action)
-                .into_any_element(),
-            link(SAVED_NEW_VIEW_ID, copy::SAVED_NEW_VIEW, enabled, SavedAction::NewView, on_action)
-                .into_any_element(),
-        ],
-    )
 }
 
 fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
@@ -354,19 +338,17 @@ fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHand
 }
 
 fn invalid_clause_row(index: usize, clause: &str, on_action: &SavedHandler) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(div().flex_1().min_w_0().truncate().child(muted_text(clause.to_owned())))
-        .child(link(
+    label_actions_row(
+        clause.to_owned(),
+        [link(
             saved_invalid_clause_id(index, INVALID_CLAUSE_PART),
             copy::SAVED_REMOVE_INVALID,
             true,
             SavedAction::RemoveInvalid(index),
             on_action,
-        ))
+        )
+        .into_any_element()],
+    )
 }
 
 fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHandler) -> Div {
@@ -513,6 +495,8 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
         })
     });
     let has_account = saved.account_id().is_some();
+    let toggle_label =
+        if saved.views_collapsed() { copy::SAVED_EXPAND } else { copy::SAVED_COLLAPSE };
     div()
         .debug_selector(|| SAVED_PANEL_SELECTOR.to_owned())
         .flex()
@@ -544,6 +528,7 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
         )
         .child(section_header(
             copy::SAVED_FILTERS_TITLE,
+            None,
             copy::SAVED_SAVE_CURRENT,
             SAVED_SAVE_CURRENT_ID,
             saved.naming().is_none(),
@@ -554,7 +539,28 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
             naming_prompt(text, saved.focused() == Some(SavedField::FilterName), on_action)
         }))
         .child(saved_list(SavedKind::Filter, saved, on_action))
-        .child(views_header(saved, has_account && saved.editor().is_none(), on_action))
+        .child(section_header(
+            if has_account {
+                copy::saved_views_title(saved.view_count())
+            } else {
+                copy::SAVED_VIEWS_TITLE.to_owned()
+            },
+            Some(
+                link(
+                    SAVED_VIEWS_TOGGLE_ID,
+                    toggle_label,
+                    true,
+                    SavedAction::ToggleViews,
+                    on_action,
+                )
+                .into_any_element(),
+            ),
+            copy::SAVED_NEW_VIEW,
+            SAVED_NEW_VIEW_ID,
+            has_account && saved.editor().is_none(),
+            SavedAction::NewView,
+            on_action,
+        ))
         .children((!has_account).then(|| muted_text(copy::SAVED_NO_ACCOUNT)))
         .children(saved.editor().map(|editor| view_editor(saved, editor, on_action)))
         .children((!saved.views_collapsed()).then(|| view_list(saved, on_action)))

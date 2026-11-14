@@ -403,7 +403,7 @@ fn refused_commit_does_not_take_the_guard() {
 }
 
 #[test]
-fn ignore_is_offered_for_unstaged_rows_only() {
+fn ignore_is_offered_for_untracked_rows_only_not_staged() {
     let model = mixed();
     let plan = model.ignore(index_of(&model, WorkingGroup::Untracked, "c.rs")).expect("plan");
     assert!(matches!(

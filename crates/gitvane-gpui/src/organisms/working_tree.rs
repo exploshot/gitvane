@@ -75,13 +75,13 @@ fn file_row(
     index: usize,
     row: &WorkingRow,
     actions: &WorkingActions,
+    enabled: bool,
 ) -> AnyElement {
     let select = Rc::clone(&actions.select);
     let toggle = Rc::clone(&actions.toggle);
     let ignore = Rc::clone(&actions.ignore);
     let context = Rc::clone(&actions.context);
     let ignorable = row.group.edits_source();
-    let enabled = !model.mutating();
     div()
         .debug_selector(move || working_row_selector(index))
         .on_mouse_down(MouseButton::Right, move |event, _, cx| context(index, event.position, cx))
@@ -161,10 +161,11 @@ fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
         .iter()
         .map(|item| match item {
             WorkingItem::Header { group, count, filtered } => {
-                let bulk_enabled = idle && model.bulk_count(*group) > 0;
+                let bulk_enabled =
+                    idle && *group != WorkingGroup::Untracked && model.bulk_count(*group) > 0;
                 header_row(*group, *count, *filtered, bulk_enabled, &actions.bulk)
             }
-            WorkingItem::File { index, row } => file_row(model, *index, row, actions),
+            WorkingItem::File { index, row } => file_row(model, *index, row, actions, idle),
         })
         .collect();
     virtual_list(

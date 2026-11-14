@@ -361,17 +361,21 @@ impl RepositoryView {
         let working = self.runtime.mutate_all(self.path.clone(), operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
+        let checkout = job == copy::JOB_CONTEXT_CHECKOUT;
+        self.checkout_pending |= checkout;
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(results) => {
-                        view.finish_plan_outcome(classify_results(&results, request.as_ref()), cx)
-                    }
-                    Err(error) => {
-                        view.report_operation_error(failure, &error, cx);
-                        if !matches!(view.state, RepositoryState::Unavailable(_)) {
-                            view.reload(cx);
+                view.update(cx, |view, cx| {
+                    view.checkout_pending &= !checkout;
+                    match outcome {
+                        Ok(results) => view
+                            .finish_plan_outcome(classify_results(&results, request.as_ref()), cx),
+                        Err(error) => {
+                            view.report_operation_error(failure, &error, cx);
+                            if !matches!(view.state, RepositoryState::Unavailable(_)) {
+                                view.reload(cx);
+                            }
                         }
                     }
                 });

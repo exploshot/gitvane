@@ -7,13 +7,13 @@ use std::time::SystemTime;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FocusHandle, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
     WeakEntity, Window, deferred, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
-    CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
+    BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
     ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
     WorkingFileRead, WorkingFileSave, Worktree, WorktreeUnavailableReason,
 };
@@ -90,9 +90,9 @@ use crate::organisms::{
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
-use crate::shortcuts::{FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry};
-
-const REPOSITORY_SEARCH_CONTEXT: &str = "RepositoryView TextField";
+use crate::shortcuts::{
+    FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry, TEXT_FIELD_CONTEXT,
+};
 use crate::theme;
 use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
@@ -209,6 +209,7 @@ pub struct RepositoryView {
     toolbar_menu: Option<ToolbarMenu>,
     switcher_menu: Option<SwitcherMenu>,
     switcher_search: CommandPalette,
+    checkout_pending: bool,
     toolbar_focus: FocusRing,
     repository_label: SharedString,
     parent: Option<(PathBuf, SharedString)>,
@@ -383,6 +384,7 @@ impl RepositoryView {
             toolbar_menu: None,
             switcher_menu: None,
             switcher_search: CommandPalette::default(),
+            checkout_pending: false,
             toolbar_focus: FocusRing::default(),
             repository_label: header.label,
             parent: None,
@@ -472,7 +474,6 @@ impl RepositoryView {
         };
         view.load_workers(cx);
         view.load_host(cx);
-        cx.observe(&view.jobs, |_, _, cx| cx.notify()).detach();
         if remote {
             return view;
         }
@@ -2221,6 +2222,21 @@ impl RepositoryView {
         }
     }
 
+    fn local_branches(&self) -> Vec<&BranchRef> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return Vec::new();
+        };
+        let term = self.switcher_term();
+        let mut local: Vec<_> = data
+            .branches
+            .iter()
+            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+            .filter(|branch| term_matches(&term, &[branch.name.as_str()]))
+            .collect();
+        local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
+        local
+    }
+
     fn branch_entries(&self) -> Vec<GraphRefView> {
         let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();
@@ -2229,15 +2245,8 @@ impl RepositoryView {
             Listing::Listed(worktrees) => worktrees.as_slice(),
             _ => &[],
         };
-        let mut local: Vec<_> = data
-            .branches
-            .iter()
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-            .collect();
-        local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
-        local
+        self.local_branches()
             .into_iter()
-            .filter(|branch| self.switcher_matches(&[branch.name.as_str()]))
             .map(|branch| {
                 let mut entry = GraphRefView::of(branch);
                 entry.occupy(&self.path, worktrees);
@@ -2247,26 +2256,30 @@ impl RepositoryView {
     }
 
     fn repository_entries(&self) -> Vec<&RowView> {
+        let term = self.switcher_term();
         self.recents
             .iter()
-            .filter(|row| self.switcher_matches(&[row.title.as_str(), row.display_path.as_str()]))
+            .filter(|row| term_matches(&term, &[row.title.as_str(), row.display_path.as_str()]))
             .collect()
     }
 
-    fn switcher_matches(&self, values: &[&str]) -> bool {
-        let term = self.switcher_search.query().trim().to_lowercase();
-        values.iter().any(|value| value.to_lowercase().contains(&term))
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        context.add(REPOSITORY_CONTEXT);
+        if self.searchable_switcher().is_some() {
+            context.add(TEXT_FIELD_CONTEXT);
+        }
+        context
+    }
+
+    fn switcher_term(&self) -> String {
+        self.switcher_search.query().trim().to_lowercase()
     }
 
     fn switcher_search_field(&self, placeholder: &'static str) -> AnyElement {
         search_field(SWITCHER_SEARCH_ID, self.switcher_search.query(), placeholder, true)
             .debug_selector(|| SWITCHER_SEARCH_ID.to_owned())
             .into_any_element()
-    }
-
-    fn branch_busy(&self, cx: &App) -> bool {
-        let jobs = self.jobs.read(cx);
-        jobs.running().chain(jobs.queued()).any(|job| &*job.label == copy::JOB_CONTEXT_CHECKOUT)
     }
 
     fn open_recent(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -2276,7 +2289,7 @@ impl RepositoryView {
     }
 
     fn switch_branch(&mut self, entry: &GraphRefView, cx: &mut Context<Self>) {
-        if !self.branch_busy(cx) {
+        if !self.checkout_pending {
             self.ref_action(entry, cx)
         }
     }
@@ -2290,10 +2303,7 @@ impl RepositoryView {
         let Some(menu) = self.searchable_switcher() else {
             return false;
         };
-        let count = match menu {
-            SwitcherMenu::Repository => self.repository_entries().len(),
-            _ => self.branch_entries().len(),
-        };
+        let count = self.switcher_len(menu);
         match keystroke.key.as_str() {
             KEY_UP => self.switcher_search.step(PaletteStep::Previous, count),
             KEY_DOWN => self.switcher_search.step(PaletteStep::Next, count),
@@ -2308,29 +2318,33 @@ impl RepositoryView {
         true
     }
 
+    fn switcher_len(&self, menu: SwitcherMenu) -> usize {
+        match menu {
+            SwitcherMenu::Repository => self.repository_entries().len(),
+            _ => self.local_branches().len(),
+        }
+    }
+
     fn switcher_enter(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
+        let Some(index) = self.switcher_search.active(self.switcher_len(menu)) else {
+            return;
+        };
         match menu {
             SwitcherMenu::Repository => {
-                let entries = self.repository_entries();
-                let chosen = self
-                    .switcher_search
-                    .active(entries.len())
-                    .and_then(|index| entries.get(index))
-                    .map(|row| row.path.clone());
-                if let Some(path) = chosen {
-                    self.switcher_menu = None;
-                    self.open_recent(&path, cx);
-                }
+                let Some(path) = self.repository_entries().get(index).map(|row| row.path.clone())
+                else {
+                    return;
+                };
+                self.switcher_menu = None;
+                self.open_recent(&path, cx);
             }
             _ => {
-                let entries = self.branch_entries();
-                let chosen = self
-                    .switcher_search
-                    .active(entries.len())
-                    .and_then(|index| entries.into_iter().nth(index));
-                if let Some(entry) = chosen {
+                let Some(entry) = self.branch_entries().into_iter().nth(index) else {
+                    return;
+                };
+                if !self.checkout_pending {
                     self.switcher_menu = None;
-                    self.switch_branch(&entry, cx);
+                    self.ref_action(&entry, cx);
                 }
             }
         }
@@ -2372,7 +2386,7 @@ impl RepositoryView {
                 })
             })
             .collect();
-        let note = if self.branch_busy(cx) {
+        let note = if self.checkout_pending {
             copy::BRANCH_SWITCHER_SWITCHING
         } else {
             copy::BRANCH_SWITCHER_HINT
@@ -3746,7 +3760,7 @@ impl RepositoryView {
                 label: Some(branch_label),
                 tooltip: branch_tooltip.into(),
                 accent: true,
-                enabled: enabled && !self.branch_busy(cx),
+                enabled: enabled && !self.checkout_pending,
             },
             branch_panel,
             DropdownAlign::Start,
@@ -4341,10 +4355,7 @@ impl Render for RepositoryView {
         self.surface_was_open = surface_open;
         div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
-            .key_context(match self.searchable_switcher() {
-                Some(_) => REPOSITORY_SEARCH_CONTEXT,
-                None => REPOSITORY_CONTEXT,
-            })
+            .key_context(self.key_context())
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let handled = if event.keystroke.key == KEY_ESCAPE {
@@ -4376,4 +4387,8 @@ impl Render for RepositoryView {
             .child(body)
             .children(self.context_panel(window, cx))
     }
+}
+
+fn term_matches(term: &str, values: &[&str]) -> bool {
+    values.iter().any(|value| value.to_lowercase().contains(term))
 }

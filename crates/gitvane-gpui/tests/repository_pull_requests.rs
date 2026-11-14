@@ -5,7 +5,8 @@ use gitvane_core::repository_pull_requests::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CiInsightsBody, RepositoryPullRequestsBody, RepositoryPullRequestsModel, sync_outcome,
+    CiInsightsBody, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ci_unavailable_line,
+    sync_outcome,
 };
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderRepository;
@@ -274,17 +275,13 @@ fn ci_insights_render_sample_checks_and_slowest_jobs() {
 #[test]
 fn ci_unavailable_reasons_have_distinct_copy() {
     let reasons = chain(CiInsightsUnavailableReason::RepositoryUnavailable, next_ci);
-    let lines: HashSet<_> = reasons
-        .iter()
-        .map(|reason| {
-            match CiInsightsBody::from_insights(&CiInsights::Unavailable { reason: *reason }) {
-                CiInsightsBody::Notice(line) => line,
-                _ => panic!("notice expected"),
-            }
-        })
-        .collect();
+    let lines: HashSet<_> = reasons.iter().map(|reason| ci_unavailable_line(*reason)).collect();
     assert!(!reasons.is_empty());
     assert_eq!(lines.len(), reasons.len());
+    assert!(reasons.iter().all(|reason| {
+        CiInsightsBody::from_insights(&CiInsights::Unavailable { reason: *reason })
+            == CiInsightsBody::Unavailable
+    }));
 }
 
 #[test]

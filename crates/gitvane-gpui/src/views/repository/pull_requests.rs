@@ -4,22 +4,30 @@ use gpui::{
     App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement, WeakEntity,
 };
+use shared_types::CiInsights;
 use shared_types::provider::ProviderRepository;
 
 use super::RepositoryView;
 use crate::atoms::edited_text;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP};
-use crate::jobs::{retry_superseded, track};
+use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::{
     RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySettingsTab,
-    RepositorySubview, sync_outcome,
+    RepositorySubview, ci_unavailable_line, sync_outcome,
 };
 use crate::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
+
+fn ci_job_outcome(insights: &CiInsights) -> JobOutcome {
+    match insights {
+        CiInsights::Ready(_) => JobOutcome::Finished,
+        CiInsights::Unavailable { reason } => JobOutcome::Unavailable(ci_unavailable_line(*reason)),
+    }
+}
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -256,7 +264,15 @@ impl RepositoryView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CI_INSIGHTS, loading, cx).await;
+            let outcome = track_classified(
+                &jobs,
+                &messages,
+                copy::JOB_LOADING_CI_INSIGHTS,
+                loading,
+                ci_job_outcome,
+                cx,
+            )
+            .await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {

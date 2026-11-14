@@ -66,11 +66,12 @@ fn ready_report_renders_one_row_per_check_and_slow_job() {
 }
 
 #[test]
-fn trend_bars_scale_to_the_longest_duration() {
+fn trend_lists_every_run_with_time_and_seconds() {
     let view = ready(&report());
-    let fractions: Vec<f32> = view.checks[0].trend.iter().map(|bar| bar.fraction).collect();
-    assert_eq!(fractions.len(), 2);
-    assert_eq!(fractions, vec![FAST_SECONDS as f32 / SLOW_SECONDS as f32, 1.0]);
+    let durations: Vec<&str> =
+        view.checks[0].trend.iter().map(|point| point.duration.as_str()).collect();
+    assert_eq!(durations, vec![ci_seconds(FAST_SECONDS), ci_seconds(SLOW_SECONDS)]);
+    assert!(view.checks[0].trend.iter().all(|point| !point.completed_at.is_empty()));
 }
 
 #[test]

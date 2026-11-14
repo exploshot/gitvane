@@ -70,6 +70,7 @@ pub enum SavedAction {
     ToggleViews,
     MoveView(String, ViewMove),
     RemoveInvalid(usize),
+    RepairInvalid(usize),
     ToggleFilters,
     CloseFilters,
     ApplyFilter,
@@ -123,6 +124,7 @@ pub struct SavedRow {
     pub id: String,
     pub name: String,
     pub detail: String,
+    pub count: Option<String>,
     pub applicable: bool,
     pub editable: bool,
     pub rejected: bool,
@@ -136,6 +138,7 @@ impl SavedRow {
             id: id.to_owned(),
             name: name.to_owned(),
             detail,
+            count: None,
             applicable: true,
             editable,
             rejected: false,
@@ -156,6 +159,7 @@ pub enum SavedField {
     ViewName,
     Raw,
     ClauseValue(usize),
+    InvalidClause(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -288,8 +292,31 @@ fn checked_name(name: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
-fn member_field(member: &Value) -> Option<String> {
-    member.as_object().and_then(|object| object.keys().next().cloned())
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvalidLabel {
+    Field(String),
+    Unnamed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidClause {
+    pub label: InvalidLabel,
+    pub json: String,
+}
+
+impl InvalidClause {
+    fn of(member: &Value) -> Self {
+        let field = member.as_object().and_then(|object| object.keys().next());
+        let label = match field {
+            Some(name) => InvalidLabel::Field(name.clone()),
+            None => InvalidLabel::Unnamed,
+        };
+        Self { label, json: member.to_string() }
+    }
+
+    fn unnamed(json: &str) -> Self {
+        Self { label: InvalidLabel::Unnamed, json: json.to_owned() }
+    }
 }
 
 fn boolean(value: &str) -> Result<bool> {
@@ -395,8 +422,8 @@ pub struct ViewEditor {
     pub any: bool,
     pub clauses: Vec<Clause>,
     pub menu: Option<usize>,
-    pub preview: Option<SavedPrViewMatchPreview>,
-    pub invalid: Vec<String>,
+    previewed: Option<(PrQuery, SavedPrViewMatchPreview)>,
+    pub invalid: Vec<InvalidClause>,
 }
 
 impl ViewEditor {
@@ -414,7 +441,7 @@ impl ViewEditor {
             any,
             clauses,
             menu: None,
-            preview: None,
+            previewed: None,
             invalid: Vec::new(),
         })
     }
@@ -442,7 +469,7 @@ impl ViewEditor {
             any: false,
             clauses: vec![Clause::blank()],
             menu: None,
-            preview: None,
+            previewed: None,
             invalid: Vec::new(),
         })
     }
@@ -458,14 +485,14 @@ impl ViewEditor {
             any: false,
             clauses: Vec::new(),
             menu: None,
-            preview: None,
+            previewed: None,
             invalid: Vec::new(),
         };
         let root = match serde_json::from_str::<Value>(text) {
             Ok(Value::Object(map)) => map,
             Ok(_) => {
                 editor.raw = Some(text.to_owned());
-                editor.invalid.push(copy::SAVED_INVALID_CLAUSE.to_owned());
+                editor.invalid.push(InvalidClause::unnamed(text));
                 return Ok((editor, Vec::new()));
             }
             Err(error) => return Err(Error::Validation { reason: error.to_string() }),
@@ -473,26 +500,26 @@ impl ViewEditor {
         editor.any = root.contains_key(OR_KEY);
         let members = match root.get(AND_KEY).or_else(|| root.get(OR_KEY)).cloned() {
             Some(Value::Array(members)) => members,
-            Some(_) => {
-                editor.invalid.push(copy::SAVED_INVALID_CLAUSE.to_owned());
+            Some(other) => {
+                editor.invalid.push(InvalidClause::of(&other));
                 Vec::new()
             }
             None => vec![Value::Object(root)],
         };
         let mut reasons = Vec::new();
         for member in members {
-            let label = match member_field(&member) {
-                Some(field) => field,
-                None => copy::SAVED_INVALID_CLAUSE.to_owned(),
-            };
+            let entry = InvalidClause::of(&member);
             match serde_json::from_value::<PrQuery>(member) {
                 Ok(query) => match Clause::from_query(&query) {
                     Some(clause) => editor.clauses.push(clause),
-                    None => editor.invalid.push(label),
+                    None => {
+                        reasons.push(invalid(copy::SAVED_INVALID_CLAUSE));
+                        editor.invalid.push(entry);
+                    }
                 },
                 Err(error) => {
                     reasons.push(Error::Validation { reason: error.to_string() });
-                    editor.invalid.push(label);
+                    editor.invalid.push(entry);
                 }
             }
         }
@@ -505,6 +532,30 @@ impl ViewEditor {
         }
         self.invalid.remove(index);
         Ok(())
+    }
+
+    pub fn repair_invalid(&mut self, index: usize) -> Result<()> {
+        let entry = self.invalid.get(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING))?;
+        let query = serde_json::from_str::<PrQuery>(&entry.json)
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        let clause =
+            Clause::from_query(&query).ok_or_else(|| invalid(copy::SAVED_INVALID_CLAUSE))?;
+        self.invalid.remove(index);
+        self.clauses.push(clause);
+        Ok(())
+    }
+
+    pub fn record_preview(&mut self, query: PrQuery, found: SavedPrViewMatchPreview) {
+        self.previewed = Some((query, found));
+    }
+
+    pub fn current_preview(&self) -> Option<SavedPrViewMatchPreview> {
+        let (query, found) = self.previewed.as_ref()?;
+        matches!(self.query(), Ok(ref current) if current == query).then_some(*found)
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.invalid.is_empty() && self.current_preview().is_some()
     }
 
     pub fn set_raw(&mut self, raw: bool) -> Result<()> {
@@ -560,10 +611,14 @@ impl ViewEditor {
         if !self.invalid.is_empty() {
             return Err(invalid(copy::SAVED_INVALID_CLAUSES_PENDING));
         }
+        let filter = self.query()?;
+        if !matches!(self.previewed, Some((ref previewed, _)) if *previewed == filter) {
+            return Err(invalid(copy::SAVED_PREVIEW_REQUIRED));
+        }
         Ok(SavedPrViewInput {
             id: self.id.clone(),
             name: checked_name(&self.name)?,
-            filter: self.query()?,
+            filter,
             sort_order: self.sort_order,
         })
     }
@@ -637,6 +692,9 @@ impl SavedPullRequests {
             (SavedField::ClauseValue(index), Some(editor)) => {
                 editor.clauses.get(index).map(|clause| clause.value.as_str())
             }
+            (SavedField::InvalidClause(index), Some(editor)) => {
+                editor.invalid.get(index).map(|entry| entry.json.as_str())
+            }
             (_, None) => None,
         }
     }
@@ -655,6 +713,9 @@ impl SavedPullRequests {
             (SavedField::Raw, Some(editor)) => editor.raw.as_mut(),
             (SavedField::ClauseValue(index), Some(editor)) => {
                 editor.clauses.get_mut(index).map(|clause| &mut clause.value)
+            }
+            (SavedField::InvalidClause(index), Some(editor)) => {
+                editor.invalid.get_mut(index).map(|entry| &mut entry.json)
             }
             (_, None) => None,
         };
@@ -689,8 +750,11 @@ impl SavedPullRequests {
 
     fn view_rows(&self) -> Vec<SavedRow> {
         let evaluable = self.snapshot.views.iter().map(|entry| {
-            let detail = copy::saved_match_count(entry.matches.matched, entry.matches.truncated);
-            let row = SavedRow::listed(&entry.view.id, &entry.view.name, detail, true);
+            let count = copy::saved_match_count(entry.matches.matched, entry.matches.truncated);
+            let row = SavedRow {
+                count: Some(count),
+                ..SavedRow::listed(&entry.view.id, &entry.view.name, String::new(), true)
+            };
             (entry.view.sort_order, row)
         });
         let rejected = self.snapshot.rejected_views.iter().map(|rejected| {

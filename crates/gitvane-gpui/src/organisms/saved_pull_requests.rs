@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_button, action_click, icon_sized, muted_text,
-    text_action, text_input, toggle,
+    ActionHandler, IconName, IconSize, action_button, action_click, count_badge, icon_sized,
+    muted_text, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,8 +20,8 @@ use crate::element_ids::{
     saved_clause_option_id, saved_invalid_clause_id, saved_row_action_id, saved_row_selector,
 };
 use crate::model::{
-    Clause, ClauseField, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow,
-    ViewEditor, ViewMove,
+    Clause, ClauseField, InvalidClause, InvalidLabel, SavedAction, SavedField, SavedKind,
+    SavedPullRequests, SavedRow, ViewEditor, ViewMove,
 };
 use crate::molecules::{
     DropdownAlign, FIELD_MIN_HEIGHT_PX, action_row, dropdown_host, label_actions_row,
@@ -33,6 +33,8 @@ use crate::theme;
 const RAW_MIN_HEIGHT_PX: f32 = 72.0;
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
 const INVALID_CLAUSE_PART: &str = "remove";
+const INVALID_CLAUSE_REPAIR_PART: &str = "repair";
+const INVALID_CLAUSE_VALUE_PART: &str = "value";
 const FILTER_POPOVER_MIN_HEIGHT_PX: f32 = 420.0;
 
 pub type SavedHandler = ActionHandler<SavedAction>;
@@ -132,6 +134,7 @@ fn saved_row(kind: SavedKind, row: &SavedRow, active: bool, on_action: &SavedHan
     }
     actions.push((SavedAction::AskDelete(kind, row.id.clone()), copy::SAVED_DELETE));
     let id = row.id.clone();
+    let count = row.count.clone().map(count_badge);
     let palette = theme::palette();
     let (marker, tone) = if row.rejected {
         (IconName::TriangleAlert, palette.warning)
@@ -158,6 +161,7 @@ fn saved_row(kind: SavedKind, row: &SavedRow, active: bool, on_action: &SavedHan
             .flex_1()
             .min_w_0(),
         )
+        .children(count)
 }
 
 fn saved_list(kind: SavedKind, saved: &SavedPullRequests, on_action: &SavedHandler) -> Div {
@@ -335,19 +339,56 @@ fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHand
         ))
 }
 
-fn invalid_clause_row(index: usize, clause: &str, on_action: &SavedHandler) -> Div {
+fn invalid_clause_row(
+    index: usize,
+    clause: &InvalidClause,
+    focused: bool,
+    on_action: &SavedHandler,
+) -> Div {
+    let label = match &clause.label {
+        InvalidLabel::Field(name) => name.as_str(),
+        InvalidLabel::Unnamed => copy::SAVED_INVALID_CLAUSE,
+    };
+    let value_id = saved_invalid_clause_id(index, INVALID_CLAUSE_VALUE_PART);
     div()
         .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(div().flex_1().min_w_0().truncate().child(muted_text(clause.to_owned())))
-        .child(link(
-            saved_invalid_clause_id(index, INVALID_CLAUSE_PART),
-            copy::SAVED_REMOVE_INVALID,
-            true,
-            SavedAction::RemoveInvalid(index),
-            on_action,
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(div().flex_1().min_w_0().truncate().child(muted_text(label.to_owned())))
+                .child(link(
+                    saved_invalid_clause_id(index, INVALID_CLAUSE_REPAIR_PART),
+                    copy::SAVED_REPAIR_INVALID,
+                    true,
+                    SavedAction::RepairInvalid(index),
+                    on_action,
+                ))
+                .child(link(
+                    saved_invalid_clause_id(index, INVALID_CLAUSE_PART),
+                    copy::SAVED_REMOVE_INVALID,
+                    true,
+                    SavedAction::RemoveInvalid(index),
+                    on_action,
+                )),
+        )
+        .child(tagged(
+            text_input(
+                value_id.clone(),
+                &clause.json,
+                copy::SAVED_RAW_PLACEHOLDER,
+                focused,
+                FIELD_MIN_HEIGHT_PX,
+            )
+            .on_click(action_click(
+                on_action,
+                SavedAction::Focus(SavedField::InvalidClause(index)),
+            )),
+            &value_id,
         ))
 }
 
@@ -367,8 +408,9 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
             .child(muted_text(copy::SAVED_RAW_HELP)),
         None => builder(saved, editor, on_action),
     };
-    let preview =
-        editor.preview.map(|found| muted_text(copy::saved_preview(found.matched, found.truncated)));
+    let preview = editor
+        .current_preview()
+        .map(|found| muted_text(copy::saved_preview(found.matched, found.truncated)));
     div()
         .debug_selector(|| SAVED_EDITOR_SELECTOR.to_owned())
         .flex()
@@ -399,18 +441,21 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
             ],
             on_action,
         ))
-        .children(
-            editor
-                .invalid
-                .iter()
-                .enumerate()
-                .map(|(index, clause)| invalid_clause_row(index, clause, on_action)),
-        )
+        .children(editor.invalid.iter().enumerate().map(|(index, clause)| {
+            let focused = saved.focused() == Some(SavedField::InvalidClause(index));
+            invalid_clause_row(index, clause, focused, on_action)
+        }))
         .child(query)
         .children(preview)
         .child(button_row([
             button(SAVED_PREVIEW_ID, copy::SAVED_PREVIEW, true, SavedAction::Preview, on_action),
-            button(SAVED_EDITOR_SAVE_ID, copy::SAVED_SAVE, true, SavedAction::SaveView, on_action),
+            button(
+                SAVED_EDITOR_SAVE_ID,
+                copy::SAVED_SAVE,
+                editor.can_save(),
+                SavedAction::SaveView,
+                on_action,
+            ),
             button(
                 SAVED_EDITOR_CANCEL_ID,
                 copy::SAVED_CANCEL,

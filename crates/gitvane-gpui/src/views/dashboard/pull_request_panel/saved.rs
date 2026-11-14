@@ -113,6 +113,9 @@ impl PullRequestPanel {
             SavedAction::RemoveInvalid(index) => {
                 self.try_edit_view(cx, |editor| editor.remove_invalid(index));
             }
+            SavedAction::RepairInvalid(index) => {
+                self.try_edit_view(cx, |editor| editor.repair_invalid(index));
+            }
         }
         cx.notify();
     }
@@ -311,14 +314,16 @@ impl PullRequestPanel {
         };
         match self.saved.editor_required().and_then(|editor| editor.query()) {
             Ok(query) => {
-                let previewing = self.runtime.preview_view(account, query);
+                let previewing = self.runtime.preview_view(account, query.clone());
                 self.tracked(
                     copy::JOB_PREVIEWING_VIEW,
                     copy::SAVED_PREVIEW_FAILED,
                     previewing,
                     |panel, found, cx| {
-                        if let Err(error) =
-                            panel.saved.editor_required().map(|editor| editor.preview = Some(found))
+                        if let Err(error) = panel
+                            .saved
+                            .editor_required()
+                            .map(|editor| editor.record_preview(query, found))
                         {
                             panel.report_saved(copy::SAVED_PREVIEW_FAILED, &error, cx);
                         }

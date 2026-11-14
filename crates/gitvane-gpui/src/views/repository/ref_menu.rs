@@ -102,7 +102,7 @@ impl RepositoryView {
     }
 
     pub(super) fn ref_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let Some(sha) = self.graph_menu.clone() else {
+        let Some(sha) = self.graph_menu.clone().filter(|_| self.graph_menu_pinned) else {
             return false;
         };
         let step = match event.keystroke.key.as_str() {
@@ -119,6 +119,9 @@ impl RepositoryView {
             .iter()
             .map(|entry| entry.action != GraphRefAction::None)
             .collect();
+        if !enabled.contains(&true) {
+            return false;
+        }
         self.graph_menu_highlight.step(step, &enabled);
         cx.notify();
         true

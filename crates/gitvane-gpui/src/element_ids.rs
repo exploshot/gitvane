@@ -1293,6 +1293,7 @@ pub const WORKER_LAUNCH_SELECTOR: &str = "remote-worker-launch-control";
 pub const MODEL_TILE_CLAUDE_ID: &str = "model-tile-claude-code";
 pub const MODEL_TILE_CODEX_ID: &str = "model-tile-codex";
 pub const MODEL_CAPACITY_ID: &str = "model-capacity";
+pub const MODEL_COOLING_CAPACITY_ID: &str = "model-cooling-capacity";
 pub const MODEL_FORM_ID: &str = "model-provider-form";
 const MODEL_FIELD_PREFIX: &str = "model-field-";
 pub const MODEL_ADD_TOGGLE_ID: &str = "model-add-toggle";

@@ -803,6 +803,7 @@ fn effect_inputs<'a>(
         agent_status,
         repository: None,
         shortcuts: SHORTCUT_COUNT,
+        saved_tabs: None,
     }
 }
 
@@ -816,7 +817,8 @@ fn live_effect_has_one_line_per_global_row_of_each_category() {
         assert!(expected > 0, "{category:?}");
         assert_eq!(cards.len(), 1, "{category:?}");
         assert_eq!(cards[0].heading, copy::category_label(category));
-        assert_eq!(cards[0].lines.len(), expected, "{category:?}");
+        let session_lines = usize::from(matches!(category, SettingCategory::General));
+        assert_eq!(cards[0].lines.len(), expected + session_lines, "{category:?}");
         populated += cards[0].lines.len();
     }
     assert!(populated >= EFFECT_CATEGORIES.len());

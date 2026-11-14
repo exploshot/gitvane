@@ -175,7 +175,7 @@ pub use lane_geometry::{
     lane_x, level_y, node_shape, overflows, pass_through, spans,
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm};
-pub use live_effect::{EffectCard, EffectInputs, live_effect};
+pub use live_effect::{EffectCard, EffectInputs, SavedSession, live_effect};
 pub use local_pull_request_form::{
     LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
 };

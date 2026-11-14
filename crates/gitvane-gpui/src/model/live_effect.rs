@@ -8,7 +8,19 @@ use workspace_runtime::settings_document::SettingDisplay;
 use workspace_runtime::signing_rows::SigningKey;
 
 use crate::copy;
-use crate::model::{ManagedPage, ManagedState, SettingsModel, SettingsState};
+use crate::element_ids::{MODEL_CAPACITY_ID, MODEL_COOLING_CAPACITY_ID};
+use crate::model::engine::{BRANCH_ROW_ID, REPOSITORY_ROW_ID};
+use crate::model::{
+    ManagedDetail, ManagedPage, ManagedRow, ManagedState, SettingsModel, SettingsState,
+};
+
+const RESTORE_SESSION_KEY: &str = "general.restoreSessionOnLaunch";
+const STORAGE_ROW_TITLES: [&str; 4] = [
+    copy::STORAGE_GRAPH_ROWS,
+    copy::STORAGE_VIEW_ROWS,
+    copy::STORAGE_SETTINGS_ROWS,
+    copy::STORAGE_SESSION_ROWS,
+];
 
 const GENERIC_CATEGORIES: [SettingCategory; 6] = [
     SettingCategory::General,
@@ -18,6 +30,12 @@ const GENERIC_CATEGORIES: [SettingCategory; 6] = [
     SettingCategory::Sandboxing,
     SettingCategory::Worktrees,
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedSession {
+    Absent,
+    Tabs(usize),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectCard {
@@ -32,6 +50,26 @@ pub struct EffectInputs<'a> {
     pub agent_status: Option<&'a AgentSettingsStatus>,
     pub repository: Option<&'a Path>,
     pub shortcuts: usize,
+    pub saved_tabs: Option<SavedSession>,
+}
+
+fn missing(key: &'static str) -> Error {
+    Error::SettingsEdit { key, reason: SettingsEditRejection::StoredValueMissing }
+}
+
+fn row_detail<'a>(rows: &'a [ManagedRow], id: &'static str) -> Result<&'a ManagedDetail> {
+    rows.iter().find(|row| row.id == id).map(|row| &row.detail).ok_or(missing(id))
+}
+
+fn row_text(rows: &[ManagedRow], id: &'static str) -> Result<String> {
+    match row_detail(rows, id)? {
+        ManagedDetail::Text(text) => Ok(text.clone()),
+        ManagedDetail::Unset => Err(mismatch(id)),
+    }
+}
+
+fn row_line(rows: &[ManagedRow], id: &'static str) -> Result<String> {
+    row_text(rows, id).map(|text| copy::effect_line(id, &text))
 }
 
 fn mismatch(key: &'static str) -> Error {
@@ -58,6 +96,18 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
                 .map(|text| copy::effect_line(row.descriptor.label, &text))
         })
         .collect()
+}
+
+fn session_effect(inputs: &EffectInputs<'_>) -> Result<Option<String>> {
+    let restore = inputs.model.display(RESTORE_SESSION_KEY).ok_or(missing(RESTORE_SESSION_KEY))?;
+    match (restore, inputs.saved_tabs) {
+        (SettingDisplay::Toggle(false), _) => Ok(Some(copy::EFFECT_SESSION_OFF.to_owned())),
+        (SettingDisplay::Toggle(true), Some(session)) => {
+            Ok(Some(copy::effect_session_tabs(session)))
+        }
+        (SettingDisplay::Toggle(true), None) => Ok(None),
+        _ => Err(mismatch(RESTORE_SESSION_KEY)),
+    }
 }
 
 fn signing_lines(model: &SettingsModel) -> Result<Vec<String>> {
@@ -93,6 +143,11 @@ fn sandbox_lines(inputs: &EffectInputs<'_>) -> Result<Vec<String>> {
 fn category_card(inputs: &EffectInputs<'_>, category: SettingCategory) -> Result<EffectCard> {
     let lines = match category {
         SettingCategory::Sandboxing => sandbox_lines(inputs)?,
+        SettingCategory::General => {
+            let mut lines = category_lines(inputs.model, category)?;
+            lines.extend(session_effect(inputs)?);
+            lines
+        }
         _ => category_lines(inputs.model, category)?,
     };
     Ok(EffectCard { heading: copy::category_label(category), lines })
@@ -113,32 +168,70 @@ fn category_cards(inputs: &EffectInputs<'_>, category: SettingCategory) -> Resul
     }
 }
 
+fn engine_lines(inputs: &EffectInputs<'_>, state: &ManagedState) -> Result<Vec<String>> {
+    let scope = copy::EFFECT_ENGINE_SCOPE.to_owned();
+    match (inputs.repository, state) {
+        (None, _) => Ok(vec![copy::EFFECT_ENGINE_NO_REPOSITORY.to_owned()]),
+        (Some(_), ManagedState::Loading) => Ok(vec![copy::EFFECT_BRANCH_LOADING.to_owned(), scope]),
+        (Some(_), ManagedState::Failed) => Ok(vec![scope]),
+        (Some(_), ManagedState::Loaded(rows)) => {
+            let branch = match row_detail(rows, BRANCH_ROW_ID)? {
+                ManagedDetail::Text(name) => name.clone(),
+                ManagedDetail::Unset => copy::EFFECT_DETACHED.to_owned(),
+            };
+            Ok(vec![row_text(rows, REPOSITORY_ROW_ID)?, branch, scope])
+        }
+    }
+}
+
+fn storage_cards(rows: &[ManagedRow]) -> Result<Vec<EffectCard>> {
+    let mut lines = STORAGE_ROW_TITLES
+        .into_iter()
+        .map(|title| row_line(rows, title))
+        .collect::<Result<Vec<_>>>()?;
+    lines.push(copy::EFFECT_STORE_SNAPSHOT.to_owned());
+    Ok(vec![
+        EffectCard {
+            heading: copy::EFFECT_APPLICATION,
+            lines: vec![row_text(rows, copy::ABOUT_NAME)?, row_text(rows, copy::ABOUT_VERSION)?],
+        },
+        EffectCard { heading: copy::EFFECT_STORE_RECORDS, lines },
+        EffectCard { heading: copy::EFFECT_DISK, lines: vec![copy::EFFECT_DISK_REASON.to_owned()] },
+    ])
+}
+
 fn page_cards(
     inputs: &EffectInputs<'_>,
     page: ManagedPage,
     state: &ManagedState,
-) -> Vec<EffectCard> {
+) -> Result<Vec<EffectCard>> {
     match (page, state) {
-        (ManagedPage::GitAccounts, ManagedState::Loaded(rows)) => vec![EffectCard {
+        (ManagedPage::GitAccounts, ManagedState::Loaded(rows)) => Ok(vec![EffectCard {
             heading: copy::page_label(page),
             lines: vec![rows.len().to_string()],
-        }],
-        (ManagedPage::EngineRemotes, _) => vec![EffectCard {
-            heading: copy::page_label(page),
-            lines: match inputs.repository {
-                Some(path) => {
-                    vec![path.display().to_string(), copy::EFFECT_ENGINE_SCOPE.to_owned()]
-                }
-                None => vec![copy::EFFECT_ENGINE_NO_REPOSITORY.to_owned()],
-            },
-        }],
-        _ => Vec::new(),
+        }]),
+        (ManagedPage::ModelProviders, ManagedState::Loaded(rows)) => Ok(vec![EffectCard {
+            heading: copy::MODEL_AVAILABLE_CAPACITY,
+            lines: vec![
+                row_text(rows, MODEL_CAPACITY_ID)?,
+                copy::effect_line(
+                    copy::MODEL_COOLING_CAPACITY,
+                    &row_text(rows, MODEL_COOLING_CAPACITY_ID)?,
+                ),
+            ],
+        }]),
+        (ManagedPage::EngineRemotes, _) => Ok(vec![EffectCard {
+            heading: copy::SIGNING_EFFECTIVE_GROUP,
+            lines: engine_lines(inputs, state)?,
+        }]),
+        (ManagedPage::About, ManagedState::Loaded(rows)) => storage_cards(rows),
+        _ => Ok(Vec::new()),
     }
 }
 
 pub fn live_effect(inputs: &EffectInputs<'_>) -> Result<Vec<EffectCard>> {
     if let Some((page, state)) = inputs.managed {
-        return Ok(page_cards(inputs, page, state));
+        return page_cards(inputs, page, state);
     }
     match (inputs.model.state(), inputs.selected) {
         (SettingsState::Loaded(_), Some(category)) => category_cards(inputs, category),

@@ -14,9 +14,9 @@ use crate::copy;
 const CONSENT_ROW_PREFIX: &str = "engine-consent-";
 const REMOTE_ROW_PREFIX: &str = "engine-remote-";
 const UPDATE_ROW_PREFIX: &str = "engine-update-";
-const REPOSITORY_ROW_ID: &str = "engine-repository";
+pub(super) const REPOSITORY_ROW_ID: &str = "engine-repository";
 const PATH_ROW_ID: &str = "engine-path";
-const BRANCH_ROW_ID: &str = "engine-branch";
+pub(super) const BRANCH_ROW_ID: &str = "engine-branch";
 
 fn consent_detail(grant: &RemoteDeploymentConsentGrant) -> Result<String> {
     let granted = DateTime::from_timestamp(grant.granted_at_unix_seconds, 0).ok_or_else(|| {

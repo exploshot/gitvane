@@ -1,6 +1,5 @@
 use shared_types::account_registry::AccountToolKind;
 
-pub const MODEL_CAPACITY_TITLE: &str = "Capacity";
 pub const MODEL_CLAUDE_NAME: &str = "Claude Code";
 pub const MODEL_CODEX_NAME: &str = "Codex";
 pub const MODEL_CLAUDE_DESCRIPTION: &str = "Use your Claude Pro or Max subscription";

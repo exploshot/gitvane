@@ -36,6 +36,7 @@ const PULL_REQUEST_ACCOUNT_MISSING: &str = "the stack pull request account is no
 pub struct StackPanelData {
     pub listing: StackListing,
     pub operations: Vec<StackOperation>,
+    pub recoverable_operations: Vec<StackOperation>,
     pub selected: Option<Stack>,
     pub summaries: Vec<StackBranchSummary>,
     pub reconciliations: Vec<StackReconciliation>,
@@ -59,6 +60,28 @@ fn job() -> JobId {
     JobId { query_key: STACK_PANEL_JOB_KEY.to_owned(), sequence: 0 }
 }
 
+async fn read_recoverable_operations(
+    store: &store::SqlStore,
+    identity: PathBuf,
+    path: PathBuf,
+    incomplete: &[StackOperation],
+) -> Result<Vec<StackOperation>> {
+    let candidates = stack_commands::list_recoverable_stack_operation_candidates_impl(
+        &STACK_SERVICES,
+        store,
+        identity,
+    )
+    .await?;
+    let recoverable = run_blocking(STACK_PANEL_READ, move || {
+        stack_commands::filter_recoverable_stack_operations_impl(&path, candidates)
+    })
+    .await?;
+    Ok(recoverable
+        .into_iter()
+        .filter(|operation| !incomplete.iter().any(|open| open.id == operation.id))
+        .collect())
+}
+
 pub async fn read_stack_panel(
     session: &DashboardSession,
     path: PathBuf,
@@ -80,6 +103,8 @@ pub async fn read_stack_panel(
         identity.clone(),
     )
     .await?;
+    let recoverable_operations =
+        read_recoverable_operations(&store, identity.clone(), path.clone(), &operations).await?;
     let Some(selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
         let listing_store = std::sync::Arc::clone(&store);
         let restore_points = run_blocking(STACK_PANEL_READ, move || {
@@ -93,6 +118,7 @@ pub async fn read_stack_panel(
         return Ok(StackPanelData {
             listing,
             operations,
+            recoverable_operations,
             selected: None,
             summaries: Vec::new(),
             reconciliations: Vec::new(),
@@ -123,6 +149,7 @@ pub async fn read_stack_panel(
     Ok(StackPanelData {
         listing,
         operations,
+        recoverable_operations,
         selected: Some(selected),
         summaries,
         reconciliations,

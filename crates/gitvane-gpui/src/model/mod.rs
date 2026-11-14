@@ -64,6 +64,7 @@ mod source_dialog;
 mod source_edit;
 mod stack;
 mod stack_lanes;
+mod stack_operation;
 mod summary;
 mod tab_drag;
 mod tab_model;

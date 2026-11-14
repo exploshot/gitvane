@@ -16,6 +16,8 @@ pub const CLONE_TARGET_REMOTE: &str = "Remote";
 pub const CLONE_REMOTE_NO_SESSION: &str = "Connect to a remote host to clone on it.";
 pub const CLONE_REMOTE_CONNECT: &str = "Connect";
 pub const REMOTE_SESSIONS_FAILED: &str = "Could not read the remote sessions.";
+pub const CLONE_DESTINATION_MISMATCH: &str =
+    "Remote clone destination differs from the requested one.";
 pub const CLONE_CANCEL_FAILED: &str = "Could not cancel the clone.";
 pub const CLONE_START_FAILED: &str = "Could not start the clone.";
 pub const CLONE_PROGRESS_LOST: &str = "Clone progress notifications unavailable.";

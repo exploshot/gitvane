@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use providers_remote::ClientCloneProgress;
 use shared_errors::{Error, RemoteConnectError, Result};
@@ -41,10 +41,12 @@ const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
 const TASK_ID_ENTROPY_BYTES: usize = 16;
 const OUTPUT_STATE: &str = "remote worker output";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
+const CLONE_DESTINATION_MISMATCH: &str = "remote clone destination differs from the requested one";
 const CLONE_PROGRESS_OVERFLOW: &str =
     "remote clone progress overflowed before the job id was known";
 pub const MAX_CLONE_PROGRESS_SUBSCRIBERS: usize = 8;
 pub const MAX_PENDING_CLONE_FRAMES: usize = 256;
+const TERMINAL_RESERVED_SLOTS: usize = 1;
 
 pub type SessionFuture<'a, T> =
     Pin<Box<dyn Future<Output = std::result::Result<T, RemoteConnectError>> + Send + 'a>>;
@@ -76,11 +78,17 @@ pub async fn start_session_clone(
     request: RemoteCloneRequest,
 ) -> Result<SessionClone> {
     let updates = session.subscribe_clone_progress()?;
+    let requested = request.destination().clone();
     let start =
         start_remote_clone_impl(request, |operation| session.request(endpoint.clone(), operation))
             .await
             .map_err(crate::live_jobs::clone_failure)?;
-    match updates.bind(start.job_id.clone()) {
+    let bound = if start.destination == requested {
+        updates.bind(start.job_id.clone())
+    } else {
+        Err(Error::RemoteTransport { reason: CLONE_DESTINATION_MISMATCH })
+    };
+    match bound {
         Ok(()) => Ok(SessionClone { start, updates }),
         Err(error) => Err(match cancel_session_clone(session, endpoint, &start.job_id).await {
             Ok(_) => error,
@@ -187,12 +195,18 @@ impl CloneSubscriber {
                 true
             }
             CloneRoute::Job(job) if *job != frame.job_id => true,
-            CloneRoute::Job(_) => match self.sender.try_send(frame.update.clone()) {
-                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => !frame.update.is_terminal(),
-                Err(mpsc::error::TrySendError::Closed(_)) => false,
-            },
+            CloneRoute::Job(_) => {
+                send_clone_update(&self.sender, frame.update.clone()) && !frame.update.is_terminal()
+            }
         }
     }
+}
+
+fn send_clone_update(sender: &mpsc::Sender<CloneJobUpdate>, update: CloneJobUpdate) -> bool {
+    if !update.is_terminal() && sender.capacity() <= TERMINAL_RESERVED_SLOTS {
+        return true;
+    }
+    !matches!(sender.try_send(update), Err(mpsc::error::TrySendError::Closed(_)))
 }
 
 #[derive(Default)]
@@ -239,10 +253,9 @@ impl CloneSubscribers {
         let mut finished = false;
         for frame in frames.into_iter().filter(|frame| frame.job_id == job) {
             finished |= frame.update.is_terminal();
-            subscriber
-                .sender
-                .try_send(frame.update)
-                .map_err(|_| Error::RemoteTransport { reason: CLONE_PROGRESS_OVERFLOW })?;
+            if !send_clone_update(&subscriber.sender, frame.update) {
+                return Err(Error::RemoteSessionUnavailable);
+            }
         }
         if finished {
             self.subscribers.retain(|subscriber| subscriber.id != id);
@@ -273,13 +286,16 @@ fn clone_subscribers(shared: &Mutex<CloneSubscribers>) -> MutexGuard<'_, CloneSu
 
 pub struct CloneProgressReceiver {
     id: u64,
-    router: Arc<Mutex<CloneSubscribers>>,
+    router: Weak<Mutex<CloneSubscribers>>,
     updates: mpsc::Receiver<CloneJobUpdate>,
 }
 
 impl CloneProgressReceiver {
     fn bind(&self, job: RemoteCloneJobId) -> Result<()> {
-        clone_subscribers(&self.router).bind(self.id, job)
+        match self.router.upgrade() {
+            Some(router) => clone_subscribers(&router).bind(self.id, job),
+            None => Err(Error::RemoteSessionUnavailable),
+        }
     }
 
     pub async fn recv(&mut self) -> Option<CloneJobUpdate> {
@@ -289,7 +305,9 @@ impl CloneProgressReceiver {
 
 impl Drop for CloneProgressReceiver {
     fn drop(&mut self) {
-        clone_subscribers(&self.router).release(self.id);
+        if let Some(router) = self.router.upgrade() {
+            clone_subscribers(&router).release(self.id);
+        }
     }
 }
 
@@ -423,7 +441,7 @@ impl RemoteSession for HeadlessSession {
 
     fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver> {
         let (id, updates) = clone_subscribers(&self.clone_subscribers).subscribe()?;
-        Ok(CloneProgressReceiver { id, router: Arc::clone(&self.clone_subscribers), updates })
+        Ok(CloneProgressReceiver { id, router: Arc::downgrade(&self.clone_subscribers), updates })
     }
 }
 

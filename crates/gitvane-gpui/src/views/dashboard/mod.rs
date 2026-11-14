@@ -47,8 +47,6 @@ use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RuntimeFuture};
 use crate::theme;
 
-const CLONE_DESTINATION_MISMATCH: &str = "remote clone destination differs from the requested one";
-
 pub use consent::{ConsentDialog, ConsentOutcome};
 pub use pull_request_panel::{AccountsRestored, PullRequestPanel};
 
@@ -325,7 +323,9 @@ impl DashboardView {
                 let canceller = clone_cancel(&messages, move || {
                     Some(cancelling.cancel_clone(outcome.job_id.clone()))
                 });
-                let id = start_clone_job(&jobs, canceller, cx);
+                let id = jobs.update(cx, |jobs, cx| {
+                    jobs.start_cancellable(copy::JOB_CLONING, canceller, cx)
+                });
                 let outcome =
                     follow_clone(&jobs, &messages, id, async || updates.recv().await, cx).await;
                 finish_clone(&this, &runtime, &messages, &jobs, outcome, cx).await;
@@ -365,12 +365,22 @@ impl DashboardView {
             Ok(SessionClone { start, mut updates }) => {
                 *started_job.borrow_mut() = Some(start.job_id.clone());
                 if cancel_early.get() {
-                    cancel_remote_clone(&remote, &endpoint, &start.job_id, &messages, cx).await;
+                    report_clone_cancel(
+                        remote.cancel_clone(&endpoint, start.job_id.clone()),
+                        &messages,
+                        cx,
+                    )
+                    .await;
                 }
                 let completion =
                     follow_clone(&jobs, &messages, id, async || updates.recv().await, cx).await;
                 if completion.is_none() {
-                    cancel_remote_clone(&remote, &endpoint, &start.job_id, &messages, cx).await;
+                    report_clone_cancel(
+                        remote.cancel_clone(&endpoint, start.job_id.clone()),
+                        &messages,
+                        cx,
+                    )
+                    .await;
                 }
                 finish_remote_clone(
                     &this,
@@ -615,25 +625,10 @@ fn clone_cancel(
         };
         let messages = messages.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            if let Err(error) = cancelling.await {
-                deliver_from_task(
-                    &messages,
-                    copy::CLONE_CANCEL_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                );
-            }
+            report_clone_cancel(cancelling, &messages, cx).await;
         })
         .detach();
     })
-}
-
-fn start_clone_job(
-    jobs: &Entity<BackgroundJobs>,
-    canceller: JobCanceller,
-    cx: &mut AsyncApp,
-) -> u64 {
-    jobs.update(cx, |jobs, cx| jobs.start_cancellable(copy::JOB_CLONING, canceller, cx))
 }
 
 fn settle_clone_job(
@@ -648,14 +643,12 @@ fn settle_clone_job(
     }
 }
 
-async fn cancel_remote_clone(
-    remote: &RemoteRuntime,
-    endpoint: &str,
-    job_id: &RemoteCloneJobId,
+async fn report_clone_cancel(
+    cancelling: RuntimeFuture<CloneCancelOutcome>,
     messages: &Entity<MessageCentre>,
     cx: &mut AsyncApp,
 ) {
-    if let Err(error) = remote.cancel_clone(endpoint, job_id.clone()).await {
+    if let Err(error) = cancelling.await {
         deliver_from_task(messages, copy::CLONE_CANCEL_FAILED, Some(error.to_string()), cx);
     }
 }
@@ -738,7 +731,7 @@ fn cloned_repository_uri(
     reported: &CloneDestination,
 ) -> Result<String> {
     if requested != reported {
-        return Err(Error::RemoteTransport { reason: CLONE_DESTINATION_MISMATCH });
+        return Err(Error::RemoteTransport { reason: copy::CLONE_DESTINATION_MISMATCH });
     }
     let location = remote.location(endpoint)?;
     cloned_remote_uri(&location.host, location.port, location.user.as_deref(), requested)

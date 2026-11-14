@@ -1386,6 +1386,11 @@ pub(crate) fn with_read_repository<T>(
             .map_err(|error| git_err(OPEN_OPERATION, error))?
             .refresh()
             .map_err(|error| git_err(OPEN_OPERATION, error))?;
+        repository
+            .index()
+            .map_err(|error| git_err(INDEX_OPERATION, error))?
+            .read(false)
+            .map_err(|error| git_err(INDEX_OPERATION, error))?;
         operation(&repository)
     })
 }

@@ -96,6 +96,46 @@ pub enum SettingsState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsGroup {
+    Application,
+    Git,
+    Connections,
+    Orchestration,
+    System,
+}
+
+impl SettingsGroup {
+    pub const ALL: [Self; 5] =
+        [Self::Application, Self::Git, Self::Connections, Self::Orchestration, Self::System];
+
+    pub const fn of_category(category: SettingCategory) -> Self {
+        match category {
+            SettingCategory::General | SettingCategory::Appearance | SettingCategory::Keyboard => {
+                Self::Application
+            }
+            SettingCategory::Git
+            | SettingCategory::PullRequests
+            | SettingCategory::Review
+            | SettingCategory::Dependencies
+            | SettingCategory::Worktrees => Self::Git,
+            SettingCategory::Agents | SettingCategory::Sandboxing => Self::Orchestration,
+            SettingCategory::Performance => Self::System,
+        }
+    }
+
+    pub const fn of_page(page: ManagedPage) -> Self {
+        match page {
+            ManagedPage::EngineRemotes => Self::Git,
+            ManagedPage::GitAccounts => Self::Connections,
+            ManagedPage::ModelProviders | ManagedPage::GuestImage | ManagedPage::UserLayers => {
+                Self::Orchestration
+            }
+            ManagedPage::About => Self::System,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CategoryEntry {
     pub category: SettingCategory,
     pub count: usize,

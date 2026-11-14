@@ -50,7 +50,8 @@ use crate::molecules::{
 };
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_live_effect,
-    settings_page, settings_shell, settings_tree, signing_row,
+    settings_page, settings_section, settings_shell, settings_tree, signing_effective_group,
+    signing_row,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
@@ -1173,9 +1174,25 @@ impl SettingsView {
         settings_live_effect(&cards)
     }
 
+    fn section_page(&self, page: &SettingsPage, body: impl IntoElement) -> AnyElement {
+        match (self.managed_page(), page.selected) {
+            (Some(managed), _) => settings_page(settings_section(
+                copy::page_label(managed),
+                copy::page_description(managed),
+                body,
+            )),
+            (None, Some(category)) => settings_page(settings_section(
+                copy::category_label(category),
+                copy::category_description(category),
+                body,
+            )),
+            (None, None) => settings_page(body),
+        }
+    }
+
     fn render_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         if let Some(state) = self.managed_state() {
-            return settings_page(self.managed_body(state, cx));
+            return self.section_page(page, self.managed_body(state, cx));
         }
         let scope = self.model.scope();
         let body =
@@ -1212,6 +1229,9 @@ impl SettingsView {
                                 signing_row(row, state(row.key.config_key()), &handlers)
                             }),
                         )
+                        .children((!page.signing.is_empty()).then(|| {
+                            signing_effective_group(&page.signing, self.repository.is_some())
+                        }))
                         .children(self.agent_status_group(cx))
                         .children(self.danger_zone(cx))
                         .children(
@@ -1220,7 +1240,7 @@ impl SettingsView {
                         )
                 }
             };
-        settings_page(body)
+        self.section_page(page, body)
     }
 }
 

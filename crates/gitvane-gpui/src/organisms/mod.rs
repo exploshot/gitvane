@@ -122,10 +122,11 @@ pub use saved_pull_requests::{
     SavedHandler, SavedPanelView, filter_popover, saved_pull_requests_panel,
 };
 pub use setting_row::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,
+    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_effective_group,
+    signing_row,
 };
 pub use settings_live_effect::settings_live_effect;
-pub use settings_shell::{settings_page, settings_shell};
+pub use settings_shell::{settings_page, settings_section, settings_shell};
 pub use settings_tree::{settings_tree, settings_tree_frame, settings_tree_row};
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;

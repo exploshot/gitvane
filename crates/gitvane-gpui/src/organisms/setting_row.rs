@@ -211,11 +211,7 @@ pub fn setting_row(
         .children(origin_badge(row, scope));
     settings_row_frame(
         setting_row_selector(key),
-        [
-            title.into_any_element(),
-            muted_text(row.descriptor.description).into_any_element(),
-            muted_text(key).into_any_element(),
-        ],
+        [title.into_any_element(), muted_text(row.descriptor.description).into_any_element()],
         [control(key, &row.display, state, handlers).into_any_element()]
             .into_iter()
             .chain(reset.map(IntoElement::into_any_element)),
@@ -229,14 +225,28 @@ pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingR
         [
             section_title(copy::signing_label(row.key)).into_any_element(),
             muted_text(copy::signing_description(row.key)).into_any_element(),
-            muted_text(key).into_any_element(),
-        ]
-        .into_iter()
-        .chain(
-            row.effective
-                .as_ref()
-                .map(|effective| muted_text(copy::signing_effective(effective)).into_any_element()),
-        ),
+        ],
         [control(key, &row.display, state, handlers).into_any_element()],
     )
+}
+
+pub fn signing_effective_group(rows: &[&SigningRow], has_repository: bool) -> Div {
+    let lines: Vec<Div> = if has_repository {
+        rows.iter()
+            .filter_map(|row| {
+                row.effective
+                    .as_ref()
+                    .map(|effective| muted_text(copy::signing_effective(row.key, effective)))
+            })
+            .collect()
+    } else {
+        vec![muted_text(copy::SIGNING_NO_REPOSITORY)]
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .py_3()
+        .child(section_title(copy::SIGNING_EFFECTIVE_GROUP))
+        .children(lines)
 }

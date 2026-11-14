@@ -17,6 +17,19 @@ pub fn settings_page(body: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
+pub fn settings_section(
+    title: &'static str,
+    description: &'static str,
+    body: impl IntoElement,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().flex().flex_col().child(heading(title)).child(muted_text(description)))
+        .child(body)
+}
+
 pub fn settings_shell(
     title: &'static str,
     subtitle: Option<SharedString>,

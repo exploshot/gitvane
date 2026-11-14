@@ -121,6 +121,11 @@ pub const SUBMODULE_NO_URL: &str = "No URL declared";
 pub const SUBMODULE_URL_SANITISED: &str = "Sanitized for display";
 pub const SUBMODULE_NO_STAGE: &str = "No stage recorded";
 pub const SUBMODULE_DECLARED_NAME: &str = "Declared name";
+
+pub fn declared_name(name: &str) -> String {
+    format!("{SUBMODULE_DECLARED_NAME}: {name}")
+}
+
 pub const SUBMODULE_INSPECTION_NOTE: &str = "Inspection only \u{b7} active workspace unchanged";
 pub const SUBMODULE_SCHEME_HTTPS: &str = "HTTPS";
 pub const SUBMODULE_SCHEME_HTTP: &str = "HTTP";

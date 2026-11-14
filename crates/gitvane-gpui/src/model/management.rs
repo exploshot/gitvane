@@ -199,7 +199,7 @@ pub struct ManagementRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectorField {
     pub label: &'static str,
-    pub text: String,
+    pub value: String,
     pub copy: Option<String>,
 }
 
@@ -488,8 +488,38 @@ impl ManagementModel {
         }
     }
 
-    pub fn set_submodules(&mut self, listing: Listing<SubmoduleListing>) {
+    pub fn set_submodules(&mut self, listing: Listing<SubmoduleListing>) -> Option<usize> {
         self.submodules = Some(listing);
+        let inspected = self.inspection.as_ref()?;
+        let live = self.submodules.as_ref().and_then(Listing::listed).and_then(|listing| {
+            listing.entries.iter().position(|entry| entry.path == inspected.entry.path)
+        });
+        let Some(index) = live else {
+            self.inspection = None;
+            return None;
+        };
+        let current = self.submodule_entry(index)?;
+        if *current == inspected.entry {
+            return None;
+        }
+        self.inspection = None;
+        Some(index)
+    }
+
+    fn submodule_entry(&self, index: usize) -> Option<&SubmoduleEntry> {
+        self.submodules.as_ref()?.listed()?.entries.get(index)
+    }
+
+    fn inspected(&self) -> Option<(usize, &SubmoduleEntry, &SubmoduleCheckout)> {
+        let inspection = self.inspection.as_ref()?;
+        let index = self
+            .submodules
+            .as_ref()?
+            .listed()?
+            .entries
+            .iter()
+            .position(|entry| entry.path == inspection.entry.path)?;
+        Some((index, self.submodule_entry(index)?, &inspection.checkout))
     }
 
     pub fn set_inspection(&mut self, inspection: SubmoduleInspection) {
@@ -501,19 +531,13 @@ impl ManagementModel {
     }
 
     pub fn submodule_inspector(&self) -> Option<SubmoduleInspectorView> {
-        let inspection = self.inspection.as_ref()?;
-        let index = self
-            .submodules
-            .as_ref()?
-            .listed()?
-            .entries
-            .iter()
-            .position(|entry| entry.path == inspection.entry.path)?;
-        Some(inspector_view(index, inspection))
+        let (index, entry, checkout) = self.inspected()?;
+        Some(inspector_view(index, entry, checkout))
     }
 
     pub fn inspector_copy(&self, field: usize) -> Option<String> {
-        self.submodule_inspector()?.fields.into_iter().nth(field)?.copy
+        let (_, entry, checkout) = self.inspected()?;
+        inspector_fields(entry, checkout).into_iter().nth(field)?.copy
     }
 
     pub fn set_subtrees(&mut self, listing: Listing<SubtreeListing>) {
@@ -1583,22 +1607,24 @@ fn presence_line(presence: &SubmodulePresence) -> &'static str {
 }
 
 fn pin_line(pin: &SubmodulePin) -> String {
-    match pin {
-        SubmodulePin::Pinned { oid } => format!("{} {}", copy::PIN_PINNED, short_oid(oid)),
-        SubmodulePin::Absent | SubmodulePin::Unborn => copy::PIN_ABSENT.to_owned(),
-        SubmodulePin::NotGitlink => copy::PIN_NOT_GITLINK.to_owned(),
-        SubmodulePin::Unavailable => copy::PIN_UNAVAILABLE.to_owned(),
-    }
+    field_line(pin_field("", pin))
 }
 
 fn index_pin_line(pin: &SubmoduleIndexPin) -> Option<String> {
     match pin {
-        SubmoduleIndexPin::Staged { oid } => {
-            Some(format!("{} {}", copy::PIN_PINNED, short_oid(oid)))
-        }
-        SubmoduleIndexPin::Conflicted { .. } => Some(copy::PIN_CONFLICTED.to_owned()),
-        SubmoduleIndexPin::Unavailable => Some(copy::PIN_UNAVAILABLE.to_owned()),
         SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink => None,
+        SubmoduleIndexPin::Staged { .. }
+        | SubmoduleIndexPin::Conflicted { .. }
+        | SubmoduleIndexPin::Unavailable => {
+            index_pin_fields(pin).into_iter().next().map(field_line)
+        }
+    }
+}
+
+fn field_line(field: InspectorField) -> String {
+    match field.copy {
+        Some(_) => format!("{} {}", copy::PIN_PINNED, field.value),
+        None => field.value,
     }
 }
 
@@ -1639,11 +1665,11 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
 }
 
 fn plain_field(label: &'static str, text: impl Into<String>) -> InspectorField {
-    InspectorField { label, text: text.into(), copy: None }
+    InspectorField { label, value: text.into(), copy: None }
 }
 
-fn oid_field(label: &'static str, text: String, oid: &str) -> InspectorField {
-    InspectorField { label, text, copy: Some(oid.to_owned()) }
+fn oid_field(label: &'static str, value: String, oid: &str) -> InspectorField {
+    InspectorField { label, value, copy: Some(oid.to_owned()) }
 }
 
 fn pin_field(label: &'static str, pin: &SubmodulePin) -> InspectorField {
@@ -1755,16 +1781,17 @@ fn checkout_fields(checkout: &SubmoduleCheckout) -> Vec<InspectorField> {
 
 fn inspector_actions(
     index: usize,
-    inspection: &SubmoduleInspection,
+    entry: &SubmoduleEntry,
+    checkout: &SubmoduleCheckout,
 ) -> Vec<(ManagementAction, &'static str)> {
-    let (uninitialised, present, removable) = match inspection.entry.presence {
+    let (uninitialised, present, removable) = match entry.presence {
         SubmodulePresence::Missing | SubmodulePresence::Empty => (true, false, true),
         SubmodulePresence::Present => (false, true, true),
         SubmodulePresence::NotARepository | SubmodulePresence::Refused { .. } => {
             (false, false, false)
         }
     };
-    let openable = matches!(inspection.checkout, SubmoduleCheckout::Available { .. });
+    let openable = matches!(checkout, SubmoduleCheckout::Available { .. });
     [
         uninitialised.then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT)),
         present.then_some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
@@ -1777,26 +1804,29 @@ fn inspector_actions(
     .collect()
 }
 
-fn inspector_view(index: usize, inspection: &SubmoduleInspection) -> SubmoduleInspectorView {
-    let entry = &inspection.entry;
+fn inspector_fields(entry: &SubmoduleEntry, checkout: &SubmoduleCheckout) -> Vec<InspectorField> {
+    [url_field(&entry.metadata), pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, &entry.head_pin)]
+        .into_iter()
+        .chain(index_pin_fields(&entry.index_pin))
+        .chain([plain_field(copy::SUBMODULE_FIELD_PRESENCE, presence_line(&entry.presence))])
+        .chain(checkout_fields(checkout))
+        .collect()
+}
+
+fn inspector_view(
+    index: usize,
+    entry: &SubmoduleEntry,
+    checkout: &SubmoduleCheckout,
+) -> SubmoduleInspectorView {
     let subtitle = match &entry.metadata {
-        SubmoduleMetadata::Configured { name, .. } => {
-            format!("{}: {name}", copy::SUBMODULE_DECLARED_NAME)
-        }
+        SubmoduleMetadata::Configured { name, .. } => copy::declared_name(name),
         SubmoduleMetadata::Undeclared => copy::SUBMODULE_UNDECLARED.to_owned(),
     };
-    let fields =
-        [url_field(&entry.metadata), pin_field(copy::SUBMODULE_FIELD_HEAD_PIN, &entry.head_pin)]
-            .into_iter()
-            .chain(index_pin_fields(&entry.index_pin))
-            .chain([plain_field(copy::SUBMODULE_FIELD_PRESENCE, presence_line(&entry.presence))])
-            .chain(checkout_fields(&inspection.checkout))
-            .collect();
     SubmoduleInspectorView {
         path: entry.path.clone(),
         subtitle,
-        fields,
-        actions: inspector_actions(index, inspection),
+        fields: inspector_fields(entry, checkout),
+        actions: inspector_actions(index, entry, checkout),
     }
 }
 

@@ -28,6 +28,7 @@ mod hunk_header;
 mod image_compare;
 mod insight_charts;
 mod inspection_row;
+mod inspector_field_row;
 mod issue_hovercard;
 mod managed_row;
 mod menu_row;
@@ -68,7 +69,7 @@ pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_table, ci_slow_table};
 pub use code_search_hit::code_search_hit;
-pub use commit_hash::HashAction;
+pub use commit_hash::{HashAction, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{CommitHovercard, commit_hovercard};
 pub use commit_row::{
@@ -93,6 +94,7 @@ pub use insight_charts::{
     volume_segments,
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
+pub use inspector_field_row::inspector_field_row;
 pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use managed_row::managed_row;
 pub use menu_row::{ContextRequest, disabled_reason, menu_row, menu_separator, reason_menu_row};

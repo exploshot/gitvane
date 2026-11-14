@@ -15,7 +15,7 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab,
-    RepositorySettingsTab, RepositorySubview,
+    RepositorySettingsTab, RepositorySubview, SubtreeDraft,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -137,16 +137,12 @@ impl RepositoryView {
                     cx.write_to_clipboard(ClipboardItem::new_string(oid));
                 }
             }
-            ManagementAction::PullSubtree(index) => match self.management.draft_subtree(index) {
-                Ok(true) => cx.notify(),
-                Ok(false) => self.spawn_or_refuse(self.management.subtree_pull_plan(index), cx),
-                Err(refusal) => self.refuse_management(refusal.line(), cx),
-            },
-            ManagementAction::PushSubtree(index) => match self.management.draft_subtree(index) {
-                Ok(true) => cx.notify(),
-                Ok(false) => self.spawn_or_refuse(self.management.subtree_push_plan(index), cx),
-                Err(refusal) => self.refuse_management(refusal.line(), cx),
-            },
+            ManagementAction::PullSubtree(index) => {
+                self.act_on_subtree(SubtreeDraft::Pull(index), cx)
+            }
+            ManagementAction::PushSubtree(index) => {
+                self.act_on_subtree(SubtreeDraft::Push(index), cx)
+            }
             ManagementAction::RefreshSubmodules => self.reload(cx),
             ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
             ManagementAction::ToggleSubtreeForm => self.management.toggle_subtree_form(),
@@ -193,10 +189,18 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn act_on_subtree(&mut self, draft: SubtreeDraft, cx: &mut Context<Self>) {
+        match self.management.draft_subtree(draft) {
+            Ok(true) => cx.notify(),
+            Ok(false) => self.spawn_or_refuse(self.management.subtree_draft_plan(draft), cx),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
+    }
+
     fn copy_subtree_oid(&mut self, index: usize, last_sync: bool, cx: &mut Context<Self>) {
         match self.management.subtree_oid(index, last_sync) {
-            Some(oid) => cx.write_to_clipboard(ClipboardItem::new_string(oid)),
-            None => self.refuse_management(copy::REFUSAL_SUBTREE_INDEX, cx),
+            Ok(oid) => cx.write_to_clipboard(ClipboardItem::new_string(oid)),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
     }
 

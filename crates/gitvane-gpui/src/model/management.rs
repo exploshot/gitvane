@@ -223,6 +223,13 @@ pub enum ManagementBody {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtreeDraft {
+    Add,
+    Pull(usize),
+    Push(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagementRefusal {
     EmptyName,
     InvalidName,
@@ -230,6 +237,7 @@ pub enum ManagementRefusal {
     NoParent,
     NoSubtreeRemote,
     SubtreeIndex,
+    NoSplitCommit,
     SubtreeSpec,
     PushBranchRequired,
     RemoteSpec,
@@ -247,6 +255,7 @@ impl ManagementRefusal {
             Self::NoParent => copy::REFUSAL_NO_PARENT,
             Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
             Self::SubtreeIndex => copy::REFUSAL_SUBTREE_INDEX,
+            Self::NoSplitCommit => copy::REFUSAL_NO_SPLIT_COMMIT,
             Self::SubtreeSpec => copy::REFUSAL_SUBTREE_SPEC,
             Self::PushBranchRequired => copy::REFUSAL_SUBTREE_PUSH_BRANCH,
             Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
@@ -370,7 +379,7 @@ pub struct ManagementModel {
     drafts: [String; MANAGEMENT_FIELD_COUNT],
     focus: FieldFocus<usize>,
     squash: bool,
-    subtree_form: bool,
+    subtree_draft: Option<SubtreeDraft>,
     worktrees: Option<Listing<Vec<Worktree>>>,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
     leases_reading: bool,
@@ -459,39 +468,40 @@ impl ManagementModel {
         self.drafts = Default::default();
         self.focus = FieldFocus::on(PRIMARY_FIELD);
         self.squash = false;
-        self.subtree_form = false;
-    }
-
-    pub fn subtree_form_open(&self) -> bool {
-        self.subtree_form
+        self.subtree_draft = None;
     }
 
     pub fn toggle_subtree_form(&mut self) {
-        let open = !self.subtree_form;
+        let open = self.subtree_draft.is_none();
         self.clear_drafts();
-        self.subtree_form = open;
+        self.subtree_draft = open.then_some(SubtreeDraft::Add);
     }
 
     pub fn subtree_input(&self) -> Option<ManagementInput> {
-        let add = ManagementTab::Subtrees.input().filter(|_| self.subtree_form)?;
-        Some(match self.drafted_subtree() {
-            Some(index) => ManagementInput {
+        let add = ManagementTab::Subtrees.input()?;
+        Some(match self.subtree_draft? {
+            SubtreeDraft::Add => add,
+            SubtreeDraft::Pull(index) => ManagementInput {
                 submit_label: copy::SUBTREE_PULL,
                 submit: ManagementAction::PullSubtree(index),
                 ..add
             },
-            None => add,
+            SubtreeDraft::Push(index) => ManagementInput {
+                squash: None,
+                submit_label: copy::SUBTREE_PUSH,
+                submit: ManagementAction::PushSubtree(index),
+                ..add
+            },
         })
     }
 
-    fn drafted_subtree(&self) -> Option<usize> {
-        let prefix = self.drafts[PRIMARY_FIELD].trim();
-        self.subtrees.as_ref()?.listed()?.entries.iter().position(|entry| entry.prefix == prefix)
-    }
-
-    pub fn subtree_oid(&self, index: usize, last_sync: bool) -> Option<String> {
-        let entry = self.listed_subtree(index).ok()?;
-        if last_sync { Some(entry.last_sync_commit.clone()) } else { entry.split_commit.clone() }
+    pub fn subtree_oid(&self, index: usize, last_sync: bool) -> Result<String, ManagementRefusal> {
+        let entry = self.listed_subtree(index)?;
+        if last_sync {
+            Ok(entry.last_sync_commit.clone())
+        } else {
+            entry.split_commit.clone().ok_or(ManagementRefusal::NoSplitCommit)
+        }
     }
 
     pub fn focus_field(&mut self, field: usize) {
@@ -1233,15 +1243,18 @@ impl ManagementModel {
         })
     }
 
-    pub fn draft_subtree(&mut self, index: usize) -> Result<bool, ManagementRefusal> {
+    pub fn draft_subtree(&mut self, draft: SubtreeDraft) -> Result<bool, ManagementRefusal> {
+        let (SubtreeDraft::Pull(index) | SubtreeDraft::Push(index)) = draft else {
+            return Ok(false);
+        };
         let entry = self.listed_subtree(index)?;
-        if self.subtree_form && self.drafts[PRIMARY_FIELD].trim() == entry.prefix {
+        if self.subtree_draft == Some(draft) {
             return Ok(false);
         }
         let prefix = entry.prefix.clone();
         let remote = entry.remote_hint.clone().filter(|hint| !hint.is_empty());
         self.clear_drafts();
-        self.subtree_form = true;
+        self.subtree_draft = Some(draft);
         self.drafts[PRIMARY_FIELD] = prefix;
         match remote {
             Some(remote) => {
@@ -1251,6 +1264,17 @@ impl ManagementModel {
             None => self.focus_field(SECONDARY_FIELD),
         }
         Ok(true)
+    }
+
+    pub fn subtree_draft_plan(
+        &self,
+        draft: SubtreeDraft,
+    ) -> Result<ManagementPlan, ManagementRefusal> {
+        match draft {
+            SubtreeDraft::Add => self.add_subtree(),
+            SubtreeDraft::Pull(index) => self.subtree_pull_plan(index),
+            SubtreeDraft::Push(index) => self.subtree_push_plan(index),
+        }
     }
 
     pub fn subtree_push_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {

@@ -80,7 +80,7 @@ pub use diff_viewer::{
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, discard_confirmation, modal_frame,
 };
-pub use flow_library::flow_library;
+pub use flow_library::{flow_header_actions, flow_library};
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
 pub use insights::insights_panel;

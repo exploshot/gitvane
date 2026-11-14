@@ -17,31 +17,41 @@ use crate::molecules::{action_row, empty_state, labeled_input};
 use crate::theme;
 use shared_types::flow::FlowSummary;
 
+pub fn flow_header_actions(
+    model: &FlowLibraryModel,
+    on_action: &ActionHandler<FlowAction>,
+) -> Option<Div> {
+    model.selected().is_none().then(|| {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .child(action_button(
+                FLOW_IMPORT_ID,
+                copy::FLOWS_IMPORT,
+                !model.pending(),
+                action_click(on_action, FlowAction::OpenImport),
+            ))
+            .child(primary_button(
+                FLOW_NEW_ID,
+                copy::FLOWS_NEW,
+                true,
+                action_click(on_action, FlowAction::OpenNew),
+            ))
+    })
+}
+
 fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
-    let search = search_field(
-        FLOW_SEARCH_ID,
-        model.query(),
-        copy::FLOWS_SEARCH_PLACEHOLDER,
-        model.focused() == Some(FlowField::Search),
+    div().child(
+        search_field(
+            FLOW_SEARCH_ID,
+            model.query(),
+            copy::FLOWS_SEARCH_PLACEHOLDER,
+            model.focused() == Some(FlowField::Search),
+        )
+        .on_click(action_click(on_action, FlowAction::Focus(FlowField::Search))),
     )
-    .on_click(action_click(on_action, FlowAction::Focus(FlowField::Search)));
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(div().flex_1().min_w_0().child(search))
-        .child(action_button(
-            FLOW_IMPORT_ID,
-            copy::FLOWS_IMPORT,
-            !model.pending(),
-            action_click(on_action, FlowAction::OpenImport),
-        ))
-        .child(primary_button(
-            FLOW_NEW_ID,
-            copy::FLOWS_NEW,
-            true,
-            action_click(on_action, FlowAction::OpenNew),
-        ))
 }
 
 fn cancel_button(action: FlowAction, on_action: &ActionHandler<FlowAction>) -> Stateful<Div> {
@@ -53,17 +63,19 @@ fn cancel_button(action: FlowAction, on_action: &ActionHandler<FlowAction>) -> S
     )
 }
 
-fn dialog_actions(actions: impl IntoIterator<Item = Stateful<Div>>) -> Div {
-    div().flex().gap_3().children(actions)
-}
-
-fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+fn dialog(input: Div, actions: impl IntoIterator<Item = Stateful<Div>>) -> Div {
     div()
         .debug_selector(|| FLOW_DIALOG_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_2()
-        .child(labeled_input(
+        .child(input)
+        .child(div().flex().gap_3().children(actions))
+}
+
+fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+    dialog(
+        labeled_input(
             FLOW_NAME_ID,
             copy::FLOW_NAME_PLACEHOLDER,
             model.text(FlowField::NewName),
@@ -71,8 +83,8 @@ fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>
             model.focused() == Some(FlowField::NewName),
             theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
             action_click(on_action, FlowAction::Focus(FlowField::NewName)),
-        ))
-        .child(dialog_actions([
+        ),
+        [
             cancel_button(FlowAction::CloseNew, on_action),
             primary_button(
                 FLOW_CREATE_ID,
@@ -80,16 +92,13 @@ fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>
                 model.can_create(),
                 action_click(on_action, FlowAction::Create),
             ),
-        ]))
+        ],
+    )
 }
 
 fn import_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
-    div()
-        .debug_selector(|| FLOW_DIALOG_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(labeled_input(
+    dialog(
+        labeled_input(
             FLOW_IMPORT_TEXT_ID,
             copy::FLOWS_IMPORT_TEXT_LABEL,
             model.text(FlowField::ImportText),
@@ -97,8 +106,8 @@ fn import_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) 
             model.focused() == Some(FlowField::ImportText),
             theme::FLOW_IMPORT_TEXT_MIN_HEIGHT_PX,
             action_click(on_action, FlowAction::Focus(FlowField::ImportText)),
-        ))
-        .child(dialog_actions([
+        ),
+        [
             action_button(
                 FLOW_IMPORT_FILE_ID,
                 copy::FLOWS_IMPORT_FILE,
@@ -112,7 +121,8 @@ fn import_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) 
                 model.can_import(),
                 action_click(on_action, FlowAction::SubmitImport),
             ),
-        ]))
+        ],
+    )
 }
 
 fn row(summary: &FlowSummary, on_action: &ActionHandler<FlowAction>) -> Div {

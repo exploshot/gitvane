@@ -14,7 +14,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
-    SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_label, sign_in_line, token_kind_text,
+    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_label, sign_in_line,
+    token_kind_text,
 };
 use crate::molecules::{
     FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, select_row,
@@ -78,7 +79,7 @@ fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) ->
         )
 }
 
-pub type SignInChoices = [(ProviderKind, SignInAvailability); 2];
+pub type SignInChoices = [(ProviderKind, SignInAvailability); SIGN_IN_KINDS.len()];
 
 fn sign_in_button_id(kind: ProviderKind) -> &'static str {
     match kind {
@@ -103,7 +104,7 @@ fn sign_in_panel(
     let Some(status) = status else {
         let note = choices
             .iter()
-            .any(|(_, availability)| *availability == SignInAvailability::NotConfigured)
+            .all(|(_, availability)| *availability == SignInAvailability::NotConfigured)
             .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
         let buttons = choices.into_iter().map(|(kind, availability)| {
             text_action(

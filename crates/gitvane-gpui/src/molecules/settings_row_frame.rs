@@ -5,7 +5,10 @@ use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, di
 
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
-use crate::atoms::{ActionHandler, action_click, section_title, text_action, text_input};
+use crate::atoms::{
+    ActionHandler, IconName, IconSize, action_click, icon_sized, pressable, section_title,
+    text_action, text_input,
+};
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
 
@@ -89,8 +92,21 @@ pub fn select_row<A: Clone + 'static>(
     let dismiss = Rc::clone(on_action);
     let close = set_open(false);
     let trigger_selector = select_trigger_selector(selector);
-    let trigger = text_action(selector, value, enabled, action_click(on_action, set_open(!open)))
-        .debug_selector(move || trigger_selector);
+    let accent = theme::palette().accent;
+    let trigger = pressable(
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_sm()
+            .text_color(rgb(accent))
+            .child(value.into())
+            .child(icon_sized(IconName::ChevronDown, IconSize::Chip, accent)),
+        selector,
+        enabled,
+        action_click(on_action, set_open(!open)),
+    )
+    .debug_selector(move || trigger_selector);
     let trigger = if enabled {
         let opener = Rc::clone(on_action);
         let (opened, closed) = (set_open(true), set_open(false));

@@ -93,19 +93,14 @@ pub fn managed_row(
         section_title(row.title.clone()).into_any_element(),
         muted_text(detail).into_any_element(),
     ];
-    let details = match row.provider {
-        Some(kind) => vec![
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .min_w_0()
-                .child(provider_icon(kind))
-                .child(div().flex().flex_col().gap_1().min_w_0().children(text))
-                .into_any_element(),
-        ],
-        None => text.into(),
-    };
+    let details = [div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .min_w_0()
+        .children(row.provider.map(provider_icon))
+        .child(div().flex().flex_col().gap_1().min_w_0().children(text))
+        .into_any_element()];
     let menu =
         row.menu.then(|| menu_control(row, on_command, busy, open_menu == Some(row.id.as_str())));
     settings_row_frame(selector, details, flat.map(IntoElement::into_any_element).chain(menu))

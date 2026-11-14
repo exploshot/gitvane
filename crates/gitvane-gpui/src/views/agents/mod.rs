@@ -8,8 +8,7 @@ use gpui::{
 
 use super::settings::report_to;
 use crate::atoms::{
-    ActionHandler, FieldKey, SurfaceVariant, field_key, heading, is_paste, muted_text, pasted_text,
-    surface,
+    ActionHandler, FieldKey, SurfaceVariant, field_key, heading, muted_text, pasted_text, surface,
 };
 use workspace_runtime::flows;
 
@@ -230,22 +229,20 @@ impl AgentsView {
             return;
         };
         let multiline = field == FlowField::ImportText;
-        if multiline && is_paste(&event.keystroke) {
-            if let Some(text) = pasted_text(self.model.text(field), cx) {
-                match flows::ensure_yaml_within_limit(&text) {
-                    Ok(()) => self.model.set_text(field, text),
-                    Err(error) => report_to(
-                        &self.messages,
-                        copy::FLOWS_ACTION_GROUP,
-                        MessageKind::FlowLibraryFailed,
-                        None,
-                        copy::FLOWS_IMPORT_FAILED,
-                        error.to_string(),
-                        cx,
-                    ),
-                }
-                cx.notify();
+        if let Some(text) = pasted_text(self.model.text(field), &event.keystroke, multiline, cx) {
+            match flows::ensure_yaml_within_limit(&text) {
+                Ok(()) => self.model.set_text(field, text),
+                Err(error) => report_to(
+                    &self.messages,
+                    copy::FLOWS_ACTION_GROUP,
+                    MessageKind::FlowLibraryFailed,
+                    None,
+                    copy::FLOWS_IMPORT_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
             }
+            cx.notify();
             return;
         }
         match field_key(self.model.text(field), &event.keystroke, multiline) {

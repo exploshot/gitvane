@@ -4,6 +4,7 @@ use shared_types::HistorySearchHit;
 
 use crate::atoms::pressable;
 use crate::element_ids::{code_search_hit_id, code_search_hit_selector};
+use crate::model::short_oid;
 use crate::theme;
 
 pub fn code_search_hit(
@@ -11,7 +12,7 @@ pub fn code_search_hit(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let selector = code_search_hit_selector(&hit.sha);
-    let short: String = hit.sha.chars().take(theme::SHORT_SHA_LEN).collect();
+    let short = short_oid(&hit.sha);
     pressable(
         div()
             .debug_selector(move || selector)

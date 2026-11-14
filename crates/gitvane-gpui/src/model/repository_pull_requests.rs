@@ -8,9 +8,10 @@ use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrCacheFreshness, PrStaleReason, PrSyncStatus, PrSyncSummary,
+    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
+    PrSyncSummary,
 };
-use shared_types::{CiInsights, StaleRemoteUrl};
+use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
@@ -160,6 +161,15 @@ impl PullRequestStateFilter {
         }
     }
 
+    pub fn empty_detail(self) -> &'static str {
+        match self {
+            Self::Open => copy::REPO_PR_EMPTY_OPEN,
+            Self::Closed => copy::REPO_PR_EMPTY_CLOSED,
+            Self::Merged => copy::REPO_PR_EMPTY_MERGED,
+            Self::All => copy::REPO_PR_EMPTY_ALL,
+        }
+    }
+
     pub fn query_state(self) -> Option<PrQueryState> {
         match self {
             Self::Open => Some(PrQueryState::Open),
@@ -245,6 +255,9 @@ pub struct LinkedView {
     pub stale_remote: Option<String>,
     pub truncated: bool,
     pub loading: bool,
+    pub page: u32,
+    pub has_more: bool,
+    pub paging: bool,
 }
 
 impl LinkedView {
@@ -264,6 +277,11 @@ impl LinkedView {
     }
 }
 
+fn has_more(page: &PrPageResponse) -> bool {
+    u32::try_from(page.returned) == Ok(page.limit)
+        && u64::from(page.page + 1) * u64::from(page.limit) < u64::from(PULL_REQUEST_LIST_LIMIT)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryPullRequestsBody {
     Loading,
@@ -276,6 +294,7 @@ pub enum RepositoryPullRequestsBody {
 pub enum RepositoryPullRequestsAction {
     Refresh,
     Sync,
+    LoadMore,
     Select(u64),
     RefreshCi,
     FocusLocal(LocalPullRequestField),
@@ -299,20 +318,17 @@ pub struct SyncOutcome {
 }
 
 pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
-    match summary {
-        PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => {
-            SyncOutcome { notice: None, reload: true }
-        }
+    let (notice, reload) = match summary {
+        PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => (None, true),
         PrSyncSummary::Synced { status: PrSyncStatus::Partial, .. } => {
-            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_PARTIAL), reload: true }
+            (Some(copy::REPO_PR_SYNC_PARTIAL), true)
         }
         PrSyncSummary::Synced { status: PrSyncStatus::Failed, .. } => {
-            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_FAILED_STATUS), reload: true }
+            (Some(copy::REPO_PR_SYNC_FAILED_STATUS), true)
         }
-        PrSyncSummary::Unsupported => {
-            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_UNSUPPORTED), reload: false }
-        }
-    }
+        PrSyncSummary::Unsupported => (Some(copy::REPO_PR_SYNC_UNSUPPORTED), false),
+    };
+    SyncOutcome { notice, reload }
 }
 
 pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
@@ -365,7 +381,7 @@ impl RepositoryPullRequestsModel {
     pub fn set_query(&mut self, query: String) {
         self.filter.needle = query.to_lowercase();
         self.filter.query = query;
-        self.retain_visible_selection();
+        self.retain_selection();
     }
 
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
@@ -375,6 +391,9 @@ impl RepositoryPullRequestsModel {
             view.rows.clear();
             view.truncated = false;
             view.loading = true;
+            view.page = 0;
+            view.has_more = false;
+            view.paging = false;
             self.selected = None;
             self.ci = None;
         }
@@ -383,18 +402,6 @@ impl RepositoryPullRequestsModel {
 
     pub fn cycle_sort(&mut self) {
         self.filter.sort = self.filter.sort.next();
-    }
-
-    fn retain_visible_selection(&mut self) {
-        let present = match (&self.body, self.selected) {
-            (Some(RepositoryPullRequestsBody::Linked(view)), Some(number)) => {
-                view.visible(&self.filter).iter().any(|row| row.number == number)
-            }
-            _ => false,
-        };
-        if !present {
-            self.deselect();
-        }
     }
 
     pub fn deselect(&mut self) {
@@ -445,14 +452,24 @@ impl RepositoryPullRequestsModel {
         self.body = Some(RepositoryPullRequestsBody::Loading);
         self.repository = None;
         self.sync_wanted = false;
-        self.selected = None;
-        self.ci = None;
+        self.deselect();
         self.gate.begin()
     }
 
     pub fn begin_reload(&mut self) -> u64 {
         self.sync_wanted = false;
         self.gate.begin()
+    }
+
+    pub fn begin_focus_reload(&mut self) -> Option<(u64, bool)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        if self.selected.is_some() {
+            return None;
+        }
+        let auto_sync = view.freshness.indicator != Some(SyncIndicator::Failed);
+        Some((self.begin_reload(), auto_sync))
     }
 
     pub fn begin_sync(&mut self) -> Option<ProviderRepository> {
@@ -481,8 +498,7 @@ impl RepositoryPullRequestsModel {
         self.repository = None;
         self.sync_wanted = false;
         self.resync = false;
-        self.selected = None;
-        self.ci = None;
+        self.deselect();
         self.filter = PullRequestFilter::default();
         self.preview.set_targets(HashMap::new());
     }
@@ -543,13 +559,12 @@ impl RepositoryPullRequestsModel {
     fn retain_selection(&mut self) {
         let present = match (&self.body, self.selected) {
             (Some(RepositoryPullRequestsBody::Linked(view)), Some(number)) => {
-                view.rows.iter().any(|row| row.number == number)
+                view.visible(&self.filter).iter().any(|row| row.number == number)
             }
             _ => false,
         };
         if !present {
-            self.selected = None;
-            self.ci = None;
+            self.deselect();
         }
     }
 
@@ -573,7 +588,61 @@ impl RepositoryPullRequestsModel {
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
             truncated: linked.page.truncated,
             loading: false,
+            page: linked.page.page,
+            has_more: has_more(&linked.page),
+            paging: false,
         }))
+    }
+
+    pub fn begin_load_more(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
+            return None;
+        };
+        if !view.has_more || view.paging {
+            return None;
+        }
+        view.paging = true;
+        Some((self.gate.current(), self.repository.clone()?, view.page + 1))
+    }
+
+    pub fn fail_page(&mut self, generation: u64) {
+        if let (true, Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), &mut self.body)
+        {
+            view.paging = false;
+        }
+    }
+
+    pub fn apply_page(
+        &mut self,
+        generation: u64,
+        page: &PrPageResponse,
+        now_seconds: i64,
+    ) -> Result<()> {
+        let (true, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), &self.repository, &mut self.body)
+        else {
+            return Ok(());
+        };
+        view.paging = false;
+        if page.page != view.page + 1 {
+            return Ok(());
+        }
+        let fresh: Vec<&NormalizedPullRequest> = page
+            .items
+            .iter()
+            .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
+            .collect();
+        let rows = fresh
+            .iter()
+            .map(|item| linked_row(item, repository, now_seconds))
+            .collect::<Result<Vec<_>>>()?;
+        self.preview.extend_targets(preview_targets(&page.items)?);
+        view.rows.extend(rows);
+        view.page = page.page;
+        view.has_more = has_more(page);
+        view.truncated |= page.truncated;
+        Ok(())
     }
 
     pub fn select(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {

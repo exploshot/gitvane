@@ -7,7 +7,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LOCAL_BASE_ID,
+    REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LOAD_MORE_ID, REPO_PR_LOCAL_BASE_ID,
     REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR,
     REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
     REPO_PR_OPEN_REVIEW_ID, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID,
@@ -308,13 +308,11 @@ fn linked(
         .child(if view.loading {
             div()
         } else if view.rows.is_empty() {
-            let line = match filter.state {
-                PullRequestStateFilter::Open | PullRequestStateFilter::All => copy::REPO_PR_EMPTY,
-                PullRequestStateFilter::Closed | PullRequestStateFilter::Merged => {
-                    copy::REPO_PR_STATE_FILTERED_OUT
-                }
-            };
-            empty_state(line, None, REPO_PR_NOTICE_SELECTOR)
+            empty_state(
+                copy::REPO_PR_EMPTY,
+                Some(filter.state.empty_detail()),
+                REPO_PR_NOTICE_SELECTOR,
+            )
         } else if visible.is_empty() {
             empty_state(
                 copy::REPO_PR_FILTERED_OUT,
@@ -325,6 +323,12 @@ fn linked(
             list(&visible, selected, on_action)
         })
         .children(view.truncated.then(|| muted_text(copy::REPO_PR_TRUNCATED)))
+        .children((view.has_more && !view.loading).then_some(text_action(
+            REPO_PR_LOAD_MORE_ID,
+            copy::INSIGHTS_LOAD_MORE,
+            !view.paging,
+            action_click(on_action, RepositoryPullRequestsAction::LoadMore),
+        )))
         .children(selected.and_then(|number| view.row(number)).map(|row| aside(row, on_action)))
 }
 

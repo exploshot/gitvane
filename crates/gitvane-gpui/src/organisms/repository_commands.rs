@@ -126,18 +126,18 @@ fn command_run_button(
     on_action: &CommandHandler,
 ) -> Stateful<Div> {
     let label = kind.label();
-    let (glyph, shown, action, enabled) = if state.readiness.running == Some(kind) {
-        (IconName::LoaderCircle, label, CommandAction::Run(kind), false)
+    let glyph = if state.readiness.running == Some(kind) {
+        IconName::LoaderCircle
     } else {
-        (command_glyph(kind), label, CommandAction::Run(kind), state.readiness.idle())
+        command_glyph(kind)
     };
     state.control(
         command_run_id(kind.slug()),
         glyph,
-        Some(SharedString::from(shown)),
-        tooltip(shown, Some(kind.shortcut_id()), state),
-        enabled,
-        action_click(on_action, action),
+        Some(SharedString::from(label)),
+        tooltip(label, Some(kind.shortcut_id()), state),
+        state.readiness.idle(),
+        action_click(on_action, CommandAction::Run(kind)),
     )
 }
 
@@ -199,6 +199,7 @@ fn menu_split(
     primary: Stateful<Div>,
     state: &ToolbarState,
     on_menu: &MenuHandler,
+    form: Option<AnyElement>,
 ) -> Div {
     let chevron = state.control(
         toolbar_action_id(menu.slug()),
@@ -208,7 +209,7 @@ fn menu_split(
         menu.enabled(state.readiness),
         action_click(on_menu, MenuAction::Toggle(menu)),
     );
-    let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
+    let panel = form.or_else(|| (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu)));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
         ghost_split(primary, chevron),
@@ -223,6 +224,7 @@ pub fn repository_toolbar_actions(
     state: &ToolbarState,
     handlers: &ToolbarHandlers,
     remotes: AnyElement,
+    branch_form: Option<AnyElement>,
 ) -> Div {
     let network = if state.compact {
         vec![
@@ -232,6 +234,7 @@ pub fn repository_toolbar_actions(
                     command_run_button(CommandKind::Fetch, state, handlers.command),
                     state,
                     handlers.menu,
+                    None,
                 ),
                 state,
                 handlers,
@@ -262,6 +265,7 @@ pub fn repository_toolbar_actions(
             toolbar_button(ToolbarAction::Branch, state, handlers.toolbar),
             state,
             handlers.menu,
+            branch_form,
         ))
         .child(toolbar_divider())
         .children(network)

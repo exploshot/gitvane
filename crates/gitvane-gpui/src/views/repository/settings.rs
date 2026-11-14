@@ -196,7 +196,8 @@ impl RepositoryView {
             repository_name(&self.path).map(SharedString::from),
             self.settings.body(context).as_ref(),
             self.settings.confirmation(),
-            self.integrations_sections(cx).or_else(|| self.submodule_sections(window, cx)),
+            self.integrations_sections(&data.remotes, cx)
+                .or_else(|| self.submodule_sections(window, cx)),
             &self.settings_handler(cx),
         ))
     }
@@ -264,7 +265,7 @@ impl RepositoryView {
         .detach();
     }
 
-    fn settings_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {
+    pub(super) fn settings_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {
         let entity = cx.entity();
         Rc::new(move |action: RepositorySettingsAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.settings_action(action, cx))

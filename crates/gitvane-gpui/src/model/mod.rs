@@ -86,8 +86,7 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 pub use account_form::{
     AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
     IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
-    deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_label, sign_in_line,
-    token_kind_text,
+    deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use centre_tab::CentreTab;
@@ -107,6 +106,7 @@ pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
+    commit_prefix,
 };
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
@@ -188,7 +188,7 @@ pub use local_review::{
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
     ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
-    guest_layer_rows, layer_rows, model_provider_rows, tracker_rows,
+    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, tracker_rows,
 };
 pub use management::{
     BranchStart, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, InspectorField,

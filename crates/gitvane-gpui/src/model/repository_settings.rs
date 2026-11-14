@@ -462,6 +462,26 @@ impl RepositorySettingsModel {
         ]))
     }
 
+    pub fn tracker_rows(&self) -> Vec<RepositorySettingsRow> {
+        self.trackers
+            .iter()
+            .map(|tracker| RepositorySettingsRow {
+                label: tracker.label.clone(),
+                detail: tracker_detail(tracker, self.binding(&tracker.connection_id)),
+                actions: vec![
+                    (
+                        RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
+                        copy::REPO_SETTINGS_EDIT,
+                    ),
+                    (
+                        RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
+                        copy::REPO_SETTINGS_REMOVE,
+                    ),
+                ],
+            })
+            .collect()
+    }
+
     fn integrations_body(&self, remotes: &[RemoteEntry]) -> RepositorySettingsBody {
         let remote_rows = self.integrations(remotes).into_iter().map(|integration| {
             let action = match &integration.status {
@@ -481,21 +501,7 @@ impl RepositorySettingsModel {
                 actions: action.into_iter().collect(),
             }
         });
-        let tracker_rows = self.trackers.iter().map(|tracker| RepositorySettingsRow {
-            label: tracker.label.clone(),
-            detail: tracker_detail(tracker, self.binding(&tracker.connection_id)),
-            actions: vec![
-                (
-                    RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
-                    copy::REPO_SETTINGS_EDIT,
-                ),
-                (
-                    RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
-                    copy::REPO_SETTINGS_REMOVE,
-                ),
-            ],
-        });
-        let rows: Vec<RepositorySettingsRow> = remote_rows.chain(tracker_rows).collect();
+        let rows: Vec<RepositorySettingsRow> = remote_rows.collect();
         if rows.is_empty() {
             return RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES);
         }

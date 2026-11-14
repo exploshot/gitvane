@@ -33,7 +33,9 @@ pub use diff_line::{
     LineDecoration, TokenHover, decorated_diff_line, diff_line, line_background, line_bar,
     line_foreground,
 };
-pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized, provider_icon};
+pub use icon::{
+    IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
+};
 pub use icon_button::{IconButtonKind, icon_button};
 pub use label::{heading, meta_text, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
@@ -54,7 +56,7 @@ pub use status_dot::status_dot;
 pub use stepper::stepper;
 pub use surface::{SurfaceStyle, SurfaceVariant, surface, surface_style, toolbar_divider};
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
-pub use text_input::{FieldKey, edited_text, field_key, is_paste, pasted_text, text_input};
+pub use text_input::{FieldKey, edited_text, field_key, pasted_text, text_input};
 pub use toggle::toggle;
 pub use tooltip::text_tooltip;
 pub use virtual_list::{scrolled_rows, scrolled_top, viewport_rows, virtual_list, visible_rows};

@@ -25,7 +25,7 @@ const MIN_TICKET_PROJECT_BYTES: usize = 2;
 const MAX_TICKET_PROJECT_BYTES: usize = 12;
 const TICKET_THRESHOLD_PERCENT: usize = 50;
 
-fn ticket_key(word: &str) -> Option<&str> {
+pub fn ticket_key(word: &str) -> Option<&str> {
     let candidate = word.trim_matches(|ch| matches!(ch, '[' | ']' | '(' | ')' | ':'));
     let (project, number) = candidate.split_once('-')?;
     if valid_ticket_project(project)

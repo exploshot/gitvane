@@ -163,6 +163,14 @@ fn context_target_reports_merge_commits_in_the_interactive_replay_range() {
         inspect_context_target(repo_path(&fixture), &initial.id().to_string(), None).unwrap();
     assert!(state.interactive_rebase_range);
     assert!(state.replay_blocked);
+    let side = fixture
+        .local
+        .commit(None, &signature, &signature, "side", &initial.tree().unwrap(), &[&initial])
+        .unwrap();
+    let outside = inspect_context_target(repo_path(&fixture), &side.to_string(), None).unwrap();
+    assert!(!outside.rewrite_reachable);
+    assert!(!outside.interactive_rebase_range);
+    assert!(outside.replay_blocked);
 }
 
 fn remote_topic(fixture: &BareRemoteFixture) -> Oid {

@@ -25,6 +25,7 @@ use crate::model::{
     RemoteStep, RepositoryShortcut, RepositoryTarget, ReviewTarget, SettingsDestination,
     ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceForm, SourceKind, TabDrag,
     TabEntry, TabModel, TabRect, TabStatus, palette_entries, repository_tab_label, shell_entries,
+    unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -53,7 +54,7 @@ use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, SshConfigHost};
 use shared_types::settings_schema::SettingCategory;
-use shared_types::{WorkspaceSession, WorkspaceTab};
+use shared_types::{RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab};
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
 
@@ -66,7 +67,7 @@ enum TabContent {
     Open(Entity<RepositoryView>),
     Deferred,
     Restoring,
-    Unavailable,
+    Unavailable(Option<RepositoryUnavailableReason>),
 }
 
 struct OpenRepository {
@@ -97,7 +98,7 @@ impl OpenRepository {
     fn view(&self) -> Option<&Entity<RepositoryView>> {
         match &self.content {
             TabContent::Open(view) => Some(view),
-            TabContent::Deferred | TabContent::Restoring | TabContent::Unavailable => None,
+            TabContent::Deferred | TabContent::Restoring | TabContent::Unavailable(_) => None,
         }
     }
 }
@@ -452,10 +453,25 @@ impl AppShell {
     }
 
     fn remove_unavailable(&mut self, path: String, cx: &mut Context<Self>) {
-        if let Some(index) = self.tabs.index_of(Path::new(&path)) {
+        let shell = cx.entity().downgrade();
+        let closing = PathBuf::from(&path);
+        self.dashboard.update(cx, |dashboard, cx| {
+            dashboard.remove_recent_then(
+                path,
+                move |cx| {
+                    if let Some(shell) = shell.upgrade() {
+                        shell.update(cx, |shell, cx| shell.close_tab_for(&closing, cx));
+                    }
+                },
+                cx,
+            )
+        });
+    }
+
+    fn close_tab_for(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.index_of(path) {
             self.close_tab(index, cx);
         }
-        self.dashboard.update(cx, |dashboard, cx| dashboard.remove_recent(path, cx));
     }
 
     fn close_view(&mut self, view: EntityId, cx: &mut Context<Self>) {
@@ -629,9 +645,9 @@ impl AppShell {
                 Some(Ok(_)) => TabContent::Deferred,
                 Some(Err(error)) => {
                     failures.push(format!("{}: {error}", open.path.display()));
-                    TabContent::Unavailable
+                    TabContent::Unavailable(unavailable_reason(&error))
                 }
-                None => TabContent::Unavailable,
+                None => TabContent::Unavailable(None),
             };
         }
         if !failures.is_empty() {
@@ -728,6 +744,8 @@ impl AppShell {
         let deactivated = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.cancel_tab_drag(cx);
+            } else if let Some(view) = this.shown_repository_view().cloned() {
+                view.update(cx, |view, cx| view.refresh_pull_requests_on_focus(cx));
             }
         });
         self.window_observers = Some((resized, deactivated));
@@ -1355,6 +1373,10 @@ impl AppShell {
         self.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
     }
 
+    fn shown_repository_view(&self) -> Option<&Entity<RepositoryView>> {
+        self.repository_view().filter(|_| self.navigation.page() == ShellPage::Workspace)
+    }
+
     pub fn repository_view(&self) -> Option<&Entity<RepositoryView>> {
         self.tabs.active().and_then(OpenRepository::view)
     }
@@ -1395,6 +1417,10 @@ impl Render for AppShell {
                             .into_any_element(),
                         None => {
                             let path = open.path.clone();
+                            let unavailable = match open.content {
+                                TabContent::Unavailable(reason) => reason,
+                                _ => None,
+                            };
                             let shell = cx.entity();
                             let reopen = (shell.clone(), path.clone());
                             let remove = (shell.clone(), path.clone());
@@ -1402,7 +1428,7 @@ impl Render for AppShell {
                                 path.display().to_string(),
                                 Some(RecoveryNotice {
                                     line: copy::TAB_UNAVAILABLE_BODY,
-                                    detail: None,
+                                    detail: unavailable.map(unavailable_line),
                                 }),
                                 TAB_UNAVAILABLE_BODY_ID,
                                 RecoveryHandlers {
@@ -1480,7 +1506,7 @@ impl Render for AppShell {
                 label: open.label.clone(),
                 status: match open.content {
                     TabContent::Restoring => TabStatus::Restoring,
-                    TabContent::Unavailable => TabStatus::Unavailable,
+                    TabContent::Unavailable(_) => TabStatus::Unavailable,
                     TabContent::Open(_) | TabContent::Deferred => {
                         TabStatus::for_path(&open.path, |endpoint| match &remote {
                             Some(remote) => {

@@ -18,6 +18,7 @@ use crate::model::{
 use crate::molecules::{empty_state, settings_row_frame};
 use crate::organisms::{
     discard_confirmation, settings_page, settings_shell, settings_tree_frame, settings_tree_row,
+    tracker_empty_line,
 };
 use crate::theme;
 
@@ -53,6 +54,25 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
             .into_any_element()
         }),
     )
+}
+
+fn rows_from<'a>(
+    first_index: usize,
+    rows: &'a [RepositorySettingsRow],
+    on_action: &'a RepositorySettingsHandler,
+) -> impl Iterator<Item = Div> + 'a {
+    rows.iter().enumerate().map(move |(index, entry)| row(first_index + index, entry, on_action))
+}
+
+pub fn tracker_group(
+    rows: &[RepositorySettingsRow],
+    first_index: usize,
+    on_action: &RepositorySettingsHandler,
+) -> Vec<AnyElement> {
+    if rows.is_empty() {
+        return vec![tracker_empty_line().into_any_element()];
+    }
+    rows_from(first_index, rows, on_action).map(IntoElement::into_any_element).collect()
 }
 
 fn grant_row(
@@ -131,10 +151,9 @@ fn section(
         RepositorySettingsBody::Notice(line) => {
             div().child(empty_state(line, None, REPO_SETTINGS_NOTICE_SELECTOR))
         }
-        RepositorySettingsBody::Rows(rows) => div()
-            .flex()
-            .flex_col()
-            .children(rows.iter().enumerate().map(|(index, entry)| row(index, entry, on_action))),
+        RepositorySettingsBody::Rows(rows) => {
+            div().flex().flex_col().children(rows_from(0, rows, on_action))
+        }
         RepositorySettingsBody::Access(body) => access(body, on_action),
     };
     settings_card(tab.label()).child(content).children(sections)

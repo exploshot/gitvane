@@ -20,8 +20,8 @@ use gitvane_core::provider_commands::{
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
-    resolve_linked_repository, sync_repository_pull_requests,
+    RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
+    repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
@@ -36,7 +36,7 @@ use shared_types::provider::{
     ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderRepository,
     ProviderReviewDetail,
 };
-use shared_types::pull_request_ipc::PrSyncSummary;
+use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -600,6 +600,19 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn repository_pull_requests_page(
+        &self,
+        repository: ProviderRepository,
+        state: Option<PrQueryState>,
+        page: u32,
+    ) -> RuntimeFuture<PrPageResponse> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_repository_pull_requests_page(&providers?.environment, &repository, state, page)
+                .await
+        })
+    }
+
     pub fn provider_issues(
         &self,
         path: PathBuf,
@@ -1002,6 +1015,13 @@ impl RepositoryRuntime {
                 rebasing,
                 cherry_picking,
             })
+        })
+    }
+
+    pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::Remotes {}).await?.into_list_remotes()
         })
     }
 
@@ -1600,6 +1620,26 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::Coupling { paths: paths.clone() })
                 .await?
                 .coupling_report(&paths)
+        })
+    }
+
+    pub fn message_insights(&self, path: PathBuf) -> RuntimeFuture<shared_types::MessageInsights> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let mut attempt = 0;
+            loop {
+                let insights = session
+                    .read(path.clone(), ReadOperation::MessageInsights { message: None })
+                    .await?
+                    .into_message_insights()?;
+                if insights.availability != shared_types::MessageAvailability::Indexing
+                    || attempt >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                {
+                    return Ok(insights);
+                }
+                attempt += 1;
+                tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
+            }
         })
     }
 

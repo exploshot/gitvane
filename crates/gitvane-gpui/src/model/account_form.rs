@@ -118,6 +118,7 @@ pub enum AccountAction {
     Focus(AccountField),
     Submit,
     CancelEdit,
+    ConnectTracker,
     BindPrefixes,
     ClearPrefixes,
 }
@@ -245,6 +246,10 @@ impl AccountForm {
     }
 
     pub fn toggle(&mut self, visible: bool) {
+        let visible = visible && !self.kind.is_tracker();
+        if self.kind.is_tracker() {
+            self.select_kind(IntegrationKind::GitHub);
+        }
         self.visibility = if visible { Visibility::Closed } else { Visibility::Open };
         self.focus.set(None);
         self.token.clear();
@@ -283,8 +288,8 @@ impl AccountForm {
         self.focus.set(Some(AccountField::Token));
     }
 
-    pub fn cancel_edit(&mut self) {
-        *self = Self::default();
+    pub fn close(&mut self) {
+        *self = Self { visibility: Visibility::Closed, ..Self::default() };
     }
 
     pub fn editing(&self) -> Option<&str> {
@@ -310,6 +315,12 @@ impl AccountForm {
 
     pub fn set_menu(&mut self, menu: Option<AccountMenu>) {
         self.menu = menu;
+    }
+
+    pub fn connect_tracker(&mut self) {
+        self.select_kind(IntegrationKind::YouTrack);
+        self.base_url.clear();
+        self.email.clear();
     }
 
     pub fn kind_label(&self) -> &'static str {
@@ -474,13 +485,6 @@ impl AccountForm {
 }
 
 pub const SIGN_IN_KINDS: [ProviderKind; 2] = [ProviderKind::GitHub, ProviderKind::GitLab];
-
-pub fn sign_in_label(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::GitHub => copy::ACCOUNT_SIGN_IN_GITHUB,
-        ProviderKind::GitLab => copy::ACCOUNT_SIGN_IN_GITLAB,
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInAvailability {

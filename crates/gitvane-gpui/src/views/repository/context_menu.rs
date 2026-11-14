@@ -16,7 +16,7 @@ use crate::atoms::{edited_text, placeholder_field, search_field, text_input, typ
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
-use crate::messages::{MessageSeverity, deliver_from_task};
+use crate::messages::deliver_from_task;
 use crate::model::{
     CommandAction, CommitInspection, ContextAction, ContextEffect, ContextItem, ContextTarget,
     IssueTarget, IssuesAction, ManagementAction, ManagementTab, apply_patch_plan,
@@ -287,9 +287,7 @@ impl RepositoryView {
                 self.context_position = position;
                 self.context_focus_pending = true;
             }
-            Err(refusal) => self.messages.update(cx, |messages, cx| {
-                messages.push_severity(MessageSeverity::Warning, refusal, None, None, cx)
-            }),
+            Err(refusal) => self.warn(refusal, None, cx),
         }
         cx.notify();
     }

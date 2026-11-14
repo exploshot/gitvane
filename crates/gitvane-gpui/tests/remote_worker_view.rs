@@ -21,11 +21,11 @@ use gitvane_gpui::element_ids::{
     MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID, OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID,
     REPO_PR_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID,
     REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
-    SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU,
-    SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR, STACK_TOGGLE_ID,
-    SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR, VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR,
-    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id, command_run_id,
-    commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
+    SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_MENU_DELETE_BRANCH,
+    SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR,
+    STACK_TOGGLE_ID, SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR, VIEW_HISTORY_ID,
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id,
+    command_run_id, commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
     toolbar_action_id, toolbar_menu_item_id, uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
@@ -820,7 +820,7 @@ fn the_compact_toolbar_keeps_commit_branch_and_one_fetch_split_with_a_network_me
 }
 
 #[test]
-fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab() {
+fn the_branch_menu_lists_branch_and_operation_actions_and_new_branch_opens_the_inline_form() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
@@ -837,7 +837,8 @@ fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab
         assert!(support::bounds(window, item.clone()).is_some(), "{item} lists in the menu");
     }
     click_support::click(window, items[0].clone());
-    settle(window, |cx| support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, MANAGEMENT_INPUT_ID.to_owned()).is_some());
+    assert!(support::bounds(window, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_none());
     assert!(support::bounds(window, items[0].clone()).is_none());
     drop(mounted.view);
 }
@@ -876,7 +877,7 @@ fn the_toolbar_commit_button_reveals_the_inline_composer() {
 }
 
 #[test]
-fn the_branch_button_opens_the_management_tab_strip() {
+fn the_branch_button_opens_an_inline_form_and_the_delete_item_opens_the_tab_strip() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
@@ -884,6 +885,9 @@ fn the_branch_button_opens_the_management_tab_strip() {
     settle(window, |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_BRANCHES).to_string()).is_some()
     });
+    assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
+    click_support::click(window, toolbar_action_id(SLUG_BRANCHES).to_string());
+    settle(window, |cx| support::bounds(cx, MANAGEMENT_INPUT_ID.to_owned()).is_some());
     assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
     open_management_tab(window, SLUG_BRANCHES);
     assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_some());
@@ -911,8 +915,11 @@ fn commit_subtree_without_remote(repository: &Path) {
     assert!(status.success());
 }
 fn open_management_tab(window: &mut VisualTestContext, slug: &str) {
+    click_support::click(window, toolbar_action_id(SLUG_BRANCH_MENU).to_string());
+    let delete = toolbar_menu_item_id(SLUG_MENU_DELETE_BRANCH).to_string();
+    settle(window, |cx| support::bounds(cx, delete.clone()).is_some());
     settle(window, |cx| {
-        click_support::click(cx, toolbar_action_id(SLUG_BRANCHES).to_string());
+        click_support::click(cx, delete.clone());
         support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
     });
     settle(window, |cx| support::bounds(cx, management_tab_id(slug).to_string()).is_some());

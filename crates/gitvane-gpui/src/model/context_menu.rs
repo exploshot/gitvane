@@ -419,6 +419,61 @@ fn tip_items(headed: Option<&'static str>, worktree: bool) -> Vec<ContextItem> {
         .collect()
 }
 
+struct CommitGating<'a> {
+    parents: usize,
+    head: Option<&'a BranchRef>,
+    inspection: &'a CommitInspection,
+}
+
+impl CommitGating<'_> {
+    fn inspected(
+        &self,
+        check: impl Fn(&ContextTargetState) -> Option<&'static str>,
+    ) -> Option<&'static str> {
+        match self.inspection {
+            CommitInspection::Inspecting => Some(copy::MENU_REASON_INSPECTING),
+            CommitInspection::Failed => Some(copy::MENU_REASON_INSPECT_FAILED),
+            CommitInspection::Ready(state) => check(state),
+        }
+    }
+
+    fn headed(&self) -> Option<&'static str> {
+        needs(self.head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH)
+    }
+
+    fn rewritable(&self) -> Option<&'static str> {
+        self.headed()
+            .or(self
+                .inspected(|state| needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD)))
+    }
+
+    fn linear(&self) -> Option<&'static str> {
+        self.rewritable()
+            .or(needs(self.parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR))
+    }
+
+    fn reason(&self, command: ContextCommand) -> Option<&'static str> {
+        use ContextCommand as C;
+        match command {
+            C::ResetSoft | C::ResetMixed | C::ResetHard => self.headed(),
+            C::EditMessage => self
+                .rewritable()
+                .or(self.inspected(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
+            C::CherryPick => {
+                needs(self.parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT)
+            }
+            C::Revert => needs(self.parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
+            C::DropCommit => self.linear(),
+            C::MoveDown => self.linear().or(self.inspected(|state| {
+                needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
+            })),
+            C::RebaseFromHere => self.headed().or(self
+                .inspected(|state| needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE))),
+            _ => None,
+        }
+    }
+}
+
 pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
     use ContextCommand as C;
     match target {
@@ -453,46 +508,23 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
             vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
         }
         ContextTarget::Commit { parents, inspection, .. } => {
-            let parents = parents.len();
-            let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
-            let (inspected, movable, replayable) = match inspection {
-                CommitInspection::Inspecting => (
-                    Some(copy::MENU_REASON_INSPECTING),
-                    Some(copy::MENU_REASON_INSPECTING),
-                    Some(copy::MENU_REASON_INSPECTING),
-                ),
-                CommitInspection::Failed => (
-                    Some(copy::MENU_REASON_INSPECT_FAILED),
-                    Some(copy::MENU_REASON_INSPECT_FAILED),
-                    Some(copy::MENU_REASON_INSPECT_FAILED),
-                ),
-                CommitInspection::Ready(state) => (
-                    needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD),
-                    needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR),
-                    needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE),
-                ),
-            };
-            let rewritable = headed.or(inspected);
-            let linear =
-                rewritable.or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR));
+            let gating = CommitGating { parents: parents.len(), head, inspection };
+            let gate = |command| gated(command, gating.reason(command));
             vec![
                 item(C::SelectCommit, true),
                 item(C::CopySha, true),
                 split(item(C::CreateBranch, true)),
                 item(C::CheckoutCommit, true),
                 item(C::CreateWorktree, true),
-                gated(C::ResetSoft, headed),
-                gated(C::ResetMixed, headed),
-                gated(C::ResetHard, headed),
-                split(gated(C::EditMessage, rewritable)),
-                gated(
-                    C::CherryPick,
-                    needs(parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT),
-                ),
-                gated(C::Revert, needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT)),
-                gated(C::DropCommit, linear),
-                gated(C::MoveDown, linear.or(movable)),
-                gated(C::RebaseFromHere, headed.or(replayable)),
+                gate(C::ResetSoft),
+                gate(C::ResetMixed),
+                gate(C::ResetHard),
+                split(gate(C::EditMessage)),
+                gate(C::CherryPick),
+                gate(C::Revert),
+                gate(C::DropCommit),
+                gate(C::MoveDown),
+                gate(C::RebaseFromHere),
                 item(C::ApplyPatch, true),
                 item(C::CreatePatch, true),
                 split(item(C::CompareWorkdir, true)),
@@ -972,6 +1004,7 @@ impl ContextMenu {
     }
 
     pub fn close(&mut self) {
+        self.generation += 1;
         self.open = None;
     }
 
@@ -1035,7 +1068,7 @@ impl ContextMenu {
 
     pub fn cancel_prompt(&mut self) {
         if self.edits_message() || self.confirmation().is_some() {
-            self.open = None;
+            self.close();
         } else if let Some(open) = self.open.as_mut() {
             open.prompt = None;
         }
@@ -1064,7 +1097,7 @@ impl ContextMenu {
             return Ok(None);
         }
         let outcome = effect(&open.target, command, head)?;
-        self.open = None;
+        self.close();
         Ok(Some(outcome))
     }
 
@@ -1096,7 +1129,7 @@ impl ContextMenu {
             return Ok(None);
         };
         let outcome = effect_on_mainline(&open.target, confirm.command, head, confirm.mainline)?;
-        self.open = None;
+        self.close();
         Ok(Some(outcome))
     }
 
@@ -1123,7 +1156,7 @@ impl ContextMenu {
             return Ok(None);
         }
         let plan = submit(&open.target, command, &answers)?;
-        self.open = None;
+        self.close();
         Ok(Some(plan))
     }
 }

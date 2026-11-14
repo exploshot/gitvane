@@ -14,6 +14,7 @@ use crate::element_ids::{
     INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG, INSIGHTS_GROUP_WEEK_SLUG,
     INSIGHTS_PRESET_ALL_SLUG,
 };
+use crate::model::short_oid;
 use crate::theme;
 use workspace_runtime::repository_insights::{MAX_RANGE_DAYS, period_start};
 
@@ -316,7 +317,7 @@ fn commit_line(commit: &ActivityCommit) -> CommitLine {
     let date = day_label(commit.timestamp.div_euclid(DAY_SECONDS));
     CommitLine {
         oid: commit.sha.clone(),
-        sha: commit.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
+        sha: short_oid(&commit.sha),
         summary: commit.summary.clone(),
         byline: copy::insights_byline(&commit.author, date.as_deref()),
         additions: commit.additions,

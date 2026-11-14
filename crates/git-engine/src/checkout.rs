@@ -451,7 +451,7 @@ pub fn inspect_context_target(
                 .graph_descendant_of(head_oid, oid)
                 .map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
         let range_available = head_oid != oid && reachable;
-        let replay_blocked = if range_available {
+        let replay_blocked = if head_oid != oid {
             let mut walk = repo.revwalk().map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
             walk.push(head_oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;
             walk.hide(oid).map_err(|err| git_err(INSPECT_CONTEXT_TARGET, err))?;

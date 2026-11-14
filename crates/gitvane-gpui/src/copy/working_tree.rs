@@ -71,6 +71,14 @@ pub const COMPOSER_AUTHOR_EDIT: &str = "Edit author";
 pub const COMPOSER_AUTHOR_RESET: &str = "Use configured author";
 pub const IDENTITY_LOAD_FAILED: &str = "Could not read the commit identity";
 pub const JOB_LOADING_IDENTITY: &str = "Loading commit identity";
+pub const JOB_LOADING_MESSAGE_INSIGHTS: &str = "Reading commit message conventions";
+pub const MESSAGE_INSIGHTS_FAILED: &str = "Could not read the commit message conventions";
+pub const COMPOSER_SUGGESTION_APPLY: &str = "Apply";
+const COMPOSER_SUGGESTION_LEAD: &str = "Suggested prefix: ";
+
+pub fn composer_suggestion_line(prefix: &str) -> String {
+    format!("{COMPOSER_SUGGESTION_LEAD}{prefix}")
+}
 
 pub fn staged_count_line(count: usize) -> String {
     if count == 1 { format!("{count} file staged") } else { format!("{count} files staged") }

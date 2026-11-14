@@ -6,7 +6,7 @@ use gpui::{
     WeakEntity, div,
 };
 use shared_errors::Error;
-use shared_types::RepositoryTrackerBinding;
+use shared_types::{RemoteEntry, RepositoryTrackerBinding};
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -18,7 +18,7 @@ use crate::model::{
     AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
     RepositorySettingsTab,
 };
-use crate::organisms::account_connect;
+use crate::organisms::{account_connect, tracker_connect, tracker_group};
 use crate::runtime::RuntimeFuture;
 
 trait FollowUps {
@@ -114,7 +114,11 @@ impl RepositoryView {
         editing.map(|connection_id| (backend, connection_id))
     }
 
-    pub(super) fn integrations_sections(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn integrations_sections(
+        &self,
+        remotes: &[RemoteEntry],
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         self.integrations.backend.as_ref()?;
         (self.settings.tab() == Some(RepositorySettingsTab::Integrations)).then(|| {
             let entity = cx.entity();
@@ -123,8 +127,16 @@ impl RepositoryView {
             });
             let focus = self.integrations.focus.clone();
             let form = &self.integrations.form;
+            let trackers = tracker_group(
+                &self.settings.tracker_rows(),
+                self.settings.integrations(remotes).len(),
+                &self.settings_handler(cx),
+            );
             div()
+                .flex()
+                .flex_col()
                 .track_focus(&focus)
+                .child(tracker_connect(form, trackers, &on_action))
                 .child(account_connect(form, form.visible(false), None, &on_action))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -164,7 +176,8 @@ impl RepositoryView {
             AccountAction::PickKind(kind) => form.select_kind(kind),
             AccountAction::PickDeployment(deployment) => form.pick_deployment(deployment),
             AccountAction::PickTokenKind(kind) => form.pick_token_kind(kind),
-            AccountAction::CancelEdit => form.cancel_edit(),
+            AccountAction::CancelEdit => form.close(),
+            AccountAction::ConnectTracker => form.connect_tracker(),
             AccountAction::BindPrefixes => self.bind_prefixes(cx),
             AccountAction::ClearPrefixes => self.clear_prefixes(cx),
             AccountAction::Focus(field) => form.focus(Some(field)),
@@ -197,7 +210,7 @@ impl RepositoryView {
             copy::JOB_CONNECTING_ACCOUNT,
             failure,
             connecting,
-            |form| form.toggle(true),
+            AccountForm::close,
             cx,
         );
     }

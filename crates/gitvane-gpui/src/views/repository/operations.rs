@@ -322,9 +322,7 @@ impl RepositoryView {
     }
 
     pub(super) fn refuse_operation(&mut self, refusal: OperationRefusal, cx: &mut Context<Self>) {
-        self.messages.update(cx, |messages, cx| {
-            messages.push_severity(MessageSeverity::Warning, refusal.line(), None, None, cx)
-        });
+        self.warn(refusal.line(), None, cx);
     }
 
     pub(super) fn report_operation_error(

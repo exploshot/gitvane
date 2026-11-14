@@ -19,7 +19,6 @@ use super::RepositoryView;
 use crate::atoms::edited_text;
 use crate::copy;
 use crate::jobs::track;
-use crate::messages::MessageSeverity;
 use crate::model::{RemoteWorkersModel, SessionKey};
 use crate::organisms::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 use crate::remote::{RemoteRuntime, WorkerOutput};
@@ -241,15 +240,7 @@ impl RepositoryView {
         };
         if self.workers.truncation_reported.as_ref() != Some(&lease_id) {
             self.workers.truncation_reported = Some(lease_id);
-            self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Warning,
-                    copy::WORKER_TRUNCATED,
-                    None,
-                    None,
-                    cx,
-                )
-            });
+            self.warn(copy::WORKER_TRUNCATED, None, cx);
         }
     }
 

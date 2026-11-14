@@ -11,12 +11,10 @@ use shared_types::pull_request_ipc::PrReviewDecision;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::FilterChip;
+use crate::model::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 
 const CI_FAILURE_STATES: [&str; 3] = ["failure", "failed", "error"];
 const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
-const SECONDS_PER_MINUTE: i64 = 60;
-const SECONDS_PER_HOUR: i64 = 3_600;
-const SECONDS_PER_DAY: i64 = 86_400;
 
 pub fn is_browsable(url: &str) -> bool {
     BROWSABLE_SCHEMES.iter().any(|scheme| url.starts_with(scheme))

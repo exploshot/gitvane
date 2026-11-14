@@ -50,8 +50,10 @@ pub enum MessageKind {
     RemoteWorkerAcknowledgeFailed,
     CouplingWarning,
     AmendNotice,
+    IdentityNotice,
     WorktreeStatusFailed,
     PullRequestPollFailed,
+    PullRequestLoadFailed,
     PreviewUnavailable,
     FlowLibraryFailed,
     CompareRevisionTooLong,
@@ -70,8 +72,10 @@ impl MessageKind {
             | Self::RemoteWorkerAcknowledgeFailed
             | Self::CouplingWarning
             | Self::AmendNotice
+            | Self::IdentityNotice
             | Self::WorktreeStatusFailed
             | Self::PullRequestPollFailed
+            | Self::PullRequestLoadFailed
             | Self::PreviewUnavailable
             | Self::FlowLibraryFailed
             | Self::CompareRevisionTooLong => copy::MESSAGE_SOURCE_OPERATION,

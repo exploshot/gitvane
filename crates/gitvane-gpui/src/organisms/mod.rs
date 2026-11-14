@@ -51,7 +51,7 @@ mod summary_tabs;
 mod tab_strip;
 mod working_tree;
 
-pub use account_connect::account_connect;
+pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use ci_insights::ci_insights_panel;
@@ -115,14 +115,13 @@ pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recov
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
     RepositorySettingsHandler, repository_settings_panel, settings_card, settings_card_with_action,
+    tracker_group,
 };
 pub use repository_sidebar::{
     FetchRemote, OpenHeaderMenu, SectionActionHandler, SelectRef, SidebarActions, SidebarFrame,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
-pub use saved_pull_requests::{
-    SavedHandler, SavedPanelView, filter_popover, saved_pull_requests_panel,
-};
+pub use saved_pull_requests::{SavedHandler, filter_popover, saved_pull_requests_panel};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_effective_group,
     signing_row,

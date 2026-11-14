@@ -1,7 +1,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, ParentElement, WeakEntity};
+use gpui::{
+    AsyncApp, ClipboardItem, Context, Div, IntoElement, KeyDownEvent, ParentElement, WeakEntity,
+};
 use shared_errors::Error;
 use shared_types::TrackerConnection;
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
@@ -14,10 +16,10 @@ use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
     AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedState,
-    ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, sign_in_failure_detail,
-    sign_in_finished,
+    ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
+    sign_in_failure_detail, sign_in_finished,
 };
-use crate::organisms::{account_connect, confirmation_card};
+use crate::organisms::{account_connect, confirmation_card, tracker_connect, tracker_empty_line};
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -69,6 +71,12 @@ impl SettingsView {
                 }),
             )
         });
+        let empty_line = (!matches!(
+            self.managed_state(),
+            Some(ManagedState::Loaded(rows)) if has_trackers(rows)
+        ))
+        .then(|| tracker_empty_line().into_any_element());
+        let trackers = tracker_connect(&self.accounts.form, empty_line, &on_action);
         account_connect(
             &self.accounts.form,
             self.accounts.form.visible(no_accounts),
@@ -79,6 +87,7 @@ impl SettingsView {
             )),
             &on_action,
         )
+        .child(trackers)
         .children(confirmation)
     }
 
@@ -121,7 +130,8 @@ impl SettingsView {
                 self.accounts.form.pick_deployment(deployment)
             }
             AccountAction::PickTokenKind(kind) => self.accounts.form.pick_token_kind(kind),
-            AccountAction::CancelEdit => self.accounts.form.cancel_edit(),
+            AccountAction::CancelEdit => self.accounts.form.close(),
+            AccountAction::ConnectTracker => self.accounts.form.connect_tracker(),
             AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {
                 let error =
                     Error::Validation { reason: copy::ACCOUNT_PREFIXES_UNAVAILABLE.to_owned() };
@@ -298,7 +308,7 @@ impl SettingsView {
             messages.dismiss_group(copy::ACCOUNT_CONNECT_GROUP, cx);
             messages.dismiss_group(copy::ACCOUNT_FORM_GROUP, cx);
         });
-        self.accounts.form.toggle(true);
+        self.accounts.form.close();
         cx.emit(ProviderAccountsChanged);
         if self.managed_page() == Some(ManagedPage::GitAccounts) {
             self.load_managed(ManagedPage::GitAccounts, cx);

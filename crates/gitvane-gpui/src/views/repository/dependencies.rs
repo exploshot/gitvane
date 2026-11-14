@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
-use gpui::{App, AsyncApp, Context, Deferred, Div, IntoElement, Pixels, Point, WeakEntity};
+use gpui::{
+    App, AsyncApp, ClickEvent, Context, Deferred, Div, IntoElement, Pixels, Point, Stateful,
+    WeakEntity, Window,
+};
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 
@@ -10,7 +13,7 @@ use crate::copy;
 use crate::jobs::track;
 use crate::model::{DependencyAction, TokenPointer};
 use crate::molecules::{dependency_hovercard, hovercard_host};
-use crate::organisms::dependency_banner;
+use crate::organisms::{dependency_banner, dependency_detail_pane};
 use crate::runtime::DependencyDetailRequest;
 use crate::theme;
 
@@ -44,10 +47,11 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(summary) => {
-                if self.dependencies.apply(generation, summary)
-                    && let Some(selected) = self.detail.selected_path()
-                {
-                    self.dependencies.focus_tokens(selected);
+                if self.dependencies.apply(generation, summary) {
+                    if let Some(selected) = self.detail.selected_path() {
+                        self.dependencies.focus_tokens(selected);
+                    }
+                    self.report_dependency_failure(cx);
                 }
             }
             Err(error) => {
@@ -59,15 +63,42 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn report_dependency_failure(&mut self, cx: &mut Context<Self>) {
+        let Some(reasons) = self.dependencies.take_failure_report() else {
+            return;
+        };
+        let detail = (!reasons.is_empty()).then(|| reasons.join("\n"));
+        self.messages.update(cx, |messages, cx| messages.push(copy::DEPENDENCY_FAILED, detail, cx));
+    }
+
+    fn dependency_handler(&self, cx: &mut Context<Self>) -> ActionHandler<DependencyAction> {
+        let entity = cx.entity();
+        Rc::new(move |action: DependencyAction, cx: &mut App| {
+            entity.update(cx, |view, cx| view.dependency_action(action, cx))
+        })
+    }
+
     pub(super) fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
         let selected = self.detail.selected_path()?;
         let view = self.dependencies.view(selected)?;
-        let entity = cx.entity();
-        let handler: ActionHandler<DependencyAction> =
-            Rc::new(move |action: DependencyAction, cx: &mut App| {
-                entity.update(cx, |view, cx| view.dependency_action(action, cx))
-            });
-        Some(dependency_banner(&view, &handler))
+        Some(dependency_banner(&view, &self.dependency_handler(cx)))
+    }
+
+    pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let selected = self.detail.selected_path()?;
+        let view = self.dependencies.detail_view(selected)?;
+        Some(dependency_detail_pane(&view, &self.dependency_handler(cx)))
+    }
+
+    fn open_dependency_detail(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(selected) = self.detail.selected_path().map(str::to_owned) else {
+            return;
+        };
+        self.dismiss_dependency_card();
+        if self.dependencies.open_detail(&selected, name) {
+            self.load_dependency_detail(false, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn dependency_token_hover(&self, cx: &mut Context<Self>) -> TokenHover {
@@ -86,26 +117,38 @@ impl RepositoryView {
         let key = self.dependency_card.open()?.to_owned();
         let card = self.dependencies.token_card(&key)?;
         let entity = cx.entity();
+        let closer = cx.entity();
+        let opener = cx.entity();
+        let name = card.row.name.clone();
         let on_hover: HoverHandler = Box::new(move |hovered, window, cx| {
             let pointer = window.mouse_position();
             entity.update(cx, |this, cx| {
                 this.hover_card(|view| &mut view.dependency_card, &key, *hovered, pointer, cx)
             })
         });
-        let panel = dependency_hovercard(card, on_hover).into_any_element();
+        let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            closer.update(cx, |this, cx| {
+                this.dismiss_dependency_card();
+                cx.notify();
+            })
+        };
+        let on_details = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            opener.update(cx, |this, cx| this.open_dependency_detail(&name, cx))
+        };
+        let panel = dependency_hovercard(
+            card,
+            self.dependency_card.pinned(),
+            on_hover,
+            on_close,
+            on_details,
+        )
+        .into_any_element();
         Some(hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, self.dependency_card.anchor()))
     }
 
     fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
         match action {
-            DependencyAction::ToggleDetail => {
-                let Some(selected) = self.detail.selected_path().map(str::to_owned) else {
-                    return;
-                };
-                if self.dependencies.toggle_detail(&selected) {
-                    self.load_dependency_detail(false, cx);
-                }
-            }
+            DependencyAction::CloseDetail => self.dependencies.dismiss_detail(),
             DependencyAction::Refresh => {
                 let Some(selected) = self.detail.selected_path() else {
                     return;

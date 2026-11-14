@@ -1,18 +1,19 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{Div, ElementId, SharedString, div, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, compact_button, muted_text, section_title,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button,
+    muted_text, section_title, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCY_BANNER_SELECTOR, DEPENDENCY_DETAIL_TOGGLE_ID, DEPENDENCY_SETTINGS_ID,
+    DEPENDENCY_BANNER_SELECTOR, DEPENDENCY_HEADER_SCAN_ID, DEPENDENCY_HISTORY_TAG_ID,
+    DEPENDENCY_ONLINE_PILL_ID, DEPENDENCY_SETTINGS_ID, DEPENDENCY_SURFACE_ROW,
     dependency_row_selector,
 };
 use crate::model::{DependencyAction, DependencyBannerView, DependencyRowView};
+use crate::molecules::dependency_status_icon;
 use crate::theme;
-
-use super::dependency_detail::dependency_detail_pane;
 
 fn row(row: &DependencyRowView) -> Div {
     let selector = dependency_row_selector(&row.path);
@@ -21,20 +22,37 @@ fn row(row: &DependencyRowView) -> Div {
         .flex()
         .items_center()
         .gap_2()
-        .child(badge(row.status, row.tone))
+        .child(dependency_status_icon(DEPENDENCY_SURFACE_ROW, &row.path, row.status))
         .child(div().truncate().child(SharedString::from(row.path.clone())))
         .child(muted_text(SharedString::from(row.summary.clone())))
+}
+
+fn online_pill(view: &DependencyBannerView) -> impl IntoElement {
+    let (label, tone, tooltip) = if view.online {
+        (copy::DEPENDENCY_ONLINE_ON, BadgeTone::Success, copy::DEPENDENCY_ONLINE_ENABLED_TOOLTIP)
+    } else {
+        (copy::DEPENDENCY_ONLINE_OFF, BadgeTone::Neutral, copy::DEPENDENCY_ONLINE_DISABLED_TOOLTIP)
+    };
+    div()
+        .id(ElementId::from(DEPENDENCY_ONLINE_PILL_ID))
+        .debug_selector(|| DEPENDENCY_ONLINE_PILL_ID.to_owned())
+        .tooltip(text_tooltip(tooltip))
+        .child(badge(label, tone))
 }
 
 pub fn dependency_banner(
     view: &DependencyBannerView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let toggle = if view.detail_open {
-        copy::DEPENDENCY_DETAILS_HIDE
-    } else {
-        copy::DEPENDENCY_DETAILS_SHOW
-    };
+    let scan = view.online.then(|| {
+        icon_button(
+            DEPENDENCY_HEADER_SCAN_ID,
+            IconName::ScanSearch,
+            copy::DEPENDENCY_SCAN_ONLINE,
+            IconButtonKind::Compact { enabled: !view.loading },
+            action_click(on_action, DependencyAction::Scan),
+        )
+    });
     div()
         .debug_selector(|| DEPENDENCY_BANNER_SELECTOR.to_owned())
         .flex()
@@ -51,28 +69,29 @@ pub fn dependency_banner(
                 .items_center()
                 .gap_2()
                 .child(section_title(copy::DEPENDENCY_TITLE))
-                .child(badge(copy::DEPENDENCY_HISTORY_TAG, BadgeTone::Neutral))
+                .child(
+                    div()
+                        .id(ElementId::from(DEPENDENCY_HISTORY_TAG_ID))
+                        .debug_selector(|| DEPENDENCY_HISTORY_TAG_ID.to_owned())
+                        .tooltip(text_tooltip(copy::DEPENDENCY_HISTORY_TOOLTIP))
+                        .child(badge(copy::DEPENDENCY_HISTORY_TAG, BadgeTone::Neutral)),
+                )
                 .child(
                     div()
                         .ml_auto()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(badge(view.online, BadgeTone::Neutral))
-                        .child(compact_button(
-                            DEPENDENCY_DETAIL_TOGGLE_ID,
-                            toggle,
-                            true,
-                            action_click(on_action, DependencyAction::ToggleDetail),
-                        ))
-                        .child(compact_button(
+                        .child(online_pill(view))
+                        .children(scan)
+                        .child(icon_button(
                             DEPENDENCY_SETTINGS_ID,
+                            IconName::Settings,
                             copy::DEPENDENCY_SETTINGS,
-                            true,
+                            IconButtonKind::Compact { enabled: true },
                             action_click(on_action, DependencyAction::OpenSettings),
                         )),
                 ),
         )
         .children(view.rows.iter().map(row))
-        .children(view.detail.as_ref().map(|detail| dependency_detail_pane(detail, on_action)))
 }

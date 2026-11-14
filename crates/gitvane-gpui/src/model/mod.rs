@@ -118,7 +118,7 @@ pub use coupling::{CouplingNotice, coupling_notices};
 pub use dependency_insights::{
     DependencyAction, DependencyBannerView, DependencyDetailLoad, DependencyDetailRowView,
     DependencyDetailView, DependencyFindingView, DependencyInsightsModel, DependencyLoad,
-    DependencyRowView,
+    DependencyRowView, DependencyStatus,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

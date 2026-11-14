@@ -3,7 +3,9 @@ use std::ops::Range;
 
 use shared_types::{DependencyInsight, SourceSpan};
 
-use super::dependency_insights::{DependencyDetailRowView, detail_row, insight_state};
+use super::dependency_insights::{
+    DependencyDetailRowView, DependencyStatus, detail_row, insight_state,
+};
 use crate::atoms::BadgeTone;
 
 const TOKEN_QUOTES: [char; 2] = ['"', '\''];
@@ -20,8 +22,7 @@ pub struct LineToken {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyCardView {
     pub ecosystem: String,
-    pub status: &'static str,
-    pub tone: BadgeTone,
+    pub status: DependencyStatus,
     pub row: DependencyDetailRowView,
 }
 
@@ -66,11 +67,10 @@ impl DependencyTokens {
     pub fn build(path: &str, insights: &[DependencyInsight]) -> Self {
         let mut tokens = Self { path: path.to_owned(), ..Self::default() };
         for insight in insights {
-            let (status, tone) = insight_state(insight.status, insight.provenance.freshness);
+            let status = insight_state(insight.status, insight.provenance.freshness);
             let card = DependencyCardView {
                 ecosystem: insight.identity.ecosystem.name().to_owned(),
                 status,
-                tone,
                 row: detail_row(insight),
             };
             let declared = (insight.identity.manifest_path == path)

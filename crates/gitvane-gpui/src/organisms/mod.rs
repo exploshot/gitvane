@@ -70,6 +70,7 @@ pub use consent_dialog::consent_dialog;
 pub use context_menu::{
     ContextHandler, ContextMenuView, confirmation_modal, context_menu, reword_modal,
 };
+pub use dependency_detail::dependency_detail_pane;
 pub use dependency_insights::dependency_banner;
 pub use diff_viewer::{
     CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction,

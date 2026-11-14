@@ -534,11 +534,21 @@ impl DashboardView {
     }
 
     pub fn remove_recent(&mut self, path: String, cx: &mut Context<Self>) {
+        self.remove_recent_then(path, |_| {}, cx)
+    }
+
+    pub fn remove_recent_then(
+        &mut self,
+        path: String,
+        removed: impl FnOnce(&mut AsyncApp) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let removing = self.runtime.remove_recent(path);
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match removing.await {
             Ok(entry) => match this.upgrade() {
                 Some(_) => {
+                    removed(cx);
                     let action = undo_action(this.clone(), messages.clone(), entry);
                     messages.update(cx, |messages, cx| {
                         messages.confirm_with_action(copy::REMOVED_FROM_RECENTS, action, cx)

@@ -308,6 +308,16 @@ pub enum CommandAction {
     SetPolicy(PullPolicy),
     Submit,
     Close,
+    Retry,
+    ConfirmCommit,
+    CloseCommit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitPopover {
+    Closed,
+    Opening,
+    Open,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

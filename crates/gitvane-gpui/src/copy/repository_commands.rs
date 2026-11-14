@@ -38,6 +38,18 @@ pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
 pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
 pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
+pub const COMMAND_RETRY: &str = "Retry";
+pub const COMMAND_COMMIT_CONFIRM: &str = "Commit";
+pub const PULL_REBASE_HINT: &str =
+    "Rebasing replays your local commits on top of the upstream and rewrites them.";
+
+pub fn command_branch_line(branch: &str) -> String {
+    format!("Branch: {branch}")
+}
+
+pub fn remotes_count_label(count: usize) -> String {
+    format!("{REMOTES_SWITCHER_TOOLTIP} ({count})")
+}
 
 pub fn pull_upstream(upstream: &str) -> String {
     format!("Upstream: {upstream}")
@@ -130,6 +142,5 @@ pub const REMOTES_SWITCHER_TOOLTIP: &str = "Remotes";
 pub const BRANCH_DETACHED: &str = "detached";
 pub const BRANCHES_LABEL: &str = "Branches";
 pub const NO_REMOTES: &str = "No remotes";
-pub const REMOTE_NAME_SEPARATOR: &str = ", ";
 pub const NO_RECENT_REPOSITORIES: &str = "No recent repositories";
 pub const NO_BRANCHES: &str = "No branches";

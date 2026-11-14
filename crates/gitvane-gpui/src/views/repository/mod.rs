@@ -30,14 +30,15 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID,
-    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
-    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID,
-    DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
-    HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
-    ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID,
-    OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
-    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    COMMAND_COMMIT_FIELD_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
+    COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
+    COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
+    HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID,
+    INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE,
+    KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID,
+    REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID,
+    REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
     REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
     STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID,
@@ -50,24 +51,24 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
     CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment,
-    CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
-    ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect,
-    DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection,
-    FileLocation, GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView,
-    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
-    InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
-    LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    OperationAction, OperationsModel, PageEffect, PageRequest, PaletteStep, PurgeAction,
-    RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StashPart, SwitcherMenu,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections,
-    stash_label, stash_part_target, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    CommitPopover, CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel,
+    ComposerRefusal, ContextAction, ContextIntent, ContextLoad, ContextMenu,
+    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
+    DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
+    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
+    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
+    LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewModel, ManagementAction, ManagementModel,
+    ManagementTab, MenuAction, MenuChoice, OperationAction, OperationsModel, PageEffect,
+    PageRequest, PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, RowView, SelectionChecks, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    StashPart, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label, row_scroll_offset_px,
+    sidebar_sections, stash_label, stash_part_target, unavailable_line, watch_start_effect,
+    worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -244,6 +245,8 @@ pub struct RepositoryView {
     working_focus: FocusHandle,
     discard_focus: FocusHandle,
     summary_focus: FocusHandle,
+    commit_focus: FocusHandle,
+    commit_popover: CommitPopover,
     rebase_focus: FocusHandle,
     description_focus: FocusHandle,
     author_name_focus: FocusHandle,
@@ -419,6 +422,8 @@ impl RepositoryView {
             working_focus: cx.focus_handle(),
             discard_focus: cx.focus_handle(),
             summary_focus: cx.focus_handle(),
+            commit_focus: cx.focus_handle(),
+            commit_popover: CommitPopover::Closed,
             rebase_focus: cx.focus_handle(),
             description_focus: cx.focus_handle(),
             author_name_focus: cx.focus_handle(),
@@ -827,6 +832,7 @@ impl RepositoryView {
         self.card.dismiss();
         self.dismiss_dependency_card();
         self.toolbar_menu = None;
+        self.commit_popover = CommitPopover::Closed;
         RepositorySurfaces {
             commands: &mut self.commands,
             operations: &mut self.operations,
@@ -882,6 +888,9 @@ impl RepositoryView {
             self.dismiss_switcher(cx);
         } else if self.commands.open().is_some() {
             self.command_action(CommandAction::Close, cx);
+        } else if self.commit_popover != CommitPopover::Closed {
+            self.commit_popover = CommitPopover::Closed;
+            cx.notify();
         } else if self.context.is_open() {
             self.context_action(ContextAction::Dismiss, cx);
         } else if self.management.base_menu_is_open() {
@@ -2092,7 +2101,7 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => self.reload(cx),
-            ToolbarAction::Commit => self.submit_commit(cx),
+            ToolbarAction::Commit => self.toggle_commit_popover(cx),
             ToolbarAction::Branch => {
                 self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
             }
@@ -2103,9 +2112,21 @@ impl RepositoryView {
         }
     }
 
+    fn toggle_commit_popover(&mut self, cx: &mut Context<Self>) {
+        if self.commit_popover == CommitPopover::Closed {
+            self.close_panels();
+            self.switcher_menu = None;
+            self.commit_popover = CommitPopover::Opening;
+        } else {
+            self.commit_popover = CommitPopover::Closed;
+        }
+        cx.notify();
+    }
+
     fn menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
         match action {
             MenuAction::Toggle(menu) => {
+                self.commit_popover = CommitPopover::Closed;
                 self.switcher_menu = None;
                 self.commands.close();
                 self.toolbar_menu = (self.toolbar_menu != Some(menu)).then_some(menu)
@@ -2126,6 +2147,7 @@ impl RepositoryView {
 
     fn toggle_switcher(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
         self.toolbar_menu = None;
+        self.commit_popover = CommitPopover::Closed;
         self.switcher_search.clear();
         self.switcher_menu = (self.switcher_menu != Some(menu)).then_some(menu);
         cx.notify();
@@ -2268,7 +2290,7 @@ impl RepositoryView {
     fn key_context(&self) -> KeyContext {
         let mut context = KeyContext::default();
         context.add(REPOSITORY_CONTEXT);
-        if self.searchable_switcher().is_some() {
+        if self.searchable_switcher().is_some() || self.commit_popover != CommitPopover::Closed {
             context.add(TEXT_FIELD_CONTEXT);
         }
         context
@@ -2448,8 +2470,7 @@ impl RepositoryView {
 
     fn remotes_switcher(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let names = self.remote_names();
-        let label =
-            (!compact && !names.is_empty()).then(|| names.join(copy::REMOTE_NAME_SEPARATOR));
+        let label = (!compact).then(|| copy::remotes_count_label(names.len()));
         let panel =
             self.switcher_open(SwitcherMenu::Remotes).then(|| self.remotes_panel(names, cx));
         let id: SharedString = REMOTES_SWITCHER_ID.into();
@@ -2471,7 +2492,7 @@ impl RepositoryView {
         .into_any_element()
     }
 
-    fn toolbar_actions(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn toolbar_actions(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let toolbar: ToolbarHandler = {
             let entity = entity.clone();
@@ -2485,6 +2506,8 @@ impl RepositoryView {
         let command = self.command_handler(cx);
         let remote = self.remote_handler(cx);
         let remotes = self.remotes_switcher(compact, cx);
+        let commit_field = (self.commit_popover != CommitPopover::Closed)
+            .then(|| self.composer_field(ComposerField::Summary, true, window, cx));
         let app: &App = cx;
         repository_toolbar_actions(
             &ToolbarState {
@@ -2500,6 +2523,7 @@ impl RepositoryView {
                         kind,
                         draft: self.commands.draft(),
                         remotes: &data.remotes,
+                        branch: data.current_branch(),
                     }),
                     _ => None,
                 }),
@@ -2509,6 +2533,7 @@ impl RepositoryView {
             },
             &ToolbarHandlers { toolbar: &toolbar, command: &command, remote: &remote, menu: &menu },
             remotes,
+            commit_field,
         )
     }
 
@@ -2629,7 +2654,10 @@ impl RepositoryView {
             WorkingTarget::Inspected => &mut self.inspected_working,
         };
         match model.submit_commit(&self.composer, self.identity.as_ref(), moment) {
-            Ok(plan) => self.spawn_mutation(plan, true, cx),
+            Ok(plan) => {
+                self.commit_popover = CommitPopover::Closed;
+                self.spawn_mutation(plan, true, cx)
+            }
             Err(refusal) => {
                 let line = match refusal {
                     ComposerRefusal::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
@@ -2771,6 +2799,7 @@ impl RepositoryView {
     fn composer_field(
         &self,
         field: ComposerField,
+        in_popover: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
@@ -2807,6 +2836,11 @@ impl RepositoryView {
                 theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
                 false,
             ),
+        };
+        let (id, handle) = if in_popover {
+            (COMMAND_COMMIT_FIELD_ID, self.commit_focus.clone())
+        } else {
+            (id, handle)
         };
         let focused = handle.is_focused(window);
         let focus_target = handle.clone();
@@ -2931,11 +2965,11 @@ impl RepositoryView {
                 },
             )))
         });
-        let summary = self.composer_field(ComposerField::Summary, window, cx);
-        let description = self.composer_field(ComposerField::Description, window, cx);
+        let summary = self.composer_field(ComposerField::Summary, false, window, cx);
+        let description = self.composer_field(ComposerField::Description, false, window, cx);
         let author = AuthorFields {
-            name: self.composer_field(ComposerField::AuthorName, window, cx),
-            email: self.composer_field(ComposerField::AuthorEmail, window, cx),
+            name: self.composer_field(ComposerField::AuthorName, false, window, cx),
+            email: self.composer_field(ComposerField::AuthorEmail, false, window, cx),
         };
         let identity = self.identity.as_ref().map(|identity| {
             SharedString::from(copy::identity_line(&identity.name, &identity.email))
@@ -3722,7 +3756,7 @@ impl RepositoryView {
         )
     }
 
-    fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let enabled = matches!(self.state, RepositoryState::Ready(_));
         let repository_panel =
             self.switcher_open(SwitcherMenu::Repository).then(|| self.repository_panel(cx));
@@ -3790,7 +3824,7 @@ impl RepositoryView {
             .px(px(theme::TOOLBAR_PADDING_X_PX))
             .min_h(px(theme::TOOLBAR_HEIGHT_PX))
             .child(start)
-            .child(self.toolbar_actions(compact, cx))
+            .child(self.toolbar_actions(compact, window, cx))
     }
 
     fn history_columns(
@@ -4350,6 +4384,10 @@ impl Render for RepositoryView {
             ),
             RepositoryState::Remote => self.remote_body(window, cx),
         };
+        if self.commit_popover == CommitPopover::Opening {
+            window.focus(&self.commit_focus, cx);
+            self.commit_popover = CommitPopover::Open;
+        }
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);
@@ -4383,7 +4421,7 @@ impl Render for RepositoryView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
-            .child(self.toolbar(compact, cx))
+            .child(self.toolbar(compact, window, cx))
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
             .child(body)

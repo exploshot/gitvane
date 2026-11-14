@@ -179,7 +179,16 @@ fn commit(repository: &Repository, path: &str, message: &str) -> Oid {
 fn remote_repository() -> common::Fixture {
     let remote = common::repository();
     std::fs::write(remote.path.join(REMOTE_FILE), REMOTE_FIRST).unwrap();
-    commit(&remote.repo, REMOTE_FILE, FIRST_COMMIT);
+    let mut index = remote.repo.index().unwrap();
+    index.add_path(Path::new(REMOTE_FILE)).unwrap();
+    index.write().unwrap();
+    let tree = remote.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let unrelated_root =
+        remote.repo.commit(None, &signature, &signature, FIRST_COMMIT, &tree, &[]).unwrap();
+    remote.repo.head().unwrap().set_target(unrelated_root, FIRST_COMMIT).unwrap();
+    drop(tree);
+    drop(index);
     remote
 }
 

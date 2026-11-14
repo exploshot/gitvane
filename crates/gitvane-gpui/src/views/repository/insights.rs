@@ -98,8 +98,11 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(activity) => {
-                if self.insights.apply(generation, activity) && self.insights.needs_poll() {
-                    self.schedule_insights_poll(generation, cx);
+                if self.insights.apply(generation, activity) {
+                    self.report_insights_unavailable(cx);
+                    if self.insights.needs_poll() {
+                        self.schedule_insights_poll(generation, cx);
+                    }
                 }
             }
             Err(error) => {
@@ -110,13 +113,19 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn report_insights_unavailable(&mut self, cx: &mut Context<Self>) {
+        if let Some(line) = self.insights.unavailable_line() {
+            self.messages.update(cx, |messages, cx| messages.push(line, None, cx));
+        }
+    }
+
     fn schedule_insights_poll(&mut self, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(POLL_INTERVAL).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.insights.is_current(generation) {
-                        view.load_insights(false, cx);
+                        view.load_insights(true, cx);
                     }
                 });
             }

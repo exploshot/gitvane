@@ -189,7 +189,7 @@ fn unavailable_and_loading_states_are_notices() {
     let unavailable = open_with(RepositoryActivity::Unavailable {
         reason: shared_types::repository_insights::ActivityUnavailableReason::RemoteSession,
     });
-    assert_eq!(unavailable.body(TODAY), InsightsBody::Notice(copy::INSIGHTS_UNAVAILABLE_REMOTE));
+    assert_eq!(unavailable.body(TODAY), InsightsBody::Unavailable);
     assert_eq!(open_with(RepositoryActivity::Building).body(TODAY), InsightsBody::Loading);
 }
 
@@ -300,7 +300,7 @@ fn a_rejected_range_is_a_typed_failure_without_bars() {
     let rejected = model.begin_load(TODAY);
     assert_eq!(bar_starts(&model), loaded);
     assert!(model.fail(rejected));
-    assert_eq!(model.body(TODAY), InsightsBody::Notice(copy::INSIGHTS_FAILED));
+    assert_eq!(model.body(TODAY), InsightsBody::Unavailable);
     assert!(!model.needs_poll());
 }
 
@@ -311,7 +311,7 @@ fn a_first_load_that_fails_is_a_typed_failure_not_loading() {
     assert_eq!(model.body(TODAY), InsightsBody::Loading);
     let generation = model.begin_load(TODAY);
     assert!(model.fail(generation));
-    assert_eq!(model.body(TODAY), InsightsBody::Notice(copy::INSIGHTS_FAILED));
+    assert_eq!(model.body(TODAY), InsightsBody::Unavailable);
     let retry = model.begin_load(TODAY);
     assert!(model.apply(retry, ready(true, true)));
     assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));

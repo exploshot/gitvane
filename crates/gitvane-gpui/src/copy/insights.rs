@@ -3,13 +3,11 @@ pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
 pub const INSIGHTS_OPEN: &str = "Insights";
 pub const INSIGHTS_REFRESH: &str = "Refresh";
 pub const INSIGHTS_HEADING: &str = "Repository insights";
-pub const INSIGHTS_LOADING: &str = "Indexing repository history\u{2026}";
 pub const INSIGHTS_EMPTY: &str = "No commits in this range.";
 pub const INSIGHTS_UNAVAILABLE_REPOSITORY: &str = "Insights are unavailable for this repository.";
 pub const INSIGHTS_UNAVAILABLE_REMOTE: &str = "Insights are unavailable in a remote session.";
 pub const INSIGHTS_UNAVAILABLE_INDEX: &str = "The history index is unavailable.";
 pub const INSIGHTS_UNAVAILABLE_CACHE: &str = "The insights cache is unavailable.";
-pub const INSIGHTS_INCOMPLETE: &str = "History is still being indexed.";
 pub const INSIGHTS_RANGE_30: &str = "30d";
 pub const INSIGHTS_RANGE_90: &str = "90d";
 pub const INSIGHTS_RANGE_YEAR: &str = "1y";
@@ -40,10 +38,6 @@ pub const INSIGHTS_SELECTED_HOUR_SUFFIX: &str = ":00";
 pub const INSIGHTS_LINES_ADDED_SIGN: &str = "+";
 pub const INSIGHTS_LINES_DELETED_SIGN: &str = "-";
 pub const INSIGHTS_AUTHOR_SEPARATOR: &str = " \u{b7} ";
-
-pub fn insights_progress(indexed: u64) -> String {
-    format!("{INSIGHTS_INCOMPLETE} ({indexed})")
-}
 
 pub fn insights_selected_days(from: &str, through: &str) -> String {
     format!("{from}{INSIGHTS_SELECTED_DAYS_MID}{through}")

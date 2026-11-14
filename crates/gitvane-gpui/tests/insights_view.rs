@@ -11,9 +11,9 @@ use gitvane_gpui::element_ids::{
     INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR,
     INSIGHTS_FROM_ID, INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG,
     INSIGHTS_LARGEST_SELECTOR, INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR,
-    INSIGHTS_PROGRESS_SELECTOR, INSIGHTS_THROUGH_ID, INSIGHTS_VOLUME_BARS_SELECTOR,
-    REPOSITORY_SUBVIEW_ID, insights_bar_selector, insights_calendar_column_selector,
-    insights_group_selector, insights_range_selector,
+    INSIGHTS_THROUGH_ID, INSIGHTS_VOLUME_BARS_SELECTOR, REPOSITORY_SUBVIEW_ID,
+    insights_bar_selector, insights_calendar_column_selector, insights_group_selector,
+    insights_range_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -103,7 +103,6 @@ fn mount_insights<'a>(
     view.update(window_cx, |view, cx| view.show_subview(RepositorySubview::Insights, cx));
     wait_until(window_cx, &executor, "insights never became ready", |window| {
         support::bounds(window, INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned()).is_some()
-            && support::bounds(window, INSIGHTS_PROGRESS_SELECTOR.to_owned()).is_none()
     });
     (window_cx, executor)
 }
@@ -212,9 +211,7 @@ fn wait_for_bars(
     what: &str,
 ) {
     wait_until(window, executor, what, |window| {
-        volume_bars(window).len() == expected
-            && churn_bars(window).len() == expected
-            && support::bounds(window, INSIGHTS_PROGRESS_SELECTOR.to_owned()).is_none()
+        volume_bars(window).len() == expected && churn_bars(window).len() == expected
     });
 }
 
@@ -397,10 +394,7 @@ fn the_all_preset_renders_bars_and_no_failure_notice() {
         &root.path().join("repository"),
     );
     pick_pill(window, insights_range_selector(&InsightsPreset::All.slug()));
-    wait_until(window, &executor, "all preset bars", |window| {
-        !volume_bars(window).is_empty()
-            && support::bounds(window, INSIGHTS_PROGRESS_SELECTOR.to_owned()).is_none()
-    });
+    wait_until(window, &executor, "all preset bars", |window| !volume_bars(window).is_empty());
     assert!(support::bounds(window, INSIGHTS_NOTICE_SELECTOR.to_owned()).is_none());
     assert_eq!(volume_bars(window).len(), churn_bars(window).len());
 }

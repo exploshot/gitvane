@@ -104,7 +104,7 @@ pub enum InsightsPick {
     Period(i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InsightsAction {
     Refresh,
     Preset(InsightsPreset),
@@ -113,6 +113,7 @@ pub enum InsightsAction {
     ClearPick,
     ShowMoreLargest,
     LoadMoreMatches,
+    OpenCommit(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,6 +249,7 @@ pub struct BarCell {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitLine {
+    pub oid: String,
     pub sha: String,
     pub summary: String,
     pub byline: String,
@@ -257,7 +259,6 @@ pub struct CommitLine {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InsightsReady {
-    pub progress: Option<String>,
     pub stats: Vec<StatTile>,
     pub calendar: Vec<Vec<Option<CalendarCell>>>,
     pub punch: Vec<PunchCell>,
@@ -272,13 +273,15 @@ pub struct InsightsReady {
 #[derive(Debug, Clone, PartialEq)]
 pub enum InsightsBody {
     Loading,
-    Notice(&'static str),
+    Empty,
+    Unavailable,
     Ready(Box<InsightsReady>),
 }
 
 fn commit_line(commit: &ActivityCommit) -> CommitLine {
     let date = day_label(commit.timestamp.div_euclid(DAY_SECONDS));
     CommitLine {
+        oid: commit.sha.clone(),
         sha: commit.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
         summary: commit.summary.clone(),
         byline: copy::insights_byline(&commit.author, date.as_deref()),
@@ -479,19 +482,25 @@ impl InsightsModel {
         )
     }
 
+    pub fn unavailable_line(&self) -> Option<&'static str> {
+        match self.loaded.as_ref().map(|loaded| &loaded.activity) {
+            Some(RepositoryActivity::Unavailable { reason }) => Some(unavailable_line(*reason)),
+            _ => None,
+        }
+    }
+
     pub fn body(&self, today: i64) -> InsightsBody {
         match self.loaded.as_ref() {
-            None if self.failed => InsightsBody::Notice(copy::INSIGHTS_FAILED),
+            None if self.failed => InsightsBody::Unavailable,
             None => InsightsBody::Loading,
             Some(Loaded { activity: RepositoryActivity::Building, .. }) => InsightsBody::Loading,
-            Some(Loaded { activity: RepositoryActivity::Unavailable { reason }, .. }) => {
-                InsightsBody::Notice(unavailable_line(*reason))
+            Some(Loaded { activity: RepositoryActivity::Unavailable { .. }, .. }) => {
+                InsightsBody::Unavailable
             }
             Some(Loaded {
                 window,
                 activity:
                     RepositoryActivity::Ready {
-                        indexed_count,
                         is_complete,
                         lines_complete,
                         calendar,
@@ -504,10 +513,9 @@ impl InsightsModel {
             }) => {
                 let commits: u64 = calendar.iter().map(|day| day.commits).sum();
                 if commits == 0 && *is_complete {
-                    return InsightsBody::Notice(copy::INSIGHTS_EMPTY);
+                    return InsightsBody::Empty;
                 }
                 InsightsBody::Ready(Box::new(InsightsReady {
-                    progress: (!is_complete).then(|| copy::insights_progress(*indexed_count)),
                     stats: stat_tiles(calendar, commits, *lines_complete),
                     calendar: self.calendar_grid(calendar, window),
                     punch: self.punch_cells(punch_card),

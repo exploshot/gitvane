@@ -8,10 +8,9 @@ use crate::element_ids::{
     INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_CHURN_SELECTOR,
     INSIGHTS_CLEAR_ID, INSIGHTS_CONTROLS_SELECTOR, INSIGHTS_LARGEST_SELECTOR,
     INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR, INSIGHTS_NOTICE_SELECTOR,
-    INSIGHTS_PANEL_SELECTOR, INSIGHTS_PROGRESS_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
-    INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR,
-    INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR, insights_group_id,
-    insights_group_selector, insights_range_id, insights_range_selector,
+    INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR, INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID,
+    INSIGHTS_STATS_SELECTOR, INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR,
+    insights_group_id, insights_group_selector, insights_range_id, insights_range_selector,
 };
 use crate::model::{
     GROUPINGS, InsightsAction, InsightsBody, InsightsPreset, InsightsReady, PUNCH_HOURS,
@@ -84,9 +83,6 @@ fn ready_body(ready: &InsightsReady, on_action: &InsightsHandler) -> Div {
         .flex()
         .flex_col()
         .gap_3()
-        .children(ready.progress.clone().map(|progress| {
-            muted_text(progress).debug_selector(|| INSIGHTS_PROGRESS_SELECTOR.to_owned())
-        }))
         .child(
             div()
                 .debug_selector(|| INSIGHTS_STATS_SELECTOR.to_owned())
@@ -163,11 +159,10 @@ pub fn insights_panel(
     on_action: &InsightsHandler,
 ) -> Div {
     let content = match body {
-        InsightsBody::Loading => {
-            div().child(empty_state(copy::INSIGHTS_LOADING, None, INSIGHTS_NOTICE_SELECTOR))
-        }
-        InsightsBody::Notice(line) => {
-            div().child(empty_state(line, None, INSIGHTS_NOTICE_SELECTOR))
+        InsightsBody::Loading => div(),
+        InsightsBody::Unavailable => div().debug_selector(|| INSIGHTS_NOTICE_SELECTOR.to_owned()),
+        InsightsBody::Empty => {
+            div().child(empty_state(copy::INSIGHTS_EMPTY, None, INSIGHTS_NOTICE_SELECTOR))
         }
         InsightsBody::Ready(ready) => ready_body(ready, on_action),
     };

@@ -241,8 +241,9 @@ pub use repository_settings::{
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{
-    Clause, ClauseField, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow,
-    SavedSnapshot, SavedViewEntry, ViewEditor,
+    Clause, ClauseField, FilterChip, FilterChipTarget, SavedAction, SavedField, SavedKind,
+    SavedPullRequests, SavedRow, SavedSnapshot, SavedViewEntry, ViewEditor, filter_chips,
+    without_chip,
 };
 pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};
 pub use settings::{

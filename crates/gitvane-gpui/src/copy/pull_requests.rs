@@ -1,7 +1,5 @@
 pub const PR_CARD_TITLE: &str = "Pull requests";
-pub const PR_LOADING: &str = "Loading pull requests…";
 pub const PR_SYNCING: &str = "Syncing…";
-pub const PR_UNAVAILABLE: &str = "Pull requests are unavailable right now.";
 pub const PR_LOAD_FAILED: &str = "Could not load pull requests";
 pub const PR_RESTORE_FAILED: &str = "Could not restore provider accounts";
 pub const PR_SYNC_FAILED: &str = "Could not sync pull requests";
@@ -21,6 +19,15 @@ pub const PR_SYNC_REASON_UNEXPECTED: &str = "the sync failed unexpectedly";
 pub const PR_TARGET_LISTING_FAILED: &str = "Could not list pull request targets";
 pub const PR_POLL_FAILED: &str = "Pull request updates are failing and will be retried";
 pub const PR_POLL_GROUP: &str = "pull-request-updates";
+pub const PR_LOAD_GROUP: &str = "pull-request-load";
+pub const JOB_SYNCING_PULL_REQUESTS: &str = "Syncing pull requests";
+pub const JOB_RESTORING_PROVIDER_ACCOUNTS: &str = "Restoring provider accounts";
+pub const PR_FILTERS: &str = "Filters";
+pub const PR_SAVE_AS_VIEW: &str = "Save as view";
+pub const PR_FILTER_CHIP_UNSUPPORTED: &str = "Other filter conditions";
+pub const PR_FILTER_CHIP_DRAFTS_EXCLUDED: &str = "Drafts excluded";
+pub const PR_FILTER_NOT_EDITABLE: &str =
+    "The current filter has conditions the builder cannot edit.";
 pub const PR_OPEN_FAILED: &str = "Could not open the pull request in the browser";
 pub const PR_FILTER_ALL: &str = "All";
 pub const PR_FILTER_REVIEW: &str = "Review requested";
@@ -134,4 +141,16 @@ pub fn saved_filter_rejected(name: &str) -> String {
 }
 pub fn saved_view_rejected(name: &str) -> String {
     format!("Saved view \"{name}\" is not supported")
+}
+pub fn pr_hidden_by_filter(count: u32) -> String {
+    format!("{count} hidden by filter")
+}
+
+pub fn pr_filter_chip(label: &str) -> String {
+    format!("{label} ×")
+}
+
+pub fn saved_chip_label(negated: bool, field: &str, value: &str) -> String {
+    let prefix = if negated { "Not " } else { "" };
+    format!("{prefix}{field}: {value}")
 }

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{
@@ -60,6 +61,24 @@ pub enum SavedAction {
     Preview,
     SaveView,
     CancelEditor,
+    ToggleFilters,
+    CloseFilters,
+    ApplyFilter,
+    RemoveChip(FilterChipTarget),
+    SaveFilterAsView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterChipTarget {
+    Clause(usize),
+    Drafts,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterChip {
+    pub target: FilterChipTarget,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +192,28 @@ impl ClauseField {
         }
     }
 
+    fn of(query: &PrQuery) -> Option<(Self, String)> {
+        Some(match query {
+            PrQuery::State(state) => {
+                let token = STATE_TOKENS.iter().find(|(_, candidate)| candidate == state)?.0;
+                (Self::State, token.to_owned())
+            }
+            PrQuery::HasConflict(value) => (Self::HasConflict, value.to_string()),
+            PrQuery::IsStacked(value) => (Self::IsStacked, value.to_string()),
+            PrQuery::Author(value) => (Self::Author, value.clone()),
+            PrQuery::Label(value) => (Self::Label, value.clone()),
+            PrQuery::TitleContains(value) => (Self::TitleContains, value.clone()),
+            PrQuery::RepoPattern(value) => (Self::RepoPattern, value.clone()),
+            PrQuery::RepoIdEquals(value) => (Self::RepoId, value.clone()),
+            PrQuery::HeadOidEquals(value) => (Self::HeadOid, value.clone()),
+            PrQuery::Assignee(value) => (Self::Assignee, value.clone()),
+            PrQuery::ReviewRequested(value) => (Self::ReviewRequested, value.clone()),
+            PrQuery::CiStatus(value) => (Self::CiStatus, value.clone()),
+            PrQuery::StackedOnMyBranches(value) => (Self::StackedOnMyBranches, value.clone()),
+            PrQuery::And(_) | PrQuery::Or(_) | PrQuery::Not(_) => return None,
+        })
+    }
+
     fn query(self, value: &str) -> Result<PrQuery> {
         let text = value.to_owned();
         Ok(match self {
@@ -230,6 +271,78 @@ impl Clause {
         let query = self.field.query(self.value.trim())?;
         Ok(if self.negated { PrQuery::Not(Box::new(query)) } else { query })
     }
+
+    fn from_query(query: &PrQuery) -> Option<Self> {
+        let (negated, leaf) = match query {
+            PrQuery::Not(inner) => (true, inner.as_ref()),
+            other => (false, other),
+        };
+        ClauseField::of(leaf).map(|(field, value)| Self { field, negated, value })
+    }
+
+    fn chip_label(&self) -> String {
+        copy::saved_chip_label(self.negated, self.field.label(), &self.value)
+    }
+}
+
+fn combine(any: bool, mut built: Vec<PrQuery>) -> Option<PrQuery> {
+    if built.len() > 1 {
+        return Some(if any { PrQuery::Or(built) } else { PrQuery::And(built) });
+    }
+    built.pop()
+}
+
+fn leaves(items: &[PrQuery]) -> Option<Vec<Clause>> {
+    items.iter().map(Clause::from_query).collect()
+}
+
+fn decompose(query: Option<&PrQuery>) -> Option<(bool, Vec<Clause>)> {
+    match query {
+        None => Some((false, Vec::new())),
+        Some(PrQuery::And(items)) => leaves(items).map(|clauses| (false, clauses)),
+        Some(PrQuery::Or(items)) => leaves(items).map(|clauses| (true, clauses)),
+        Some(single) => Clause::from_query(single).map(|clause| (false, vec![clause])),
+    }
+}
+
+pub fn filter_chips(filter: &PrInboxFilter) -> Vec<FilterChip> {
+    let Some((_, clauses)) = decompose(filter.query.as_ref()) else {
+        return vec![FilterChip {
+            target: FilterChipTarget::Unsupported,
+            label: copy::PR_FILTER_CHIP_UNSUPPORTED.to_owned(),
+        }];
+    };
+    let drafts = (!filter.include_drafts).then(|| FilterChip {
+        target: FilterChipTarget::Drafts,
+        label: copy::PR_FILTER_CHIP_DRAFTS_EXCLUDED.to_owned(),
+    });
+    clauses
+        .iter()
+        .enumerate()
+        .map(|(index, clause)| FilterChip {
+            target: FilterChipTarget::Clause(index),
+            label: clause.chip_label(),
+        })
+        .chain(drafts)
+        .collect()
+}
+
+pub fn without_chip(filter: &PrInboxFilter, target: FilterChipTarget) -> Result<PrInboxFilter> {
+    let (any, mut clauses) = match decompose(filter.query.as_ref()) {
+        Some(decomposed) if target != FilterChipTarget::Unsupported => decomposed,
+        _ => return Ok(dashboard_default_filter()),
+    };
+    let mut include_drafts = filter.include_drafts;
+    match target {
+        FilterChipTarget::Clause(index) if index < clauses.len() => {
+            clauses.remove(index);
+        }
+        FilterChipTarget::Clause(_) => return Err(invalid(copy::SAVED_CLAUSE_MISSING)),
+        FilterChipTarget::Drafts => include_drafts = true,
+        FilterChipTarget::Unsupported => {}
+    }
+    let built = clauses.iter().map(Clause::query).collect::<Result<Vec<PrQuery>>>()?;
+    Ok(PrInboxFilter { query: combine(any, built), include_drafts })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -245,17 +358,34 @@ pub struct ViewEditor {
 }
 
 impl ViewEditor {
-    fn blank(sort_order: i32) -> Self {
-        Self {
+    fn seeded(sort_order: i32, filter: &PrInboxFilter) -> Result<Self> {
+        let (any, mut clauses) = decompose(filter.query.as_ref())
+            .ok_or_else(|| invalid(copy::PR_FILTER_NOT_EDITABLE))?;
+        if clauses.is_empty() {
+            clauses.push(Clause::blank());
+        }
+        Ok(Self {
             id: None,
             sort_order,
             name: String::new(),
             raw: None,
-            any: false,
-            clauses: vec![Clause::blank()],
+            any,
+            clauses,
             menu: None,
             preview: None,
-        }
+        })
+    }
+
+    fn filled_clauses(&self) -> Result<Vec<PrQuery>> {
+        self.clauses
+            .iter()
+            .filter(|clause| !clause.value.trim().is_empty())
+            .map(Clause::query)
+            .collect()
+    }
+
+    pub fn filter(&self, include_drafts: bool) -> Result<PrInboxFilter> {
+        Ok(PrInboxFilter { query: combine(self.any, self.filled_clauses()?), include_drafts })
     }
 
     fn existing(view: &SavedPrViewDto) -> Result<Self> {
@@ -318,11 +448,8 @@ impl ViewEditor {
             return serde_json::from_str(raw)
                 .map_err(|error| Error::Validation { reason: error.to_string() });
         }
-        let mut built = self.clauses.iter().map(Clause::query).collect::<Result<Vec<PrQuery>>>()?;
-        if built.len() > 1 {
-            return Ok(if self.any { PrQuery::Or(built) } else { PrQuery::And(built) });
-        }
-        built.pop().ok_or_else(|| invalid(copy::SAVED_NO_CLAUSES))
+        let built = self.clauses.iter().map(Clause::query).collect::<Result<Vec<PrQuery>>>()?;
+        combine(self.any, built).ok_or_else(|| invalid(copy::SAVED_NO_CLAUSES))
     }
 
     fn input(&self) -> Result<SavedPrViewInput> {
@@ -346,6 +473,7 @@ pub struct SavedPullRequests {
     naming: Option<String>,
     confirming: Option<(SavedKind, String)>,
     editor: Option<ViewEditor>,
+    draft: Option<ViewEditor>,
     reported: HashSet<String>,
 }
 
@@ -395,7 +523,7 @@ impl SavedPullRequests {
     }
 
     pub fn text(&self, field: SavedField) -> Option<&str> {
-        match (field, &self.editor) {
+        match (field, self.draft.as_ref().or(self.editor.as_ref())) {
             (SavedField::FilterName, _) => self.naming.as_deref(),
             (SavedField::ViewName, Some(editor)) => Some(&editor.name),
             (SavedField::Raw, Some(editor)) => editor.raw.as_deref(),
@@ -407,7 +535,7 @@ impl SavedPullRequests {
     }
 
     pub fn set_text(&mut self, field: SavedField, text: String) -> Result<()> {
-        let slot = match (field, &mut self.editor) {
+        let slot = match (field, self.draft.as_mut().or(self.editor.as_mut())) {
             (SavedField::FilterName, _) => self.naming.as_mut(),
             (SavedField::ViewName, Some(editor)) => Some(&mut editor.name),
             (SavedField::Raw, Some(editor)) => editor.raw.as_mut(),
@@ -539,12 +667,36 @@ impl SavedPullRequests {
         self.editor.as_mut().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))
     }
 
-    pub fn begin_view(&mut self) -> Result<()> {
+    pub fn begin_view(&mut self, seed: &PrInboxFilter) -> Result<()> {
         let sort_order = i32::try_from(self.snapshot.views.len())
             .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
-        self.editor = Some(ViewEditor::blank(sort_order));
+        self.editor = Some(ViewEditor::seeded(sort_order, seed)?);
         self.focus.set(Some(SavedField::ViewName));
         Ok(())
+    }
+
+    pub fn draft(&self) -> Option<&ViewEditor> {
+        self.draft.as_ref()
+    }
+
+    pub fn open_filters(&mut self, filter: &PrInboxFilter) -> Result<()> {
+        self.draft = Some(ViewEditor::seeded(0, filter)?);
+        Ok(())
+    }
+
+    pub fn close_filters(&mut self) {
+        self.draft = None;
+    }
+
+    pub fn draft_filter(&self, include_drafts: bool) -> Result<PrInboxFilter> {
+        self.draft.as_ref().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?.filter(include_drafts)
+    }
+
+    pub fn clause_editor(&mut self) -> Result<&mut ViewEditor> {
+        self.draft
+            .as_mut()
+            .or(self.editor.as_mut())
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))
     }
 
     pub fn edit_view(&mut self, id: &str) -> Result<()> {

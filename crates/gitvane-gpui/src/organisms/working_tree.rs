@@ -46,7 +46,7 @@ fn header_row(
     group: WorkingGroup,
     count: usize,
     filtered: bool,
-    enabled: bool,
+    bulk_enabled: bool,
     on_bulk: &WorkingGroupAction,
 ) -> AnyElement {
     let bulk = Rc::clone(on_bulk);
@@ -59,12 +59,14 @@ fn header_row(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(muted_text(SharedString::from(copy::group_count(group.label(), count))))
-        .child(text_action(
-            working_bulk_id(group.label()),
-            group.bulk_label(filtered),
-            enabled && count > 0,
-            move |_, _, cx| bulk(group, cx),
-        ))
+        .children((group != WorkingGroup::Untracked).then(|| {
+            text_action(
+                working_bulk_id(group.label()),
+                group.bulk_label(filtered),
+                bulk_enabled,
+                move |_, _, cx| bulk(group, cx),
+            )
+        }))
         .into_any_element()
 }
 
@@ -152,13 +154,15 @@ fn column_header() -> AnyElement {
 
 fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     let model = props.model;
+    let idle = !model.mutating();
     let items = model.items();
     let window = scrolled_rows(props.scroll, items.len(), theme::COMMIT_ROW_HEIGHT_PX);
     let rows = items[window.clone()]
         .iter()
         .map(|item| match item {
             WorkingItem::Header { group, count, filtered } => {
-                header_row(*group, *count, *filtered, !model.mutating(), &actions.bulk)
+                let bulk_enabled = idle && model.bulk_count(*group) > 0;
+                header_row(*group, *count, *filtered, bulk_enabled, &actions.bulk)
             }
             WorkingItem::File { index, row } => file_row(model, *index, row, actions),
         })

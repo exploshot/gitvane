@@ -47,7 +47,7 @@ fn loaded(entries: Vec<StatusEntry>) -> WorkingTreeModel {
 }
 
 #[test]
-fn rows_group_into_conflicted_staged_and_unstaged() {
+fn rows_group_into_staged_unstaged_and_untracked_sections() {
     let model = loaded(vec![
         entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
         entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
@@ -270,7 +270,7 @@ fn mixed() -> WorkingTreeModel {
     loaded(vec![
         entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
         entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
-        entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked),
     ])
 }
 
@@ -337,7 +337,7 @@ fn selection_follows_a_row_across_groups() {
     assert_eq!(plan.follow, Some((WorkingGroup::Staged, "a.rs".to_owned())));
     model.follow(plan.follow);
     assert_eq!(model.selected_group(), Some(WorkingGroup::Staged));
-    let other = model.toggle(index_of(&model, WorkingGroup::Unstaged, "c.rs")).expect("plan");
+    let other = model.toggle(index_of(&model, WorkingGroup::Untracked, "c.rs")).expect("plan");
     assert_eq!(other.follow, None);
 }
 
@@ -405,7 +405,7 @@ fn refused_commit_does_not_take_the_guard() {
 #[test]
 fn ignore_is_offered_for_unstaged_rows_only() {
     let model = mixed();
-    let plan = model.ignore(index_of(&model, WorkingGroup::Unstaged, "c.rs")).expect("plan");
+    let plan = model.ignore(index_of(&model, WorkingGroup::Untracked, "c.rs")).expect("plan");
     assert!(matches!(
         plan.operations.as_slice(),
         [MutationOperation::IgnoreFile { file }] if file == "c.rs"
@@ -557,13 +557,18 @@ fn author_override_toggles_off_resets_and_survives_a_draft() {
 
 #[test]
 fn only_staged_and_unstaged_rows_select_lines_and_only_unstaged_edit() {
-    let groups = [WorkingGroup::Conflicted, WorkingGroup::Staged, WorkingGroup::Unstaged];
+    let groups = [
+        WorkingGroup::Conflicted,
+        WorkingGroup::Staged,
+        WorkingGroup::Unstaged,
+        WorkingGroup::Untracked,
+    ];
     let selecting: Vec<WorkingGroup> =
         groups.into_iter().filter(|group| group.selects_lines()).collect();
     let editing: Vec<WorkingGroup> =
         groups.into_iter().filter(|group| group.edits_source()).collect();
-    assert_eq!(selecting, [WorkingGroup::Staged, WorkingGroup::Unstaged]);
-    assert_eq!(editing, [WorkingGroup::Unstaged]);
+    assert_eq!(selecting, [WorkingGroup::Staged, WorkingGroup::Unstaged, WorkingGroup::Untracked]);
+    assert_eq!(editing, [WorkingGroup::Unstaged, WorkingGroup::Untracked]);
 }
 
 #[test]

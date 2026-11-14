@@ -9,7 +9,6 @@ pub const WORKTREE_PATH_LIST_SEPARATOR: &str = "\n";
 pub const JOB_LOADING_WORKING_DIFF: &str = "Loading working tree diff";
 pub const JOB_OPENING_WORKING_FILE: &str = "Opening working file";
 pub const WORKING_DIFF_SUBJECT: &str = "working tree";
-pub const GROUP_CONFLICTED: &str = "Conflicted";
 pub const GROUP_STAGED: &str = "Staged";
 pub const GROUP_UNSTAGED: &str = "Unstaged";
 pub const GROUP_UNTRACKED: &str = "Untracked";

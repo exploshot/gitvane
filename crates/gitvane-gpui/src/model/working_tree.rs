@@ -28,9 +28,8 @@ const SECTIONS: [WorkingGroup; 3] =
 impl WorkingGroup {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Conflicted => copy::GROUP_CONFLICTED,
             Self::Staged => copy::GROUP_STAGED,
-            Self::Unstaged => copy::GROUP_UNSTAGED,
+            Self::Unstaged | Self::Conflicted => copy::GROUP_UNSTAGED,
             Self::Untracked => copy::GROUP_UNTRACKED,
         }
     }
@@ -65,7 +64,7 @@ impl WorkingGroup {
     }
 
     pub fn bulk_label(self, filtered: bool) -> &'static str {
-        match (self.section(), filtered) {
+        match (self, filtered) {
             (Self::Staged, false) => copy::ACTION_UNSTAGE_ALL,
             (Self::Staged, true) => copy::ACTION_UNSTAGE_FILTERED,
             (_, false) => copy::ACTION_STAGE_ALL,
@@ -481,13 +480,17 @@ impl WorkingTreeModel {
         }
     }
 
+    fn bulk_rows(&self, group: WorkingGroup) -> impl Iterator<Item = &Rc<WorkingRow>> {
+        let staged = group == WorkingGroup::Staged;
+        self.rows.iter().filter(move |row| (row.group == WorkingGroup::Staged) == staged)
+    }
+
+    pub fn bulk_count(&self, group: WorkingGroup) -> usize {
+        self.bulk_rows(group).count()
+    }
+
     pub fn bulk(&self, group: WorkingGroup) -> Option<WorkingMutation> {
-        let paths: Vec<String> = self
-            .rows
-            .iter()
-            .filter(|row| row.group.section() == group.section())
-            .map(|row| row.path.clone())
-            .collect();
+        let paths: Vec<String> = self.bulk_rows(group).map(|row| row.path.clone()).collect();
         let follow = self.selected.as_ref().and_then(|(selected, path)| {
             paths.contains(path).then(|| self.destination(*selected, path)).flatten()
         });

@@ -18,10 +18,8 @@ pub const ISSUE_UNASSIGNED: &str = "unassigned";
 
 pub const ISSUES_SCOPE_OPEN: &str = "Open issues";
 pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
-pub const ISSUES_FILTER_ALL: &str = "All states";
 pub const ISSUES_FILTER_OPEN: &str = "Open";
 pub const ISSUES_FILTER_IN_PROGRESS: &str = "In progress";
-pub const ISSUES_FILTER_CLOSED: &str = "Closed";
 pub const ISSUES_SORT_UPDATED: &str = "Sort: updated";
 pub const ISSUES_SORT_TITLE: &str = "Sort: title";
 pub const ISSUES_SORT_LABEL: &str = "Sort: id";

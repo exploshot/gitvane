@@ -59,7 +59,7 @@ fn listing(linked: bool) -> IssueListing {
     IssueListing {
         issues: vec![
             issue("NGG-2", "Beta", TrackerStateCategory::Open, Some(10)),
-            issue("NGG-1", "Alpha", TrackerStateCategory::Closed, Some(30)),
+            issue("NGG-1", "Alpha", TrackerStateCategory::Open, Some(30)),
             issue("NGG-3", "Gamma", TrackerStateCategory::InProgress, Some(20)),
         ],
         connections: vec![connection()],
@@ -99,29 +99,27 @@ fn rows(model: &IssuesModel) -> Vec<String> {
 #[test]
 fn rows_sort_by_updated_then_title_then_id() {
     let mut model = loaded(true);
-    assert!(population(None) > 1);
-    assert_eq!(rows(&model).len(), population(None));
-    assert_eq!(rows(&model), ["NGG-1", "NGG-3", "NGG-2"]);
+    assert!(population(Some(TrackerStateCategory::Open)) > 1);
+    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)));
+    assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
     model.cycle_sort();
     assert_eq!(model.sort(), IssueSort::Title);
-    assert_eq!(rows(&model), ["NGG-1", "NGG-2", "NGG-3"]);
+    assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
     model.cycle_sort();
     assert_eq!(model.sort(), IssueSort::Id);
-    assert_eq!(rows(&model), ["NGG-1", "NGG-2", "NGG-3"]);
+    assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
 }
 
 #[test]
 fn state_filter_and_search_narrow_the_rows() {
     let mut model = loaded(true);
-    model.cycle_state();
     assert_eq!(model.state(), IssueStateFilter::Open);
     let open = population(Some(TrackerStateCategory::Open));
     assert!(open > 0 && open < population(None));
     assert_eq!(rows(&model).len(), open);
     model.cycle_state();
-    model.cycle_state();
-    model.cycle_state();
-    assert_eq!(model.state(), IssueStateFilter::All);
+    assert_eq!(model.state(), IssueStateFilter::InProgress);
+    assert_eq!(rows(&model), ["NGG-3"]);
     model.set_draft("gam".to_owned());
     assert_eq!(rows(&model), ["NGG-3"]);
     model.set_draft("nothing matches".to_owned());
@@ -196,7 +194,7 @@ fn load_more_appends_and_clears_the_cursor() {
     second.issues = vec![issue("NGG-4", "Delta", TrackerStateCategory::Open, None)];
     assert!(model.apply(generation, second, true));
     assert!(!model.has_more());
-    assert_eq!(rows(&model).len(), population(None) + 1);
+    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 1);
 }
 
 #[test]
@@ -250,7 +248,7 @@ fn failure_detail_is_user_facing_and_deduplicated() {
 #[test]
 fn the_same_issue_key_on_two_connections_resolves_to_its_own_row() {
     let mut incoming = listing(true);
-    let mut twin = issue("NGG-1", "Alpha twin", TrackerStateCategory::Closed, Some(30));
+    let mut twin = issue("NGG-1", "Alpha twin", TrackerStateCategory::Open, Some(30));
     twin.connection_id = "jira".to_owned();
     incoming.issues.push(twin);
     let mut model = IssuesModel::default();

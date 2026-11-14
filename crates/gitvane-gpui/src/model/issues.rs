@@ -24,37 +24,29 @@ pub fn hover_key(connection_id: &str, issue_id: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IssueStateFilter {
     #[default]
-    All,
     Open,
     InProgress,
-    Closed,
 }
 
 impl IssueStateFilter {
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => copy::ISSUES_FILTER_ALL,
             Self::Open => copy::ISSUES_FILTER_OPEN,
             Self::InProgress => copy::ISSUES_FILTER_IN_PROGRESS,
-            Self::Closed => copy::ISSUES_FILTER_CLOSED,
         }
     }
 
     fn next(self) -> Self {
         match self {
-            Self::All => Self::Open,
             Self::Open => Self::InProgress,
-            Self::InProgress => Self::Closed,
-            Self::Closed => Self::All,
+            Self::InProgress => Self::Open,
         }
     }
 
     fn admits(self, category: TrackerStateCategory) -> bool {
         match self {
-            Self::All => true,
             Self::Open => category == TrackerStateCategory::Open,
             Self::InProgress => category == TrackerStateCategory::InProgress,
-            Self::Closed => category == TrackerStateCategory::Closed,
         }
     }
 }

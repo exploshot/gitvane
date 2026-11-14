@@ -54,5 +54,5 @@ pub type WorkerResult<T> = core::result::Result<T, WorkerError>;
 pub struct WorkerProcessWaitError<T: std::fmt::Debug> {
     pub outcome: Option<T>,
     #[source]
-    pub error: WorkerError,
+    pub error: Box<WorkerError>,
 }

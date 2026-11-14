@@ -673,7 +673,7 @@ async fn wait_error_with_leader_outcome_retains_live_process_identity() {
                 fence,
                 Err(WorkerProcessWaitError {
                     outcome: Some(WorkerOutcome::Exited { code: LEADER_EXIT_CODE }),
-                    error: WorkerError::Cancelled,
+                    error: Box::new(WorkerError::Cancelled),
                 }),
             )
             .await;

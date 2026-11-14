@@ -2563,7 +2563,7 @@ fn repository_loss_during_worker_wait_is_unavailable() {
     for error in errors {
         let status = classify_wait(Err(WorkerProcessWaitError {
             outcome: None,
-            error: WorkerError::Operation(error),
+            error: Box::new(WorkerError::Operation(error)),
         }));
         assert!(matches!(status, LocalCheckStatus::Unavailable { .. }));
     }
@@ -2675,11 +2675,11 @@ fn completed_check_keeps_exit_status_when_advisory_release_fails() {
     let release_error = |outcome| {
         classify_wait(Err(WorkerProcessWaitError {
             outcome: Some(outcome),
-            error: WorkerError::Operation(Error::Repo {
+            error: Box::new(WorkerError::Operation(Error::Repo {
                 operation: ADVISORY_OPERATION,
                 path: None,
                 detail: "release failed".to_owned(),
-            }),
+            })),
         }))
     };
     assert_eq!(release_error(WorkerOutcome::Exited { code: 0 }), LocalCheckStatus::Passed);
@@ -2730,8 +2730,10 @@ fn completed_check_preserves_outcome_through_nested_teardown_failures() {
                 }),
             },
         ] {
-            let status =
-                classify_wait(Err(WorkerProcessWaitError { outcome: Some(outcome), error }));
+            let status = classify_wait(Err(WorkerProcessWaitError {
+                outcome: Some(outcome),
+                error: Box::new(error),
+            }));
             let LocalCheckStatus::TeardownFailed { residue, .. } = &status else {
                 panic!("typed teardown failure expected");
             };
@@ -2756,10 +2758,10 @@ fn teardown_failure_without_command_exit_cannot_claim_check_completion() {
     for outcome in [None, Some(WorkerOutcome::LaunchFailed {}), Some(WorkerOutcome::Fenced {})] {
         let status = classify_wait(Err(WorkerProcessWaitError {
             outcome,
-            error: WorkerError::Operation(Error::MicroVmTeardown {
+            error: Box::new(WorkerError::Operation(Error::MicroVmTeardown {
                 session_id: session_id(),
                 residue: vm_residue(),
-            }),
+            })),
         }));
         let LocalCheckStatus::LaunchFailed { reason } = status else {
             panic!("unknown command outcome must remain a launch refusal");
@@ -2791,7 +2793,7 @@ fn recorded_zero_exit_does_not_pass_after_worker_failure() {
         .map(|error| {
             classify_wait(Err(WorkerProcessWaitError {
                 outcome: Some(WorkerOutcome::Exited { code: 0 }),
-                error,
+                error: Box::new(error),
             }))
         })
         .filter(|status| matches!(status, LocalCheckStatus::LaunchFailed { .. }))

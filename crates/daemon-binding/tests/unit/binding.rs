@@ -138,22 +138,24 @@ async fn poisoned_grants_lock_still_cancels_clone_and_surfaces_cleanup_error() {
 fn cancellation_before_admission_preserves_clean_worker_completion() {
     let terminal = WorkerOutputUpdate::Finished { outcome: WorkerOutcome::LaunchFailed {} };
     assert!(terminal.is_terminal());
-    let cancelled =
-        Err(shared_errors::WorkerProcessWaitError { outcome: None, error: WorkerError::Cancelled });
+    let cancelled = Err(shared_errors::WorkerProcessWaitError {
+        outcome: None,
+        error: Box::new(WorkerError::Cancelled),
+    });
     assert!(!worker_completion_failed(Some(&terminal), &cancelled));
     let fenced = Err(shared_errors::WorkerProcessWaitError {
         outcome: None,
-        error: WorkerError::Lease(LeaseError::Fenced),
+        error: Box::new(WorkerError::Lease(LeaseError::Fenced)),
     });
     assert!(!worker_completion_failed(Some(&terminal), &fenced));
     let refused = Err(shared_errors::WorkerProcessWaitError {
         outcome: None,
-        error: WorkerError::Lease(LeaseError::AuthorityRefused),
+        error: Box::new(WorkerError::Lease(LeaseError::AuthorityRefused)),
     });
     assert!(!worker_completion_failed(Some(&terminal), &refused));
     let join_failed = Err(shared_errors::WorkerProcessWaitError {
         outcome: None,
-        error: WorkerError::JoinFailed,
+        error: Box::new(WorkerError::JoinFailed),
     });
     assert!(worker_completion_failed(Some(&terminal), &join_failed));
     assert!(worker_completion_failed(None, &cancelled));
@@ -180,7 +182,7 @@ fn recorded_exit_does_not_hide_worker_failure() {
         .map(|error| {
             Err(shared_errors::WorkerProcessWaitError {
                 outcome: Some(WorkerOutcome::Exited { code: 0 }),
-                error,
+                error: Box::new(error),
             })
         })
         .filter(|waited| worker_completion_failed(Some(&terminal), waited))

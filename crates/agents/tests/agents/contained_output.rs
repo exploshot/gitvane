@@ -334,13 +334,11 @@ async fn session_failure_flushes_buffered_text_and_one_dangling_tail() {
     assert!(completion.teardown_confirmed);
     assert!(matches!(
         completion.outcome,
-        Err(shared_errors::WorkerProcessWaitError {
-            error: WorkerError::Operation(Error::MicroVmRefused {
+        Err(shared_errors::WorkerProcessWaitError { error, .. })
+            if matches!(*error, WorkerError::Operation(Error::MicroVmRefused {
                 stage: MicroVmStage::Stream,
                 reason: MicroVmRefusal::InvalidGuestProtocol,
-            }),
-            ..
-        })
+            }))
     ));
     assert!(
         matches!(output.try_recv(), Ok(WorkerOutputUpdate::Chunk { stream: WorkerStream::Stdout, text })

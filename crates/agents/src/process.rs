@@ -522,10 +522,13 @@ impl OwnedContainedWorker {
         let outcome = self.outcome.get().copied();
         let outcome = match (completion, outcome) {
             (Ok(()), Some(outcome)) => Ok(outcome),
-            (Ok(()), None) => {
-                Err(WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed })
+            (Ok(()), None) => Err(WorkerProcessWaitError {
+                outcome: None,
+                error: Box::new(WorkerError::JoinFailed),
+            }),
+            (Err(error), outcome) => {
+                Err(WorkerProcessWaitError { outcome, error: Box::new(error) })
             }
-            (Err(error), outcome) => Err(WorkerProcessWaitError { outcome, error }),
         };
         ContainedWorkerCompletion {
             outcome,
@@ -1226,10 +1229,13 @@ impl OwnedProcess {
         let outcome = self.outcome.get().copied();
         match (completion, outcome) {
             (Ok(()), Some(outcome)) => Ok(outcome),
-            (Ok(()), None) => {
-                Err(WorkerProcessWaitError { outcome: None, error: WorkerError::JoinFailed })
+            (Ok(()), None) => Err(WorkerProcessWaitError {
+                outcome: None,
+                error: Box::new(WorkerError::JoinFailed),
+            }),
+            (Err(error), outcome) => {
+                Err(WorkerProcessWaitError { outcome, error: Box::new(error) })
             }
-            (Err(error), outcome) => Err(WorkerProcessWaitError { outcome, error }),
         }
     }
 }

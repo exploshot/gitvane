@@ -1693,13 +1693,11 @@ async fn dropped_receiver_stops_group_with_typed_transport_failure() {
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(matches!(
         result,
-        Err(shared_errors::WorkerProcessWaitError {
-            error: WorkerError::Operation(Error::Agent {
+        Err(shared_errors::WorkerProcessWaitError { error, .. })
+            if matches!(*error, WorkerError::Operation(Error::Agent {
                 operation: WORKER_PROCESS_OUTPUT_OPERATION,
                 ..
-            }),
-            ..
-        })
+            }))
     ));
     assert!(group_gone(ids[0]));
     assert!(fixture.released());
@@ -1715,13 +1713,11 @@ async fn runtime_limit_stops_group_with_typed_failure() {
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(matches!(
         result,
-        Err(shared_errors::WorkerProcessWaitError {
-            error: WorkerError::Operation(Error::Agent {
+        Err(shared_errors::WorkerProcessWaitError { error, .. })
+            if matches!(*error, WorkerError::Operation(Error::Agent {
                 operation: WORKER_PROCESS_RUNTIME_OPERATION,
                 ..
-            }),
-            ..
-        })
+            }))
     ));
     assert_eq!(terminal(&collect(&fixture.service, &mut output).await), terminated());
     assert!(group_gone(ids[0]));
@@ -1795,7 +1791,7 @@ async fn spawn_failure_reports_launch_failed_and_releases() {
     let (process, mut output) = fixture.launch(profile, Some(INPUT), limits()).unwrap();
     let result = tokio::time::timeout(WAIT, process.wait()).await.unwrap();
     assert!(
-        matches!(result, Err(shared_errors::WorkerProcessWaitError { error: WorkerError::Spawn(ref source), .. }) if source.kind() == std::io::ErrorKind::NotFound)
+        matches!(result, Err(shared_errors::WorkerProcessWaitError { error, .. }) if matches!(error.as_ref(), WorkerError::Spawn(source) if source.kind() == std::io::ErrorKind::NotFound))
     );
     let updates = collect(&fixture.service, &mut output).await;
     assert_eq!(updates.len(), 1);

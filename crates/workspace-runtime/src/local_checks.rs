@@ -1925,7 +1925,7 @@ fn classify_contained_wait(
         Ok(outcome) => outcome,
         Err(error)
             if matches!(
-                &error.error,
+                error.error.as_ref(),
                 WorkerError::Operation(Error::MicroVmRefused { stage: MicroVmStage::Stream, .. })
             ) && elapsed >= timeout =>
         {

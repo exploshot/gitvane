@@ -1831,13 +1831,11 @@ async fn contained_completion_returns_timeout_after_guest_frame_drain_expires() 
     assert!(completion.teardown_confirmed);
     assert!(matches!(
         completion.outcome,
-        Err(shared_errors::WorkerProcessWaitError {
-            error: WorkerError::Operation(Error::MicroVmRefused {
+        Err(shared_errors::WorkerProcessWaitError { error, .. })
+            if matches!(*error, WorkerError::Operation(Error::MicroVmRefused {
                 stage: MicroVmStage::Stream,
                 reason: MicroVmRefusal::GuestTaskTimedOut,
-            }),
-            ..
-        })
+            }))
     ));
 }
 
@@ -1869,13 +1867,11 @@ async fn contained_completion_accepts_timeout_frame_during_guest_frame_drain() {
     assert!(completion.teardown_confirmed);
     assert!(matches!(
         completion.outcome,
-        Err(shared_errors::WorkerProcessWaitError {
-            error: WorkerError::Operation(Error::MicroVmRefused {
+        Err(shared_errors::WorkerProcessWaitError { error, .. })
+            if matches!(*error, WorkerError::Operation(Error::MicroVmRefused {
                 stage: MicroVmStage::Stream,
                 reason: MicroVmRefusal::GuestTaskTimedOut,
-            }),
-            ..
-        })
+            }))
     ));
 }
 
@@ -1942,13 +1938,11 @@ async fn contained_completion_refuses_output_expansion_beyond_profile_updates() 
     assert!(completion.teardown_confirmed);
     assert!(matches!(
         completion.outcome,
-        Err(shared_errors::WorkerProcessWaitError {
-            error: WorkerError::Operation(Error::MicroVmRefused {
+        Err(shared_errors::WorkerProcessWaitError { error, .. })
+            if matches!(*error, WorkerError::Operation(Error::MicroVmRefused {
                 stage: MicroVmStage::Stream,
                 reason: MicroVmRefusal::InvalidGuestProtocol,
-            }),
-            ..
-        })
+            }))
     ));
     assert!(matches!(output.try_recv(), Ok(WorkerOutputUpdate::Chunk { .. })));
     assert!(matches!(output.try_recv(), Ok(WorkerOutputUpdate::Chunk { .. })));

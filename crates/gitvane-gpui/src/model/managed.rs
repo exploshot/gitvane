@@ -201,6 +201,7 @@ pub struct ManagedAction {
     pub label: String,
     pub command: ManagedCommand,
     pub unavailable: Option<&'static str>,
+    pub primary: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,7 +255,7 @@ pub struct ManagedRow {
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
-    ManagedAction { label: label.into(), command, unavailable: None }
+    ManagedAction { label: label.into(), command, unavailable: None, primary: false }
 }
 
 pub(super) fn unavailable_action(
@@ -507,16 +508,19 @@ fn account_actions(
         },
     )];
     if subscription {
-        let label = match account.availability {
-            ModelProviderAvailability::SignedOut => copy::MODEL_ACTION_SIGN_IN,
-            _ => copy::MODEL_ACTION_SIGN_IN_AGAIN,
-        };
         let sign_in = ManagedCommand::SignInModel { account: id.clone(), tool: account.tool };
-        actions.push(if cli_available(snapshot, account.tool) {
-            action(label, sign_in)
-        } else {
-            unavailable_action(label, sign_in, copy::MODEL_REASON_CLI_MISSING)
-        });
+        let cli = cli_available(snapshot, account.tool);
+        let build = |label| {
+            if cli {
+                action(label, sign_in.clone())
+            } else {
+                unavailable_action(label, sign_in.clone(), copy::MODEL_REASON_CLI_MISSING)
+            }
+        };
+        if matches!(account.availability, ModelProviderAvailability::SignedOut) {
+            actions.push(ManagedAction { primary: true, ..build(copy::MODEL_ACTION_SIGN_IN) });
+        }
+        actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
     }
     if let (true, Some(command)) = (subscription, &account.login_command) {
         actions

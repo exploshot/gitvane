@@ -417,6 +417,7 @@ impl SettingsView {
             return;
         };
         self.models.busy.begin(&command);
+        self.models.set_menu(None);
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let (job, running) =
             (command.job(), backend.run(command.clone(), self.repository.as_deref()));

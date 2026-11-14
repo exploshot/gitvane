@@ -20,7 +20,8 @@ fn menu_control(
     open: bool,
 ) -> AnyElement {
     let id = managed_menu_id(&row.id);
-    let enabled = !row.actions.iter().any(|action| busy.blocks(&action.command));
+    let items = || row.actions.iter().filter(|action| !action.primary);
+    let enabled = !items().any(|action| busy.blocks(&action.command));
     let toggled = (!open).then(|| row.id.clone());
     let toggle = Rc::clone(on_command);
     let trigger = icon_button(
@@ -34,7 +35,7 @@ fn menu_control(
         div()
             .flex()
             .flex_col()
-            .children(row.actions.iter().map(|action| menu_item(row, action, on_command)))
+            .children(items().map(|action| menu_item(row, action, on_command)))
             .into_any_element()
     });
     let dismiss = Rc::clone(on_command);
@@ -75,7 +76,7 @@ pub fn managed_row(
         ManagedDetail::Text(text) => text.clone(),
         ManagedDetail::Unset => copy::VALUE_UNSET.to_owned(),
     };
-    let flat = row.actions.iter().filter(|_| !row.menu).map(|action| {
+    let flat = row.actions.iter().filter(|action| action.primary || !row.menu).map(|action| {
         let handler = Rc::clone(on_command);
         let command = action.command.clone();
         let reason = action.unavailable;

@@ -9,8 +9,9 @@ pub use shared_types::LocalCheckVerdict;
 use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
-    LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome, local_pull_request_for_merge,
-    prepare_local_pull_request_merge, unresolved_local_review_thread_count,
+    LocalPullRequestCorruption, LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome,
+    local_pull_request_for_merge, prepare_local_pull_request_merge,
+    unresolved_local_review_thread_count,
 };
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, observed_ref_target, open_repository};
@@ -114,7 +115,8 @@ pub enum LocalMergeRefusal {
     Conflicts { paths: Vec<String>, truncated: bool },
     DirtyTargetWorktree { path: String },
     Busy,
-    Corrupt { cause: String },
+    Corrupt { cause: LocalPullRequestCorruption },
+    ChangedDuringMerge,
     RevisionExhausted,
 }
 
@@ -232,9 +234,7 @@ where
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing));
         }
         LocalPullRequestForMerge::Corrupt(cause) => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
-                cause: format!("{cause:?}"),
-            }));
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt { cause }));
         }
     };
     if pull_request.state != LocalPullRequestState::Open {
@@ -345,7 +345,7 @@ where
             }
             MarkLocalPullRequestMergedOutcome::Corrupt(cause) => {
                 return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
-                    cause: format!("{cause:?}"),
+                    cause,
                 }));
             }
         };
@@ -370,9 +370,9 @@ where
                     LocalMergeRefusal::UnresolvedThreads { count },
                 ));
             }
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
-                cause: "local pull request changed during merge".into(),
-            }));
+            return Ok(MergeLocalPullRequestOutcome::Refused(
+                LocalMergeRefusal::ChangedDuringMerge,
+            ));
         }
         let observed =
             observed_ref_target(&repository, &target_branch, "observe_local_merge_target")?;

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{LocalCommitOid, LocalPullRequestId};
+use crate::{LocalCommitOid, LocalPullRequestId, LocalReviewUnreadableCause};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -38,7 +38,7 @@ pub enum LocalMergeRefusal {
     Conflicts { paths: Vec<String>, truncated: bool },
     DirtyTargetWorktree { path: String },
     Busy,
-    Corrupt { cause: String },
+    Corrupt { cause: LocalReviewUnreadableCause },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]

@@ -253,7 +253,7 @@ fn bundle_lines_are_distinct_per_status() {
 }
 
 #[test]
-fn first_profile_is_selected_and_cycling_wraps() {
+fn first_profile_is_selected_and_selection_follows_the_index() {
     let mut model = RemoteWorkersModel::default();
     model.begin_profiles(ENDPOINT, session()).expect("capacity");
     assert!(model.selected_profile(ENDPOINT).is_none());
@@ -262,16 +262,13 @@ fn first_profile_is_selected_and_cycling_wraps() {
         &session(),
         Ok(vec![profile("first"), profile("second"), profile("third")]),
     );
-    let loaded = model.profiles(ENDPOINT).map(<[_]>::len).expect("profiles");
-    let mut seen = vec![model.selected_profile(ENDPOINT).map(|p| p.profile_id.clone())];
-    for _ in 0..loaded {
-        model.cycle_profile(ENDPOINT);
-        seen.push(model.selected_profile(ENDPOINT).map(|p| p.profile_id.clone()));
-    }
-    let expected: Vec<Option<String>> =
-        ["first", "second", "third", "first"].iter().map(|id| Some((*id).to_owned())).collect();
-    assert_eq!(seen.len(), loaded + 1);
-    assert_eq!(seen, expected);
+    let selected =
+        |model: &RemoteWorkersModel| model.selected_profile(ENDPOINT).map(|p| p.profile_id.clone());
+    assert_eq!(selected(&model), Some("first".to_owned()));
+    model.select_profile(ENDPOINT, 2).expect("select");
+    assert_eq!(selected(&model), Some("third".to_owned()));
+    assert_eq!(model.select_profile(ENDPOINT, 3), Err(WorkerRefusal::UnknownProfile));
+    assert_eq!(selected(&model), Some("third".to_owned()));
 }
 
 #[test]
@@ -279,7 +276,7 @@ fn empty_or_failed_profile_lists_select_nothing() {
     let mut model = RemoteWorkersModel::default();
     model.begin_profiles(ENDPOINT, session()).expect("capacity");
     model.finish_profiles(ENDPOINT, &session(), Ok(Vec::new()));
-    model.cycle_profile(ENDPOINT);
+    assert_eq!(model.select_profile(ENDPOINT, 0), Err(WorkerRefusal::UnknownProfile));
     assert!(model.selected_profile(ENDPOINT).is_none());
     model.begin_profiles(ENDPOINT, session()).expect("capacity");
     model.finish_profiles(ENDPOINT, &session(), Err("refused".to_owned()));

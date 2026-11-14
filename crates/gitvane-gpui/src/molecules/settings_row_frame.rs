@@ -58,10 +58,10 @@ pub fn cycle_row(
 pub fn select_row<A: Clone + 'static>(
     selector: &'static str,
     label: &'static str,
-    value: &'static str,
+    value: impl Into<SharedString>,
     open: bool,
     set_open: impl Fn(bool) -> A,
-    choices: Vec<(&'static str, A)>,
+    choices: Vec<(impl Into<SharedString>, A)>,
     on_action: &ActionHandler<A>,
 ) -> Div {
     let panel = open.then(|| {

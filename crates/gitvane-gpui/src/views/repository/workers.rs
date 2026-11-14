@@ -27,6 +27,7 @@ pub(super) struct WorkersState {
     model: RemoteWorkersModel,
     session: Option<SessionKey>,
     input: String,
+    profile_menu_open: bool,
     blocked: bool,
     bundle: ResourceBundleStatus,
     pub(super) focus: FocusHandle,
@@ -38,6 +39,7 @@ impl WorkersState {
             model: RemoteWorkersModel::default(),
             session: None,
             input: String::new(),
+            profile_menu_open: false,
             blocked: false,
             bundle: ResourceBundleStatus::Unknown,
             focus,
@@ -252,7 +254,14 @@ impl RepositoryView {
     fn worker_action(&mut self, action: WorkerAction, cx: &mut Context<Self>) {
         let Some(endpoint) = self.worker_endpoint() else { return };
         match action {
-            WorkerAction::CycleProfile => self.workers.model.cycle_profile(&endpoint),
+            WorkerAction::ProfileMenu(open) => self.workers.profile_menu_open = open,
+            WorkerAction::PickProfile(index) => {
+                self.workers.profile_menu_open = false;
+                if let Err(refusal) = self.workers.model.select_profile(&endpoint, index) {
+                    self.messages
+                        .update(cx, |messages, cx| messages.push(refusal.line(), None, cx));
+                }
+            }
             WorkerAction::Launch => self.launch_worker(&endpoint, cx),
         }
         cx.notify();
@@ -327,6 +336,7 @@ impl RepositoryView {
         let panel = WorkerPanel {
             profiles,
             selected,
+            menu_open: self.workers.profile_menu_open,
             input: &self.workers.input,
             input_focused: self.workers.focus.is_focused(window),
             loading: model.profiles_loading(&endpoint),

@@ -4,17 +4,16 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use shared_types::remote_consent::ResourceBundleStatus;
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, section_title, text_action, text_input,
+    ActionHandler, action_button, action_click, muted_text, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     WORKER_EMPTY_SELECTOR, WORKER_INPUT_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_ID,
     WORKER_LAUNCH_SELECTOR, WORKER_LOGS_ID, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR,
-    WORKER_PROFILE_ID, WORKER_PROFILE_SELECTOR, WORKER_TRUNCATED_SELECTOR,
-    WORKER_UNAVAILABLE_SELECTOR,
+    WORKER_PROFILE_SELECTOR, WORKER_TRUNCATED_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{WorkerRun, bundle_line, outcome_label};
-use crate::molecules::{empty_state, muted_row, option_row};
+use crate::molecules::{empty_state, muted_row, select_row};
 use crate::theme;
 
 const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -22,7 +21,8 @@ const LOGS_MAX_HEIGHT_PX: f32 = 256.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkerAction {
-    CycleProfile,
+    ProfileMenu(bool),
+    PickProfile(usize),
     Launch,
 }
 
@@ -31,6 +31,7 @@ pub type WorkerHandler = ActionHandler<WorkerAction>;
 pub struct WorkerPanel<'a> {
     pub profiles: &'a [RemoteWorkerProfile],
     pub selected: Option<&'a str>,
+    pub menu_open: bool,
     pub input: &'a str,
     pub input_focused: bool,
     pub loading: bool,
@@ -100,14 +101,24 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
             .flex_col()
             .gap_2()
             .children(selected_label.map(|label| {
-                option_row(
+                select_row(
+                    WORKER_PROFILE_SELECTOR,
                     copy::WORKER_PROFILE,
-                    div().debug_selector(|| WORKER_PROFILE_SELECTOR.to_owned()).child(text_action(
-                        WORKER_PROFILE_ID,
-                        label,
-                        editable,
-                        action_click(on_action, WorkerAction::CycleProfile),
-                    )),
+                    label,
+                    panel.menu_open && editable,
+                    WorkerAction::ProfileMenu,
+                    panel
+                        .profiles
+                        .iter()
+                        .enumerate()
+                        .map(|(index, profile)| {
+                            (
+                                SharedString::from(profile.label.clone()),
+                                WorkerAction::PickProfile(index),
+                            )
+                        })
+                        .collect(),
+                    on_action,
                 )
             }))
             .child(muted_text(copy::WORKER_TASK))

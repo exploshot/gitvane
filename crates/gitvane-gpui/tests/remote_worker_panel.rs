@@ -58,6 +58,7 @@ impl Render for PanelHost {
         let panel = WorkerPanel {
             profiles: &self.profiles,
             selected: Some(PROFILE),
+            menu_open: false,
             input: "",
             input_focused: true,
             loading: self.loading,
@@ -180,9 +181,8 @@ fn unavailable_notice_follows_bundle_status_and_failed_verification_hides_the_fo
 fn controls_dispatch_their_actions() {
     let mut cx = TestAppContext::single();
     let (actions, window) = mount(&mut cx, host());
-    click_support::click(window, WORKER_PROFILE_SELECTOR.to_owned());
     click_support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
-    let expected = vec![WorkerAction::CycleProfile, WorkerAction::Launch];
+    let expected = vec![WorkerAction::Launch];
     assert_eq!(*actions.borrow(), expected);
 }
 
@@ -191,7 +191,6 @@ fn pending_or_blocked_panels_ignore_every_control() {
     for (pending, blocked) in [(true, false), (false, true), (true, true)] {
         let mut cx = TestAppContext::single();
         let (actions, window) = mount(&mut cx, PanelHost { pending, blocked, ..host() });
-        click_support::click(window, WORKER_PROFILE_SELECTOR.to_owned());
         click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
         click_support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
         assert!(actions.borrow().is_empty());

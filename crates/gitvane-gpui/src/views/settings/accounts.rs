@@ -17,7 +17,7 @@ use crate::model::{
     ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, sign_in_failure_detail,
     sign_in_finished,
 };
-use crate::organisms::{account_connect, confirmation_card};
+use crate::organisms::{account_connect, confirmation_card, tracker_connect};
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -69,6 +69,7 @@ impl SettingsView {
                 }),
             )
         });
+        let trackers = tracker_connect(&self.accounts.form, [], &on_action);
         account_connect(
             &self.accounts.form,
             self.accounts.form.visible(no_accounts),
@@ -79,6 +80,7 @@ impl SettingsView {
             )),
             &on_action,
         )
+        .child(trackers)
         .children(confirmation)
     }
 
@@ -122,6 +124,7 @@ impl SettingsView {
             }
             AccountAction::PickTokenKind(kind) => self.accounts.form.pick_token_kind(kind),
             AccountAction::CancelEdit => self.accounts.form.cancel_edit(),
+            AccountAction::ConnectTracker => self.accounts.form.connect_tracker(),
             AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {
                 let error =
                     Error::Validation { reason: copy::ACCOUNT_PREFIXES_UNAVAILABLE.to_owned() };

@@ -118,6 +118,7 @@ pub enum AccountAction {
     Focus(AccountField),
     Submit,
     CancelEdit,
+    ConnectTracker,
     BindPrefixes,
     ClearPrefixes,
 }
@@ -245,6 +246,10 @@ impl AccountForm {
     }
 
     pub fn toggle(&mut self, visible: bool) {
+        let visible = visible && !self.kind.is_tracker();
+        if self.kind.is_tracker() {
+            self.select_kind(IntegrationKind::GitHub);
+        }
         self.visibility = if visible { Visibility::Closed } else { Visibility::Open };
         self.focus.set(None);
         self.token.clear();
@@ -310,6 +315,10 @@ impl AccountForm {
 
     pub fn set_menu(&mut self, menu: Option<AccountMenu>) {
         self.menu = menu;
+    }
+
+    pub fn connect_tracker(&mut self) {
+        self.select_kind(IntegrationKind::YouTrack);
     }
 
     pub fn kind_label(&self) -> &'static str {

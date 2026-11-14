@@ -55,6 +55,23 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
     )
 }
 
+pub fn tracker_rows(
+    rows: &[RepositorySettingsRow],
+    first_index: usize,
+    on_action: &RepositorySettingsHandler,
+) -> Vec<AnyElement> {
+    if rows.is_empty() {
+        return vec![
+            empty_state(copy::ACCOUNT_TRACKERS_EMPTY, None, REPO_SETTINGS_NOTICE_SELECTOR)
+                .into_any_element(),
+        ];
+    }
+    rows.iter()
+        .enumerate()
+        .map(|(index, entry)| row(first_index + index, entry, on_action).into_any_element())
+        .collect()
+}
+
 fn grant_row(
     index: usize,
     grant: &RepositoryGrantRow,

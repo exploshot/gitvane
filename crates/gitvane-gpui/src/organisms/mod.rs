@@ -51,7 +51,7 @@ mod summary_tabs;
 mod tab_strip;
 mod working_tree;
 
-pub use account_connect::account_connect;
+pub use account_connect::{account_connect, tracker_connect};
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use ci_insights::ci_insights_panel;
@@ -115,6 +115,7 @@ pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recov
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
     RepositorySettingsHandler, repository_settings_panel, settings_card, settings_card_with_action,
+    tracker_rows,
 };
 pub use repository_sidebar::{
     FetchRemote, OpenHeaderMenu, SectionActionHandler, SelectRef, SidebarActions, SidebarFrame,

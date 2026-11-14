@@ -264,7 +264,7 @@ impl RepositoryView {
         .detach();
     }
 
-    fn settings_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {
+    pub(super) fn settings_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {
         let entity = cx.entity();
         Rc::new(move |action: RepositorySettingsAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.settings_action(action, cx))

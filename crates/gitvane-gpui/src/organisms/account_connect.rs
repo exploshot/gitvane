@@ -6,11 +6,11 @@ use crate::atoms::{ActionHandler, action_click, muted_text, section_title, text_
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_EDIT_ID, ACCOUNT_CLEAR_PREFIXES_ID,
-    ACCOUNT_CONNECT_SELECTOR, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID, ACCOUNT_SCOPE_ID,
-    ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR, ACCOUNT_SIGN_IN_COPY_ID,
-    ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR,
-    ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR, ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID,
-    ACCOUNT_TOKEN_KIND_ID, account_field_id,
+    ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
+    ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR,
+    ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID,
+    ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR,
+    ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID, account_field_id,
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
@@ -168,6 +168,94 @@ fn sign_in_panel(
         )))
 }
 
+fn connection_form(form: &AccountForm, on_action: &ActionHandler<AccountAction>) -> AnyElement {
+    let tracker = form.integration().is_tracker();
+    let provider = !tracker;
+    let editing = form.editing().is_some();
+    let kind = (!editing).then(|| {
+        select_row(
+            ACCOUNT_KIND_ID,
+            if tracker { copy::ACCOUNT_SOURCE } else { copy::ACCOUNT_PROVIDER },
+            form.kind_label(),
+            SelectState { open: form.menu() == Some(AccountMenu::Kind), enabled: true },
+            |open| menu_action(open, AccountMenu::Kind),
+            IntegrationKind::ALL
+                .iter()
+                .filter(|kind| kind.is_tracker() == tracker)
+                .map(|kind| (kind.label(), AccountAction::PickKind(*kind)))
+                .collect(),
+            on_action,
+        )
+    });
+    let hosting = provider.then(|| {
+        select_row(
+            ACCOUNT_DEPLOYMENT_ID,
+            copy::ACCOUNT_HOSTING,
+            form.deployment_label(),
+            SelectState { open: form.menu() == Some(AccountMenu::Deployment), enabled: true },
+            |open| menu_action(open, AccountMenu::Deployment),
+            DEPLOYMENTS
+                .iter()
+                .map(|deployment| {
+                    (deployment_text(*deployment), AccountAction::PickDeployment(*deployment))
+                })
+                .collect(),
+            on_action,
+        )
+    });
+    let token_kind = provider.then(|| {
+        select_row(
+            ACCOUNT_TOKEN_KIND_ID,
+            copy::ACCOUNT_TOKEN_KIND,
+            form.token_kind_label(),
+            SelectState { open: form.menu() == Some(AccountMenu::TokenKind), enabled: true },
+            |open| menu_action(open, AccountMenu::TokenKind),
+            TOKEN_KINDS
+                .iter()
+                .map(|kind| (token_kind_text(*kind), AccountAction::PickTokenKind(*kind)))
+                .collect(),
+            on_action,
+        )
+    });
+    let prefixes = form.prefix_binding().then(|| prefix_panel(form, on_action));
+    let cancel = (editing || tracker).then(|| {
+        text_action(
+            ACCOUNT_CANCEL_EDIT_ID,
+            if editing { copy::ACCOUNT_CANCEL_EDIT } else { copy::ACCOUNT_CLOSE_FORM },
+            true,
+            action_click(on_action, AccountAction::CancelEdit),
+        )
+    });
+    let submit_label = if editing { copy::ACCOUNT_REPLACE_TOKEN } else { copy::ACCOUNT_CONNECT };
+    let help = if tracker { copy::ACCOUNT_TRACKER_TOKEN_HELP } else { copy::ACCOUNT_TOKEN_HELP };
+    div()
+        .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_3()
+        .children(kind)
+        .children(hosting)
+        .children(token_kind)
+        .children(
+            form.integration().fields().iter().map(|field| field_row(form, *field, on_action)),
+        )
+        .child(muted_text(help))
+        .child(
+            div()
+                .flex()
+                .gap_3()
+                .child(text_action(
+                    ACCOUNT_SUBMIT_ID,
+                    submit_label,
+                    true,
+                    action_click(on_action, AccountAction::Submit),
+                ))
+                .children(cancel),
+        )
+        .children(prefixes)
+        .into_any_element()
+}
+
 pub fn account_connect(
     form: &AccountForm,
     visible: bool,
@@ -175,6 +263,7 @@ pub fn account_connect(
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let panel = sign_in.map(|(status, choices)| sign_in_panel(form, status, choices, on_action));
+    let visible = visible && !form.integration().is_tracker();
     let toggle = text_action(
         ACCOUNT_TOGGLE_ID,
         if visible { copy::ACCOUNT_CLOSE_FORM } else { copy::ACCOUNT_ADD },
@@ -182,90 +271,23 @@ pub fn account_connect(
         action_click(on_action, AccountAction::Toggle),
     );
     let header = label_actions_row(copy::ACCOUNT_ADVANCED, [toggle.into_any_element()]);
-    let body = visible.then(|| -> AnyElement {
-        let provider = !form.integration().is_tracker();
-        let editing = form.editing().is_some();
-        let kind = (!editing).then(|| {
-            select_row(
-                ACCOUNT_KIND_ID,
-                copy::ACCOUNT_PROVIDER,
-                form.kind_label(),
-                SelectState { open: form.menu() == Some(AccountMenu::Kind), enabled: true },
-                |open| menu_action(open, AccountMenu::Kind),
-                IntegrationKind::ALL
-                    .iter()
-                    .map(|kind| (kind.label(), AccountAction::PickKind(*kind)))
-                    .collect(),
-                on_action,
-            )
-        });
-        let hosting = provider.then(|| {
-            select_row(
-                ACCOUNT_DEPLOYMENT_ID,
-                copy::ACCOUNT_HOSTING,
-                form.deployment_label(),
-                SelectState { open: form.menu() == Some(AccountMenu::Deployment), enabled: true },
-                |open| menu_action(open, AccountMenu::Deployment),
-                DEPLOYMENTS
-                    .iter()
-                    .map(|deployment| {
-                        (deployment_text(*deployment), AccountAction::PickDeployment(*deployment))
-                    })
-                    .collect(),
-                on_action,
-            )
-        });
-        let token_kind = provider.then(|| {
-            select_row(
-                ACCOUNT_TOKEN_KIND_ID,
-                copy::ACCOUNT_TOKEN_KIND,
-                form.token_kind_label(),
-                SelectState { open: form.menu() == Some(AccountMenu::TokenKind), enabled: true },
-                |open| menu_action(open, AccountMenu::TokenKind),
-                TOKEN_KINDS
-                    .iter()
-                    .map(|kind| (token_kind_text(*kind), AccountAction::PickTokenKind(*kind)))
-                    .collect(),
-                on_action,
-            )
-        });
-        let prefixes = form.prefix_binding().then(|| prefix_panel(form, on_action));
-        let cancel = editing.then(|| {
-            text_action(
-                ACCOUNT_CANCEL_EDIT_ID,
-                copy::ACCOUNT_CANCEL_EDIT,
-                true,
-                action_click(on_action, AccountAction::CancelEdit),
-            )
-        });
-        let submit_label =
-            if editing { copy::ACCOUNT_REPLACE_TOKEN } else { copy::ACCOUNT_CONNECT };
-        div()
-            .debug_selector(|| ACCOUNT_CONNECT_SELECTOR.to_owned())
-            .flex()
-            .flex_col()
-            .gap_3()
-            .children(kind)
-            .children(hosting)
-            .children(token_kind)
-            .children(
-                form.integration().fields().iter().map(|field| field_row(form, *field, on_action)),
-            )
-            .child(muted_text(copy::ACCOUNT_TOKEN_HELP))
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(text_action(
-                        ACCOUNT_SUBMIT_ID,
-                        submit_label,
-                        true,
-                        action_click(on_action, AccountAction::Submit),
-                    ))
-                    .children(cancel),
-            )
-            .children(prefixes)
-            .into_any_element()
-    });
+    let body = visible.then(|| connection_form(form, on_action));
     div().flex().flex_col().gap_3().pb_4().children(panel).child(header).children(body)
+}
+
+pub fn tracker_connect(
+    form: &AccountForm,
+    rows: impl IntoIterator<Item = AnyElement>,
+    on_action: &ActionHandler<AccountAction>,
+) -> Div {
+    let connect = text_action(
+        ACCOUNT_CONNECT_TRACKER_ID,
+        copy::ACCOUNT_CONNECT_TRACKER,
+        true,
+        action_click(on_action, AccountAction::ConnectTracker),
+    );
+    let header = label_actions_row(copy::ACCOUNT_TRACKERS_TITLE, [connect.into_any_element()]);
+    let body = (form.integration().is_tracker() && form.visible(false))
+        .then(|| connection_form(form, on_action));
+    div().flex().flex_col().gap_3().pb_4().child(header).children(rows).children(body)
 }

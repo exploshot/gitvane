@@ -4,7 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, text_action, text_input, toggle,
+    ActionHandler, IconName, IconSize, action_button, action_click, icon_sized, muted_text,
+    text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -15,12 +16,12 @@ use crate::element_ids::{
     SAVED_FILTER_NAME_ID, SAVED_MATCH_ALL_ID, SAVED_MATCH_ANY_ID, SAVED_MODE_BUILDER_ID,
     SAVED_MODE_RAW_ID, SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID,
     SAVED_NEW_VIEW_ID, SAVED_PANEL_SELECTOR, SAVED_PREVIEW_ID, SAVED_RAW_ID, SAVED_SAVE_CURRENT_ID,
-    SAVED_VIEW_NAME_ID, saved_clause_id, saved_clause_option_id, saved_row_action_id,
-    saved_row_selector,
+    SAVED_VIEW_LIST_ID, SAVED_VIEW_NAME_ID, SAVED_VIEWS_TOGGLE_ID, saved_clause_id,
+    saved_clause_option_id, saved_invalid_clause_id, saved_row_action_id, saved_row_selector,
 };
 use crate::model::{
     Clause, ClauseField, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow,
-    ViewEditor,
+    ViewEditor, ViewMove,
 };
 use crate::molecules::{
     DropdownAlign, FIELD_MIN_HEIGHT_PX, action_row, dropdown_host, label_actions_row,
@@ -31,6 +32,7 @@ use crate::theme;
 
 const RAW_MIN_HEIGHT_PX: f32 = 72.0;
 const CLAUSE_MENU_WIDTH_PX: f32 = 220.0;
+const INVALID_CLAUSE_PART: &str = "remove";
 const FILTER_POPOVER_MIN_HEIGHT_PX: f32 = 420.0;
 
 pub type SavedHandler = ActionHandler<SavedAction>;
@@ -111,36 +113,93 @@ fn section_header(
     )
 }
 
-fn saved_row(kind: SavedKind, row: &SavedRow, on_action: &SavedHandler) -> Div {
+fn saved_row(kind: SavedKind, row: &SavedRow, active: bool, on_action: &SavedHandler) -> Div {
     let slug = kind.slug();
     let mut actions = Vec::new();
     if row.applicable {
         actions.push((SavedAction::Apply(kind, row.id.clone()), copy::SAVED_APPLY));
+    }
+    if row.can_move_up {
+        actions.push((SavedAction::MoveView(row.id.clone(), ViewMove::Up), copy::SAVED_MOVE_UP));
+    }
+    if row.can_move_down {
+        actions
+            .push((SavedAction::MoveView(row.id.clone(), ViewMove::Down), copy::SAVED_MOVE_DOWN));
     }
     if row.editable {
         actions.push((SavedAction::Edit(row.id.clone()), copy::SAVED_EDIT));
     }
     actions.push((SavedAction::AskDelete(kind, row.id.clone()), copy::SAVED_DELETE));
     let id = row.id.clone();
-    action_row(
-        saved_row_selector(slug, &row.id),
-        &row.name,
-        &row.detail,
-        &actions,
-        move |label| saved_row_action_id(slug, &id, label),
-        on_action,
-        false,
-    )
+    let palette = theme::palette();
+    let (marker, tone) = if row.rejected {
+        (IconName::TriangleAlert, palette.warning)
+    } else {
+        (IconName::GitPullRequest, palette.text_muted)
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded_md()
+        .when(active, |row| row.bg(rgb(palette.surface_raised)))
+        .child(icon_sized(marker, IconSize::Nav, tone))
+        .child(
+            action_row(
+                saved_row_selector(slug, &row.id),
+                &row.name,
+                &row.detail,
+                &actions,
+                move |label| saved_row_action_id(slug, &id, label),
+                on_action,
+                false,
+            )
+            .flex_1()
+            .min_w_0(),
+        )
 }
 
 fn saved_list(kind: SavedKind, saved: &SavedPullRequests, on_action: &SavedHandler) -> Div {
     let rows = saved.rows(kind);
+    let list_focused = kind == SavedKind::View && saved.focused() == Some(SavedField::List);
     let body = if rows.is_empty() {
         vec![muted_text(copy::SAVED_EMPTY)]
     } else {
-        rows.iter().map(|row| saved_row(kind, row, on_action)).collect()
+        rows.iter()
+            .enumerate()
+            .map(|(index, row)| {
+                saved_row(kind, row, list_focused && index == saved.active_index(), on_action)
+            })
+            .collect()
     };
     div().flex().flex_col().gap_1().children(body)
+}
+
+fn view_list(saved: &SavedPullRequests, on_action: &SavedHandler) -> Stateful<Div> {
+    let selector = SAVED_VIEW_LIST_ID.to_owned();
+    saved_list(SavedKind::View, saved, on_action)
+        .id(SAVED_VIEW_LIST_ID)
+        .debug_selector(move || selector)
+        .on_click(action_click(on_action, SavedAction::Focus(SavedField::List)))
+}
+
+fn views_header(saved: &SavedPullRequests, enabled: bool, on_action: &SavedHandler) -> Div {
+    let title = if saved.account_id().is_some() {
+        copy::saved_views_title(saved.view_count())
+    } else {
+        copy::SAVED_VIEWS_TITLE.to_owned()
+    };
+    let toggle_label =
+        if saved.views_collapsed() { copy::SAVED_EXPAND } else { copy::SAVED_COLLAPSE };
+    label_actions_row(
+        title,
+        [
+            link(SAVED_VIEWS_TOGGLE_ID, toggle_label, true, SavedAction::ToggleViews, on_action)
+                .into_any_element(),
+            link(SAVED_NEW_VIEW_ID, copy::SAVED_NEW_VIEW, enabled, SavedAction::NewView, on_action)
+                .into_any_element(),
+        ],
+    )
 }
 
 fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
@@ -294,18 +353,36 @@ fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHand
         ))
 }
 
+fn invalid_clause_row(index: usize, clause: &str, on_action: &SavedHandler) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(div().flex_1().min_w_0().truncate().child(muted_text(clause.to_owned())))
+        .child(link(
+            saved_invalid_clause_id(index, INVALID_CLAUSE_PART),
+            copy::SAVED_REMOVE_INVALID,
+            true,
+            SavedAction::RemoveInvalid(index),
+            on_action,
+        ))
+}
+
 fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHandler) -> Div {
     let raw = editor.raw.as_deref();
     let query = match raw {
-        Some(text) => div().child(field(
-            SAVED_RAW_ID,
-            copy::SAVED_RAW_LABEL,
-            text,
-            copy::SAVED_RAW_PLACEHOLDER,
-            saved.focused() == Some(SavedField::Raw),
-            RAW_MIN_HEIGHT_PX,
-            action_click(on_action, SavedAction::Focus(SavedField::Raw)),
-        )),
+        Some(text) => div()
+            .child(field(
+                SAVED_RAW_ID,
+                copy::SAVED_RAW_LABEL,
+                text,
+                copy::SAVED_RAW_PLACEHOLDER,
+                saved.focused() == Some(SavedField::Raw),
+                RAW_MIN_HEIGHT_PX,
+                action_click(on_action, SavedAction::Focus(SavedField::Raw)),
+            ))
+            .child(muted_text(copy::SAVED_RAW_HELP)),
         None => builder(saved, editor, on_action),
     };
     let preview =
@@ -340,6 +417,13 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
             ],
             on_action,
         ))
+        .children(
+            editor
+                .invalid
+                .iter()
+                .enumerate()
+                .map(|(index, clause)| invalid_clause_row(index, clause, on_action)),
+        )
         .child(query)
         .children(preview)
         .child(button_row([
@@ -470,16 +554,9 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
             naming_prompt(text, saved.focused() == Some(SavedField::FilterName), on_action)
         }))
         .child(saved_list(SavedKind::Filter, saved, on_action))
-        .child(section_header(
-            copy::SAVED_VIEWS_TITLE,
-            copy::SAVED_NEW_VIEW,
-            SAVED_NEW_VIEW_ID,
-            has_account && saved.editor().is_none(),
-            SavedAction::NewView,
-            on_action,
-        ))
+        .child(views_header(saved, has_account && saved.editor().is_none(), on_action))
         .children((!has_account).then(|| muted_text(copy::SAVED_NO_ACCOUNT)))
         .children(saved.editor().map(|editor| view_editor(saved, editor, on_action)))
-        .child(saved_list(SavedKind::View, saved, on_action))
+        .children((!saved.views_collapsed()).then(|| view_list(saved, on_action)))
         .children(confirmation)
 }

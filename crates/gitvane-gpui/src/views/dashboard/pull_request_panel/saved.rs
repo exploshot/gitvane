@@ -7,10 +7,10 @@ use shared_errors::{Error, Result};
 use super::PullRequestPanel;
 use crate::atoms::edited_text;
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE};
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::MessageSeverity;
-use crate::model::{SavedAction, SavedField, SavedKind, ViewEditor, without_chip};
+use crate::model::{SavedAction, SavedField, SavedKind, ViewEditor, ViewMove, without_chip};
 
 impl PullRequestPanel {
     pub fn with_jobs(&mut self, jobs: Entity<BackgroundJobs>) {
@@ -113,6 +113,11 @@ impl PullRequestPanel {
             SavedAction::Preview => self.preview_view(cx),
             SavedAction::SaveView => self.save_view(cx),
             SavedAction::CancelEditor => self.saved.close_editor(),
+            SavedAction::ToggleViews => self.saved.toggle_views(),
+            SavedAction::MoveView(id, direction) => self.move_view(&id, direction, cx),
+            SavedAction::RemoveInvalid(index) => {
+                self.try_edit_view(cx, |editor| editor.remove_invalid(index));
+            }
         }
         cx.notify();
     }
@@ -122,8 +127,16 @@ impl PullRequestPanel {
             return;
         };
         match event.keystroke.key.as_str() {
-            KEY_ENTER if field == SavedField::FilterName => self.submit_naming(cx),
+            KEY_DOWN if field == SavedField::List => self.saved.step_active(ViewMove::Down),
+            KEY_UP if field == SavedField::List => self.saved.step_active(ViewMove::Up),
+            KEY_ENTER if field == SavedField::List => {
+                if let Some(id) = self.saved.active_view_id() {
+                    self.apply_saved(SavedKind::View, &id, cx);
+                }
+            }
             KEY_ESCAPE => self.saved.focus(None),
+            _ if field == SavedField::List => {}
+            KEY_ENTER if field == SavedField::FilterName => self.submit_naming(cx),
             _ => {
                 let edited = self
                     .saved
@@ -178,6 +191,25 @@ impl PullRequestPanel {
                 self.reload(false, cx);
             }
             Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+        }
+    }
+
+    fn move_view(&mut self, id: &str, direction: ViewMove, cx: &mut Context<Self>) {
+        let Some(account) = self.account_for_view(cx) else {
+            return;
+        };
+        match self.saved.moved_order(id, direction) {
+            Ok(ordered) => {
+                let reordering = self.runtime.reorder_views(account, ordered);
+                self.tracked(
+                    copy::JOB_REORDERING_VIEWS,
+                    copy::SAVED_REORDER_FAILED,
+                    reordering,
+                    |panel, (), cx| panel.load_saved(cx),
+                    cx,
+                );
+            }
+            Err(error) => self.report_saved(copy::SAVED_REORDER_FAILED, &error, cx),
         }
     }
 

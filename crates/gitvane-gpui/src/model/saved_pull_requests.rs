@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
+use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{
@@ -13,6 +14,10 @@ use shared_types::saved_pr_view_ipc::{
 
 use super::form_focus::FieldFocus;
 use crate::copy;
+
+pub const SAVED_NAME_MAX_CHARS: usize = 120;
+const OR_KEY: &str = "or";
+const AND_KEY: &str = "and";
 
 const STATE_TOKENS: [(&str, PrQueryState); 4] = [
     ("open", PrQueryState::Open),
@@ -34,6 +39,7 @@ pub struct SavedSnapshot {
     pub account_id: Option<String>,
     pub views: Vec<SavedViewEntry>,
     pub rejected_views: Vec<SavedPrViewRejectionDto>,
+    pub views_truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,11 +67,20 @@ pub enum SavedAction {
     Preview,
     SaveView,
     CancelEditor,
+    ToggleViews,
+    MoveView(String, ViewMove),
+    RemoveInvalid(usize),
     ToggleFilters,
     CloseFilters,
     ApplyFilter,
     RemoveChip(FilterChipTarget),
     SaveFilterAsView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMove {
+    Up,
+    Down,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,22 +125,29 @@ pub struct SavedRow {
     pub detail: String,
     pub applicable: bool,
     pub editable: bool,
+    pub rejected: bool,
+    pub can_move_up: bool,
+    pub can_move_down: bool,
 }
 
 impl SavedRow {
-    fn rejected(id: &str, name: &str) -> Self {
+    fn rejected(id: &str, name: &str, editable: bool) -> Self {
         Self {
             id: id.to_owned(),
             name: name.to_owned(),
             detail: String::new(),
-            editable: false,
+            editable,
             applicable: false,
+            rejected: true,
+            can_move_up: false,
+            can_move_down: false,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SavedField {
+    List,
     FilterName,
     ViewName,
     Raw,
@@ -251,6 +273,22 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
+fn checked_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(invalid(copy::SAVED_NAME_REQUIRED));
+    }
+    check_name_length(name)?;
+    Ok(name.to_owned())
+}
+
+fn check_name_length(name: &str) -> Result<()> {
+    if name.chars().count() > SAVED_NAME_MAX_CHARS {
+        return Err(invalid(&copy::saved_name_too_long(SAVED_NAME_MAX_CHARS)));
+    }
+    Ok(())
+}
+
 fn boolean(value: &str) -> Result<bool> {
     value.parse::<bool>().map_err(|_| invalid(copy::SAVED_BOOLEAN_INVALID))
 }
@@ -355,6 +393,7 @@ pub struct ViewEditor {
     pub clauses: Vec<Clause>,
     pub menu: Option<usize>,
     pub preview: Option<SavedPrViewMatchPreview>,
+    pub invalid: Vec<String>,
 }
 
 impl ViewEditor {
@@ -373,6 +412,7 @@ impl ViewEditor {
             clauses,
             menu: None,
             preview: None,
+            invalid: Vec::new(),
         })
     }
 
@@ -400,7 +440,57 @@ impl ViewEditor {
             clauses: vec![Clause::blank()],
             menu: None,
             preview: None,
+            invalid: Vec::new(),
         })
+    }
+
+    fn repairing(rejected: &SavedPrViewRejectionDto) -> Result<Self> {
+        let text =
+            rejected.filter_json.as_deref().ok_or_else(|| invalid(copy::SAVED_RAW_UNAVAILABLE))?;
+        let mut editor = Self {
+            id: Some(rejected.id.clone()),
+            sort_order: rejected.sort_order,
+            name: rejected.name.clone(),
+            raw: None,
+            any: false,
+            clauses: Vec::new(),
+            menu: None,
+            preview: None,
+            invalid: Vec::new(),
+        };
+        let root = match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(map)) => Some(map),
+            Ok(_) | Err(_) => None,
+        };
+        let Some(root) = root else {
+            editor.raw = Some(text.to_owned());
+            editor.invalid.push(copy::SAVED_INVALID_CLAUSE.to_owned());
+            return Ok(editor);
+        };
+        editor.any = root.contains_key(OR_KEY);
+        let members = match root.get(AND_KEY).or_else(|| root.get(OR_KEY)).cloned() {
+            Some(Value::Array(members)) => members,
+            _ => vec![Value::Object(root)],
+        };
+        for member in members {
+            let text = member.to_string();
+            match serde_json::from_value::<PrQuery>(member) {
+                Ok(query) => match Clause::from_query(&query) {
+                    Some(clause) => editor.clauses.push(clause),
+                    None => editor.invalid.push(text),
+                },
+                Err(_) => editor.invalid.push(text),
+            }
+        }
+        Ok(editor)
+    }
+
+    pub fn remove_invalid(&mut self, index: usize) -> Result<()> {
+        if index >= self.invalid.len() {
+            return Err(invalid(copy::SAVED_CLAUSE_MISSING));
+        }
+        self.invalid.remove(index);
+        Ok(())
     }
 
     pub fn set_raw(&mut self, raw: bool) -> Result<()> {
@@ -453,13 +543,12 @@ impl ViewEditor {
     }
 
     fn input(&self) -> Result<SavedPrViewInput> {
-        let name = self.name.trim();
-        if name.is_empty() {
-            return Err(invalid(copy::SAVED_NAME_REQUIRED));
+        if !self.invalid.is_empty() {
+            return Err(invalid(copy::SAVED_INVALID_CLAUSES_PENDING));
         }
         Ok(SavedPrViewInput {
             id: self.id.clone(),
-            name: name.to_owned(),
+            name: checked_name(&self.name)?,
             filter: self.query()?,
             sort_order: self.sort_order,
         })
@@ -475,6 +564,8 @@ pub struct SavedPullRequests {
     editor: Option<ViewEditor>,
     draft: Option<ViewEditor>,
     reported: HashSet<String>,
+    views_collapsed: bool,
+    active: usize,
 }
 
 impl SavedPullRequests {
@@ -524,6 +615,7 @@ impl SavedPullRequests {
 
     pub fn text(&self, field: SavedField) -> Option<&str> {
         match (field, self.draft.as_ref().or(self.editor.as_ref())) {
+            (SavedField::List, _) => None,
             (SavedField::FilterName, _) => self.naming.as_deref(),
             (SavedField::ViewName, Some(editor)) => Some(&editor.name),
             (SavedField::Raw, Some(editor)) => editor.raw.as_deref(),
@@ -535,7 +627,11 @@ impl SavedPullRequests {
     }
 
     pub fn set_text(&mut self, field: SavedField, text: String) -> Result<()> {
+        if matches!(field, SavedField::FilterName | SavedField::ViewName) {
+            check_name_length(&text)?;
+        }
         let slot = match (field, self.draft.as_mut().or(self.editor.as_mut())) {
+            (SavedField::List, _) => None,
             (SavedField::FilterName, _) => self.naming.as_mut(),
             (SavedField::ViewName, Some(editor)) => Some(&mut editor.name),
             (SavedField::Raw, Some(editor)) => editor.raw.as_mut(),
@@ -550,47 +646,118 @@ impl SavedPullRequests {
 
     pub fn rows(&self, kind: SavedKind) -> Vec<SavedRow> {
         match kind {
-            SavedKind::Filter => self
-                .snapshot
-                .filters
-                .iter()
-                .map(|filter| SavedRow {
-                    id: filter.id.clone(),
-                    name: filter.name.clone(),
-                    detail: if filter.filter.include_drafts {
-                        String::new()
-                    } else {
-                        copy::SAVED_DRAFTS_HIDDEN.to_owned()
-                    },
-                    editable: false,
-                    applicable: true,
-                })
-                .chain(
-                    self.snapshot
-                        .rejected_filters
-                        .iter()
-                        .map(|rejected| SavedRow::rejected(&rejected.id, &rejected.name)),
-                )
-                .collect(),
-            SavedKind::View => self
-                .snapshot
-                .views
-                .iter()
-                .map(|entry| SavedRow {
-                    id: entry.view.id.clone(),
-                    name: entry.view.name.clone(),
-                    detail: copy::saved_match_count(entry.matches.matched, entry.matches.truncated),
-                    editable: true,
-                    applicable: true,
-                })
-                .chain(
-                    self.snapshot
-                        .rejected_views
-                        .iter()
-                        .map(|rejected| SavedRow::rejected(&rejected.id, &rejected.name)),
-                )
-                .collect(),
+            SavedKind::Filter => {
+                self.snapshot
+                    .filters
+                    .iter()
+                    .map(|filter| SavedRow {
+                        id: filter.id.clone(),
+                        name: filter.name.clone(),
+                        detail: if filter.filter.include_drafts {
+                            String::new()
+                        } else {
+                            copy::SAVED_DRAFTS_HIDDEN.to_owned()
+                        },
+                        editable: false,
+                        applicable: true,
+                        rejected: false,
+                        can_move_up: false,
+                        can_move_down: false,
+                    })
+                    .chain(
+                        self.snapshot.rejected_filters.iter().map(|rejected| {
+                            SavedRow::rejected(&rejected.id, &rejected.name, false)
+                        }),
+                    )
+                    .collect()
+            }
+            SavedKind::View => self.view_rows(),
         }
+    }
+
+    fn view_rows(&self) -> Vec<SavedRow> {
+        let evaluable = self.snapshot.views.iter().map(|entry| {
+            let row = SavedRow {
+                id: entry.view.id.clone(),
+                name: entry.view.name.clone(),
+                detail: copy::saved_match_count(entry.matches.matched, entry.matches.truncated),
+                editable: true,
+                applicable: true,
+                rejected: false,
+                can_move_up: false,
+                can_move_down: false,
+            };
+            (entry.view.sort_order, row)
+        });
+        let rejected = self.snapshot.rejected_views.iter().map(|rejected| {
+            (rejected.sort_order, SavedRow::rejected(&rejected.id, &rejected.name, true))
+        });
+        let mut ordered: Vec<(i32, SavedRow)> = evaluable.chain(rejected).collect();
+        ordered.sort_by(|(left_order, left), (right_order, right)| {
+            left_order.cmp(right_order).then_with(|| left.id.cmp(&right.id))
+        });
+        let reorderable = self.reorderable(ordered.len());
+        let last = ordered.len().saturating_sub(1);
+        ordered
+            .into_iter()
+            .enumerate()
+            .map(|(index, (_, row))| SavedRow {
+                can_move_up: reorderable && index > 0,
+                can_move_down: reorderable && index < last,
+                ..row
+            })
+            .collect()
+    }
+
+    fn reorderable(&self, count: usize) -> bool {
+        self.snapshot.account_id.is_some() && !self.snapshot.views_truncated && count > 1
+    }
+
+    pub fn moved_order(&self, id: &str, direction: ViewMove) -> Result<Vec<String>> {
+        let mut ids: Vec<String> = self.view_rows().into_iter().map(|row| row.id).collect();
+        if !self.reorderable(ids.len()) {
+            return Err(invalid(copy::SAVED_NOT_REORDERABLE));
+        }
+        let from = ids
+            .iter()
+            .position(|candidate| candidate == id)
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?;
+        let to = match direction {
+            ViewMove::Up => from.checked_sub(1),
+            ViewMove::Down => Some(from + 1).filter(|target| *target < ids.len()),
+        }
+        .ok_or_else(|| invalid(copy::SAVED_MOVE_OUT_OF_RANGE))?;
+        let moved = ids.remove(from);
+        ids.insert(to, moved);
+        Ok(ids)
+    }
+
+    pub fn views_collapsed(&self) -> bool {
+        self.views_collapsed
+    }
+
+    pub fn toggle_views(&mut self) {
+        self.views_collapsed = !self.views_collapsed;
+    }
+
+    pub fn view_count(&self) -> usize {
+        self.snapshot.views.len() + self.snapshot.rejected_views.len()
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn step_active(&mut self, direction: ViewMove) {
+        let last = self.view_count().saturating_sub(1);
+        self.active = match direction {
+            ViewMove::Up => self.active.saturating_sub(1),
+            ViewMove::Down => (self.active + 1).min(last),
+        };
+    }
+
+    pub fn active_view_id(&self) -> Option<String> {
+        self.view_rows().into_iter().nth(self.active).filter(|row| row.applicable).map(|row| row.id)
     }
 
     pub fn row_name(&self, kind: SavedKind, id: &str) -> Option<String> {
@@ -633,15 +800,9 @@ impl SavedPullRequests {
     }
 
     pub fn filter_input(&self, filter: PrInboxFilter) -> Result<SavedPrInboxFilterInput> {
-        let name = self
-            .naming
-            .as_deref()
-            .ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?
-            .trim()
-            .to_owned();
-        if name.is_empty() {
-            return Err(invalid(copy::SAVED_NAME_REQUIRED));
-        }
+        let name = checked_name(
+            self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?,
+        )?;
         let sort_order = i32::try_from(self.snapshot.filters.len())
             .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
         Ok(SavedPrInboxFilterInput { id: None, name, filter, sort_order })
@@ -700,13 +861,17 @@ impl SavedPullRequests {
     }
 
     pub fn edit_view(&mut self, id: &str) -> Result<()> {
-        let entry = self
-            .snapshot
-            .views
-            .iter()
-            .find(|entry| entry.view.id == id)
-            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?;
-        self.editor = Some(ViewEditor::existing(&entry.view)?);
+        let editor = match self.snapshot.views.iter().find(|entry| entry.view.id == id) {
+            Some(entry) => ViewEditor::existing(&entry.view)?,
+            None => ViewEditor::repairing(
+                self.snapshot
+                    .rejected_views
+                    .iter()
+                    .find(|rejected| rejected.id == id)
+                    .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?,
+            )?,
+        };
+        self.editor = Some(editor);
         self.focus.set(Some(SavedField::ViewName));
         Ok(())
     }

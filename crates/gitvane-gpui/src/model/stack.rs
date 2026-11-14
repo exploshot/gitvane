@@ -2,12 +2,13 @@ use gitvane_core::stack_commands::ReparentStackPlan;
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::{
     ForeignStackTool, PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack,
-    StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportOutcome,
-    StackImportPreview, StackMembershipKeep, StackNodeOutcome, StackNodePreviewVerdict,
-    StackOperation, StackOperationKind, StackOperationState, StackPauseReason, StackPreview,
-    StackProvenance, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
-    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
-    StackSubmissionPreview, StackSubmissionReceipt, StackSubmissionRejection,
+    StackBranchPullRequest, StackBranchSummary, StackBranchUnavailable, StackEdge, StackId,
+    StackImportOutcome, StackImportPreview, StackMembershipKeep, StackNode, StackNodeOutcome,
+    StackNodePreviewVerdict, StackOperation, StackOperationKind, StackOperationState,
+    StackPauseReason, StackPreview, StackProvenance, StackProviderBinding, StackRestorePoint,
+    StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
+    StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionReceipt,
+    StackSubmissionRejection,
 };
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
@@ -50,6 +51,10 @@ pub enum StackAction {
     Rename,
     Create,
     Checkout(usize),
+    AdoptTip(usize),
+    OpenDiff(usize),
+    OpenPullRequest(usize),
+    CopyName(usize),
     ToggleCommits(usize),
     History(usize),
     HistoryCommit(usize, usize),
@@ -148,6 +153,8 @@ pub enum StackPlan {
     Rename(Stack, String),
     Create { name: String, trunk_branch: String, initial_branch: String },
     Checkout(String),
+    AdoptTip(Stack),
+    OpenPullRequest(StackProviderBinding),
 }
 
 impl StackPlan {
@@ -174,6 +181,8 @@ impl StackPlan {
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
             Self::Create { .. } => copy::JOB_CREATING_STACK,
             Self::Checkout(_) => copy::JOB_CHECKING_OUT_STACK_BRANCH,
+            Self::AdoptTip(_) => copy::JOB_ADOPTING_TIP,
+            Self::OpenPullRequest(_) => copy::JOB_OPENING_STACK_PR,
         }
     }
 
@@ -195,6 +204,8 @@ impl StackPlan {
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
             Self::Create { .. } => copy::STACK_CREATE_FAILED,
             Self::Checkout(_) => copy::STACK_CHECKOUT_FAILED,
+            Self::AdoptTip(_) => copy::STACK_ADOPT_TIP_FAILED,
+            Self::OpenPullRequest(_) => copy::STACK_OPEN_PR_FAILED,
         }
     }
 }
@@ -207,6 +218,7 @@ pub enum StackOutcome {
     Recovered,
     Imported(Box<StackImportOutcome>),
     UpstreamChecked(Box<StackUpstreamMergeCheck>),
+    PullRequestUrl(String),
     Done,
 }
 
@@ -220,6 +232,9 @@ pub enum StackRefusal {
     UnknownRow,
     NoSubmission,
     NoUpstream,
+    NoDiff,
+    NoPullRequest,
+    NoAdoptableTip,
 }
 
 impl StackRefusal {
@@ -233,6 +248,9 @@ impl StackRefusal {
             Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
             Self::NoSubmission => copy::STACK_REFUSAL_NO_SUBMISSION,
             Self::NoUpstream => copy::STACK_REFUSAL_NO_UPSTREAM,
+            Self::NoDiff => copy::STACK_REFUSAL_NO_DIFF,
+            Self::NoPullRequest => copy::STACK_REFUSAL_NO_PR,
+            Self::NoAdoptableTip => copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,
         }
     }
 }
@@ -304,7 +322,7 @@ pub struct StackTableRow {
     pub rail: RowRail,
     pub branch: String,
     pub state: StackChip,
-    pub pull_request: Option<StackChip>,
+    pub pull_request: StackChip,
     pub parent_base: String,
     pub tip: Option<String>,
     pub ahead_behind: Option<String>,
@@ -527,6 +545,7 @@ fn chip(label: impl Into<String>, tone: BadgeTone) -> StackChip {
 }
 
 fn branch_chips(
+    node: &StackNode,
     summary: Option<&StackBranchSummary>,
     outcome: Option<&StackNodeOutcome>,
 ) -> Vec<StackChip> {
@@ -535,19 +554,53 @@ fn branch_chips(
         None => copy::STACK_OUTCOME_UNKNOWN,
     };
     let mut chips = vec![chip(state, outcome_tone(outcome))];
-    if let Some(request) = summary.and_then(|summary| summary.pull_request.as_ref()) {
-        chips.push(chip(pull_request_label(&request.state), pull_request_tone(&request.state)));
-        chips.extend(
-            request
-                .review_decision
-                .map(|decision| chip(review_label(decision), review_tone(decision))),
-        );
-        chips.extend(request.ci_status.clone().map(|status| chip(status, BadgeTone::Neutral)));
-        if request.stale {
-            chips.push(chip(copy::STACK_PR_STALE, BadgeTone::Warning));
+    match live_pull_request(summary) {
+        Some(request) if node.provider_binding.is_some() => {
+            chips.push(chip(pull_request_label(&request.state), pull_request_tone(&request.state)));
+            chips.extend(
+                request
+                    .review_decision
+                    .map(|decision| chip(review_label(decision), review_tone(decision))),
+            );
+            chips.extend(request.ci_status.clone().map(|status| chip(status, BadgeTone::Neutral)));
         }
+        _ => chips.push(pull_request_pill(node, summary)),
     }
     chips
+}
+
+fn tip_adoptable(summary: Option<&StackBranchSummary>, outcome: Option<&StackNodeOutcome>) -> bool {
+    summary.is_some_and(|summary| summary.can_adopt_tip && summary.tip_oid.is_some())
+        && matches!(
+            outcome,
+            Some(
+                StackNodeOutcome::TipMovedExternally
+                    | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
+            )
+        )
+}
+
+fn live_pull_request(summary: Option<&StackBranchSummary>) -> Option<&StackBranchPullRequest> {
+    summary
+        .filter(|summary| summary.unavailable.is_none())
+        .and_then(|summary| summary.pull_request.as_ref())
+        .filter(|request| !request.stale)
+}
+
+fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> StackChip {
+    let Some(binding) = &node.provider_binding else {
+        return chip(copy::STACK_NO_PR, BadgeTone::Neutral);
+    };
+    match live_pull_request(summary) {
+        Some(request) => chip(
+            copy::stack_pull_request_chip(
+                binding.change_request_number,
+                Some(pull_request_label(&request.state)),
+            ),
+            pull_request_tone(&request.state),
+        ),
+        None => chip(copy::STACK_PR_UNAVAILABLE, BadgeTone::Warning),
+    }
 }
 
 fn branch_detail(summary: Option<&StackBranchSummary>) -> Option<String> {
@@ -1210,15 +1263,7 @@ impl StackModel {
                     Some(outcome) => chip(outcome_label(outcome), outcome_tone(Some(outcome))),
                     None => chip(copy::STACK_OUTCOME_UNKNOWN, BadgeTone::Neutral),
                 };
-                let pull_request = node.provider_binding.as_ref().map(|binding| {
-                    let state = summary
-                        .and_then(|summary| summary.pull_request.as_ref())
-                        .map(|request| pull_request_label(&request.state));
-                    let tone = summary
-                        .and_then(|summary| summary.pull_request.as_ref())
-                        .map_or(BadgeTone::Neutral, |request| pull_request_tone(&request.state));
-                    chip(copy::stack_pull_request_chip(binding.change_request_number, state), tone)
-                });
+                let pull_request = pull_request_pill(node, summary);
                 StackTableRow {
                     number: (position + 1).to_string(),
                     rail,
@@ -1339,9 +1384,22 @@ impl StackModel {
                 if !checked_out {
                     actions.push((StackAction::Checkout(index), copy::STACK_ACTION_CHECKOUT));
                 }
+                if matches!(outcome, Some(StackNodeOutcome::ParentMerged { .. })) {
+                    actions.push((StackAction::CheckUpstream, copy::STACK_ACTION_REVIEW_MERGE));
+                }
+                if tip_adoptable(summary, outcome) {
+                    actions.push((StackAction::AdoptTip(index), copy::STACK_ACTION_ADOPT_TIP));
+                }
                 if locatable {
                     actions.push((StackAction::History(index), copy::STACK_ACTION_HISTORY));
                 }
+                if locatable && summary.is_some_and(|summary| summary.base_oid.is_some()) {
+                    actions.push((StackAction::OpenDiff(index), copy::STACK_ACTION_OPEN_DIFF));
+                }
+                if node.provider_binding.is_some() {
+                    actions.push((StackAction::OpenPullRequest(index), copy::STACK_ACTION_OPEN_PR));
+                }
+                actions.push((StackAction::CopyName(index), copy::STACK_ACTION_COPY_NAME));
                 if listed {
                     actions.push((
                         StackAction::ToggleCommits(index),
@@ -1368,7 +1426,7 @@ impl StackModel {
                 StackBranchRow {
                     label: node.branch_name.clone(),
                     detail: branch_detail(summary),
-                    chips: branch_chips(summary, outcome),
+                    chips: branch_chips(node, summary, outcome),
                     actions,
                     rail,
                     commits,
@@ -1392,12 +1450,7 @@ impl StackModel {
     }
 
     pub fn history_oid(&self, index: usize, commit: Option<usize>) -> Result<String, StackRefusal> {
-        let name = &self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name;
-        let summary = self
-            .data
-            .as_ref()
-            .and_then(|data| data.summaries.iter().find(|summary| &summary.branch_name == name))
-            .ok_or(StackRefusal::UnknownRow)?;
+        let summary = self.summary_for(index)?;
         match commit {
             Some(position) => summary
                 .commits
@@ -1406,6 +1459,54 @@ impl StackModel {
                 .ok_or(StackRefusal::UnknownRow),
             None => summary.tip_oid.clone().ok_or(StackRefusal::UnknownRow),
         }
+    }
+
+    fn node(&self, index: usize) -> Result<&StackNode, StackRefusal> {
+        self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)
+    }
+
+    fn summary_for(&self, index: usize) -> Result<&StackBranchSummary, StackRefusal> {
+        let name = &self.node(index)?.branch_name;
+        self.data
+            .as_ref()
+            .and_then(|data| data.summaries.iter().find(|summary| &summary.branch_name == name))
+            .ok_or(StackRefusal::UnknownRow)
+    }
+
+    pub fn diff_oids(&self, index: usize) -> Result<(String, String), StackRefusal> {
+        let summary = self.summary_for(index)?;
+        match (&summary.base_oid, &summary.tip_oid, summary.unavailable) {
+            (Some(base), Some(tip), None) => Ok((base.clone(), tip.clone())),
+            _ => Err(StackRefusal::NoDiff),
+        }
+    }
+
+    pub fn branch_name(&self, index: usize) -> Result<String, StackRefusal> {
+        Ok(self.node(index)?.branch_name.clone())
+    }
+
+    pub fn adopt_tip_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let node = self.node(index)?;
+        let summary = self.summary_for(index)?;
+        let outcome = self
+            .data
+            .as_ref()
+            .and_then(|data| {
+                data.reconciliations.iter().find(|row| row.branch_name == node.branch_name)
+            })
+            .map(|row| &row.outcome);
+        if !tip_adoptable(Some(summary), outcome) {
+            return Err(StackRefusal::NoAdoptableTip);
+        }
+        let tip = summary.tip_oid.clone().ok_or(StackRefusal::NoAdoptableTip)?;
+        let mut stack = self.selected()?.clone();
+        stack.nodes.get_mut(index).ok_or(StackRefusal::UnknownRow)?.tip_oid = tip;
+        Ok(StackPlan::AdoptTip(stack))
+    }
+
+    pub fn pull_request_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let binding = self.node(index)?.provider_binding.clone();
+        binding.map(StackPlan::OpenPullRequest).ok_or(StackRefusal::NoPullRequest)
     }
 
     pub fn selection_for(&self, index: usize) -> Result<String, StackRefusal> {
@@ -1594,8 +1695,7 @@ impl StackModel {
     }
 
     pub fn checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
-        let node = self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?;
-        Ok(StackPlan::Checkout(node.branch_name.clone()))
+        Ok(StackPlan::Checkout(self.node(index)?.branch_name.clone()))
     }
 
     fn required(&self, field: StackField, refusal: StackRefusal) -> Result<String, StackRefusal> {

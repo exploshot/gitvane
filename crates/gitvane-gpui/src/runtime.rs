@@ -912,8 +912,18 @@ impl RepositoryRuntime {
         sink: CredentialWarningSink,
     ) -> RuntimeFuture<StackOutcome> {
         let session = Arc::clone(&self.session);
+        let providers = self.providers();
         run_on(&self.handle, async move {
             match plan {
+                StackPlan::AdoptTip(stack) => {
+                    stack_panel::update_stack(&session, path, stack).await?;
+                }
+                StackPlan::OpenPullRequest(binding) => {
+                    let url =
+                        stack_panel::pull_request_url(providers?.environment.provider(), binding)
+                            .await?;
+                    return Ok(StackOutcome::PullRequestUrl(url));
+                }
                 StackPlan::Preview(stack, root_branch) => {
                     let preview =
                         stack_panel::preview_restack(&session, path, stack, root_branch).await?;

@@ -1141,7 +1141,7 @@ pub fn managed_row_selector(row: &str) -> String {
     format!("{MANAGED_ROW_PREFIX}{row}")
 }
 
-pub fn account_choice_id(menu: &str, index: usize) -> SharedString {
+pub fn choice_id(menu: &str, index: usize) -> SharedString {
     SharedString::from(format!("{menu}{ACCOUNT_CHOICE_INFIX}{index}"))
 }
 

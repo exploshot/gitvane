@@ -13,13 +13,29 @@ use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, FieldKey, field_key};
 use crate::copy;
 use crate::jobs::track;
-use crate::managed::ManagedBackend;
+use crate::managed::{ManagedBackend, SetupFollowUps};
 use crate::model::{
-    AccountAction, AccountField, AccountForm, AccountRequest, IntegrationKind,
-    RepositorySettingsModel, RepositorySettingsTab,
+    AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
+    RepositorySettingsTab,
 };
 use crate::organisms::account_connect;
 use crate::runtime::RuntimeFuture;
+
+trait FollowUps {
+    fn follow_ups(self) -> SetupFollowUps;
+}
+
+impl FollowUps for () {
+    fn follow_ups(self) -> SetupFollowUps {
+        Vec::new()
+    }
+}
+
+impl FollowUps for SetupFollowUps {
+    fn follow_ups(self) -> SetupFollowUps {
+        self
+    }
+}
 
 pub(super) struct IntegrationsState {
     form: AccountForm,
@@ -171,14 +187,7 @@ impl RepositoryView {
             }
         };
         self.integrations.form.clear_token();
-        let (connecting, failure) = match request {
-            AccountRequest::Provider(request) => {
-                (backend.connect(request), copy::ACCOUNT_CONNECT_FAILED)
-            }
-            AccountRequest::Tracker(request) => {
-                (backend.connect_tracker(request), copy::TRACKER_CONNECT_FAILED)
-            }
-        };
+        let (connecting, failure) = backend.connect_account(request);
         self.spawn_integration_change(
             copy::JOB_CONNECTING_ACCOUNT,
             failure,
@@ -297,11 +306,11 @@ impl RepositoryView {
         );
     }
 
-    fn spawn_integration_change(
+    fn spawn_integration_change<T: FollowUps + Send + 'static>(
         &mut self,
         job: &'static str,
         failure: &'static str,
-        change: RuntimeFuture<()>,
+        change: RuntimeFuture<T>,
         on_success: fn(&mut AccountForm),
         cx: &mut Context<Self>,
     ) {
@@ -312,9 +321,12 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
-                        Ok(()) => {
+                        Ok(done) => {
                             on_success(&mut view.integrations.form);
                             cx.emit(RepositoryEvent::AccountsChanged);
+                            for (summary, error) in done.follow_ups() {
+                                view.report_operation_error(summary, &error, cx);
+                            }
                         }
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }

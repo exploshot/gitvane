@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, di
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host};
 use crate::atoms::{ActionHandler, action_click, section_title, text_action, text_input};
-use crate::element_ids::account_choice_id;
+use crate::element_ids::choice_id;
 use crate::theme;
 
 pub const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
@@ -70,7 +70,7 @@ pub fn select_row<A: Clone + 'static>(
             .flex_col()
             .children(choices.into_iter().enumerate().map(|(index, (text, action))| {
                 menu_row(
-                    account_choice_id(selector, index),
+                    choice_id(selector, index),
                     text,
                     true,
                     false,

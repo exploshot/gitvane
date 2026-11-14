@@ -88,7 +88,7 @@ fn feature() -> ContextTarget {
 fn commit(parents: usize) -> ContextTarget {
     ContextTarget::Commit {
         sha: FEATURE_OID.to_owned(),
-        parents,
+        parents: (0..parents).map(|index| format!("parent-{index}")).collect(),
         summary: String::new(),
         body: None,
     }
@@ -236,13 +236,13 @@ fn set_upstream_without_an_upstream_prompts_empty_and_refuses_submit() {
 }
 
 #[test]
-fn deleting_a_branch_needs_a_second_confirming_click() {
+fn deleting_a_branch_needs_the_confirmation_modal() {
     let mut menu = ContextMenu::default();
     menu.open(feature());
     assert!(menu.activate(ContextCommand::Delete, None).expect("first").is_none());
-    assert_eq!(menu.confirming(), Some(ContextCommand::Delete));
+    assert!(menu.confirmation().is_some());
     assert!(menu.is_open());
-    let confirmed = menu.activate(ContextCommand::Delete, None).expect("second").expect("plan");
+    let confirmed = menu.confirm(None).expect("confirmed").expect("plan");
     assert!(!menu.is_open());
     assert!(matches!(
         plan_operation(confirmed),
@@ -366,7 +366,8 @@ fn reset_modes_target_the_checked_out_branch_and_hard_needs_confirmation() {
     let mut menu = ContextMenu::default();
     menu.open(commit(SINGLE_PARENT));
     assert!(menu.activate(ContextCommand::ResetHard, head).expect("first").is_none());
-    assert!(menu.activate(ContextCommand::ResetHard, head).expect("second").is_some());
+    assert!(menu.confirmation().is_some());
+    assert!(menu.confirm(head).expect("confirmed").is_some());
 }
 
 #[test]

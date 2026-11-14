@@ -11,7 +11,7 @@ use workspace_runtime::workdir_files::WorkdirFileAction;
 use shared_types::DiffTarget;
 
 use super::{DiffSlot, RepositoryState, RepositoryView};
-use crate::atoms::{edited_query, placeholder_field, search_field, typed_query};
+use crate::atoms::{edited_text, placeholder_field, search_field, text_input, typed_query};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
@@ -20,7 +20,9 @@ use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextTarget, IssueTarget, IssuesAction,
     apply_patch_plan, items as context_items,
 };
-use crate::organisms::{ContextHandler, ContextMenuView, DetailIntent, context_menu};
+use crate::organisms::{
+    ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
+};
 use crate::picker::picked_directories;
 use crate::theme;
 
@@ -50,12 +52,21 @@ impl RepositoryView {
             .detail(sha)
             .map(|(node, _)| ContextTarget::Commit {
                 sha: sha.to_owned(),
-                parents: node.parents.len(),
+                parents: (1..)
+                    .zip(&node.parents)
+                    .map(|(number, parent)| self.parent_choice(number, parent))
+                    .collect(),
                 summary: node.summary.clone(),
                 body: node.body.clone(),
             })
             .ok_or(copy::REFUSAL_COMMIT_UNKNOWN);
         self.open_context_menu(target, position, cx);
+    }
+
+    fn parent_choice(&self, number: usize, parent: &str) -> String {
+        let short: String = parent.chars().take(theme::SHORT_SHA_LEN).collect();
+        let summary = self.graph.detail(parent).map(|(node, _)| node.summary.as_str());
+        copy::parent_choice(number, &short, summary)
     }
 
     pub(super) fn open_working_menu(
@@ -225,23 +236,39 @@ impl RepositoryView {
             ContextAction::Dismiss => self.context.close(),
             ContextAction::Cancel => self.context.cancel_prompt(),
             ContextAction::Activate(command) => {
-                let head = match &self.state {
-                    RepositoryState::Ready(data) => data.head_branch().cloned(),
-                    _ => None,
-                };
+                let head = self.context_head();
                 match self.context.activate(command, head.as_ref()) {
                     Ok(Some(effect)) => self.apply_context_effect(effect, cx),
-                    Ok(None) => self.context_focus_pending = self.context.prompt_label().is_some(),
+                    Ok(None) => self.context_focus_pending = self.context.awaiting_input(),
+                    Err(refusal) => self.refuse_operation(refusal, cx),
+                }
+            }
+            ContextAction::ChooseMainline(parent) => match self.context.choose_mainline(parent) {
+                Ok(()) => self.context_focus_pending = self.context.awaiting_input(),
+                Err(refusal) => self.refuse_operation(refusal, cx),
+            },
+            ContextAction::Confirm => {
+                let head = self.context_head();
+                match self.context.confirm(head.as_ref()) {
+                    Ok(Some(effect)) => self.apply_context_effect(effect, cx),
+                    Ok(None) => {}
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
             }
             ContextAction::Submit => match self.context.submit_prompt() {
                 Ok(Some(plan)) => self.spawn_plan(plan, cx),
-                Ok(None) => self.context_focus_pending = self.context.prompt_label().is_some(),
+                Ok(None) => self.context_focus_pending = self.context.awaiting_input(),
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
         }
         cx.notify();
+    }
+
+    fn context_head(&self) -> Option<shared_types::BranchRef> {
+        match &self.state {
+            RepositoryState::Ready(data) => data.head_branch().cloned(),
+            _ => None,
+        }
     }
 
     pub(super) fn apply_context_effect(&mut self, effect: ContextEffect, cx: &mut Context<Self>) {
@@ -291,13 +318,25 @@ impl RepositoryView {
             window.focus(&self.context_focus, cx);
             self.context_focus_pending = false;
         }
+        let handler = self.context_handler(cx);
+        if let Some(confirmation) = self.context.confirmation() {
+            return Some(confirmation_modal(&confirmation, &self.context_focus, &handler));
+        }
         let focused = self.context_focus.is_focused(window);
         let label = self.context.prompt_label();
+        let multiline = self.context.edits_message();
         let field = self.context.prompt().and_then(|(_, text)| {
             let label = label?;
-            let field = match text {
-                Some(text) => search_field(CONTEXT_PROMPT_ID, text, label, focused),
-                None => placeholder_field(CONTEXT_PROMPT_ID, label, focused),
+            let field = match (text, multiline) {
+                (Some(text), true) => text_input(
+                    CONTEXT_PROMPT_ID,
+                    text,
+                    label,
+                    focused,
+                    theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
+                ),
+                (Some(text), false) => search_field(CONTEXT_PROMPT_ID, text, label, focused),
+                (None, _) => placeholder_field(CONTEXT_PROMPT_ID, label, focused),
             };
             Some(
                 field
@@ -308,12 +347,12 @@ impl RepositoryView {
                             window.focus(&this.context_focus, cx)
                         }),
                     )
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == KEY_ENTER {
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == KEY_ENTER && !multiline {
                             this.context_action(ContextAction::Submit, cx);
                         } else {
                             let edited = this.context.prompt().and_then(|(_, text)| match text {
-                                Some(text) => edited_query(text, &event.keystroke),
+                                Some(text) => edited_text(text, &event.keystroke, multiline),
                                 None => typed_query(&event.keystroke),
                             });
                             if let Some(edited) = edited {
@@ -325,15 +364,20 @@ impl RepositoryView {
                     .into_any_element(),
             )
         });
-        Some(context_menu(
-            &ContextMenuView {
-                items: &items,
-                confirming: self.context.confirming(),
-                position: self.context_position,
-            },
-            field,
-            &self.context_handler(cx),
-        ))
+        match field {
+            Some(field) if multiline => {
+                Some(reword_modal(copy::PROMPT_EDIT_MESSAGE, field, &handler))
+            }
+            field => Some(context_menu(
+                &ContextMenuView {
+                    items: &items,
+                    mainlines: self.context.mainline_choices(),
+                    position: self.context_position,
+                },
+                field,
+                &handler,
+            )),
+        }
     }
 
     fn context_handler(&self, cx: &mut Context<Self>) -> ContextHandler {

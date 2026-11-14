@@ -988,6 +988,11 @@ impl RepositoryView {
                 let stash = data.stash_entry(id).cloned();
                 self.show_stash(id, stash, cx);
             }
+            RepositoryState::Ready(data) if data.names_worktree(id) => {
+                let path = data.worktree_path(id).map(str::to_owned);
+                self.selected = Some(id.to_owned());
+                self.select_listed_worktree(path, cx);
+            }
             _ => {
                 self.selected = Some(id.to_owned());
                 if self.shown_stash.is_some() {
@@ -997,6 +1002,15 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    fn select_listed_worktree(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        match path {
+            Some(path) => self.select_worktree(&path, cx),
+            None => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::WORKTREE_PATH_UNAVAILABLE, None, cx)
+            }),
+        }
     }
 
     fn sync_shown_stash(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {

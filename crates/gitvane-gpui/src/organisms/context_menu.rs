@@ -1,32 +1,30 @@
 use gpui::prelude::*;
-use gpui::{Anchor, AnyElement, Div, Pixels, Point, SharedString, anchored, deferred, div, px};
+use std::rc::Rc;
+
+use gpui::{
+    Anchor, AnyElement, Div, FocusHandle, Pixels, Point, SharedString, anchored, deferred, div, px,
+};
 
 use crate::atoms::{
-    ActionHandler, SurfaceVariant, action_button, action_click, surface, text_action,
+    ActionHandler, SurfaceVariant, action_button, action_click, section_title, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    CONTEXT_MENU_ID, CONTEXT_MENU_SELECTOR, CONTEXT_PROMPT_CANCEL_ID, CONTEXT_PROMPT_SELECTOR,
-    CONTEXT_PROMPT_SUBMIT_ID, context_item_id,
+    CONTEXT_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_MENU_SELECTOR, CONTEXT_PROMPT_CANCEL_ID,
+    CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_ESCAPE, context_item_id,
+    context_mainline_id,
 };
-use crate::model::{ContextAction, ContextCommand, ContextItem};
-use crate::molecules::{menu_separator, reason_menu_row};
+use crate::model::{ContextAction, ContextItem, ManagementConfirmation};
+use crate::molecules::{menu_row, menu_separator, reason_menu_row};
+use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
 
 pub type ContextHandler = ActionHandler<ContextAction>;
 
 pub struct ContextMenuView<'a> {
     pub items: &'a [ContextItem],
-    pub confirming: Option<ContextCommand>,
+    pub mainlines: Option<&'a [String]>,
     pub position: Point<Pixels>,
-}
-
-fn item_label(item: &ContextItem, confirming: Option<ContextCommand>) -> SharedString {
-    if confirming == Some(item.command) {
-        SharedString::from(format!("{}{}", item.command.label(), copy::MENU_CONFIRM_SUFFIX))
-    } else {
-        SharedString::from(item.command.label())
-    }
 }
 
 fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
@@ -34,13 +32,27 @@ fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
         let separator = item.separated.then(menu_separator);
         let row = reason_menu_row(
             context_item_id(item.command.slug()),
-            item_label(item, props.confirming),
+            SharedString::from(item.command.label()),
             item.reason.map(SharedString::from),
             item.command.destructive(),
             action_click(on_action, ContextAction::Activate(item.command)),
         );
         separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
     }))
+}
+
+fn mainline_rows(parents: &[String], on_action: &ContextHandler) -> Div {
+    div().flex().flex_col().child(section_title(copy::MAINLINE_HEADING)).children(
+        (1u32..).zip(parents).map(|(number, label)| {
+            menu_row(
+                context_mainline_id(number),
+                SharedString::from(label.clone()),
+                true,
+                false,
+                action_click(on_action, ContextAction::ChooseMainline(number)),
+            )
+        }),
+    )
 }
 
 fn prompt(field: AnyElement, on_action: &ContextHandler) -> Div {
@@ -75,10 +87,11 @@ pub fn context_menu(
     prompt_field: Option<AnyElement>,
     on_action: &ContextHandler,
 ) -> AnyElement {
-    let dismiss = std::rc::Rc::clone(on_action);
-    let body = match prompt_field {
-        Some(field) => prompt(field, on_action),
-        None => rows(props, on_action),
+    let dismiss = Rc::clone(on_action);
+    let body = match (prompt_field, props.mainlines) {
+        (Some(field), _) => prompt(field, on_action),
+        (None, Some(parents)) => mainline_rows(parents, on_action),
+        (None, None) => rows(props, on_action),
     };
     deferred(
         anchored().position(props.position).anchor(Anchor::TopLeft).snap_to_window().child(
@@ -91,6 +104,47 @@ pub fn context_menu(
                 .child(body),
         ),
     )
+    .with_priority(1)
+    .into_any_element()
+}
+
+pub fn reword_modal(
+    title: &'static str,
+    field: AnyElement,
+    on_action: &ContextHandler,
+) -> AnyElement {
+    deferred(modal_frame(
+        surface(SurfaceVariant::Menu)
+            .gap_2()
+            .child(section_title(title))
+            .child(prompt(field, on_action)),
+    ))
+    .with_priority(1)
+    .into_any_element()
+}
+
+pub fn confirmation_modal(
+    text: &ManagementConfirmation,
+    focus: &FocusHandle,
+    on_action: &ContextHandler,
+) -> AnyElement {
+    let confirm = Rc::clone(on_action);
+    let cancel = Rc::clone(on_action);
+    let escape = Rc::clone(on_action);
+    let panel = discard_confirmation(
+        CONTEXT_CONFIRMATION,
+        text.title,
+        &text.subject,
+        text.warning,
+        text.confirm,
+        Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
+        Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
+    );
+    deferred(modal_frame(panel).track_focus(focus).on_key_down(move |event, _, cx| {
+        if event.keystroke.key == KEY_ESCAPE {
+            escape(ContextAction::Dismiss, cx);
+        }
+    }))
     .with_priority(1)
     .into_any_element()
 }

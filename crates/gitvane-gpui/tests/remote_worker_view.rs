@@ -18,15 +18,15 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, DIFF_CLOSE_ID, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID,
     MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
-    OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR,
-    REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID, REPOSITORY_SIDEBAR_SELECTOR,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCH_MENU, SLUG_BRANCHES,
-    SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
-    STACK_PANEL_SELECTOR, STACK_TOGGLE_ID, SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR,
-    VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR,
-    command_options_id, command_run_id, commit_row_selector, management_action_id,
-    management_tab_id, ref_row_selector, toolbar_action_id, toolbar_menu_item_id,
-    uncommitted_row_selector,
+    MANAGEMENT_SUBTREE_FORM_ID, OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
+    SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU,
+    SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR, STACK_TOGGLE_ID,
+    SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR, VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR,
+    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id, command_run_id,
+    commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
+    toolbar_action_id, toolbar_menu_item_id, uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
@@ -951,6 +951,9 @@ fn the_add_subtree_arm_refuses_an_unfilled_draft_to_the_message_centre() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     open_management_tab(window, SLUG_SUBTREES);
     assert!(summaries(&mounted, window).is_empty());
+    settle(window, |cx| support::bounds(cx, MANAGEMENT_SUBTREE_FORM_ID.to_owned()).is_some());
+    click_support::click(window, MANAGEMENT_SUBTREE_FORM_ID.to_owned());
+    settle(window, |cx| support::bounds(cx, MANAGEMENT_SUBMIT_ID.to_owned()).is_some());
     click_support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
     wait_for_summary(&mounted, window, copy::REFUSAL_SUBTREE_SPEC);
     drop(mounted.view);
@@ -965,6 +968,7 @@ fn the_pull_subtree_arm_refuses_a_row_without_a_recorded_remote() {
     let pull = management_action_id(0, copy::SUBTREE_PULL).to_string();
     settle(window, |cx| support::bounds(cx, pull.clone()).is_some());
     assert!(summaries(&mounted, window).is_empty());
+    click_support::click(window, pull.clone());
     click_support::click(window, pull);
     wait_for_summary(&mounted, window, copy::REFUSAL_NO_SUBTREE_REMOTE);
     drop(mounted.view);

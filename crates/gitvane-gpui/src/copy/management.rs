@@ -153,6 +153,9 @@ pub const UNKNOWN_VALUE: &str = "\u{2014}";
 pub const SUBTREE_EMPTY: &str = "No subtree history detected";
 pub const SUBTREE_INCOMPLETE: &str =
     "Subtree history is incomplete; older commits may be unscanned or unreadable";
+pub const SUBTREE_INCOMPLETE_BADGE: &str = "Incomplete history";
+pub const SUBTREE_COPY_SPLIT: &str = "Copy split";
+pub const SUBTREE_COPY_LAST_SYNC: &str = "Copy last sync";
 pub const SUBTREE_SPLIT: &str = "Split commit";
 pub const SUBTREE_LAST_SYNC: &str = "Last synced commit";
 pub const SUBTREE_NONE: &str = "None recorded";
@@ -164,6 +167,7 @@ pub const SUBTREE_PUSH_FAILED: &str = "Could not push the subtree";
 pub const JOB_PULLING_SUBTREE: &str = "Pulling subtree";
 pub const SUBTREE_PULL_FAILED: &str = "Could not pull the subtree";
 pub const REFUSAL_NO_SUBTREE_REMOTE: &str = "No remote URL is recorded for this subtree";
+pub const REFUSAL_NO_SPLIT_COMMIT: &str = "This subtree has no recorded split commit";
 pub const REFUSAL_SUBTREE_INDEX: &str = "That subtree is no longer listed";
 pub const REFUSAL_SUBTREE_SPEC: &str = "Enter the prefix and repository, and a ref without spaces";
 pub const REFUSAL_SUBTREE_PUSH_BRANCH: &str = "Enter the branch to push the subtree to";

@@ -191,7 +191,7 @@ pub use management::{
     BranchStart, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, InspectorField,
     ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation, ManagementInput,
     ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow, ManagementTab, StashPart,
-    SubmoduleInspectorView, remove_worktree_plan, stash_label, stash_part_target,
+    SubmoduleInspectorView, SubtreeDraft, remove_worktree_plan, stash_label, stash_part_target,
     worktree_unavailable_line,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};

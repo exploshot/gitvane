@@ -496,13 +496,14 @@ fn subtree_rows_list_prefixes_and_offer_pull() {
         malformed_count: 0,
     }));
     assert!(matches!(model.body(&[]), ManagementBody::Notice(copy::SUBTREE_EMPTY)));
-    let listed = rows(subtree_model(Some(SUBTREE_REMOTE), false).body(&[]));
-    assert_eq!(listed.len(), 2);
+    let ManagementBody::Incomplete(listed) = subtree_model(Some(SUBTREE_REMOTE), false).body(&[])
+    else {
+        panic!("an incomplete listing keeps its rows behind the warning");
+    };
+    assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].label, SUBTREE_PREFIX);
     assert!(listed[0].detail.contains(copy::SUBTREE_NONE));
     assert!(matches!(listed[0].actions[0].0, ManagementAction::PullSubtree(0)));
-    assert_eq!(listed[1].label, copy::SUBTREE_INCOMPLETE);
-    assert!(listed[1].actions.is_empty());
 }
 
 #[test]

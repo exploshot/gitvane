@@ -4,19 +4,21 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FocusHandle, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, action_button, action_click, section_title, text_action, toggle,
+    ActionHandler, BadgeTone, ClickHandler, action_button, action_click, badge, section_title,
+    text_action, text_tooltip, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
     MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID,
-    MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, management_action_id, management_field_id,
+    MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID,
+    MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id, management_field_id,
     management_health_base_item_id, management_notice_selector, management_row_id,
     management_tab_id,
 };
 use crate::model::{
     ConsequenceView, ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput,
-    ManagementTab,
+    ManagementRow, ManagementTab,
 };
 use crate::molecules::{
     DropdownAlign, action_row, dropdown_host, empty_state, field_row, menu_row, option_row,
@@ -82,7 +84,7 @@ pub fn management_panel(
                     .flex()
                     .flex_shrink_0()
                     .gap_3()
-                    .children(section_action(tab, on_action))
+                    .children(section_action(tab, form.is_some(), on_action))
                     .child(text_action(
                         MANAGEMENT_CLOSE_ID,
                         copy::MANAGE_CLOSE,
@@ -96,15 +98,44 @@ pub fn management_panel(
         .child(management_rows(tab, body, on_action))
 }
 
-fn section_action(tab: ManagementTab, on_action: &ManagementHandler) -> Option<Stateful<Div>> {
-    (tab == ManagementTab::Submodules).then(|| {
-        text_action(
+fn section_action(
+    tab: ManagementTab,
+    form_open: bool,
+    on_action: &ManagementHandler,
+) -> Option<Stateful<Div>> {
+    match tab {
+        ManagementTab::Submodules => Some(text_action(
             MANAGEMENT_REFRESH_ID,
             copy::MANAGEMENT_REFRESH,
             true,
             action_click(on_action, ManagementAction::RefreshSubmodules),
+        )),
+        ManagementTab::Subtrees => Some(
+            text_action(
+                MANAGEMENT_SUBTREE_FORM_ID,
+                if form_open { copy::ACTION_CANCEL } else { copy::SUBTREE_ADD },
+                true,
+                action_click(on_action, ManagementAction::ToggleSubtreeForm),
+            )
+            .debug_selector(|| MANAGEMENT_SUBTREE_FORM_ID.to_owned()),
+        ),
+        _ => None,
+    }
+}
+
+fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &ManagementHandler) -> Div {
+    let scope = tab.slug();
+    div().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
+        action_row(
+            management_row_id(scope, index),
+            &entry.label,
+            &entry.detail,
+            &entry.actions,
+            |label| management_action_id(index, label),
+            on_action,
+            matches!(tab, ManagementTab::BranchHealth | ManagementTab::Subtrees),
         )
-    })
+    }))
 }
 
 fn management_rows(
@@ -122,20 +153,20 @@ fn management_rows(
         ManagementBody::Notice(line) => {
             div().child(empty_state(line, None, management_notice_selector(scope)))
         }
-        ManagementBody::Rows(rows) => div().flex().flex_col().gap_1().children(
-            rows.iter().enumerate().map(|(index, entry)| {
-                let selector = management_row_id(scope, index);
-                action_row(
-                    selector,
-                    &entry.label,
-                    &entry.detail,
-                    &entry.actions,
-                    |label| management_action_id(index, label),
-                    on_action,
-                    matches!(tab, ManagementTab::BranchHealth),
-                )
-            }),
-        ),
+        ManagementBody::Rows(rows) => action_rows(tab, rows, on_action),
+        ManagementBody::Incomplete(rows) => div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div().flex().child(
+                    badge(copy::SUBTREE_INCOMPLETE_BADGE, BadgeTone::Warning)
+                        .debug_selector(|| MANAGEMENT_SUBTREES_INCOMPLETE_ID.to_owned())
+                        .id(MANAGEMENT_SUBTREES_INCOMPLETE_ID)
+                        .tooltip(text_tooltip(copy::SUBTREE_INCOMPLETE)),
+                ),
+            )
+            .child(action_rows(tab, rows, on_action)),
     }
 }
 
@@ -262,7 +293,7 @@ pub fn management_page(
         .gap_3()
         .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
         .children(sections.into_iter().map(|(tab, body, form)| {
-            settings_card_with_action(tab.label(), section_action(tab, on_action))
+            settings_card_with_action(tab.label(), section_action(tab, form.is_some(), on_action))
                 .children(form)
                 .child(management_rows(tab, &body, on_action))
         }))

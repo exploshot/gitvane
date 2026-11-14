@@ -16,7 +16,7 @@ use crate::jobs::track;
 use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextTarget, IssueTarget, IssuesAction,
-    items as context_items,
+    SelectionGesture, items as context_items,
 };
 use crate::organisms::{ContextHandler, ContextMenuView, context_menu};
 
@@ -66,6 +66,28 @@ impl RepositoryView {
             .map(|row| ContextTarget::WorkingFile { path: row.path.clone(), group: row.group })
             .ok_or(copy::REFUSAL_TARGET_CHANGED);
         self.open_context_menu(target, position, cx);
+    }
+
+    fn select_context_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
+        let parents = self.graph.detail(sha).map(|(node, _)| node.parents.clone());
+        match parents {
+            Some(parents) => {
+                self.choose_commit(sha, parents, SelectionGesture::Replace, cx);
+            }
+            None => self.refuse_management(copy::REFUSAL_COMMIT_UNKNOWN, cx),
+        }
+    }
+
+    fn compare_commit_with_workdir(&mut self, sha: String, cx: &mut Context<Self>) {
+        match self.working.head_sha().map(str::to_owned) {
+            Some(head) => {
+                self.load_short_compare(head, sha, cx);
+                self.open_diff(cx);
+            }
+            None => self
+                .messages
+                .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx)),
+        }
     }
 
     fn open_working_file(
@@ -180,6 +202,8 @@ impl RepositoryView {
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ContextEffect::OpenFile(index) => self.select_file(index, cx),
             ContextEffect::Rebase { upstream, head } => self.spawn_rebase_build(upstream, head, cx),
+            ContextEffect::SelectCommit(sha) => self.select_context_commit(&sha, cx),
+            ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
             ContextEffect::SelectWorkingFile { path, group } => {
                 match self.shown().index_of(&path, group) {

@@ -1,3 +1,7 @@
+pub const MENU_SELECT_COMMIT: &str = "Select commit";
+pub const MENU_CHERRY_PICK: &str = "Cherry-pick";
+pub const MENU_REBASE_FROM_HERE: &str = "Rebase interactively from here";
+pub const MENU_COMPARE_WORKDIR: &str = "Compare with working directory";
 pub const MENU_CHECKOUT: &str = "Checkout";
 pub const MENU_CHECKOUT_COMMIT: &str = "Checkout this commit (detached HEAD)";
 pub const MENU_MERGE_INTO_CURRENT: &str = "Merge into current";
@@ -36,6 +40,7 @@ pub const MENU_REASON_NOT_CURRENT_BRANCH: &str = "Only the current branch";
 pub const MENU_REASON_NO_CURRENT_BRANCH: &str = "No current branch";
 pub const MENU_REASON_NOT_LINEAR: &str = "Needs a single-parent commit";
 pub const MENU_REASON_ROOT_COMMIT: &str = "A root commit has no parent";
+pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
 pub const MENU_CONFIRM_SUFFIX: &str = " \u{2014} click again to confirm";
 
 pub const PROMPT_RENAME: &str = "New branch name";

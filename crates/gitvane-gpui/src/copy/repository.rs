@@ -89,6 +89,8 @@ pub const COMPARE_NEW_PLACEHOLDER: &str = "New SHA or ref";
 pub const HISTORY_NO_MATCHES: &str = "No matches";
 pub const HISTORY_SEARCH_PLACEHOLDER: &str = "Search commits";
 pub const HISTORY_EMPTY: &str = "No commits yet";
+pub const HISTORY_SEARCH_LOADED_ONLY: &str =
+    "Searches the loaded history. Commits outside this history are not included.";
 pub const WORKTREE_PATH_UNAVAILABLE: &str = "The worktree is no longer listed";
 pub const REF_TARGET_UNAVAILABLE: &str = "The ref has no commit to show in history";
 pub const COMMIT_UNREACHABLE: &str = "The commit is not reachable from any ref";

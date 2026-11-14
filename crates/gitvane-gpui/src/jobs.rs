@@ -29,6 +29,7 @@ pub enum JobOutcome {
     Failed,
     Cancelled,
     Unavailable(&'static str),
+    Warning(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -17,6 +17,7 @@ use gitvane_gpui::element_ids::{
     uncommitted_count_selector, uncommitted_counts_selector, uncommitted_current_selector,
     uncommitted_name_selector, uncommitted_open_selector, uncommitted_row_selector,
 };
+use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CardKey, CardMove, CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel,
@@ -2147,4 +2148,18 @@ fn an_unavailable_worktree_without_a_head_keeps_a_row_without_a_node() {
     assert_eq!(*anchor, None);
     assert!(rail.segments.is_empty());
     assert_eq!(model.anchor_sha_at(0, ""), None);
+}
+
+#[test]
+fn the_history_job_warns_only_when_a_query_runs_over_a_limited_graph() {
+    let mut full = GraphModel::default();
+    let generation = full.begin_reload();
+    issue(&mut full);
+    full.apply(generation, Ok(page(SNAPSHOT, 0, DEFAULT_GRAPH_NODE_LIMIT as usize, true)));
+    assert_eq!(full.status(), GraphStatus::Limited);
+    assert_eq!(
+        full.history_job_outcome("fix"),
+        Some(JobOutcome::Warning(copy::HISTORY_SEARCH_LOADED_ONLY))
+    );
+    assert_eq!(full.history_job_outcome(""), Some(JobOutcome::Finished));
 }

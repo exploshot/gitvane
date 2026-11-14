@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Pixels, Point, SharedString, Stateful, Window, div, rgb,
+    App, ClickEvent, Div, ElementId, Pixels, Point, SharedString, Stateful, Svg, Window, div, rgb,
 };
 
 use crate::atoms::pressable;
@@ -31,6 +31,21 @@ pub fn menu_row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     pressable(menu_body(label.into(), destructive), id, enabled, on_click)
+}
+
+pub fn icon_label(glyph: Svg, label: impl Into<SharedString>) -> Div {
+    div().flex().items_center().gap_2().child(glyph).child(label.into())
+}
+
+pub fn icon_menu_row(
+    id: impl Into<ElementId>,
+    glyph: Svg,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    destructive: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    pressable(menu_body(icon_label(glyph, label), destructive), id, enabled, on_click)
 }
 
 pub fn disabled_reason(reason: impl Into<SharedString>) -> Div {

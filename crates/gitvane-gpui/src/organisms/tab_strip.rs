@@ -8,8 +8,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, icon, icon_button, pressable,
-    text_tooltip,
+    ActionHandler, IconButtonKind, IconName, IconSize, action_click, icon, icon_button, icon_sized,
+    pressable, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,8 +19,8 @@ use crate::element_ids::{
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
-    DropdownAlign, TabRepository, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row,
-    perform_window_control, split_button, window_controls, workspace_tab,
+    DropdownAlign, TabRepository, WindowControlHandler, WorkspaceTab, dropdown_host, icon_menu_row,
+    menu_row, perform_window_control, split_button, window_controls, workspace_tab,
 };
 use crate::shortcuts::OpenCommandPalette;
 use crate::theme;
@@ -166,17 +166,18 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
 
 fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<AnyElement> {
     let rows = [
-        (SOURCE_REMOTE_ID, copy::SOURCE_REMOTE, ChromeAction::OpenRemoteConnect),
-        (SOURCE_CLONE_ID, copy::SOURCE_CLONE, ChromeAction::OpenClone),
+        (SOURCE_REMOTE_ID, IconName::Server, copy::SOURCE_REMOTE, ChromeAction::OpenRemoteConnect),
+        (SOURCE_CLONE_ID, IconName::FolderDown, copy::SOURCE_CLONE, ChromeAction::OpenClone),
     ];
     open.then(|| {
         div()
             .flex()
             .flex_col()
             .p(px(theme::MENU_PADDING_PX))
-            .children(rows.into_iter().map(|(id, label, action)| {
-                div().debug_selector(move || id.to_owned()).child(menu_row(
+            .children(rows.into_iter().map(|(id, glyph, label, action)| {
+                div().debug_selector(move || id.to_owned()).child(icon_menu_row(
                     id,
+                    icon_sized(glyph, IconSize::Control, theme::palette().text),
                     label,
                     true,
                     false,

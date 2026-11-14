@@ -2,10 +2,11 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
+use shared_types::provider::ProviderKind;
 
 use crate::atoms::{
-    ActionHandler, IconName, action_click, avatar, control_chrome, pressable, rail_item,
-    text_tooltip,
+    ActionHandler, IconName, action_click, avatar, control_chrome, pressable, provider_icon,
+    rail_item, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -13,12 +14,16 @@ use crate::element_ids::{
     RAIL_SETTINGS_ID, account_line_selector,
 };
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
-use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
+use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
 use crate::theme;
 
 const RAIL_PADDING_PX: f32 = 8.0;
 
-fn account_menu(open: bool, accounts: &[String], on_chrome: &ActionHandler<ChromeAction>) -> Div {
+fn account_menu(
+    open: bool,
+    accounts: &[(ProviderKind, String)],
+    on_chrome: &ActionHandler<ChromeAction>,
+) -> Div {
     let trigger = control_chrome(
         pressable(
             div()
@@ -40,14 +45,14 @@ fn account_menu(open: bool, accounts: &[String], on_chrome: &ActionHandler<Chrom
             .flex()
             .flex_col()
             .p(px(theme::MENU_PADDING_PX))
-            .children(accounts.iter().enumerate().map(|(index, line)| {
+            .children(accounts.iter().enumerate().map(|(index, (kind, login))| {
                 div()
                     .debug_selector(move || account_line_selector(index))
                     .px_3()
                     .py_1()
                     .text_sm()
                     .text_color(rgb(theme::palette().text_secondary))
-                    .child(line.clone())
+                    .child(icon_label(provider_icon(*kind), login.clone()))
             }))
             .child(div().debug_selector(|| ACCOUNT_MANAGE_ID.to_owned()).child(menu_row(
                 ACCOUNT_MANAGE_ID,
@@ -73,7 +78,7 @@ pub fn icon_rail(
     active: ShellPage,
     entries: &[ShellEntry],
     account_menu_open: bool,
-    accounts: &[String],
+    accounts: &[(ProviderKind, String)],
     on_select: &ActionHandler<ShellPage>,
     on_chrome: &ActionHandler<ChromeAction>,
 ) -> Div {

@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::{
-    ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackImportOutcome,
-    StackImportPreview, StackListing, StackMergeDetection, StackMergeProviderHint, StackOperation,
-    StackPreview, StackProviderBinding, StackReconciliation, StackRestorePoint,
-    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
+    ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackDiscoveryState,
+    StackImportOutcome, StackImportPreview, StackListing, StackMergeDetection,
+    StackMergeProviderHint, StackOperation, StackPreview, StackProviderBinding,
+    StackReconciliation, StackRestorePoint, StackSubmissionPreview, StackSubmissionPreviewRequest,
+    StackSubmissionReceipt,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -103,8 +104,12 @@ pub async fn read_stack_panel(
         identity.clone(),
     )
     .await?;
-    let recoverable_operations =
-        read_recoverable_operations(&store, identity.clone(), path.clone(), &operations).await?;
+    let recoverable_operations = match listing.discovery_state {
+        StackDiscoveryState::Available => {
+            read_recoverable_operations(&store, identity.clone(), path.clone(), &operations).await?
+        }
+        StackDiscoveryState::RepositoryUnavailable => Vec::new(),
+    };
     let Some(selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
         let listing_store = std::sync::Arc::clone(&store);
         let restore_points = run_blocking(STACK_PANEL_READ, move || {

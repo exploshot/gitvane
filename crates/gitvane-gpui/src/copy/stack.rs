@@ -428,7 +428,6 @@ pub const STACK_STEP_DISPATCHING: &str = "Dispatching";
 pub const STACK_STEP_APPLIED: &str = "Applied";
 pub const STACK_STEP_NOT_APPLIED: &str = "Not applied";
 pub const STACK_STEP_DIVERGED: &str = "Diverged";
-pub const STACK_STEP_FAILED: &str = "Failed";
 pub const STACK_STEP_UNCERTAIN: &str = "Uncertain";
 pub const STACK_STEP_ROLLED_BACK: &str = "Rolled back";
 pub const STACK_STEP_SKIPPED: &str = "Skipped";

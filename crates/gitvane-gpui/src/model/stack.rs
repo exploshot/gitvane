@@ -412,7 +412,7 @@ pub struct StackModel {
     expanded: Vec<String>,
     mode: StackMode,
     focus: Option<String>,
-    pause_choice: usize,
+    pause_choice: Option<(String, String)>,
     reported_failures: Vec<String>,
     refreshed_at: Option<i64>,
     gate: LoadGate,
@@ -935,8 +935,16 @@ fn paused_pauses(operation: &StackOperation) -> &[StackPause] {
     }
 }
 
-fn paused_branch(operation: &StackOperation, choice: usize) -> Option<String> {
-    selected_pause(paused_pauses(operation), choice).map(|pause| pause.branch_name.clone())
+fn paused_branch(operation: &StackOperation, choice: Option<&(String, String)>) -> Option<String> {
+    selected_pause(operation, choice).map(|pause| pause.branch_name.clone())
+}
+
+fn all_operations(data: &StackPanelData) -> impl Iterator<Item = &StackOperation> {
+    data.operations.iter().chain(&data.recoverable_operations)
+}
+
+fn awaiting_clean_up(operation: &StackOperation) -> bool {
+    operation.kind == StackOperationKind::Restack && operation.state == StackOperationState::Aborted
 }
 
 impl StackModel {
@@ -945,6 +953,8 @@ impl StackModel {
         self.preview = None;
         self.pending = None;
         self.imports_detected = false;
+        self.pause_choice = None;
+        self.reported_failures.clear();
         self.gate.begin();
     }
 
@@ -978,22 +988,30 @@ impl StackModel {
         }
     }
 
-    pub fn select_pause(&mut self, index: usize) {
-        self.pause_choice = index;
+    pub fn select_pause(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        let operation = self.latest_paused(data).ok_or(StackRefusal::NoPause)?;
+        let pause = paused_pauses(operation).get(index).ok_or(StackRefusal::UnknownRow)?;
+        self.pause_choice = Some((operation.id.as_str().to_owned(), pause.branch_name.clone()));
+        Ok(())
     }
 
     pub fn take_failures(&mut self) -> Vec<String> {
         let Some(data) = &self.data else {
             return Vec::new();
         };
+        let failed: Vec<(&str, &String)> = all_operations(data)
+            .filter_map(|operation| match &operation.state {
+                StackOperationState::Failed { detail } => Some((operation.id.as_str(), detail)),
+                _ => None,
+            })
+            .collect();
+        self.reported_failures.retain(|reported| failed.iter().any(|(id, _)| id == reported));
         let mut lines = Vec::new();
-        for operation in &data.operations {
-            if let StackOperationState::Failed { detail } = &operation.state {
-                let id = operation.id.as_str();
-                if !self.reported_failures.iter().any(|reported| reported == id) {
-                    self.reported_failures.push(id.to_owned());
-                    lines.push(detail.clone());
-                }
+        for (id, detail) in failed {
+            if !self.reported_failures.iter().any(|reported| reported == id) {
+                self.reported_failures.push(id.to_owned());
+                lines.push(detail.clone());
             }
         }
         lines
@@ -1153,46 +1171,41 @@ impl StackModel {
         ) {
             return StackBody::Unavailable(RepositoryUnavailableReason::Missing);
         }
+        let paused = self.latest_paused(data);
+        let selected = paused.and_then(|operation| {
+            selected_pause(operation, self.pause_choice.as_ref()).map(|pause| (operation, pause))
+        });
         let mut sections = StackSections {
             stacks: self.stack_entries(data),
-            operations: data
-                .operations
-                .iter()
+            operations: all_operations(data)
                 .enumerate()
+                .filter(|(_, operation)| !awaiting_clean_up(operation))
                 .map(|(index, operation)| operation_entry(index, operation))
                 .collect(),
-            pauses: self.latest_paused(data).map_or_else(Vec::new, |operation| {
-                pause_entries(paused_pauses(operation), self.pause_choice)
-            }),
-            pause_detail: self
-                .latest_paused(data)
-                .and_then(|operation| {
-                    selected_pause(paused_pauses(operation), self.pause_choice)
-                        .map(|pause| (operation, pause))
-                })
-                .map_or_else(Vec::new, |(operation, pause)| {
+            pauses: paused
+                .into_iter()
+                .flat_map(|operation| pause_entries(operation, self.pause_choice.as_ref()))
+                .collect(),
+            pause_detail: selected
+                .into_iter()
+                .flat_map(|(operation, pause)| {
                     pause_detail(operation, pause, self.reparent_offered(&pause.branch_name))
-                }),
+                })
+                .collect(),
             steps: data
                 .selected
                 .as_ref()
                 .and_then(|stack| latest_operation(data, stack))
-                .map_or_else(Vec::new, step_entries),
-            clean_up: data
-                .recoverable_operations
-                .iter()
+                .into_iter()
+                .flat_map(step_entries)
+                .collect(),
+            clean_up: all_operations(data)
                 .enumerate()
-                .filter(|(_, operation)| {
-                    operation.kind == StackOperationKind::Restack
-                        && operation.state == StackOperationState::Aborted
-                })
+                .filter(|(_, operation)| awaiting_clean_up(operation))
                 .map(|(index, operation)| StackEntry {
                     label: operation_kind_label(operation.kind).to_owned(),
                     detail: operation_state_label(&operation.state).to_owned(),
-                    actions: vec![(
-                        StackAction::Abort(data.operations.len() + index),
-                        copy::STACK_ACTION_CLEAN_UP,
-                    )],
+                    actions: vec![(StackAction::Abort(index), copy::STACK_ACTION_CLEAN_UP)],
                 })
                 .collect(),
             candidates: data
@@ -1326,7 +1339,7 @@ impl StackModel {
             .operations
             .iter()
             .filter(|operation| operation.stack_id == selected.id)
-            .flat_map(|operation| paused_pauses(operation))
+            .flat_map(paused_pauses)
             .map(|pause| pause.branch_name.as_str())
             .collect();
         stack_rails(selected)
@@ -1614,7 +1627,7 @@ impl StackModel {
     fn operation(&self, index: usize) -> Result<&StackOperation, StackRefusal> {
         self.data
             .as_ref()
-            .and_then(|data| data.operations.iter().chain(&data.recoverable_operations).nth(index))
+            .and_then(|data| all_operations(data).nth(index))
             .ok_or(StackRefusal::UnknownRow)
     }
 
@@ -1768,14 +1781,14 @@ impl StackModel {
     pub fn continue_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
         let operation = self.operation(index)?;
         let branch_name =
-            paused_branch(operation, self.pause_choice).ok_or(StackRefusal::NoPause)?;
+            paused_branch(operation, self.pause_choice.as_ref()).ok_or(StackRefusal::NoPause)?;
         Ok(StackPlan::Continue { operation_id: operation.id.as_str().to_owned(), branch_name })
     }
 
     pub fn skip_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
         let operation = self.operation(index)?;
         let branch_name =
-            paused_branch(operation, self.pause_choice).ok_or(StackRefusal::NoPause)?;
+            paused_branch(operation, self.pause_choice.as_ref()).ok_or(StackRefusal::NoPause)?;
         Ok(StackPlan::Skip { operation_id: operation.id.as_str().to_owned(), branch_name })
     }
 

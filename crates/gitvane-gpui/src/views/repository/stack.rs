@@ -116,7 +116,11 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            StackAction::SelectPause(index) => self.stack.select_pause(index),
+            StackAction::SelectPause(index) => {
+                if let Err(refusal) = self.stack.select_pause(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
             StackAction::Restore(index) => {
                 if let Err(refusal) = self.stack.request_restore(index) {
                     self.refuse_management(refusal.line(), cx);

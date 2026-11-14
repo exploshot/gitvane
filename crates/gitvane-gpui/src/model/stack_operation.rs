@@ -1,6 +1,5 @@
-use git_engine::STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX;
 use shared_types::{
-    StackOperation, StackOperationStep, StackPause, StackResolutionTier, StackStepAction,
+    StackOperation, StackOperationState, StackPause, StackResolutionTier, StackStepAction,
     StackStepState,
 };
 
@@ -8,17 +7,33 @@ use crate::copy;
 use crate::model::short_oid;
 use crate::model::stack::{StackAction, StackEntry};
 
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
-
-pub fn selected_pause(pauses: &[StackPause], choice: usize) -> Option<&StackPause> {
-    pauses.get(choice).or_else(|| pauses.first())
+pub fn selected_pause<'a>(
+    operation: &'a StackOperation,
+    choice: Option<&(String, String)>,
+) -> Option<&'a StackPause> {
+    let pauses = match &operation.state {
+        StackOperationState::Paused { pauses } => pauses,
+        _ => return None,
+    };
+    match choice {
+        Some((id, branch)) if id == operation.id.as_str() => {
+            pauses.iter().find(|pause| pause.branch_name == *branch)
+        }
+        _ => pauses.first(),
+    }
 }
 
-pub fn pause_entries(pauses: &[StackPause], choice: usize) -> Vec<StackEntry> {
+pub fn pause_entries(
+    operation: &StackOperation,
+    choice: Option<&(String, String)>,
+) -> Vec<StackEntry> {
+    let StackOperationState::Paused { pauses } = &operation.state else {
+        return Vec::new();
+    };
     if pauses.len() < 2 {
         return Vec::new();
     }
-    let selected = selected_pause(pauses, choice).map(|pause| &pause.branch_name);
+    let selected = selected_pause(operation, choice).map(|pause| &pause.branch_name);
     pauses
         .iter()
         .enumerate()
@@ -88,23 +103,6 @@ pub fn pause_detail(
     entries
 }
 
-fn scope_excluded(operation: &StackOperation, step: &StackOperationStep) -> bool {
-    match &step.action {
-        StackStepAction::RefUpdate { ref_name, expected_oid, new_oid, backup_ref } => {
-            step.state == StackStepState::Skipped
-                && expected_oid == new_oid
-                && *ref_name == format!("{LOCAL_BRANCH_REF_PREFIX}{}", step.branch_name)
-                && *backup_ref
-                    == format!(
-                        "{STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX}{}/{}",
-                        operation.id.as_str(),
-                        step.branch_name
-                    )
-        }
-        _ => false,
-    }
-}
-
 fn tier_label(tier: StackResolutionTier) -> &'static str {
     match tier {
         StackResolutionTier::CherryPick => copy::STACK_TIER_REPLAYED,
@@ -120,7 +118,7 @@ fn step_state_label(state: StackStepState) -> &'static str {
         StackStepState::Applied => copy::STACK_STEP_APPLIED,
         StackStepState::NotApplied => copy::STACK_STEP_NOT_APPLIED,
         StackStepState::Diverged => copy::STACK_STEP_DIVERGED,
-        StackStepState::Failed => copy::STACK_STEP_FAILED,
+        StackStepState::Failed => copy::STACK_OPERATION_FAILED,
         StackStepState::Uncertain => copy::STACK_STEP_UNCERTAIN,
         StackStepState::RolledBack => copy::STACK_STEP_ROLLED_BACK,
         StackStepState::Skipped => copy::STACK_STEP_SKIPPED,
@@ -147,7 +145,7 @@ pub fn step_entries(operation: &StackOperation) -> Vec<StackEntry> {
         .steps
         .iter()
         .map(|step| {
-            let state = if scope_excluded(operation, step) {
+            let state = if git_engine::stack_step_excluded_from_restack(&operation.id, step) {
                 copy::STACK_STEP_OUTSIDE_SUBTREE
             } else {
                 step_state_label(step.state)

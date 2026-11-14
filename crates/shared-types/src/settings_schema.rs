@@ -231,6 +231,12 @@ pub const CLAUDE_CODE_CLI_OPTION: &str = "claudeCode";
 pub const REVIEWER_CLI_KEY: &str = "agents.reviewerCli";
 pub const FEATURE_CLI_KEY: &str = "agents.featureCli";
 pub const CONFLICT_CLI_KEY: &str = "agents.conflictCli";
+const NETWORK_POLICY_KEY: &str = "sandboxing.networkPolicy";
+const CPU_COUNT_KEY: &str = "sandboxing.cpuCount";
+const MEMORY_BYTES_KEY: &str = "sandboxing.memoryBytes";
+const OUTPUT_BYTES_KEY: &str = "sandboxing.outputBytes";
+pub const MICRO_VM_ONLY_KEYS: [&str; 4] =
+    [NETWORK_POLICY_KEY, CPU_COUNT_KEY, MEMORY_BYTES_KEY, OUTPUT_BYTES_KEY];
 pub const AGENT_CLI_KEYS: [&str; 3] = [REVIEWER_CLI_KEY, FEATURE_CLI_KEY, CONFLICT_CLI_KEY];
 const CLI_OPTIONS: &[&str] = &[CODEX_CLI_OPTION, CLAUDE_CODE_CLI_OPTION];
 
@@ -264,11 +270,11 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("agents.claudeCodeModel", Agents, "Claude Code model", "Model used by the Claude Code CLI.", Text),
     SettingDescriptor::global("agents.maxConcurrentAgents", Agents, "Concurrent agents", "Agent runs executing at once.", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count("agents"))),
     SettingDescriptor::global("sandboxing.isolationBackend", Sandboxing, "Isolation backend", "Sandbox that isolates agent runs.", choice(&["microVm"])),
-    SettingDescriptor::global("sandboxing.networkPolicy", Sandboxing, "Network policy", "Network access of agent runs.", choice(&["off", "allowlist"])),
-    SettingDescriptor::global("sandboxing.cpuCount", Sandboxing, "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))),
-    SettingDescriptor::global("sandboxing.memoryBytes", Sandboxing, "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, count("bytes"))),
+    SettingDescriptor::global(NETWORK_POLICY_KEY, Sandboxing, "Network policy", "Network access of agent runs.", choice(&["off", "allowlist"])),
+    SettingDescriptor::global(CPU_COUNT_KEY, Sandboxing, "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))),
+    SettingDescriptor::global(MEMORY_BYTES_KEY, Sandboxing, "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, count("bytes"))),
     SettingDescriptor::global("sandboxing.runtimeSeconds", Sandboxing, "Runtime limit", "Wall-clock limit per agent run.", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),
-    SettingDescriptor::global("sandboxing.outputBytes", Sandboxing, "Output limit", "Output kept per agent run.", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, count("bytes"))),
+    SettingDescriptor::global(OUTPUT_BYTES_KEY, Sandboxing, "Output limit", "Output kept per agent run.", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, count("bytes"))),
     SettingDescriptor::global("worktrees.defaultParentTemplate", Worktrees, "Parent directory", "Where new worktrees are created.", Text),
     SettingDescriptor::global("worktrees.branchPrefix", Worktrees, "Branch prefix", "Prefix of new worktree branches.", Text),
     SettingDescriptor::global("worktrees.pruneStaleOnOpen", Worktrees, "Prune on open", "Prune stale worktrees on open.", Toggle),

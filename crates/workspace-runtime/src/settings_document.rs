@@ -6,7 +6,8 @@ use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::check_keyboard_bindings;
 use shared_types::settings_schema::{
-    NumberUnit, SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
+    NumberUnit, OS_SANDBOX_AGENTS_KEY, SETTING_DESCRIPTORS, STRUCTURAL_MERGE_KEY,
+    SettingDescriptor, SettingKind, SettingScope,
 };
 use shared_types::{
     AppSettings, Ecosystem, REVIEW_RELATION_KINDS, RepositorySettings, ReviewDerivationRule,
@@ -17,8 +18,6 @@ use store::SqlStore;
 use crate::settings_watch::{EffectiveSettings, effective};
 use crate::{operational_settings, repository_settings};
 
-const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
-const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const KEY_SEPARATOR: char = '.';
 const POINTER_SEPARATOR: &str = "/";
 const DERIVATION_ARROW: &str = "=>";
@@ -112,7 +111,12 @@ impl NumberBounds {
     }
 
     pub fn range_label(&self) -> String {
-        format!("{} - {}", self.unit.format(self.min), self.unit.format(self.max))
+        format!(
+            "{} - {} · default {}",
+            self.unit.format(self.min),
+            self.unit.format(self.max),
+            self.unit.format(self.default)
+        )
     }
 }
 
@@ -218,13 +222,17 @@ fn pointer(key: &str) -> String {
     format!("{POINTER_SEPARATOR}{}", key.replace(KEY_SEPARATOR, POINTER_SEPARATOR))
 }
 
-fn default_number(key: &'static str) -> Result<u64> {
-    lookup(&json(&AppSettings::default())?, key)
+fn default_of(seed: &Value, key: &'static str) -> Result<u64> {
+    lookup(seed, key)
         .and_then(Value::as_u64)
         .ok_or_else(|| refusal(key, SettingsEditRejection::StoredNumberInvalid))
 }
 
-fn display(descriptor: &SettingDescriptor, value: Option<&Value>) -> Result<SettingDisplay> {
+fn display(
+    descriptor: &SettingDescriptor,
+    value: Option<&Value>,
+    seed: &Value,
+) -> Result<SettingDisplay> {
     let key = descriptor.key;
     match (descriptor.kind, value) {
         (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, Some(Value::Bool(on))) => {
@@ -242,7 +250,7 @@ fn display(descriptor: &SettingDescriptor, value: Option<&Value>) -> Result<Sett
             .and_then(|value| {
                 Ok(SettingDisplay::Number {
                     value,
-                    bounds: NumberBounds { min, max, step, unit, default: default_number(key)? },
+                    bounds: NumberBounds { min, max, step, unit, default: default_of(seed, key)? },
                 })
             }),
         (SettingKind::Text, Some(Value::String(text))) => Ok(SettingDisplay::Text(text.clone())),
@@ -296,7 +304,7 @@ fn written_value(
 fn inherited_toggle(effective: &EffectiveSettings, key: &str) -> Option<bool> {
     match key {
         STRUCTURAL_MERGE_KEY => Some(effective.structural_merge.value),
-        OS_SANDBOX_KEY => Some(effective.os_sandbox_agents.value),
+        OS_SANDBOX_AGENTS_KEY => Some(effective.os_sandbox_agents.value),
         _ => None,
     }
 }
@@ -306,32 +314,17 @@ fn build_row(
     app: &Value,
     repository: &Value,
     effective: &EffectiveSettings,
+    seed: &Value,
 ) -> Result<SettingRow> {
-    match descriptor.scope {
-        SettingScope::Global => Ok(SettingRow {
-            descriptor,
-            display: display(descriptor, lookup(app, descriptor.key))?,
-            origin: Origin::Global,
-        }),
-        SettingScope::Repository => {
-            let overridden = lookup(repository, descriptor.key).filter(|value| !value.is_null());
-            match overridden {
-                Some(value) => Ok(SettingRow {
-                    descriptor,
-                    display: display(descriptor, Some(value))?,
-                    origin: Origin::Overridden,
-                }),
-                None => {
-                    let inherited = inherited_toggle(effective, descriptor.key).map(Value::Bool);
-                    Ok(SettingRow {
-                        descriptor,
-                        display: display(descriptor, inherited.as_ref())?,
-                        origin: Origin::Inherited,
-                    })
-                }
-            }
-        }
-    }
+    let key = descriptor.key;
+    let overridden = lookup(repository, key).filter(|value| !value.is_null());
+    let inherited = inherited_toggle(effective, key).map(Value::Bool);
+    let (value, origin) = match (descriptor.scope, overridden) {
+        (SettingScope::Global, _) => (lookup(app, key), Origin::Global),
+        (SettingScope::Repository, Some(value)) => (Some(value), Origin::Overridden),
+        (SettingScope::Repository, None) => (inherited.as_ref(), Origin::Inherited),
+    };
+    Ok(SettingRow { descriptor, display: display(descriptor, value, seed)?, origin })
 }
 
 impl SettingsDocument {
@@ -344,9 +337,10 @@ impl SettingsDocument {
             Some((common, settings)) => (Some(common.to_path_buf()), json(settings)?),
             None => (None, json(&RepositorySettings::default())?),
         };
+        let seed = json(&AppSettings::default())?;
         let rows = SETTING_DESCRIPTORS
             .iter()
-            .map(|descriptor| build_row(descriptor, &app, &overrides, effective))
+            .map(|descriptor| build_row(descriptor, &app, &overrides, effective, &seed))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self { app, repository: overrides, common, rows })
     }

@@ -137,12 +137,6 @@ pub const JOB_PREVIEWING_VIEW: &str = "Counting matching pull requests";
 pub fn saved_views_title(count: usize) -> String {
     format!("{SAVED_VIEWS_TITLE} ({count})")
 }
-pub fn saved_invalid_condition(field: Option<&str>, reason: &str) -> String {
-    match field {
-        Some(field) => format!("{SAVED_INVALID_CLAUSE} ({field}: {reason})"),
-        None => format!("{SAVED_INVALID_CLAUSE} ({reason})"),
-    }
-}
 pub fn saved_name_too_long(max: usize) -> String {
     format!("Name must be {max} characters or fewer.")
 }

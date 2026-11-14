@@ -282,15 +282,10 @@ fn checked_name(name: &str) -> Result<String> {
     if name.is_empty() {
         return Err(invalid(copy::SAVED_NAME_REQUIRED));
     }
-    check_name_length(name)?;
-    Ok(name.to_owned())
-}
-
-fn check_name_length(name: &str) -> Result<()> {
     if name.chars().count() > SAVED_NAME_MAX_CHARS {
         return Err(invalid(&copy::saved_name_too_long(SAVED_NAME_MAX_CHARS)));
     }
-    Ok(())
+    Ok(name.to_owned())
 }
 
 fn member_field(member: &Value) -> Option<String> {
@@ -452,7 +447,7 @@ impl ViewEditor {
         })
     }
 
-    fn repairing(rejected: &SavedPrViewRejectionDto) -> Result<Self> {
+    fn repairing(rejected: &SavedPrViewRejectionDto) -> Result<(Self, Vec<Error>)> {
         let text =
             rejected.filter_json.as_deref().ok_or_else(|| invalid(copy::SAVED_RAW_UNAVAILABLE))?;
         let mut editor = Self {
@@ -471,7 +466,7 @@ impl ViewEditor {
             Ok(_) => {
                 editor.raw = Some(text.to_owned());
                 editor.invalid.push(copy::SAVED_INVALID_CLAUSE.to_owned());
-                return Ok(editor);
+                return Ok((editor, Vec::new()));
             }
             Err(error) => return Err(Error::Validation { reason: error.to_string() }),
         };
@@ -484,21 +479,24 @@ impl ViewEditor {
             }
             None => vec![Value::Object(root)],
         };
+        let mut reasons = Vec::new();
         for member in members {
-            let field = member_field(&member);
-            let reason = match serde_json::from_value::<PrQuery>(member) {
-                Ok(query) => match Clause::from_query(&query) {
-                    Some(clause) => {
-                        editor.clauses.push(clause);
-                        continue;
-                    }
-                    None => copy::SAVED_INVALID_CLAUSE.to_owned(),
-                },
-                Err(error) => error.to_string(),
+            let label = match member_field(&member) {
+                Some(field) => field,
+                None => copy::SAVED_INVALID_CLAUSE.to_owned(),
             };
-            editor.invalid.push(copy::saved_invalid_condition(field.as_deref(), &reason));
+            match serde_json::from_value::<PrQuery>(member) {
+                Ok(query) => match Clause::from_query(&query) {
+                    Some(clause) => editor.clauses.push(clause),
+                    None => editor.invalid.push(label),
+                },
+                Err(error) => {
+                    reasons.push(Error::Validation { reason: error.to_string() });
+                    editor.invalid.push(label);
+                }
+            }
         }
-        Ok(editor)
+        Ok((editor, reasons))
     }
 
     pub fn remove_invalid(&mut self, index: usize) -> Result<()> {
@@ -872,9 +870,9 @@ impl SavedPullRequests {
             .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))
     }
 
-    pub fn edit_view(&mut self, id: &str) -> Result<()> {
-        let editor = match self.snapshot.views.iter().find(|entry| entry.view.id == id) {
-            Some(entry) => ViewEditor::existing(&entry.view)?,
+    pub fn edit_view(&mut self, id: &str) -> Result<Vec<Error>> {
+        let (editor, reasons) = match self.snapshot.views.iter().find(|entry| entry.view.id == id) {
+            Some(entry) => (ViewEditor::existing(&entry.view)?, Vec::new()),
             None => ViewEditor::repairing(
                 self.snapshot
                     .rejected_views
@@ -885,7 +883,7 @@ impl SavedPullRequests {
         };
         self.editor = Some(editor);
         self.focus.set(Some(SavedField::ViewName));
-        Ok(())
+        Ok(reasons)
     }
 
     pub fn close_editor(&mut self) {

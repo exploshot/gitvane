@@ -119,8 +119,13 @@ impl PullRequestPanel {
 
     fn edit_saved_view(&mut self, id: &str, cx: &mut Context<Self>) {
         self.saved.close_filters();
-        if let Err(error) = self.saved.edit_view(id) {
-            self.report_saved(copy::SAVED_INVALID, &error, cx);
+        match self.saved.edit_view(id) {
+            Ok(reasons) => {
+                for reason in reasons {
+                    self.report_saved(copy::SAVED_INVALID_CLAUSE, &reason, cx);
+                }
+            }
+            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
         }
     }
 
@@ -133,8 +138,8 @@ impl PullRequestPanel {
             KEY_UP if field == SavedField::List => self.saved.step_active(ViewMove::Up),
             KEY_ENTER if field == SavedField::List => match self.saved.active_row() {
                 Some(row) if row.applicable => self.apply_saved(SavedKind::View, &row.id, cx),
-                Some(row) => self.edit_saved_view(&row.id, cx),
-                None => {}
+                Some(row) if row.editable => self.edit_saved_view(&row.id, cx),
+                Some(_) | None => {}
             },
             KEY_ESCAPE => self.saved.focus(None),
             _ if field == SavedField::List => {}

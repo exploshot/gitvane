@@ -338,17 +338,19 @@ fn builder(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHand
 }
 
 fn invalid_clause_row(index: usize, clause: &str, on_action: &SavedHandler) -> Div {
-    label_actions_row(
-        clause.to_owned(),
-        [link(
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(div().flex_1().min_w_0().truncate().child(muted_text(clause.to_owned())))
+        .child(link(
             saved_invalid_clause_id(index, INVALID_CLAUSE_PART),
             copy::SAVED_REMOVE_INVALID,
             true,
             SavedAction::RemoveInvalid(index),
             on_action,
-        )
-        .into_any_element()],
-    )
+        ))
 }
 
 fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &SavedHandler) -> Div {
@@ -495,8 +497,6 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
         })
     });
     let has_account = saved.account_id().is_some();
-    let toggle_label =
-        if saved.views_collapsed() { copy::SAVED_EXPAND } else { copy::SAVED_COLLAPSE };
     div()
         .debug_selector(|| SAVED_PANEL_SELECTOR.to_owned())
         .flex()
@@ -548,7 +548,7 @@ pub fn saved_pull_requests_panel(view: &SavedPanelView, on_action: &SavedHandler
             Some(
                 link(
                     SAVED_VIEWS_TOGGLE_ID,
-                    toggle_label,
+                    if saved.views_collapsed() { copy::SAVED_EXPAND } else { copy::SAVED_COLLAPSE },
                     true,
                     SavedAction::ToggleViews,
                     on_action,

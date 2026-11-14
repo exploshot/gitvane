@@ -41,7 +41,7 @@ pub fn issue_ranges<'a>(
                     .is_some_and(|word| prefixes.iter().any(|prefix| prefix == word));
                 let joined = text.get(project.end..number.start) == Some(KEY_JOINER);
                 let numeric = text.get(number.clone()).is_some_and(is_issue_number);
-                (known && joined && numeric).then(|| project.start..number.end)
+                (known && joined && numeric).then_some(project.start..number.end)
             })
         })
         .into_iter()

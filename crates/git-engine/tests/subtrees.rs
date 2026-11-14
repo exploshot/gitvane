@@ -812,7 +812,7 @@ fn assert_upstream_added_on_ref_is_protected(add_ref: &str) {
             &signature(),
             &signature(),
             &format!(
-                "Add 'vendor/private/'\n\ngit-subtree-dir: vendor/private\n\
+                "Add '{PRIVATE_PREFIX}/'\n\ngit-subtree-dir: {PRIVATE_PREFIX}\n\
                  git-subtree-split: {private_upstream}\n"
             ),
             &empty_tree,

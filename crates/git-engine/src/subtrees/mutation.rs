@@ -1,5 +1,6 @@
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -351,7 +352,7 @@ struct SplitScope<'a> {
     prefix: &'a str,
     repo: &'a Repository,
     prefix_path: &'a Path,
-    foreign_upstream: HashMap<Oid, String>,
+    foreign_upstream: HashMap<Oid, Rc<str>>,
     checkpoint: &'a dyn Fn() -> Result<(), Error>,
 }
 
@@ -515,7 +516,7 @@ fn foreign_upstream_history(
     repo: &Repository,
     head: Oid,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<(HashMap<Oid, String>, SubtreeProvenanceSkips), Error> {
+) -> Result<(HashMap<Oid, Rc<str>>, SubtreeProvenanceSkips), Error> {
     let mut skipped = SubtreeProvenanceSkips::default();
     let mut starts = vec![head];
     for reference in repo.references().map_err(|err| git_err(operation, err))? {
@@ -533,7 +534,7 @@ fn foreign_upstream_history(
             Err(err) => return Err(git_err(operation, err)),
         }
     }
-    let mut tips: BTreeMap<String, Vec<Oid>> = BTreeMap::new();
+    let mut tips: Vec<(Rc<str>, Oid)> = Vec::new();
     for oid in history_from(operation, repo, &starts, false, checkpoint)? {
         checkpoint()?;
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
@@ -549,21 +550,47 @@ fn foreign_upstream_history(
         let Some(split) = trailers.split_commit.filter(|_| trailers.prefix != prefix) else {
             continue;
         };
-        let owner = trailers.prefix;
+        let owner: Rc<str> = Rc::from(trailers.prefix);
         let split = Oid::from_str(&split).map_err(|err| git_err(operation, err))?;
         match repo.find_commit(split) {
-            Ok(_) => tips.entry(owner).or_default().push(split),
+            Ok(_) => tips.push((owner, split)),
             Err(err) if err.code() == ErrorCode::NotFound => skipped.missing_split_tips += 1,
             Err(err) => return Err(git_err(operation, err)),
         }
     }
-    let mut upstream = HashMap::new();
-    for (owner, owner_tips) in tips {
-        for oid in history_from(operation, repo, &owner_tips, false, checkpoint)? {
-            upstream.entry(oid).or_insert_with(|| owner.clone());
+    Ok((owned_history(operation, repo, in_stable_owner_order(tips), checkpoint)?, skipped))
+}
+
+fn in_stable_owner_order(mut tips: Vec<(Rc<str>, Oid)>) -> Vec<(Rc<str>, Oid)> {
+    tips.sort_by(|left, right| left.0.cmp(&right.0));
+    tips
+}
+
+fn owned_history(
+    operation: &'static str,
+    repo: &Repository,
+    tips: Vec<(Rc<str>, Oid)>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<HashMap<Oid, Rc<str>>, Error> {
+    let mut owners: HashMap<Oid, Rc<str>> = HashMap::new();
+    let mut queue = VecDeque::new();
+    for (owner, tip) in tips {
+        if let Entry::Vacant(slot) = owners.entry(tip) {
+            slot.insert(Rc::clone(&owner));
+            queue.push_back((tip, owner));
         }
     }
-    Ok((upstream, skipped))
+    while let Some((oid, owner)) = queue.pop_front() {
+        checkpoint()?;
+        let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
+        for parent in commit.parent_ids() {
+            if let Entry::Vacant(slot) = owners.entry(parent) {
+                slot.insert(Rc::clone(&owner));
+                queue.push_back((parent, Rc::clone(&owner)));
+            }
+        }
+    }
+    Ok(owners)
 }
 
 fn require_split_history_off_mainline(
@@ -577,9 +604,8 @@ fn require_split_history_off_mainline(
         recorded_history.iter().find_map(|oid| scope.foreign_upstream.get(oid))
     {
         return Err(Error::SubtreeUpstreamShared {
-            operation,
             prefix: scope.prefix.to_string(),
-            owner_prefix: owner_prefix.clone(),
+            owner_prefix: owner_prefix.to_string(),
         });
     }
     if let Some(mainline_parent) = carrier.parent_ids().next() {

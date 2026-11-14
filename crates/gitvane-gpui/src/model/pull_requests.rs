@@ -4,6 +4,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequests, HiddenByFilter,
 };
 use shared_errors::{ErrorClass, error_class_for_code};
+use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrReviewDecision;
 
@@ -90,6 +91,17 @@ pub struct PullRequestRowView {
     pub account_unavailable: bool,
     pub updated: Option<String>,
     pub web_url: Option<String>,
+    pub detail: PullRequestRowDetail,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestRowDetail {
+    pub state: Option<PrQueryState>,
+    pub checks: Option<String>,
+    pub comments: Option<String>,
+    pub branches: Option<String>,
+    pub labels: Vec<String>,
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +191,7 @@ fn row_view(
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url,
+        detail: PullRequestRowDetail::default(),
     }
 }
 
@@ -271,4 +284,14 @@ pub fn sync_failure_detail(
         Some(code) => copy::pr_sync_failure_detail(&account, sync_failure_reason(code)),
         None => account,
     }
+}
+
+pub fn state_pill(state: &PrQueryState) -> PillView {
+    let (label, tone) = match state {
+        PrQueryState::Open => (copy::REPO_PR_STATE_OPEN, BadgeTone::Success),
+        PrQueryState::Merged => (copy::REPO_PR_STATE_MERGED, BadgeTone::Neutral),
+        PrQueryState::Closed => (copy::REPO_PR_STATE_CLOSED, BadgeTone::Neutral),
+        PrQueryState::Locked => (copy::REPO_PR_STATE_LOCKED, BadgeTone::Neutral),
+    };
+    PillView { label: label.to_owned(), tone }
 }

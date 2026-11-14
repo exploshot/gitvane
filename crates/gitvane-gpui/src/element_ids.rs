@@ -1205,6 +1205,10 @@ pub fn local_pull_request_field_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_LOCAL_FIELD_PREFIX}{index}"))
 }
 
+pub fn repo_pr_state_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REPO_PR_STATE_PREFIX}{index}"))
+}
+
 pub fn local_pull_request_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{REPO_PR_LOCAL_ROW_PREFIX}{index}"))
 }
@@ -1523,6 +1527,11 @@ pub fn stack_commit_action_id(branch: usize, commit: usize) -> SharedString {
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
+pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
+pub const REPO_PR_SORT_ID: &str = "repo-pr-sort";
+pub const REPO_PR_SHOW_ALL_STATES_ID: &str = "repo-pr-show-all-states";
+pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
+const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
 pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";

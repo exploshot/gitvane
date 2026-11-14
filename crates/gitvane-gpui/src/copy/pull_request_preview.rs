@@ -6,7 +6,6 @@ pub const PREVIEW_RETRY: &str = "Retry";
 pub const PREVIEW_STOP: &str = "Stop";
 pub const PREVIEW_REFRESH: &str = "Refresh";
 pub const PREVIEW_CLOSE: &str = "Close";
-pub const PREVIEW_UNAVAILABLE: &str = "Preview unavailable.";
 pub const PREVIEW_NO_CONFIGURATION: &str = "No preview configuration was found for this revision.";
 pub const PREVIEW_APPROVAL_REQUIRED: &str =
     "Approve the proposed configuration to start the preview.";

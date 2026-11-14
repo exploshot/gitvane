@@ -80,3 +80,29 @@ pub const REPO_PR_LOCAL_INCOMPLETE: &str = "Base, head and title are all require
 pub const REPO_PR_LOCAL_SAME_BRANCH: &str = "Base and head must differ";
 pub const REPO_PR_LOCAL_BUSY: &str = "The local pull request reference is busy; try again";
 pub const REPO_PR_LOCAL_EXISTS: &str = "A local pull request with this id already exists";
+pub const REPO_PR_SEARCH_PLACEHOLDER: &str = "Search pull requests…";
+pub const REPO_PR_STATE_OPEN: &str = "Open";
+pub const REPO_PR_STATE_CLOSED: &str = "Closed";
+pub const REPO_PR_STATE_MERGED: &str = "Merged";
+pub const REPO_PR_STATE_LOCKED: &str = "Locked";
+pub const REPO_PR_STATE_ALL: &str = "All";
+pub const REPO_PR_SORT_NUMBER_DESC: &str = "Sort: Newest number";
+pub const REPO_PR_SORT_NUMBER_ASC: &str = "Sort: Oldest number";
+pub const REPO_PR_SORT_TITLE_ASC: &str = "Sort: Title A-Z";
+pub const REPO_PR_SHOW_ALL_STATES: &str = "Show all states";
+pub const REPO_PR_FILTERED_OUT: &str = "No pull requests match your search.";
+pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
+    "Clear the search field or choose a different filter.";
+pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
+
+pub fn repo_pr_checks(success: i64, failure: i64, pending: i64) -> String {
+    format!("{success} passed, {failure} failed, {pending} pending")
+}
+
+pub fn repo_pr_comments(count: i64) -> String {
+    if count == 1 { "1 comment".to_owned() } else { format!("{count} comments") }
+}
+
+pub fn repo_pr_branches(head: &str, base: &str) -> String {
+    format!("{head} → {base}")
+}

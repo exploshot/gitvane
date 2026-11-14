@@ -123,6 +123,7 @@ pub const STACK_VERDICT_NEEDS_RESOLUTION: &str = "Needs resolution";
 pub const STACK_VERDICT_JOIN_DIVERGED: &str = "Join tree diverged";
 pub const STACK_VERDICT_BLOCKED: &str = "Blocked by upstream conflict";
 
+pub const STACK_CI_PASSED: &str = "CI passed";
 pub const STACK_PR_OPEN: &str = "PR open";
 pub const STACK_PR_MERGED: &str = "PR merged";
 pub const STACK_PR_CLOSED: &str = "PR closed";
@@ -294,11 +295,9 @@ pub fn stack_parent_base(parent: &str, fork: &str) -> String {
     format!("{parent}{STACK_DETAIL_SEPARATOR}{fork}")
 }
 
-pub fn stack_pull_request_chip(number: u64, state: Option<&str>) -> String {
-    match state {
-        Some(state) => format!("#{number}{STACK_DETAIL_SEPARATOR}{state}"),
-        None => format!("#{number}"),
-    }
+pub fn stack_pull_request_chip(number: u64, state: &str, ci_passed: bool) -> String {
+    let chip = format!("#{number}{STACK_DETAIL_SEPARATOR}{state}");
+    if ci_passed { format!("{chip}{STACK_DETAIL_SEPARATOR}{STACK_CI_PASSED}") } else { chip }
 }
 
 pub fn stack_ahead_behind_compact(ahead: u32, behind: u32) -> String {

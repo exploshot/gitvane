@@ -21,6 +21,7 @@ use crate::model::times::relative_long;
 use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
 const MILLIS_PER_SECOND: i64 = 1000;
+const CI_PASSED_STATUS: &str = "passed";
 const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -741,7 +742,8 @@ fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> 
         Some(request) => chip(
             copy::stack_pull_request_chip(
                 binding.change_request_number,
-                Some(pull_request_label(&request.state)),
+                pull_request_label(&request.state),
+                request.ci_status.as_deref() == Some(CI_PASSED_STATUS),
             ),
             pull_request_tone(&request.state),
         ),

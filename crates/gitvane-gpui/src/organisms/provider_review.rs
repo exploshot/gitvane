@@ -7,13 +7,12 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_BACK_ID, REVIEW_COPY_OID_ID, REVIEW_DESCRIPTION_ID, REVIEW_FAILED_SELECTOR,
-    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR,
-    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
-    REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_TREE_SELECTOR,
-    review_directory_id, review_file_id,
+    REVIEW_BACK_ID, REVIEW_COPY_OID_ID, REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR,
+    REVIEW_HEADER_SELECTOR, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID,
+    REVIEW_PREVIOUS_FILE_ID, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
+    REVIEW_TREE_SELECTOR, review_directory_id, review_file_id,
 };
-use crate::model::{DetailRow, FileEntry, ReviewHeader, ReviewPhase};
+use crate::model::{ReviewHeader, ReviewRow};
 use crate::molecules::{changed_file_row, directory_row, empty_state};
 use crate::theme;
 
@@ -33,11 +32,11 @@ pub enum ReviewAction {
 pub type ReviewHandler = ActionHandler<ReviewAction>;
 
 pub struct ReviewWorkspace<'a> {
-    pub phase: &'a ReviewPhase,
     pub header: Option<&'a ReviewHeader>,
     pub description_open: bool,
-    pub rows: &'a [DetailRow],
-    pub entries: &'a [FileEntry],
+    pub rows: &'a [ReviewRow],
+    pub file_count: usize,
+    pub files_empty: bool,
     pub selected: Option<usize>,
     pub truncated: bool,
     pub notice: Option<&'static str>,
@@ -126,45 +125,29 @@ fn header(props: &ReviewWorkspace<'_>, header: &ReviewHeader, on_action: &Review
         }))
 }
 
-fn tree_row(
-    row: &DetailRow,
-    props: &ReviewWorkspace<'_>,
-    on_action: &ReviewHandler,
-) -> Option<AnyElement> {
+fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {
     let height = px(theme::REF_ROW_HEIGHT_PX);
-    match row {
-        DetailRow::File { index, depth, label } => {
-            let file = props.entries.get(*index)?;
-            Some(
-                div()
-                    .h(height)
-                    .flex_none()
-                    .child(changed_file_row(
-                        review_file_id(*index),
-                        label.clone(),
-                        *depth,
-                        file,
-                        props.selected == Some(*index),
-                        action_click(on_action, ReviewAction::SelectFile(*index)),
-                    ))
-                    .into_any_element(),
-            )
-        }
-        DetailRow::Directory { path, label, depth, files, collapsed } => Some(
-            div()
-                .h(height)
-                .flex_none()
-                .child(directory_row(
-                    review_directory_id(path),
-                    label.clone(),
-                    *depth,
-                    *files,
-                    *collapsed,
-                    action_click(on_action, ReviewAction::ToggleDirectory(path.clone())),
-                ))
-                .into_any_element(),
-        ),
-    }
+    let content = match row {
+        ReviewRow::File { index, depth, label, entry } => changed_file_row(
+            review_file_id(*index),
+            label.clone(),
+            *depth,
+            entry,
+            props.selected == Some(*index),
+            action_click(on_action, ReviewAction::SelectFile(*index)),
+        )
+        .into_any_element(),
+        ReviewRow::Directory { path, label, depth, files, collapsed } => directory_row(
+            review_directory_id(path),
+            label.clone(),
+            *depth,
+            *files,
+            *collapsed,
+            action_click(on_action, ReviewAction::ToggleDirectory(path.clone())),
+        )
+        .into_any_element(),
+    };
+    div().h(height).flex_none().child(content).into_any_element()
 }
 
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
@@ -198,7 +181,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                         .child(text_action(
                             REVIEW_NEXT_FILE_ID,
                             copy::REVIEW_NEXT_FILE,
-                            props.selected.is_some_and(|index| index + 1 < props.entries.len()),
+                            props.selected.is_some_and(|index| index + 1 < props.file_count),
                             action_click(on_action, ReviewAction::NextFile),
                         )),
                 ),
@@ -215,15 +198,15 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
-                .children(props.rows.iter().filter_map(|row| tree_row(row, props, on_action))),
+                .children(props.rows.iter().map(|row| tree_row(row, props, on_action))),
         )
 }
 
 fn files_tab(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
-    if props.entries.is_empty() {
-        return div()
-            .flex_1()
-            .child(empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3());
+    if props.file_count == 0 {
+        return div().flex_1().children(props.files_empty.then(|| {
+            empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()
+        }));
     }
     let body = match (props.selected, props.notice) {
         (None, _) => div()
@@ -259,14 +242,6 @@ pub fn review_workspace(props: &ReviewWorkspace<'_>, diff: Div, on_action: &Revi
             true,
             action_click(on_action, ReviewAction::Back),
         )));
-    match props.phase {
-        ReviewPhase::Loading => {
-            root.child(empty_state(copy::REVIEW_LOADING, None, REVIEW_LOADING_SELECTOR).p_3())
-        }
-        ReviewPhase::Failed => root
-            .child(empty_state(copy::REVIEW_LOAD_FAILED_LINE, None, REVIEW_FAILED_SELECTOR).p_3()),
-        ReviewPhase::Ready => root
-            .children(props.header.map(|shown| header(props, shown, on_action)))
-            .child(files_tab(props, diff, on_action)),
-    }
+    root.children(props.header.map(|shown| header(props, shown, on_action)))
+        .children(props.header.map(|_| files_tab(props, diff, on_action)))
 }

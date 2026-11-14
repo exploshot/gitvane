@@ -9,7 +9,7 @@ use shared_errors::Error;
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{DiffLayout, ProviderReviewModel, ReviewTarget, is_browsable};
 use crate::molecules::GapAction;
 use crate::organisms::{
@@ -63,6 +63,14 @@ impl ReviewView {
         self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
     }
 
+    fn report_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
+        if !lines.is_empty() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_lines(MessageSeverity::Warning, copy::REVIEW_DIAGNOSTICS, lines, cx)
+            });
+        }
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
         let target = self.model.target();
@@ -75,12 +83,19 @@ impl ReviewView {
                 view.update(cx, |view, cx| {
                     match outcome {
                         Ok(detail) => {
-                            if let Err(error) = view.model.apply(generation, detail) {
-                                view.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+                            let diagnostics: Vec<String> = detail
+                                .diagnostics
+                                .iter()
+                                .map(|diagnostic| diagnostic.message.clone())
+                                .collect();
+                            match view.model.apply(generation, detail) {
+                                Ok(true) => view.report_diagnostics(&diagnostics, cx),
+                                Ok(false) => {}
+                                Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
                             }
                         }
                         Err(error) => {
-                            if view.model.fail(generation) {
+                            if view.model.admits(generation) {
                                 view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
                             }
                         }
@@ -198,11 +213,11 @@ impl Render for ReviewView {
         let header = self.model.header();
         review_workspace(
             &ReviewWorkspace {
-                phase: self.model.phase(),
                 header: header.as_ref(),
                 description_open: self.model.description_open(),
                 rows: self.model.rows(),
-                entries: self.model.entries(),
+                file_count: self.model.file_count(),
+                files_empty: self.model.files_empty(),
                 selected: self.model.selected(),
                 truncated: self.model.truncated(),
                 notice: self.model.file_notice(),

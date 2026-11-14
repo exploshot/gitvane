@@ -13,6 +13,23 @@ const EMPTY_ROW: &str = "provider patch contains an empty row inside a hunk";
 const UNKNOWN_ROW: &str = "provider patch contains a row with an unknown prefix";
 const MISPLACED_MARKER: &str = "provider patch has a misplaced no-newline marker";
 const LINE_NUMBER_RANGE: &str = "provider patch line number is out of range";
+const MISSING_HUNK: &str = "provider patch has no hunk header";
+const UNEXPECTED_PREAMBLE: &str = "provider patch has text before its first hunk header";
+const FILE_HEADER_PREFIXES: [&str; 13] = [
+    "diff --git",
+    "index ",
+    "--- ",
+    "+++ ",
+    "new file mode",
+    "deleted file mode",
+    "old mode",
+    "new mode",
+    "similarity index",
+    "rename from",
+    "rename to",
+    "copy from",
+    "copy to",
+];
 const COUNT_MISMATCH: &str = "provider patch hunk lines do not match its header counts";
 
 fn invalid(reason: &str) -> Error {
@@ -138,12 +155,17 @@ pub fn parse_provider_patch(patch: Option<&str>) -> Result<Vec<DiffHunk>> {
     let rows: Vec<&str> = patch.split(LINE_BREAK).collect();
     let headers: Vec<usize> =
         rows.iter().enumerate().filter(|(_, row)| is_header(row)).map(|(index, _)| index).collect();
-    headers
+    let first = *headers.first().ok_or_else(|| invalid(MISSING_HUNK))?;
+    if !rows[..first]
         .iter()
-        .enumerate()
-        .map(|(ordinal, &start)| {
-            let end = headers.get(ordinal + 1).copied().unwrap_or(rows.len());
-            parse_hunk(rows[start], &rows[start + 1..end], end == rows.len())
-        })
+        .all(|row| FILE_HEADER_PREFIXES.iter().any(|prefix| row.starts_with(prefix)))
+    {
+        return Err(invalid(UNEXPECTED_PREAMBLE));
+    }
+    let mut bounds = headers;
+    bounds.push(rows.len());
+    bounds
+        .windows(2)
+        .map(|pair| parse_hunk(rows[pair[0]], &rows[pair[0] + 1..pair[1]], pair[1] == rows.len()))
         .collect()
 }

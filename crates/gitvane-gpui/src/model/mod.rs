@@ -204,7 +204,7 @@ pub use operations::{
     integration_commits_line, integration_label, integration_slug, recovery_plan, recovery_rows,
     session_from_outcome, session_rows, submit_plan, undo_offer,
 };
-pub use provider_review::{ProviderReviewModel, ReviewHeader, ReviewPhase, ReviewTarget};
+pub use provider_review::{ProviderReviewModel, ReviewHeader, ReviewRow, ReviewTarget};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView,

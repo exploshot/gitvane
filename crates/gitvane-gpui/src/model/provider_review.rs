@@ -4,7 +4,7 @@ use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderChangeRequest, ProviderChangedFile, ProviderRepository, ProviderRequestState,
-    ProviderReviewDetail,
+    ProviderReviewDetail, ProviderReviewDiagnosticKind,
 };
 use shared_types::{DiffFile, DiffFileStatus};
 
@@ -31,7 +31,6 @@ pub struct ReviewTarget {
     pub full_path: String,
     pub number: u64,
     pub title: String,
-    pub web_url: Option<String>,
 }
 
 impl ReviewTarget {
@@ -42,7 +41,6 @@ impl ReviewTarget {
             full_path: row.repository.clone(),
             number: row.number,
             title: row.title.clone(),
-            web_url: row.web_url.clone(),
         }
     }
 
@@ -57,21 +55,20 @@ impl ReviewTarget {
     }
 
     pub fn tab_title(&self) -> String {
-        copy::review_tab_title(self.number, &self.title)
+        copy::review_heading(self.number, &self.title)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReviewPhase {
-    Loading,
-    Failed,
-    Ready,
+pub enum ReviewRow {
+    File { index: usize, depth: usize, label: SharedString, entry: FileEntry },
+    Directory { path: String, label: SharedString, depth: usize, files: usize, collapsed: bool },
 }
 
 pub struct ProviderReviewModel {
     target: ReviewTarget,
     gate: LoadGate,
-    phase: ReviewPhase,
+    files_unavailable: bool,
     request: Option<ProviderChangeRequest>,
     files: Vec<ProviderChangedFile>,
     truncated: bool,
@@ -79,7 +76,7 @@ pub struct ProviderReviewModel {
     collapsed: HashSet<String>,
     description_open: bool,
     entries: Vec<FileEntry>,
-    rows: Vec<DetailRow>,
+    rows: Vec<ReviewRow>,
     diff: DiffModel,
 }
 
@@ -88,7 +85,7 @@ impl ProviderReviewModel {
         Self {
             target,
             gate: LoadGate::default(),
-            phase: ReviewPhase::Loading,
+            files_unavailable: false,
             request: None,
             files: Vec::new(),
             truncated: false,
@@ -103,10 +100,6 @@ impl ProviderReviewModel {
 
     pub fn target(&self) -> &ReviewTarget {
         &self.target
-    }
-
-    pub fn phase(&self) -> &ReviewPhase {
-        &self.phase
     }
 
     pub fn request(&self) -> Option<&ProviderChangeRequest> {
@@ -146,31 +139,36 @@ impl ProviderReviewModel {
     }
 
     pub fn begin(&mut self) -> u64 {
-        self.phase = ReviewPhase::Loading;
         self.gate.begin()
     }
 
-    pub fn fail(&mut self, generation: u64) -> bool {
-        let admitted = self.gate.admits(generation);
-        if admitted {
-            self.phase = ReviewPhase::Failed;
-        }
-        admitted
+    pub fn admits(&self, generation: u64) -> bool {
+        self.gate.admits(generation)
+    }
+
+    pub fn files_empty(&self) -> bool {
+        self.files.is_empty() && !self.files_unavailable
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
         if !self.gate.admits(generation) {
             return Ok(false);
         }
+        let collapsed = HashSet::new();
+        let entries = build_entries(&detail.files.items)?;
+        let rows = review_rows(&detail.files.items, &entries, &collapsed)?;
+        self.files_unavailable = detail
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == ProviderReviewDiagnosticKind::Files);
         self.truncated = detail.files.next_cursor.is_some();
         self.files = detail.files.items;
         self.request = Some(detail.request);
-        self.phase = ReviewPhase::Ready;
-        self.collapsed.clear();
+        self.collapsed = collapsed;
+        self.entries = entries;
+        self.rows = rows;
         self.selected = None;
         self.diff.reset();
-        self.entries = self.build_entries()?;
-        self.rebuild_rows()?;
         if !self.files.is_empty() {
             self.select(0)?;
         }
@@ -194,19 +192,15 @@ impl ProviderReviewModel {
     }
 
     pub fn step_file(&mut self, delta: isize) -> Result<Option<DiffEffect>> {
-        let current = self.selected.and_then(|index| isize::try_from(index).ok());
-        let count = isize::try_from(self.files.len()).ok();
-        let (Some(current), Some(count)) = (current, count) else {
+        let Some(current) = self.selected else {
             return Ok(None);
         };
-        let next = current + delta;
-        if next < 0 || next >= count {
-            return Ok(None);
+        let step = delta.unsigned_abs();
+        let next = if delta < 0 { current.checked_sub(step) } else { current.checked_add(step) };
+        match next.filter(|index| *index < self.files.len()) {
+            Some(index) => self.select(index),
+            None => Ok(None),
         }
-        let index = usize::try_from(next).map_err(|_| Error::Validation {
-            reason: copy::REVIEW_FILE_INDEX_INVALID.to_owned(),
-        })?;
-        self.select(index)
     }
 
     pub fn toggle_directory(&mut self, path: &str) -> Result<()> {
@@ -221,21 +215,12 @@ impl ProviderReviewModel {
         self.diff.reset();
     }
 
-    pub fn rows(&self) -> &[DetailRow] {
+    pub fn rows(&self) -> &[ReviewRow] {
         &self.rows
     }
 
-    pub fn entries(&self) -> &[FileEntry] {
-        &self.entries
-    }
-
     fn rebuild_rows(&mut self) -> Result<()> {
-        let paths = self
-            .files
-            .iter()
-            .map(|file| TreePath::parse(&file.path))
-            .collect::<Result<Vec<_>>>()?;
-        self.rows = tree_rows(&paths, &self.collapsed);
+        self.rows = review_rows(&self.files, &self.entries, &self.collapsed)?;
         Ok(())
     }
 
@@ -248,20 +233,6 @@ impl ProviderReviewModel {
         } else {
             None
         }
-    }
-
-    fn build_entries(&self) -> Result<Vec<FileEntry>> {
-        self.files
-            .iter()
-            .map(|file| {
-                Ok(FileEntry {
-                    title: SharedString::from(file.path.clone()),
-                    path: SharedString::from(file.path.clone()),
-                    status: StatusCode::from(status_of(&file.kind)?),
-                    stats: stats_of(file)?,
-                })
-            })
-            .collect()
     }
 
     pub fn header(&self) -> Option<ReviewHeader> {
@@ -299,6 +270,42 @@ pub struct ReviewHeader {
     pub description: Option<String>,
     pub web_url: String,
     pub repository: String,
+}
+
+fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
+    files
+        .iter()
+        .map(|file| {
+            Ok(FileEntry {
+                title: SharedString::from(file.path.clone()),
+                path: SharedString::from(file.path.clone()),
+                status: StatusCode::from(status_of(&file.kind)?),
+                stats: stats_of(file)?,
+            })
+        })
+        .collect()
+}
+
+fn review_rows(
+    files: &[ProviderChangedFile],
+    entries: &[FileEntry],
+    collapsed: &HashSet<String>,
+) -> Result<Vec<ReviewRow>> {
+    let paths = files.iter().map(|file| TreePath::parse(&file.path)).collect::<Result<Vec<_>>>()?;
+    tree_rows(&paths, collapsed)
+        .into_iter()
+        .map(|row| match row {
+            DetailRow::File { index, depth, label } => {
+                let entry = entries.get(index).cloned().ok_or_else(|| Error::Validation {
+                    reason: copy::REVIEW_FILE_INDEX_INVALID.to_owned(),
+                })?;
+                Ok(ReviewRow::File { index, depth, label, entry })
+            }
+            DetailRow::Directory { path, label, depth, files, collapsed } => {
+                Ok(ReviewRow::Directory { path, label, depth, files, collapsed })
+            }
+        })
+        .collect()
 }
 
 fn state_label(state: ProviderRequestState) -> &'static str {

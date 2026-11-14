@@ -87,10 +87,11 @@ fn multiple_hunks_parse_in_order() {
 }
 
 #[test]
-fn preamble_before_the_first_header_is_ignored() {
-    let hunks = parse_provider_patch(Some("not a hunk header\n@@ -1,1 +1,1 @@\n-a\n+b\n")).unwrap();
-    assert_eq!(hunks.len(), 1);
-    assert_eq!(hunks[0].old_start, 1);
+fn only_file_header_rows_may_precede_the_first_hunk() {
+    let legal = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-a\n+b\n";
+    assert_eq!(parse_provider_patch(Some(legal)).unwrap().len(), 1);
+    assert!(parse_provider_patch(Some("not a hunk header\n@@ -1,1 +1,1 @@\n-a\n+b\n")).is_err());
+    assert!(parse_provider_patch(Some("no hunk at all")).is_err());
 }
 
 #[test]

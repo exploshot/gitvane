@@ -1125,7 +1125,6 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
-            RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             RepositoryEvent::OpenDependencySettings => {
                 this.open_settings(SettingsDestination::Category(SettingCategory::Dependencies), cx)
             }
@@ -1375,53 +1374,63 @@ impl Render for AppShell {
             window.focus(&self.root_focus, cx);
         }
         self.sync_footer_review(cx);
-        let content: AnyElement =
-            match (&self.navigation.page(), &self.settings, &self.agents, self.tabs.active()) {
-                (ShellPage::Review, _, _, _) if self.review.is_some() => {
-                    self.review.clone().into_any_element()
-                }
-                (ShellPage::Settings, Some(settings), _, _) => settings.clone().into_any_element(),
-                (ShellPage::Agents, _, Some(agents), _) => agents.clone().into_any_element(),
-                (ShellPage::Workspace, _, _, Some(open)) => match open.view() {
-                    Some(view) => view.clone().into_any_element(),
-                    None if matches!(open.content, TabContent::Restoring) => div()
-                        .size_full()
-                        .debug_selector(|| TAB_RESTORING_BODY_ID.to_owned())
-                        .into_any_element(),
-                    None => {
-                        let path = open.path.clone();
-                        let shell = cx.entity();
-                        let reopen = (shell.clone(), path.clone());
-                        let remove = (shell.clone(), path.clone());
-                        repository_recovery(
-                            path.display().to_string(),
-                            Some(RecoveryNotice { line: copy::TAB_UNAVAILABLE_BODY, detail: None }),
-                            TAB_UNAVAILABLE_BODY_ID,
-                            RecoveryHandlers {
-                                reopen: Box::new(move |_, _, cx| {
-                                    let path = reopen.1.clone();
-                                    reopen.0.update(cx, |shell, cx| shell.open_repository(path, cx))
-                                }),
-                                locate: Box::new(move |_, _, cx| {
-                                    shell.update(cx, |shell, cx| {
-                                        shell
-                                            .dashboard
-                                            .update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
-                                    })
-                                }),
-                                remove: Box::new(move |_, _, cx| {
-                                    let path = remove.1.display().to_string();
-                                    remove
-                                        .0
-                                        .update(cx, |shell, cx| shell.remove_unavailable(path, cx))
-                                }),
-                            },
-                        )
-                        .into_any_element()
+        let review_shown =
+            self.review.clone().filter(|_| self.navigation.page() == ShellPage::Review);
+        let content: AnyElement = match review_shown {
+            Some(review) => review.into_any_element(),
+            None => {
+                match (&self.navigation.page(), &self.settings, &self.agents, self.tabs.active()) {
+                    (ShellPage::Settings, Some(settings), _, _) => {
+                        settings.clone().into_any_element()
                     }
-                },
-                _ => self.dashboard.clone().into_any_element(),
-            };
+                    (ShellPage::Agents, _, Some(agents), _) => agents.clone().into_any_element(),
+                    (ShellPage::Workspace, _, _, Some(open)) => match open.view() {
+                        Some(view) => view.clone().into_any_element(),
+                        None if matches!(open.content, TabContent::Restoring) => div()
+                            .size_full()
+                            .debug_selector(|| TAB_RESTORING_BODY_ID.to_owned())
+                            .into_any_element(),
+                        None => {
+                            let path = open.path.clone();
+                            let shell = cx.entity();
+                            let reopen = (shell.clone(), path.clone());
+                            let remove = (shell.clone(), path.clone());
+                            repository_recovery(
+                                path.display().to_string(),
+                                Some(RecoveryNotice {
+                                    line: copy::TAB_UNAVAILABLE_BODY,
+                                    detail: None,
+                                }),
+                                TAB_UNAVAILABLE_BODY_ID,
+                                RecoveryHandlers {
+                                    reopen: Box::new(move |_, _, cx| {
+                                        let path = reopen.1.clone();
+                                        reopen
+                                            .0
+                                            .update(cx, |shell, cx| shell.open_repository(path, cx))
+                                    }),
+                                    locate: Box::new(move |_, _, cx| {
+                                        shell.update(cx, |shell, cx| {
+                                            shell.dashboard.update(cx, |dashboard, cx| {
+                                                dashboard.pick_and_open(cx)
+                                            })
+                                        })
+                                    }),
+                                    remove: Box::new(move |_, _, cx| {
+                                        let path = remove.1.display().to_string();
+                                        remove.0.update(cx, |shell, cx| {
+                                            shell.remove_unavailable(path, cx)
+                                        })
+                                    }),
+                                },
+                            )
+                            .into_any_element()
+                        }
+                    },
+                    _ => self.dashboard.clone().into_any_element(),
+                }
+            }
+        };
         if self.focus_source && self.source_dialog.is_some() {
             window.focus(&self.source_focus, cx);
         } else if self.source_dialog.is_none() && self.source_focus.is_focused(window) {

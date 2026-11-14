@@ -272,7 +272,7 @@ impl PullRequestPanel {
         let load_key = load_failure_key();
         let hidden_key = hidden_count_key();
         let hidden_failure = match &loaded.hidden_by_filter {
-            HiddenByFilter::Unavailable(reason) => Some(reason.clone()),
+            HiddenByFilter::Unavailable(error) => Some(error.to_string()),
             HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
         };
         let truncated = has_truncated_notice(&loaded);

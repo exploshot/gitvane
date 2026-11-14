@@ -101,11 +101,11 @@ pub struct DashboardAccountIdentity {
     pub login: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum HiddenByFilter {
     NotFiltered,
     Count(u32),
-    Unavailable(String),
+    Unavailable(Error),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -125,7 +125,7 @@ impl DashboardPullRequestCounts {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct DashboardPullRequests {
     pub counts: DashboardPullRequestCounts,
     pub groups: Vec<DashboardPullRequestGroup>,
@@ -140,6 +140,7 @@ impl DashboardPullRequests {
     pub fn build(
         review_requested: PrInboxPage,
         authored: PrInboxPage,
+        hidden_by_filter: HiddenByFilter,
         listing: &ProviderAccountListing,
     ) -> Result<Self, Error> {
         let directory = AccountDirectory::new(listing)?;
@@ -172,7 +173,7 @@ impl DashboardPullRequests {
             shows_account_login: listing.accounts.len() >= DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS,
             accounts_exist: accounts_exist(listing),
             needs_initial_sweep,
-            hidden_by_filter: HiddenByFilter::NotFiltered,
+            hidden_by_filter,
         })
     }
 
@@ -254,13 +255,11 @@ pub async fn load_dashboard_pull_requests(
         .await;
         match unfiltered {
             Ok(page) => HiddenByFilter::Count(page.all_count.saturating_sub(authored.all_count)),
-            Err(error) => HiddenByFilter::Unavailable(error.to_string()),
+            Err(error) => HiddenByFilter::Unavailable(error),
         }
     };
     let listing = provider.cached_accounts().await?;
-    let mut loaded = DashboardPullRequests::build(review_requested, authored, &listing)?;
-    loaded.hidden_by_filter = hidden_by_filter;
-    Ok(loaded)
+    DashboardPullRequests::build(review_requested, authored, hidden_by_filter, &listing)
 }
 
 pub async fn dashboard_pull_request_accounts_exist(

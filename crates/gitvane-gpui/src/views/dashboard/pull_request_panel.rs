@@ -18,10 +18,10 @@ use tokio::sync::mpsc::unbounded_channel;
 use crate::atoms::ClickHandler;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
     FilterChipTarget, PullRequestCardState, PullRequestRowView, ReviewTarget, SavedAction,
-    SavedPullRequests, filter_chips, sync_failure_detail,
+    SavedPullRequests, filter_chips, has_truncated_notice, sync_failure_detail,
 };
 use crate::organisms::{
     PullRequestCardHandlers, SavedHandler, SavedPanelView, filter_popover, pull_request_card,
@@ -36,6 +36,14 @@ pub struct AccountsRestored;
 fn hidden_count_key() -> MessageKey {
     MessageKey {
         group: copy::PR_HIDDEN_COUNT_GROUP.to_owned(),
+        kind: MessageKind::PullRequestPollFailed,
+        code: None,
+    }
+}
+
+fn truncated_key() -> MessageKey {
+    MessageKey {
+        group: copy::PR_TRUNCATED_GROUP.to_owned(),
         kind: MessageKind::PullRequestPollFailed,
         code: None,
     }
@@ -264,8 +272,20 @@ impl PullRequestPanel {
             HiddenByFilter::Unavailable(reason) => Some(reason.clone()),
             HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
         };
+        let truncated = has_truncated_notice(&loaded);
         self.messages.update(cx, |messages, cx| {
             messages.dismiss_key(&load_key, cx);
+            if truncated {
+                messages.push_keyed_severity(
+                    truncated_key(),
+                    MessageSeverity::Info,
+                    copy::PR_NOTICE_TRUNCATED,
+                    None,
+                    cx,
+                );
+            } else {
+                messages.dismiss_key(&truncated_key(), cx);
+            }
             match hidden_failure {
                 Some(reason) => {
                     messages.push_keyed(hidden_key, copy::PR_HIDDEN_COUNT_FAILED, Some(reason), cx)

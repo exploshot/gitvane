@@ -211,8 +211,8 @@ pub use provider_review::{ProviderReviewModel, ReviewHeader, ReviewRow, ReviewTa
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
-    PullRequestRowDetail, PullRequestRowView, filter_label, is_browsable, notice_text, state_pill,
-    sync_failure_detail, updated_ago,
+    PullRequestRowDetail, PullRequestRowView, filter_label, has_truncated_notice, is_browsable,
+    notice_text, state_pill, sync_failure_detail, updated_ago,
 };
 pub use rebase::{
     BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebaseRow, StepMove,

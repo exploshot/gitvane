@@ -45,6 +45,17 @@ pub fn notice_text(notice: DashboardPullRequestNotice) -> &'static str {
     }
 }
 
+fn is_truncated(notice: DashboardPullRequestNotice) -> bool {
+    notice == DashboardPullRequestNotice::Truncated
+}
+
+pub fn has_truncated_notice(pull_requests: &DashboardPullRequests) -> bool {
+    pull_requests.groups.iter().any(|group| {
+        group.notice.is_some_and(is_truncated)
+            || group.account_notices.iter().any(|account| is_truncated(account.notice))
+    })
+}
+
 pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
     match filter {
         DashboardPullRequestFilter::All => copy::PR_FILTER_ALL,
@@ -214,10 +225,11 @@ fn group_view(
             .iter()
             .map(|row| row_view(row, shows_account_login, now_seconds))
             .collect(),
-        notice: group.notice.map(notice_text),
+        notice: group.notice.filter(|notice| !is_truncated(*notice)).map(notice_text),
         account_notices: group
             .account_notices
             .iter()
+            .filter(|account| !is_truncated(account.notice))
             .map(|account| match &account.login {
                 Some(login) => format!("{login}: {}", notice_text(account.notice)),
                 None => notice_text(account.notice).to_owned(),

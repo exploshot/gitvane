@@ -62,7 +62,7 @@ pub fn attention_panel(
 ) -> Div {
     let body = match state {
         AttentionState::Empty => div().child(muted_text(copy::ATTENTION_EMPTY)),
-        AttentionState::Checking => div().child(muted_text(copy::ATTENTION_CHECKING)),
+        AttentionState::Checking => div(),
         AttentionState::Clear => div()
             .debug_selector(|| ATTENTION_CLEAR_SELECTOR.to_string())
             .child(muted_text(copy::ATTENTION_CLEAR)),

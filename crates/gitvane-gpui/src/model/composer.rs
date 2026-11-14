@@ -164,6 +164,29 @@ impl ComposerModel {
         }
     }
 
+    pub fn refusal(
+        &self,
+        staged: usize,
+        identity: Option<&CommitIdentity>,
+        head: Option<&str>,
+    ) -> Option<ComposerRefusal> {
+        if self.summary.trim().is_empty() {
+            return Some(ComposerRefusal::EmptyMessage);
+        }
+        if !self.amend && staged == 0 {
+            return Some(ComposerRefusal::NothingStaged);
+        }
+        if let Err(refusal) = self.author(identity) {
+            return Some(refusal);
+        }
+        match (self.amend, head) {
+            (false, _) => None,
+            (true, None) => Some(ComposerRefusal::AmendHeadUnknown),
+            (true, Some(head)) => (self.amend_head.as_deref() != Some(head))
+                .then_some(ComposerRefusal::AmendHeadChanged),
+        }
+    }
+
     pub fn submit(
         &self,
         staged: usize,
@@ -171,19 +194,10 @@ impl ComposerModel {
         head: Option<&str>,
         moment: CommitMoment,
     ) -> Result<MutationOperation, ComposerRefusal> {
-        if self.summary.trim().is_empty() {
-            return Err(ComposerRefusal::EmptyMessage);
-        }
-        if !self.amend && staged == 0 {
-            return Err(ComposerRefusal::NothingStaged);
+        if let Some(refusal) = self.refusal(staged, identity, head) {
+            return Err(refusal);
         }
         let CommitIdentity { name, email } = self.author(identity)?;
-        if self.amend {
-            let head = head.ok_or(ComposerRefusal::AmendHeadUnknown)?;
-            if self.amend_head.as_deref() != Some(head) {
-                return Err(ComposerRefusal::AmendHeadChanged);
-            }
-        }
         let request = CommitRequest {
             message: self.message(),
             author: Signature {

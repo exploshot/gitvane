@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
@@ -33,6 +35,9 @@ const QUIET_PERIOD: (u64, u64, u64) = (0, 0, 0);
 const PRESET_MONTH_DAYS: i64 = 30;
 const PRESET_QUARTER_DAYS: i64 = 90;
 const PRESET_YEAR_DAYS: i64 = 365;
+const LARGEST_EXPANDED_LIMIT: usize = usize::MAX;
+const THOUSANDS_GROUP: usize = 3;
+const THOUSANDS_SEPARATOR: char = ',';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsightsPreset {
@@ -104,7 +109,7 @@ pub enum InsightsPick {
     Period(i64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InsightsAction {
     Refresh,
     Preset(InsightsPreset),
@@ -113,6 +118,7 @@ pub enum InsightsAction {
     ClearPick,
     ShowMoreLargest,
     LoadMoreMatches,
+    OpenCommit(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,6 +155,8 @@ pub struct InsightsModel {
     pending: Option<LoadedWindow>,
     failed: bool,
     generation: u64,
+    job: Rc<Cell<Option<u64>>>,
+    reported_unavailable: Option<&'static str>,
 }
 
 impl Default for InsightsModel {
@@ -166,6 +174,8 @@ impl Default for InsightsModel {
             pending: None,
             failed: false,
             generation: 0,
+            job: Rc::default(),
+            reported_unavailable: None,
         }
     }
 }
@@ -213,10 +223,31 @@ pub fn weekday_row(day: i64) -> usize {
     (day + EPOCH_WEEKDAY_OFFSET).rem_euclid(WEEKDAYS as i64) as usize
 }
 
+pub fn group_thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let lead = digits.len() % THOUSANDS_GROUP;
+    let mut grouped = String::with_capacity(digits.len() * 2);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (index + THOUSANDS_GROUP - lead) % THOUSANDS_GROUP == 0 {
+            grouped.push(THOUSANDS_SEPARATOR);
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatTone {
+    Neutral,
+    Positive,
+    Negative,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatTile {
     pub label: &'static str,
     pub value: String,
+    pub tone: StatTone,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -248,6 +279,7 @@ pub struct BarCell {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitLine {
+    pub oid: String,
     pub sha: String,
     pub summary: String,
     pub byline: String,
@@ -257,7 +289,10 @@ pub struct CommitLine {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InsightsReady {
-    pub progress: Option<String>,
+    pub counts_complete: bool,
+    pub lines_complete: bool,
+    pub volume_summary: String,
+    pub churn_summary: String,
     pub stats: Vec<StatTile>,
     pub calendar: Vec<Vec<Option<CalendarCell>>>,
     pub punch: Vec<PunchCell>,
@@ -272,13 +307,15 @@ pub struct InsightsReady {
 #[derive(Debug, Clone, PartialEq)]
 pub enum InsightsBody {
     Loading,
-    Notice(&'static str),
+    Empty,
+    Unavailable,
     Ready(Box<InsightsReady>),
 }
 
 fn commit_line(commit: &ActivityCommit) -> CommitLine {
     let date = day_label(commit.timestamp.div_euclid(DAY_SECONDS));
     CommitLine {
+        oid: commit.sha.clone(),
         sha: commit.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
         summary: commit.summary.clone(),
         byline: copy::insights_byline(&commit.author, date.as_deref()),
@@ -308,6 +345,7 @@ impl InsightsModel {
     pub fn close(&mut self) {
         self.open = false;
         self.generation += 1;
+        self.reported_unavailable = None;
     }
 
     pub fn grouping(&self) -> ActivityGrouping {
@@ -378,7 +416,7 @@ impl InsightsModel {
     }
 
     pub fn show_more_largest(&mut self) {
-        self.largest_limit += LARGEST_INITIAL_LIMIT;
+        self.largest_limit = LARGEST_EXPANDED_LIMIT;
     }
 
     pub fn load_more_matches(&mut self) {
@@ -479,20 +517,52 @@ impl InsightsModel {
         )
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn job(&self) -> Option<u64> {
+        self.job.get()
+    }
+
+    pub fn set_job(&self, job: u64) {
+        self.job.set(Some(job));
+    }
+
+    pub fn take_job(&self) -> Option<u64> {
+        self.job.take()
+    }
+
+    pub fn job_cell(&self) -> Rc<Cell<Option<u64>>> {
+        Rc::clone(&self.job)
+    }
+
+    pub fn changed_unavailable_line(&mut self) -> Option<&'static str> {
+        let line = match self.loaded.as_ref().map(|loaded| &loaded.activity) {
+            Some(RepositoryActivity::Unavailable { reason }) => Some(unavailable_line(*reason)),
+            _ => None,
+        };
+        if line == self.reported_unavailable {
+            return None;
+        }
+        self.reported_unavailable = line;
+        line
+    }
+
     pub fn body(&self, today: i64) -> InsightsBody {
         match self.loaded.as_ref() {
-            None if self.failed => InsightsBody::Notice(copy::INSIGHTS_FAILED),
+            None if self.failed => InsightsBody::Unavailable,
             None => InsightsBody::Loading,
             Some(Loaded { activity: RepositoryActivity::Building, .. }) => InsightsBody::Loading,
-            Some(Loaded { activity: RepositoryActivity::Unavailable { reason }, .. }) => {
-                InsightsBody::Notice(unavailable_line(*reason))
+            Some(Loaded { activity: RepositoryActivity::Unavailable { .. }, .. }) => {
+                InsightsBody::Unavailable
             }
             Some(Loaded {
                 window,
                 activity:
                     RepositoryActivity::Ready {
-                        indexed_count,
                         is_complete,
+                        counts_complete,
                         lines_complete,
                         calendar,
                         punch_card,
@@ -504,11 +574,19 @@ impl InsightsModel {
             }) => {
                 let commits: u64 = calendar.iter().map(|day| day.commits).sum();
                 if commits == 0 && *is_complete {
-                    return InsightsBody::Notice(copy::INSIGHTS_EMPTY);
+                    return InsightsBody::Empty;
                 }
+                let additions: u64 = calendar.iter().map(|day| day.additions).sum();
+                let deletions: u64 = calendar.iter().map(|day| day.deletions).sum();
                 InsightsBody::Ready(Box::new(InsightsReady {
-                    progress: (!is_complete).then(|| copy::insights_progress(*indexed_count)),
-                    stats: stat_tiles(calendar, commits, *lines_complete),
+                    counts_complete: *counts_complete,
+                    lines_complete: *lines_complete,
+                    volume_summary: copy::insights_volume_summary(&group_thousands(commits)),
+                    churn_summary: copy::insights_churn_summary(
+                        &group_thousands(additions),
+                        &group_thousands(deletions),
+                    ),
+                    stats: stat_tiles(calendar, (commits, additions, deletions), *lines_complete),
                     calendar: self.calendar_grid(calendar, window),
                     punch: self.punch_cells(punch_card),
                     volume: self.volume_bars(volume, window),
@@ -637,22 +715,32 @@ impl InsightsModel {
     }
 }
 
-fn stat_tiles(calendar: &[ActivityDay], commits: u64, lines_complete: bool) -> Vec<StatTile> {
-    let mut stats =
-        vec![StatTile { label: copy::INSIGHTS_TOTAL_COMMITS, value: commits.to_string() }];
+fn stat_tiles(
+    calendar: &[ActivityDay],
+    (commits, additions, deletions): (u64, u64, u64),
+    lines_complete: bool,
+) -> Vec<StatTile> {
+    let mut stats = vec![StatTile {
+        label: copy::INSIGHTS_TOTAL_COMMITS,
+        value: group_thousands(commits),
+        tone: StatTone::Neutral,
+    }];
     if lines_complete {
         stats.push(StatTile {
             label: copy::INSIGHTS_TOTAL_ADDITIONS,
-            value: calendar.iter().map(|day| day.additions).sum::<u64>().to_string(),
+            value: group_thousands(additions),
+            tone: StatTone::Positive,
         });
         stats.push(StatTile {
             label: copy::INSIGHTS_TOTAL_DELETIONS,
-            value: calendar.iter().map(|day| day.deletions).sum::<u64>().to_string(),
+            value: group_thousands(deletions),
+            tone: StatTone::Negative,
         });
     }
     stats.push(StatTile {
         label: copy::INSIGHTS_ACTIVE_DAYS,
-        value: calendar.iter().filter(|day| day.commits > 0).count().to_string(),
+        value: group_thousands(calendar.iter().filter(|day| day.commits > 0).count() as u64),
+        tone: StatTone::Neutral,
     });
     stats
 }

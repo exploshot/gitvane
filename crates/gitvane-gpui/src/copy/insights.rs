@@ -3,13 +3,18 @@ pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
 pub const INSIGHTS_OPEN: &str = "Insights";
 pub const INSIGHTS_REFRESH: &str = "Refresh";
 pub const INSIGHTS_HEADING: &str = "Repository insights";
-pub const INSIGHTS_LOADING: &str = "Indexing repository history\u{2026}";
+pub const INSIGHTS_ACTIVITY: &str = "Activity";
+pub const INSIGHTS_CUSTOM_RANGE: &str = "Custom range";
+pub const INSIGHTS_LESS: &str = "Less";
+pub const INSIGHTS_MORE_ACTIVITY: &str = "More";
+pub const INSIGHTS_ADDITIONS: &str = "Additions";
+pub const INSIGHTS_DELETIONS: &str = "Deletions";
+pub const INSIGHTS_LEGEND_BULLET: &str = "\u{25cf} ";
 pub const INSIGHTS_EMPTY: &str = "No commits in this range.";
 pub const INSIGHTS_UNAVAILABLE_REPOSITORY: &str = "Insights are unavailable for this repository.";
 pub const INSIGHTS_UNAVAILABLE_REMOTE: &str = "Insights are unavailable in a remote session.";
 pub const INSIGHTS_UNAVAILABLE_INDEX: &str = "The history index is unavailable.";
 pub const INSIGHTS_UNAVAILABLE_CACHE: &str = "The insights cache is unavailable.";
-pub const INSIGHTS_INCOMPLETE: &str = "History is still being indexed.";
 pub const INSIGHTS_RANGE_30: &str = "30d";
 pub const INSIGHTS_RANGE_90: &str = "90d";
 pub const INSIGHTS_RANGE_YEAR: &str = "1y";
@@ -41,8 +46,16 @@ pub const INSIGHTS_LINES_ADDED_SIGN: &str = "+";
 pub const INSIGHTS_LINES_DELETED_SIGN: &str = "-";
 pub const INSIGHTS_AUTHOR_SEPARATOR: &str = " \u{b7} ";
 
-pub fn insights_progress(indexed: u64) -> String {
-    format!("{INSIGHTS_INCOMPLETE} ({indexed})")
+pub fn insights_volume_summary(count: &str) -> String {
+    format!("{count} commits in this range")
+}
+
+pub fn insights_churn_summary(added: &str, deleted: &str) -> String {
+    format!("{added} added{INSIGHTS_AUTHOR_SEPARATOR}{deleted} deleted")
+}
+
+pub fn insights_day_tooltip(day: &str, count: &str) -> String {
+    format!("{day}: {count} commits")
 }
 
 pub fn insights_selected_days(from: &str, through: &str) -> String {

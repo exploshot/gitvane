@@ -1328,7 +1328,6 @@ pub const INSIGHTS_MATCHES_SELECTOR: &str = "insights-matches";
 pub const INSIGHTS_CALENDAR_GRID_SELECTOR: &str = "insights-calendar-grid";
 pub const INSIGHTS_VOLUME_BARS_SELECTOR: &str = "insights-volume-bars";
 pub const INSIGHTS_CHURN_BARS_SELECTOR: &str = "insights-churn-bars";
-pub const INSIGHTS_PROGRESS_SELECTOR: &str = "insights-progress";
 pub const INSIGHTS_CONTROLS_SELECTOR: &str = "insights-controls";
 pub const INSIGHTS_CALENDAR_CELL_SELECTOR: &str = "insights-calendar-cell";
 pub const INSIGHTS_GROUP_DAY_SLUG: &str = "day";
@@ -1369,6 +1368,9 @@ pub fn insights_calendar_column_selector(index: usize) -> String {
 }
 pub fn insights_bar_selector(chart: &str, index: usize) -> String {
     format!("{chart}-bar-{index}")
+}
+pub fn insights_commit_id(section: &str, oid: &str) -> SharedString {
+    SharedString::from(format!("{section}-{oid}"))
 }
 pub fn insights_period_id(start_day: i64) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))

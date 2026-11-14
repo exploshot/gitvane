@@ -90,8 +90,8 @@ pub use hunk_actions::hunk_actions;
 pub use hunk_header::{hunk_band, hunk_header};
 pub use image_compare::image_compare;
 pub use insight_charts::{
-    InsightsHandler, bar_chart, churn_segments, commit_lines, heat_calendar, punch_grid, stat_tile,
-    volume_segments,
+    InsightsHandler, bar_chart, churn_legend, churn_segments, commit_lines, heat_calendar,
+    heat_legend, punch_grid, stat_tile, volume_segments,
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use inspector_field_row::inspector_field_row;

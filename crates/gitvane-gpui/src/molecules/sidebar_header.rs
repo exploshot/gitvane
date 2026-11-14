@@ -105,7 +105,7 @@ fn header_button(
 }
 
 pub fn sidebar_rail(
-    reveal_head: HeaderButton,
+    reveal_head: Option<HeaderButton>,
     stashes: HeaderButton,
     worktrees: HeaderButton,
 ) -> Div {
@@ -117,12 +117,14 @@ pub fn sidebar_rail(
         .items_center()
         .gap(px(theme::SIDEBAR_HEADER_GAP_PX))
         .py(px(theme::SIDEBAR_HEADER_PADDING_X_PX))
-        .child(header_button(
-            SIDEBAR_RAIL_HEAD_ID,
-            IconName::GitBranch,
-            copy::SIDEBAR_REVEAL_HEAD,
-            reveal_head,
-        ))
+        .children(reveal_head.map(|button| {
+            header_button(
+                SIDEBAR_RAIL_HEAD_ID,
+                IconName::GitBranch,
+                copy::SIDEBAR_REVEAL_HEAD,
+                button,
+            )
+        }))
         .child(header_button(
             SIDEBAR_RAIL_STASHES_ID,
             IconName::Archive,

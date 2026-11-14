@@ -42,10 +42,6 @@ pub const MENU_REMOVE_WORKTREE_WITH_BRANCH: &str = "Remove worktree and delete b
 pub const MENU_STAGE_FILE: &str = "Stage";
 pub const MENU_UNSTAGE_FILE: &str = "Unstage";
 pub const MENU_IGNORE_FILE: &str = "Ignore";
-pub const MENU_OPEN_SETTINGS: &str = "Settings";
-pub const MENU_OPEN_RELEASE: &str = "View release notes";
-pub const MENU_MANAGE_WORKTREES: &str = "Manage worktrees";
-pub const MENU_REFRESH_SUBMODULES: &str = "Refresh submodules";
 pub const MENU_REASON_WORKTREE_REMOVAL: &str =
     "This worktree cannot be removed while it is current or locked.";
 pub const MENU_REASON_WORKTREE_NO_BRANCH: &str = "This worktree has no branch to delete.";

@@ -10,7 +10,9 @@ use crate::atoms::{SurfaceVariant, split_gutter, surface};
 use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
-use crate::model::{Listing, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide};
+use crate::model::{
+    Listing, ManagementAction, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide,
+};
 use crate::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
 use crate::remote::RemoteRuntime;
 
@@ -87,7 +89,7 @@ impl RepositoryView {
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
-            section_action: Rc::new(|_: RefSectionKind, _: &mut App| {}),
+            section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
             toggle_section: Rc::new({
                 let entity = entity.clone();
                 move |kind: RefSectionKind, cx: &mut App| {

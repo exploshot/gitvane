@@ -7,8 +7,8 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::management::{
-    ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
-    drop_stash_plan, pop_stash_plan,
+    ManagementAction, ManagementConfirmation, ManagementPlan, apply_stash_plan, drop_stash_plan,
+    pop_stash_plan,
 };
 use super::menu_highlight::{HighlightStep, MenuHighlight};
 use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
@@ -181,10 +181,10 @@ impl ContextCommand {
             Self::StageFile => copy::MENU_STAGE_FILE,
             Self::UnstageFile => copy::MENU_UNSTAGE_FILE,
             Self::IgnoreFile => copy::MENU_IGNORE_FILE,
-            Self::OpenSettings => copy::MENU_OPEN_SETTINGS,
-            Self::OpenRelease => copy::MENU_OPEN_RELEASE,
-            Self::ManageWorktrees => copy::MENU_MANAGE_WORKTREES,
-            Self::RefreshSubmodules => copy::MENU_REFRESH_SUBMODULES,
+            Self::OpenSettings => copy::REPOSITORY_SETTINGS,
+            Self::OpenRelease => copy::PALETTE_ACTION_RELEASE,
+            Self::ManageWorktrees => copy::SECTION_ACTION_WORKTREES,
+            Self::RefreshSubmodules => copy::SECTION_ACTION_SUBMODULES,
         }
     }
 
@@ -709,7 +709,7 @@ fn effect_on_mainline(
             Ok(ContextEffect::Surface(RepositorySurface::Releases))
         }
         (ContextTarget::Header { .. }, C::ManageWorktrees) => {
-            Ok(ContextEffect::Management(ManagementAction::Open(ManagementTab::Worktrees)))
+            Ok(ContextEffect::Surface(RepositorySurface::Worktrees))
         }
         (ContextTarget::Header { .. }, C::RefreshSubmodules) => {
             Ok(ContextEffect::Management(ManagementAction::RefreshSubmodules))

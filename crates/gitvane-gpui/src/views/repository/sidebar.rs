@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{App, Context, Pixels, Point};
 
 use super::{RepositoryState, RepositoryView};
-use crate::model::{ManagementAction, ManagementTab, RefSectionKind};
+use crate::model::ManagementAction;
 use crate::organisms::{FetchRemote, OpenHeaderMenu, SectionActionHandler, ToggleFolder};
 
 pub(super) struct SidebarHandlers {
@@ -12,19 +12,6 @@ pub(super) struct SidebarHandlers {
     pub fetch_all: Rc<dyn Fn(&mut App)>,
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,
-}
-
-fn section_management_action(kind: RefSectionKind) -> Option<ManagementAction> {
-    match kind {
-        RefSectionKind::Stashes => Some(ManagementAction::Open(ManagementTab::Stashes)),
-        RefSectionKind::Worktrees => Some(ManagementAction::Open(ManagementTab::Worktrees)),
-        RefSectionKind::Submodules => Some(ManagementAction::RefreshSubmodules),
-        RefSectionKind::Subtrees => Some(ManagementAction::Open(ManagementTab::Subtrees)),
-        RefSectionKind::RemoteHost
-        | RefSectionKind::Branches
-        | RefSectionKind::Remotes
-        | RefSectionKind::Tags => None,
-    }
 }
 
 impl RepositoryView {
@@ -53,10 +40,7 @@ impl RepositoryView {
                     entity.update(cx, |view, cx| view.open_header_menu(position, cx))
                 }
             }),
-            section_action: Rc::new(move |kind: RefSectionKind, cx: &mut App| {
-                let Some(action) = section_management_action(kind) else {
-                    return;
-                };
+            section_action: Rc::new(move |action: ManagementAction, cx: &mut App| {
                 entity.update(cx, |view, cx| view.management_action(action, cx))
             }),
         }

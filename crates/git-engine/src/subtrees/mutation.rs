@@ -524,7 +524,11 @@ fn foreign_upstream_history(
         let reference = reference.map_err(|err| git_err(operation, err))?;
         match reference.peel_to_commit() {
             Ok(tip) => starts.push(tip.id()),
-            Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::Peel) => {}
+            Err(err)
+                if matches!(
+                    err.code(),
+                    ErrorCode::NotFound | ErrorCode::Peel | ErrorCode::InvalidSpec
+                ) => {}
             Err(err) => return Err(git_err(operation, err)),
         }
     }

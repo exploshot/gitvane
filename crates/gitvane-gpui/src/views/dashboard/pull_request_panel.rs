@@ -331,20 +331,14 @@ impl PullRequestPanel {
         .detach();
     }
 
-    pub fn account_lines(&self) -> Vec<String> {
-        let mut lines: Vec<String> = self
+    pub fn account_lines(&self) -> Vec<(ProviderKind, String)> {
+        let mut lines: Vec<(ProviderKind, String)> = self
             .pull_requests
             .iter()
             .flat_map(|loaded| loaded.account_identities.values())
-            .map(|identity| {
-                let provider = match identity.kind {
-                    ProviderKind::GitHub => copy::ACCOUNT_GITHUB,
-                    ProviderKind::GitLab => copy::ACCOUNT_GITLAB,
-                };
-                copy::account_menu_line(provider, &identity.login)
-            })
+            .map(|identity| (identity.kind, identity.login.clone()))
             .collect();
-        lines.sort();
+        lines.sort_by_key(|(kind, login)| (kind.label(), login.clone()));
         lines
     }
 

@@ -49,6 +49,7 @@ use crate::views::{
     SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
+use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, SshConfigHost};
 use shared_types::settings_schema::SettingCategory;
@@ -1515,7 +1516,7 @@ impl Render for AppShell {
                 None => self.host_lookup_reports.recovered(&endpoint),
             }
         }
-        let account_lines: Vec<String> = match self.account_menu_open {
+        let account_lines: Vec<(ProviderKind, String)> = match self.account_menu_open {
             true => self
                 .dashboard
                 .read(cx)

@@ -103,7 +103,8 @@ pub use issue_row::{IssueMenu, issue_headings, issue_row};
 pub use issue_text::{issue_ranges, issue_text};
 pub use managed_row::managed_row;
 pub use menu_row::{
-    ContextRequest, disabled_reason, menu_highlight, menu_row, menu_separator, reason_menu_row,
+    ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,
+    menu_separator, reason_menu_row,
 };
 pub use message_card::{
     MessageCardProps, message_card, message_detail, message_dismiss, message_text,

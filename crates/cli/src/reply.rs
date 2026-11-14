@@ -50,7 +50,7 @@ pub fn settle_live<T>(
         (Err(primary), Ok(())) => Err(primary),
         (Err(primary), Err(cleanup)) => Err(Failure::Settlement {
             primary: Box::new(primary),
-            cleanup: Error::Ipc { detail: cleanup.message() },
+            cleanup: Box::new(Error::Ipc { detail: cleanup.message() }),
         }),
     }
 }
@@ -76,7 +76,7 @@ pub enum Failure {
     GitProcess { error: Box<Error>, exit_code: u8, stdout: String, stderr: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
     Host { code: String, class: ErrorClass, message: String },
-    Settlement { primary: Box<Failure>, cleanup: Error },
+    Settlement { primary: Box<Failure>, cleanup: Box<Error> },
     PushUpstream { source: Box<Failure> },
     PartialActions { source: Box<Failure>, actions: String },
     MicroVmRefused { source: Box<Failure>, refusal: MicroVmRefusal },
@@ -347,7 +347,7 @@ impl Failure {
             (Err(primary), Ok(())) => Err(primary),
             (Ok(_), Err(cleanup)) => Err(cleanup.into()),
             (Err(primary), Err(cleanup)) => {
-                Err(Self::Settlement { primary: Box::new(primary), cleanup })
+                Err(Self::Settlement { primary: Box::new(primary), cleanup: Box::new(cleanup) })
             }
         }
     }

@@ -195,7 +195,7 @@ async fn take(
     });
     let failure = match (child_failure, release) {
         (Some(primary), Err(cleanup)) => {
-            Some(Failure::Settlement { primary: Box::new(primary), cleanup })
+            Some(Failure::Settlement { primary: Box::new(primary), cleanup: Box::new(cleanup) })
         }
         (Some(primary), Ok(())) => Some(primary),
         (None, Err(cleanup)) => Some(cleanup.into()),

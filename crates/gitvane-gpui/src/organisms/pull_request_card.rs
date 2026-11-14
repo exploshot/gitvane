@@ -1,4 +1,6 @@
-use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
+use gitvane_core::dashboard_pull_requests::{
+    DashboardPullRequestCounts, DashboardPullRequestFilter,
+};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, MouseDownEvent, SharedString, Window, div, rgb};
 
@@ -50,7 +52,7 @@ fn group(
         .children(group.shows_empty_line.then(|| muted_text(copy::PR_GROUP_EMPTY)))
         .children(group.rows.iter().map(|row| {
             let handler = on_row(row);
-            pull_request_row(row, row.web_url.is_some(), move |event, window, cx| {
+            pull_request_row(row, true, row.web_url.is_some(), move |event, window, cx| {
                 handler(event, window, cx)
             })
         }))
@@ -58,17 +60,24 @@ fn group(
 
 fn filter_tabs(
     active: DashboardPullRequestFilter,
+    counts: DashboardPullRequestCounts,
     on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
 ) -> Div {
     div().flex().gap_2().children(DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
         let selector = pull_request_filter_selector(filter);
         let handler = on_filter(filter);
-        div().debug_selector(move || selector).child(action_button(
-            pull_request_filter_id(filter),
-            filter_label(filter),
-            filter != active,
-            move |event, window, cx| handler(event, window, cx),
-        ))
+        div()
+            .debug_selector(move || selector)
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(action_button(
+                pull_request_filter_id(filter),
+                filter_label(filter),
+                filter != active,
+                move |event, window, cx| handler(event, window, cx),
+            ))
+            .child(count_badge(counts.of(filter).to_string()))
     }))
 }
 
@@ -103,7 +112,7 @@ fn ready(view: &PullRequestCardView, handlers: &PullRequestCardHandlers<'_>) -> 
         .flex()
         .flex_col()
         .gap_3()
-        .child(filter_tabs(view.filter, handlers.on_filter))
+        .child(filter_tabs(view.filter, view.counts, handlers.on_filter))
         .children((!view.chips.is_empty()).then(|| chips(view, handlers.on_chip)))
         .children(view.groups.iter().map(|view| group(view, handlers.on_row)))
         .children(filtered_empty.then(|| {

@@ -14,3 +14,7 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
 pub fn muted_text(text: impl Into<SharedString>) -> Div {
     div().text_sm().text_color(rgb(theme::palette().text_muted)).child(text.into())
 }
+
+pub fn meta_text(text: impl Into<SharedString>) -> Div {
+    div().text_xs().text_color(rgb(theme::palette().text_muted)).child(text.into())
+}

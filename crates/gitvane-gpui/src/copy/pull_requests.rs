@@ -31,9 +31,10 @@ pub const PR_FILTER_CHIP_DRAFTS_EXCLUDED: &str = "Drafts excluded";
 pub const PR_FILTER_NOT_EDITABLE: &str =
     "The current filter has conditions the builder cannot edit.";
 pub const PR_OPEN_FAILED: &str = "Could not open the pull request in the browser";
+pub const PR_UNKNOWN_AUTHOR: &str = "Unknown author";
 pub const PR_FILTER_ALL: &str = "All";
-pub const PR_FILTER_REVIEW: &str = "Review requested";
-pub const PR_FILTER_AUTHORED: &str = "Authored";
+pub const PR_FILTER_REVIEW: &str = "Needs my review";
+pub const PR_FILTER_AUTHORED: &str = "My pull requests";
 pub const PR_GROUP_REVIEW: &str = "Review requested";
 pub const PR_GROUP_AUTHORED: &str = "Authored";
 pub const PR_GROUP_EMPTY: &str = "Nothing here.";
@@ -125,6 +126,14 @@ pub fn saved_match_count(matched: u32, truncated: bool) -> String {
 }
 pub fn saved_preview(matched: u32, truncated: bool) -> String {
     format!("{} matching", saved_match_count(matched, truncated))
+}
+
+pub fn pr_number(number: u64) -> String {
+    format!("#{number}")
+}
+
+pub fn pr_file_count(count: i64) -> String {
+    format!("{count} {} changed", if count == 1 { "file" } else { "files" })
 }
 
 pub fn pr_change_size(additions: i64, deletions: i64) -> String {

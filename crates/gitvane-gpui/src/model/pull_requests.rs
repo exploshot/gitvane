@@ -1,6 +1,7 @@
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestAccount, DashboardPullRequestFilter, DashboardPullRequestGroup,
-    DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
+    DashboardPullRequestAccount, DashboardPullRequestCounts, DashboardPullRequestFilter,
+    DashboardPullRequestGroup, DashboardPullRequestNotice, DashboardPullRequestRow,
+    DashboardPullRequests, HiddenByFilter,
 };
 use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pull_request_inbox::PrInboxBucket;
@@ -10,6 +11,7 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::FilterChip;
 
+const CI_FAILURE_STATES: [&str; 3] = ["failure", "failed", "error"];
 const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
 const SECONDS_PER_MINUTE: i64 = 60;
 const SECONDS_PER_HOUR: i64 = 3_600;
@@ -63,6 +65,18 @@ pub struct PillView {
     pub tone: BadgeTone,
 }
 
+pub(super) fn author_text(author: Option<&str>) -> String {
+    match author {
+        Some(login) => login.to_owned(),
+        None => copy::PR_UNKNOWN_AUTHOR.to_owned(),
+    }
+}
+
+pub(super) fn ci_pill(label: String) -> PillView {
+    let failed = CI_FAILURE_STATES.contains(&label.to_lowercase().as_str());
+    PillView { label, tone: if failed { BadgeTone::Danger } else { BadgeTone::Neutral } }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestRowView {
     pub key: String,
@@ -71,6 +85,7 @@ pub struct PullRequestRowView {
     pub number: u64,
     pub reference: String,
     pub pills: Vec<PillView>,
+    pub author: Option<String>,
     pub account: Option<String>,
     pub account_unavailable: bool,
     pub updated: Option<String>,
@@ -90,6 +105,7 @@ pub struct PullRequestGroupView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestCardView {
     pub filter: DashboardPullRequestFilter,
+    pub counts: DashboardPullRequestCounts,
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
     pub hidden: Option<u32>,
@@ -118,17 +134,21 @@ fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
         .is_draft
         .then(|| PillView { label: copy::PR_DRAFT.to_owned(), tone: BadgeTone::Neutral });
     let decision = inbox.pull_request.review_decision.map(decision_pill);
-    let ci = inbox.ci_status.clone().map(|label| PillView { label, tone: BadgeTone::Neutral });
+    let ci = inbox.ci_status.clone().map(ci_pill);
     let size = if inbox.change_size_too_large {
         Some(PillView {
             label: copy::PR_CHANGE_SIZE_TOO_LARGE.to_owned(),
             tone: BadgeTone::Warning,
         })
-    } else {
-        inbox.additions.zip(inbox.deletions).map(|(additions, deletions)| PillView {
+    } else if let Some((additions, deletions)) = inbox.additions.zip(inbox.deletions) {
+        Some(PillView {
             label: copy::pr_change_size(additions, deletions),
             tone: BadgeTone::Neutral,
         })
+    } else {
+        inbox
+            .changes_count
+            .map(|count| PillView { label: copy::pr_file_count(count), tone: BadgeTone::Neutral })
     };
     [draft, decision, ci, size].into_iter().flatten().collect()
 }
@@ -154,6 +174,7 @@ fn row_view(
         number: row.number,
         reference: format!("{} #{}", inbox.repository_full_path, row.number),
         pills: pills(row),
+        author: Some(author_text(inbox.pull_request.author.as_deref())),
         account,
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
@@ -198,6 +219,7 @@ impl PullRequestCardState {
         }
         Self::Ready(PullRequestCardView {
             filter,
+            counts: pull_requests.counts,
             groups: pull_requests
                 .groups_for(filter)
                 .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))

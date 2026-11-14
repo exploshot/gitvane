@@ -40,7 +40,7 @@ fn list(
 ) -> Div {
     row_list(rows.iter().map(|row| {
         let action = RepositoryPullRequestsAction::Select(row.number);
-        pull_request_row(row, true, action_click(on_action, action))
+        pull_request_row(row, false, true, action_click(on_action, action))
             .when(selected == Some(row.number), |row| row.bg(rgb(theme::palette().surface_raised)))
     }))
 }

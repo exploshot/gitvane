@@ -3,8 +3,8 @@ use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
-    Window,
+    App, AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent,
+    Stateful, WeakEntity, Window,
 };
 
 use shared_types::StackDiscoveryState;
@@ -15,6 +15,7 @@ use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
+use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     StackAction, StackField, StackOutcome, StackPlan, StackRefusal, import_issues,
@@ -89,6 +90,18 @@ impl RepositoryView {
             StackAction::Recover(index) => self.run_stack(self.stack.recover_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
+            StackAction::AdoptTip(index) => self.run_stack(self.stack.adopt_tip_plan(index), cx),
+            StackAction::OpenPullRequest(index) => {
+                self.run_stack(self.stack.pull_request_plan(index), cx)
+            }
+            StackAction::OpenDiff(index) => match self.stack.diff_oids(index) {
+                Ok((old, new)) => self.load_short_compare(old, new, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            StackAction::CopyName(index) => match self.stack.branch_name(index) {
+                Ok(name) => cx.write_to_clipboard(ClipboardItem::new_string(name)),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             StackAction::OpenCreate => self.stack.open_create(),
             StackAction::OpenRename => {
                 if let Err(refusal) = self.stack.open_rename() {
@@ -273,6 +286,13 @@ impl RepositoryView {
                             view.stack.forget_imports();
                             view.stack.clear_preview();
                             view.reload(cx);
+                        }
+                        Ok(StackOutcome::PullRequestUrl(url)) => {
+                            if is_browsable(&url) {
+                                cx.open_url(&url);
+                            } else {
+                                view.warn_stack(copy::STACK_OPEN_PR_FAILED, None, cx);
+                            }
                         }
                         Ok(StackOutcome::Done) => {
                             view.announce(copy::STACK_DONE, cx);

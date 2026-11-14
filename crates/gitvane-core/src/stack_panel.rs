@@ -2,17 +2,19 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackImportOutcome,
     StackImportPreview, StackListing, StackMergeDetection, StackMergeProviderHint, StackOperation,
-    StackPreview, StackReconciliation, StackRestorePoint, StackSubmissionPreview,
-    StackSubmissionPreviewRequest, StackSubmissionReceipt,
+    StackPreview, StackProviderBinding, StackReconciliation, StackRestorePoint,
+    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 
+use crate::provider_commands::change_request_browser_url_impl;
+use crate::provider_service::ProviderService;
 use crate::stack_commands::{
     self, ReparentStackPlan, STACK_SERVICES, STACK_UPSTREAM_MERGE_SCAN_LIMIT, StackExecutionScope,
 };
@@ -28,6 +30,7 @@ const STACK_IMPORT_READ: &str = "stack_import_read";
 const IMPORT_TOOLS: [ForeignStackTool; 3] =
     [ForeignStackTool::GhStack, ForeignStackTool::Graphite, ForeignStackTool::GitButler];
 const STACK_PANEL_JOB_KEY: &str = "gitvane-stack-panel";
+const PULL_REQUEST_ACCOUNT_MISSING: &str = "the stack pull request account is not connected";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackPanelData {
@@ -266,6 +269,48 @@ pub async fn adopt_candidate(
                 repo_path,
                 candidate_id,
                 None,
+                canonical,
+                &context,
+            )
+        })
+        .await
+}
+
+pub async fn pull_request_url(
+    provider: &ProviderService,
+    binding: StackProviderBinding,
+) -> Result<String> {
+    let listing = provider.accounts().await?;
+    let account = listing
+        .accounts
+        .into_iter()
+        .find(|account| {
+            account.kind == binding.provider && account.provider_account_id == binding.account_id
+        })
+        .ok_or_else(|| Error::Validation { reason: PULL_REQUEST_ACCOUNT_MISSING.to_owned() })?;
+    change_request_browser_url_impl(
+        provider,
+        account.connection_id,
+        binding.remote_repository_id,
+        binding.change_request_number,
+    )
+    .await
+}
+
+pub async fn update_stack(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack: Stack,
+) -> Result<Stack> {
+    let store = session.store();
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            stack_commands::update_stack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                stack,
                 canonical,
                 &context,
             )

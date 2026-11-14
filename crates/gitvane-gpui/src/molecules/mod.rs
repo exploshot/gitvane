@@ -31,6 +31,7 @@ mod inspection_row;
 mod inspector_field_row;
 mod issue_hovercard;
 mod issue_row;
+mod issue_text;
 mod managed_row;
 mod menu_row;
 mod message_card;
@@ -99,6 +100,7 @@ pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use inspector_field_row::inspector_field_row;
 pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use issue_row::{IssueMenu, issue_headings, issue_row};
+pub use issue_text::{issue_ranges, issue_text};
 pub use managed_row::managed_row;
 pub use menu_row::{ContextRequest, disabled_reason, menu_row, menu_separator, reason_menu_row};
 pub use message_card::{

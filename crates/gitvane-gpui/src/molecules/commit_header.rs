@@ -3,6 +3,7 @@ use gpui::{Div, FontWeight, div, px, relative, rgb};
 
 use super::commit_hash::{CommitHash, HashAction, commit_hash};
 use super::commit_identity::commit_identity;
+use super::issue_text::issue_text;
 use crate::copy;
 use crate::element_ids::{
     DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR, DETAIL_HEADER_SELECTOR,
@@ -16,6 +17,7 @@ pub struct CommitHeaderProps<'a> {
     pub copied: Option<&'a str>,
     pub on_reveal: &'a HashAction,
     pub on_copy: &'a HashAction,
+    pub issue_prefixes: &'a [String],
 }
 
 fn label(text: &'static str) -> Div {
@@ -79,7 +81,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                 .line_height(relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.text))
-                .child(header.summary.clone()),
+                .child(issue_text(header.summary.clone(), props.issue_prefixes)),
         )
         .child(div().mt(px(theme::DETAIL_SECTION_GAP_PX)).child(commit_identity(
             &header.author,

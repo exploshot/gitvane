@@ -161,6 +161,10 @@ pub fn graph_ref_worktree(path: &str) -> String {
     format!("Checked out in {path}")
 }
 
+pub fn graph_unlinked_worktrees(paths: &[String]) -> String {
+    format!("Also checked out in {}", paths.join(", "))
+}
+
 pub fn head_ref(name: &str) -> String {
     format!("HEAD \u{2192} {name}")
 }

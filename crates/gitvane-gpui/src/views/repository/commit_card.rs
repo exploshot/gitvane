@@ -5,8 +5,8 @@ use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEn
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardTimer, CommitCard, CommitCardView, SelectionGesture, TokenPointer, cursor_target,
-    scroll_into_view,
+    CardKey, CardMove, CardTimer, CommitCard, CommitCardView, GraphRowKey, SelectionGesture,
+    TokenPointer, cursor_target, scroll_into_view,
 };
 use crate::theme;
 
@@ -112,50 +112,62 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn cursor_index(&self) -> Option<usize> {
-        let sha = self.card.cursor().or(self.graph_selected.as_deref())?;
-        self.graph.commit_rank(sha, &self.graph_query)
+    fn cursor_row(&self) -> Option<usize> {
+        let id = self
+            .card
+            .cursor()
+            .or(self.graph_selected.as_deref())
+            .or_else(|| self.selected_worktree())?;
+        self.graph.row_display(id, &self.graph_query)
+    }
+
+    fn move_row_cursor(
+        &mut self,
+        movement: CardMove,
+        current: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let total = self.graph.match_count(&self.graph_query);
+        let Some(target) = cursor_target(movement, current, total) else {
+            return;
+        };
+        let Some(key) = self.graph.row_at(target, &self.graph_query) else {
+            return;
+        };
+        self.card.dismiss();
+        self.card.set_cursor(Some(key.id().to_owned()));
+        let viewport = f32::from(self.graph_scroll.bounds().size.height);
+        let offset = -f32::from(self.graph_scroll.offset().y);
+        let target_offset = scroll_into_view(target, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
+        self.graph_scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-target_offset)));
+        cx.notify();
     }
 
     pub(super) fn graph_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(key) = CardKey::of(&event.keystroke) else {
+        let current = self.cursor_row();
+        let focused = current.and_then(|row| self.graph.row_at(row, &self.graph_query));
+        if CardKey::focuses_refs(&event.keystroke) {
+            if let Some(GraphRowKey::Commit(sha)) = focused {
+                self.focus_refs(&sha, cx);
+            }
+            return;
+        }
+        let Some(key) = CardKey::of_row(&event.keystroke) else {
             return;
         };
-        let current = self.cursor_index();
-        let focused = current.and_then(|index| self.graph.sha_ranked(index, &self.graph_query));
-        let focused = focused.map(str::to_owned);
         match (key, focused) {
             (CardKey::Dismiss, _) => self.dismiss_commit_card(cx),
-            (CardKey::Open, Some(sha)) => {
-                self.pin_commit_card(sha, cx);
-            }
-            (CardKey::Select, Some(sha)) => {
+            (CardKey::Open, Some(GraphRowKey::Commit(sha))) => self.pin_commit_card(sha, cx),
+            (CardKey::Select, Some(GraphRowKey::Commit(sha))) => {
                 if let Some((_, parents)) = self.graph.locate(&sha) {
                     self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
             }
-            (CardKey::Move(movement), _) => {
-                let total = self.graph.commit_count(&self.graph_query);
-                let Some(target) = cursor_target(movement, current, total) else {
-                    return;
-                };
-                let Some(sha) = self.graph.sha_ranked(target, &self.graph_query).map(str::to_owned)
-                else {
-                    return;
-                };
-                let Some(row) = self.graph.display_index(&sha, &self.graph_query) else {
-                    return;
-                };
-                self.card.dismiss();
-                self.card.set_cursor(Some(sha));
-                let viewport = f32::from(self.graph_scroll.bounds().size.height);
-                let offset = -f32::from(self.graph_scroll.offset().y);
-                let target_offset =
-                    scroll_into_view(row, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
-                self.graph_scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-target_offset)));
-                cx.notify();
+            (CardKey::Select, Some(GraphRowKey::Worktree(path))) => {
+                self.select_worktree(&path, cx);
             }
-            (CardKey::Open | CardKey::Select, None) => {}
+            (CardKey::Move(movement), _) => self.move_row_cursor(movement, current, cx),
+            (CardKey::Open | CardKey::Select, _) => {}
         }
     }
 }

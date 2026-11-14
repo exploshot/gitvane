@@ -8,21 +8,22 @@ use gpui::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    ClickHandler, HoverHandler, MouseDownHandler, lane_canvas, pressable, ref_chip, ref_count_pill,
+    ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, icon_sized, lane_canvas,
+    pressable, ref_chip, ref_count_pill, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
     commit_overflow_id, commit_overflow_selector, commit_ref_chip_selector, commit_row_id,
-    commit_row_selector,
+    commit_row_selector, commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{CommitRowView, GraphColumn, GraphColumns, GraphHover, GraphRefView};
-use crate::molecules::{graph_cell, graph_row_states, popover_host};
+use crate::molecules::{graph_cell, graph_row_states, issue_text, popover_host};
 use crate::theme;
 
 pub struct CommitRowHandlers {
     pub select: ClickHandler,
-    pub overflow: ClickHandler,
+    pub menu: ClickHandler,
     pub hover: HoverHandler,
     pub context: MouseDownHandler,
     pub focus: HoverHandler,
@@ -34,23 +35,29 @@ fn chip(sha: &str, row: &GraphRefView) -> Div {
         .debug_selector(move || selector)
 }
 
-fn overflow_trigger(
+fn overflow_pill(sha: &str, hidden: usize) -> Div {
+    let selector = commit_overflow_selector(sha);
+    ref_count_pill(SharedString::from(copy::ref_overflow(hidden))).debug_selector(move || selector)
+}
+
+fn worktree_marker(sha: &str, paths: &[String]) -> Stateful<Div> {
+    div()
+        .id(commit_worktree_marker_id(sha))
+        .flex_none()
+        .child(icon_sized(IconName::FolderTree, IconSize::Chip, theme::palette().text_muted))
+        .tooltip(text_tooltip(copy::graph_unlinked_worktrees(paths)))
+}
+
+fn menu_trigger(
     sha: &str,
-    hidden: usize,
+    refs: Div,
     on_click: ClickHandler,
     on_hover: HoverHandler,
 ) -> Stateful<Div> {
-    let selector = commit_overflow_selector(sha);
-    pressable(
-        ref_count_pill(SharedString::from(copy::ref_overflow(hidden)))
-            .debug_selector(move || selector),
-        commit_overflow_id(sha),
-        true,
-        move |event, window, cx| {
-            cx.stop_propagation();
-            on_click(event, window, cx)
-        },
-    )
+    pressable(refs, commit_overflow_id(sha), true, move |event, window, cx| {
+        cx.stop_propagation();
+        on_click(event, window, cx)
+    })
     .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
 }
 
@@ -58,12 +65,9 @@ fn text_cell(cell: Div, size: f32, color: u32, text: impl Into<SharedString>) ->
     cell.truncate().text_size(px(size)).text_color(rgb(color)).child(text.into())
 }
 
-pub fn subject_text(cell: Div, summary: impl Into<SharedString>, selected: bool) -> Div {
+pub fn subject_text(cell: Div, summary: impl IntoElement, selected: bool) -> Div {
     let weight = if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
-    cell.truncate()
-        .text_size(px(theme::GRAPH_MESSAGE_TEXT_PX))
-        .font_weight(weight)
-        .child(summary.into())
+    cell.truncate().text_size(px(theme::GRAPH_MESSAGE_TEXT_PX)).font_weight(weight).child(summary)
 }
 
 pub fn author_text(cell: Div, author: impl Into<SharedString>) -> Div {
@@ -87,6 +91,7 @@ pub struct CommitRowState<'a> {
     pub member: bool,
     pub cursor: bool,
     pub now: i64,
+    pub issue_prefixes: &'a [String],
 }
 
 pub fn commit_row(
@@ -97,59 +102,67 @@ pub fn commit_row(
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { hover, selected, member, cursor, now } = state;
+    let CommitRowState { hover, selected, member, cursor, now, issue_prefixes } = state;
     let selector = commit_row_selector(&view.sha);
     let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
-    let overflow = (hidden > 0).then(|| {
+    let refs = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .overflow_hidden()
+        .children(shown)
+        .children((hidden > 0).then(|| overflow_pill(&view.sha, hidden)));
+    let refs = (!view.refs.is_empty()).then(|| {
         popover_host(
-            overflow_trigger(&view.sha, hidden, handlers.overflow, handlers.hover),
+            menu_trigger(&view.sha, refs, handlers.menu, handlers.hover),
             menu,
             Rc::new(Cell::new(Bounds::<Pixels>::default())),
             theme::GRAPH_MENU_WIDTH_PX,
         )
+        .flex_shrink_1()
+        .min_w_0()
     });
+    let marker = (!view.unlinked_worktrees.is_empty())
+        .then(|| worktree_marker(&view.sha, &view.unlinked_worktrees));
     let palette = theme::palette();
-    let base = div()
-        .debug_selector(move || selector)
-        .flex()
-        .items_center()
-        .size_full()
-        .on_mouse_down(MouseButton::Right, handlers.context)
-        .child(
-            graph_cell(columns, GraphColumn::Refs, true)
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    div().flex().items_center().gap_1().min_w_0().overflow_hidden().children(shown),
-                )
-                .children(overflow),
-        )
-        .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().child(lane_canvas(
-            rail,
-            columns.width(GraphColumn::Graph),
-            view.index,
-            hover.cloned(),
-        )))
-        .child(subject_text(
-            graph_cell(columns, GraphColumn::Message, true),
-            SharedString::from(view.summary.clone()),
-            selected,
-        ))
-        .child(author_text(
-            graph_cell(columns, GraphColumn::Author, true),
-            SharedString::from(view.author.clone()),
-        ))
-        .child(when_text(
-            graph_cell(columns, GraphColumn::When, true),
-            SharedString::from(relative_short(view.timestamp, now)),
-        ))
-        .child(sha_text(
-            graph_cell(columns, GraphColumn::Sha, true),
-            SharedString::from(view.short.clone()),
-            selected,
-        ));
+    let base =
+        div()
+            .debug_selector(move || selector)
+            .flex()
+            .items_center()
+            .size_full()
+            .on_mouse_down(MouseButton::Right, handlers.context)
+            .child(
+                graph_cell(columns, GraphColumn::Refs, true)
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(refs)
+                    .children(marker),
+            )
+            .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().child(
+                lane_canvas(rail, columns.width(GraphColumn::Graph), view.index, hover.cloned()),
+            ))
+            .child(subject_text(
+                graph_cell(columns, GraphColumn::Message, true),
+                issue_text(SharedString::from(view.summary.clone()), issue_prefixes),
+                selected,
+            ))
+            .child(author_text(
+                graph_cell(columns, GraphColumn::Author, true),
+                SharedString::from(view.author.clone()),
+            ))
+            .child(when_text(
+                graph_cell(columns, GraphColumn::When, true),
+                SharedString::from(relative_short(view.timestamp, now)),
+            ))
+            .child(sha_text(
+                graph_cell(columns, GraphColumn::Sha, true),
+                SharedString::from(view.short.clone()),
+                selected,
+            ));
     let select = handlers.select;
     let focus = handlers.focus;
     graph_row_states(

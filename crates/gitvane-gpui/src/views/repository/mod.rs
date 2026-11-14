@@ -4012,6 +4012,8 @@ impl RepositoryView {
                 card_copied: self.card.copied(),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),
+                open_pending: self.shown().mutating(),
+                issue_prefixes: self.settings.issue_prefixes(),
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,
@@ -4078,6 +4080,7 @@ impl RepositoryView {
                     scroll: &self.detail_scroll,
                     inspection_scroll: &self.inspection_scroll,
                     layout: &self.inspector,
+                    issue_prefixes: self.settings.issue_prefixes(),
                 },
                 &DetailActions { on_file, on_file_context, on_intent },
             )

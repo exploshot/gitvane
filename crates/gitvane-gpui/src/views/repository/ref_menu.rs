@@ -44,6 +44,13 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(super) fn focus_refs(&mut self, sha: &str, cx: &mut Context<Self>) {
+        if self.graph.refs_for(sha).is_empty() {
+            return;
+        }
+        self.toggle_menu(sha, cx);
+    }
+
     pub(super) fn close_ref_menu(&mut self, cx: &mut Context<Self>) {
         self.graph_menu_epoch += 1;
         self.graph_menu = None;

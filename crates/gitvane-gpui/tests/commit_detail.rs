@@ -522,6 +522,7 @@ impl Render for HeaderHost {
             copied: None,
             on_reveal: &action,
             on_copy: &action,
+            issue_prefixes: &[],
         })
     }
 }
@@ -570,6 +571,7 @@ impl Render for DetailHost {
                 scroll: &self.scroll,
                 inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
+                issue_prefixes: &[],
             },
             &actions,
         )

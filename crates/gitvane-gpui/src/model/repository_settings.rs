@@ -158,6 +158,7 @@ pub struct RepositorySettingsModel {
     accounts: Option<Vec<ProviderAccount>>,
     trackers: Vec<TrackerConnection>,
     bindings: Vec<RepositoryTrackerBinding>,
+    issue_prefixes: Vec<String>,
     grants: Option<Rc<[RepositoryGrantRow]>>,
     unreadable: usize,
     reported_unreadable: usize,
@@ -277,7 +278,13 @@ impl RepositorySettingsModel {
     }
 
     pub fn set_bindings(&mut self, bindings: Vec<RepositoryTrackerBinding>) {
+        self.issue_prefixes =
+            bindings.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
         self.bindings = bindings;
+    }
+
+    pub fn issue_prefixes(&self) -> &[String] {
+        &self.issue_prefixes
     }
 
     pub fn binding(&self, connection_id: &str) -> Option<&RepositoryTrackerBinding> {

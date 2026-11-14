@@ -244,6 +244,7 @@ pub struct LinkedView {
     pub freshness: FreshnessView,
     pub stale_remote: Option<String>,
     pub truncated: bool,
+    pub loading: bool,
 }
 
 impl LinkedView {
@@ -370,9 +371,12 @@ impl RepositoryPullRequestsModel {
     pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
         let changed = self.filter.state != state;
         self.filter.state = state;
-        if changed && matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_))) {
-            self.body = Some(RepositoryPullRequestsBody::Loading);
-            self.deselect();
+        if let (true, Some(RepositoryPullRequestsBody::Linked(view))) = (changed, &mut self.body) {
+            view.rows.clear();
+            view.truncated = false;
+            view.loading = true;
+            self.selected = None;
+            self.ci = None;
         }
         changed
     }
@@ -568,6 +572,7 @@ impl RepositoryPullRequestsModel {
             freshness: freshness_view(&linked.page.freshness),
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
             truncated: linked.page.truncated,
+            loading: false,
         }))
     }
 

@@ -305,7 +305,9 @@ fn linked(
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, on_action))
-        .child(if view.rows.is_empty() {
+        .child(if view.loading {
+            div()
+        } else if view.rows.is_empty() {
             let line = match filter.state {
                 PullRequestStateFilter::Open | PullRequestStateFilter::All => copy::REPO_PR_EMPTY,
                 PullRequestStateFilter::Closed | PullRequestStateFilter::Merged => {

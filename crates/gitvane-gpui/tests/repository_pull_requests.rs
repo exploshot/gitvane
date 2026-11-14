@@ -360,6 +360,9 @@ fn changing_the_state_pill_clears_rows_and_selection() {
     assert!(!model.set_state_filter(PullRequestStateFilter::Open));
     assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Linked(_))));
     assert!(model.set_state_filter(PullRequestStateFilter::Closed));
-    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Loading)));
+    assert!(matches!(
+        model.body(),
+        Some(RepositoryPullRequestsBody::Linked(view)) if view.rows.is_empty() && view.loading
+    ));
     assert_eq!(model.selected(), None);
 }

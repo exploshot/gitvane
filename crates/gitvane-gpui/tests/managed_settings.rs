@@ -877,7 +877,7 @@ fn agent_status(codex: Option<bool>, claude: Option<bool>, guest: bool) -> Agent
 }
 
 #[test]
-fn only_a_known_missing_agent_cli_is_disabled() {
+fn only_an_installed_agent_cli_is_enabled() {
     let agents_keys: Vec<&str> = SETTING_DESCRIPTORS
         .iter()
         .filter(|descriptor| descriptor.category == SettingCategory::Agents)

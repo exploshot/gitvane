@@ -138,13 +138,15 @@ fn number_control(
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
         ))
         .child(meta_text(bounds.range_label()))
-        .child(icon_button(
-            setting_default_id(key),
-            IconName::Undo2,
-            copy::SETTINGS_NUMBER_DEFAULT,
-            IconButtonKind::Compact { enabled: enabled && value != bounds.default },
-            set_click(&handlers.edit, key, SettingValue::Number(bounds.default)),
-        ))
+        .children((value != bounds.default).then(|| {
+            icon_button(
+                setting_default_id(key),
+                IconName::Undo2,
+                copy::SETTINGS_NUMBER_DEFAULT,
+                IconButtonKind::Compact { enabled },
+                set_click(&handlers.edit, key, SettingValue::Number(bounds.default)),
+            )
+        }))
 }
 
 fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {

@@ -9,7 +9,7 @@ use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_schema::{
-    SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
+    MICRO_VM_ONLY_KEYS, SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
 };
 use workspace_runtime::settings_document::{Origin, SettingDisplay, SettingRow, SettingsDocument};
 use workspace_runtime::signing_rows::SigningRow;
@@ -17,12 +17,6 @@ use workspace_runtime::signing_rows::SigningRow;
 pub const ACCENT_KEY: &str = "appearance.accent";
 pub const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
 pub const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
-const MICRO_VM_ONLY_KEYS: [&str; 4] = [
-    "sandboxing.networkPolicy",
-    "sandboxing.cpuCount",
-    "sandboxing.memoryBytes",
-    "sandboxing.outputBytes",
-];
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
 pub fn setting_enabled(key: &str, status: Option<&AgentSettingsStatus>) -> bool {

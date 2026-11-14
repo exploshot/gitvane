@@ -1356,7 +1356,7 @@ impl RepositoryView {
     }
 
     fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
-        self.dependencies.clear();
+        self.dependencies.set_commit(&new, std::slice::from_ref(&old));
         self.compare_file = None;
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
@@ -1371,6 +1371,7 @@ impl RepositoryView {
         };
         self.compare_file = Some(index);
         self.scroll_to_file(&title, cx);
+        self.select_dependency_file();
         cx.notify();
     }
 
@@ -1563,10 +1564,7 @@ impl RepositoryView {
         let title = file.title.clone();
         self.open_diff(cx);
         self.scroll_to_file(&title, cx);
-        self.dependencies.dismiss_detail();
-        if let Some(selected) = self.detail.selected_path() {
-            self.dependencies.focus_tokens(selected);
-        }
+        self.select_dependency_file();
         cx.notify();
     }
 
@@ -1609,8 +1607,8 @@ impl RepositoryView {
             DiffEffect::Applied => {
                 if slot == DiffSlot::History {
                     self.scroll_to_pending_file(cx);
-                    self.load_dependencies(cx);
                 }
+                self.load_dependencies(slot, cx);
                 self.load_images(generation, slot, cx);
                 if slot == DiffSlot::History {
                     self.show_untracked_when_tracked_empty(cx);
@@ -3339,7 +3337,7 @@ impl RepositoryView {
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.less_all_context(cx)))
         };
         let on_token = self.dependency_token_hover(cx);
-        let dependency_card = history.then(|| self.dependency_card_host(cx)).flatten();
+        let dependency_card = self.dependency_card_host(cx);
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.shown_diff(),
@@ -3353,8 +3351,10 @@ impl RepositoryView {
                 on_edit: on_edit.as_ref(),
                 on_context: &on_context,
                 on_less_all: &on_less_all,
-                dependencies: history
-                    .then_some(DependencyLens { model: &self.dependencies, on_token: &on_token }),
+                dependencies: Some(DependencyLens {
+                    model: &self.dependencies,
+                    on_token: &on_token,
+                }),
             },
             &on_layout,
         )
@@ -3382,13 +3382,12 @@ impl RepositoryView {
                 })
             }
             _ => {
-                let banner = history.then(|| self.dependency_banner(cx)).flatten();
-                let comparing = self.diff.subject().is_some()
-                    && self.diff.subject() == self.compare_subject.as_deref();
-                let files = (history && comparing && self.diff.status() == DiffStatus::Ready)
-                    .then(|| self.compare_file_selector(cx));
+                let banner = self.dependency_banner(cx);
+                let files =
+                    (history && self.comparing() && self.diff.status() == DiffStatus::Ready)
+                        .then(|| self.compare_file_selector(cx));
                 let stash_tabs = history.then(|| self.stash_part_tabs(cx)).flatten();
-                let detail_pane = history.then(|| self.dependency_detail_pane(cx)).flatten();
+                let detail_pane = self.dependency_detail_pane(cx);
                 if banner.is_none()
                     && files.is_none()
                     && stash_tabs.is_none()

@@ -35,6 +35,7 @@ impl RepositoryView {
 
     pub(super) fn close_local_review(&mut self) {
         self.review_diff.reset();
+        self.dependencies.clear();
         self.local_review.close();
     }
 
@@ -43,6 +44,8 @@ impl RepositoryView {
             return;
         };
         self.local_review.select_file(None);
+        self.dependencies
+            .set_commit(record.head_oid.as_str(), &[record.base_oid.as_str().to_owned()]);
         let subject = record.title.clone();
         let loading = self.runtime.local_review_diff(self.path.clone(), record);
         self.load_diff_with(&subject, loading, DiffSlot::Review, cx);
@@ -57,6 +60,7 @@ impl RepositoryView {
         self.local_review.select_file(Some(index));
         self.open_diff(cx);
         self.scroll_to_file(&title, cx);
+        self.select_dependency_file();
     }
 
     fn reload_local_review(&mut self, cx: &mut Context<Self>) {

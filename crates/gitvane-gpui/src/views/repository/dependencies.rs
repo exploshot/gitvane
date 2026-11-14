@@ -17,11 +17,34 @@ use crate::organisms::{dependency_banner, dependency_detail_pane};
 use crate::runtime::DependencyDetailRequest;
 use crate::theme;
 
-use super::{RepositoryEvent, RepositoryView};
+use super::{DiffSlot, RepositoryEvent, RepositoryView};
 
 impl RepositoryView {
-    pub(super) fn load_dependencies(&mut self, cx: &mut Context<Self>) {
-        let Some(load) = self.dependencies.begin(&self.diff.new_paths()) else {
+    pub(super) fn comparing(&self) -> bool {
+        self.diff.subject().is_some() && self.diff.subject() == self.compare_subject.as_deref()
+    }
+
+    fn dependency_path(&self) -> Option<&str> {
+        match self.shown_slot() {
+            DiffSlot::Review => self.review_diff.new_path(self.local_review.selected_file()?),
+            DiffSlot::History if self.comparing() => self.diff.new_path(self.compare_file?),
+            DiffSlot::History => self.detail.selected_path(),
+        }
+    }
+
+    fn focus_dependency_tokens(&mut self) {
+        if let Some(path) = self.dependency_path().map(str::to_owned) {
+            self.dependencies.focus_tokens(&path);
+        }
+    }
+
+    pub(super) fn select_dependency_file(&mut self) {
+        self.dependencies.dismiss_detail();
+        self.focus_dependency_tokens();
+    }
+
+    pub(super) fn load_dependencies(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        let Some(load) = self.dependencies.begin(&self.slot_diff(slot).new_paths()) else {
             return;
         };
         let reading =
@@ -48,10 +71,9 @@ impl RepositoryView {
         match outcome {
             Ok(summary) => {
                 if self.dependencies.apply(generation, summary) {
-                    if let Some(selected) = self.detail.selected_path() {
-                        self.dependencies.focus_tokens(selected);
-                    }
-                    self.report_dependency_failure(cx);
+                    self.focus_dependency_tokens();
+                    let reasons = self.dependencies.take_failure_report();
+                    self.report_dependency_failure(reasons, cx);
                 }
             }
             Err(error) => {
@@ -63,8 +85,8 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn report_dependency_failure(&mut self, cx: &mut Context<Self>) {
-        let Some(reasons) = self.dependencies.take_failure_report() else {
+    fn report_dependency_failure(&mut self, reasons: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let Some(reasons) = reasons else {
             return;
         };
         let detail = (!reasons.is_empty()).then(|| reasons.join("\n"));
@@ -79,19 +101,20 @@ impl RepositoryView {
     }
 
     pub(super) fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let selected = self.detail.selected_path()?;
+        let selected = self.dependency_path()?;
         let view = self.dependencies.view(selected)?;
-        Some(dependency_banner(&view, &self.dependency_handler(cx)))
+        let history = self.shown_slot() == DiffSlot::History;
+        Some(dependency_banner(&view, history, &self.dependency_handler(cx)))
     }
 
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let selected = self.detail.selected_path()?;
+        let selected = self.dependency_path()?;
         let view = self.dependencies.detail_view(selected)?;
         Some(dependency_detail_pane(&view, &self.dependency_handler(cx)))
     }
 
     fn open_dependency_detail(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(selected) = self.detail.selected_path().map(str::to_owned) else {
+        let Some(selected) = self.dependency_path().map(str::to_owned) else {
             return;
         };
         self.dismiss_dependency_card();
@@ -150,7 +173,7 @@ impl RepositoryView {
         match action {
             DependencyAction::CloseDetail => self.dependencies.dismiss_detail(),
             DependencyAction::Refresh => {
-                let Some(selected) = self.detail.selected_path() else {
+                let Some(selected) = self.dependency_path() else {
                     return;
                 };
                 let scan = self.dependencies.scanned(selected);
@@ -164,7 +187,7 @@ impl RepositoryView {
     }
 
     fn load_dependency_detail(&mut self, scan: bool, cx: &mut Context<Self>) {
-        let Some(manifest) = self.detail.selected_path().map(str::to_owned) else {
+        let Some(manifest) = self.dependency_path().map(str::to_owned) else {
             return;
         };
         let Some(load) = self.dependencies.begin_detail(&manifest) else {
@@ -205,7 +228,10 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(detail) => self.dependencies.apply_detail(generation, scan, detail),
+            Ok(detail) => {
+                let reasons = self.dependencies.apply_detail(generation, scan, detail);
+                self.report_dependency_failure(reasons, cx);
+            }
             Err(error) => {
                 if self.dependencies.fail_detail(manifest, generation) {
                     self.report_operation_error(copy::DEPENDENCY_DETAIL_FAILED, &error, cx);
@@ -245,14 +271,16 @@ impl RepositoryView {
                     };
                     self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
                 }
-                let selected =
-                    self.detail.selected_path().filter(|path| self.dependencies.tracked(path));
-                let scan = selected.is_some_and(|path| self.dependencies.scanned(path));
-                self.dependencies.retain_slot(selected);
+                let selected = self
+                    .dependency_path()
+                    .filter(|path| self.dependencies.tracked(path))
+                    .map(str::to_owned);
+                let scan = selected.as_deref().is_some_and(|path| self.dependencies.scanned(path));
+                self.dependencies.retain_slot(selected.as_deref());
                 if selected.is_some() {
                     self.load_dependency_detail(scan, cx);
                 }
-                self.load_dependencies(cx);
+                self.load_dependencies(self.shown_slot(), cx);
             }
             Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
         }

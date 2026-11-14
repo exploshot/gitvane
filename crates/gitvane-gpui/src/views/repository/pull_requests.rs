@@ -275,6 +275,11 @@ impl RepositoryView {
                     cx.notify();
                 }
                 KEY_ESCAPE => self.show_history(cx),
+                KEY_ENTER => {
+                    if let Some(target) = self.repository_pull_requests.selected_review_target() {
+                        cx.emit(RepositoryEvent::OpenReview(target));
+                    }
+                }
                 KEY_UP | KEY_DOWN => {
                     let forward = event.keystroke.key == KEY_DOWN;
                     if let Some((repository, number)) =

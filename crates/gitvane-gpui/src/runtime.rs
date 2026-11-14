@@ -20,7 +20,7 @@ use gitvane_core::provider_commands::{
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
-    sync_repository_pull_requests,
+    resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
@@ -605,12 +605,9 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let RepositoryPullRequests::Linked(linked) =
-                load_repository_pull_requests(&environment, path, Some(PrQueryState::Open)).await?
-            else {
+            let Some(repository) = resolve_linked_repository(&environment, path).await? else {
                 return Ok(None);
             };
-            let repository = linked.repository;
             let page = list_provider_issues_impl(
                 environment.provider().as_ref(),
                 repository.clone(),

@@ -7,7 +7,7 @@ use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::{
     CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkResolution,
-    LinkedProviderRepository, StaleRemoteUrl,
+    LinkedProviderRepository, MappedProviderRepository, StaleRemoteUrl,
 };
 use workspace_runtime::blocking::run_blocking;
 
@@ -143,17 +143,23 @@ async fn list_linked(
     .await
 }
 
-async fn link_connected(
+enum Resolved {
+    Settled(RepositoryPullRequests),
+    Connected(MappedProviderRepository),
+}
+
+async fn map_connected(
     environment: &ProviderEnvironment,
     linked: LinkedProviderRepository,
     linked_remote_id: Option<String>,
-    state: Option<PrQueryState>,
-) -> Result<RepositoryPullRequests> {
+) -> Result<Resolved> {
     let listing = environment.provider().accounts().await?;
     let Some(account) =
         listing.accounts.iter().find(|view| view.provider_account_id == linked.provider_account_id)
     else {
-        return Ok(RepositoryPullRequests::NotLinked(NotLinkedReason::UnconnectedAccount));
+        return Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(
+            NotLinkedReason::UnconnectedAccount,
+        )));
     };
     let mapped = map_linked_provider_repository_impl(
         environment.provider().as_ref(),
@@ -166,12 +172,7 @@ async fn link_connected(
         },
     )
     .await?;
-    let page = list_linked(environment, &mapped.repository, state).await?;
-    Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
-        repository: mapped.repository,
-        stale_remote_url: mapped.stale_remote_url,
-        page,
-    })))
+    Ok(Resolved::Connected(mapped))
 }
 
 pub fn candidate_not_visible(error: &Error) -> bool {
@@ -277,24 +278,51 @@ async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Disc
     Ok(Discovery { resolution, unchecked_candidates })
 }
 
-async fn resolve(
-    environment: &ProviderEnvironment,
-    path: PathBuf,
-    state: Option<PrQueryState>,
-) -> Result<RepositoryPullRequests> {
+async fn resolve(environment: &ProviderEnvironment, path: PathBuf) -> Result<Resolved> {
     let discovery = discover(environment, &path).await?;
     match plan_link(discovery.resolution) {
         LinkPlan::NotLinked(NotLinkedReason::UnverifiedCandidate)
             if discovery.unchecked_candidates =>
         {
-            Ok(RepositoryPullRequests::NotLinked(NotLinkedReason::SignInRequired))
+            Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(
+                NotLinkedReason::SignInRequired,
+            )))
         }
-        LinkPlan::NotLinked(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
-        LinkPlan::Local => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
-        LinkPlan::Ambiguous(candidates) => Ok(RepositoryPullRequests::Ambiguous(candidates)),
+        LinkPlan::NotLinked(reason) => {
+            Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(reason)))
+        }
+        LinkPlan::Local => {
+            Ok(Resolved::Settled(RepositoryPullRequests::Local(list_local(path).await?)))
+        }
+        LinkPlan::Ambiguous(candidates) => {
+            Ok(Resolved::Settled(RepositoryPullRequests::Ambiguous(candidates)))
+        }
         LinkPlan::Connect { repository, linked_remote_id } => {
-            link_connected(environment, repository, linked_remote_id, state).await
+            map_connected(environment, repository, linked_remote_id).await
         }
+    }
+}
+
+async fn resolve_or_unavailable(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<Resolved> {
+    match resolve(environment, path).await {
+        Err(error) => match unavailable_reason(&error) {
+            Some(reason) => Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(reason))),
+            None => Err(error),
+        },
+        resolved => resolved,
+    }
+}
+
+pub async fn resolve_linked_repository(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<Option<ProviderRepository>> {
+    match resolve_or_unavailable(environment, path).await? {
+        Resolved::Connected(mapped) => Ok(Some(mapped.repository)),
+        Resolved::Settled(_) => Ok(None),
     }
 }
 
@@ -303,12 +331,16 @@ pub async fn load_repository_pull_requests(
     path: PathBuf,
     state: Option<PrQueryState>,
 ) -> Result<RepositoryPullRequests> {
-    match resolve(environment, path, state).await {
-        Err(error) => match unavailable_reason(&error) {
-            Some(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
-            None => Err(error),
-        },
-        loaded => loaded,
+    match resolve_or_unavailable(environment, path).await? {
+        Resolved::Settled(settled) => Ok(settled),
+        Resolved::Connected(mapped) => {
+            let page = list_linked(environment, &mapped.repository, state).await?;
+            Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
+                repository: mapped.repository,
+                stale_remote_url: mapped.stale_remote_url,
+                page,
+            })))
+        }
     }
 }
 

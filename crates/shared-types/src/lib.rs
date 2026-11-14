@@ -121,7 +121,8 @@ pub use local_review::{
     LocalPullRequestListOutcome, LocalPullRequestOpenOutcome, LocalPullRequestProjection,
     LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestRevisionOid,
     LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
-    OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+    LocalReviewUnreadableCause, OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome,
+    ReadLocalPullRequestDiffRequest,
 };
 pub use local_review_threads::{
     CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalReviewAnchorOutcome,

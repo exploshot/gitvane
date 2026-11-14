@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{MicroVmSessionId, TeardownResidue};
 use shared_types::LocalCheckStatus;
-use shared_types::local_review::*;
+use shared_types::local_review::{LocalReviewUnreadableCause as Cause, *};
 use shared_types::{DiffContext, DiffFile, DiffFileStatus, DiffTarget};
 
 const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -89,7 +89,7 @@ fn every_projection_outcome_and_refusal_variant_round_trips() {
         LocalPullRequestOpenOutcome::Found { record: record(LocalPullRequestState::Closed) },
         LocalPullRequestOpenOutcome::Missing,
         LocalPullRequestOpenOutcome::Refused {
-            reason: LocalPullRequestReadRefusal::Corrupt { cause: "bad".into() },
+            reason: LocalPullRequestReadRefusal::Corrupt { cause: Cause::Manifest },
         },
     ] {
         round_trip(value);
@@ -116,7 +116,7 @@ fn every_projection_outcome_and_refusal_variant_round_trips() {
         LocalPullRequestAdvanceOutcome::Refused { reason: LocalPullRequestAdvanceRefusal::Busy },
         LocalPullRequestAdvanceOutcome::Refused { reason: LocalPullRequestAdvanceRefusal::Missing },
         LocalPullRequestAdvanceOutcome::Refused {
-            reason: LocalPullRequestAdvanceRefusal::Corrupt { cause: "bad".into() },
+            reason: LocalPullRequestAdvanceRefusal::Corrupt { cause: Cause::Manifest },
         },
     ] {
         round_trip(value);
@@ -171,7 +171,7 @@ fn tagged_variants_reject_unknown_tags_and_payload_fields() {
             "advance",
             json!({"kind":"Changed","data":{"expected_revision_oid":"x","observed_revision_oid":null}}),
         ),
-        ("read", json!({"kind":"Corrupt","data":{"cause":"x"}})),
+        ("read", json!({"kind":"Corrupt","data":{"cause":"manifest"}})),
     ];
     assert!(!cases.is_empty());
     for (name, value) in cases {
@@ -298,7 +298,7 @@ fn diff_outcomes_round_trip_and_preserve_authoritative_record() {
         },
         ReadLocalPullRequestDiffOutcome::Refused { reason: LocalPullRequestDiffRefusal::Missing },
         ReadLocalPullRequestDiffOutcome::Refused {
-            reason: LocalPullRequestDiffRefusal::Corrupt { cause: "bad".into() },
+            reason: LocalPullRequestDiffRefusal::Corrupt { cause: Cause::Manifest },
         },
     ] {
         let json = serde_json::to_value(&value).expect("serialize diff outcome");
@@ -333,7 +333,7 @@ fn diff_wire_variants_reject_unknown_tags_and_fields() {
     let refusals = [
         json!({"kind":"Changed","data":{"expected_revision_oid":"expected","observed_revision_oid":"observed"}}),
         json!({"kind":"Missing"}),
-        json!({"kind":"Corrupt","data":{"cause":"bad"}}),
+        json!({"kind":"Corrupt","data":{"cause":"manifest"}}),
     ];
     assert!(!refusals.is_empty());
     for refusal in refusals {

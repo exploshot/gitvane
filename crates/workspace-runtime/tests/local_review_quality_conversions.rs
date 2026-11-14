@@ -9,7 +9,7 @@ use shared_types::{
     LocalPullRequestRevisionOid, LocalPullRequestSource, LocalPullRequestState as DtoState,
     LocalRepositoryIdentity, LocalReviewAnchorOutcome as DtoAnchorOutcome,
     LocalReviewAuthor as DtoAuthor, LocalReviewComment as DtoComment, LocalReviewThread,
-    LocalReviewThreadRefusal as DtoThreadRefusal, ReviewAnchor,
+    LocalReviewThreadRefusal as DtoThreadRefusal, LocalReviewUnreadableCause, ReviewAnchor,
 };
 use workspace_runtime::local_review_quality::{record, source, thread, thread_refusal};
 
@@ -192,6 +192,6 @@ fn thread_refusal_projects_all_variants() {
     assert_eq!(thread_refusal(EngineThreadRefusal::Busy), DtoThreadRefusal::Busy);
     assert_eq!(
         thread_refusal(EngineThreadRefusal::Corrupt(LocalPullRequestCorruption::UnsupportedState)),
-        DtoThreadRefusal::Corrupt { cause: "UnsupportedState".to_owned() }
+        DtoThreadRefusal::Corrupt { cause: LocalReviewUnreadableCause::Manifest }
     );
 }

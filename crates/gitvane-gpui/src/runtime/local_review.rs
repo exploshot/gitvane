@@ -15,18 +15,16 @@ use shared_types::{
     LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal, LocalPullRequestId,
     LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
     LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
-    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome,
-    ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
-    RunLocalChecksRequest,
+    LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
+    ReadLocalPullRequestDiffOutcome, ReplyLocalReviewThreadRequest,
+    ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
 };
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCancel};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
-use workspace_runtime::local_review_quality::{
-    self, LocalReviewSnapshotRead, LocalReviewUnreadableCause,
-};
+use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
 
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;

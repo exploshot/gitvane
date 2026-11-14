@@ -16,7 +16,8 @@ use shared_types::{
     LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
     LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
     LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
-    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, MergeLocalPullRequestOutcome,
+    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
+    LocalReviewUnreadableCause as Cause, MergeLocalPullRequestOutcome,
     MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
     ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
     RunLocalChecksRequest,
@@ -215,26 +216,24 @@ where
             Ok(LocalPullRequestAdvanceOutcome::Advanced { record, projection })
         }
         git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
+            use git_engine::LocalPullRequestAdvanceRefusal as Engine;
             let reason = match reason {
-                git_engine::LocalPullRequestAdvanceRefusal::Changed {
-                    expected_revision_oid,
-                    observed_revision_oid,
-                } => LocalPullRequestAdvanceRefusal::Changed {
-                    expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
-                    observed_revision_oid: observed_revision_oid
-                        .map(LocalPullRequestRevisionOid::new),
-                },
-                git_engine::LocalPullRequestAdvanceRefusal::Busy => {
-                    LocalPullRequestAdvanceRefusal::Busy
+                Engine::Changed { expected_revision_oid, observed_revision_oid } => {
+                    LocalPullRequestAdvanceRefusal::Changed {
+                        expected_revision_oid: LocalPullRequestRevisionOid::new(
+                            expected_revision_oid,
+                        ),
+                        observed_revision_oid: observed_revision_oid
+                            .map(LocalPullRequestRevisionOid::new),
+                    }
                 }
-                git_engine::LocalPullRequestAdvanceRefusal::Missing => {
-                    LocalPullRequestAdvanceRefusal::Missing
-                }
-                git_engine::LocalPullRequestAdvanceRefusal::RevisionExhausted => {
+                Engine::Busy => LocalPullRequestAdvanceRefusal::Busy,
+                Engine::Missing => LocalPullRequestAdvanceRefusal::Missing,
+                Engine::RevisionExhausted => {
                     return Err(Error::Validation { reason: REVISION_EXHAUSTED.to_owned() });
                 }
-                git_engine::LocalPullRequestAdvanceRefusal::Corrupt(cause) => {
-                    LocalPullRequestAdvanceRefusal::Corrupt { cause: format!("{cause:?}") }
+                Engine::Corrupt(cause) => {
+                    LocalPullRequestAdvanceRefusal::Corrupt { cause: corruption_cause(cause) }
                 }
             };
             Ok(LocalPullRequestAdvanceOutcome::Refused { reason })
@@ -257,7 +256,7 @@ pub fn diff(
         }
         git_engine::OpenLocalPullRequestOutcome::Refused(value) => {
             Ok(ReadLocalPullRequestDiffOutcome::Refused {
-                reason: LocalPullRequestDiffRefusal::Corrupt { cause: format!("{value:?}") },
+                reason: LocalPullRequestDiffRefusal::Corrupt { cause: read_refusal_cause(value) },
             })
         }
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
@@ -282,15 +281,32 @@ pub fn diff(
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LocalReviewUnreadableCause {
-    NamespaceLimit,
-    Reference,
-    Object,
-    Manifest,
-    Revision,
-    ComparisonCommit,
+pub fn corruption_cause(corruption: git_engine::LocalPullRequestCorruption) -> Cause {
+    use git_engine::LocalPullRequestCorruption as Corruption;
+    match corruption {
+        Corruption::MalformedReference { .. }
+        | Corruption::SymbolicReference { .. }
+        | Corruption::MissingTarget { .. } => Cause::Reference,
+        Corruption::MissingObject { .. }
+        | Corruption::WrongObjectKind { .. }
+        | Corruption::ObjectTooLarge { .. }
+        | Corruption::InvalidTreeShape => Cause::Object,
+        Corruption::InvalidManifest
+        | Corruption::UnsupportedSchema { .. }
+        | Corruption::UnsupportedState
+        | Corruption::InconsistentId
+        | Corruption::InconsistentPredecessor => Cause::Manifest,
+        Corruption::BrokenParentLayout => Cause::Revision,
+        Corruption::MissingComparisonCommit { .. } => Cause::ComparisonCommit,
+    }
+}
+
+pub fn read_refusal_cause(refusal: git_engine::LocalPullRequestReadRefusal) -> Cause {
+    use git_engine::LocalPullRequestReadRefusal as Refusal;
+    match refusal {
+        Refusal::NamespaceLimit { .. } => Cause::NamespaceLimit,
+        Refusal::Corrupt(corruption) => corruption_cause(corruption),
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -303,7 +319,7 @@ pub enum LocalReviewUnreadableCause {
 pub enum LocalReviewSnapshotRead {
     Found { record: Box<LocalPullRequestRecord>, threads: LocalReviewThreadListOutcome },
     Missing,
-    Unreadable { cause: LocalReviewUnreadableCause },
+    Unreadable { cause: Cause },
 }
 
 pub fn read_snapshot(path: &Path, id: &LocalPullRequestId) -> Result<LocalReviewSnapshotRead> {
@@ -311,31 +327,7 @@ pub fn read_snapshot(path: &Path, id: &LocalPullRequestId) -> Result<LocalReview
     match git_engine::open_local_pull_request(path_str(path)?, &engine_id)? {
         git_engine::OpenLocalPullRequestOutcome::Missing => Ok(LocalReviewSnapshotRead::Missing),
         git_engine::OpenLocalPullRequestOutcome::Refused(refusal) => {
-            use git_engine::LocalPullRequestCorruption as Corruption;
-            let cause = match refusal {
-                git_engine::LocalPullRequestReadRefusal::NamespaceLimit { .. } => {
-                    LocalReviewUnreadableCause::NamespaceLimit
-                }
-                git_engine::LocalPullRequestReadRefusal::Corrupt(corruption) => match corruption {
-                    Corruption::MalformedReference { .. }
-                    | Corruption::SymbolicReference { .. }
-                    | Corruption::MissingTarget { .. } => LocalReviewUnreadableCause::Reference,
-                    Corruption::MissingObject { .. }
-                    | Corruption::WrongObjectKind { .. }
-                    | Corruption::ObjectTooLarge { .. }
-                    | Corruption::InvalidTreeShape => LocalReviewUnreadableCause::Object,
-                    Corruption::InvalidManifest
-                    | Corruption::UnsupportedSchema { .. }
-                    | Corruption::UnsupportedState
-                    | Corruption::InconsistentId
-                    | Corruption::InconsistentPredecessor => LocalReviewUnreadableCause::Manifest,
-                    Corruption::BrokenParentLayout => LocalReviewUnreadableCause::Revision,
-                    Corruption::MissingComparisonCommit { .. } => {
-                        LocalReviewUnreadableCause::ComparisonCommit
-                    }
-                },
-            };
-            Ok(LocalReviewSnapshotRead::Unreadable { cause })
+            Ok(LocalReviewSnapshotRead::Unreadable { cause: read_refusal_cause(refusal) })
         }
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
             let record = record(identity(path)?, &value);
@@ -412,44 +404,28 @@ pub fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
 }
 
 pub fn thread_refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalReviewThreadRefusal {
+    use git_engine::LocalReviewThreadRefusal as Engine;
     match value {
-        git_engine::LocalReviewThreadRefusal::Changed {
-            expected_revision_oid,
-            observed_revision_oid,
-        } => LocalReviewThreadRefusal::Changed {
-            expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
-            observed_revision_oid: observed_revision_oid.map(LocalPullRequestRevisionOid::new),
-        },
-        git_engine::LocalReviewThreadRefusal::PullRequestMissing => {
-            LocalReviewThreadRefusal::PullRequestMissing
+        Engine::Changed { expected_revision_oid, observed_revision_oid } => {
+            LocalReviewThreadRefusal::Changed {
+                expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
+                observed_revision_oid: observed_revision_oid.map(LocalPullRequestRevisionOid::new),
+            }
         }
-        git_engine::LocalReviewThreadRefusal::PullRequestNotOpen => {
-            LocalReviewThreadRefusal::PullRequestNotOpen
-        }
-        git_engine::LocalReviewThreadRefusal::ThreadMissing => {
-            LocalReviewThreadRefusal::ThreadMissing
-        }
-        git_engine::LocalReviewThreadRefusal::DuplicateThread => {
-            LocalReviewThreadRefusal::DuplicateThread
-        }
-        git_engine::LocalReviewThreadRefusal::DuplicateComment => {
-            LocalReviewThreadRefusal::DuplicateComment
-        }
-        git_engine::LocalReviewThreadRefusal::ThreadLimit { max } => {
-            LocalReviewThreadRefusal::ThreadLimit { max: max as u64 }
-        }
-        git_engine::LocalReviewThreadRefusal::CommentLimit { max } => {
-            LocalReviewThreadRefusal::CommentLimit { max: max as u64 }
-        }
-        git_engine::LocalReviewThreadRefusal::BodyTooLarge { max_bytes } => {
+        Engine::PullRequestMissing => LocalReviewThreadRefusal::PullRequestMissing,
+        Engine::PullRequestNotOpen => LocalReviewThreadRefusal::PullRequestNotOpen,
+        Engine::ThreadMissing => LocalReviewThreadRefusal::ThreadMissing,
+        Engine::DuplicateThread => LocalReviewThreadRefusal::DuplicateThread,
+        Engine::DuplicateComment => LocalReviewThreadRefusal::DuplicateComment,
+        Engine::ThreadLimit { max } => LocalReviewThreadRefusal::ThreadLimit { max: max as u64 },
+        Engine::CommentLimit { max } => LocalReviewThreadRefusal::CommentLimit { max: max as u64 },
+        Engine::BodyTooLarge { max_bytes } => {
             LocalReviewThreadRefusal::BodyTooLarge { max_bytes: max_bytes as u64 }
         }
-        git_engine::LocalReviewThreadRefusal::AnchorOutsideDiff => {
-            LocalReviewThreadRefusal::AnchorOutsideDiff
-        }
-        git_engine::LocalReviewThreadRefusal::Busy => LocalReviewThreadRefusal::Busy,
-        git_engine::LocalReviewThreadRefusal::Corrupt(cause) => {
-            LocalReviewThreadRefusal::Corrupt { cause: format!("{cause:?}") }
+        Engine::AnchorOutsideDiff => LocalReviewThreadRefusal::AnchorOutsideDiff,
+        Engine::Busy => LocalReviewThreadRefusal::Busy,
+        Engine::Corrupt(cause) => {
+            LocalReviewThreadRefusal::Corrupt { cause: corruption_cause(cause) }
         }
     }
 }
@@ -790,12 +766,11 @@ pub async fn run_checks_with_gate(
 pub fn local_check_refusal(
     refusal: git_engine::LocalPullRequestReadRefusal,
 ) -> Result<LocalCheckRunRefusal> {
+    use git_engine::LocalPullRequestReadRefusal as Refusal;
     match refusal {
-        git_engine::LocalPullRequestReadRefusal::NamespaceLimit { .. } => {
-            Ok(LocalCheckRunRefusal::NotOpen)
-        }
-        git_engine::LocalPullRequestReadRefusal::Corrupt(cause) => {
-            Err(Error::Validation { reason: format!("{CORRUPT_LOCAL_PULL_REQUEST}: {cause:?}") })
+        Refusal::NamespaceLimit { .. } => Ok(LocalCheckRunRefusal::NotOpen),
+        Refusal::Corrupt(_) => {
+            Err(Error::Validation { reason: CORRUPT_LOCAL_PULL_REQUEST.to_owned() })
         }
     }
 }

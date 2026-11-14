@@ -40,13 +40,13 @@ pub const LOCAL_REVIEW_UNREADABLE_NAMESPACE_LIMIT: &str =
 pub const LOCAL_REVIEW_UNREADABLE_REFERENCE: &str =
     "The local pull request reference is malformed or missing.";
 pub const LOCAL_REVIEW_UNREADABLE_OBJECT: &str =
-    "The local pull request stored data is missing or invalid.";
+    "The local pull request's stored data is missing or invalid.";
 pub const LOCAL_REVIEW_UNREADABLE_MANIFEST: &str =
     "The local pull request record is invalid or from an unsupported version.";
 pub const LOCAL_REVIEW_UNREADABLE_REVISION: &str =
     "The local pull request revision history is broken.";
 pub const LOCAL_REVIEW_UNREADABLE_COMPARISON: &str =
-    "The local pull request comparison commit is missing.";
+    "The commit this pull request compares against is missing.";
 pub const LOCAL_REVIEW_LOAD_FAILED: &str = "The local review could not be loaded";
 pub const LOCAL_REVIEW_ADVANCE_FAILED: &str = "The pull request head could not be advanced";
 pub const LOCAL_REVIEW_CHECKS_FAILED: &str = "The checks could not be run";

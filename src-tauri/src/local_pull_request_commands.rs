@@ -20,6 +20,7 @@ use crate::local_command_support::{
     CLOCK_UNREPRESENTABLE, repository_identity, store, unix_timestamp_secs,
 };
 use gitvane_core::stack_journal::block_on;
+use workspace_runtime::local_review_quality::corruption_cause;
 
 trait LocalPullRequestProjectionWriter: Send + Sync {
     fn upsert(&self, projection: store::LocalPullRequestProjectionRecord) -> Result<(), Error>;
@@ -88,7 +89,7 @@ fn read_refusal(value: git_engine::LocalPullRequestReadRefusal) -> LocalPullRequ
             }
         }
         git_engine::LocalPullRequestReadRefusal::Corrupt(cause) => {
-            LocalPullRequestReadRefusal::Corrupt { cause: format!("{cause:?}") }
+            LocalPullRequestReadRefusal::Corrupt { cause: corruption_cause(cause) }
         }
     }
 }

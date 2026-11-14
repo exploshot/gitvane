@@ -2209,6 +2209,9 @@ impl<'ast> Visit<'ast> for EngineScan {
         if shadows_core_engine(&item.tree) {
             self.engine_sites += 1;
         }
+        if matches!(&item.tree, syn::UseTree::Path(path) if path.ident == GIT_ENGINE) {
+            self.engine_sites += 1;
+        }
         syn::visit::visit_item_use(self, item);
     }
 

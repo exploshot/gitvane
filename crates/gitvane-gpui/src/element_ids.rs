@@ -1519,6 +1519,14 @@ pub const STACK_REPARENT_ID: &str = "stack-reparent";
 pub const STACK_DISMISS_UPSTREAM_ID: &str = "stack-dismiss-upstream";
 pub const STACK_UPSTREAM_SELECTOR: &str = "stack-upstream";
 pub const STACK_UPSTREAM_STACK_ID: &str = "stack-upstream-stack";
+pub const STACK_CONTINUE_SCAN_ID: &str = "stack-continue-scan";
+pub const STACK_PREVIEW_SUMMARY_SELECTOR: &str = "stack-preview-summary";
+pub const STACK_PREVIEW_GRID_SELECTOR: &str = "stack-preview-grid";
+pub const STACK_NEXT_STEPS_SELECTOR: &str = "stack-next-steps";
+pub const STACK_SUBMISSION_GRID_SELECTOR: &str = "stack-submission-grid";
+pub const STACK_MERGE_SUMMARY_SELECTOR: &str = "stack-merge-summary";
+pub const STACK_MERGE_MATCHED_SELECTOR: &str = "stack-merge-matched";
+pub const STACK_MERGE_UNMATCHED_SELECTOR: &str = "stack-merge-unmatched";
 pub const STACK_EMPTY_CREATE_ID: &str = "stack-empty-create";
 pub const STACK_TRUNK_ROW_SELECTOR: &str = "stack-trunk-row";
 pub const STACK_DISCARD_ID: &str = "stack-discard";
@@ -1537,8 +1545,6 @@ pub const STACK_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 const STACK_ROW_PREFIX: &str = "stack-row-";
 const STACK_BRANCH_PREFIX: &str = "stack-branch-";
-const STACK_SUBMISSION_PREFIX: &str = "stack-submission-";
-const STACK_PREVIEW_PREFIX: &str = "stack-preview-";
 const STACK_OPERATION_PREFIX: &str = "stack-operation-";
 const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
@@ -1563,8 +1569,6 @@ macro_rules! indexed_stack_ids {
 }
 indexed_stack_ids! {
     stack_branch_id, stack_branch_action_id, STACK_BRANCH_PREFIX;
-    stack_preview_id, stack_preview_action_id, STACK_PREVIEW_PREFIX;
-    stack_submission_id, stack_submission_action_id, STACK_SUBMISSION_PREFIX;
     stack_operation_id, stack_operation_action_id, STACK_OPERATION_PREFIX;
     stack_candidate_id, stack_candidate_action_id, STACK_CANDIDATE_PREFIX;
     stack_import_id, stack_import_action_id, STACK_IMPORT_PREFIX;

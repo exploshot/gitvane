@@ -63,7 +63,14 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            StackAction::CheckUpstream => self.run_stack(self.stack.upstream_plan(), cx),
+            StackAction::CheckUpstream => {
+                let plan = self.stack.upstream_plan();
+                self.run_stack(plan, cx);
+            }
+            StackAction::ContinueUpstreamScan => {
+                let plan = self.stack.continue_upstream_plan();
+                self.run_stack(plan, cx);
+            }
             StackAction::ReparentUpstream => self.run_stack(self.stack.reparent_plan(), cx),
             StackAction::DismissUpstream => self.stack.dismiss_upstream(),
             StackAction::SetMode(mode) => self.stack.set_mode(mode),

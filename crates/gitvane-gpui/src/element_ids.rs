@@ -1385,8 +1385,12 @@ pub const DEPENDENCY_CARD_CLOSE_ID: &str = "dependency-insights-card-close";
 pub const DEPENDENCY_CARD_DETAILS_ID: &str = "dependency-insights-card-details";
 const DEPENDENCY_STATUS_PREFIX: &str = "dependency-insights-status-";
 
-pub fn dependency_status_id(key: &str) -> SharedString {
-    SharedString::from(format!("{DEPENDENCY_STATUS_PREFIX}{key}"))
+pub const DEPENDENCY_SURFACE_ROW: &str = "row";
+pub const DEPENDENCY_SURFACE_CARD: &str = "card";
+pub const DEPENDENCY_SURFACE_PANE: &str = "pane";
+
+pub fn dependency_status_id(surface: &str, key: &str) -> SharedString {
+    SharedString::from(format!("{DEPENDENCY_STATUS_PREFIX}{surface}-{key}"))
 }
 pub const DEPENDENCY_SETTINGS_ID: &str = "dependency-insights-settings";
 pub const DEPENDENCY_REFRESH_ID: &str = "dependency-insights-refresh";

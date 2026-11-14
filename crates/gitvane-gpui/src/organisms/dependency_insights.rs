@@ -8,7 +8,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCY_BANNER_SELECTOR, DEPENDENCY_HEADER_SCAN_ID, DEPENDENCY_HISTORY_TAG_ID,
-    DEPENDENCY_ONLINE_PILL_ID, DEPENDENCY_SETTINGS_ID, dependency_row_selector,
+    DEPENDENCY_ONLINE_PILL_ID, DEPENDENCY_SETTINGS_ID, DEPENDENCY_SURFACE_ROW,
+    dependency_row_selector,
 };
 use crate::model::{DependencyAction, DependencyBannerView, DependencyRowView};
 use crate::molecules::dependency_status_icon;
@@ -21,34 +22,34 @@ fn row(row: &DependencyRowView) -> Div {
         .flex()
         .items_center()
         .gap_2()
-        .child(dependency_status_icon(&row.path, row.status))
+        .child(dependency_status_icon(DEPENDENCY_SURFACE_ROW, &row.path, row.status))
         .child(div().truncate().child(SharedString::from(row.path.clone())))
         .child(muted_text(SharedString::from(row.summary.clone())))
 }
 
 fn online_pill(view: &DependencyBannerView) -> impl IntoElement {
-    let (tone, tooltip) = if view.online_on {
-        (BadgeTone::Success, copy::DEPENDENCY_ONLINE_ENABLED_TOOLTIP)
+    let (label, tone, tooltip) = if view.online {
+        (copy::DEPENDENCY_ONLINE_ON, BadgeTone::Success, copy::DEPENDENCY_ONLINE_ENABLED_TOOLTIP)
     } else {
-        (BadgeTone::Neutral, copy::DEPENDENCY_ONLINE_DISABLED_TOOLTIP)
+        (copy::DEPENDENCY_ONLINE_OFF, BadgeTone::Neutral, copy::DEPENDENCY_ONLINE_DISABLED_TOOLTIP)
     };
     div()
         .id(ElementId::from(DEPENDENCY_ONLINE_PILL_ID))
         .debug_selector(|| DEPENDENCY_ONLINE_PILL_ID.to_owned())
         .tooltip(text_tooltip(tooltip))
-        .child(badge(view.online, tone))
+        .child(badge(label, tone))
 }
 
 pub fn dependency_banner(
     view: &DependencyBannerView,
     on_action: &ActionHandler<DependencyAction>,
 ) -> Div {
-    let scan = view.online_on.then(|| {
+    let scan = view.online.then(|| {
         icon_button(
             DEPENDENCY_HEADER_SCAN_ID,
             IconName::ScanSearch,
             copy::DEPENDENCY_SCAN_ONLINE,
-            IconButtonKind::Compact { enabled: true },
+            IconButtonKind::Compact { enabled: !view.loading },
             action_click(on_action, DependencyAction::Scan),
         )
     });

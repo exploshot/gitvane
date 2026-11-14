@@ -113,7 +113,7 @@ fn every_status_has_its_own_headline() {
         let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
         assert!(model.apply(load.generation, summary(status)));
         let view = model.view(MANIFEST).expect("view");
-        assert_eq!(view.online, copy::DEPENDENCY_ONLINE_OFF);
+        assert!(!view.online);
         assert_eq!(view.rows.len(), 1);
         headlines.push(view.rows[0].status.text);
     }

@@ -8,7 +8,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCY_DETAIL_CLOSE_ID, DEPENDENCY_DETAIL_SELECTOR, DEPENDENCY_REFRESH_ID,
-    DEPENDENCY_SCAN_ID, DEPENDENCY_SYNC_ID,
+    DEPENDENCY_SCAN_ID, DEPENDENCY_SURFACE_PANE, DEPENDENCY_SYNC_ID,
 };
 use crate::model::{DependencyAction, DependencyDetailView};
 use crate::molecules::{dependency_entry, dependency_status_icon};
@@ -30,7 +30,7 @@ pub fn dependency_detail_pane(
         .flex()
         .items_center()
         .gap_2()
-        .child(dependency_status_icon(&view.name, view.status))
+        .child(dependency_status_icon(DEPENDENCY_SURFACE_PANE, &view.name, view.status))
         .child(div().min_w_0().truncate().child(SharedString::from(view.name.clone())))
         .child(div().ml_auto().child(icon_button(
             DEPENDENCY_DETAIL_CLOSE_ID,

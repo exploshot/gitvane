@@ -1544,6 +1544,7 @@ impl RepositoryView {
         let title = file.title.clone();
         self.open_diff(cx);
         self.scroll_to_file(&title, cx);
+        self.dependencies.dismiss_detail();
         if let Some(selected) = self.detail.selected_path() {
             self.dependencies.focus_tokens(selected);
         }
@@ -3355,7 +3356,11 @@ impl RepositoryView {
                     .then(|| self.compare_file_selector(cx));
                 let stash_tabs = history.then(|| self.stash_part_tabs(cx)).flatten();
                 let detail_pane = history.then(|| self.dependency_detail_pane(cx)).flatten();
-                if banner.is_none() && files.is_none() && stash_tabs.is_none() {
+                if banner.is_none()
+                    && files.is_none()
+                    && stash_tabs.is_none()
+                    && detail_pane.is_none()
+                {
                     diff
                 } else {
                     div()
@@ -3439,6 +3444,7 @@ impl RepositoryView {
         }
         self.close_panels();
         self.close_subviews();
+        self.dependencies.dismiss_detail();
         self.subview = subview;
         match subview {
             RepositorySubview::History => {}

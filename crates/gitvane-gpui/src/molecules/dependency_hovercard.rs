@@ -8,7 +8,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCY_CARD_CLOSE_ID, DEPENDENCY_CARD_DETAILS_ID, DEPENDENCY_CARD_SELECTOR,
-    dependency_status_id,
+    DEPENDENCY_SURFACE_CARD, dependency_status_id,
 };
 use crate::model::{
     DependencyCardView, DependencyDetailRowView, DependencyFindingView, DependencyStatus,
@@ -16,9 +16,9 @@ use crate::model::{
 use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
 
-pub fn dependency_status_icon(key: &str, status: DependencyStatus) -> Stateful<Div> {
+pub fn dependency_status_icon(surface: &str, key: &str, status: DependencyStatus) -> Stateful<Div> {
     div()
-        .id(ElementId::from(dependency_status_id(key)))
+        .id(ElementId::from(dependency_status_id(surface, key)))
         .flex_none()
         .tooltip(text_tooltip(status.text))
         .child(icon(status.icon, status.tone.color()))
@@ -76,7 +76,7 @@ pub fn dependency_hovercard(
         .items_center()
         .gap_2()
         .min_w_0()
-        .child(dependency_status_icon(&view.row.name, view.status))
+        .child(dependency_status_icon(DEPENDENCY_SURFACE_CARD, &view.row.name, view.status))
         .child(div().truncate().child(SharedString::from(view.row.name.clone())))
         .child(muted_text(SharedString::from(view.ecosystem.clone())));
     if pinned {
@@ -87,7 +87,7 @@ pub fn dependency_hovercard(
             icon_button(
                 DEPENDENCY_CARD_CLOSE_ID,
                 IconName::X,
-                copy::DEPENDENCY_CARD_CLOSE,
+                copy::DEPENDENCY_DETAIL_CLOSE,
                 IconButtonKind::Compact { enabled: true },
                 on_close,
             ),

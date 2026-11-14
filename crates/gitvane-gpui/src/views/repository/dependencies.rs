@@ -64,10 +64,11 @@ impl RepositoryView {
     }
 
     fn report_dependency_failure(&mut self, cx: &mut Context<Self>) {
-        if self.dependencies.failed() {
-            let error = Error::Ipc { detail: copy::DEPENDENCY_STATUS_FAILED.to_owned() };
-            self.report_operation_error(copy::DEPENDENCY_FAILED, &error, cx);
-        }
+        let Some(reasons) = self.dependencies.take_failure_report() else {
+            return;
+        };
+        let detail = (!reasons.is_empty()).then(|| reasons.join("\n"));
+        self.messages.update(cx, |messages, cx| messages.push(copy::DEPENDENCY_FAILED, detail, cx));
     }
 
     fn dependency_handler(&self, cx: &mut Context<Self>) -> ActionHandler<DependencyAction> {
@@ -204,10 +205,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(detail) => {
-                self.dependencies.apply_detail(generation, scan, detail);
-                self.report_dependency_failure(cx);
-            }
+            Ok(detail) => self.dependencies.apply_detail(generation, scan, detail),
             Err(error) => {
                 if self.dependencies.fail_detail(manifest, generation) {
                     self.report_operation_error(copy::DEPENDENCY_DETAIL_FAILED, &error, cx);

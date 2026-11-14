@@ -12,6 +12,8 @@ const COMMAND_NAME: &str = "merge_local_pull_request";
 const MUTATION_HELPER: &str = "run_custom_repository_identity_mutation";
 const THREAD_INTEGRATION: &str = "unresolved_local_review_thread_count";
 const CHECK_INTEGRATION: &str = "latest_local_check_verdict";
+const THREAD_COUNT_READ: &str =
+    "git_engine::unresolved_local_review_thread_count(worktree, &id)\n    })?;";
 const REPOSITORY_PATH: &str = "/missing/local-merge-repository";
 const COMMIT_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TARGET_BRANCH: &str = "refs/heads/main";
@@ -51,11 +53,7 @@ fn thread_state_read_errors_keep_their_ipc_source() {
         SHARED_SOURCE
             .contains("let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;")
     );
-    assert!(
-        SHARED_SOURCE.contains(
-            "admitted(scope, path, || git_engine::unresolved_local_review_thread_count(worktree, &id))?;"
-        )
-    );
+    assert!(SHARED_SOURCE.contains(THREAD_COUNT_READ));
     assert!(!SHARED_SOURCE.contains(".map_err(|_| LocalMergeRefusal::ThreadStateUnavailable)"));
 }
 

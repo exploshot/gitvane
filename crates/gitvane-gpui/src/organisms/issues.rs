@@ -1,32 +1,35 @@
 use gpui::prelude::*;
 use std::rc::Rc;
 
-use gpui::{
-    App, Div, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful,
-    div, px, rgb,
-};
-use shared_types::JiraTransition;
+use gpui::{Div, MouseButton, MouseDownEvent, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use shared_types::{JiraTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
-use crate::atoms::{ActionHandler, action_click, muted_text, section_title, text_action};
+use crate::atoms::{
+    ActionHandler, BadgeTone, action_click, badge, muted_text, section_title, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
-    ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID,
-    ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID, ISSUES_SOURCE_ID, ISSUES_STATE_ID,
-    JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id,
-    jira_transition_id,
+    ISSUES_HINT_SELECTOR, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
+    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID, ISSUES_SOURCE_ID,
+    ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID, issue_action_id,
+    issue_row_id, jira_transition_id,
 };
 use crate::model::{IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction, IssuesBody};
-use crate::molecules::{action_row, empty_state, hovercard_host, issue_fields, issue_hovercard};
+use crate::molecules::{
+    IssueMenu, action_row, empty_state, hovercard_host, issue_fields, issue_headings,
+    issue_hovercard, issue_row,
+};
 use crate::theme;
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
-pub type IssueContext = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
+pub type IssueContext = IssueMenu;
 
 pub struct IssueCard<'a> {
     pub index: usize,
     pub view: &'a IssueView,
+    pub issue: &'a TrackerIssuePreview,
     pub anchor: Point<Pixels>,
 }
 
@@ -42,12 +45,15 @@ pub struct JiraInputs {
 pub struct IssueDetail<'a> {
     pub index: usize,
     pub view: &'a IssueView,
+    pub issue: &'a TrackerIssuePreview,
     pub transitions: &'a [JiraTransition],
     pub jira: JiraInputs,
 }
 
 pub struct IssuesPanel<'a> {
     pub body: &'a IssuesBody,
+    pub previews: &'a [&'a TrackerIssuePreview],
+    pub now: i64,
     pub state: IssueStateFilter,
     pub sort: IssueSort,
     pub source: &'static str,
@@ -60,63 +66,79 @@ pub struct IssuesPanel<'a> {
     pub detail: Option<IssueDetail<'a>>,
 }
 
-fn issue_rows(
-    rows: &[IssueRow],
-    card: Option<&IssueCard>,
+struct IssueTable<'a> {
+    rows: &'a [IssueRow],
+    previews: &'a [&'a TrackerIssuePreview],
+    now: i64,
+    card: Option<&'a IssueCard<'a>>,
+}
+
+fn connection_rows(rows: &[IssueRow], on_action: &IssuesHandler) -> Div {
+    div().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
+        action_row(
+            issue_row_id(index),
+            &entry.label,
+            &entry.detail,
+            &entry.actions,
+            |label| issue_action_id(index, label),
+            on_action,
+            true,
+        )
+    }))
+}
+
+fn issue_table(
+    table: IssueTable,
     on_action: &IssuesHandler,
     on_hover: &CardHover,
-    on_context: Option<&IssueContext>,
+    on_context: &IssueContext,
     scroll: &ScrollHandle,
-) -> Stateful<Div> {
-    div()
-        .id(ISSUES_ROWS_ID)
-        .flex()
-        .flex_col()
-        .gap_1()
-        .max_h(px(theme::ISSUES_LIST_MAX_HEIGHT_PX))
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .children(rows.iter().enumerate().map(|(index, entry)| {
-            let row = action_row(
-                issue_row_id(index),
-                &entry.label,
-                &entry.detail,
-                &entry.actions,
-                |label| issue_action_id(index, label),
-                on_action,
-                true,
-            )
-            .id(SharedString::from(issue_row_id(index)))
-            .when(entry.cursor, |row| row.bg(rgb(theme::palette().surface_raised)))
-            .when_some(on_context.map(Rc::clone), |row, context| {
-                row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
-                    context(index, event.position, cx)
-                })
-            })
-            .when_some(entry.hover_key.clone(), |row, key| {
-                let hover = Rc::clone(on_hover);
-                row.on_hover(move |hovered, window, cx| {
-                    hover(&key, *hovered, window.mouse_position(), cx)
-                })
-            });
-            let panel = card.filter(|card| card.index == index).zip(entry.hover_key.clone()).map(
-                |(card, key)| {
-                    let hover = Rc::clone(on_hover);
-                    let content = issue_hovercard(
-                        card.view,
-                        Box::new(move |hovered, window, cx| {
+) -> Div {
+    let IssueTable { rows, previews, now, card } = table;
+    div().flex().flex_col().gap_1().child(issue_headings()).child(
+        div()
+            .id(ISSUES_ROWS_ID)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .max_h(px(theme::ISSUES_LIST_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .children(rows.iter().zip(previews).enumerate().map(|(index, (entry, issue))| {
+                let context = Rc::clone(on_context);
+                let row = issue_row(index, issue, now, on_action, on_context)
+                    .id(SharedString::from(issue_row_id(index)))
+                    .when(entry.cursor, |row| row.bg(rgb(theme::palette().surface_raised)))
+                    .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+                        context(index, event.position, cx)
+                    })
+                    .when_some(entry.hover_key.clone(), |row, key| {
+                        let hover = Rc::clone(on_hover);
+                        row.on_hover(move |hovered, window, cx| {
                             hover(&key, *hovered, window.mouse_position(), cx)
-                        }),
-                    );
-                    hovercard_host(
-                        content.into_any_element(),
-                        theme::COMMIT_CARD_WIDTH_PX,
-                        card.anchor,
-                    )
-                },
-            );
-            div().child(row).children(panel)
-        }))
+                        })
+                    });
+                let panel = card
+                    .filter(|card| card.index == index)
+                    .zip(entry.hover_key.clone())
+                    .map(|(card, key)| {
+                        let hover = Rc::clone(on_hover);
+                        let content = issue_hovercard(
+                            card.view,
+                            card.issue,
+                            Box::new(move |hovered, window, cx| {
+                                hover(&key, *hovered, window.mouse_position(), cx)
+                            }),
+                        );
+                        hovercard_host(
+                            content.into_any_element(),
+                            theme::COMMIT_CARD_WIDTH_PX,
+                            card.anchor,
+                        )
+                    });
+                div().child(row).children(panel)
+            })),
+    )
 }
 
 fn list_field(label: &'static str, items: &[String], empty: &'static str) -> Div {
@@ -126,6 +148,23 @@ fn list_field(label: &'static str, items: &[String], empty: &'static str) -> Div
         div().flex().flex_col().children(items.iter().map(|item| div().child(item.clone())))
     };
     div().flex().flex_col().child(muted_text(label)).child(body)
+}
+
+fn linked_field(view: &IssueView, issue: &TrackerIssuePreview) -> Div {
+    let body = if view.linked.is_empty() {
+        muted_text(copy::ISSUE_NO_LINKED_ISSUES)
+    } else {
+        div().flex().flex_col().gap_1().children(view.linked.iter().zip(&issue.linked_issues).map(
+            |(text, linked)| {
+                div().flex().items_center().gap_2().child(text.clone()).children(
+                    linked.state.as_ref().map(|state| {
+                        badge(SharedString::from(state.name.clone()), BadgeTone::Neutral)
+                    }),
+                )
+            },
+        ))
+    };
+    div().flex().flex_col().child(muted_text(copy::ISSUE_LINKED_ISSUES)).child(body)
 }
 
 fn jira_section(
@@ -174,26 +213,36 @@ fn jira_section(
 }
 
 fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
-    let IssueDetail { index, view, transitions, jira } = detail;
+    let IssueDetail { index, view, issue, transitions, jira } = detail;
+    let palette = theme::palette();
     div()
         .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
         .flex()
         .flex_col()
+        .flex_none()
+        .w(px(theme::ISSUE_DETAIL_WIDTH_PX))
         .gap_2()
-        .pt_2()
-        .border_t_1()
-        .border_color(rgb(theme::palette().border))
+        .pl_2()
+        .border_l_1()
+        .border_color(rgb(palette.border))
         .child(
             div()
                 .flex()
-                .items_center()
+                .items_start()
                 .justify_between()
-                .child(section_title(format!(
-                    "{}{}{}",
-                    view.id,
-                    copy::ISSUE_DETAIL_SEPARATOR,
-                    view.summary
-                )))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.accent))
+                                .child(SharedString::from(view.id.clone())),
+                        )
+                        .child(section_title(view.summary.clone())),
+                )
                 .child(text_action(
                     ISSUE_DETAIL_CLOSE_ID,
                     copy::ISSUE_DETAILS_CLOSE,
@@ -219,9 +268,9 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                 )),
         )
         .children(view.description.as_ref().map(|text| muted_text(text.clone())))
-        .child(issue_fields(view))
+        .child(issue_fields(issue))
         .child(list_field(copy::ISSUE_BRANCHES, &view.branches, copy::ISSUE_NO_BRANCHES))
-        .child(list_field(copy::ISSUE_LINKED_ISSUES, &view.linked, copy::ISSUE_NO_LINKED_ISSUES))
+        .child(linked_field(view, issue))
         .children(view.jira.then(|| jira_section(transitions, jira, on_action)))
 }
 
@@ -233,6 +282,8 @@ pub fn issues_panel(
 ) -> Div {
     let IssuesPanel {
         body,
+        previews,
+        now,
         state,
         sort,
         source,
@@ -245,19 +296,17 @@ pub fn issues_panel(
         detail,
     } = props;
     let list = match body {
-        IssuesBody::Loading => div()
-            .child(empty_state(copy::ISSUES_LOADING, None, ISSUES_NOTICE_SELECTOR))
-            .into_any_element(),
+        IssuesBody::Loading => div().into_any_element(),
         IssuesBody::Notice(line) => {
             div().child(empty_state(line, None, ISSUES_NOTICE_SELECTOR)).into_any_element()
         }
         IssuesBody::Rows(rows) => {
-            issue_rows(rows, card.as_ref(), on_action, on_hover, Some(on_context), scroll)
-                .into_any_element()
+            let table = IssueTable { rows, previews, now, card: card.as_ref() };
+            issue_table(table, on_action, on_hover, on_context, scroll).into_any_element()
         }
         IssuesBody::Unlinked(rows) => div()
             .child(empty_state(copy::ISSUES_LINK_HINT, None, ISSUES_NOTICE_SELECTOR))
-            .child(issue_rows(rows, None, on_action, on_hover, None, scroll))
+            .child(connection_rows(rows, on_action))
             .into_any_element(),
     };
     div()
@@ -274,7 +323,7 @@ pub fn issues_panel(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(section_title(copy::ISSUES_TITLE))
+                .child(section_title(copy::ISSUES_HEADING))
                 .child(
                     div()
                         .flex()
@@ -313,8 +362,19 @@ pub fn issues_panel(
                 ),
         )
         .child(input)
-        .child(list_shell.child(list))
-        .children(detail.map(|detail| issue_detail(detail, on_action)))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(list_shell.child(list)))
+                .children(detail.map(|detail| issue_detail(detail, on_action))),
+        )
+        .children(matches!(body, IssuesBody::Rows(_)).then(|| {
+            div()
+                .debug_selector(|| ISSUES_HINT_SELECTOR.to_owned())
+                .text_xs()
+                .child(muted_text(copy::ISSUES_SHORTCUT_HINT))
+        }))
         .children(more.then(|| {
             text_action(
                 ISSUES_MORE_ID,

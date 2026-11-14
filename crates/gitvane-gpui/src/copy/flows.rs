@@ -6,7 +6,6 @@ pub const FLOWS_NEW: &str = "New flow";
 pub const FLOWS_IMPORT: &str = "Import YAML";
 pub const FLOWS_EMPTY_LIBRARY: &str = "No flows match this search.";
 pub const FLOW_NAME_PLACEHOLDER: &str = "Flow name";
-pub const FLOW_NAME_LABEL: &str = "Flow name";
 pub const FLOWS_IMPORT_TEXT_LABEL: &str = "Flow YAML";
 pub const FLOWS_IMPORT_TEXT_PLACEHOLDER: &str = "Paste flow YAML";
 pub const FLOWS_IMPORT_FILE: &str = "Choose file";

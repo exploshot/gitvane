@@ -153,6 +153,7 @@ impl FlowLibraryModel {
 
     pub fn open_import(&mut self) {
         self.close_new();
+        self.import_text.clear();
         self.importing = true;
         self.focus = Some(FlowField::ImportText);
     }

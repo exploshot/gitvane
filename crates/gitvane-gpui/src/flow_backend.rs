@@ -58,8 +58,7 @@ impl FlowBackend {
     pub fn duplicate(&self, id: String) -> RuntimeFuture<FlowListing> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
-            let source = store.get_flow(id.clone()).await?;
-            let created = flow_library::duplicate_as_new(&store, id, source.summary.name).await?;
+            let created = flow_library::duplicate_keeping_name(&store, id).await?;
             listing(&store, Some(created)).await
         })
     }

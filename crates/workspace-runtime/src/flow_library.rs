@@ -39,6 +39,19 @@ pub async fn list(store: &SqlStore) -> Result<Vec<FlowSummary>> {
     store.list_flows().await
 }
 
+async fn create_copy(
+    store: &SqlStore,
+    source: FlowRecord,
+    new_id: String,
+    name: String,
+) -> Result<FlowRecord> {
+    let mut definition = source.draft;
+    definition.id = new_id;
+    definition.name = name;
+    flows::validate(&definition)?;
+    store.create_flow(definition).await
+}
+
 pub async fn duplicate(
     store: &SqlStore,
     id: String,
@@ -47,11 +60,14 @@ pub async fn duplicate(
 ) -> Result<FlowRecord> {
     flows::ensure_builtin(store).await?;
     let source = store.get_flow(id).await?;
-    let mut definition = source.draft;
-    definition.id = new_id;
-    definition.name = name;
-    flows::validate(&definition)?;
-    store.create_flow(definition).await
+    create_copy(store, source, new_id, name).await
+}
+
+pub async fn duplicate_keeping_name(store: &SqlStore, id: String) -> Result<FlowRecord> {
+    flows::ensure_builtin(store).await?;
+    let source = store.get_flow(id).await?;
+    let name = source.summary.name.clone();
+    create_copy(store, source, new_flow_id()?, name).await
 }
 
 pub async fn duplicate_as_new(store: &SqlStore, id: String, name: String) -> Result<FlowRecord> {
@@ -77,9 +93,4 @@ pub async fn read_flow_file_async(path: PathBuf) -> Result<String> {
     tokio::task::spawn_blocking(move || read_flow_file(&path))
         .await
         .map_err(|_| flow_error(FlowRejection::FileUnreadable))?
-}
-
-pub async fn import_file(store: &SqlStore, path: PathBuf) -> Result<FlowRecord> {
-    let yaml = read_flow_file_async(path).await?;
-    import_yaml(store, &yaml).await
 }

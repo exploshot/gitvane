@@ -10,6 +10,8 @@ use super::settings::report_to;
 use crate::atoms::{
     ActionHandler, FieldKey, SurfaceVariant, field_key, heading, muted_text, surface,
 };
+use workspace_runtime::flows;
+
 use crate::copy;
 use crate::element_ids::{AGENTS_TAB_FLOWS_ID, AGENTS_VIEW_SELECTOR};
 use crate::flow_backend::FlowBackend;
@@ -167,8 +169,10 @@ impl AgentsView {
             view.update(cx, |view, cx| {
                 view.model.set_pending(false);
                 match outcome {
-                    Ok(Some(text)) => view.model.set_text(FlowField::ImportText, text),
-                    Ok(None) => {}
+                    Ok(Some(text)) if view.model.importing() => {
+                        view.model.set_text(FlowField::ImportText, text);
+                    }
+                    Ok(Some(_) | None) => {}
                     Err((failure, reason)) => report_to(
                         &view.messages,
                         copy::FLOWS_ACTION_GROUP,
@@ -234,7 +238,18 @@ impl AgentsView {
         if multiline && is_paste(&event.keystroke) {
             if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
                 let text = format!("{}{pasted}", self.model.text(field));
-                self.model.set_text(field, text);
+                match flows::ensure_yaml_within_limit(&text) {
+                    Ok(()) => self.model.set_text(field, text),
+                    Err(error) => report_to(
+                        &self.messages,
+                        copy::FLOWS_ACTION_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        copy::FLOWS_IMPORT_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
                 cx.notify();
             }
             return;

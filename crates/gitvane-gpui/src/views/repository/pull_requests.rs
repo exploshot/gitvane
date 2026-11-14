@@ -8,7 +8,7 @@ use shared_types::CiInsights;
 use shared_types::provider::ProviderRepository;
 
 use super::RepositoryView;
-use crate::atoms::edited_text;
+use crate::atoms::{edited_filter, edited_text};
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP};
 use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
@@ -55,9 +55,21 @@ impl RepositoryView {
             }
             RepositoryPullRequestsAction::FocusLocal(field) => {
                 self.local_review.focus(None);
+                self.repository_pull_requests.blur_search();
                 self.repository_pull_requests.local_form_mut().focus(Some(field));
             }
+            RepositoryPullRequestsAction::FocusSearch => {
+                self.local_review.focus(None);
+                self.repository_pull_requests.focus_search();
+            }
+            RepositoryPullRequestsAction::SetStateFilter(state) => {
+                self.repository_pull_requests.set_state_filter(state);
+            }
+            RepositoryPullRequestsAction::CycleSort => self.repository_pull_requests.cycle_sort(),
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
+            RepositoryPullRequestsAction::CancelLocal => {
+                self.repository_pull_requests.local_form_mut().clear();
+            }
             RepositoryPullRequestsAction::OpenLocal(key) => self.open_local_review(&key, cx),
         }
         cx.notify();
@@ -224,6 +236,20 @@ impl RepositoryView {
         if self.local_review_key(event, cx) {
             return;
         }
+        if self.repository_pull_requests.filter().search_focused {
+            let query = &self.repository_pull_requests.filter().query;
+            match event.keystroke.key.as_str() {
+                KEY_ENTER | KEY_TAB => self.repository_pull_requests.blur_search(),
+                KEY_ESCAPE if query.is_empty() => self.repository_pull_requests.blur_search(),
+                _ => {
+                    if let Some(edited) = edited_filter(query, &event.keystroke) {
+                        self.repository_pull_requests.set_query(edited);
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
         let Some(field) = self.repository_pull_requests.local_form().focused() else {
             match event.keystroke.key.as_str() {
                 KEY_ESCAPE => self.show_history(cx),
@@ -300,6 +326,7 @@ impl RepositoryView {
                 ci: model.ci(),
                 local_form: model.local_form(),
                 preview: preview.as_ref(),
+                filter: model.filter(),
             },
             &self.pull_requests_handler(cx),
         )

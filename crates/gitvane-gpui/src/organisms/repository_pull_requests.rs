@@ -2,17 +2,21 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, pressable, section_title, text_action,
+    ActionHandler, action_button, action_click, muted_text, pressable, search_field, section_title,
+    tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_CREATE_SELECTOR, REPO_PR_LOCAL_FORM_SELECTOR,
-    REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
-    REPO_PR_SYNC_ID, local_pull_request_field_id, local_pull_request_row_id,
+    REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_CREATE_SELECTOR,
+    REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID, REPO_PR_SHOW_ALL_STATES_ID,
+    REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_field_id, local_pull_request_row_id,
+    repo_pr_state_id,
 };
 use crate::model::{
     CiInsightsBody, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
-    PreviewPanelView, PullRequestRowView, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    PreviewPanelView, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody,
 };
 use crate::molecules::{FIELD_MIN_HEIGHT_PX, empty_state, labeled_input, pull_request_row};
 use crate::organisms::{ci_insights_panel, pr_preview_panel};
@@ -27,6 +31,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub ci: Option<&'a CiInsightsBody>,
     pub local_form: &'a LocalPullRequestForm,
     pub preview: Option<&'a PreviewPanelView>,
+    pub filter: &'a PullRequestFilter,
 }
 
 fn row_list(rows: impl IntoIterator<Item = Div>) -> Div {
@@ -34,11 +39,11 @@ fn row_list(rows: impl IntoIterator<Item = Div>) -> Div {
 }
 
 fn list(
-    rows: &[PullRequestRowView],
+    rows: &[&PullRequestRowView],
     selected: Option<u64>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    row_list(rows.iter().map(|row| {
+    row_list(rows.iter().copied().map(|row| {
         let action = RepositoryPullRequestsAction::Select(row.number);
         pull_request_row(row, false, true, action_click(on_action, action))
             .when(selected == Some(row.number), |row| row.bg(rgb(theme::palette().surface_raised)))
@@ -91,14 +96,26 @@ fn local_form(form: &LocalPullRequestForm, on_action: &RepositoryPullRequestsHan
                 action_click(on_action, RepositoryPullRequestsAction::FocusLocal(field)),
             )
         }))
-        .child(div().debug_selector(|| REPO_PR_LOCAL_CREATE_SELECTOR.to_owned()).child(
-            text_action(
-                REPO_PR_LOCAL_CREATE_ID,
-                copy::REPO_PR_LOCAL_CREATE,
-                !form.creating(),
-                action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
-            ),
-        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().debug_selector(|| REPO_PR_LOCAL_CREATE_SELECTOR.to_owned()).child(
+                    text_action(
+                        REPO_PR_LOCAL_CREATE_ID,
+                        copy::REPO_PR_LOCAL_CREATE,
+                        !form.creating(),
+                        action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
+                    ),
+                ))
+                .child(text_action(
+                    REPO_PR_LOCAL_CANCEL_ID,
+                    copy::REPO_PR_LOCAL_CANCEL,
+                    !form.creating(),
+                    action_click(on_action, RepositoryPullRequestsAction::CancelLocal),
+                )),
+        )
 }
 
 fn local_list(
@@ -120,20 +137,89 @@ fn local_list(
         .child(local_form(form, on_action))
 }
 
+fn filter_toolbar(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            search_field(
+                REPO_PR_SEARCH_ID,
+                &filter.query,
+                copy::REPO_PR_SEARCH_PLACEHOLDER,
+                filter.search_focused,
+            )
+            .on_click(action_click(on_action, RepositoryPullRequestsAction::FocusSearch)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(PullRequestStateFilter::ORDERED.into_iter().enumerate().map(
+                    |(index, state)| {
+                        tab_pill(
+                            div().child(text_action(
+                                repo_pr_state_id(index),
+                                state.label(),
+                                true,
+                                action_click(
+                                    on_action,
+                                    RepositoryPullRequestsAction::SetStateFilter(state),
+                                ),
+                            )),
+                            filter.state == state,
+                        )
+                    },
+                ))
+                .child(action_button(
+                    REPO_PR_SORT_ID,
+                    filter.sort.label(),
+                    true,
+                    action_click(on_action, RepositoryPullRequestsAction::CycleSort),
+                )),
+        )
+}
+
+fn filtered_out(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
+    div()
+        .child(empty_state(
+            copy::REPO_PR_FILTERED_OUT,
+            Some(copy::REPO_PR_FILTERED_OUT_DETAIL),
+            REPO_PR_NOTICE_SELECTOR,
+        ))
+        .children((filter.state != PullRequestStateFilter::All).then(|| {
+            action_button(
+                REPO_PR_SHOW_ALL_STATES_ID,
+                copy::REPO_PR_SHOW_ALL_STATES,
+                true,
+                action_click(
+                    on_action,
+                    RepositoryPullRequestsAction::SetStateFilter(PullRequestStateFilter::All),
+                ),
+            )
+        }))
+}
+
 fn linked(
     view: &LinkedView,
     selected: Option<u64>,
+    filter: &PullRequestFilter,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
+    let visible = view.visible(filter);
     div()
         .flex()
         .flex_col()
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
+        .children((!view.rows.is_empty()).then(|| filter_toolbar(filter, on_action)))
         .child(if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
+        } else if visible.is_empty() {
+            filtered_out(filter, on_action)
         } else {
-            list(&view.rows, selected, on_action)
+            list(&visible, selected, on_action)
         })
         .children(view.truncated.then(|| muted_text(copy::REPO_PR_TRUNCATED)))
 }
@@ -142,6 +228,7 @@ fn body_content(
     body: &RepositoryPullRequestsBody,
     selected: Option<u64>,
     form: &LocalPullRequestForm,
+    filter: &PullRequestFilter,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     match body {
@@ -150,7 +237,7 @@ fn body_content(
             .child(empty_state(line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Local(rows) => local_list(rows, form, on_action),
-        RepositoryPullRequestsBody::Linked(view) => linked(view, selected, on_action),
+        RepositoryPullRequestsBody::Linked(view) => linked(view, selected, filter, on_action),
     }
 }
 
@@ -197,7 +284,9 @@ pub fn repository_pull_requests_panel(
                 ),
         )
         .children(
-            view.body.map(|body| body_content(body, view.selected, view.local_form, on_action)),
+            view.body.map(|body| {
+                body_content(body, view.selected, view.local_form, view.filter, on_action)
+            }),
         )
         .children(view.selected.and(view.ci).map(|ci| ci_insights_panel(ci, on_action)))
         .children(view.preview.map(|preview| pr_preview_panel(preview, on_action)))

@@ -305,7 +305,7 @@ impl PreviewModel {
         view.can_close = true;
         match body {
             PreviewBody::Opening => {}
-            PreviewBody::Unavailable(_) => view.notice = Some(copy::PREVIEW_UNAVAILABLE),
+            PreviewBody::Unavailable(_) => {}
             PreviewBody::Open(opened) => self.fill_open(&mut view, opened),
         }
         Some(view)
@@ -353,12 +353,7 @@ impl PreviewModel {
                 view.dropped_log_bytes = session.dropped_log_bytes;
                 view.retry = session.phase == PreviewPhase::Failed;
             }
-            PreviewSessionOutcome::Unavailable(_) => {
-                if view.notice.is_none() {
-                    view.notice = Some(copy::PREVIEW_UNAVAILABLE);
-                }
-            }
-            PreviewSessionOutcome::Absent => {}
+            PreviewSessionOutcome::Unavailable(_) | PreviewSessionOutcome::Absent => {}
         }
     }
 }

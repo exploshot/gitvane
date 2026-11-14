@@ -3,6 +3,8 @@ use shared_errors::{Error, Result};
 use crate::copy;
 use crate::model::form_focus::FieldFocus;
 
+const TITLE_MAX_CHARS: usize = 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalPullRequestField {
     Base,
@@ -71,7 +73,10 @@ impl LocalPullRequestForm {
         match field {
             LocalPullRequestField::Base => self.base = text,
             LocalPullRequestField::Head => self.head = text,
-            LocalPullRequestField::Title => self.title = text,
+            LocalPullRequestField::Title if text.chars().count() <= TITLE_MAX_CHARS => {
+                self.title = text;
+            }
+            LocalPullRequestField::Title => {}
         }
     }
 

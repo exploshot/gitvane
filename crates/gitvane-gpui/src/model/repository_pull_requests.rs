@@ -5,6 +5,7 @@ use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, RepositoryPullRequests,
 };
 use shared_errors::{Error, Result};
+use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrStaleReason, PrSyncStatus, PrSyncSummary,
@@ -15,7 +16,8 @@ use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, preview_targets};
 use super::pull_requests::{
-    PillView, PullRequestRowView, author_text, ci_pill, decision_pill, updated_ago,
+    PillView, PullRequestRowDetail, PullRequestRowView, author_text, ci_pill, decision_pill,
+    updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -77,7 +79,32 @@ fn linked_row(
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url: None,
+        detail: row_detail(pull_request),
     })
+}
+
+fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRowDetail {
+    let display = &pull_request.display;
+    let checks = display
+        .ci_success_count
+        .zip(display.ci_failure_count)
+        .zip(display.ci_pending_count)
+        .map(|((success, failure), pending)| copy::repo_pr_checks(success, failure, pending));
+    let branches = display
+        .head_branch
+        .as_ref()
+        .zip(display.base_branch.as_ref())
+        .map(|(head, base)| copy::repo_pr_branches(head, base));
+    let labels =
+        display.labels.iter().flatten().map(|label| label.name.clone()).collect::<Vec<_>>();
+    PullRequestRowDetail {
+        state: Some(pull_request.state.clone()),
+        checks,
+        comments: display.comment_count.map(copy::repo_pr_comments),
+        branches,
+        labels,
+        description: display.description.clone().filter(|text| !text.trim().is_empty()),
+    }
 }
 
 fn local_row(record: &LocalPullRequest) -> LocalRowView {
@@ -101,11 +128,103 @@ pub struct LocalRowView {
     pub revision: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PullRequestStateFilter {
+    #[default]
+    Open,
+    Closed,
+    Merged,
+    All,
+}
+
+impl PullRequestStateFilter {
+    pub const ORDERED: [Self; 4] = [Self::Open, Self::Closed, Self::Merged, Self::All];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Open => copy::REPO_PR_STATE_OPEN,
+            Self::Closed => copy::REPO_PR_STATE_CLOSED,
+            Self::Merged => copy::REPO_PR_STATE_MERGED,
+            Self::All => copy::REPO_PR_STATE_ALL,
+        }
+    }
+
+    fn admits(self, state: &PrQueryState) -> bool {
+        matches!(
+            (self, state),
+            (Self::All, _)
+                | (Self::Open, PrQueryState::Open)
+                | (Self::Closed, PrQueryState::Closed)
+                | (Self::Merged, PrQueryState::Merged)
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PullRequestSort {
+    #[default]
+    NumberDesc,
+    NumberAsc,
+    TitleAsc,
+}
+
+impl PullRequestSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NumberDesc => copy::REPO_PR_SORT_NUMBER_DESC,
+            Self::NumberAsc => copy::REPO_PR_SORT_NUMBER_ASC,
+            Self::TitleAsc => copy::REPO_PR_SORT_TITLE_ASC,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::NumberDesc => Self::NumberAsc,
+            Self::NumberAsc => Self::TitleAsc,
+            Self::TitleAsc => Self::NumberDesc,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestFilter {
+    pub query: String,
+    pub state: PullRequestStateFilter,
+    pub sort: PullRequestSort,
+    pub search_focused: bool,
+}
+
+impl PullRequestFilter {
+    fn matches(&self, row: &PullRequestRowView) -> bool {
+        let needle = self.query.to_lowercase();
+        let admitted = row.detail.state.as_ref().is_some_and(|state| self.state.admits(state));
+        admitted
+            && (row.title.to_lowercase().contains(&needle)
+                || row
+                    .author
+                    .as_ref()
+                    .is_some_and(|author| author.to_lowercase().contains(&needle)))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedView {
     pub rows: Vec<PullRequestRowView>,
     pub stale_remote: Option<String>,
     pub truncated: bool,
+}
+
+impl LinkedView {
+    pub fn visible(&self, filter: &PullRequestFilter) -> Vec<&PullRequestRowView> {
+        let mut rows: Vec<&PullRequestRowView> =
+            self.rows.iter().filter(|row| filter.matches(row)).collect();
+        match filter.sort {
+            PullRequestSort::NumberDesc => rows.sort_by_key(|row| std::cmp::Reverse(row.number)),
+            PullRequestSort::NumberAsc => rows.sort_by_key(|row| row.number),
+            PullRequestSort::TitleAsc => rows.sort_by_cached_key(|row| row.title.to_lowercase()),
+        }
+        rows
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +242,11 @@ pub enum RepositoryPullRequestsAction {
     Select(u64),
     RefreshCi,
     FocusLocal(LocalPullRequestField),
+    FocusSearch,
+    SetStateFilter(PullRequestStateFilter),
+    CycleSort,
     CreateLocal,
+    CancelLocal,
     OpenLocal(String),
     Preview(PreviewAction),
 }
@@ -173,6 +296,7 @@ pub struct RepositoryPullRequestsModel {
     ci: Option<CiInsightsBody>,
     local_form: LocalPullRequestForm,
     preview: PreviewModel,
+    filter: PullRequestFilter,
 }
 
 impl RepositoryPullRequestsModel {
@@ -182,6 +306,46 @@ impl RepositoryPullRequestsModel {
 
     pub fn local_form_mut(&mut self) -> &mut LocalPullRequestForm {
         &mut self.local_form
+    }
+
+    pub fn filter(&self) -> &PullRequestFilter {
+        &self.filter
+    }
+
+    pub fn focus_search(&mut self) {
+        self.local_form.focus(None);
+        self.filter.search_focused = true;
+    }
+
+    pub fn blur_search(&mut self) {
+        self.filter.search_focused = false;
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.filter.query = query;
+        self.retain_visible_selection();
+    }
+
+    pub fn set_state_filter(&mut self, state: PullRequestStateFilter) {
+        self.filter.state = state;
+        self.retain_visible_selection();
+    }
+
+    pub fn cycle_sort(&mut self) {
+        self.filter.sort = self.filter.sort.next();
+    }
+
+    fn retain_visible_selection(&mut self) {
+        let present = match (&self.body, self.selected) {
+            (Some(RepositoryPullRequestsBody::Linked(view)), Some(number)) => {
+                view.visible(&self.filter).iter().any(|row| row.number == number)
+            }
+            _ => false,
+        };
+        if !present {
+            self.selected = None;
+            self.ci = None;
+        }
     }
 
     pub fn preview(&self) -> &PreviewModel {
@@ -258,6 +422,7 @@ impl RepositoryPullRequestsModel {
         self.resync = false;
         self.selected = None;
         self.ci = None;
+        self.filter = PullRequestFilter::default();
         self.preview.set_targets(HashMap::new());
     }
 
@@ -359,7 +524,7 @@ impl RepositoryPullRequestsModel {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;
         };
-        let numbers: Vec<u64> = view.rows.iter().map(|row| row.number).collect();
+        let numbers: Vec<u64> = view.visible(&self.filter).iter().map(|row| row.number).collect();
         let last = numbers.len().checked_sub(1)?;
         let current =
             self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));

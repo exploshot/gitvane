@@ -205,8 +205,9 @@ pub use operations::{
 };
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
-    PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
-    filter_label, is_browsable, notice_text, sync_failure_detail, updated_ago,
+    PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
+    PullRequestRowDetail, PullRequestRowView, filter_label, is_browsable, notice_text, state_pill,
+    sync_failure_detail, updated_ago,
 };
 pub use rebase::{
     BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebaseRow, StepMove,
@@ -232,8 +233,9 @@ pub use repository_commands::{
     policy_label, remote_host_label,
 };
 pub use repository_pull_requests::{
-    LinkedView, LocalRowView, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, SyncOutcome, needs_sync, sync_outcome,
+    LinkedView, LocalRowView, PullRequestFilter, PullRequestSort, PullRequestStateFilter,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    SyncOutcome, needs_sync, sync_outcome,
 };
 pub use repository_settings::{
     PendingChange, RepositoryAccessBody, RepositoryGrantRow, RepositoryHead,

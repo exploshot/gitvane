@@ -152,7 +152,7 @@ impl RepositoryView {
             }
             return;
         }
-        let Some(key) = CardKey::of(&event.keystroke) else {
+        let Some(key) = CardKey::of_row(&event.keystroke) else {
             return;
         };
         match (key, focused) {

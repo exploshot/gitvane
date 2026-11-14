@@ -121,7 +121,7 @@ pub fn commit_row(
             Rc::new(Cell::new(Bounds::<Pixels>::default())),
             theme::GRAPH_MENU_WIDTH_PX,
         )
-        .flex_shrink()
+        .flex_shrink_1()
         .min_w_0()
     });
     let marker = (!view.unlinked_worktrees.is_empty())

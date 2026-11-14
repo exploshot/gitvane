@@ -50,8 +50,20 @@ impl IntegrationsState {
 }
 
 impl RepositoryView {
-    pub fn attach_managed(&mut self, backend: ManagedBackend) {
+    pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
+        self.load_tracker_bindings(&backend, cx);
         self.integrations.backend = Some(backend);
+    }
+
+    fn load_tracker_bindings(&mut self, backend: &ManagedBackend, cx: &mut Context<Self>) {
+        let bindings = backend.tracker_bindings(self.path.clone());
+        self.spawn_settings_read(
+            copy::JOB_LOADING_TRACKER_BINDINGS,
+            copy::TRACKER_BINDINGS_LOAD_FAILED,
+            bindings,
+            stored(RepositorySettingsModel::set_bindings),
+            cx,
+        );
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {
@@ -74,14 +86,7 @@ impl RepositoryView {
             stored(RepositorySettingsModel::set_trackers),
             cx,
         );
-        let bindings = backend.tracker_bindings(self.path.clone());
-        self.spawn_settings_read(
-            copy::JOB_LOADING_TRACKER_BINDINGS,
-            copy::TRACKER_BINDINGS_LOAD_FAILED,
-            bindings,
-            stored(RepositorySettingsModel::set_bindings),
-            cx,
-        );
+        self.load_tracker_bindings(&backend, cx);
     }
 
     fn integrations_backend(

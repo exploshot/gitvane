@@ -1078,7 +1078,7 @@ impl AppShell {
         let view =
             cx.new(|cx| RepositoryView::new(runtime, path, header, messages, jobs, drafts, cx));
         if let Some(backend) = self.backend.clone() {
-            view.update(cx, |view, _| view.attach_managed(backend));
+            view.update(cx, |view, cx| view.attach_managed(backend, cx));
         }
         cx.subscribe(&view, |this, view, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => this.close_view(view.entity_id(), cx),

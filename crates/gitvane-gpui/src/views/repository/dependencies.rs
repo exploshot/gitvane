@@ -105,7 +105,10 @@ impl RepositoryView {
                 }
             }
             DependencyAction::Refresh => {
-                let scan = self.dependencies.scanned();
+                let Some(selected) = self.detail.selected_path() else {
+                    return;
+                };
+                let scan = self.dependencies.scanned(selected);
                 self.load_dependency_detail(scan, cx);
             }
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
@@ -119,7 +122,8 @@ impl RepositoryView {
         let Some(selected) = self.detail.selected_path() else {
             return;
         };
-        if self.dependencies.needs_tokens(selected) {
+        let selected = selected.to_owned();
+        if self.dependencies.focus_tokens(&selected) {
             self.load_dependency_detail(false, cx);
         }
     }
@@ -128,14 +132,14 @@ impl RepositoryView {
         let Some(manifest) = self.detail.selected_path().map(str::to_owned) else {
             return;
         };
-        let Some(load) = self.dependencies.begin_detail(scan) else {
+        let Some(load) = self.dependencies.begin_detail(&manifest, scan) else {
             return;
         };
         let reading = self.runtime.dependency_detail(DependencyDetailRequest {
             path: self.path.clone(),
             head: load.head,
             base: load.base,
-            manifest,
+            manifest: manifest.clone(),
             scan,
         });
         let label = if scan {
@@ -149,7 +153,9 @@ impl RepositoryView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, label, reading, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_dependency_detail(generation, outcome, cx));
+                view.update(cx, |view, cx| {
+                    view.apply_dependency_detail(&manifest, generation, outcome, cx)
+                });
             }
         })
         .detach();
@@ -157,6 +163,7 @@ impl RepositoryView {
 
     fn apply_dependency_detail(
         &mut self,
+        manifest: &str,
         generation: u64,
         outcome: Result<DependencyDetail>,
         cx: &mut Context<Self>,
@@ -164,9 +171,10 @@ impl RepositoryView {
         match outcome {
             Ok(detail) => {
                 self.dependencies.apply_detail(generation, detail);
+                self.load_dependency_tokens(cx);
             }
             Err(error) => {
-                if self.dependencies.fail_detail(generation) {
+                if self.dependencies.fail_detail(manifest, generation) {
                     self.report_operation_error(copy::DEPENDENCY_DETAIL_FAILED, &error, cx);
                 }
             }
@@ -204,12 +212,10 @@ impl RepositoryView {
                     };
                     self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
                 }
-                let loaded = self.detail.selected_path().is_some_and(|selected| {
-                    self.dependencies.detail_open(selected)
-                        || self.dependencies.detail_loaded(selected)
-                });
-                if loaded {
-                    let scan = self.dependencies.scanned();
+                if let Some(selected) =
+                    self.detail.selected_path().filter(|path| self.dependencies.tracked(path))
+                {
+                    let scan = self.dependencies.scanned(selected);
                     self.load_dependency_detail(scan, cx);
                 }
             }

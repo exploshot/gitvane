@@ -128,6 +128,10 @@ impl DependencyTokens {
         tokens
     }
 
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     pub fn card(&self, key: &str) -> Option<&DependencyCardView> {
         self.cards.get(key)
     }

@@ -27,14 +27,14 @@ use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 use workspace_runtime::signing_rows::{self, SigningKey};
 
 use crate::atoms::{
-    ActionHandler, back_action, edited_query, edited_text, pressable, search_field, section_title,
-    tab_pill, text_action,
+    ActionHandler, action_button, back_action, edited_query, edited_text, pressable, search_field,
+    section_title, tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_CLOSE_ID,
-    SETTINGS_OPEN_FILE_ID, SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR,
-    SETTINGS_VIEW_SELECTOR, settings_scope_id,
+    SETTINGS_MANAGED_RETRY_ID, SETTINGS_OPEN_FILE_ID, SETTINGS_SEARCH_ID,
+    SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
@@ -1076,10 +1076,24 @@ impl SettingsView {
             .children(rows.iter().chain(extra).map(|row| managed_row(row, &on_command, busy)))
     }
 
+    fn retry_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = self.managed_page();
+        action_button(
+            SETTINGS_MANAGED_RETRY_ID,
+            copy::MANAGED_RETRY,
+            page.is_some(),
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let Some(page) = page {
+                    this.select_managed(page, cx);
+                }
+            }),
+        )
+    }
+
     fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let body = match state {
-            ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
-            ManagedState::Failed => div(),
+            ManagedState::Loading => div(),
+            ManagedState::Failed => div().child(self.retry_button(cx)),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(rows) => {
                 Self::managed_list(rows, &self.outcome, &self.models.busy, cx)

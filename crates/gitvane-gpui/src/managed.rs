@@ -469,13 +469,16 @@ impl ManagedBackend {
                 }
                 ManagedPage::EngineRemotes => {
                     let runtime = engine_runtime(engine)?;
-                    let grants = engine_remote(&runtime)?.consent_grants().await?;
+                    let grants = match runtime.remote() {
+                        Some(remote) => Some(remote.consent_grants().await?),
+                        None => None,
+                    };
                     let loaded = match repository {
                         Some(path) => Some((path.clone(), runtime.load(path).await?)),
                         None => None,
                     };
                     let repository = loaded.as_ref().map(|(path, data)| (path.as_path(), data));
-                    Ok(engine_rows(&grants, repository))
+                    Ok(engine_rows(grants.as_ref(), repository))
                 }
                 ManagedPage::About => {
                     let cache = cache.ok_or_else(|| Error::Validation {

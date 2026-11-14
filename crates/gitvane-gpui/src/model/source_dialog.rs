@@ -22,6 +22,7 @@ const PARENT_SEGMENT: &str = "..";
 const EMPTY: &str = "";
 const USER_PARAMETER: &str = "?user=";
 const LABEL_PARAMETER: &str = "&label=";
+const LABEL_QUERY: &str = "?label=";
 const PERCENT_PREFIX: char = '%';
 const UNRESERVED: [char; 4] = ['-', '_', '.', '~'];
 const FIELD_COUNT: usize = 8;
@@ -441,11 +442,34 @@ impl SourceForm {
             ("", Some(derived)) => derived,
             (typed, _) => typed,
         };
-        let base = repository_endpoint_uri(&RepositoryEndpoint::Remote {
-            host: host.to_owned(),
-            port,
-            path: path.to_owned(),
-        })?;
-        Ok(format!("{base}{USER_PARAMETER}{user}{LABEL_PARAMETER}{}", encoded(&encoded(label))))
+        remote_open_uri(host, port, path, (!user.is_empty()).then_some(user), label)
     }
+}
+
+fn remote_open_uri(
+    host: &str,
+    port: Option<u16>,
+    path: &str,
+    user: Option<&str>,
+    label: &str,
+) -> Result<String> {
+    let base = repository_endpoint_uri(&RepositoryEndpoint::Remote {
+        host: host.to_owned(),
+        port,
+        path: path.to_owned(),
+    })?;
+    let query = match user {
+        Some(user) => format!("{USER_PARAMETER}{user}{LABEL_PARAMETER}"),
+        None => LABEL_QUERY.to_owned(),
+    };
+    Ok(format!("{base}{query}{}", encoded(&encoded(label))))
+}
+
+pub fn cloned_remote_uri(
+    host: &str,
+    port: Option<u16>,
+    user: Option<&str>,
+    destination: &CloneDestination,
+) -> Result<String> {
+    remote_open_uri(host, port, destination.as_str(), user, destination.final_segment())
 }

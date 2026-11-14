@@ -751,36 +751,13 @@ impl AppShell {
 
     fn start_remote_clone(
         &mut self,
-        endpoint: &str,
+        endpoint: String,
         request: RemoteCloneRequest,
         cx: &mut Context<Self>,
     ) -> Result<(), Error> {
-        let starting = self
-            .remote_runtime()
-            .ok_or(Error::RemoteSessionUnavailable)?
-            .start_clone(endpoint, request);
-        let messages = self.messages.clone();
-        let jobs = self.dashboard.read(cx).jobs().clone();
-        cx.spawn(async move |_, cx: &mut AsyncApp| {
-            match track(&jobs, &messages, copy::JOB_STARTING_REMOTE_CLONE, starting, cx).await {
-                Ok(started) => messages.update(cx, |messages, cx| {
-                    messages.push_severity(
-                        MessageSeverity::Info,
-                        copy::CLONE_REMOTE_STARTED,
-                        Some(started.destination.as_str().to_owned()),
-                        None,
-                        cx,
-                    )
-                }),
-                Err(error) => deliver_from_task(
-                    &messages,
-                    copy::CLONE_START_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                ),
-            }
-        })
-        .detach();
+        let remote = self.remote_runtime().ok_or(Error::RemoteSessionUnavailable)?;
+        self.dashboard
+            .update(cx, |dashboard, cx| dashboard.clone_remote(remote, endpoint, request, cx));
         Ok(())
     }
 
@@ -982,7 +959,7 @@ impl AppShell {
                             Ok(())
                         }
                         (CloneTarget::Remote, Some(endpoint)) => {
-                            self.start_remote_clone(&endpoint, request, cx)
+                            self.start_remote_clone(endpoint, request, cx)
                         }
                         (CloneTarget::Remote, None) => Err(Error::RemoteSessionUnavailable),
                     })

@@ -32,11 +32,24 @@ const REMAINING_MS: u64 = 1000;
 struct ScriptedSession {
     result: fn() -> RepositoryResult,
     requests: AtomicUsize,
+    bundle: ResourceBundleStatus,
+    origin: bool,
 }
 
 impl ScriptedSession {
     fn new(result: fn() -> RepositoryResult) -> Self {
-        Self { result, requests: AtomicUsize::new(0) }
+        Self {
+            result,
+            requests: AtomicUsize::new(0),
+            bundle: ResourceBundleStatus::Unknown,
+            origin: false,
+        }
+    }
+
+    fn with_origin(mut self, bundle: ResourceBundleStatus) -> Self {
+        self.bundle = bundle;
+        self.origin = true;
+        self
     }
 }
 
@@ -96,12 +109,20 @@ impl RemoteSession for ScriptedSession {
         Box::pin(async { Ok(()) })
     }
 
-    fn worker_origin(&self, _endpoint: &str) -> Result<RemoteWorkerOrigin> {
-        Err(Error::RemoteSessionUnavailable)
+    fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin> {
+        if !self.origin {
+            return Err(Error::RemoteSessionUnavailable);
+        }
+        Ok(RemoteWorkerOrigin {
+            endpoint: endpoint.to_owned(),
+            session_id: SESSION.to_owned(),
+            incarnation: INCARNATION.to_owned(),
+            grant_id: GRANT.to_owned(),
+        })
     }
 
     fn resource_bundle_status(&self) -> ResourceBundleStatus {
-        ResourceBundleStatus::Unknown
+        self.bundle
     }
 
     fn subscribe_worker_output(&self, _send: SendOutput) -> Result<RemoteWorkerSubscription> {
@@ -149,4 +170,21 @@ async fn launch_without_an_origin_never_reaches_the_host() {
         launch_session_worker(&session, ENDPOINT, PROFILE.to_owned(), INPUT.to_owned()).await;
     assert!(matches!(result, Err(Error::RemoteSessionUnavailable)));
     assert_eq!(session.requests.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn launch_without_available_resources_never_reaches_the_host() {
+    let refused = [
+        ResourceBundleStatus::Missing,
+        ResourceBundleStatus::FailedVerification,
+        ResourceBundleStatus::Unknown,
+    ];
+    for bundle in refused {
+        let session = ScriptedSession::new(unrelated).with_origin(bundle);
+        let result =
+            launch_session_worker(&session, ENDPOINT, PROFILE.to_owned(), INPUT.to_owned()).await;
+        assert!(matches!(result, Err(Error::RemoteConnection { .. })));
+        assert_eq!(session.requests.load(Ordering::SeqCst), 0);
+    }
+    assert_eq!(refused.len(), 3);
 }

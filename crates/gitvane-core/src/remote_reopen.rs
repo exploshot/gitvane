@@ -134,6 +134,7 @@ pub async fn launch_session_worker(
     input: String,
 ) -> Result<RemoteWorkerLaunch> {
     let origin = session.worker_origin(endpoint)?;
+    require_staged_resources(session.resource_bundle_status())?;
     let mut entropy = [0u8; TASK_ID_ENTROPY_BYTES];
     getrandom::fill(&mut entropy).map_err(|_| Error::ProcessStateUnavailable {
         state: OUTPUT_STATE,
@@ -145,6 +146,19 @@ pub async fn launch_session_worker(
     })
     .await
     .map_err(RemoteWorkerFailure::into_error)
+}
+
+fn require_staged_resources(status: ResourceBundleStatus) -> Result<()> {
+    let refusal = match status {
+        ResourceBundleStatus::Available => return Ok(()),
+        ResourceBundleStatus::FailedVerification => {
+            RemoteConnectError::ResourceBundleFailedVerification
+        }
+        ResourceBundleStatus::Missing | ResourceBundleStatus::Unknown => {
+            RemoteConnectError::ResourceBundleUnavailable
+        }
+    };
+    Err(Error::RemoteConnection { message: refusal.to_string() })
 }
 
 pub async fn session_worktree_blocked(session: &dyn RemoteSession, endpoint: &str) -> Result<bool> {

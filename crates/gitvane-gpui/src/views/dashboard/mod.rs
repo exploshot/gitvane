@@ -61,6 +61,8 @@ pub struct DashboardView {
     activation: Option<Subscription>,
     search_focus: FocusHandle,
     reopening: HashSet<String>,
+    status_job: Option<u64>,
+    user_refresh: bool,
     opening: usize,
     menu_open: Option<String>,
     reported_failure: Option<String>,
@@ -102,6 +104,8 @@ impl DashboardView {
             activation: None,
             search_focus: cx.focus_handle(),
             reopening: HashSet::new(),
+            status_job: None,
+            user_refresh: true,
             opening: 0,
             menu_open: None,
             reported_failure: None,
@@ -207,8 +211,28 @@ impl DashboardView {
         }
         self.report_restore_failures(cx);
         self.model = model;
+        self.track_status_job(cx);
         self.drop_stale_menu();
         cx.notify();
+    }
+
+    fn track_status_job(&mut self, cx: &mut Context<Self>) {
+        match (self.snapshot.checking(), self.status_job) {
+            (true, None) if self.user_refresh => {
+                self.user_refresh = false;
+                let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_CHECKING_STATUS, cx));
+                self.status_job = Some(id);
+            }
+            (false, Some(id)) => {
+                self.status_job = None;
+                let finished =
+                    self.jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Finished, cx));
+                if let Err(error) = finished {
+                    self.report(copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+                }
+            }
+            (true, _) | (false, None) => {}
+        }
     }
 
     fn report_restore_failures(&mut self, cx: &mut Context<Self>) {
@@ -452,8 +476,9 @@ impl DashboardView {
         let reopening = self.runtime.reopen_remote(path.clone());
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = reopening.await;
+            let outcome = track(&jobs, &messages, copy::JOB_REOPENING_REMOTE, reopening, cx).await;
             let consent_requested = matches!(&outcome, Ok(ReopenOutcome::ConsentRequired(_)));
             let consent_opened = consent_requested
                 && match this.upgrade() {

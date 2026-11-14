@@ -1480,7 +1480,7 @@ fn empty_recent_list_reports_loading_until_the_first_read_returns() {
         mounted.empty_reason() == Some(EmptyReason::Loading)
     });
     assert!(mounted.row_paths().is_empty());
-    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_none());
     fixture.hold_recent.store(false, Ordering::SeqCst);
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     assert_eq!(mounted.empty_reason(), None);

@@ -103,5 +103,4 @@ pub const WINDOW_RESTORE: &str = "Restore window";
 pub const WINDOW_CLOSE: &str = "Close window";
 pub const SOURCE_OPEN: &str = "Open";
 pub const REFRESH: &str = "Refresh";
-pub const REFRESHING: &str = "Refreshing…";
 pub const PICKER_PROMPT: &str = "Open repository";

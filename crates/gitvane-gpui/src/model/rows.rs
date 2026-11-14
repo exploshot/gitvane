@@ -60,6 +60,7 @@ pub struct RowView {
     pub body: RowBody,
     pub actions: RecentActions,
     pub failure: Option<RowFailureSource>,
+    pub last_opened: Option<String>,
 }
 
 pub(crate) fn title_of(row: &DashboardRow) -> String {
@@ -163,5 +164,6 @@ where
         body,
         actions: recent_actions(row, current),
         failure: snapshot.row_failure(row.path()).map(|failure| failure.source),
+        last_opened: times::opened_label(row.entry.opened_at, zone),
     }
 }

@@ -40,6 +40,16 @@ where
     DateTime::<Utc>::from(at).with_timezone(zone).format(copy::CHECKED_FORMAT).to_string()
 }
 
+pub fn opened_label<Tz: TimeZone>(millis: i64, zone: &Tz) -> Option<String>
+where
+    Tz::Offset: Display,
+{
+    (millis > 0)
+        .then(|| DateTime::<Utc>::from_timestamp_millis(millis))
+        .flatten()
+        .map(|at| at.with_timezone(zone).format(copy::OPENED_FORMAT).to_string())
+}
+
 pub fn message_label<Tz: TimeZone>(at: SystemTime, zone: &Tz) -> String
 where
     Tz::Offset: Display,

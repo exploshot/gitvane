@@ -152,6 +152,10 @@ pub enum WorkingEffect {
 
 type PathOperation = fn(String) -> MutationOperation;
 
+fn distinct_paths(rows: &[Rc<WorkingRow>]) -> usize {
+    rows.iter().map(|row| row.path.as_str()).collect::<BTreeSet<_>>().len()
+}
+
 fn stage_operation(path: String) -> MutationOperation {
     MutationOperation::StageFile { path }
 }
@@ -306,8 +310,15 @@ impl WorkingTreeModel {
     }
 
     pub fn change_count(&self) -> Option<usize> {
-        matches!(self.status, WorkingStatus::Ready)
-            .then(|| self.source.iter().map(|row| row.path.as_str()).collect::<BTreeSet<_>>().len())
+        matches!(self.status, WorkingStatus::Ready).then(|| self.tracked_count())
+    }
+
+    pub fn tracked_count(&self) -> usize {
+        distinct_paths(&self.source)
+    }
+
+    pub fn matched_count(&self) -> usize {
+        distinct_paths(&self.rows)
     }
 
     pub fn change_counts(&self) -> Option<ChangeCounts> {

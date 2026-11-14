@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{ClickHandler, action_button, muted_text, section_title};
 use crate::copy;
@@ -16,6 +16,17 @@ pub fn danger_panel() -> Div {
         .rounded_md()
         .border_1()
         .border_color(rgb(theme::palette().danger))
+}
+
+pub fn modal_frame(content: Div) -> Div {
+    div()
+        .absolute()
+        .size_full()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(div().w(px(theme::CONFIRM_MODAL_WIDTH_PX)).child(content))
 }
 
 pub fn discard_confirmation(

@@ -8,8 +8,8 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
     FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px,
-    rgb,
+    Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful, WeakEntity, Window, deferred,
+    div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -22,10 +22,10 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant,
-    action_button, edited_query, edited_text, icon_button, muted_text, scrolled_rows, scrolled_top,
-    search_field, split_gutter, split_handle, surface, text_action, text_input, toolbar_divider,
-    viewport_rows,
+    ActionHandler, ClickHandler, FilterTrailer, FocusRing, IconButtonKind, IconName,
+    SurfaceVariant, action_button, counted_search_field, edited_filter, edited_query, edited_text,
+    icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter, split_handle,
+    surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -40,8 +40,9 @@ use crate::element_ids::{
     REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
     REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, VIEW_HISTORY_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID,
+    WORKING_FILTER_CLEAR_SELECTOR, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -83,8 +84,8 @@ use crate::organisms::{
     SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
     WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, compare_form_panel, diff_viewer, discard_confirmation, inspector_panel,
-    repository_sidebar, repository_toolbar_actions, source_editor, working_tree,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
+    modal_frame, repository_sidebar, repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -231,6 +232,7 @@ pub struct RepositoryView {
     source_focus: FocusHandle,
     drafts: Rc<RefCell<CommitDrafts>>,
     working_focus: FocusHandle,
+    discard_focus: FocusHandle,
     summary_focus: FocusHandle,
     rebase_focus: FocusHandle,
     description_focus: FocusHandle,
@@ -401,6 +403,7 @@ impl RepositoryView {
             source_focus: cx.focus_handle(),
             drafts,
             working_focus: cx.focus_handle(),
+            discard_focus: cx.focus_handle(),
             summary_focus: cx.focus_handle(),
             rebase_focus: cx.focus_handle(),
             description_focus: cx.focus_handle(),
@@ -2380,9 +2383,18 @@ impl RepositoryView {
         }))
     }
 
-    fn request_discard(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+    fn request_discard(
+        &mut self,
+        file: usize,
+        hunk: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.diff.discard_target(file, hunk) {
-            Some(target) => self.pending_discard = Some(target),
+            Some(target) => {
+                self.pending_discard = Some(target);
+                window.focus(&self.discard_focus, cx);
+            }
             None => self.report_hunk_not_actionable(cx),
         }
         cx.notify();
@@ -2541,8 +2553,9 @@ impl RepositoryView {
                     .into_any_element(),
                 ),
                 WorkingGroup::Unstaged | WorkingGroup::Untracked => {
-                    let on_discard: ClickHandler = Box::new(move |_, _, cx| {
-                        discard_entity.update(cx, |view, cx| view.request_discard(file, hunk, cx))
+                    let on_discard: ClickHandler = Box::new(move |_, window, cx| {
+                        discard_entity
+                            .update(cx, |view, cx| view.request_discard(file, hunk, window, cx))
                     });
                     Some(
                         hunk_actions(
@@ -2664,11 +2677,27 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.bulk_working(group, cx));
             })
         };
-        let filter = search_field(
+        let clear = entity.clone();
+        let filter = counted_search_field(
             WORKING_FILTER_ID,
             self.shown().filter(),
             copy::WORKING_FILTER_PLACEHOLDER,
             self.working_focus.is_focused(window),
+            FilterTrailer {
+                count: SharedString::from(copy::filter_count(
+                    self.shown().matched_count(),
+                    self.shown().tracked_count(),
+                )),
+                clear_id: WORKING_FILTER_CLEAR_ID,
+                clear_selector: WORKING_FILTER_CLEAR_SELECTOR,
+                clear_tooltip: copy::WORKING_FILTER_CLEAR,
+            },
+            move |_, _, cx| {
+                clear.update(cx, |view, cx| {
+                    view.shown_mut().set_filter(String::new());
+                    cx.notify();
+                })
+            },
         )
         .track_focus(&self.working_focus)
         .on_mouse_down(
@@ -2678,7 +2707,7 @@ impl RepositoryView {
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if let Some(filter) = edited_query(this.shown().filter(), &event.keystroke) {
+            if let Some(filter) = edited_filter(this.shown().filter(), &event.keystroke) {
                 this.shown_mut().set_filter(filter);
                 cx.notify();
             }
@@ -2702,15 +2731,20 @@ impl RepositoryView {
         let confirmation = self.pending_discard.as_ref().map(|target| {
             let confirm = entity.clone();
             let cancel = entity.clone();
-            discard_confirmation(
+            let panel = consequence_confirmation(
                 DISCARD_CONFIRMATION,
-                copy::DISCARD_TITLE,
-                &target.subject,
-                copy::DISCARD_WARNING,
-                copy::ACTION_DISCARD,
+                &target.confirmation(),
+                &target.consequence(),
                 Box::new(move |_, _, cx| confirm.update(cx, |view, cx| view.confirm_discard(cx))),
                 Box::new(move |_, _, cx| cancel.update(cx, |view, cx| view.cancel_discard(cx))),
-            )
+            );
+            deferred(modal_frame(panel).track_focus(&self.discard_focus).on_key_down(cx.listener(
+                |this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == KEY_ESCAPE {
+                        this.cancel_discard(cx);
+                    }
+                },
+            )))
         });
         let summary = self.composer_field(ComposerField::Summary, window, cx);
         let description = self.composer_field(ComposerField::Description, window, cx);
@@ -2725,7 +2759,8 @@ impl RepositoryView {
         let amend = entity.clone();
         let retarget = entity.clone();
         let commit = entity;
-        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
+        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_))
+            && self.graph_selected.is_none();
         let composer = commit_composer(
             summary,
             description,

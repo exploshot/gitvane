@@ -1,7 +1,8 @@
 use gpui::prelude::*;
-use gpui::{ElementId, Keystroke, SharedString, Stateful, div, rgb};
+use gpui::{App, ClickEvent, ElementId, Keystroke, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, icon};
+use crate::atoms::{IconName, IconSize, icon, icon_sized, pressable, text_tooltip};
+use crate::element_ids::KEY_ESCAPE;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
@@ -9,6 +10,13 @@ const BACKSPACE_KEY: &str = "backspace";
 
 pub fn edited_query(query: &str, keystroke: &Keystroke) -> Option<String> {
     edit(query.to_owned(), keystroke)
+}
+
+pub fn edited_filter(query: &str, keystroke: &Keystroke) -> Option<String> {
+    if keystroke.key == KEY_ESCAPE {
+        return (!query.is_empty()).then(String::new);
+    }
+    edited_query(query, keystroke)
 }
 
 pub fn typed_query(keystroke: &Keystroke) -> Option<String> {
@@ -41,6 +49,45 @@ pub fn search_field(
         return placeholder_field(id, placeholder, focused);
     }
     field(id, div().child(SharedString::from(text.to_owned())), focused)
+}
+
+pub struct FilterTrailer {
+    pub count: SharedString,
+    pub clear_id: &'static str,
+    pub clear_selector: &'static str,
+    pub clear_tooltip: &'static str,
+}
+
+pub fn counted_search_field(
+    id: impl Into<ElementId>,
+    text: &str,
+    placeholder: &'static str,
+    focused: bool,
+    trailer: FilterTrailer,
+    on_clear: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<gpui::Div> {
+    let field = search_field(id, text, placeholder, focused);
+    if text.is_empty() {
+        return field;
+    }
+    let muted = theme::palette().text_muted;
+    let selector = trailer.clear_selector;
+    field.child(div().flex_1()).child(div().text_color(rgb(muted)).child(trailer.count)).child(
+        pressable(
+            div()
+                .debug_selector(move || selector.to_owned())
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(theme::MESSAGE_DISMISS_PX)),
+            trailer.clear_id,
+            true,
+            on_clear,
+        )
+        .tooltip(text_tooltip(trailer.clear_tooltip))
+        .child(icon_sized(IconName::X, IconSize::Tiny, muted)),
+    )
 }
 
 pub fn placeholder_field(

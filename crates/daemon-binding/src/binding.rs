@@ -2485,7 +2485,7 @@ async fn forward(forwarder: Forwarder, lifecycle: Arc<Lifecycle>) {
     } else if completion_failed {
         match waited {
             Err(error) if !agents::cancellation_refusal(&error.error) => {
-                Err(worker_error(error.error))
+                Err(worker_error(*error.error))
             }
             _ => Err(refusal(WORKER_FAILED)),
         }

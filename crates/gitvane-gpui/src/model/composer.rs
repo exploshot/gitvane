@@ -164,7 +164,7 @@ impl ComposerModel {
         }
     }
 
-    fn checked(
+    pub(crate) fn checked(
         &self,
         staged: usize,
         identity: Option<&CommitIdentity>,
@@ -183,15 +183,6 @@ impl ComposerModel {
             (true, Some(head)) if self.amend_head.as_deref() == Some(head) => Ok(author),
             (true, Some(_)) => Err(ComposerRefusal::AmendHeadChanged),
         }
-    }
-
-    pub fn refusal(
-        &self,
-        staged: usize,
-        identity: Option<&CommitIdentity>,
-        head: Option<&str>,
-    ) -> Option<ComposerRefusal> {
-        self.checked(staged, identity, head).err()
     }
 
     pub fn submit(

@@ -48,13 +48,13 @@ use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AmendState, Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel,
-    CommandAction, CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment,
-    CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
-    ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect,
-    DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection,
-    FileLocation, GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView,
-    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
+    Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
+    CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
+    CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ContextAction,
+    ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel,
+    DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation,
+    GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow,
+    GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
     InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
     LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
     OperationAction, OperationsModel, PageEffect, PageRequest, PurgeAction, RebaseDraft,
@@ -126,6 +126,8 @@ mod sidebar;
 mod stack;
 mod workers;
 mod worktree_inspection;
+
+use amend_notices::NoticedComposer;
 
 enum RepositoryState {
     Loading,
@@ -226,7 +228,7 @@ pub struct RepositoryView {
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
     coupling_paths: Vec<String>,
-    amend_noticed: AmendState,
+    noticed: NoticedComposer,
     working_scroll: ScrollHandle,
     working_side: Option<WorkingGroup>,
     pending_file: Option<SharedString>,
@@ -398,7 +400,7 @@ impl RepositoryView {
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             coupling_paths: Vec::new(),
-            amend_noticed: AmendState::Off,
+            noticed: NoticedComposer::QUIET,
             working_scroll: ScrollHandle::new(),
             working_side: None,
             pending_file: None,
@@ -2804,7 +2806,7 @@ impl RepositoryView {
         let staged = self.shown().staged_count();
         let committing = self.shown().committing();
         let commit_blocked = self.shown().mutating()
-            || self.composer.refusal(staged, self.identity.as_ref(), head).is_some();
+            || self.composer.checked(staged, self.identity.as_ref(), head).is_err();
         let composer = commit_composer(
             summary,
             description,

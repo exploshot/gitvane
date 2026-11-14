@@ -34,15 +34,16 @@ use crate::element_ids::{
     COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID,
     DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
     HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
-    ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID,
-    OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
-    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID,
-    WORKING_FILTER_CLEAR_ID, WORKING_FILTER_CLEAR_SELECTOR, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, KEY_UP,
+    MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_CLEAR_SELECTOR,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -2600,16 +2601,47 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn confirm_discard(&mut self, cx: &mut Context<Self>) {
+    fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.working_focus, cx);
         if let Some(DiscardTarget { selection, .. }) = self.pending_discard.take() {
             self.run_mutation(WorkingMutation::for_hunk(HunkKind::Discard, selection), false, cx);
         }
         cx.notify();
     }
 
-    fn cancel_discard(&mut self, cx: &mut Context<Self>) {
+    fn cancel_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.working_focus, cx);
         self.pending_discard = None;
         cx.notify();
+    }
+
+    fn discard_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let entity = cx.entity();
+        self.pending_discard.as_ref().map(|target| {
+            let confirm = entity.clone();
+            let cancel = entity;
+            let panel = consequence_confirmation(
+                DISCARD_CONFIRMATION,
+                &target.confirmation(),
+                &target.consequence(),
+                Box::new(move |_, window, cx| {
+                    confirm.update(cx, |view, cx| view.confirm_discard(window, cx))
+                }),
+                Box::new(move |_, window, cx| {
+                    cancel.update(cx, |view, cx| view.cancel_discard(window, cx))
+                }),
+            );
+            deferred(modal_frame(panel).track_focus(&self.discard_focus).on_key_down(cx.listener(
+                |this, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), KEY_ESCAPE | KEY_ENTER | KEY_SPACE) {
+                        this.cancel_discard(window, cx);
+                        cx.stop_propagation();
+                    }
+                },
+            )))
+            .with_priority(1)
+            .into_any_element()
+        })
     }
 
     fn toggle_amend(&mut self, cx: &mut Context<Self>) {
@@ -2909,6 +2941,9 @@ impl RepositoryView {
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ESCAPE {
+                cx.stop_propagation();
+            }
             if let Some(filter) = edited_filter(this.shown().filter(), &event.keystroke) {
                 this.shown_mut().set_filter(filter);
                 cx.notify();
@@ -2930,24 +2965,6 @@ impl RepositoryView {
                 bulk: on_bulk,
             },
         );
-        let confirmation = self.pending_discard.as_ref().map(|target| {
-            let confirm = entity.clone();
-            let cancel = entity.clone();
-            let panel = consequence_confirmation(
-                DISCARD_CONFIRMATION,
-                &target.confirmation(),
-                &target.consequence(),
-                Box::new(move |_, _, cx| confirm.update(cx, |view, cx| view.confirm_discard(cx))),
-                Box::new(move |_, _, cx| cancel.update(cx, |view, cx| view.cancel_discard(cx))),
-            );
-            deferred(modal_frame(panel).track_focus(&self.discard_focus).on_key_down(cx.listener(
-                |this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == KEY_ESCAPE {
-                        this.cancel_discard(cx);
-                    }
-                },
-            )))
-        });
         let summary = self.composer_field(ComposerField::Summary, window, cx);
         let description = self.composer_field(ComposerField::Description, window, cx);
         let author = AuthorFields {
@@ -3006,7 +3023,6 @@ impl RepositoryView {
             .min_w_0()
             .min_h_0()
             .child(tree)
-            .children(confirmation)
             .children(composer_available.then_some(composer))
     }
 
@@ -4415,6 +4431,7 @@ impl Render for RepositoryView {
             .children(self.management_toolbar(cx))
             .child(body)
             .children(self.context_panel(window, cx))
+            .children(self.discard_modal(cx))
     }
 }
 

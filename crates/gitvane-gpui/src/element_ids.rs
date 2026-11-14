@@ -37,6 +37,7 @@ pub const FOOTER_SHORTCUTS_ID: &str = "footer-shortcuts";
 pub const FOOTER_SHORTCUTS_SELECTOR: &str = "footer-shortcuts";
 pub const KEY_ESCAPE: &str = "escape";
 pub const KEY_ENTER: &str = "enter";
+pub const KEY_SPACE: &str = "space";
 pub const KEY_TAB: &str = "tab";
 pub const KEY_UP: &str = "up";
 pub const KEY_DOWN: &str = "down";

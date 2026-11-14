@@ -421,6 +421,7 @@ pub struct StackModel {
     submission: Option<StackSubmissionPreview>,
     upstream: Option<StackUpstreamMergeCheck>,
     upstream_scan_rounds: usize,
+    pending_scan_rounds: usize,
     drafts: [String; FIELD_COUNT],
     form: Option<OpenForm>,
     pending: Option<Pending>,
@@ -1368,6 +1369,7 @@ impl StackModel {
 
     pub fn set_upstream(&mut self, check: StackUpstreamMergeCheck) {
         self.upstream = Some(check);
+        self.upstream_scan_rounds = self.pending_scan_rounds;
     }
 
     pub fn dismiss_upstream(&mut self) {
@@ -1984,14 +1986,14 @@ impl StackModel {
 
     pub fn upstream_plan(&mut self) -> Result<StackPlan, StackRefusal> {
         let plan = self.scan_plan(0)?;
-        self.upstream_scan_rounds = 0;
+        self.pending_scan_rounds = 0;
         Ok(plan)
     }
 
     pub fn continue_upstream_plan(&mut self) -> Result<StackPlan, StackRefusal> {
         let rounds = self.upstream_scan_rounds.saturating_add(1);
         let plan = self.scan_plan(rounds)?;
-        self.upstream_scan_rounds = rounds;
+        self.pending_scan_rounds = rounds;
         Ok(plan)
     }
 

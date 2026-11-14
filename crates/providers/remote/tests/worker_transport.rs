@@ -27,6 +27,7 @@ const PROFILE: &str = "echo";
 const TASK: &str = "task-one";
 const OTHER_TASK: &str = "task-two";
 const OCCUPIED_PATH: &str = "/fixture/worktree";
+const OCCUPIED_RELATIVE: &str = "worktree";
 const OCCUPIED_OWNER: &str = "remote:fixture-owner";
 const OCCUPIED_TASK: &str = "occupying-task";
 const UNBOUNDED_OWNER: &str = "remote:fixture\nowner";
@@ -366,7 +367,7 @@ async fn occupied_refusal_keeps_its_typed_payload() -> TestResult {
     };
     assert_eq!(failure.error.code, RpcFailureCode::WorktreeOccupiedByAgent);
     let refusal = failure.error.data.ok_or("missing occupied payload")?;
-    assert_eq!(refusal.worktree, OCCUPIED_PATH);
+    assert_eq!(refusal.worktree, OCCUPIED_RELATIVE);
     assert_eq!(refusal.owner, OCCUPIED_OWNER);
     assert_eq!(refusal.task_id, OCCUPIED_TASK);
     let (_, delivered) = timeout(WAIT, harness.delivered.recv()).await?.ok_or("no delivery")?;

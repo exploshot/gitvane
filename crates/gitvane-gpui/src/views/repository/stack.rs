@@ -154,6 +154,11 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
+            StackAction::RefreshCheckout(index) => {
+                if let Err(refusal) = self.stack.request_refresh_checkout(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
             StackAction::Confirm => {
                 if let Some(plan) = self.stack.confirm() {
                     self.spawn_stack_plan(plan, cx);

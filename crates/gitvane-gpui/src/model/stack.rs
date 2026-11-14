@@ -69,6 +69,7 @@ pub enum StackAction {
     CopyName(usize),
     ToggleCommits(usize),
     ToggleRestore(usize),
+    RefreshCheckout(usize),
     ToggleRestoreOverflow,
     History(usize),
     HistoryCommit(usize, usize),
@@ -161,6 +162,7 @@ pub enum StackPlan {
     Skip { operation_id: String, branch_name: String },
     Abort(String),
     Restore(String),
+    RefreshCheckout(String),
     RecoverSubmission(String),
     Adopt(String),
     Import(ForeignStackTool, Box<StackImportPreview>),
@@ -189,6 +191,7 @@ impl StackPlan {
             Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
             Self::Abort(_) => copy::JOB_ABORTING_RESTACK,
             Self::Restore(_) => copy::JOB_RESTORING_STACK,
+            Self::RefreshCheckout(_) => copy::JOB_REFRESHING_CHECKOUT,
             Self::RecoverSubmission(_) => copy::JOB_RECOVERING_SUBMISSION,
             Self::Adopt(_) => copy::JOB_ADOPTING_STACK,
             Self::Import(..) => copy::JOB_IMPORTING_STACKS,
@@ -212,6 +215,7 @@ impl StackPlan {
             Self::Skip { .. } => copy::STACK_SKIP_FAILED,
             Self::Abort(_) => copy::STACK_ABORT_FAILED,
             Self::Restore(_) => copy::STACK_RESTORE_FAILED,
+            Self::RefreshCheckout(_) => copy::STACK_REFRESH_CHECKOUT_FAILED,
             Self::RecoverSubmission(_) => copy::STACK_RECOVER_FAILED,
             Self::Adopt(_) => copy::STACK_ADOPT_FAILED,
             Self::Import(..) => copy::STACK_IMPORT_FAILED,
@@ -442,6 +446,7 @@ enum Pending {
     Apply(Box<Stack>, Box<StackPreview>),
     Abort(String),
     Restore(String, String),
+    RefreshCheckout(String, String),
     Submit(Box<StackSubmissionPreview>),
     Import(ForeignStackTool, Box<StackImportPreview>),
 }
@@ -814,7 +819,15 @@ fn restore_entry(
         StackRestorePointStatus::Restorable => {
             actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
         }
-        StackRestorePointStatus::Refused { reason } => pills.push(restore_pill(*reason)),
+        StackRestorePointStatus::Refused { reason } => {
+            pills.push(restore_pill(*reason));
+            if *reason == StackRestorePointRefusal::CheckoutStale {
+                actions.push((
+                    StackAction::RefreshCheckout(index),
+                    copy::STACK_ACTION_REFRESH_CHECKOUT,
+                ));
+            }
+        }
     }
     let branches = point
         .branches
@@ -2243,6 +2256,12 @@ impl StackModel {
                     &moved_branches(preview),
                 ),
             }),
+            Pending::RefreshCheckout(_, label) => Some(ManagementConfirmation {
+                title: copy::STACK_ACTION_REFRESH_CHECKOUT,
+                warning: copy::STACK_CONFIRM_REFRESH_WARNING,
+                confirm: copy::STACK_CONFIRM_REFRESH,
+                subject: label.clone(),
+            }),
             Pending::Restore(_, label) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_RESTORE_TITLE,
                 warning: copy::STACK_CONFIRM_RESTORE_WARNING,
@@ -2269,6 +2288,7 @@ impl StackModel {
             Pending::Apply(stack, preview) => Some(StackPlan::Apply(*stack, preview)),
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
             Pending::Restore(id, _) => Some(StackPlan::Restore(id)),
+            Pending::RefreshCheckout(id, _) => Some(StackPlan::RefreshCheckout(id)),
             Pending::Submit(preview) => Some(StackPlan::Submit(preview)),
             Pending::Import(tool, preview) => Some(StackPlan::Import(tool, preview)),
         }
@@ -2301,6 +2321,16 @@ impl StackModel {
     pub fn request_abort(&mut self, index: usize) -> Result<(), StackRefusal> {
         let id = self.operation(index)?.id.as_str().to_owned();
         self.pending = Some(Pending::Abort(id));
+        Ok(())
+    }
+
+    pub fn request_refresh_checkout(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        let point = data.restore_points.get(index).ok_or(StackRefusal::UnknownRow)?;
+        self.pending = Some(Pending::RefreshCheckout(
+            point.operation_id.as_str().to_owned(),
+            restore_label(data, point),
+        ));
         Ok(())
     }
 

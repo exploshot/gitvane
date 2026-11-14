@@ -1063,6 +1063,9 @@ impl RepositoryRuntime {
                 StackPlan::Restore(operation_id) => {
                     stack_panel::restore_backup(&session, path, operation_id).await?;
                 }
+                StackPlan::RefreshCheckout(operation_id) => {
+                    stack_panel::refresh_checkouts(&session, path, operation_id).await?;
+                }
                 StackPlan::Adopt(candidate_id) => {
                     stack_panel::adopt_candidate(&session, path, candidate_id).await?;
                 }

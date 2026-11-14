@@ -1377,7 +1377,17 @@ pub fn insights_period_id(start_day: i64) -> SharedString {
 }
 pub const DEPENDENCY_BANNER_SELECTOR: &str = "dependency-insights-banner";
 pub const DEPENDENCY_DETAIL_SELECTOR: &str = "dependency-insights-detail";
-pub const DEPENDENCY_DETAIL_TOGGLE_ID: &str = "dependency-insights-detail-toggle";
+pub const DEPENDENCY_HISTORY_TAG_ID: &str = "dependency-insights-history-tag";
+pub const DEPENDENCY_ONLINE_PILL_ID: &str = "dependency-insights-online-pill";
+pub const DEPENDENCY_HEADER_SCAN_ID: &str = "dependency-insights-header-scan";
+pub const DEPENDENCY_DETAIL_CLOSE_ID: &str = "dependency-insights-detail-close";
+pub const DEPENDENCY_CARD_CLOSE_ID: &str = "dependency-insights-card-close";
+pub const DEPENDENCY_CARD_DETAILS_ID: &str = "dependency-insights-card-details";
+const DEPENDENCY_STATUS_PREFIX: &str = "dependency-insights-status-";
+
+pub fn dependency_status_id(key: &str) -> SharedString {
+    SharedString::from(format!("{DEPENDENCY_STATUS_PREFIX}{key}"))
+}
 pub const DEPENDENCY_SETTINGS_ID: &str = "dependency-insights-settings";
 pub const DEPENDENCY_REFRESH_ID: &str = "dependency-insights-refresh";
 pub const DEPENDENCY_SCAN_ID: &str = "dependency-insights-scan";

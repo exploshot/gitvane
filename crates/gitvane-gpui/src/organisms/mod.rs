@@ -68,6 +68,7 @@ pub use commit_graph::{
 pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
+pub use dependency_detail::dependency_detail_pane;
 pub use dependency_insights::dependency_banner;
 pub use diff_viewer::{
     CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction,

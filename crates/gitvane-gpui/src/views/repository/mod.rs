@@ -3354,6 +3354,7 @@ impl RepositoryView {
                 let files = (history && comparing && self.diff.status() == DiffStatus::Ready)
                     .then(|| self.compare_file_selector(cx));
                 let stash_tabs = history.then(|| self.stash_part_tabs(cx)).flatten();
+                let detail_pane = history.then(|| self.dependency_detail_pane(cx)).flatten();
                 if banner.is_none() && files.is_none() && stash_tabs.is_none() {
                     diff
                 } else {
@@ -3365,7 +3366,14 @@ impl RepositoryView {
                         .children(stash_tabs)
                         .children(banner)
                         .children(files)
-                        .child(diff.flex_1().min_h_0())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_h_0()
+                                .child(diff.flex_1().min_w_0())
+                                .children(detail_pane),
+                        )
                 }
             }
         }

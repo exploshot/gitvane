@@ -5,27 +5,34 @@ use gitvane_core::dependency_local::{
     summarize_file,
 };
 use shared_types::{
-    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisorySeverity,
-    AdvisorySeverityScale, DependencyComparison, DependencyInsight, DependencyInsightStatus,
+    AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
+    AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale, AdvisoryVersionRange,
+    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightStatus,
     ReleaseAvailability, ReleaseState,
 };
 
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
-use crate::atoms::BadgeTone;
+use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
 use crate::model::times::fetched_label;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DependencyStatus {
+    pub text: &'static str,
+    pub tone: BadgeTone,
+    pub icon: IconName,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyRowView {
     pub path: String,
-    pub status: &'static str,
-    pub tone: BadgeTone,
+    pub status: DependencyStatus,
     pub summary: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DependencyAction {
-    ToggleDetail,
+    CloseDetail,
     Refresh,
     Scan,
     SyncCorpus,
@@ -38,6 +45,8 @@ pub struct DependencyFindingView {
     pub severity: String,
     pub summary: String,
     pub fixed: String,
+    pub affected_versions: String,
+    pub ranges: Vec<String>,
     pub licence: String,
 }
 
@@ -52,20 +61,20 @@ pub struct DependencyDetailRowView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDetailView {
-    pub status: &'static str,
-    pub tone: BadgeTone,
+    pub name: String,
+    pub status: DependencyStatus,
     pub summary: String,
     pub online: bool,
     pub rows: Vec<DependencyDetailRowView>,
     pub comparison: Vec<String>,
+    pub evidence: Vec<String>,
     pub corpus: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyBannerView {
     pub online: &'static str,
-    pub detail_open: bool,
-    pub detail: Option<DependencyDetailView>,
+    pub online_on: bool,
     pub rows: Vec<DependencyRowView>,
 }
 
@@ -97,65 +106,73 @@ pub struct DependencyInsightsModel {
     generation: u64,
     summary: Option<DependencyDiffSummary>,
     detail_generation: u64,
-    detail_for: Option<String>,
+    detail_for: Option<(String, String)>,
     slots: HashMap<String, DetailSlot>,
     tokens: DependencyTokens,
 }
 
-pub(super) fn status_copy(status: Option<DependencyInsightStatus>) -> (&'static str, BadgeTone) {
-    match status {
-        Some(DependencyInsightStatus::Clear) => (copy::DEPENDENCY_STATUS_CLEAR, BadgeTone::Accent),
+const fn status(text: &'static str, tone: BadgeTone, icon: IconName) -> DependencyStatus {
+    DependencyStatus { text, tone, icon }
+}
+
+pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyStatus {
+    match state {
+        Some(DependencyInsightStatus::Clear) => {
+            status(copy::DEPENDENCY_STATUS_CLEAR, BadgeTone::Accent, IconName::Check)
+        }
         Some(DependencyInsightStatus::Vulnerable) => {
-            (copy::DEPENDENCY_STATUS_VULNERABLE, BadgeTone::Danger)
+            status(copy::DEPENDENCY_STATUS_VULNERABLE, BadgeTone::Danger, IconName::TriangleAlert)
         }
         Some(DependencyInsightStatus::Unknown) => {
-            (copy::DEPENDENCY_STATUS_UNKNOWN, BadgeTone::Neutral)
+            status(copy::DEPENDENCY_STATUS_UNKNOWN, BadgeTone::Neutral, IconName::Search)
         }
         Some(DependencyInsightStatus::Unsupported) => {
-            (copy::DEPENDENCY_STATUS_UNSUPPORTED, BadgeTone::Neutral)
+            status(copy::DEPENDENCY_STATUS_UNSUPPORTED, BadgeTone::Neutral, IconName::EyeOff)
         }
-        Some(DependencyInsightStatus::Stale) => (copy::DEPENDENCY_STATUS_STALE, BadgeTone::Warning),
+        Some(DependencyInsightStatus::Stale) => {
+            status(copy::DEPENDENCY_STATUS_STALE, BadgeTone::Warning, IconName::Clock)
+        }
         Some(DependencyInsightStatus::Offline) => {
-            (copy::DEPENDENCY_STATUS_OFFLINE, BadgeTone::Neutral)
+            status(copy::DEPENDENCY_STATUS_OFFLINE, BadgeTone::Neutral, IconName::Globe)
         }
         Some(DependencyInsightStatus::Failed) => {
-            (copy::DEPENDENCY_STATUS_FAILED, BadgeTone::Danger)
+            status(copy::DEPENDENCY_STATUS_FAILED, BadgeTone::Danger, IconName::CircleX)
         }
-        None => (copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral),
+        None => status(copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral, IconName::FileMinus),
     }
 }
 
 pub(super) fn insight_state(
-    status: DependencyInsightStatus,
+    state: DependencyInsightStatus,
     freshness: AdvisoryFreshness,
-) -> (&'static str, BadgeTone) {
-    match (status, freshness) {
+) -> DependencyStatus {
+    match (state, freshness) {
         (DependencyInsightStatus::Clear, AdvisoryFreshness::Stale) => {
-            (copy::DEPENDENCY_STATUS_STALE, BadgeTone::Warning)
+            status(copy::DEPENDENCY_STATUS_STALE, BadgeTone::Warning, IconName::Clock)
         }
         (DependencyInsightStatus::Clear, AdvisoryFreshness::Absent) => {
-            (copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral)
+            status(copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral, IconName::FileMinus)
         }
         (DependencyInsightStatus::Clear, AdvisoryFreshness::Invalid) => {
-            (copy::DEPENDENCY_STATUS_INVALID, BadgeTone::Danger)
+            status(copy::DEPENDENCY_STATUS_INVALID, BadgeTone::Danger, IconName::CircleDot)
         }
-        (status, _) => status_copy(Some(status)),
+        (state, _) => status_copy(Some(state)),
     }
 }
 
-fn file_state(file: &DependencyFileSummary) -> (&'static str, BadgeTone, String) {
-    let (status, tone) = match file.status {
-        Some(status) => insight_state(status, file.freshness),
+fn file_state(file: &DependencyFileSummary) -> (DependencyStatus, String) {
+    let state = match file.status {
+        Some(state) => insight_state(state, file.freshness),
         None => status_copy(None),
     };
     let clear = file.status == Some(DependencyInsightStatus::Clear)
         && file.freshness == AdvisoryFreshness::Fresh;
-    (status, tone, copy::dependency_summary_line(file.dependencies, file.advisories, clear))
+    (state, copy::dependency_summary_line(file.dependencies, file.advisories, clear))
 }
 
 fn row_view(file: &DependencyFileSummary) -> DependencyRowView {
-    let (status, tone, summary) = file_state(file);
-    DependencyRowView { path: file.path.clone(), status, tone, summary }
+    let (status, summary) = file_state(file);
+    DependencyRowView { path: file.path.clone(), status, summary }
 }
 
 fn release_text(releases: &ReleaseAvailability) -> String {
@@ -184,6 +201,20 @@ fn severity_text(severity: &AdvisorySeverity) -> String {
     }
 }
 
+fn range_text(range: &AdvisoryVersionRange) -> String {
+    let kind = match range.kind {
+        AdvisoryRangeKind::Semver => copy::DEPENDENCY_RANGE_SEMVER,
+        AdvisoryRangeKind::Ecosystem => copy::DEPENDENCY_RANGE_ECOSYSTEM,
+    };
+    copy::dependency_range(
+        kind,
+        &range.introduced,
+        range.fixed.as_deref(),
+        range.last_affected.as_deref(),
+        range.limit.as_deref(),
+    )
+}
+
 fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
     let mut names = vec![finding.identifier.primary.clone()];
     names.extend(finding.identifier.aliases.iter().cloned());
@@ -196,6 +227,8 @@ fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
         severity: severity_text(&finding.severity),
         summary: finding.summary.clone(),
         fixed: copy::dependency_finding_fixed(&finding.fixed_versions),
+        affected_versions: copy::dependency_affected_versions(&finding.affected_versions),
+        ranges: finding.affected_ranges.iter().map(range_text).collect(),
         licence: finding.source_licence.clone(),
     }
 }
@@ -213,27 +246,68 @@ pub(super) fn detail_row(row: &DependencyInsight) -> DependencyDetailRowView {
     }
 }
 
-fn comparison_lines(comparison: &DependencyComparison) -> Vec<String> {
-    [
-        (copy::DEPENDENCY_INTRODUCED, comparison.introduced.len()),
-        (copy::DEPENDENCY_FIXED, comparison.fixed.len()),
-        (copy::DEPENDENCY_UNCHANGED, comparison.unchanged.len()),
-        (copy::DEPENDENCY_ADDED, comparison.added.len()),
-        (copy::DEPENDENCY_REMOVED, comparison.removed.len()),
-        (copy::DEPENDENCY_INCOMPARABLE, comparison.incomparable.len()),
-    ]
-    .into_iter()
-    .map(|(label, count)| copy::dependency_count_line(label, count))
-    .collect()
+fn advisory_names(label: &str, identifiers: &[shared_types::AdvisoryIdentifier]) -> String {
+    let names: Vec<&str> = identifiers.iter().map(|id| id.primary.as_str()).collect();
+    copy::dependency_named_line(label, names.as_slice())
 }
 
-fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
-    let freshness = match corpus.provenance.freshness {
+fn dependency_names(label: &str, identities: &[DependencyIdentity]) -> String {
+    let names: Vec<String> = identities
+        .iter()
+        .map(|identity| copy::dependency_identity(&identity.name, &identity.manifest_path))
+        .collect();
+    copy::dependency_named_line(label, names.as_slice())
+}
+
+fn comparison_lines(comparison: &DependencyComparison) -> Vec<String> {
+    vec![
+        advisory_names(copy::DEPENDENCY_INTRODUCED, &comparison.introduced),
+        advisory_names(copy::DEPENDENCY_FIXED, &comparison.fixed),
+        advisory_names(copy::DEPENDENCY_UNCHANGED, &comparison.unchanged),
+        dependency_names(copy::DEPENDENCY_ADDED, &comparison.added),
+        dependency_names(copy::DEPENDENCY_REMOVED, &comparison.removed),
+        dependency_names(copy::DEPENDENCY_INCOMPARABLE, &comparison.incomparable),
+    ]
+}
+
+fn freshness_label(freshness: AdvisoryFreshness) -> &'static str {
+    match freshness {
         AdvisoryFreshness::Fresh => copy::DEPENDENCY_FRESH,
         AdvisoryFreshness::Stale => copy::DEPENDENCY_STALE,
         AdvisoryFreshness::Absent => copy::DEPENDENCY_ABSENT,
         AdvisoryFreshness::Invalid => copy::DEPENDENCY_INVALID,
-    };
+    }
+}
+
+fn evidence_lines(side: &str, bundles: &[AdvisoryBundleProvenance]) -> Vec<String> {
+    if bundles.is_empty() {
+        return vec![copy::dependency_evidence_missing(side)];
+    }
+    bundles
+        .iter()
+        .map(|bundle| {
+            let provenance = &bundle.provenance;
+            copy::dependency_evidence_line(
+                side,
+                bundle.ecosystem.name(),
+                &copy::dependency_corpus_state(
+                    freshness_label(provenance.freshness),
+                    provenance.bundle_revision_sha256.as_deref(),
+                ),
+                &fetched_label(provenance.fetched_at_millis),
+            )
+        })
+        .collect()
+}
+
+fn evidence_for(comparison: &DependencyComparison) -> Vec<String> {
+    let mut lines = evidence_lines(copy::DEPENDENCY_BASE_EVIDENCE, &comparison.base_provenance);
+    lines.extend(evidence_lines(copy::DEPENDENCY_HEAD_EVIDENCE, &comparison.head_provenance));
+    lines
+}
+
+fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
+    let freshness = freshness_label(corpus.provenance.freshness);
     let mut lines = vec![
         copy::dependency_corpus_records(
             corpus.record_count,
@@ -255,16 +329,22 @@ fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
     lines
 }
 
-fn detail_view(detail: &DependencyDetail) -> DependencyDetailView {
+fn detail_view(detail: &DependencyDetail, name: &str) -> DependencyDetailView {
     let file = summarize_file(&detail.path, &detail.insights);
-    let (status, tone, summary) = file_state(&file);
+    let (status, summary) = file_state(&file);
     DependencyDetailView {
+        name: name.to_owned(),
         status,
-        tone,
         summary,
         online: detail.online,
-        rows: detail.insights.iter().map(detail_row).collect(),
+        rows: detail
+            .insights
+            .iter()
+            .filter(|insight| insight.identity.name == name)
+            .map(detail_row)
+            .collect(),
         comparison: comparison_lines(&detail.comparison),
+        evidence: evidence_for(&detail.comparison),
         corpus: corpus_lines(&detail.corpus),
     }
 }
@@ -274,17 +354,17 @@ impl DependencyInsightsModel {
         self.generation += 1;
         self.scope = Some((head.to_owned(), parents.first().cloned()));
         self.summary = None;
-        self.close_detail();
+        self.reset_detail();
     }
 
     pub fn clear(&mut self) {
         self.generation += 1;
         self.scope = None;
         self.summary = None;
-        self.close_detail();
+        self.reset_detail();
     }
 
-    fn close_detail(&mut self) {
+    fn reset_detail(&mut self) {
         self.detail_generation += 1;
         self.detail_for = None;
         self.slots.clear();
@@ -292,7 +372,11 @@ impl DependencyInsightsModel {
     }
 
     pub fn detail_open(&self, selected: &str) -> bool {
-        self.detail_for.as_deref() == Some(selected)
+        self.detail_for.as_ref().is_some_and(|(path, _)| path == selected)
+    }
+
+    pub fn dismiss_detail(&mut self) {
+        self.detail_for = None;
     }
 
     pub fn scanned(&self, selected: &str) -> bool {
@@ -316,12 +400,8 @@ impl DependencyInsightsModel {
         self.tokens = DependencyTokens::build(selected, insights);
     }
 
-    pub fn toggle_detail(&mut self, selected: &str) -> bool {
-        if self.detail_open(selected) {
-            self.detail_for = None;
-            return false;
-        }
-        self.detail_for = Some(selected.to_owned());
+    pub fn open_detail(&mut self, selected: &str, name: &str) -> bool {
+        self.detail_for = Some((selected.to_owned(), name.to_owned()));
         !self.slots.contains_key(selected)
     }
 
@@ -349,6 +429,13 @@ impl DependencyInsightsModel {
         }
         if self.tokens.path() == detail.path {
             self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
+        }
+        if let Some(file) = self
+            .summary
+            .as_mut()
+            .and_then(|summary| summary.files.iter_mut().find(|file| file.path == detail.path))
+        {
+            *file = summarize_file(&detail.path, &detail.insights);
         }
         slot.scanned = scan;
         slot.detail = Some(detail);
@@ -413,6 +500,12 @@ impl DependencyInsightsModel {
         true
     }
 
+    pub fn failed(&self) -> bool {
+        self.summary.as_ref().is_some_and(|summary| {
+            summary.files.iter().any(|file| file.status == Some(DependencyInsightStatus::Failed))
+        })
+    }
+
     pub fn view(&self, selected: &str) -> Option<DependencyBannerView> {
         let summary = self.summary.as_ref()?;
         let rows: Vec<_> =
@@ -426,14 +519,14 @@ impl DependencyInsightsModel {
             } else {
                 copy::DEPENDENCY_ONLINE_OFF
             },
-            detail_open: self.detail_open(selected),
-            detail: self
-                .slots
-                .get(selected)
-                .and_then(|slot| slot.detail.as_ref())
-                .filter(|_| self.detail_open(selected))
-                .map(detail_view),
+            online_on: summary.online,
             rows,
         })
+    }
+
+    pub fn detail_view(&self, selected: &str) -> Option<DependencyDetailView> {
+        let (_, name) = self.detail_for.as_ref().filter(|(path, _)| path == selected)?;
+        let detail = self.slots.get(selected)?.detail.as_ref()?;
+        Some(detail_view(detail, name))
     }
 }

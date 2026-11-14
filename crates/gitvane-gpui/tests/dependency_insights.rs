@@ -115,7 +115,7 @@ fn every_status_has_its_own_headline() {
         let view = model.view(MANIFEST).expect("view");
         assert_eq!(view.online, copy::DEPENDENCY_ONLINE_OFF);
         assert_eq!(view.rows.len(), 1);
-        headlines.push(view.rows[0].status);
+        headlines.push(view.rows[0].status.text);
     }
     assert_eq!(headlines.len(), count);
     headlines.sort_unstable();

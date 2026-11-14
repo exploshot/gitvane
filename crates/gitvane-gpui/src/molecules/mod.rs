@@ -77,7 +77,7 @@ pub use commit_row::{
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use context_gap::{GapAction, context_gap};
-pub use dependency_hovercard::{dependency_entry, dependency_hovercard};
+pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependency_status_icon};
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;

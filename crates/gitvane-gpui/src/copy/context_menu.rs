@@ -42,7 +42,6 @@ pub const MENU_REASON_NO_CURRENT_BRANCH: &str = "No current branch";
 pub const MENU_REASON_NOT_LINEAR: &str = "Needs a single-parent commit";
 pub const MENU_REASON_ROOT_COMMIT: &str = "A root commit has no parent";
 pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
-pub const MENU_CONFIRM_SUFFIX: &str = " \u{2014} click again to confirm";
 
 pub const PROMPT_RENAME: &str = "New branch name";
 pub const PROMPT_CREATE_BRANCH: &str = "Branch name";
@@ -51,8 +50,7 @@ pub const PROMPT_SET_UPSTREAM: &str = "Remote-tracking reference";
 pub const PROMPT_TAG_ANNOTATION: &str = "Tag annotation";
 pub const PROMPT_WORKTREE_NAME: &str = "Worktree name";
 pub const PROMPT_WORKTREE_PATH: &str = "Worktree path";
-pub const PROMPT_EDIT_MESSAGE: &str = "New commit subject";
-pub const PROMPT_REVERT_MAINLINE: &str = "Mainline parent number";
+pub const PROMPT_EDIT_MESSAGE: &str = "Commit message";
 pub const PROMPT_SUBMIT: &str = "Apply";
 pub const PROMPT_CANCEL: &str = "Cancel";
 
@@ -92,6 +90,33 @@ pub const REVERT_FAILED: &str = "Could not revert the commit";
 pub const RESET_FAILED: &str = "Could not reset the branch";
 pub const HISTORY_EDIT_FAILED: &str = "Could not rewrite the history";
 pub const STASH_POP_FAILED: &str = "Could not pop the stash";
+
+pub const MAINLINE_HEADING: &str = "Revert against which parent?";
+pub const CONFIRM_ACTION: &str = "Confirm";
+pub const CONFIRM_WARNING_DELETE_BRANCH: &str =
+    "The branch is deleted; commits only it holds can become unreachable.";
+pub const CONFIRM_WARNING_DELETE_TAG: &str = "The tag is deleted.";
+pub const CONFIRM_WARNING_RESET_HARD: &str =
+    "The current branch moves to this commit and uncommitted changes are discarded.";
+pub const CONFIRM_WARNING_DROP_COMMIT: &str = "History is rewritten without this commit.";
+pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes this commit.";
+pub const CONFIRM_WARNING_DROP_STASH: &str = "The stash entry is deleted permanently.";
+pub const CONFIRM_WARNING_GENERIC: &str = "This action changes the repository.";
+
+pub fn parent_choice(number: usize, short_sha: &str, summary: Option<&str>) -> String {
+    match summary {
+        Some(summary) => format!("{number}. {short_sha} {summary}"),
+        None => format!("{number}. {short_sha}"),
+    }
+}
+
+pub fn confirm_commit_subject(short_sha: &str, summary: &str) -> String {
+    format!("{short_sha} {summary}")
+}
+
+pub fn confirm_mainline_subject(subject: &str, mainline: u32) -> String {
+    format!("{subject} (parent {mainline})")
+}
 
 pub const REFUSAL_EMPTY_NAME: &str = "Enter a name first";
 pub const REFUSAL_ROOT_REVERT: &str = "A root commit has no parent to revert onto";

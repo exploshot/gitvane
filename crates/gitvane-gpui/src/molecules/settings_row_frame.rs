@@ -91,12 +91,14 @@ pub fn select_row<A: Clone + 'static>(
     let trigger_selector = select_trigger_selector(selector);
     let trigger = text_action(selector, value, enabled, action_click(on_action, set_open(!open)))
         .debug_selector(move || trigger_selector);
-    let trigger = if open || !enabled {
-        trigger
-    } else {
+    let trigger = if enabled {
         let opener = Rc::clone(on_action);
-        let opened = set_open(true);
-        open_on_arrows(trigger, move |_, cx| opener(opened.clone(), cx))
+        let (opened, closed) = (set_open(true), set_open(false));
+        open_on_arrows(trigger, open, move |next, cx| {
+            opener(if next { opened.clone() } else { closed.clone() }, cx)
+        })
+    } else {
+        trigger
     };
     settings_row_frame(
         selector.to_owned(),

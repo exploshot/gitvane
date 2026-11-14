@@ -33,12 +33,14 @@ fn menu_control(
         IconButtonKind::Compact { enabled },
         move |_, _, cx| toggle(ManagedCommand::SetModelMenu(toggled.clone()), cx),
     );
-    let trigger = if open || !enabled {
-        trigger
-    } else {
+    let trigger = if enabled {
         let opener = Rc::clone(on_command);
-        let opened = ManagedCommand::SetModelMenu(Some(row.id.clone()));
-        open_on_arrows(trigger, move |_, cx| opener(opened.clone(), cx))
+        let opened = Some(row.id.clone());
+        open_on_arrows(trigger, open, move |next, cx| {
+            opener(ManagedCommand::SetModelMenu(next.then(|| opened.clone()).flatten()), cx)
+        })
+    } else {
+        trigger
     };
     let panel = (open && enabled).then(|| {
         div()

@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::atoms::{SurfaceVariant, surface};
-use crate::element_ids::{KEY_DOWN, KEY_UP};
+use crate::element_ids::{KEY_DOWN, KEY_ESCAPE, KEY_UP};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,13 +63,18 @@ pub fn popover_host(
 
 pub fn open_on_arrows(
     trigger: Stateful<Div>,
-    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    open: bool,
+    on_change: impl Fn(bool, &mut App) + 'static,
 ) -> Stateful<Div> {
-    trigger.tab_index(0).on_key_down(move |event, window, cx| {
-        if event.keystroke.key == KEY_DOWN || event.keystroke.key == KEY_UP {
-            on_open(window, cx);
-            cx.stop_propagation();
-        }
+    trigger.tab_index(0).on_key_down(move |event, _, cx| {
+        let key = event.keystroke.key.as_str();
+        let next = match (open, key) {
+            (false, KEY_DOWN | KEY_UP) => true,
+            (true, KEY_ESCAPE) => false,
+            _ => return,
+        };
+        on_change(next, cx);
+        cx.stop_propagation();
     })
 }
 

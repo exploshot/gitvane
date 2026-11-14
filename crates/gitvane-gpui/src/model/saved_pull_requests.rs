@@ -632,6 +632,7 @@ pub struct SavedPullRequests {
     confirming: Option<(SavedKind, String)>,
     editor: Option<ViewEditor>,
     draft: Option<ViewEditor>,
+    draft_includes_drafts: bool,
     reported: HashSet<String>,
     views_collapsed: bool,
     active: usize,
@@ -916,15 +917,27 @@ impl SavedPullRequests {
 
     pub fn open_filters(&mut self, filter: &PrInboxFilter) -> Result<()> {
         self.draft = Some(ViewEditor::seeded(0, filter)?);
+        self.draft_includes_drafts = filter.include_drafts;
         Ok(())
+    }
+
+    pub fn draft_includes_drafts(&self) -> bool {
+        self.draft_includes_drafts
+    }
+
+    pub fn toggle_draft_drafts(&mut self) {
+        self.draft_includes_drafts = !self.draft_includes_drafts;
     }
 
     pub fn close_filters(&mut self) {
         self.draft = None;
     }
 
-    pub fn draft_filter(&self, include_drafts: bool) -> Result<PrInboxFilter> {
-        self.draft.as_ref().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?.filter(include_drafts)
+    pub fn draft_filter(&self) -> Result<PrInboxFilter> {
+        self.draft
+            .as_ref()
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?
+            .filter(self.draft_includes_drafts)
     }
 
     pub fn clause_editor(&mut self) -> Result<&mut ViewEditor> {

@@ -52,7 +52,7 @@ fn truncated_key() -> MessageKey {
 fn load_failure_key() -> MessageKey {
     MessageKey {
         group: copy::PR_LOAD_GROUP.to_owned(),
-        kind: MessageKind::PullRequestPollFailed,
+        kind: MessageKind::PullRequestLoadFailed,
         code: None,
     }
 }
@@ -98,23 +98,26 @@ impl PullRequestPanel {
         let initial_messages = messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let jobs = this.upgrade().map(|panel| panel.update(cx, |panel, _| panel.jobs.clone()));
-            if let Some(jobs) = jobs {
-                let restored = track(
-                    &jobs,
-                    &initial_messages,
-                    copy::JOB_RESTORING_PROVIDER_ACCOUNTS,
-                    restoring,
-                    cx,
-                )
-                .await;
-                if let Err(error) = restored {
-                    deliver_from_task(
+            let restored = match jobs {
+                Some(jobs) => {
+                    track(
+                        &jobs,
                         &initial_messages,
-                        copy::PR_RESTORE_FAILED,
-                        Some(error.to_string()),
+                        copy::JOB_RESTORING_PROVIDER_ACCOUNTS,
+                        restoring,
                         cx,
-                    );
+                    )
+                    .await
                 }
+                None => restoring.await,
+            };
+            if let Err(error) = restored {
+                deliver_from_task(
+                    &initial_messages,
+                    copy::PR_RESTORE_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
             }
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| {
@@ -392,7 +395,6 @@ impl Render for PullRequestPanel {
             on_chip: &on_chip,
             filters_panel: filter_popover(
                 &self.saved,
-                self.inbox_filter.include_drafts,
                 self.inbox_filter.query.is_some(),
                 &on_action,
             ),

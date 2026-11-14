@@ -462,7 +462,6 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
 
 pub fn filter_popover(
     saved: &SavedPullRequests,
-    include_drafts: bool,
     filtered: bool,
     on_action: &SavedHandler,
 ) -> Option<AnyElement> {
@@ -483,7 +482,7 @@ pub fn filter_popover(
                     .child(tagged(
                         toggle(
                             PR_FILTER_DRAFTS_ID,
-                            include_drafts,
+                            saved.draft_includes_drafts(),
                             true,
                             action_click(on_action, SavedAction::ToggleDrafts),
                         ),
@@ -502,7 +501,7 @@ pub fn filter_popover(
                 button(
                     PR_FILTER_SAVE_VIEW_ID,
                     copy::PR_SAVE_AS_VIEW,
-                    true,
+                    filtered,
                     SavedAction::SaveFilterAsView,
                     on_action,
                 ),

@@ -3,11 +3,10 @@ use gpui::{Div, SharedString, div, px, rgb};
 use shared_types::{TrackerAssignee, TrackerField, TrackerIssuePreview};
 
 use super::commit_hovercard::field;
-use super::issue_row::issue_initials;
 use crate::atoms::{BadgeTone, HoverHandler, avatar, badge, status_dot};
 use crate::copy;
 use crate::element_ids::ISSUE_CARD_SELECTOR;
-use crate::model::IssueView;
+use crate::model::{IssueView, initials};
 use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
 
@@ -27,7 +26,7 @@ fn tracker_field(value: &TrackerField) -> Div {
 
 fn person(user: &TrackerAssignee) -> Div {
     field_value()
-        .child(avatar(issue_initials(&user.login), theme::ISSUE_AVATAR_PX))
+        .child(avatar(initials(&user.login), theme::ISSUE_AVATAR_PX))
         .child(SharedString::from(user.login.clone()))
 }
 

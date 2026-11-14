@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
@@ -19,6 +20,7 @@ use crate::element_ids::{
 };
 use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
+use crate::model::times::epoch_seconds;
 use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail};
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
@@ -320,7 +322,7 @@ impl RepositoryView {
         let props = IssuesPanel {
             body: &body,
             previews: &visible,
-            now: chrono::Utc::now().timestamp(),
+            now: epoch_seconds(SystemTime::now()),
             state: self.issues.state(),
             sort: self.issues.sort(),
             source: self.issues.source_label(),

@@ -2,18 +2,18 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Div, Pixels, Point, SharedString, div, px, rgb};
-use shared_types::{TrackerIssuePreview, TrackerStateCategory};
+use shared_types::{TrackerIssuePreview, TrackerSource, TrackerStateCategory};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, avatar, badge, icon_button,
-    muted_text, pressable,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, avatar, badge, icon_badge,
+    icon_button, muted_text, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
     ISSUE_MENU_SLUG, ISSUES_HEADINGS_SELECTOR, issue_action_id, issue_row_id,
 };
-use crate::model::IssuesAction;
-use crate::model::times::relative_long;
+use crate::model::times::relative_short;
+use crate::model::{IssuesAction, initials};
 use crate::theme;
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -61,14 +61,19 @@ fn state_tone(category: TrackerStateCategory) -> BadgeTone {
     }
 }
 
-pub(super) fn issue_initials(login: &str) -> String {
-    login.chars().take(theme::ISSUE_INITIALS_LENGTH).flat_map(char::to_uppercase).collect()
+fn source_cell(source: Option<TrackerSource>) -> Div {
+    let (glyph, label) = match source {
+        Some(TrackerSource::YouTrack) => (IconName::Server, copy::ISSUES_SOURCE_YOUTRACK),
+        Some(TrackerSource::Jira) => (IconName::Globe, copy::ISSUES_SOURCE_JIRA),
+        None => return cell(theme::ISSUE_SOURCE_WIDTH_PX),
+    };
+    cell(theme::ISSUE_SOURCE_WIDTH_PX).child(icon_badge(glyph, label, BadgeTone::Neutral))
 }
 
 fn assignee_cell(issue: &TrackerIssuePreview) -> Div {
     let content = match issue.assignees.first() {
         Some(assignee) => {
-            avatar(issue_initials(&assignee.login), theme::ISSUE_AVATAR_PX).into_any_element()
+            avatar(initials(&assignee.login), theme::ISSUE_AVATAR_PX).into_any_element()
         }
         None => muted_text(copy::ISSUE_UNASSIGNED).into_any_element(),
     };
@@ -78,6 +83,7 @@ fn assignee_cell(issue: &TrackerIssuePreview) -> Div {
 pub fn issue_row(
     index: usize,
     issue: &TrackerIssuePreview,
+    source: Option<TrackerSource>,
     now: i64,
     on_action: &ActionHandler<IssuesAction>,
     on_menu: &IssueMenu,
@@ -90,8 +96,10 @@ pub fn issue_row(
         Some(priority) => priority.name.as_str(),
         None => copy::ISSUE_NO_PRIORITY,
     };
-    let updated =
-        issue.updated_at_millis.map(|millis| relative_long(now, millis / MILLIS_PER_SECOND));
+    let updated = match issue.updated_at_millis {
+        Some(millis) => relative_short(millis / MILLIS_PER_SECOND, now),
+        None => copy::ISSUE_NO_UPDATED.to_owned(),
+    };
     let menu = Rc::clone(on_menu);
     let select = pressable(
         leading_columns()
@@ -106,8 +114,8 @@ pub fn issue_row(
                     .child(muted_text(SharedString::from(priority.to_owned()))),
             )
             .child(assignee_cell(issue))
-            .child(cell(theme::ISSUE_SOURCE_WIDTH_PX))
-            .child(cell(theme::ISSUE_UPDATED_WIDTH_PX).children(updated.map(muted_text))),
+            .child(source_cell(source))
+            .child(cell(theme::ISSUE_UPDATED_WIDTH_PX).child(muted_text(updated))),
         issue_action_id(index, copy::ISSUE_DETAILS),
         true,
         action_click(on_action, IssuesAction::SelectIssue(index)),

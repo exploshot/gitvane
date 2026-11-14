@@ -14,6 +14,7 @@ pub const ISSUE_START_WORK: &str = "Start work";
 pub const ISSUE_LINK: &str = "Link";
 pub const ISSUE_DETAIL_SEPARATOR: &str = " \u{b7} ";
 pub const ISSUE_NO_STATE: &str = "state unavailable";
+pub const ISSUE_NO_UPDATED: &str = "\u{2014}";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
 
 pub const ISSUES_SCOPE_OPEN: &str = "Open issues";

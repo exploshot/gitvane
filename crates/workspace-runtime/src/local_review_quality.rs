@@ -256,7 +256,7 @@ pub fn diff(
         }
         git_engine::OpenLocalPullRequestOutcome::Refused(value) => {
             Ok(ReadLocalPullRequestDiffOutcome::Refused {
-                reason: LocalPullRequestDiffRefusal::Corrupt { cause: corruption_cause(value) },
+                reason: LocalPullRequestDiffRefusal::Corrupt { cause: read_refusal_cause(value) },
             })
         }
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
@@ -301,6 +301,14 @@ pub fn corruption_cause(corruption: git_engine::LocalPullRequestCorruption) -> C
     }
 }
 
+pub fn read_refusal_cause(refusal: git_engine::LocalPullRequestReadRefusal) -> Cause {
+    use git_engine::LocalPullRequestReadRefusal as Refusal;
+    match refusal {
+        Refusal::NamespaceLimit { .. } => Cause::NamespaceLimit,
+        Refusal::Corrupt(corruption) => corruption_cause(corruption),
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(
     tag = "outcome",
@@ -319,12 +327,7 @@ pub fn read_snapshot(path: &Path, id: &LocalPullRequestId) -> Result<LocalReview
     match git_engine::open_local_pull_request(path_str(path)?, &engine_id)? {
         git_engine::OpenLocalPullRequestOutcome::Missing => Ok(LocalReviewSnapshotRead::Missing),
         git_engine::OpenLocalPullRequestOutcome::Refused(refusal) => {
-            use git_engine::LocalPullRequestReadRefusal as Refusal;
-            let cause = match refusal {
-                Refusal::NamespaceLimit { .. } => Cause::NamespaceLimit,
-                Refusal::Corrupt(value) => corruption_cause(value),
-            };
-            Ok(LocalReviewSnapshotRead::Unreadable { cause })
+            Ok(LocalReviewSnapshotRead::Unreadable { cause: read_refusal_cause(refusal) })
         }
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
             let record = record(identity(path)?, &value);

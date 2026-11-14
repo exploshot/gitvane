@@ -1,3 +1,8 @@
+pub const MENU_SELECT_COMMIT: &str = "Select commit";
+pub const MENU_REBASE_FROM_HERE: &str = "Rebase interactively from here\u{2026}";
+pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory";
+pub const MENU_APPLY_PATCH: &str = "Apply patch";
+pub const MENU_CREATE_PATCH: &str = "Create patch from commit (copy)";
 pub const MENU_CHECKOUT: &str = "Checkout";
 pub const MENU_CHECKOUT_COMMIT: &str = "Checkout this commit (detached HEAD)";
 pub const MENU_MERGE_INTO_CURRENT: &str = "Merge into current";
@@ -36,6 +41,7 @@ pub const MENU_REASON_NOT_CURRENT_BRANCH: &str = "Only the current branch";
 pub const MENU_REASON_NO_CURRENT_BRANCH: &str = "No current branch";
 pub const MENU_REASON_NOT_LINEAR: &str = "Needs a single-parent commit";
 pub const MENU_REASON_ROOT_COMMIT: &str = "A root commit has no parent";
+pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
 pub const MENU_CONFIRM_SUFFIX: &str = " \u{2014} click again to confirm";
 
 pub const PROMPT_RENAME: &str = "New branch name";
@@ -61,6 +67,20 @@ pub const JOB_CONTEXT_RESET: &str = "Resetting";
 pub const JOB_CONTEXT_WORKTREE: &str = "Adding worktree";
 pub const JOB_CONTEXT_HISTORY_EDIT: &str = "Rewriting history";
 pub const JOB_CONTEXT_STASH: &str = "Popping stash";
+
+pub const JOB_APPLYING_PATCH: &str = "Applying patch";
+pub const JOB_CREATING_PATCH: &str = "Creating patch";
+pub const PATCH_APPLY_FAILED: &str = "Could not apply the patch";
+pub const PATCH_CREATE_FAILED: &str = "Could not create the patch";
+pub const PATCH_READ_FAILED: &str = "Could not read the patch file";
+pub const PATCH_COPIED: &str = "Patch copied to the clipboard";
+pub const PATCH_PICK_PROMPT: &str = "Apply patch";
+
+pub fn workdir_compare_subject(sha: &str) -> String {
+    format!("{sha}..{WORKDIR_COMPARE_LABEL}")
+}
+
+const WORKDIR_COMPARE_LABEL: &str = "working directory";
 
 pub const CHECKOUT_FAILED: &str = "Could not check out";
 pub const RENAME_FAILED: &str = "Could not rename the branch";

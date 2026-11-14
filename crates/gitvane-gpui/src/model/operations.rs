@@ -130,6 +130,16 @@ pub struct IntegrationRefs<'a> {
     pub target: &'a str,
 }
 
+pub fn cherry_pick_plan(commit: &str) -> OperationPlan {
+    OperationPlan {
+        operations: vec![MutationOperation::CherryPickCommits {
+            revisions: vec![commit.to_owned()],
+        }],
+        job: copy::JOB_CHERRY_PICKING,
+        failure: copy::CHERRY_PICK_FAILED,
+    }
+}
+
 impl<'a> OperationContext<'a> {
     pub fn integration_refs(&self) -> Result<IntegrationRefs<'a>, OperationRefusal> {
         let (source, target) = self.source_and_target()?;
@@ -164,13 +174,7 @@ impl<'a> OperationContext<'a> {
 
     pub fn cherry_pick(&self) -> Result<OperationPlan, OperationRefusal> {
         let commit = self.selected_commit.ok_or(OperationRefusal::NoCommit)?;
-        Ok(OperationPlan {
-            operations: vec![MutationOperation::CherryPickCommits {
-                revisions: vec![commit.to_owned()],
-            }],
-            job: copy::JOB_CHERRY_PICKING,
-            failure: copy::CHERRY_PICK_FAILED,
-        })
+        Ok(cherry_pick_plan(commit))
     }
 
     pub fn rebase_bounds(&self) -> Result<(String, String), OperationRefusal> {

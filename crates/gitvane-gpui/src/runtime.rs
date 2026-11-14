@@ -110,6 +110,7 @@ const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const ISSUE_KEY_SEPARATOR: char = '-';
 const EXPORT_OPERATION: &str = "export_text";
+const READ_TEXT_OPERATION: &str = "read_text_file";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
@@ -772,6 +773,29 @@ impl RepositoryRuntime {
     pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         run_on(&self.handle, open_tracked_issue(issues, path, issue_id, None))
+    }
+
+    pub fn read_text_file(&self, source: PathBuf) -> RuntimeFuture<String> {
+        run_on(&self.handle, async move {
+            run_blocking(READ_TEXT_OPERATION, move || {
+                std::fs::read_to_string(&source).map_err(|error| Error::Repo {
+                    operation: READ_TEXT_OPERATION,
+                    path: Some(source.clone()),
+                    detail: error.to_string(),
+                })
+            })
+            .await
+        })
+    }
+
+    pub fn commit_patch(&self, path: PathBuf, commit_oid: String) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::CommitPatch { commit_oid })
+                .await?
+                .into_create_patch_from_commit()
+        })
     }
 
     pub fn export_text(&self, destination: PathBuf, contents: String) -> RuntimeFuture<()> {

@@ -7,6 +7,8 @@ use git_engine::{
 use shared_errors::Error;
 
 const EXPECTED_BOUND_WORKTREE_COUNT: usize = 2;
+const CORRUPT_INDEX_BYTE_COUNT: usize = 64;
+const CORRUPT_INDEX_BYTE: u8 = 0xab;
 
 #[test]
 fn bound_repository_refuses_replaced_git_directory_at_same_path() {
@@ -155,4 +157,25 @@ fn bound_repository_admits_registered_linked_worktree_and_refuses_alias() {
         mismatch,
         Err(Error::RepositoryMetadataChanged { role: "worktree", path }) if path == alias
     ));
+}
+
+#[test]
+fn cached_read_repository_surfaces_a_corrupted_index_written_out_of_band() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    repository.index().expect("index").write().expect("index file");
+    let path = checkout.to_str().expect("checkout path");
+    let admitted = repository_metadata(path).expect("repository metadata");
+    with_repository_binding(&checkout, &admitted, || git_engine::get_repository_status(path))
+        .expect("cached status");
+
+    std::fs::write(
+        checkout.join(".git").join("index"),
+        [CORRUPT_INDEX_BYTE; CORRUPT_INDEX_BYTE_COUNT],
+    )
+    .expect("corrupt index");
+    let result =
+        with_repository_binding(&checkout, &admitted, || git_engine::get_repository_status(path));
+    assert!(matches!(result, Err(Error::Git { .. })));
 }

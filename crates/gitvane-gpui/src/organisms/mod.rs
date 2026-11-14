@@ -121,9 +121,7 @@ pub use repository_sidebar::{
     FetchRemote, OpenHeaderMenu, SectionActionHandler, SelectRef, SidebarActions, SidebarFrame,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
-pub use saved_pull_requests::{
-    SavedHandler, SavedPanelView, filter_popover, saved_pull_requests_panel,
-};
+pub use saved_pull_requests::{SavedHandler, filter_popover, saved_pull_requests_panel};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_effective_group,
     signing_row,

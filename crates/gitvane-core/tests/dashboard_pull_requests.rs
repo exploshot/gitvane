@@ -1,8 +1,9 @@
 use gitvane_core::dashboard_pull_requests::{
     DASHBOARD_PULL_REQUEST_BUCKETS, DASHBOARD_PULL_REQUEST_FETCH_LIMIT,
     DASHBOARD_PULL_REQUEST_ROW_LIMIT, DashboardPullRequestAccount, DashboardPullRequestFilter,
-    DashboardPullRequestNotice, DashboardPullRequests, accounts_exist, dashboard_default_filter,
-    dashboard_inbox_request, dashboard_pull_request_accounts_exist, load_dashboard_pull_requests,
+    DashboardPullRequestNotice, DashboardPullRequests, HiddenByFilter, accounts_exist,
+    dashboard_default_filter, dashboard_inbox_request, dashboard_pull_request_accounts_exist,
+    load_dashboard_pull_requests,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::pull_request_inbox::PrInboxChangeSink;
@@ -167,6 +168,7 @@ fn build_with_states(
     DashboardPullRequests::build(
         page(PrInboxBucket::ReviewRequested, Vec::new(), review),
         page(PrInboxBucket::Authored, Vec::new(), authored),
+        HiddenByFilter::NotFiltered,
         &github_listing(),
     )
     .expect("dashboard view")
@@ -179,6 +181,7 @@ fn groups_follow_dashboard_bucket_order_and_keep_rows_per_bucket() {
     let view = DashboardPullRequests::build(
         page(PrInboxBucket::ReviewRequested, vec![review_row], vec![complete(GITHUB_CONNECTION)]),
         page(PrInboxBucket::Authored, vec![authored_row], vec![complete(GITHUB_CONNECTION)]),
+        HiddenByFilter::NotFiltered,
         &github_listing(),
     )
     .expect("dashboard view");
@@ -199,6 +202,7 @@ fn rows_are_capped_at_the_card_row_limit() {
     let view = DashboardPullRequests::build(
         page(PrInboxBucket::ReviewRequested, rows.clone(), vec![complete(GITHUB_CONNECTION)]),
         page(PrInboxBucket::Authored, rows, vec![complete(GITHUB_CONNECTION)]),
+        HiddenByFilter::NotFiltered,
         &github_listing(),
     )
     .expect("dashboard view");
@@ -293,6 +297,7 @@ fn group_notice_reports_missing_statuses_and_truncated_pages() {
     let view = DashboardPullRequests::build(
         page(PrInboxBucket::ReviewRequested, Vec::new(), vec![complete(GITHUB_CONNECTION)]),
         truncated,
+        HiddenByFilter::NotFiltered,
         &github_listing(),
     )
     .expect("dashboard view");
@@ -360,6 +365,7 @@ fn rows_carry_provider_web_urls_and_account_logins() {
             vec![row(GITLAB_CONNECTION, GITLAB_REPOSITORY, PULL_REQUEST_NUMBER, "gitlab")],
             vec![complete(GITLAB_CONNECTION)],
         ),
+        HiddenByFilter::NotFiltered,
         &both_listing(),
     )
     .expect("dashboard view");
@@ -396,6 +402,7 @@ fn single_account_hides_login_and_non_positive_timestamps_are_dropped() {
     let view = DashboardPullRequests::build(
         page(PrInboxBucket::ReviewRequested, vec![stale], vec![complete(GITHUB_CONNECTION)]),
         page(PrInboxBucket::Authored, Vec::new(), vec![complete(GITHUB_CONNECTION)]),
+        HiddenByFilter::NotFiltered,
         &github_listing(),
     )
     .expect("dashboard view");
@@ -416,6 +423,7 @@ fn row_from_an_unavailable_account_has_no_login_or_web_url() {
             vec![complete(UNAVAILABLE_CONNECTION)],
         ),
         page(PrInboxBucket::Authored, Vec::new(), vec![complete(GITHUB_CONNECTION)]),
+        HiddenByFilter::NotFiltered,
         &accounts,
     )
     .expect("dashboard view");
@@ -431,6 +439,7 @@ fn page_for_the_wrong_bucket_fails() {
     let error = DashboardPullRequests::build(
         page(PrInboxBucket::Authored, Vec::new(), vec![complete(GITHUB_CONNECTION)]),
         page(PrInboxBucket::Authored, Vec::new(), vec![complete(GITHUB_CONNECTION)]),
+        HiddenByFilter::NotFiltered,
         &github_listing(),
     )
     .expect_err("mismatched bucket must fail");

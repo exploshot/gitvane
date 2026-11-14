@@ -1646,6 +1646,7 @@ pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_SORT_ID: &str = "repo-pr-sort";
+pub const REPO_PR_LOAD_MORE_ID: &str = "repo-pr-load-more";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";
@@ -1809,8 +1810,6 @@ pub fn remote_fetch_id(remote: &str) -> SharedString {
 pub const SAVED_PANEL_SELECTOR: &str = "saved-panel";
 pub const SAVED_NAMING_SELECTOR: &str = "saved-naming";
 pub const SAVED_EDITOR_SELECTOR: &str = "saved-editor";
-pub const SAVED_DRAFTS_ID: &str = "saved-drafts";
-pub const SAVED_CLEAR_ID: &str = "saved-clear";
 pub const SAVED_SAVE_CURRENT_ID: &str = "saved-save-current";
 pub const SAVED_NEW_VIEW_ID: &str = "saved-new-view";
 pub const SAVED_FILTER_NAME_ID: &str = "saved-filter-name";

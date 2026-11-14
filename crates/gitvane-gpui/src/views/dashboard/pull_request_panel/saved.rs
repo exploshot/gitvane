@@ -47,10 +47,7 @@ impl PullRequestPanel {
 
     pub(super) fn saved_action(&mut self, action: SavedAction, cx: &mut Context<Self>) {
         match action {
-            SavedAction::ToggleDrafts => {
-                self.inbox_filter.include_drafts = !self.inbox_filter.include_drafts;
-                self.reload(false, cx);
-            }
+            SavedAction::ToggleDrafts => self.saved.toggle_draft_drafts(),
             SavedAction::ClearFilter => {
                 self.inbox_filter = dashboard_default_filter();
                 self.saved.close_filters();
@@ -194,7 +191,7 @@ impl PullRequestPanel {
     }
 
     fn apply_draft_filter(&mut self, cx: &mut Context<Self>) {
-        match self.saved.draft_filter(self.inbox_filter.include_drafts) {
+        match self.saved.draft_filter() {
             Ok(filter) => {
                 self.inbox_filter = filter;
                 self.saved.close_filters();

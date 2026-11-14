@@ -72,6 +72,8 @@ pub fn back_to_parent(label: &str) -> String {
 }
 pub const REPOSITORY_LOCATE: &str = "Locate…";
 pub const JOB_LOADING_REPOSITORY: &str = "Loading repository";
+pub const JOB_LOADING_REMOTES: &str = "Loading remotes";
+pub const REMOTES_LOAD_FAILED: &str = "Could not load the remotes";
 pub const REPOSITORY_LOAD_FAILED: &str = "Could not load the repository";
 pub const REPOSITORY_WATCH_FAILED: &str = "Repository changes are no longer tracked";
 pub const REPOSITORY_UNAVAILABLE: &str = "Repository unavailable";

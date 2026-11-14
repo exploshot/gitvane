@@ -366,3 +366,24 @@ fn changing_the_state_pill_clears_rows_and_selection() {
     ));
     assert_eq!(model.selected(), None);
 }
+
+#[test]
+fn load_more_rejects_a_page_that_is_not_the_next_one() {
+    let mut model = RepositoryPullRequestsModel::default();
+    let RepositoryPullRequests::Linked(mut full) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    full.page.limit = EXPECTED_ROWS as u32;
+    load(&mut model, &RepositoryPullRequests::Linked(full.clone()));
+    let (generation, _, next) = model.begin_load_more().expect("more pages");
+    assert_eq!(next, 1);
+    let mut skipped = full.page.clone();
+    skipped.page = 2;
+    skipped.items = vec![pull_request(NUMBER_SECOND + 1, false)];
+    model.apply_page(generation, &skipped, NOW).expect("page applies");
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    assert_eq!(view.rows.len(), EXPECTED_ROWS);
+    assert!(!view.paging);
+}

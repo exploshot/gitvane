@@ -14,7 +14,7 @@ use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle
 use workspace_runtime::history_reveal::page_from_range;
 
 use crate::copy;
-use crate::jobs::{SUPERSEDED_RETRY_LIMIT, is_superseded};
+use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
     GraphHover, GraphRefView, LoadGate, WorktreeReadout, WorktreeRowView, pass_through,
 };
@@ -236,6 +236,20 @@ impl GraphModel {
     pub fn loaded_count(&self) -> Result<u32> {
         u32::try_from(self.len())
             .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
+    }
+
+    pub fn history_job_outcome(&self, query: &str) -> Option<JobOutcome> {
+        if self.status() == GraphStatus::Failed {
+            Some(JobOutcome::Failed)
+        } else if self.reload_pending() {
+            Some(JobOutcome::Cancelled)
+        } else if self.in_flight() {
+            None
+        } else if self.status() == GraphStatus::Limited && !query.trim().is_empty() {
+            Some(JobOutcome::Warning(copy::HISTORY_SEARCH_LOADED_ONLY))
+        } else {
+            Some(JobOutcome::Finished)
+        }
     }
 
     pub fn in_flight(&self) -> bool {

@@ -692,15 +692,7 @@ impl RepositoryView {
         let Some(id) = self.history_job.get() else {
             return;
         };
-        let settled = if self.graph.status() == GraphStatus::Failed {
-            Some(JobOutcome::Failed)
-        } else if self.graph.reload_pending() {
-            Some(JobOutcome::Cancelled)
-        } else if self.graph.in_flight() {
-            None
-        } else {
-            Some(JobOutcome::Finished)
-        };
+        let settled = self.graph.history_job_outcome(&self.graph_query);
         if settled.is_some() {
             self.history_job.set(None);
         }

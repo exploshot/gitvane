@@ -520,6 +520,7 @@ pub const MESSAGE_POPOVER_GAP_PX: f32 = 4.0;
 pub const MONO_FONT_FAMILY: &str =
     if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
 pub const JOB_HISTORY_LIMIT: usize = 5;
+pub const JOBS_ELAPSED_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 pub const PROGRESS_TRACK_WIDTH_PX: f32 = 48.0;
 pub const PROGRESS_TRACK_HEIGHT_PX: f32 = 4.0;
 pub const JOBS_PANEL_WIDTH_PX: f32 = 392.0;

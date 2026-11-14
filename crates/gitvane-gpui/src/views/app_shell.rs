@@ -452,6 +452,18 @@ impl AppShell {
         }
     }
 
+    fn sync_footer_review(&self, cx: &mut Context<Self>) {
+        let label = match self.navigation.page() {
+            ShellPage::Workspace => self
+                .tabs
+                .active()
+                .and_then(OpenRepository::view)
+                .and_then(|view| view.read(cx).review_label()),
+            ShellPage::Dashboard | ShellPage::Agents | ShellPage::Settings => None,
+        };
+        self.footer.update(cx, |footer, cx| footer.set_review_label(label, cx));
+    }
+
     fn fresh_tab_id(&self) -> Result<String, Error> {
         let highest = self
             .tabs
@@ -1040,6 +1052,7 @@ impl AppShell {
         if let Some(backend) = self.backend.clone() {
             view.update(cx, |view, _| view.attach_managed(backend));
         }
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&view, |this, view, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => this.close_view(view.entity_id(), cx),
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
@@ -1304,6 +1317,7 @@ impl Render for AppShell {
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
+        self.sync_footer_review(cx);
         let content: AnyElement =
             match (&self.navigation.page(), &self.settings, &self.agents, self.tabs.active()) {
                 (ShellPage::Settings, Some(settings), _, _) => settings.clone().into_any_element(),

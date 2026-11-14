@@ -6,7 +6,7 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 use crate::atoms::{ClickHandler, pressable};
 use crate::copy;
 use crate::element_ids::{
-    FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR, FOOTER_SHORTCUTS_ID,
+    FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR, FOOTER_REVIEW_SELECTOR, FOOTER_SHORTCUTS_ID,
     FOOTER_SHORTCUTS_SELECTOR, FOOTER_UNAVAILABLE_SELECTOR, STATUS_BAR_SELECTOR,
 };
 use crate::model::{FooterBranch, FooterHead};
@@ -15,6 +15,7 @@ use crate::theme;
 
 pub struct StatusBarState {
     pub repository: SharedString,
+    pub review: Option<SharedString>,
     pub branch: Option<FooterBranch>,
     pub unavailable: bool,
     pub messages: AnyElement,
@@ -66,10 +67,15 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         Some(chord) => SharedString::from(format!("{chord} {}", copy::SHORTCUTS_LABEL)),
         None => SharedString::from(copy::SHORTCUTS_LABEL),
     };
-    let location = match (state.unavailable, state.branch) {
-        (true, _) => div().debug_selector(|| FOOTER_UNAVAILABLE_SELECTOR.to_owned()).truncate(),
-        (false, Some(branch)) => branch_location(&branch),
-        (false, None) => {
+    let location = match (state.review, state.unavailable, state.branch) {
+        (Some(review), _, _) => {
+            div().debug_selector(|| FOOTER_REVIEW_SELECTOR.to_owned()).truncate().child(review)
+        }
+        (None, true, _) => {
+            div().debug_selector(|| FOOTER_UNAVAILABLE_SELECTOR.to_owned()).truncate()
+        }
+        (None, false, Some(branch)) => branch_location(&branch),
+        (None, false, None) => {
             div().truncate().font_family(theme::MONO_FONT_FAMILY).child(state.repository)
         }
     };

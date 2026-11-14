@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AsyncApp, Context, Div, KeyDownEvent, ParentElement, Styled, WeakEntity, Window, div, px,
+    App, AsyncApp, Context, Div, KeyDownEvent, ParentElement, SharedString, Styled, WeakEntity,
+    Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::LocalPullRequestId;
@@ -17,6 +18,10 @@ use crate::organisms::{LocalReviewHandler, local_review_panel};
 use crate::runtime::RuntimeFuture;
 
 impl RepositoryView {
+    pub fn review_label(&self) -> Option<SharedString> {
+        self.local_review.record().map(|record| SharedString::from(record.title.clone()))
+    }
+
     pub(super) fn open_local_review(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(id) = key.strip_prefix(REPO_PR_ROW_PREFIX).map(str::to_owned) else {
             let error = Error::Validation { reason: copy::LOCAL_REVIEW_MISSING.to_owned() };

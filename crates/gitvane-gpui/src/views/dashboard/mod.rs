@@ -317,7 +317,7 @@ impl DashboardView {
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match started.await {
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| match started.await {
             Ok((outcome, mut updates)) => {
                 let cancelling = runtime.clone();
                 let canceller = clone_cancel(&messages, move || {
@@ -326,9 +326,10 @@ impl DashboardView {
                 let id = jobs.update(cx, |jobs, cx| {
                     jobs.start_cancellable(copy::JOB_CLONING, canceller, cx)
                 });
-                let outcome =
-                    follow_clone(&jobs, &messages, id, async || updates.recv().await, cx).await;
-                finish_clone(&this, &runtime, &messages, &jobs, outcome, cx).await;
+                let completion =
+                    follow_clone(&jobs, &messages, id, true, async || updates.recv().await, cx)
+                        .await;
+                deliver_unsuccessful_clone(&messages, completion, cx);
             }
             Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
         })
@@ -373,7 +374,8 @@ impl DashboardView {
                     .await;
                 }
                 let completion =
-                    follow_clone(&jobs, &messages, id, async || updates.recv().await, cx).await;
+                    follow_clone(&jobs, &messages, id, false, async || updates.recv().await, cx)
+                        .await;
                 if completion.is_none() {
                     report_clone_cancel(
                         remote.cancel_clone(&endpoint, start.job_id.clone()),
@@ -393,7 +395,7 @@ impl DashboardView {
                 );
             }
             Err(error) => {
-                settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, cx);
+                settle_clone_job(&jobs, &messages, id, JobOutcome::Failed, None, cx);
                 Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx);
             }
         })
@@ -636,9 +638,11 @@ fn settle_clone_job(
     messages: &Entity<MessageCentre>,
     id: u64,
     outcome: JobOutcome,
+    openable: Option<PathBuf>,
     cx: &mut AsyncApp,
 ) {
-    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish_openable(id, outcome, openable, cx))
+    {
         deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
     }
 }
@@ -657,6 +661,7 @@ async fn follow_clone(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
     id: u64,
+    openable: bool,
     mut next_update: impl AsyncFnMut() -> Option<CloneJobUpdate>,
     cx: &mut AsyncApp,
 ) -> Option<CloneCompletion> {
@@ -679,25 +684,14 @@ async fn follow_clone(
         Some(CloneCompletion::Cancelled) => JobOutcome::Cancelled,
         Some(CloneCompletion::Failed { .. }) | None => JobOutcome::Failed,
     };
-    settle_clone_job(jobs, messages, id, outcome, cx);
-    completion
-}
-
-async fn finish_clone(
-    view: &WeakEntity<DashboardView>,
-    runtime: &DashboardRuntime,
-    messages: &Entity<MessageCentre>,
-    jobs: &Entity<BackgroundJobs>,
-    completion: Option<CloneCompletion>,
-    cx: &mut AsyncApp,
-) {
-    match completion {
-        Some(CloneCompletion::Succeeded { destination, .. }) => {
-            let path = PathBuf::from(destination.as_str());
-            open_and_report(view, runtime, messages, jobs, path, cx).await;
+    let destination = match &completion {
+        Some(CloneCompletion::Succeeded { destination, .. }) if openable => {
+            Some(PathBuf::from(destination.as_str()))
         }
-        unsuccessful => deliver_unsuccessful_clone(messages, unsuccessful, cx),
-    }
+        _ => None,
+    };
+    settle_clone_job(jobs, messages, id, outcome, destination, cx);
+    completion
 }
 
 fn finish_remote_clone(

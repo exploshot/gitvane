@@ -2,17 +2,18 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
-use shared_types::{RemoteEntry, RepositoryCommandOptions};
+use shared_types::{PullPolicy, RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, FocusRing, IconName, action_button, action_click,
-    badge, control_button, muted_text, text_action, toggle, toolbar_divider,
+    badge, control_button, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
-    COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID, COMMAND_PRUNE_ID,
-    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, command_choice_id,
-    command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
+    COMMAND_CANCEL_PULL_ID, COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID,
+    COMMAND_PRUNE_ID, COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID,
+    REMOTE_HOST_SELECTOR, command_choice_id, command_options_id, command_run_id, toolbar_action_id,
+    toolbar_menu_item_id,
 };
 use crate::model::{
     CommandAction, CommandKind, MenuAction, PULL_POLICIES, ToolbarAction, ToolbarMenu,
@@ -20,7 +21,7 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, Segment, dropdown_host, ghost_split, menu_row, muted_row, option_row,
-    segmented_control,
+    recovery_row, segmented_control,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -37,6 +38,7 @@ pub struct CommandPanelState<'a> {
     pub kind: CommandKind,
     pub draft: &'a RepositoryCommandOptions,
     pub remotes: &'a [RemoteEntry],
+    pub branch: Option<&'a str>,
 }
 
 pub struct ToolbarState<'a> {
@@ -124,10 +126,7 @@ fn command_run_button(
     on_action: &CommandHandler,
 ) -> Stateful<Div> {
     let label = kind.label();
-    let cancelling = kind == CommandKind::Pull && state.readiness.running == Some(kind);
-    let (glyph, shown, action, enabled) = if cancelling {
-        (IconName::X, copy::COMMAND_CANCEL_PULL, CommandAction::CancelPull, true)
-    } else if state.readiness.running == Some(kind) {
+    let (glyph, shown, action, enabled) = if state.readiness.running == Some(kind) {
         (IconName::LoaderCircle, label, CommandAction::Run(kind), false)
     } else {
         (command_glyph(kind), label, CommandAction::Run(kind), state.readiness.idle())
@@ -180,6 +179,19 @@ fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
                 ))
         }))
         .into_any_element()
+}
+
+fn cancel_pull_button(state: &ToolbarState, handlers: &ToolbarHandlers) -> Option<Stateful<Div>> {
+    (state.readiness.running == Some(CommandKind::Pull)).then(|| {
+        state.control(
+            SharedString::from(COMMAND_CANCEL_PULL_ID),
+            IconName::X,
+            Some(SharedString::from(copy::COMMAND_CANCEL_PULL)),
+            SharedString::from(copy::COMMAND_CANCEL_PULL),
+            true,
+            action_click(handlers.command, CommandAction::CancelPull),
+        )
+    })
 }
 
 fn menu_split(
@@ -253,6 +265,7 @@ pub fn repository_toolbar_actions(
         ))
         .child(toolbar_divider())
         .children(network)
+        .children(cancel_pull_button(state, handlers))
         .child(remotes)
         .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
 }
@@ -272,7 +285,23 @@ fn command_panel(
     };
     let chosen = default_remote_name(panel.remotes, remembered);
     let remote_control = if panel.remotes.is_empty() {
-        muted_text(copy::COMMAND_NO_REMOTE).into_any_element()
+        recovery_row(
+            copy::COMMAND_NO_REMOTE,
+            vec![
+                state
+                    .focusable(
+                        text_action(
+                            COMMAND_RETRY_ID,
+                            copy::MANAGED_RETRY,
+                            true,
+                            action_click(on_action, CommandAction::Retry),
+                        ),
+                        COMMAND_RETRY_ID,
+                    )
+                    .into_any_element(),
+            ],
+        )
+        .into_any_element()
     } else {
         choice_group(
             COMMAND_REMOTE_ID,
@@ -309,26 +338,37 @@ fn command_panel(
                 handlers,
             ),
         ],
-        CommandKind::Pull => vec![
-            option_row(
-                copy::COMMAND_POLICY_LABEL,
-                choice_group(
-                    COMMAND_POLICY_ID,
-                    PULL_POLICIES.into_iter().map(|policy| {
-                        let on_click: ClickHandler =
-                            Box::new(action_click(on_action, CommandAction::SetPolicy(policy)));
-                        (
-                            SharedString::from(policy_label(policy)),
-                            policy == draft.pull_policy,
-                            on_click,
-                        )
-                    }),
-                    state,
+        CommandKind::Pull => {
+            let mut rows = vec![
+                muted_row(copy::PULL_HINT),
+                muted_row(copy::pull_current_line(panel.branch)),
+                option_row(
+                    copy::COMMAND_POLICY_LABEL,
+                    choice_group(
+                        COMMAND_POLICY_ID,
+                        PULL_POLICIES.into_iter().map(|policy| {
+                            let on_click: ClickHandler =
+                                Box::new(action_click(on_action, CommandAction::SetPolicy(policy)));
+                            (
+                                SharedString::from(policy_label(policy)),
+                                policy == draft.pull_policy,
+                                on_click,
+                            )
+                        }),
+                        state,
+                    ),
                 ),
-            ),
-            muted_row(copy::PULL_HINT),
+            ];
+            if draft.pull_policy == PullPolicy::Rebase {
+                rows.push(muted_row(copy::PULL_REBASE_HINT));
+            }
+            rows
+        }
+        CommandKind::Push => vec![
+            remote_row,
+            muted_row(copy::push_branch_line(panel.branch)),
+            muted_row(copy::PUSH_HINT),
         ],
-        CommandKind::Push => vec![remote_row, muted_row(copy::PUSH_HINT)],
     };
     div()
         .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())

@@ -77,6 +77,7 @@ impl RepositoryView {
             CommandAction::ToggleTags => self.commands.toggle_tags(),
             CommandAction::SetPolicy(policy) => self.commands.set_policy(policy),
             CommandAction::Close => self.commands.close(),
+            CommandAction::Retry => self.reload(cx),
             CommandAction::Submit => match self.commands.submit(&remotes, branch.as_deref()) {
                 Some(Ok((options, plan))) => self.spawn_command(vec![plan], Some(options), cx),
                 Some(Err(refusal)) => self.refuse_command(refusal, cx),

@@ -245,6 +245,7 @@ pub struct RepositoryView {
     working_focus: FocusHandle,
     discard_focus: FocusHandle,
     summary_focus: FocusHandle,
+    summary_focus_pending: bool,
     rebase_focus: FocusHandle,
     description_focus: FocusHandle,
     author_name_focus: FocusHandle,
@@ -420,6 +421,7 @@ impl RepositoryView {
             working_focus: cx.focus_handle(),
             discard_focus: cx.focus_handle(),
             summary_focus: cx.focus_handle(),
+            summary_focus_pending: false,
             rebase_focus: cx.focus_handle(),
             description_focus: cx.focus_handle(),
             author_name_focus: cx.focus_handle(),
@@ -2093,7 +2095,7 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => self.reload(cx),
-            ToolbarAction::Commit => self.submit_commit(cx),
+            ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => {
                 self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
             }
@@ -2102,6 +2104,16 @@ impl RepositoryView {
                 cx,
             ),
         }
+    }
+
+    fn focus_commit(&mut self, cx: &mut Context<Self>) {
+        self.close_panels();
+        self.switcher_menu = None;
+        self.show_subview(RepositorySubview::History, cx);
+        self.clear_selection();
+        self.close_inspection();
+        self.set_centre_tab(CentreTab::Changes, cx);
+        self.summary_focus_pending = true;
     }
 
     fn menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
@@ -2449,8 +2461,8 @@ impl RepositoryView {
 
     fn remotes_switcher(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let names = self.remote_names();
-        let label =
-            (!compact && !names.is_empty()).then(|| names.join(copy::REMOTE_NAME_SEPARATOR));
+        let loaded = matches!(self.state, RepositoryState::Ready(_));
+        let label = (!compact && loaded).then(|| copy::remotes_count_label(names.len()));
         let panel =
             self.switcher_open(SwitcherMenu::Remotes).then(|| self.remotes_panel(names, cx));
         let id: SharedString = REMOTES_SWITCHER_ID.into();
@@ -2501,6 +2513,7 @@ impl RepositoryView {
                         kind,
                         draft: self.commands.draft(),
                         remotes: &data.remotes,
+                        branch: data.current_branch(),
                     }),
                     _ => None,
                 }),
@@ -4354,6 +4367,9 @@ impl Render for RepositoryView {
             ),
             RepositoryState::Remote => self.remote_body(window, cx),
         };
+        if std::mem::take(&mut self.summary_focus_pending) {
+            window.focus(&self.summary_focus, cx);
+        }
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);

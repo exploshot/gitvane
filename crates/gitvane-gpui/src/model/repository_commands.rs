@@ -308,6 +308,7 @@ pub enum CommandAction {
     SetPolicy(PullPolicy),
     Submit,
     Close,
+    Retry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

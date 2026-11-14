@@ -38,6 +38,29 @@ pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
 pub const PULL_CANCELLED: &str = "Pull cancelled";
 pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
 pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
+pub const PULL_REBASE_HINT: &str =
+    "Replay local commits on the upstream. A conflict restores your original branch.";
+const PULL_CURRENT_PREFIX: &str = "Current branch";
+const PULL_DETACHED: &str = "Check out a local branch before pulling.";
+
+pub fn pull_current_line(branch: Option<&str>) -> String {
+    match branch {
+        Some(name) => format!("{PULL_CURRENT_PREFIX}: {name}"),
+        None => format!("{PULL_CURRENT_PREFIX}: {PULL_DETACHED}"),
+    }
+}
+
+pub fn push_branch_line(branch: Option<&str>) -> String {
+    match branch {
+        Some(name) => name.to_owned(),
+        None => PULL_DETACHED.to_owned(),
+    }
+}
+
+pub fn remotes_count_label(count: usize) -> String {
+    let noun = if count == 1 { "remote" } else { "remotes" };
+    format!("{count} {noun}")
+}
 
 pub fn pull_upstream(upstream: &str) -> String {
     format!("Upstream: {upstream}")
@@ -130,6 +153,5 @@ pub const REMOTES_SWITCHER_TOOLTIP: &str = "Remotes";
 pub const BRANCH_DETACHED: &str = "detached";
 pub const BRANCHES_LABEL: &str = "Branches";
 pub const NO_REMOTES: &str = "No remotes";
-pub const REMOTE_NAME_SEPARATOR: &str = ", ";
 pub const NO_RECENT_REPOSITORIES: &str = "No recent repositories";
 pub const NO_BRANCHES: &str = "No branches";

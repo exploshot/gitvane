@@ -108,6 +108,7 @@ mod amend_notices;
 mod commands;
 mod commit_card;
 mod context_menu;
+use context_menu::ContextReturn;
 mod coupling;
 mod dependencies;
 mod diff_pane;
@@ -220,6 +221,7 @@ pub struct RepositoryView {
     context_position: Point<Pixels>,
     context_focus: FocusHandle,
     context_focus_pending: bool,
+    context_return: ContextReturn,
     diff: DiffModel,
     review_diff: DiffModel,
     diff_scroll: ScrollHandle,
@@ -396,6 +398,7 @@ impl RepositoryView {
             context_position: Point::default(),
             context_focus: cx.focus_handle(),
             context_focus_pending: false,
+            context_return: ContextReturn::default(),
             diff: DiffModel::default(),
             review_diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
@@ -909,6 +912,7 @@ impl RepositoryView {
             || self.commands.open().is_some()
             || self.management.tab().is_some()
             || self.release.is_open()
+            || self.context.is_open()
     }
 
     fn management_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -4370,6 +4374,7 @@ impl Render for RepositoryView {
         if std::mem::take(&mut self.summary_focus_pending) {
             window.focus(&self.summary_focus, cx);
         }
+        self.settle_context_focus(window, cx);
         let surface_open = self.surface_open();
         if surface_open && !self.surface_was_open {
             window.focus(&self.root_focus, cx);
@@ -4391,6 +4396,9 @@ impl Render for RepositoryView {
             }))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
+            .on_scroll(
+                cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_context_on_scroll(cx)),
+            )
             .size_full()
             .flex()
             .flex_col()

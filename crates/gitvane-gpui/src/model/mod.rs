@@ -40,6 +40,7 @@ mod local_pull_request_form;
 mod local_review;
 mod managed;
 mod management;
+mod menu_highlight;
 mod message_rows;
 mod model_form;
 mod operations;
@@ -196,6 +197,7 @@ pub use management::{
     SubmoduleInspectorView, SubtreeDraft, SubtreeMode, remove_worktree_plan, stash_label,
     stash_part_target, worktree_unavailable_line,
 };
+pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use operations::{

@@ -11,11 +11,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     CONTEXT_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_MENU_SELECTOR, CONTEXT_PROMPT_CANCEL_ID,
-    CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_ESCAPE, context_item_id,
-    context_mainline_id,
+    CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE,
+    KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
 };
-use crate::model::{ContextAction, ContextItem, ManagementConfirmation};
-use crate::molecules::{menu_row, menu_separator, reason_menu_row};
+use crate::model::{ContextAction, ContextItem, HighlightStep, ManagementConfirmation};
+use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
 
@@ -25,32 +25,68 @@ pub struct ContextMenuView<'a> {
     pub items: &'a [(ContextItem, Option<SharedString>)],
     pub mainlines: Option<&'a [String]>,
     pub position: Point<Pixels>,
+    pub highlight: Option<usize>,
+    pub focus: &'a FocusHandle,
+}
+
+fn highlighted_action(props: &ContextMenuView) -> Option<ContextAction> {
+    let index = props.highlight?;
+    match props.mainlines {
+        Some(parents) => (1u32..)
+            .zip(parents)
+            .nth(index)
+            .map(|(number, _)| ContextAction::ChooseMainline(number)),
+        None => props
+            .items
+            .get(index)
+            .map(|(item, _)| item)
+            .filter(|item| item.enabled)
+            .map(|item| ContextAction::Activate(item.command)),
+    }
+}
+
+fn key_action(key: &str, enter: Option<ContextAction>) -> Option<ContextAction> {
+    match key {
+        KEY_DOWN => Some(ContextAction::Move(HighlightStep::Next)),
+        KEY_UP => Some(ContextAction::Move(HighlightStep::Previous)),
+        KEY_HOME => Some(ContextAction::Move(HighlightStep::First)),
+        KEY_END => Some(ContextAction::Move(HighlightStep::Last)),
+        KEY_ENTER => enter,
+        KEY_ESCAPE => Some(ContextAction::Dismiss),
+        _ => None,
+    }
 }
 
 fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
-    div().flex().flex_col().children(props.items.iter().flat_map(|(item, shortcut)| {
-        let separator = item.separated.then(menu_separator);
-        let row = reason_menu_row(
-            context_item_id(item.command.slug()),
-            SharedString::from(item.command.label()),
-            item.reason.map(SharedString::from),
-            shortcut.clone(),
-            item.command.danger(),
-            action_click(on_action, ContextAction::Activate(item.command)),
-        );
-        separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
-    }))
+    div().flex().flex_col().children(props.items.iter().enumerate().flat_map(
+        |(index, (item, shortcut))| {
+            let separator = item.separated.then(menu_separator);
+            let row = reason_menu_row(
+                context_item_id(item.command.slug()),
+                SharedString::from(item.command.label()),
+                item.reason.map(SharedString::from),
+                shortcut.clone(),
+                item.command.danger(),
+                action_click(on_action, ContextAction::Activate(item.command)),
+            );
+            let row = menu_highlight(row, props.highlight == Some(index));
+            separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
+        },
+    ))
 }
 
-fn mainline_rows(parents: &[String], on_action: &ContextHandler) -> Div {
+fn mainline_rows(parents: &[String], highlight: Option<usize>, on_action: &ContextHandler) -> Div {
     div().flex().flex_col().child(section_title(copy::MAINLINE_HEADING)).children(
-        (1u32..).zip(parents).map(|(number, label)| {
-            menu_row(
-                context_mainline_id(number),
-                SharedString::from(label.clone()),
-                true,
-                false,
-                action_click(on_action, ContextAction::ChooseMainline(number)),
+        (1u32..).zip(parents.iter().enumerate()).map(|(number, (index, label))| {
+            menu_highlight(
+                menu_row(
+                    context_mainline_id(number),
+                    SharedString::from(label.clone()),
+                    true,
+                    false,
+                    action_click(on_action, ContextAction::ChooseMainline(number)),
+                ),
+                highlight == Some(index),
             )
         }),
     )
@@ -89,9 +125,12 @@ pub fn context_menu(
     on_action: &ContextHandler,
 ) -> AnyElement {
     let dismiss = Rc::clone(on_action);
+    let navigable = prompt_field.is_none();
+    let enter = highlighted_action(props);
+    let keyed = Rc::clone(on_action);
     let body = match (prompt_field, props.mainlines) {
         (Some(field), _) => prompt(field, on_action),
-        (None, Some(parents)) => mainline_rows(parents, on_action),
+        (None, Some(parents)) => mainline_rows(parents, props.highlight, on_action),
         (None, None) => rows(props, on_action),
     };
     deferred(
@@ -102,6 +141,14 @@ pub fn context_menu(
                 .occlude()
                 .w(px(theme::CONTEXT_MENU_WIDTH_PX))
                 .on_mouse_down_out(move |_, _, cx| dismiss(ContextAction::Dismiss, cx))
+                .when(navigable, |menu| {
+                    menu.track_focus(props.focus).on_key_down(move |event, _, cx| {
+                        if let Some(action) = key_action(&event.keystroke.key, enter) {
+                            keyed(action, cx);
+                            cx.stop_propagation();
+                        }
+                    })
+                })
                 .child(body),
         ),
     )

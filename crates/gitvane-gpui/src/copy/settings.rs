@@ -2,7 +2,7 @@ use shared_types::SourcedSigningValue;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use workspace_runtime::signing_rows::SigningKey;
 
-use crate::model::{ManagedPage, SettingsGroup};
+use crate::model::{ManagedPage, SavedSession, SettingsGroup};
 
 pub const SETTINGS_TITLE: &str = "Settings";
 pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
@@ -211,11 +211,14 @@ pub const SETTINGS_SESSION_READ_FAILED: &str = "Could not read the saved session
 pub const SETTINGS_SESSION_READ_GROUP: &str = "settings-session-read";
 const EFFECT_LINE_SEPARATOR: &str = ": ";
 
-pub fn effect_session_tabs(count: usize) -> String {
-    format!(
-        "{} will be restored on the next launch.",
-        super::dependency_insights::plural(count, "tab", "tabs")
-    )
+pub fn effect_session_tabs(session: SavedSession) -> String {
+    match session {
+        SavedSession::Absent | SavedSession::Tabs(0) => EFFECT_SESSION_NONE.to_owned(),
+        SavedSession::Tabs(count) => format!(
+            "{} will be restored on the next launch.",
+            super::dependency_insights::plural(count, "tab", "tabs")
+        ),
+    }
 }
 
 pub fn effect_line(label: &str, value: &str) -> String {

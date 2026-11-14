@@ -42,8 +42,8 @@ use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
-    ModelBusy, RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
-    agent_status_rows, live_effect,
+    ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
+    SettingsState, agent_status_rows, live_effect,
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
@@ -69,8 +69,6 @@ pub(super) fn report_to(
     let key = MessageKey { group: group.to_owned(), kind, code };
     messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
 }
-
-const NO_SAVED_TABS: usize = 0;
 
 fn load_state(
     store: &SqlStore,
@@ -131,7 +129,7 @@ pub struct SettingsView {
     outcome: Vec<ManagedRow>,
     agent_status: Option<AgentSettingsStatus>,
     agent_status_loading: bool,
-    saved_tabs: Option<usize>,
+    saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     engine: engine::EngineState,
     layers: layers::LayersState,
@@ -242,6 +240,7 @@ impl SettingsView {
         self.engine.clear_revoke();
         self.load_signing(cx);
         if self.managed_page() == Some(ManagedPage::EngineRemotes) {
+            self.managed = Some((ManagedPage::EngineRemotes, ManagedState::Loading));
             self.load_managed(ManagedPage::EngineRemotes, cx);
         }
         cx.notify();
@@ -660,8 +659,8 @@ impl SettingsView {
         match get_workspace_session(&self.store) {
             Ok(session) => {
                 self.saved_tabs = Some(match session {
-                    Some(session) => session.tabs.len(),
-                    None => NO_SAVED_TABS,
+                    Some(session) => SavedSession::Tabs(session.tabs.len()),
+                    None => SavedSession::Absent,
                 });
                 self.messages.update(cx, |messages, cx| {
                     messages.dismiss_group(copy::SETTINGS_SESSION_READ_GROUP, cx)

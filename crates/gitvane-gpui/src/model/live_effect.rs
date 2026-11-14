@@ -31,6 +31,12 @@ const GENERIC_CATEGORIES: [SettingCategory; 6] = [
     SettingCategory::Worktrees,
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedSession {
+    Absent,
+    Tabs(usize),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectCard {
     pub heading: &'static str,
@@ -44,7 +50,7 @@ pub struct EffectInputs<'a> {
     pub agent_status: Option<&'a AgentSettingsStatus>,
     pub repository: Option<&'a Path>,
     pub shortcuts: usize,
-    pub saved_tabs: Option<usize>,
+    pub saved_tabs: Option<SavedSession>,
 }
 
 fn missing(key: &'static str) -> Error {
@@ -96,8 +102,9 @@ fn session_effect(inputs: &EffectInputs<'_>) -> Result<Option<String>> {
     let restore = inputs.model.display(RESTORE_SESSION_KEY).ok_or(missing(RESTORE_SESSION_KEY))?;
     match (restore, inputs.saved_tabs) {
         (SettingDisplay::Toggle(false), _) => Ok(Some(copy::EFFECT_SESSION_OFF.to_owned())),
-        (SettingDisplay::Toggle(true), Some(0)) => Ok(Some(copy::EFFECT_SESSION_NONE.to_owned())),
-        (SettingDisplay::Toggle(true), Some(count)) => Ok(Some(copy::effect_session_tabs(count))),
+        (SettingDisplay::Toggle(true), Some(session)) => {
+            Ok(Some(copy::effect_session_tabs(session)))
+        }
         (SettingDisplay::Toggle(true), None) => Ok(None),
         _ => Err(mismatch(RESTORE_SESSION_KEY)),
     }
@@ -214,7 +221,7 @@ fn page_cards(
             ],
         }]),
         (ManagedPage::EngineRemotes, _) => Ok(vec![EffectCard {
-            heading: copy::page_label(page),
+            heading: copy::SIGNING_EFFECTIVE_GROUP,
             lines: engine_lines(inputs, state)?,
         }]),
         (ManagedPage::About, ManagedState::Loaded(rows)) => storage_cards(rows),

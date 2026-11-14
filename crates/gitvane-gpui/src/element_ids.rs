@@ -452,6 +452,10 @@ pub fn section_selector(prefix: &str, index: usize) -> String {
     format!("{prefix}-{index}")
 }
 
+pub fn section_action_selector(prefix: &str, index: usize) -> String {
+    format!("{prefix}-{index}-action")
+}
+
 pub fn ref_row_id(id: &str) -> SharedString {
     SharedString::from(ref_row_selector(id))
 }
@@ -1346,6 +1350,10 @@ pub const CONTEXT_SLUG_REMOVE_WORKTREE_WITH_BRANCH: &str = "remove-worktree-with
 pub const CONTEXT_SLUG_STAGE_FILE: &str = "stage-file";
 pub const CONTEXT_SLUG_UNSTAGE_FILE: &str = "unstage-file";
 pub const CONTEXT_SLUG_IGNORE_FILE: &str = "ignore-file";
+pub const CONTEXT_SLUG_OPEN_SETTINGS: &str = "open-settings";
+pub const CONTEXT_SLUG_OPEN_RELEASE: &str = "open-release";
+pub const CONTEXT_SLUG_MANAGE_WORKTREES: &str = "manage-worktrees";
+pub const CONTEXT_SLUG_REFRESH_SUBMODULES: &str = "refresh-submodules";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 const CONTEXT_MAINLINE_PREFIX: &str = "context-mainline-";
 pub fn context_mainline_id(parent: u32) -> SharedString {
@@ -1706,7 +1714,12 @@ pub fn commit_card_ref_selector(id: &str) -> String {
 const REF_FOLDER_PREFIX: &str = "ref-folder-";
 const REMOTE_FETCH_PREFIX: &str = "remote-fetch-";
 pub const SIDEBAR_FETCH_ALL_ID: &str = "sidebar-fetch-all";
-pub const SIDEBAR_SETTINGS_ID: &str = "sidebar-settings";
+pub const SIDEBAR_MORE_ID: &str = "sidebar-more";
+pub const SIDEBAR_NAME_ID: &str = "sidebar-name";
+pub const SIDEBAR_RAIL_SELECTOR: &str = "sidebar-rail";
+pub const SIDEBAR_RAIL_HEAD_ID: &str = "sidebar-rail-head";
+pub const SIDEBAR_RAIL_STASHES_ID: &str = "sidebar-rail-stashes";
+pub const SIDEBAR_RAIL_WORKTREES_ID: &str = "sidebar-rail-worktrees";
 pub fn ref_folder_selector(key: &str) -> String {
     format!("{REF_FOLDER_PREFIX}{key}")
 }

@@ -1,16 +1,30 @@
 use std::rc::Rc;
 
-use gpui::{App, Context};
+use gpui::{App, Context, Pixels, Point};
 
 use super::{RepositoryState, RepositoryView};
-use crate::model::{RepositorySettingsAction, RepositorySettingsTab};
-use crate::organisms::{FetchRemote, ToggleFolder};
+use crate::model::{ManagementAction, ManagementTab, RefSectionKind};
+use crate::organisms::{FetchRemote, OpenHeaderMenu, SectionActionHandler, ToggleFolder};
 
 pub(super) struct SidebarHandlers {
     pub toggle_folder: ToggleFolder,
     pub fetch_remote: FetchRemote,
     pub fetch_all: Rc<dyn Fn(&mut App)>,
-    pub open_settings: Rc<dyn Fn(&mut App)>,
+    pub open_menu: OpenHeaderMenu,
+    pub section_action: SectionActionHandler,
+}
+
+fn section_management_action(kind: RefSectionKind) -> Option<ManagementAction> {
+    match kind {
+        RefSectionKind::Stashes => Some(ManagementAction::Open(ManagementTab::Stashes)),
+        RefSectionKind::Worktrees => Some(ManagementAction::Open(ManagementTab::Worktrees)),
+        RefSectionKind::Submodules => Some(ManagementAction::RefreshSubmodules),
+        RefSectionKind::Subtrees => Some(ManagementAction::Open(ManagementTab::Subtrees)),
+        RefSectionKind::RemoteHost
+        | RefSectionKind::Branches
+        | RefSectionKind::Remotes
+        | RefSectionKind::Tags => None,
+    }
 }
 
 impl RepositoryView {
@@ -33,13 +47,17 @@ impl RepositoryView {
                 let entity = entity.clone();
                 move |cx: &mut App| entity.update(cx, |view, cx| view.fetch_all_remotes(cx))
             }),
-            open_settings: Rc::new(move |cx: &mut App| {
-                entity.update(cx, |view, cx| {
-                    view.settings_action(
-                        RepositorySettingsAction::Select(RepositorySettingsTab::General),
-                        cx,
-                    )
-                })
+            open_menu: Rc::new({
+                let entity = entity.clone();
+                move |position: Point<Pixels>, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.open_header_menu(position, cx))
+                }
+            }),
+            section_action: Rc::new(move |kind: RefSectionKind, cx: &mut App| {
+                let Some(action) = section_management_action(kind) else {
+                    return;
+                };
+                entity.update(cx, |view, cx| view.management_action(action, cx))
             }),
         }
     }

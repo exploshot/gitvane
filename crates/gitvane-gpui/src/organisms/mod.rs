@@ -115,8 +115,8 @@ pub use repository_settings::{
     RepositorySettingsHandler, repository_settings_panel, settings_card, settings_card_with_action,
 };
 pub use repository_sidebar::{
-    FetchRemote, SelectRef, SidebarActions, SidebarFrame, ToggleFolder, ToggleSection,
-    ToggleSidebar, repository_sidebar,
+    FetchRemote, OpenHeaderMenu, SectionActionHandler, SelectRef, SidebarActions, SidebarFrame,
+    ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
 pub use saved_pull_requests::{
     SavedHandler, SavedPanelView, filter_popover, saved_pull_requests_panel,

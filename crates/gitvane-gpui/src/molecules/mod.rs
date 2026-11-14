@@ -119,13 +119,13 @@ pub use ref_row::{ref_row, ref_row_highlighted};
 pub use row_columns::{
     column_labels, fixed_column, graph_cell, graph_row_states, main_columns, name_column, row_cells,
 };
-pub use section_header::section_header;
+pub use section_header::{SectionAction, section_header};
 pub use settings_row_frame::{
     FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, field_row, label_actions_row, labeled_input,
     select_row, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
-pub use sidebar_header::{HeaderButton, sidebar_header};
+pub use sidebar_header::{HeaderButton, SidebarHeader, sidebar_header, sidebar_rail};
 pub use split_button::{ghost_split, split_button};
 pub use stack_card::stack_card;
 pub use stat_bar::stat_summary;

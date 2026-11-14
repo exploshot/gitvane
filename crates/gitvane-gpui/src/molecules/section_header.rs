@@ -1,9 +1,17 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, count_badge, icon_sized, pressable};
-use crate::element_ids::section_selector;
+use crate::atoms::{
+    IconButtonKind, IconName, IconSize, count_badge, icon_button, icon_sized, pressable,
+};
+use crate::element_ids::{section_action_selector, section_selector};
 use crate::theme;
+
+pub struct SectionAction {
+    pub icon: IconName,
+    pub label: &'static str,
+    pub on_click: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+}
 
 pub fn section_header(
     prefix: &'static str,
@@ -12,6 +20,7 @@ pub fn section_header(
     count: impl Into<SharedString>,
     expanded: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    action: Option<SectionAction>,
 ) -> Stateful<Div> {
     let chevron = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
     let frame = div()
@@ -33,7 +42,19 @@ pub fn section_header(
                 .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(title.to_uppercase())),
         )
-        .child(count_badge(count));
+        .child(count_badge(count))
+        .children(action.map(|action| {
+            icon_button(
+                section_action_selector(prefix, index),
+                action.icon,
+                action.label,
+                IconButtonKind::Compact { enabled: true },
+                move |event, window, cx| {
+                    cx.stop_propagation();
+                    (action.on_click)(event, window, cx)
+                },
+            )
+        }));
     pressable(frame, (prefix, index), true, on_toggle)
         .debug_selector(move || section_selector(prefix, index))
 }

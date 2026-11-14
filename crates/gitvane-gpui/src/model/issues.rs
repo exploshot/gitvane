@@ -108,16 +108,11 @@ impl IssuesAction {
     }
 }
 
-pub type IssueField = (&'static str, String);
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct IssueView {
     pub id: String,
     pub summary: String,
-    pub fields: Vec<IssueField>,
     pub description: Option<String>,
-    pub labels: Vec<String>,
-    pub linked: Vec<String>,
     pub branches: Vec<String>,
     pub jira: bool,
 }
@@ -127,15 +122,21 @@ pub struct IssueRow {
     pub label: String,
     pub detail: String,
     pub actions: Vec<(IssuesAction, &'static str)>,
-    pub hover_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct IssueEntry {
+    pub id: String,
+    pub hover_key: String,
     pub cursor: bool,
+    pub source: Option<TrackerSource>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum IssuesBody {
     Loading,
     Notice(&'static str),
-    Rows(Vec<IssueRow>),
+    Rows(Vec<IssueEntry>),
     Unlinked(Vec<IssueRow>),
 }
 
@@ -199,16 +200,11 @@ pub fn failure_detail(failures: &[TrackerIssueListFailure]) -> Option<String> {
         .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
 
-fn detail(issue: &TrackerIssuePreview) -> String {
-    let state = match &issue.state {
-        Some(state) => state.name.as_str(),
-        None => copy::ISSUE_NO_STATE,
-    };
-    let assignee = match issue.assignees.first() {
-        Some(assignee) => assignee.login.as_str(),
-        None => copy::ISSUE_UNASSIGNED,
-    };
-    [issue.summary.as_str(), state, assignee].join(copy::ISSUE_DETAIL_SEPARATOR)
+pub fn source_name(source: TrackerSource) -> &'static str {
+    match source {
+        TrackerSource::YouTrack => copy::ISSUES_SOURCE_YOUTRACK,
+        TrackerSource::Jira => copy::ISSUES_SOURCE_JIRA,
+    }
 }
 
 fn source_of(listing: &IssueListing, connection_id: &str) -> Option<TrackerSource> {
@@ -231,27 +227,6 @@ fn mentions(branch: &str, key: &str) -> bool {
         let after = branch[start + found.len()..].chars().next();
         !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(|c| c.is_ascii_digit())
     })
-}
-
-fn fields(issue: &TrackerIssuePreview) -> Vec<IssueField> {
-    let assignees = (!issue.assignees.is_empty()).then(|| {
-        issue
-            .assignees
-            .iter()
-            .map(|assignee| assignee.login.as_str())
-            .collect::<Vec<_>>()
-            .join(copy::ISSUE_LIST_SEPARATOR)
-    });
-    let optional = [
-        (copy::ISSUE_FIELD_STATE, issue.state.as_ref().map(|field| field.name.clone())),
-        (copy::ISSUE_FIELD_TYPE, issue.issue_type.as_ref().map(|field| field.name.clone())),
-        (copy::ISSUE_FIELD_PRIORITY, issue.priority.as_ref().map(|field| field.name.clone())),
-        (copy::ISSUE_FIELD_REPORTER, issue.reporter.as_ref().map(|user| user.login.clone())),
-        (copy::ISSUE_FIELD_ASSIGNEES, assignees),
-    ];
-    let mut fields = vec![(copy::ISSUE_FIELD_PROJECT, issue.project.name.clone())];
-    fields.extend(optional.into_iter().filter_map(|(label, value)| Some((label, value?))));
-    fields
 }
 
 impl IssuesModel {
@@ -295,8 +270,7 @@ impl IssuesModel {
     pub fn source_label(&self) -> &'static str {
         match self.source {
             None => copy::ISSUES_SOURCE_ALL,
-            Some(TrackerSource::YouTrack) => copy::ISSUES_SOURCE_YOUTRACK,
-            Some(TrackerSource::Jira) => copy::ISSUES_SOURCE_JIRA,
+            Some(source) => source_name(source),
         }
     }
 
@@ -421,8 +395,6 @@ impl IssuesModel {
                         label: connection.label.clone(),
                         detail: connection.base_url.clone(),
                         actions: vec![(IssuesAction::Link(index), copy::ISSUE_LINK)],
-                        hover_key: None,
-                        cursor: false,
                     })
                     .collect(),
             );
@@ -434,16 +406,10 @@ impl IssuesModel {
         IssuesBody::Rows(
             visible
                 .into_iter()
-                .enumerate()
-                .map(|(index, issue)| IssueRow {
-                    label: issue.issue_id.clone(),
-                    detail: detail(issue),
-                    actions: vec![
-                        (IssuesAction::SelectIssue(index), copy::ISSUE_DETAILS),
-                        (IssuesAction::OpenIssue(index), copy::ISSUE_OPEN),
-                        (IssuesAction::StartWork(index), copy::ISSUE_START_WORK),
-                    ],
-                    hover_key: Some(hover_key(&issue.connection_id, &issue.issue_id)),
+                .map(|issue| IssueEntry {
+                    source: source_of(listing, &issue.connection_id),
+                    id: issue.issue_id.clone(),
+                    hover_key: hover_key(&issue.connection_id, &issue.issue_id),
                     cursor: self.cursor.as_ref().is_some_and(|target| is_target(issue, target)),
                 })
                 .collect(),
@@ -533,17 +499,7 @@ impl IssuesModel {
         Some(IssueView {
             id: issue.issue_id.clone(),
             summary: issue.summary.clone(),
-            fields: fields(issue),
             description: issue.description_excerpt.clone(),
-            labels: issue.labels.clone(),
-            linked: issue
-                .linked_issues
-                .iter()
-                .map(|linked| {
-                    [linked.link_type.as_str(), linked.issue_id.as_str(), linked.summary.as_str()]
-                        .join(copy::ISSUE_DETAIL_SEPARATOR)
-                })
-                .collect(),
             branches: branches
                 .iter()
                 .filter(|branch| mentions(branch, &issue.issue_id))

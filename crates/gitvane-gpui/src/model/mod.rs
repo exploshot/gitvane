@@ -123,7 +123,7 @@ pub use dependency_insights::{
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
-    StatCells, StatsTruncation, StatusCode, Unavailable,
+    StatCells, StatsTruncation, StatusCode, Unavailable, initials,
 };
 pub use diff::{
     ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus,
@@ -166,8 +166,8 @@ pub use inspection::{
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issues::{
-    IssueField, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView, IssuesAction,
-    IssuesBody, IssuesModel, failure_detail, hover_key,
+    IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView, IssuesAction,
+    IssuesBody, IssuesModel, failure_detail, hover_key, source_name,
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,

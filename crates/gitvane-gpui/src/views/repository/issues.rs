@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
@@ -19,6 +20,7 @@ use crate::element_ids::{
 };
 use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
+use crate::model::times::epoch_seconds;
 use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail};
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
@@ -310,18 +312,17 @@ impl RepositoryView {
             .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
             .map(|branch| branch.name.clone())
             .collect();
-        let card_view = self
-            .issue_card
-            .open()
-            .and_then(|id| self.issues.index_of(id))
-            .and_then(|index| Some((index, self.issues.view(index, &names)?)));
-        let detail_view = self
-            .issues
-            .selected_index()
-            .and_then(|index| Some((index, self.issues.view(index, &names)?)));
+        let visible = self.issues.visible();
+        let indexed_view =
+            |index: usize| Some((index, self.issues.view(index, &names)?, *visible.get(index)?));
+        let card_view =
+            self.issue_card.open().and_then(|id| self.issues.index_of(id)).and_then(indexed_view);
+        let detail_view = self.issues.selected_index().and_then(indexed_view);
         let jira = self.issue_jira_inputs(window, cx);
         let props = IssuesPanel {
             body: &body,
+            previews: &visible,
+            now: epoch_seconds(SystemTime::now()),
             state: self.issues.state(),
             sort: self.issues.sort(),
             source: self.issues.source_label(),
@@ -330,14 +331,16 @@ impl RepositoryView {
             list: self.issues_list(cx),
             scroll: &self.issues_scroll,
             more: self.issues.has_more(),
-            card: card_view.as_ref().map(|(index, view)| IssueCard {
+            card: card_view.as_ref().map(|(index, view, issue)| IssueCard {
                 index: *index,
                 view,
+                issue,
                 anchor: self.issue_card.anchor(),
             }),
-            detail: detail_view.as_ref().map(|(index, view)| IssueDetail {
+            detail: detail_view.as_ref().map(|(index, view, issue)| IssueDetail {
                 index: *index,
                 view,
+                issue,
                 transitions: self.issues.transitions(),
                 jira,
             }),

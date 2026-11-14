@@ -91,7 +91,7 @@ fn loaded(linked: bool) -> IssuesModel {
 
 fn rows(model: &IssuesModel) -> Vec<String> {
     match model.body() {
-        IssuesBody::Rows(rows) => rows.into_iter().map(|row| row.label).collect(),
+        IssuesBody::Rows(rows) => rows.into_iter().map(|row| row.id).collect(),
         other => panic!("expected rows, got {other:?}"),
     }
 }

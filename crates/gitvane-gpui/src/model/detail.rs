@@ -28,7 +28,7 @@ pub struct CommitHeader {
     pub parents: Vec<String>,
 }
 
-pub(crate) fn initials(name: &str) -> String {
+pub fn initials(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
     let letters: String = match words.as_slice() {
         [] => copy::ANONYMOUS_INITIALS.to_owned(),

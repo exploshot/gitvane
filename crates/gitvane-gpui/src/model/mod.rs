@@ -167,7 +167,7 @@ pub use inspection::{
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issues::{
     IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView, IssuesAction,
-    IssuesBody, IssuesModel, failure_detail, hover_key,
+    IssuesBody, IssuesModel, failure_detail, hover_key, source_name,
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,

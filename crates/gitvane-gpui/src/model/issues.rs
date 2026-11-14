@@ -200,6 +200,13 @@ pub fn failure_detail(failures: &[TrackerIssueListFailure]) -> Option<String> {
         .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
 
+pub fn source_name(source: TrackerSource) -> &'static str {
+    match source {
+        TrackerSource::YouTrack => copy::ISSUES_SOURCE_YOUTRACK,
+        TrackerSource::Jira => copy::ISSUES_SOURCE_JIRA,
+    }
+}
+
 fn source_of(listing: &IssueListing, connection_id: &str) -> Option<TrackerSource> {
     listing
         .connections
@@ -263,8 +270,7 @@ impl IssuesModel {
     pub fn source_label(&self) -> &'static str {
         match self.source {
             None => copy::ISSUES_SOURCE_ALL,
-            Some(TrackerSource::YouTrack) => copy::ISSUES_SOURCE_YOUTRACK,
-            Some(TrackerSource::Jira) => copy::ISSUES_SOURCE_JIRA,
+            Some(source) => source_name(source),
         }
     }
 

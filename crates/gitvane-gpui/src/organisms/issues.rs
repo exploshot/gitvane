@@ -154,19 +154,24 @@ fn list_field(label: &'static str, items: &[String], empty: &'static str) -> Div
     div().flex().flex_col().child(muted_text(label)).child(body)
 }
 
-fn linked_field(view: &IssueView, issue: &TrackerIssuePreview) -> Div {
-    let body = if issue.linked_issues.is_empty() {
-        muted_text(copy::ISSUE_NO_LINKED_ISSUES)
-    } else {
-        div().flex().flex_col().gap_1().children(issue.linked_issues.iter().map(|linked| {
-            div().flex().items_center().gap_2().child(linked.issue_id.clone()).children(
-                linked
-                    .state
-                    .as_ref()
-                    .map(|state| badge(SharedString::from(state.name.clone()), BadgeTone::Neutral)),
-            )
-        }))
-    };
+fn linked_field(issue: &TrackerIssuePreview) -> Div {
+    let body =
+        if issue.linked_issues.is_empty() {
+            muted_text(copy::ISSUE_NO_LINKED_ISSUES)
+        } else {
+            div().flex().flex_col().gap_1().children(issue.linked_issues.iter().map(|linked| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(linked.issue_id.clone())
+                    .child(muted_text(linked.link_type.clone()))
+                    .child(linked.summary.clone())
+                    .children(linked.state.as_ref().map(|state| {
+                        badge(SharedString::from(state.name.clone()), BadgeTone::Neutral)
+                    }))
+            }))
+        };
     div().flex().flex_col().child(muted_text(copy::ISSUE_LINKED_ISSUES)).child(body)
 }
 
@@ -273,7 +278,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
         .children(view.description.as_ref().map(|text| muted_text(text.clone())))
         .child(issue_fields(issue))
         .child(list_field(copy::ISSUE_BRANCHES, &view.branches, copy::ISSUE_NO_BRANCHES))
-        .child(linked_field(view, issue))
+        .child(linked_field(issue))
         .children(view.jira.then(|| jira_section(transitions, jira, on_action)))
 }
 

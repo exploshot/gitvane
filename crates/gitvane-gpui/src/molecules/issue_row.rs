@@ -13,7 +13,7 @@ use crate::element_ids::{
     ISSUE_MENU_SLUG, ISSUES_HEADINGS_SELECTOR, issue_action_id, issue_row_id,
 };
 use crate::model::times::relative_short;
-use crate::model::{IssuesAction, initials};
+use crate::model::{IssuesAction, initials, source_name};
 use crate::theme;
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -62,12 +62,17 @@ fn state_tone(category: TrackerStateCategory) -> BadgeTone {
 }
 
 fn source_cell(source: Option<TrackerSource>) -> Div {
-    let (glyph, label) = match source {
-        Some(TrackerSource::YouTrack) => (IconName::Server, copy::ISSUES_SOURCE_YOUTRACK),
-        Some(TrackerSource::Jira) => (IconName::Globe, copy::ISSUES_SOURCE_JIRA),
-        None => return cell(theme::ISSUE_SOURCE_WIDTH_PX),
+    let content = match source {
+        Some(source) => {
+            let glyph = match source {
+                TrackerSource::YouTrack => IconName::Server,
+                TrackerSource::Jira => IconName::Globe,
+            };
+            icon_badge(glyph, source_name(source), BadgeTone::Neutral).into_any_element()
+        }
+        None => muted_text(copy::ISSUES_SOURCE_UNKNOWN).into_any_element(),
     };
-    cell(theme::ISSUE_SOURCE_WIDTH_PX).child(icon_badge(glyph, label, BadgeTone::Neutral))
+    cell(theme::ISSUE_SOURCE_WIDTH_PX).child(content)
 }
 
 fn assignee_cell(issue: &TrackerIssuePreview) -> Div {

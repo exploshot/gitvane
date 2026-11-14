@@ -1,11 +1,25 @@
 pub const STACK_TOGGLE: &str = "Stacks";
 pub const STACK_REFRESH: &str = "Refresh";
 pub const STACK_EMPTY_TITLE: &str = "No stacks yet";
-pub const STACK_EMPTY_REASON: &str = "A stack is a chain of branches that each build on the one below it, so a large change ships as small linked pull requests. Create one, adopt a discovered candidate or import one from another stack tool.";
+pub const STACK_EMPTY_REASON: &str =
+    "No native stacks or stacked branches were detected in this repository.";
+pub const STACK_EMPTY_HEADING: &str = "Give related branches a path forward.";
+pub const STACK_EMPTY_CANDIDATES_REASON: &str =
+    "Local stack candidates are ready to adopt. You can also create or import a stack.";
+pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
+    "An importable stack was detected. Review its metadata or create a native stack.";
+pub const STACK_ACTION_IMPORT_STACK: &str = "Import stack";
+pub const STACK_ACTION_DISMISS_IMPORT: &str = "Not now";
+pub const STACK_REIMPORT_OFFER: &str =
+    "The foreign stack changed. Review the updated import preview.";
+pub const STACK_IMPORT_HANDOFF_BANNER: &str = "Import keeps the recorded branch relationships. GitVane manages the stack after import; foreign tool metadata stays unchanged.";
+pub const STACK_IMPORT_FROZEN_EXPLANATION: &str =
+    "Import keeps the source tool’s Frozen label and leaves these branch refs unchanged.";
+pub const STACK_CHAIN_SEPARATOR: &str = " → ";
 pub const STACK_RAIL_TITLE: &str = "Stacked PRs";
 pub const STACK_UNNAMED: &str = "Unnamed stack";
 pub const STACK_BUILT_ON: &str = "Built on";
-pub const STACK_CANDIDATES: &str = "Discovered candidates";
+pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
 pub const STACK_OPERATIONS: &str = "Unfinished operations";
 pub const STACK_RESTORE_POINTS: &str = "Restore points";
 pub const STACK_PREVIEW_TITLE: &str = "Restack preview";
@@ -51,7 +65,7 @@ pub const STACK_ACTION_CONTINUE: &str = "Continue";
 pub const STACK_ACTION_SKIP: &str = "Skip branch";
 pub const STACK_ACTION_ABORT: &str = "Abort";
 pub const STACK_ACTION_RESTORE: &str = "Undo restack";
-pub const STACK_ACTION_ADOPT: &str = "Adopt";
+pub const STACK_ACTION_ADOPT: &str = "Adopt stack";
 pub const STACK_ACTION_CHECKOUT: &str = "Check out";
 pub const STACK_ACTION_REVIEW_MERGE: &str = "Review upstream merge";
 pub const STACK_ACTION_ADOPT_TIP: &str = "Adopt tip";
@@ -67,6 +81,12 @@ pub const STACK_FORM_CANCEL: &str = "Cancel";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
+pub const STACK_IMPORT_REVIEW: &str = "Import preview";
+pub const STACK_ACTION_REVIEW_IMPORT: &str = "Review import";
+pub const STACK_ACTION_KEEP_EXISTING: &str = "Keep in existing stack";
+pub const STACK_ACTION_KEEP_IMPORTED: &str = "Move to imported stack";
+pub const STACK_MEMBERSHIP_EXISTING: &str = "Stays in its existing stack";
+pub const STACK_MEMBERSHIP_IMPORTED: &str = "Moves to the imported stack";
 pub const STACK_IMPORTS: &str = "Import from another stack tool";
 pub const STACK_ACTION_IMPORT: &str = "Import";
 pub const STACK_TOOL_GH_STACK: &str = "gh-stack";
@@ -162,6 +182,7 @@ pub const STACK_REFUSAL_NO_SUBMISSION: &str = "Preview the submission before sub
 pub const STACK_REFUSAL_NO_UPSTREAM: &str = "No upstream merge is waiting to be applied";
 pub const STACK_REFUSAL_NO_DIFF: &str = "The branch has no diff to open";
 pub const STACK_REFUSAL_NO_ADOPTABLE_TIP: &str = "The branch tip cannot be adopted";
+pub const STACK_REFUSAL_NO_IMPORTABLE: &str = "No importable local stack was found.";
 pub const STACK_REFUSAL_NO_PR: &str = "The branch has no pull request";
 pub const STACK_REFUSAL_UNKNOWN_ROW: &str = "That row is no longer listed";
 
@@ -276,21 +297,61 @@ pub fn stack_ahead_behind(ahead: u32, behind: u32) -> String {
     format!("{ahead} ahead, {behind} behind")
 }
 
-pub fn stack_candidate_label(name: &str, branches: usize) -> String {
-    format!("{name} ({})", stack_branch_count(branches))
+pub fn stack_import_label(tool: shared_types::ForeignStackTool) -> String {
+    format!("{STACK_IMPORTS}: {}", stack_tool_name(tool))
 }
 
-pub fn stack_import_label(tool: shared_types::ForeignStackTool) -> String {
-    let name = match tool {
+fn stack_tool_name(tool: shared_types::ForeignStackTool) -> &'static str {
+    match tool {
         shared_types::ForeignStackTool::GhStack => STACK_TOOL_GH_STACK,
         shared_types::ForeignStackTool::Graphite => STACK_TOOL_GRAPHITE,
         shared_types::ForeignStackTool::GitButler => STACK_TOOL_GIT_BUTLER,
-    };
-    format!("{STACK_IMPORTS}: {name}")
+    }
 }
 
-pub fn stack_import_detail(stacks: usize, unimportable: usize) -> String {
-    format!("{stacks} importable, {unimportable} not importable")
+pub fn stack_import_binding(branch: &str, number: u64) -> String {
+    format!("{branch} → #{number}")
+}
+
+pub fn stack_import_heading(tool: shared_types::ForeignStackTool) -> String {
+    format!("Import your {} stack", stack_tool_name(tool))
+}
+
+pub fn stack_nothing_importable(tool: shared_types::ForeignStackTool) -> String {
+    format!("A {} stack was found, but nothing in it can be imported.", stack_tool_name(tool))
+}
+
+pub fn stack_import_handoff(tool: shared_types::ForeignStackTool) -> String {
+    let name = stack_tool_name(tool);
+    format!(
+        "Now managed by GitVane; {name} metadata was left unchanged; further {name} changes are not picked up."
+    )
+}
+
+pub fn stack_import_stacks(count: usize) -> String {
+    format!("{} to import", stack_count(count))
+}
+
+pub fn stack_import_frozen(count: usize) -> String {
+    let noun = if count == 1 { "branch" } else { "branches" };
+    format!("{count} {noun} frozen by the foreign tool. {STACK_IMPORT_FROZEN_EXPLANATION}")
+}
+
+pub fn stack_import_membership_note(count: usize) -> String {
+    let subject = if count == 1 {
+        "This branch is".to_owned()
+    } else {
+        format!("These {count} branches are")
+    };
+    format!("{subject} already in a GitVane stack. Choose which membership to keep.")
+}
+
+pub fn stack_membership_detail(keep: &str, existing: &str, imported: &str) -> String {
+    format!("{keep} (existing: {existing}, imported: {imported})")
+}
+
+pub fn stack_candidate_overlap(names: &str) -> String {
+    format!("Overlaps saved stack: {names}")
 }
 
 pub const STACK_DETAIL_SEPARATOR: &str = " · ";
@@ -330,7 +391,10 @@ pub const STACK_TIMELINE_TITLE: &str = "Timeline";
 pub const JOB_PREVIEWING_SUBTREE_RESTACK: &str = "Previewing subtree restack";
 
 pub fn stack_import_subject(label: &str, imported: usize, moved: &[&str]) -> String {
-    format!("{label}: {}, moves {}", stack_count(imported), moved.join(", "))
+    match moved.is_empty() {
+        true => format!("{label}: {}", stack_count(imported)),
+        false => format!("{label}: {}, moves {}", stack_count(imported), moved.join(", ")),
+    }
 }
 
 fn stack_count(count: usize) -> String {

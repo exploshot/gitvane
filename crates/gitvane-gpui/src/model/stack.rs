@@ -3,13 +3,14 @@ use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamM
 use shared_types::{
     ForeignStackTool, PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack,
     StackAffectedRef, StackBranchPullRequest, StackBranchSummary, StackBranchUnavailable,
-    StackEdge, StackId, StackImportOutcome, StackImportPreview, StackMembershipKeep,
-    StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackNode, StackNodeOutcome,
-    StackNodePreviewVerdict, StackOperation, StackOperationKind, StackOperationState, StackPause,
-    StackPauseReason, StackPreview, StackProvenance, StackProviderBinding, StackRestorePoint,
-    StackRestorePointRefusal, StackRestorePointStatus, StackStepAction, StackStepState,
-    StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionReceipt,
-    StackSubmissionRejection, StackSubmissionRemoteTip,
+    StackEdge, StackId, StackImportOutcome, StackImportPreview, StackMembershipChoice,
+    StackMembershipKeep, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackNode,
+    StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
+    StackOperationState, StackPause, StackPauseReason, StackPreview, StackProvenance,
+    StackProviderBinding, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
+    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
+    StackSubmissionPreview, StackSubmissionReceipt, StackSubmissionRejection,
+    StackSubmissionRemoteTip,
 };
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
@@ -49,6 +50,12 @@ pub enum StackAction {
     Recover(usize),
     Adopt(usize),
     Import(usize),
+    ReviewImport(usize),
+    ToggleMembership(usize),
+    CloseImportReview,
+    OpenImport,
+    DismissImport(usize),
+    DismissHandoff,
     OpenRename,
     OpenCreate,
     CloseForm,
@@ -239,6 +246,7 @@ pub enum StackRefusal {
     NoDiff,
     NoPullRequest,
     NoAdoptableTip,
+    NoImportable,
 }
 
 impl StackRefusal {
@@ -255,6 +263,7 @@ impl StackRefusal {
             Self::NoDiff => copy::STACK_REFUSAL_NO_DIFF,
             Self::NoPullRequest => copy::STACK_REFUSAL_NO_PR,
             Self::NoAdoptableTip => copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,
+            Self::NoImportable => copy::STACK_REFUSAL_NO_IMPORTABLE,
         }
     }
 }
@@ -369,7 +378,15 @@ pub struct StackInspector {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StackEmpty {
+    pub title: &'static str,
+    pub detail: &'static str,
+    pub can_import: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackSections {
+    pub empty: StackEmpty,
     pub title: Option<StackTitle>,
     pub mode: StackMode,
     pub stacks: Vec<StackCard>,
@@ -390,6 +407,7 @@ pub struct StackSections {
     pub candidates: Vec<StackEntry>,
     pub rejected: Vec<StackEntry>,
     pub imports: Vec<StackEntry>,
+    pub import_review: Vec<StackEntry>,
     pub restore_points: Vec<StackEntry>,
     pub can_preview: bool,
     pub can_apply: bool,
@@ -417,6 +435,9 @@ pub struct StackModel {
     data: Option<StackPanelData>,
     imports: Vec<StackImportOffer>,
     imports_detected: bool,
+    import_review: Option<usize>,
+    dismissed_imports: Vec<(ForeignStackTool, String)>,
+    handoff: Option<ForeignStackTool>,
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
     upstream: Option<StackUpstreamMergeCheck>,
@@ -441,6 +462,83 @@ fn moved_branches(preview: &StackImportPreview) -> Vec<&str> {
         .filter(|choice| choice.keep == StackMembershipKeep::Imported)
         .map(|choice| choice.branch_name.as_str())
         .collect()
+}
+
+fn import_entry_action(index: usize, offer: &StackImportOffer) -> (StackAction, &'static str) {
+    if offer.preview.membership_choices.is_empty() {
+        (StackAction::Import(index), copy::STACK_ACTION_IMPORT)
+    } else {
+        (StackAction::ReviewImport(index), copy::STACK_ACTION_REVIEW_IMPORT)
+    }
+}
+
+fn import_summary_entry(
+    offer: &StackImportOffer,
+    reoffered: bool,
+    actions: Vec<(StackAction, &'static str)>,
+) -> StackEntry {
+    let location = offer.preview.snapshot.location.clone();
+    StackEntry {
+        label: copy::stack_import_heading(offer.tool),
+        detail: match reoffered {
+            true => {
+                [location.as_str(), copy::STACK_REIMPORT_OFFER].join(copy::STACK_DETAIL_SEPARATOR)
+            }
+            false => location,
+        },
+        actions,
+    }
+}
+
+fn note_entry(label: String, detail: String) -> StackEntry {
+    StackEntry { label, detail, actions: Vec::new() }
+}
+
+fn membership_entry(index: usize, choice: &StackMembershipChoice) -> StackEntry {
+    let (keep, flip) = match choice.keep {
+        StackMembershipKeep::Existing => {
+            (copy::STACK_MEMBERSHIP_EXISTING, copy::STACK_ACTION_KEEP_IMPORTED)
+        }
+        StackMembershipKeep::Imported => {
+            (copy::STACK_MEMBERSHIP_IMPORTED, copy::STACK_ACTION_KEEP_EXISTING)
+        }
+    };
+    StackEntry {
+        label: choice.branch_name.clone(),
+        detail: copy::stack_membership_detail(
+            keep,
+            choice.existing_stack_id.as_str(),
+            choice.imported_stack_id.as_str(),
+        ),
+        actions: vec![(StackAction::ToggleMembership(index), flip)],
+    }
+}
+
+fn distinct_branches(choices: &[StackMembershipChoice]) -> usize {
+    let mut names: Vec<&str> = choices.iter().map(|choice| choice.branch_name.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    names.len()
+}
+
+fn notice_entry(label: String, action: (StackAction, &'static str)) -> StackEntry {
+    StackEntry { label, detail: String::new(), actions: vec![action] }
+}
+
+fn candidate_entry(index: usize, candidate: &shared_types::StackDiscoveryCandidate) -> StackEntry {
+    let chain: Vec<&str> = std::iter::once(candidate.stack.trunk_branch.as_str())
+        .chain(candidate.stack.nodes.iter().map(|node| node.branch_name.as_str()))
+        .collect();
+    let overlaps: Vec<&str> =
+        candidate.overlapping_stack_ids.iter().map(|id| id.as_str()).collect();
+    let (detail, actions) = match overlaps.is_empty() {
+        true => (String::new(), vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)]),
+        false => (
+            copy::stack_candidate_overlap(&overlaps.join(copy::STACK_BRANCH_SEPARATOR)),
+            Vec::new(),
+        ),
+    };
+    StackEntry { label: chain.join(copy::STACK_CHAIN_SEPARATOR), detail, actions }
 }
 
 fn stack_title(stack: &Stack) -> String {
@@ -1207,6 +1305,7 @@ impl StackModel {
         self.preview = None;
         self.pending = None;
         self.imports_detected = false;
+        self.import_review = None;
         self.pause_choice = None;
         self.gate.begin();
     }
@@ -1287,6 +1386,182 @@ impl StackModel {
     pub fn set_imports(&mut self, imports: Vec<StackImportOffer>) {
         self.imports = imports;
         self.imports_detected = true;
+        self.import_review = None;
+    }
+
+    fn visible_imports(&self) -> impl Iterator<Item = (usize, &StackImportOffer)> {
+        self.imports.iter().enumerate().filter(|(_, offer)| {
+            let dismissed = self.dismissed_imports.iter().any(|(tool, digest)| {
+                *tool == offer.tool && *digest == offer.preview.snapshot.digest
+            });
+            !dismissed && !self.already_imported(offer)
+        })
+    }
+
+    fn already_imported(&self, offer: &StackImportOffer) -> bool {
+        let snapshot = &offer.preview.snapshot;
+        self.data.iter().flat_map(|data| data.listing.stacks.iter()).any(|stack| {
+            matches!(
+                &stack.provenance,
+                StackProvenance::Imported { record }
+                    if record.snapshot.tool == snapshot.tool
+                        && record.snapshot.location == snapshot.location
+                        && record.snapshot.digest == snapshot.digest
+            )
+        })
+    }
+
+    fn reoffered(&self, offer: &StackImportOffer) -> bool {
+        self.dismissed_imports.iter().any(|(tool, _)| *tool == offer.tool)
+    }
+
+    fn import_entries(&self) -> Vec<StackEntry> {
+        let offers: Vec<StackEntry> = self
+            .visible_imports()
+            .map(|(index, offer)| match offer.preview.stacks.is_empty() {
+                true => notice_entry(
+                    copy::stack_nothing_importable(offer.tool),
+                    (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
+                ),
+                false => import_summary_entry(
+                    offer,
+                    self.reoffered(offer),
+                    vec![
+                        import_entry_action(index, offer),
+                        (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
+                    ],
+                ),
+            })
+            .collect();
+        match (offers.is_empty(), self.handoff) {
+            (true, Some(tool)) => vec![notice_entry(
+                copy::stack_import_handoff(tool),
+                (StackAction::DismissHandoff, copy::STACK_ACTION_DISMISS),
+            )],
+            _ => offers,
+        }
+    }
+
+    fn import_review_entries(&self) -> Vec<StackEntry> {
+        let Some((index, offer)) = self
+            .import_review
+            .and_then(|index| self.imports.get(index).map(|offer| (index, offer)))
+        else {
+            return Vec::new();
+        };
+        let preview = &offer.preview;
+        let count = note_entry(
+            copy::stack_import_stacks(preview.stacks.len()),
+            copy::STACK_IMPORT_HANDOFF_BANNER.to_owned(),
+        );
+        let note = (!preview.membership_choices.is_empty()).then(|| {
+            note_entry(
+                copy::stack_import_membership_note(distinct_branches(&preview.membership_choices)),
+                String::new(),
+            )
+        });
+        let choices = preview
+            .membership_choices
+            .iter()
+            .enumerate()
+            .map(|(position, choice)| membership_entry(position, choice));
+        let frozen = (!preview.frozen_branches.is_empty()).then(|| {
+            note_entry(
+                copy::stack_import_frozen(preview.frozen_branches.len()),
+                preview.frozen_branches.join(copy::STACK_BRANCH_SEPARATOR),
+            )
+        });
+        let mut seen: Vec<(&str, u64)> = Vec::new();
+        let hints = preview.binding_hints.iter().filter_map(|hint| {
+            let key = (hint.branch_name.as_str(), hint.change_request_number);
+            (!seen.contains(&key)).then(|| {
+                seen.push(key);
+                note_entry(copy::stack_import_binding(key.0, key.1), String::new())
+            })
+        });
+        let submit = import_summary_entry(
+            offer,
+            self.reoffered(offer),
+            vec![
+                (StackAction::Import(index), copy::STACK_ACTION_IMPORT),
+                (StackAction::CloseImportReview, copy::STACK_ACTION_DISMISS_IMPORT),
+            ],
+        );
+        std::iter::once(count)
+            .chain(note)
+            .chain(choices)
+            .chain(frozen)
+            .chain(hints)
+            .chain([submit])
+            .collect()
+    }
+
+    pub fn dismiss_import(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let offer = self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
+        self.dismissed_imports.retain(|(tool, _)| *tool != offer.tool);
+        self.dismissed_imports.push((offer.tool, offer.preview.snapshot.digest.clone()));
+        if self.import_review == Some(index) {
+            self.import_review = None;
+        }
+        Ok(())
+    }
+
+    pub fn dismiss_handoff(&mut self) {
+        self.handoff = None;
+    }
+
+    pub fn note_handoff(&mut self, tool: ForeignStackTool) {
+        self.handoff = Some(tool);
+    }
+
+    fn empty_state(&self, data: &StackPanelData) -> StackEmpty {
+        let candidates = !data.listing.candidates.is_empty();
+        let importable = self.visible_imports().any(|(_, offer)| !offer.preview.stacks.is_empty());
+        StackEmpty {
+            title: match candidates {
+                true => copy::STACK_EMPTY_TITLE,
+                false => copy::STACK_EMPTY_HEADING,
+            },
+            detail: match (candidates, importable) {
+                (true, _) => copy::STACK_EMPTY_CANDIDATES_REASON,
+                (false, true) => copy::STACK_EMPTY_IMPORTABLE_REASON,
+                (false, false) => copy::STACK_EMPTY_REASON,
+            },
+            can_import: !importable,
+        }
+    }
+
+    pub fn review_import(&mut self, index: usize) -> Result<(), StackRefusal> {
+        self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
+        self.import_review = Some(index);
+        Ok(())
+    }
+
+    pub fn open_import(&mut self) -> Result<(), StackRefusal> {
+        let index = self
+            .visible_imports()
+            .find(|(_, offer)| !offer.preview.stacks.is_empty())
+            .map(|(index, _)| index)
+            .ok_or(StackRefusal::NoImportable)?;
+        self.review_import(index)
+    }
+
+    pub fn close_import_review(&mut self) {
+        self.import_review = None;
+    }
+
+    pub fn toggle_membership(&mut self, position: usize) -> Result<(), StackRefusal> {
+        let index = self.import_review.ok_or(StackRefusal::UnknownRow)?;
+        let choice = self
+            .imports
+            .get_mut(index)
+            .and_then(|offer| offer.preview.membership_choices.get_mut(position))
+            .ok_or(StackRefusal::UnknownRow)?;
+        choice.keep = match choice.keep {
+            StackMembershipKeep::Existing => StackMembershipKeep::Imported,
+            StackMembershipKeep::Imported => StackMembershipKeep::Existing,
+        };
+        Ok(())
     }
 
     pub fn imports_detected(&self) -> bool {
@@ -1295,6 +1570,7 @@ impl StackModel {
 
     pub fn forget_imports(&mut self) {
         self.imports_detected = false;
+        self.import_review = None;
     }
 
     pub fn selected_id(&self) -> Option<String> {
@@ -1467,14 +1743,7 @@ impl StackModel {
                 .candidates
                 .iter()
                 .enumerate()
-                .map(|(index, candidate)| StackEntry {
-                    label: copy::stack_candidate_label(
-                        &stack_title(&candidate.stack),
-                        candidate.stack.nodes.len(),
-                    ),
-                    detail: candidate.stack.trunk_branch.clone(),
-                    actions: vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)],
-                })
+                .map(|(index, candidate)| candidate_entry(index, candidate))
                 .collect(),
             rejected: data
                 .listing
@@ -1486,19 +1755,9 @@ impl StackModel {
                     actions: Vec::new(),
                 })
                 .collect(),
-            imports: self
-                .imports
-                .iter()
-                .enumerate()
-                .map(|(index, offer)| StackEntry {
-                    label: copy::stack_import_label(offer.tool),
-                    detail: copy::stack_import_detail(
-                        offer.preview.stacks.len(),
-                        offer.preview.unimportable.len(),
-                    ),
-                    actions: vec![(StackAction::Import(index), copy::STACK_ACTION_IMPORT)],
-                })
-                .collect(),
+            imports: self.import_entries(),
+            empty: self.empty_state(data),
+            import_review: self.import_review_entries(),
             restore_points: data
                 .restore_points
                 .iter()

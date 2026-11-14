@@ -38,6 +38,10 @@ impl RepositoryView {
 
     pub(super) fn stack_action(&mut self, action: StackAction, cx: &mut Context<Self>) {
         match action {
+            StackAction::OpenImport => match self.stack.open_import() {
+                Ok(()) => cx.notify(),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             StackAction::Refresh => {
                 self.stack.forget_imports();
                 let wanted = self.stack.selected_id();
@@ -94,6 +98,23 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
+            StackAction::ReviewImport(index) => {
+                if let Err(refusal) = self.stack.review_import(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::ToggleMembership(position) => {
+                if let Err(refusal) = self.stack.toggle_membership(position) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::DismissImport(index) => {
+                if let Err(refusal) = self.stack.dismiss_import(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::DismissHandoff => self.stack.dismiss_handoff(),
+            StackAction::CloseImportReview => self.stack.close_import_review(),
             StackAction::Recover(index) => self.run_stack(self.stack.recover_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
@@ -303,6 +324,7 @@ impl RepositoryView {
                                 None => view.announce(copy::STACK_DONE, cx),
                             }
                             view.stack.forget_imports();
+                            view.stack.note_handoff(imported.record.snapshot.tool);
                             view.stack.clear_preview();
                             view.reload(cx);
                         }

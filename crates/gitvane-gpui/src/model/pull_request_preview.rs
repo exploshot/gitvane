@@ -180,6 +180,10 @@ impl PreviewModel {
         self.targets = targets;
     }
 
+    pub fn extend_targets(&mut self, targets: HashMap<u64, PreviewTarget>) {
+        self.targets.extend(targets);
+    }
+
     pub fn close(&mut self) {
         self.number = None;
         self.body = None;

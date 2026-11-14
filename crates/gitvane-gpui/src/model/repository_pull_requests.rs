@@ -8,9 +8,10 @@ use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrCacheFreshness, PrStaleReason, PrSyncStatus, PrSyncSummary,
+    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
+    PrSyncSummary,
 };
-use shared_types::{CiInsights, StaleRemoteUrl};
+use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
@@ -254,6 +255,9 @@ pub struct LinkedView {
     pub stale_remote: Option<String>,
     pub truncated: bool,
     pub loading: bool,
+    pub page: u32,
+    pub has_more: bool,
+    pub paging: bool,
 }
 
 impl LinkedView {
@@ -273,6 +277,11 @@ impl LinkedView {
     }
 }
 
+fn has_more(page: &PrPageResponse) -> bool {
+    u32::try_from(page.returned) == Ok(page.limit)
+        && u64::from(page.page + 1) * u64::from(page.limit) < u64::from(PULL_REQUEST_LIST_LIMIT)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryPullRequestsBody {
     Loading,
@@ -285,6 +294,7 @@ pub enum RepositoryPullRequestsBody {
 pub enum RepositoryPullRequestsAction {
     Refresh,
     Sync,
+    LoadMore,
     Select(u64),
     RefreshCi,
     FocusLocal(LocalPullRequestField),
@@ -564,7 +574,58 @@ impl RepositoryPullRequestsModel {
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
             truncated: linked.page.truncated,
             loading: false,
+            page: linked.page.page,
+            has_more: has_more(&linked.page),
+            paging: false,
         }))
+    }
+
+    pub fn begin_load_more(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
+            return None;
+        };
+        if !view.has_more || view.paging {
+            return None;
+        }
+        view.paging = true;
+        Some((self.gate.current(), self.repository.clone()?, view.page + 1))
+    }
+
+    pub fn fail_page(&mut self, generation: u64) {
+        if let (true, Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), &mut self.body)
+        {
+            view.paging = false;
+        }
+    }
+
+    pub fn apply_page(
+        &mut self,
+        generation: u64,
+        page: &PrPageResponse,
+        now_seconds: i64,
+    ) -> Result<()> {
+        let (true, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), &self.repository, &mut self.body)
+        else {
+            return Ok(());
+        };
+        let fresh: Vec<&NormalizedPullRequest> = page
+            .items
+            .iter()
+            .filter(|item| view.rows.iter().all(|row| i64::try_from(row.number) != Ok(item.number)))
+            .collect();
+        let rows = fresh
+            .iter()
+            .map(|item| linked_row(item, repository, now_seconds))
+            .collect::<Result<Vec<_>>>()?;
+        self.preview.extend_targets(preview_targets(&page.items)?);
+        view.rows.extend(rows);
+        view.page = page.page;
+        view.has_more = has_more(page);
+        view.paging = false;
+        view.truncated |= page.truncated;
+        Ok(())
     }
 
     pub fn select(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {

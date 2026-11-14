@@ -20,8 +20,8 @@ use gitvane_core::provider_commands::{
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
-    resolve_linked_repository, sync_repository_pull_requests,
+    RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
+    repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
@@ -36,7 +36,7 @@ use shared_types::provider::{
     ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderRepository,
     ProviderReviewDetail,
 };
-use shared_types::pull_request_ipc::PrSyncSummary;
+use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -597,6 +597,19 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             load_repository_pull_requests(&providers?.environment, path, state).await
+        })
+    }
+
+    pub fn repository_pull_requests_page(
+        &self,
+        repository: ProviderRepository,
+        state: Option<PrQueryState>,
+        page: u32,
+    ) -> RuntimeFuture<PrPageResponse> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_repository_pull_requests_page(&providers?.environment, &repository, state, page)
+                .await
         })
     }
 

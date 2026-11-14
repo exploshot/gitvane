@@ -44,6 +44,7 @@ impl RepositoryView {
                     self.sync_repository_pull_requests(repository, cx);
                 }
             }
+            RepositoryPullRequestsAction::LoadMore => self.load_more_repository_pull_requests(cx),
             RepositoryPullRequestsAction::Select(number) => {
                 if let Some((repository, number)) = self.repository_pull_requests.select(number) {
                     self.load_ci_insights(repository, number, cx);
@@ -162,6 +163,40 @@ impl RepositoryView {
                             }
                         }
                         Ok(()) => {}
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_more_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
+        let Some((generation, repository, page)) = self.repository_pull_requests.begin_load_more()
+        else {
+            return;
+        };
+        let state = self.repository_pull_requests.filter().state.query_state();
+        let loading = self.runtime.repository_pull_requests_page(repository, state, page);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(
+                &jobs,
+                &messages,
+                copy::JOB_LOADING_MORE_REPO_PRS,
+                async move { Ok((loading.await?, now_seconds()?)) },
+                cx,
+            )
+            .await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    let applied = outcome.and_then(|(loaded, now)| {
+                        view.repository_pull_requests.apply_page(generation, &loaded, now)
+                    });
+                    if let Err(error) = applied {
+                        view.repository_pull_requests.fail_page(generation);
+                        view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
                     }
                     cx.notify();
                 });

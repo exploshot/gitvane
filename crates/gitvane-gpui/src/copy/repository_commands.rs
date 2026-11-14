@@ -42,6 +42,7 @@ pub const PULL_REBASE_HINT: &str =
     "Replay local commits on the upstream. A conflict restores your original branch.";
 const PULL_CURRENT_PREFIX: &str = "Current branch";
 const PULL_DETACHED: &str = "Check out a local branch before pulling.";
+const PUSH_DETACHED: &str = "Check out a local branch before pushing.";
 
 pub fn pull_current_line(branch: Option<&str>) -> String {
     match branch {
@@ -53,7 +54,7 @@ pub fn pull_current_line(branch: Option<&str>) -> String {
 pub fn push_branch_line(branch: Option<&str>) -> String {
     match branch {
         Some(name) => name.to_owned(),
-        None => PULL_DETACHED.to_owned(),
+        None => PUSH_DETACHED.to_owned(),
     }
 }
 

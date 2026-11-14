@@ -273,10 +273,10 @@ impl AccountForm {
         self.base_url = connection.base_url.clone();
         self.email.clear();
         self.token.clear();
-        self.prefixes = match binding {
-            Some(binding) => binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR),
-            None => String::new(),
-        };
+        self.prefixes.clear();
+        if let Some(binding) = binding {
+            self.prefixes = binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR);
+        }
         self.editing = Some(connection.connection_id.clone());
         self.menu = None;
         self.visibility = Visibility::Open;

@@ -30,10 +30,10 @@ use workspace_runtime::{guest_layers, user_layers};
 use crate::copy;
 use crate::flow_backend::FlowBackend;
 use crate::model::{
-    CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand, ManagedPage,
-    ManagedRow, ModelLogin, TrackerRequest, about_rows, engine_rows, fetch_outcome_rows,
-    git_account_rows, guest_layer_rows, layer_rows, model_provider_rows, push_outcome_rows,
-    tracker_rows,
+    AccountRequest, CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand,
+    ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows, engine_rows,
+    fetch_outcome_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    push_outcome_rows, tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -119,10 +119,16 @@ async fn transport(
     Ok(EngineOutcome { report, warning: settlement.warning, rows })
 }
 
-fn settled(persistence: TrackerPersistence) -> Result<()> {
+pub type SetupFollowUps = Vec<(&'static str, Error)>;
+
+fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
     match persistence {
-        TrackerPersistence::Connected(_) => Ok(()),
-        TrackerPersistence::Partial { metadata_error, .. } => Err(*metadata_error),
+        TrackerPersistence::Connected(_) => Vec::new(),
+        TrackerPersistence::Partial { metadata_error, cleanup_error, .. } => {
+            std::iter::once((copy::TRACKER_PARTIAL_METADATA, *metadata_error))
+                .chain(cleanup_error.map(|error| (copy::TRACKER_PARTIAL_CLEANUP, *error)))
+                .collect()
+        }
     }
 }
 
@@ -330,7 +336,25 @@ impl ManagedBackend {
         run_on(&self.handle, async move { list_connections_impl(&service).await })
     }
 
-    pub fn connect_tracker(&self, request: TrackerRequest) -> RuntimeFuture<()> {
+    pub fn connect_account(
+        &self,
+        request: AccountRequest,
+    ) -> (RuntimeFuture<SetupFollowUps>, &'static str) {
+        match request {
+            AccountRequest::Provider(request) => {
+                let connecting = self.connect(request);
+                (
+                    Box::pin(async move { connecting.await.map(|()| Vec::new()) }),
+                    copy::ACCOUNT_CONNECT_FAILED,
+                )
+            }
+            AccountRequest::Tracker(request) => {
+                (self.connect_tracker(request), copy::TRACKER_CONNECT_FAILED)
+            }
+        }
+    }
+
+    fn connect_tracker(&self, request: TrackerRequest) -> RuntimeFuture<SetupFollowUps> {
         let service = Arc::clone(&self.trackers);
         run_on(&self.handle, async move {
             let TrackerRequest { source, base_url, email, token, label, connection_id } = request;
@@ -352,7 +376,7 @@ impl ManagedBackend {
                     });
                 }
             };
-            settled(persistence)
+            Ok(settled(persistence))
         })
     }
 

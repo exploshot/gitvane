@@ -13,9 +13,8 @@ use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
-    AccountAction, AccountForm, AccountRequest, ConsequenceView, ManagedCommand, ManagedPage,
-    ManagedState, ManagementConfirmation, SignInAvailability, sign_in_failure_detail,
-    sign_in_finished,
+    AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedState,
+    ManagementConfirmation, SignInAvailability, sign_in_failure_detail, sign_in_finished,
 };
 use crate::organisms::{account_connect, confirmation_card};
 
@@ -383,14 +382,7 @@ impl SettingsView {
             }
         };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        let (connecting, failure) = match request {
-            AccountRequest::Provider(request) => {
-                (backend.connect(request), copy::ACCOUNT_CONNECT_FAILED)
-            }
-            AccountRequest::Tracker(request) => {
-                (backend.connect_tracker(request), copy::TRACKER_CONNECT_FAILED)
-            }
-        };
+        let (connecting, failure) = backend.connect_account(request);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome =
                 track(&jobs, &messages, copy::JOB_CONNECTING_ACCOUNT, connecting, cx).await;
@@ -400,7 +392,18 @@ impl SettingsView {
             view.update(cx, |view, cx| {
                 view.accounts.form.clear_token();
                 match outcome {
-                    Ok(()) => view.account_connected(cx),
+                    Ok(follow_ups) => {
+                        view.account_connected(cx);
+                        for (summary, error) in follow_ups {
+                            view.report_account(
+                                copy::ACCOUNT_CONNECT_GROUP,
+                                None,
+                                summary,
+                                error.to_string(),
+                                cx,
+                            );
+                        }
+                    }
                     Err(error) => view.report_account(
                         copy::ACCOUNT_CONNECT_GROUP,
                         None,

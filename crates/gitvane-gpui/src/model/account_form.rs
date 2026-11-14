@@ -1,9 +1,9 @@
 use providers::oauth::config::{OAuthClientConfig, api_origin, web_origin};
-use shared_types::TrackerSource;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
+use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerSource};
 
 use crate::copy;
 use crate::model::form_focus::FieldFocus;
@@ -52,6 +52,8 @@ impl IntegrationKind {
         matches!(self.target(), IntegrationTarget::Tracker(_))
     }
 
+    pub const ALL: [Self; 4] = [Self::GitHub, Self::GitLab, Self::YouTrack, Self::Jira];
+
     pub fn fields(self) -> &'static [AccountField] {
         match self {
             Self::GitHub | Self::GitLab => &AccountField::PROVIDER,
@@ -59,15 +61,32 @@ impl IntegrationKind {
             Self::Jira => &AccountField::JIRA,
         }
     }
+}
 
-    fn next(self) -> Self {
-        match self {
-            Self::GitHub => Self::GitLab,
-            Self::GitLab => Self::YouTrack,
-            Self::YouTrack => Self::Jira,
-            Self::Jira => Self::GitHub,
-        }
+pub const DEPLOYMENTS: [ProviderDeployment; 2] =
+    [ProviderDeployment::Cloud, ProviderDeployment::SelfHosted];
+pub const TOKEN_KINDS: [ProviderTokenKind; 2] =
+    [ProviderTokenKind::PersonalAccess, ProviderTokenKind::OAuth];
+
+pub fn deployment_text(deployment: ProviderDeployment) -> &'static str {
+    match deployment {
+        ProviderDeployment::Cloud => copy::ACCOUNT_CLOUD,
+        ProviderDeployment::SelfHosted => copy::ACCOUNT_SELF_HOSTED,
     }
+}
+
+pub fn token_kind_text(kind: ProviderTokenKind) -> &'static str {
+    match kind {
+        ProviderTokenKind::PersonalAccess => copy::TOKEN_PERSONAL,
+        ProviderTokenKind::OAuth => copy::TOKEN_OAUTH,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountMenu {
+    Kind,
+    Deployment,
+    TokenKind,
 }
 
 pub struct TrackerRequest {
@@ -75,6 +94,8 @@ pub struct TrackerRequest {
     pub base_url: String,
     pub email: Option<String>,
     pub token: String,
+    pub label: Option<String>,
+    pub connection_id: Option<String>,
 }
 
 pub enum AccountRequest {
@@ -89,12 +110,16 @@ pub enum AccountAction {
     CancelSignIn,
     OpenVerification,
     CopyCode,
-    CycleKind,
     CycleScope,
-    CycleDeployment,
-    CycleTokenKind,
+    SetMenu(Option<AccountMenu>),
+    PickKind(IntegrationKind),
+    PickDeployment(ProviderDeployment),
+    PickTokenKind(ProviderTokenKind),
     Focus(AccountField),
     Submit,
+    CancelEdit,
+    BindPrefixes,
+    ClearPrefixes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,17 +131,19 @@ pub enum AccountField {
     TrustedRoot,
     BaseUrl,
     Email,
+    Label,
+    Prefixes,
 }
 
 impl AccountField {
     pub const ALL: [Self; 5] =
         [Self::ApiOrigin, Self::WebOrigin, Self::Token, Self::Proxy, Self::TrustedRoot];
     const PROVIDER: [Self; 5] = Self::ALL;
-    const YOUTRACK: [Self; 2] = [Self::BaseUrl, Self::Token];
-    const JIRA: [Self; 3] = [Self::BaseUrl, Self::Email, Self::Token];
+    const YOUTRACK: [Self; 3] = [Self::Label, Self::BaseUrl, Self::Token];
+    const JIRA: [Self; 4] = [Self::Label, Self::BaseUrl, Self::Email, Self::Token];
 
     fn required(self) -> bool {
-        !matches!(self, Self::Proxy | Self::TrustedRoot)
+        !matches!(self, Self::Proxy | Self::TrustedRoot | Self::Label | Self::Prefixes)
     }
 
     pub fn label(self) -> &'static str {
@@ -128,6 +155,8 @@ impl AccountField {
             Self::TrustedRoot => copy::ACCOUNT_TRUSTED_ROOT,
             Self::BaseUrl => copy::ACCOUNT_BASE_URL,
             Self::Email => copy::ACCOUNT_EMAIL,
+            Self::Label => copy::ACCOUNT_LABEL,
+            Self::Prefixes => copy::ACCOUNT_PREFIXES,
         }
     }
 
@@ -140,6 +169,8 @@ impl AccountField {
             Self::TrustedRoot => copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER,
             Self::BaseUrl => copy::ACCOUNT_BASE_URL_PLACEHOLDER,
             Self::Email => copy::ACCOUNT_EMAIL_PLACEHOLDER,
+            Self::Label => copy::ACCOUNT_LABEL_PLACEHOLDER,
+            Self::Prefixes => copy::ACCOUNT_PREFIXES_PLACEHOLDER,
         }
     }
 
@@ -174,6 +205,10 @@ pub struct AccountForm {
     trusted_root: String,
     base_url: String,
     email: String,
+    label: String,
+    prefixes: String,
+    editing: Option<String>,
+    menu: Option<AccountMenu>,
 }
 
 impl Default for AccountForm {
@@ -192,6 +227,10 @@ impl Default for AccountForm {
             trusted_root: String::new(),
             base_url: String::new(),
             email: String::new(),
+            label: String::new(),
+            prefixes: String::new(),
+            editing: None,
+            menu: None,
         }
     }
 }
@@ -209,6 +248,68 @@ impl AccountForm {
         self.visibility = if visible { Visibility::Closed } else { Visibility::Open };
         self.focus.set(None);
         self.token.clear();
+        self.menu = None;
+        self.clear_edit();
+    }
+
+    fn clear_edit(&mut self) {
+        self.editing = None;
+        self.label.clear();
+        self.prefixes.clear();
+    }
+
+    pub fn begin_edit(
+        &mut self,
+        connection: &TrackerConnection,
+        binding: Option<&RepositoryTrackerBinding>,
+    ) {
+        self.kind = match connection.source {
+            TrackerSource::YouTrack => IntegrationKind::YouTrack,
+            TrackerSource::Jira => IntegrationKind::Jira,
+        };
+        self.deployment = ProviderDeployment::Cloud;
+        self.reset_origins();
+        self.label = connection.label.clone();
+        self.base_url = connection.base_url.clone();
+        self.email.clear();
+        self.token.clear();
+        self.prefixes = match binding {
+            Some(binding) => binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR),
+            None => String::new(),
+        };
+        self.editing = Some(connection.connection_id.clone());
+        self.menu = None;
+        self.visibility = Visibility::Open;
+        self.focus.set(Some(AccountField::Token));
+    }
+
+    pub fn cancel_edit(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn editing(&self) -> Option<&str> {
+        self.editing.as_deref()
+    }
+
+    pub fn prefix_binding(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub fn prefix_keys(&self) -> Vec<String> {
+        self.prefixes
+            .split(',')
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn menu(&self) -> Option<AccountMenu> {
+        self.menu
+    }
+
+    pub fn set_menu(&mut self, menu: Option<AccountMenu>) {
+        self.menu = menu;
     }
 
     pub fn kind_label(&self) -> &'static str {
@@ -220,6 +321,8 @@ impl AccountForm {
     }
 
     pub fn select_kind(&mut self, kind: IntegrationKind) {
+        self.clear_edit();
+        self.menu = None;
         self.kind = kind;
         self.token.clear();
         self.deployment = ProviderDeployment::Cloud;
@@ -229,17 +332,11 @@ impl AccountForm {
     }
 
     pub fn deployment_label(&self) -> &'static str {
-        match self.deployment {
-            ProviderDeployment::Cloud => copy::ACCOUNT_CLOUD,
-            ProviderDeployment::SelfHosted => copy::ACCOUNT_SELF_HOSTED,
-        }
+        deployment_text(self.deployment)
     }
 
     pub fn token_kind_label(&self) -> &'static str {
-        match self.token_kind {
-            ProviderTokenKind::PersonalAccess => copy::TOKEN_PERSONAL,
-            ProviderTokenKind::OAuth => copy::TOKEN_OAUTH,
-        }
+        token_kind_text(self.token_kind)
     }
 
     pub fn scope(&self) -> ProviderScopeProfile {
@@ -265,11 +362,22 @@ impl AccountForm {
     }
 
     pub fn focus(&mut self, field: Option<AccountField>) {
-        self.focus.set(field);
+        if !self.read_only(field) {
+            self.focus.set(field);
+        }
+    }
+
+    fn read_only(&self, field: Option<AccountField>) -> bool {
+        self.editing.is_some() && field == Some(AccountField::BaseUrl)
     }
 
     pub fn focus_next(&mut self) {
-        self.focus.advance(self.kind.fields());
+        let mut fields = self.kind.fields().to_vec();
+        fields.retain(|field| !self.read_only(Some(*field)));
+        if self.prefix_binding() {
+            fields.push(AccountField::Prefixes);
+        }
+        self.focus.advance(&fields);
     }
 
     pub fn text(&self, field: AccountField) -> &str {
@@ -281,6 +389,8 @@ impl AccountForm {
             AccountField::TrustedRoot => &self.trusted_root,
             AccountField::BaseUrl => &self.base_url,
             AccountField::Email => &self.email,
+            AccountField::Label => &self.label,
+            AccountField::Prefixes => &self.prefixes,
         }
     }
 
@@ -293,29 +403,20 @@ impl AccountForm {
             AccountField::TrustedRoot => self.trusted_root = text,
             AccountField::BaseUrl => self.base_url = text,
             AccountField::Email => self.email = text,
+            AccountField::Label => self.label = text,
+            AccountField::Prefixes => self.prefixes = text,
         }
     }
 
-    pub fn cycle_kind(&mut self) {
-        self.kind = self.kind.next();
-        self.token.clear();
-        self.focus.set(None);
+    pub fn pick_deployment(&mut self, deployment: ProviderDeployment) {
+        self.deployment = deployment;
+        self.menu = None;
         self.reset_origins();
     }
 
-    pub fn cycle_deployment(&mut self) {
-        self.deployment = match self.deployment {
-            ProviderDeployment::Cloud => ProviderDeployment::SelfHosted,
-            ProviderDeployment::SelfHosted => ProviderDeployment::Cloud,
-        };
-        self.reset_origins();
-    }
-
-    pub fn cycle_token_kind(&mut self) {
-        self.token_kind = match self.token_kind {
-            ProviderTokenKind::PersonalAccess => ProviderTokenKind::OAuth,
-            ProviderTokenKind::OAuth => ProviderTokenKind::PersonalAccess,
-        };
+    pub fn pick_token_kind(&mut self, kind: ProviderTokenKind) {
+        self.token_kind = kind;
+        self.menu = None;
     }
 
     fn reset_origins(&mut self) {
@@ -361,6 +462,8 @@ impl AccountForm {
                 base_url: self.base_url.trim().to_owned(),
                 email: optional(&self.email),
                 token: self.token.trim().to_owned(),
+                label: optional(&self.label),
+                connection_id: self.editing.clone(),
             }),
         })
     }

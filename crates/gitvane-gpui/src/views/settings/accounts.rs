@@ -115,9 +115,24 @@ impl SettingsView {
                 }
             }
             AccountAction::CycleScope => self.accounts.form.cycle_scope(),
-            AccountAction::CycleKind => self.accounts.form.cycle_kind(),
-            AccountAction::CycleDeployment => self.accounts.form.cycle_deployment(),
-            AccountAction::CycleTokenKind => self.accounts.form.cycle_token_kind(),
+            AccountAction::SetMenu(menu) => self.accounts.form.set_menu(menu),
+            AccountAction::PickKind(kind) => self.accounts.form.select_kind(kind),
+            AccountAction::PickDeployment(deployment) => {
+                self.accounts.form.pick_deployment(deployment)
+            }
+            AccountAction::PickTokenKind(kind) => self.accounts.form.pick_token_kind(kind),
+            AccountAction::CancelEdit => self.accounts.form.cancel_edit(),
+            AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {
+                let error =
+                    Error::Validation { reason: copy::ACCOUNT_PREFIXES_UNAVAILABLE.to_owned() };
+                self.report_account(
+                    copy::ACCOUNT_FORM_GROUP,
+                    None,
+                    copy::ACCOUNT_FORM_INCOMPLETE,
+                    error.to_string(),
+                    cx,
+                );
+            }
             AccountAction::Focus(field) => self.accounts.form.focus(Some(field)),
             AccountAction::Submit => self.submit_account(cx),
         }

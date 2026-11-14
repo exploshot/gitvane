@@ -7,7 +7,7 @@ use gitvane_core::remote_integrations::{
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccount, ProviderKind};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
-use shared_types::{RemoteEntry, TrackerConnection, TrackerSource};
+use shared_types::{RemoteEntry, RepositoryTrackerBinding, TrackerConnection, TrackerSource};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
 use crate::copy;
@@ -72,6 +72,7 @@ pub enum RepositorySettingsAction {
     ConnectRemote(String),
     DisconnectRemote(String),
     RemoveTracker(String),
+    EditTracker(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +157,7 @@ pub struct RepositorySettingsModel {
     settings: Option<RepositorySettings>,
     accounts: Option<Vec<ProviderAccount>>,
     trackers: Vec<TrackerConnection>,
+    bindings: Vec<RepositoryTrackerBinding>,
     grants: Option<Rc<[RepositoryGrantRow]>>,
     unreadable: usize,
     reported_unreadable: usize,
@@ -175,6 +177,24 @@ fn provider_label(kind: ProviderKind) -> &'static str {
         ProviderKind::GitHub => copy::REPO_SETTINGS_PROVIDER_GITHUB,
         ProviderKind::GitLab => copy::REPO_SETTINGS_PROVIDER_GITLAB,
     }
+}
+
+fn tracker_detail(
+    tracker: &TrackerConnection,
+    binding: Option<&RepositoryTrackerBinding>,
+) -> String {
+    let keys = binding.map(|binding| {
+        format!(
+            "{}: {}",
+            copy::REPO_SETTINGS_PREFIXES,
+            binding.prefixes.join(copy::REPO_SETTINGS_PREFIX_SEPARATOR)
+        )
+    });
+    [tracker_label(tracker.source), tracker.base_url.as_str()]
+        .into_iter()
+        .chain(keys.as_deref())
+        .collect::<Vec<_>>()
+        .join(copy::REPO_SETTINGS_STATUS_SEPARATOR)
 }
 
 fn tracker_label(source: TrackerSource) -> &'static str {
@@ -254,6 +274,14 @@ impl RepositorySettingsModel {
 
     pub fn set_trackers(&mut self, trackers: Vec<TrackerConnection>) {
         self.trackers = trackers;
+    }
+
+    pub fn set_bindings(&mut self, bindings: Vec<RepositoryTrackerBinding>) {
+        self.bindings = bindings;
+    }
+
+    pub fn binding(&self, connection_id: &str) -> Option<&RepositoryTrackerBinding> {
+        self.bindings.iter().find(|binding| binding.connection_id == connection_id)
     }
 
     pub fn tracker(&self, connection_id: &str) -> Option<&TrackerConnection> {
@@ -457,12 +485,17 @@ impl RepositorySettingsModel {
         });
         let tracker_rows = self.trackers.iter().map(|tracker| RepositorySettingsRow {
             label: tracker.label.clone(),
-            detail: [tracker_label(tracker.source), tracker.base_url.as_str()]
-                .join(copy::REPO_SETTINGS_STATUS_SEPARATOR),
-            actions: vec![(
-                RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
-                copy::REPO_SETTINGS_REMOVE,
-            )],
+            detail: tracker_detail(tracker, self.binding(&tracker.connection_id)),
+            actions: vec![
+                (
+                    RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
+                    copy::REPO_SETTINGS_EDIT,
+                ),
+                (
+                    RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
+                    copy::REPO_SETTINGS_REMOVE,
+                ),
+            ],
         });
         let rows: Vec<RepositorySettingsRow> = remote_rows.chain(tracker_rows).collect();
         if rows.is_empty() {

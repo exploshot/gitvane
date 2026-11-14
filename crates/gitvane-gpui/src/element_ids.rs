@@ -872,6 +872,7 @@ pub const REBASE_ABORT_CANCEL_ID: &str = "rebase-abort-cancel";
 pub const INTEGRATION_MORE_ID: &str = "integration-more-commits";
 pub const INTEGRATION_COMMITS_ID: &str = "integration-moved-commits";
 const OPERATION_BUTTON_PREFIX: &str = "operation-";
+const ACCOUNT_CHOICE_INFIX: &str = "-choice-";
 const INTEGRATION_CHOICE_PREFIX: &str = "integration-choice-";
 const RECOVERY_CONTINUE_PREFIX: &str = "recovery-continue-";
 const RECOVERY_ABORT_PREFIX: &str = "recovery-abort-";
@@ -979,6 +980,9 @@ pub const ACCOUNT_KIND_ID: &str = "account-kind";
 pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
 pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
 pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
+pub const ACCOUNT_CANCEL_EDIT_ID: &str = "account-cancel-edit";
+pub const ACCOUNT_BIND_PREFIXES_ID: &str = "account-bind-prefixes";
+pub const ACCOUNT_CLEAR_PREFIXES_ID: &str = "account-clear-prefixes";
 const ACCOUNT_FIELD_PREFIX: &str = "account-field-";
 const SOURCE_FIELD_PREFIX: &str = "source-field-";
 const LAYER_FIELD_PREFIX: &str = "layer-field-";
@@ -1135,6 +1139,10 @@ pub fn managed_page_id(label: &str) -> SharedString {
 
 pub fn managed_row_selector(row: &str) -> String {
     format!("{MANAGED_ROW_PREFIX}{row}")
+}
+
+pub fn account_choice_id(menu: &str, index: usize) -> SharedString {
+    SharedString::from(format!("{menu}{ACCOUNT_CHOICE_INFIX}{index}"))
 }
 
 pub fn account_field_id(label: &str) -> SharedString {

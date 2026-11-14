@@ -50,8 +50,8 @@ pub const ACCOUNT_PROVIDER: &str = "Provider";
 pub const ACCOUNT_GITHUB: &str = "GitHub";
 pub const ACCOUNT_GITLAB: &str = "GitLab";
 pub const ACCOUNT_YOUTRACK: &str = "YouTrack";
-pub const ACCOUNT_JIRA: &str = "Jira";
-pub const ACCOUNT_BASE_URL: &str = "Host URL";
+pub const ACCOUNT_JIRA: &str = "Jira Cloud";
+pub const ACCOUNT_BASE_URL: &str = "Site URL";
 pub const ACCOUNT_BASE_URL_PLACEHOLDER: &str = "https://tracker.example.com";
 pub const ACCOUNT_EMAIL: &str = "Account email";
 pub const ACCOUNT_EMAIL_PLACEHOLDER: &str = "you@example.com";
@@ -60,13 +60,25 @@ pub const ACCOUNT_CLOUD: &str = "Cloud";
 pub const ACCOUNT_SELF_HOSTED: &str = "Self-hosted";
 pub const ACCOUNT_API_ORIGIN: &str = "API URL";
 pub const ACCOUNT_WEB_ORIGIN: &str = "Web URL";
-pub const ACCOUNT_TOKEN: &str = "Access token";
+pub const ACCOUNT_TOKEN: &str = "API token";
 pub const ACCOUNT_TOKEN_KIND: &str = "Token type";
 pub const ACCOUNT_TOKEN_HELP: &str = "Use a token with repository read access and permission \
     to submit reviews. Tokens are saved in the OS keychain.";
 pub const ACCOUNT_PROXY: &str = "Proxy URL";
 pub const ACCOUNT_TRUSTED_ROOT: &str = "Trusted CA certificate (PEM)";
 pub const ACCOUNT_CONNECT: &str = "Connect account";
+pub const ACCOUNT_REPLACE_TOKEN: &str = "Replace token and save";
+pub const ACCOUNT_CANCEL_EDIT: &str = "Cancel edit";
+pub const ACCOUNT_LABEL: &str = "Connection name";
+pub const ACCOUNT_LABEL_PLACEHOLDER: &str = "Defaults to the site address";
+pub const ACCOUNT_PREFIXES: &str = "Project key override";
+pub const ACCOUNT_PREFIXES_PLACEHOLDER: &str = "ABC, DEF";
+pub const ACCOUNT_PREFIXES_HINT: &str = "Keys are detected from branch names and commit \
+    subjects. Enter uppercase keys separated by commas to override detection.";
+pub const ACCOUNT_PREFIXES_UNAVAILABLE: &str =
+    "Project key overrides are set per repository in its settings";
+pub const ACCOUNT_BIND_PREFIXES: &str = "Save override";
+pub const ACCOUNT_CLEAR_PREFIXES: &str = "Clear override";
 pub const ACCOUNT_FIELD_MASK: char = '•';
 pub const ACCOUNT_FORM_INCOMPLETE: &str = "The connection form is incomplete";
 pub const ACCOUNT_FORM_GROUP: &str = "settings-account-form";

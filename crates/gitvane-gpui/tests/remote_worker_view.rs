@@ -820,7 +820,7 @@ fn the_compact_toolbar_keeps_commit_branch_and_one_fetch_split_with_a_network_me
 }
 
 #[test]
-fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab() {
+fn the_branch_menu_lists_branch_and_operation_actions_and_new_branch_opens_the_inline_form() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
@@ -837,7 +837,8 @@ fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab
         assert!(support::bounds(window, item.clone()).is_some(), "{item} lists in the menu");
     }
     click_support::click(window, items[0].clone());
-    settle(window, |cx| support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, MANAGEMENT_INPUT_ID.to_owned()).is_some());
+    assert!(support::bounds(window, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_none());
     assert!(support::bounds(window, items[0].clone()).is_none());
     drop(mounted.view);
 }

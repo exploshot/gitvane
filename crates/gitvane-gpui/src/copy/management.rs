@@ -172,7 +172,6 @@ pub const REFUSAL_NO_SPLIT_COMMIT: &str = "This subtree has no recorded split co
 pub const REFUSAL_SUBTREE_INDEX: &str = "That subtree is no longer listed";
 pub const REFUSAL_SUBTREE_SPEC: &str = "Enter the prefix and repository, and a ref without spaces";
 pub const REFUSAL_SUBTREE_PUSH_BRANCH: &str = "Enter the branch to push the subtree to";
-pub const SUBTREE_ADD: &str = "Add subtree";
 pub const SUBTREE_PREFIX_PLACEHOLDER: &str = "vendor/library";
 pub const SUBTREE_REPOSITORY_PLACEHOLDER: &str = "https://host/repo.git";
 pub const SUBTREE_REF_PLACEHOLDER: &str = "HEAD";

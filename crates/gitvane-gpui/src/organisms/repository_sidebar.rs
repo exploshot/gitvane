@@ -11,8 +11,8 @@ use crate::element_ids::{
     SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
 };
 use crate::model::{
-    HeadChip, RefEntry, RefGroup, RefRowView, RefSection, RefSectionKind, SplitLayout, fold_rows,
-    folder_scope, sticky_section,
+    HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowView, RefSection,
+    RefSectionKind, SplitLayout, fold_rows, folder_scope, sticky_section,
 };
 use crate::molecules::{
     ContextRequest, HeaderButton, SectionAction, SidebarHeader, empty_state, group_heading,
@@ -26,7 +26,7 @@ pub type ToggleSidebar = Rc<dyn Fn(&mut App)>;
 pub type ToggleSection = Rc<dyn Fn(RefSectionKind, &mut App)>;
 pub type ToggleFolder = Rc<dyn Fn(&str, &mut App)>;
 pub type FetchRemote = Rc<dyn Fn(&str, &mut App)>;
-pub type SectionActionHandler = Rc<dyn Fn(RefSectionKind, &mut App)>;
+pub type SectionActionHandler = Rc<dyn Fn(ManagementAction, &mut App)>;
 pub type OpenHeaderMenu = Rc<dyn Fn(Point<Pixels>, &mut App)>;
 
 const FOLDED_SECTIONS: [RefSectionKind; 3] =
@@ -101,9 +101,9 @@ fn header(
 ) -> Stateful<Div> {
     let toggle = Rc::clone(&actions.toggle_section);
     let kind = section.kind;
-    let action = section_action_spec(kind).map(|(icon, label)| {
+    let action = section_action_spec(kind).map(|(icon, label, action)| {
         let handler = Rc::clone(&actions.section_action);
-        SectionAction { icon, label, on_click: Box::new(move |_, _, cx| handler(kind, cx)) }
+        SectionAction { icon, label, on_click: Box::new(move |_, _, cx| handler(action, cx)) }
     });
     section_header(
         prefix,
@@ -116,12 +116,28 @@ fn header(
     )
 }
 
-fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str)> {
+fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, ManagementAction)> {
     match kind {
-        RefSectionKind::Stashes => Some((IconName::Plus, copy::SECTION_ACTION_STASHES)),
-        RefSectionKind::Worktrees => Some((IconName::FolderTree, copy::SECTION_ACTION_WORKTREES)),
-        RefSectionKind::Submodules => Some((IconName::RefreshCw, copy::SECTION_ACTION_SUBMODULES)),
-        RefSectionKind::Subtrees => Some((IconName::Plus, copy::SECTION_ACTION_SUBTREES)),
+        RefSectionKind::Stashes => Some((
+            IconName::Plus,
+            copy::ACTION_STASH_CHANGES,
+            ManagementAction::Open(ManagementTab::Stashes),
+        )),
+        RefSectionKind::Worktrees => Some((
+            IconName::FolderTree,
+            copy::SECTION_ACTION_WORKTREES,
+            ManagementAction::Open(ManagementTab::Worktrees),
+        )),
+        RefSectionKind::Submodules => Some((
+            IconName::RefreshCw,
+            copy::SECTION_ACTION_SUBMODULES,
+            ManagementAction::RefreshSubmodules,
+        )),
+        RefSectionKind::Subtrees => Some((
+            IconName::Plus,
+            copy::ACTION_ADD_SUBTREE,
+            ManagementAction::Open(ManagementTab::Subtrees),
+        )),
         RefSectionKind::RemoteHost
         | RefSectionKind::Branches
         | RefSectionKind::Remotes
@@ -257,22 +273,31 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
 }
 
 fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
-    let reveal = frame.chip.map(|chip| {
-        let select = Rc::clone(&actions.select);
-        let id = chip.id.clone();
-        move |cx: &mut App| select(&id, cx)
-    });
-    let section_button = |kind: RefSectionKind| {
-        let handler = Rc::clone(&actions.section_action);
-        HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| handler(kind, cx)) }
+    let reveal_button = match frame.chip {
+        Some(chip) => {
+            let select = Rc::clone(&actions.select);
+            let id = chip.id.clone();
+            HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| select(&id, cx)) }
+        }
+        None => HeaderButton { enabled: false, on_click: Box::new(|_, _, _| {}) },
     };
-    let reveal_button = HeaderButton {
-        enabled: reveal.is_some(),
-        on_click: Box::new(move |_, _, cx| {
-            if let Some(reveal) = &reveal {
-                reveal(cx);
-            }
-        }),
+    let section_button = |kind: RefSectionKind| {
+        let expand = Rc::clone(&actions.toggle);
+        let toggle_section = Rc::clone(&actions.toggle_section);
+        let section_collapsed = frame
+            .sections
+            .iter()
+            .find(|entry| entry.kind == kind)
+            .is_some_and(|entry| !entry.expanded(frame.collapsed_sections));
+        HeaderButton {
+            enabled: true,
+            on_click: Box::new(move |_, _, cx| {
+                expand(cx);
+                if section_collapsed {
+                    toggle_section(kind, cx);
+                }
+            }),
+        }
     };
     sidebar_rail(
         reveal_button,

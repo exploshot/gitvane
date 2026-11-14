@@ -27,7 +27,6 @@ pub const PALETTE_ACTION_PULL_REQUESTS: &str = "Go to Pull requests";
 pub const PALETTE_ACTION_ISSUES: &str = "Go to Issues";
 pub const PALETTE_ACTION_STACK: &str = "Go to Stacks";
 pub const PALETTE_ACTION_BRANCH: &str = "New branch";
-pub const PALETTE_ACTION_STASH: &str = "Stash changes";
 pub const PALETTE_ACTION_WORKTREES: &str = "Go to Worktrees";
 pub const PALETTE_ACTION_HISTORY_PURGE: &str = "Purge history";
 pub const PALETTE_ACTION_RELEASE: &str = "View release notes";

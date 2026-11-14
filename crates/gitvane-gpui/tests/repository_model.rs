@@ -18,11 +18,11 @@ use gpui::{
 
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CouplingNotice, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSection,
-    RefSectionKind, RemoteHostView, RepositoryData, ShellEntryKind, ShellHistory, ShellPage,
-    SplitDrag, SplitLayout, SplitSide, StickySection, coupling_notices, remote_host_section,
-    repository_tab_label, shell_entries, sidebar_sections, sticky_section, unavailable_line,
-    unavailable_reason, watch_start_effect,
+    CouplingNotice, HeadChip, Listing, LoadEffect, LoadGate, ManagementAction, OperationKind,
+    RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, ShellEntryKind,
+    ShellHistory, ShellPage, SplitDrag, SplitLayout, SplitSide, StickySection, coupling_notices,
+    remote_host_section, repository_tab_label, shell_entries, sidebar_sections, sticky_section,
+    unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -879,7 +879,7 @@ impl Render for SidebarHost {
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
-            section_action: Rc::new(|_: RefSectionKind, _: &mut App| {}),
+            section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
         };
         let collapsed_folders = HashSet::new();
         div().size_full().child(repository_sidebar(
@@ -992,7 +992,7 @@ fn a_detached_head_disables_new_branch_and_hides_the_chip() {
 }
 
 #[test]
-fn a_collapsed_sidebar_renders_only_the_header() {
+fn a_collapsed_sidebar_renders_the_header_without_sections() {
     let mut host = sidebar_host(HashSet::new(), true);
     host.layout.toggle();
     assert!(host.layout.is_collapsed());

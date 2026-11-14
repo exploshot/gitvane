@@ -66,7 +66,7 @@ impl DependencyTokens {
     pub fn build(path: &str, insights: &[DependencyInsight]) -> Self {
         let mut tokens = Self { path: path.to_owned(), ..Self::default() };
         for insight in insights {
-            let (status, tone) = insight_state(insight);
+            let (status, tone) = insight_state(insight.status, insight.provenance.freshness);
             let card = DependencyCardView {
                 ecosystem: insight.identity.ecosystem.name().to_owned(),
                 status,

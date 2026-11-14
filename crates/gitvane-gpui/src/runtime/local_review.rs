@@ -92,7 +92,7 @@ fn merge_refusal(reason: &LocalMergeRefusal) -> &'static str {
         LocalMergeRefusal::Conflicts { .. } => copy::LOCAL_REVIEW_CONFLICTS,
         LocalMergeRefusal::DirtyTargetWorktree { .. } => copy::LOCAL_REVIEW_DIRTY_TARGET,
         LocalMergeRefusal::Busy => copy::LOCAL_REVIEW_BUSY,
-        LocalMergeRefusal::Corrupt { .. } => copy::LOCAL_REVIEW_CORRUPT,
+        LocalMergeRefusal::Corrupt { cause } => unreadable_cause_copy(*cause),
     }
 }
 

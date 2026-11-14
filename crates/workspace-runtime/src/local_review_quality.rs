@@ -1001,10 +1001,8 @@ async fn merge_with_target(
             Ok(git_engine::OpenLocalPullRequestOutcome::Missing) => {
                 Err(Error::Validation { reason: MERGED_PULL_REQUEST_MISSING.to_owned() })
             }
-            Ok(git_engine::OpenLocalPullRequestOutcome::Refused(reason)) => {
-                Err(Error::Validation {
-                    reason: format!("{MERGED_PULL_REQUEST_UNREADABLE}: {reason:?}"),
-                })
+            Ok(git_engine::OpenLocalPullRequestOutcome::Refused(_)) => {
+                Err(Error::Validation { reason: MERGED_PULL_REQUEST_UNREADABLE.to_owned() })
             }
             Err(error) => Err(error),
         };

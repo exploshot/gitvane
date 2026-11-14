@@ -1,4 +1,5 @@
 use crate::jobs::{GitScheduler, MutationInterruption, named_job_for_request};
+use crate::local_review_quality::corruption_cause;
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
 };
@@ -24,7 +25,7 @@ use shared_types::{
 };
 use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
-    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
+    LocalReviewUnreadableCause, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
 };
 use shared_types::{
     StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
@@ -41,7 +42,6 @@ const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
 const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
     "unresolved local review thread count exceeds this platform";
-const LOCAL_PULL_REQUEST_REVISION_EXHAUSTED: &str = "local pull request revision exhausted";
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
 const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
 
@@ -1573,9 +1573,12 @@ fn merge_refusal(value: git_engine::LocalMergeRefusal) -> LocalMergeRefusal {
             LocalMergeRefusal::DirtyTargetWorktree { path }
         }
         git_engine::LocalMergeRefusal::Busy => LocalMergeRefusal::Busy,
-        git_engine::LocalMergeRefusal::Corrupt { cause } => LocalMergeRefusal::Corrupt { cause },
-        git_engine::LocalMergeRefusal::RevisionExhausted => {
-            LocalMergeRefusal::Corrupt { cause: LOCAL_PULL_REQUEST_REVISION_EXHAUSTED.to_owned() }
+        git_engine::LocalMergeRefusal::Corrupt { cause } => {
+            LocalMergeRefusal::Corrupt { cause: corruption_cause(cause) }
+        }
+        git_engine::LocalMergeRefusal::ChangedDuringMerge
+        | git_engine::LocalMergeRefusal::RevisionExhausted => {
+            LocalMergeRefusal::Corrupt { cause: LocalReviewUnreadableCause::Revision }
         }
     }
 }

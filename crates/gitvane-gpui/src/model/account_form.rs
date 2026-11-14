@@ -486,13 +486,6 @@ impl AccountForm {
 
 pub const SIGN_IN_KINDS: [ProviderKind; 2] = [ProviderKind::GitHub, ProviderKind::GitLab];
 
-pub fn sign_in_label(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::GitHub => copy::ACCOUNT_SIGN_IN_GITHUB,
-        ProviderKind::GitLab => copy::ACCOUNT_SIGN_IN_GITLAB,
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInAvailability {
     Ready,

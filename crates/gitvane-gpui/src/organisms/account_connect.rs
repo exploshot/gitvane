@@ -2,21 +2,21 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
-use crate::atoms::{ActionHandler, action_click, muted_text, section_title, text_action};
+use crate::atoms::{
+    ActionHandler, action_click, muted_text, provider_descriptor, section_title, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_BIND_PREFIXES_ID, ACCOUNT_CANCEL_EDIT_ID, ACCOUNT_CLEAR_PREFIXES_ID,
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_CONNECT_TRACKER_ID, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID,
     ACCOUNT_SCOPE_ID, ACCOUNT_SIGN_IN_CANCEL_ID, ACCOUNT_SIGN_IN_CODE_SELECTOR,
-    ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_GITHUB_ID, ACCOUNT_SIGN_IN_GITLAB_ID,
-    ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR,
+    ACCOUNT_SIGN_IN_COPY_ID, ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR,
     ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID, ACCOUNT_TRACKERS_EMPTY_SELECTOR,
     account_field_id,
 };
 use crate::model::{
     AccountAction, AccountField, AccountForm, AccountMenu, DEPLOYMENTS, IntegrationKind,
-    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_label, sign_in_line,
-    token_kind_text,
+    SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
     FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, empty_state, label_actions_row, labeled_input,
@@ -83,13 +83,6 @@ fn prefix_panel(form: &AccountForm, on_action: &ActionHandler<AccountAction>) ->
 
 pub type SignInChoices = [(ProviderKind, SignInAvailability); SIGN_IN_KINDS.len()];
 
-fn sign_in_button_id(kind: ProviderKind) -> &'static str {
-    match kind {
-        ProviderKind::GitHub => ACCOUNT_SIGN_IN_GITHUB_ID,
-        ProviderKind::GitLab => ACCOUNT_SIGN_IN_GITLAB_ID,
-    }
-}
-
 fn sign_in_panel(
     form: &AccountForm,
     status: Option<&ProviderSignInStatus>,
@@ -109,9 +102,10 @@ fn sign_in_panel(
             .all(|(_, availability)| *availability == SignInAvailability::NotConfigured)
             .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
         let buttons = choices.into_iter().map(|(kind, availability)| {
+            let (_, label, id) = provider_descriptor(kind);
             text_action(
-                sign_in_button_id(kind),
-                sign_in_label(kind),
+                id,
+                label,
                 availability.startable(),
                 action_click(on_action, AccountAction::SignIn(kind)),
             )

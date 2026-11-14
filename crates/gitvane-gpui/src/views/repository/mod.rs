@@ -3374,7 +3374,7 @@ impl RepositoryView {
             RepositorySubview::Issues => self.refresh_issues(cx),
             RepositorySubview::Insights => {
                 self.insights.open();
-                self.load_insights(true, cx);
+                self.load_insights(cx);
             }
         }
         cx.notify();

@@ -103,6 +103,7 @@ fn mount_insights<'a>(
     view.update(window_cx, |view, cx| view.show_subview(RepositorySubview::Insights, cx));
     wait_until(window_cx, &executor, "insights never became ready", |window| {
         support::bounds(window, INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned()).is_some()
+            && support::bounds(window, INSIGHTS_LARGEST_SELECTOR.to_owned()).is_some()
     });
     (window_cx, executor)
 }
@@ -394,7 +395,9 @@ fn the_all_preset_renders_bars_and_no_failure_notice() {
         &root.path().join("repository"),
     );
     pick_pill(window, insights_range_selector(&InsightsPreset::All.slug()));
-    wait_until(window, &executor, "all preset bars", |window| !volume_bars(window).is_empty());
+    wait_until(window, &executor, "all preset bars", |window| {
+        !volume_bars(window).is_empty() && !churn_bars(window).is_empty()
+    });
     assert!(support::bounds(window, INSIGHTS_NOTICE_SELECTOR.to_owned()).is_none());
     assert_eq!(volume_bars(window).len(), churn_bars(window).len());
 }

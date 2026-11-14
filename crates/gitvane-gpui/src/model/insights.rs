@@ -153,6 +153,8 @@ pub struct InsightsModel {
     pending: Option<LoadedWindow>,
     failed: bool,
     generation: u64,
+    job: Option<u64>,
+    reported_unavailable: Option<&'static str>,
 }
 
 impl Default for InsightsModel {
@@ -170,6 +172,8 @@ impl Default for InsightsModel {
             pending: None,
             failed: false,
             generation: 0,
+            job: None,
+            reported_unavailable: None,
         }
     }
 }
@@ -510,11 +514,32 @@ impl InsightsModel {
         )
     }
 
-    pub fn unavailable_line(&self) -> Option<&'static str> {
-        match self.loaded.as_ref().map(|loaded| &loaded.activity) {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn job(&self) -> Option<u64> {
+        self.job
+    }
+
+    pub fn set_job(&mut self, job: u64) {
+        self.job = Some(job);
+    }
+
+    pub fn take_job(&mut self) -> Option<u64> {
+        self.job.take()
+    }
+
+    pub fn changed_unavailable_line(&mut self) -> Option<&'static str> {
+        let line = match self.loaded.as_ref().map(|loaded| &loaded.activity) {
             Some(RepositoryActivity::Unavailable { reason }) => Some(unavailable_line(*reason)),
             _ => None,
+        };
+        if line == self.reported_unavailable {
+            return None;
         }
+        self.reported_unavailable = line;
+        line
     }
 
     pub fn body(&self, today: i64) -> InsightsBody {

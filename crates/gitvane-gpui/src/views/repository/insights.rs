@@ -13,7 +13,7 @@ use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
-use crate::jobs::{retry_superseded, track};
+use crate::jobs::{JobOutcome, retry_superseded, settle};
 use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
 use crate::molecules::InsightsHandler;
 use crate::organisms::insights_panel;
@@ -42,22 +42,22 @@ static THROUGH_FIELD: FieldSpec = FieldSpec {
 impl RepositoryView {
     pub(super) fn insights_action(&mut self, action: InsightsAction, cx: &mut Context<Self>) {
         match action {
-            InsightsAction::Refresh => self.load_insights(true, cx),
+            InsightsAction::Refresh => self.load_insights(cx),
             InsightsAction::Preset(preset) => {
                 self.insights.set_preset(preset);
-                self.load_insights(true, cx);
+                self.load_insights(cx);
             }
             InsightsAction::Group(grouping) => {
                 self.insights.set_grouping(grouping);
-                self.load_insights(true, cx);
+                self.load_insights(cx);
             }
             InsightsAction::Pick(pick) => {
                 self.insights.pick(pick);
-                self.load_insights(true, cx);
+                self.load_insights(cx);
             }
             InsightsAction::ClearPick => {
                 self.insights.clear_pick();
-                self.load_insights(true, cx);
+                self.load_insights(cx);
             }
             InsightsAction::ShowMoreLargest => self.insights.show_more_largest(),
             InsightsAction::OpenCommit(oid) => {
@@ -66,32 +66,58 @@ impl RepositoryView {
             }
             InsightsAction::LoadMoreMatches => {
                 self.insights.load_more_matches();
-                self.load_insights(true, cx);
+                self.load_insights(cx);
             }
         }
         cx.notify();
     }
 
-    pub(super) fn load_insights(&mut self, tracked: bool, cx: &mut Context<Self>) {
+    pub(super) fn load_insights(&mut self, cx: &mut Context<Self>) {
         let today = epoch_day(SystemTime::now());
         let generation = self.insights.begin_load(today);
         let query = self.insights.query(today);
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let reading = retry_superseded(move || runtime.activity(path.clone(), query.clone()));
+        let job = self.insights_job(cx);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = if tracked {
-                track(&jobs, &messages, copy::JOB_LOADING_INSIGHTS, reading, cx).await
-            } else {
-                reading.await
-            };
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_insights(generation, outcome, cx));
+            let outcome = reading.await;
+            match this.upgrade() {
+                Some(view) => {
+                    view.update(cx, |view, cx| view.apply_insights(generation, outcome, cx));
+                }
+                None => settle(&jobs, &messages, job, JobOutcome::Cancelled, cx),
             }
         })
         .detach();
+    }
+
+    fn insights_job(&mut self, cx: &mut Context<Self>) -> u64 {
+        if let Some(id) = self.insights.job() {
+            return id;
+        }
+        let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_INSIGHTS, cx));
+        self.insights.set_job(id);
+        id
+    }
+
+    fn settle_insights_job(&mut self, outcome: JobOutcome, cx: &mut Context<Self>) {
+        let Some(id) = self.insights.take_job() else {
+            return;
+        };
+        if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+            });
+        }
+    }
+
+    fn release_closed_insights_job(&mut self, cx: &mut Context<Self>) {
+        if !self.insights.is_open() {
+            self.settle_insights_job(JobOutcome::Cancelled, cx);
+        }
     }
 
     fn apply_insights(
@@ -106,11 +132,19 @@ impl RepositoryView {
                     self.report_insights_unavailable(cx);
                     if self.insights.needs_poll() {
                         self.schedule_insights_poll(generation, cx);
+                    } else {
+                        self.settle_insights_job(JobOutcome::Finished, cx);
                     }
+                } else {
+                    self.release_closed_insights_job(cx);
                 }
             }
             Err(error) => {
-                self.insights.fail(generation);
+                if self.insights.fail(generation) {
+                    self.settle_insights_job(JobOutcome::Failed, cx);
+                } else {
+                    self.release_closed_insights_job(cx);
+                }
                 self.report_operation_error(copy::INSIGHTS_FAILED, &error, cx);
             }
         }
@@ -118,7 +152,7 @@ impl RepositoryView {
     }
 
     fn report_insights_unavailable(&mut self, cx: &mut Context<Self>) {
-        if let Some(line) = self.insights.unavailable_line() {
+        if let Some(line) = self.insights.changed_unavailable_line() {
             self.messages.update(cx, |messages, cx| messages.push(line, None, cx));
         }
     }
@@ -129,7 +163,9 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.insights.is_current(generation) {
-                        view.load_insights(true, cx);
+                        view.load_insights(cx);
+                    } else {
+                        view.release_closed_insights_job(cx);
                     }
                 });
             }
@@ -167,7 +203,7 @@ impl RepositoryView {
                 if let Some(draft) = edited_query(read(&this.insights), &event.keystroke) {
                     write(&mut this.insights, draft);
                     if this.insights.preset().is_none() {
-                        this.load_insights(false, cx);
+                        this.load_insights(cx);
                     }
                     cx.notify();
                 }

@@ -1818,3 +1818,4 @@ pub fn flow_row_selector(id: &str) -> String {
 pub fn flow_action_id(id: &str, action: &str) -> SharedString {
     SharedString::from(format!("{FLOW_ACTION_PREFIX}{action}-{id}"))
 }
+pub const SWITCHER_SEARCH_ID: &str = "switcher-search";

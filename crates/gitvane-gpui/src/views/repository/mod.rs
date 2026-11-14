@@ -7,9 +7,9 @@ use std::time::SystemTime;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful, WeakEntity, Window, deferred,
-    div, px, rgb,
+    FocusHandle, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    WeakEntity, Window, deferred, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -34,31 +34,31 @@ use crate::element_ids::{
     COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID,
     DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
     HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
-    ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR,
-    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID,
-    REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID,
+    OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR,
+    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
+    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
     REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID,
-    WORKING_FILTER_CLEAR_SELECTOR, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
-    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID,
+    WORKING_FILTER_CLEAR_ID, WORKING_FILTER_CLEAR_SELECTOR, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
-    CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
-    CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ContextAction,
-    ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation,
-    GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow,
-    GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
+    CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment,
+    CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
+    ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect,
+    DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection,
+    FileLocation, GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView,
+    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
     InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
     LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    OperationAction, OperationsModel, PageEffect, PageRequest, PurgeAction, RebaseDraft,
-    RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
+    OperationAction, OperationsModel, PageEffect, PageRequest, PaletteStep, PurgeAction,
+    RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
     RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
@@ -91,6 +91,8 @@ use crate::organisms::{
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
 use crate::shortcuts::{FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry};
+
+const REPOSITORY_SEARCH_CONTEXT: &str = "RepositoryView TextField";
 use crate::theme;
 use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
@@ -206,6 +208,7 @@ pub struct RepositoryView {
     context: ContextMenu,
     toolbar_menu: Option<ToolbarMenu>,
     switcher_menu: Option<SwitcherMenu>,
+    switcher_search: CommandPalette,
     toolbar_focus: FocusRing,
     repository_label: SharedString,
     parent: Option<(PathBuf, SharedString)>,
@@ -379,6 +382,7 @@ impl RepositoryView {
             context: ContextMenu::default(),
             toolbar_menu: None,
             switcher_menu: None,
+            switcher_search: CommandPalette::default(),
             toolbar_focus: FocusRing::default(),
             repository_label: header.label,
             parent: None,
@@ -468,6 +472,7 @@ impl RepositoryView {
         };
         view.load_workers(cx);
         view.load_host(cx);
+        cx.observe(&view.jobs, |_, _, cx| cx.notify()).detach();
         if remote {
             return view;
         }
@@ -2118,6 +2123,7 @@ impl RepositoryView {
 
     fn toggle_switcher(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
         self.toolbar_menu = None;
+        self.switcher_search.clear();
         self.switcher_menu = (self.switcher_menu != Some(menu)).then_some(menu);
         cx.notify();
     }
@@ -2174,9 +2180,10 @@ impl RepositoryView {
     fn repository_panel(&self, cx: &mut Context<Self>) -> SwitcherPanel {
         let current = self.path.to_string_lossy();
         let trigger: SharedString = REPOSITORY_SWITCHER_ID.into();
-        let rows = self
-            .recents
-            .iter()
+        let entries = self.repository_entries();
+        let active = self.switcher_search.active(entries.len());
+        let rows = entries
+            .into_iter()
             .enumerate()
             .map(|(index, row)| {
                 let is_current = row.path == current;
@@ -2189,16 +2196,14 @@ impl RepositoryView {
                     tooltip: copy::repository_switcher_tooltip(&row.title, &row.display_path)
                         .into(),
                     meta: is_current.then_some(copy::GRAPH_REF_MENU_CURRENT),
-                    on_click: Self::switcher_click(cx, move |_, cx| {
-                        if !is_current {
-                            cx.emit(RepositoryEvent::OpenRecent(path.clone()))
-                        }
-                    }),
+                    highlighted: active == Some(index),
+                    on_click: Self::switcher_click(cx, move |this, cx| this.open_recent(&path, cx)),
                 })
             })
             .collect();
         SwitcherPanel {
             title: copy::SWITCH_REPOSITORY,
+            search: Some(self.switcher_search_field(copy::REPOSITORY_SEARCH_PLACEHOLDER)),
             rows,
             empty: copy::NO_RECENT_REPOSITORIES,
             footer: vec![
@@ -2216,69 +2221,168 @@ impl RepositoryView {
         }
     }
 
+    fn branch_entries(&self) -> Vec<GraphRefView> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return Vec::new();
+        };
+        let worktrees = match &data.worktrees {
+            Listing::Listed(worktrees) => worktrees.as_slice(),
+            _ => &[],
+        };
+        let mut local: Vec<_> = data
+            .branches
+            .iter()
+            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+            .collect();
+        local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
+        local
+            .into_iter()
+            .filter(|branch| self.switcher_matches(&[branch.name.as_str()]))
+            .map(|branch| {
+                let mut entry = GraphRefView::of(branch);
+                entry.occupy(&self.path, worktrees);
+                entry
+            })
+            .collect()
+    }
+
+    fn repository_entries(&self) -> Vec<&RowView> {
+        self.recents
+            .iter()
+            .filter(|row| self.switcher_matches(&[row.title.as_str(), row.display_path.as_str()]))
+            .collect()
+    }
+
+    fn switcher_matches(&self, values: &[&str]) -> bool {
+        let term = self.switcher_search.query().trim().to_lowercase();
+        values.iter().any(|value| value.to_lowercase().contains(&term))
+    }
+
+    fn switcher_search_field(&self, placeholder: &'static str) -> AnyElement {
+        search_field(SWITCHER_SEARCH_ID, self.switcher_search.query(), placeholder, true)
+            .debug_selector(|| SWITCHER_SEARCH_ID.to_owned())
+            .into_any_element()
+    }
+
+    fn branch_busy(&self, cx: &App) -> bool {
+        let jobs = self.jobs.read(cx);
+        jobs.running().chain(jobs.queued()).any(|job| &*job.label == copy::JOB_CONTEXT_CHECKOUT)
+    }
+
+    fn open_recent(&mut self, path: &str, cx: &mut Context<Self>) {
+        if path != self.path.to_string_lossy() {
+            cx.emit(RepositoryEvent::OpenRecent(path.to_owned()))
+        }
+    }
+
+    fn switch_branch(&mut self, entry: &GraphRefView, cx: &mut Context<Self>) {
+        if !self.branch_busy(cx) {
+            self.ref_action(entry, cx)
+        }
+    }
+
+    fn searchable_switcher(&self) -> Option<SwitcherMenu> {
+        self.switcher_menu
+            .filter(|menu| matches!(menu, SwitcherMenu::Repository | SwitcherMenu::Branch))
+    }
+
+    fn switcher_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.searchable_switcher() else {
+            return false;
+        };
+        let count = match menu {
+            SwitcherMenu::Repository => self.repository_entries().len(),
+            _ => self.branch_entries().len(),
+        };
+        match keystroke.key.as_str() {
+            KEY_UP => self.switcher_search.step(PaletteStep::Previous, count),
+            KEY_DOWN => self.switcher_search.step(PaletteStep::Next, count),
+            KEY_ENTER => self.switcher_enter(menu, cx),
+            KEY_TAB => {}
+            _ => match edited_query(self.switcher_search.query(), keystroke) {
+                Some(query) => self.switcher_search.set_query(query),
+                None => return false,
+            },
+        }
+        cx.notify();
+        true
+    }
+
+    fn switcher_enter(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
+        match menu {
+            SwitcherMenu::Repository => {
+                let entries = self.repository_entries();
+                let chosen = self
+                    .switcher_search
+                    .active(entries.len())
+                    .and_then(|index| entries.get(index))
+                    .map(|row| row.path.clone());
+                if let Some(path) = chosen {
+                    self.switcher_menu = None;
+                    self.open_recent(&path, cx);
+                }
+            }
+            _ => {
+                let entries = self.branch_entries();
+                let chosen = self
+                    .switcher_search
+                    .active(entries.len())
+                    .and_then(|index| entries.into_iter().nth(index));
+                if let Some(entry) = chosen {
+                    self.switcher_menu = None;
+                    self.switch_branch(&entry, cx);
+                }
+            }
+        }
+    }
+
     fn branch_panel(&self, cx: &mut Context<Self>) -> SwitcherPanel {
         let trigger: SharedString = BRANCH_SWITCHER_ID.into();
-        let rows = match &self.state {
-            RepositoryState::Ready(data) => {
-                let worktrees = match &data.worktrees {
-                    Listing::Listed(worktrees) => worktrees.as_slice(),
-                    _ => &[],
+        let entries = self.branch_entries();
+        let active = self.switcher_search.active(entries.len());
+        let rows = entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let target = entry.clone();
+                let occupied = entry.worktree.clone().filter(|_| !entry.current());
+                let meta = match entry.action {
+                    _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
+                    GraphRefAction::Switch => Some(copy::SWITCHER_CHECKOUT),
+                    GraphRefAction::OpenWorktree => Some(copy::SWITCHER_OPEN_WORKTREE),
+                    GraphRefAction::None => None,
                 };
-                let mut local: Vec<_> = data
-                    .branches
-                    .iter()
-                    .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-                    .collect();
-                local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
-                local
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, branch)| {
-                        let mut entry = GraphRefView::of(branch);
-                        entry.occupy(&self.path, worktrees);
-                        let target = entry.clone();
-                        let occupied = entry.worktree.clone().filter(|_| !entry.current());
-                        let meta = match entry.action {
-                            _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
-                            GraphRefAction::Switch => Some(copy::SWITCHER_CHECKOUT),
-                            GraphRefAction::OpenWorktree => Some(copy::SWITCHER_OPEN_WORKTREE),
-                            GraphRefAction::None => None,
-                        };
-                        choice_row(SwitcherChoice {
-                            id: switcher_item_id(&trigger, index),
-                            glyph: Some(match occupied {
-                                Some(_) => IconName::FolderTree,
-                                None => IconName::GitBranch,
-                            }),
-                            title: entry.name.clone().into(),
-                            tooltip: match &occupied {
-                                Some(path) => {
-                                    copy::worktree_choice_tooltip(&entry.name, path).into()
-                                }
-                                None => entry.name.clone().into(),
-                            },
-                            detail: occupied.map(SharedString::from),
-                            meta,
-                            on_click: Self::switcher_click(cx, move |this, cx| {
-                                this.ref_action(&target, cx)
-                            }),
-                        })
-                    })
-                    .collect()
-            }
-            _ => Vec::new(),
+                choice_row(SwitcherChoice {
+                    id: switcher_item_id(&trigger, index),
+                    glyph: Some(match occupied {
+                        Some(_) => IconName::FolderTree,
+                        None => IconName::GitBranch,
+                    }),
+                    title: entry.name.clone().into(),
+                    tooltip: match &occupied {
+                        Some(path) => copy::worktree_choice_tooltip(&entry.name, path).into(),
+                        None => entry.name.clone().into(),
+                    },
+                    detail: occupied.map(SharedString::from),
+                    meta,
+                    highlighted: active == Some(index),
+                    on_click: Self::switcher_click(cx, move |this, cx| {
+                        this.switch_branch(&target, cx)
+                    }),
+                })
+            })
+            .collect();
+        let note = if self.branch_busy(cx) {
+            copy::BRANCH_SWITCHER_SWITCHING
+        } else {
+            copy::BRANCH_SWITCHER_HINT
         };
         SwitcherPanel {
             title: copy::SWITCH_BRANCH,
+            search: Some(self.switcher_search_field(copy::BRANCH_SEARCH_PLACEHOLDER)),
             rows,
             empty: copy::NO_BRANCHES,
-            footer: vec![
-                div()
-                    .px_3()
-                    .py_1()
-                    .child(muted_text(copy::BRANCH_SWITCHER_HINT))
-                    .into_any_element(),
-            ],
+            footer: vec![div().px_3().py_1().child(muted_text(note)).into_any_element()],
         }
     }
 
@@ -2312,12 +2416,14 @@ impl RepositoryView {
                     title: SharedString::from(name),
                     detail: None,
                     meta: None,
+                    highlighted: false,
                     on_click: open_settings(cx),
                 })
             })
             .collect();
         SwitcherPanel {
             title: copy::REMOTES_SWITCHER_TOOLTIP,
+            search: None,
             rows,
             empty: copy::NO_REMOTES,
             footer: Vec::new(),
@@ -3640,7 +3746,7 @@ impl RepositoryView {
                 label: Some(branch_label),
                 tooltip: branch_tooltip.into(),
                 accent: true,
-                enabled,
+                enabled: enabled && !self.branch_busy(cx),
             },
             branch_panel,
             DropdownAlign::Start,
@@ -4235,10 +4341,18 @@ impl Render for RepositoryView {
         self.surface_was_open = surface_open;
         div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
-            .key_context(REPOSITORY_CONTEXT)
+            .key_context(match self.searchable_switcher() {
+                Some(_) => REPOSITORY_SEARCH_CONTEXT,
+                None => REPOSITORY_CONTEXT,
+            })
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == KEY_ESCAPE && this.close_topmost_surface(cx) {
+                let handled = if event.keystroke.key == KEY_ESCAPE {
+                    this.close_topmost_surface(cx)
+                } else {
+                    this.switcher_key(&event.keystroke, cx)
+                };
+                if handled {
                     cx.stop_propagation();
                 }
             }))

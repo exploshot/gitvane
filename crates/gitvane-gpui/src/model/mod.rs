@@ -47,6 +47,7 @@ mod menu_highlight;
 mod message_rows;
 mod model_form;
 mod operations;
+mod ownership_gaps;
 mod provider_review;
 mod pull_request_preview;
 mod pull_requests;
@@ -220,6 +221,7 @@ pub use operations::{
     integration_commits_line, integration_label, integration_slug, recovery_plan, recovery_rows,
     session_from_outcome, session_rows, submit_plan, undo_offer,
 };
+pub use ownership_gaps::{OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows};
 pub use provider_review::{ProviderReviewModel, ReviewHeader, ReviewRow, ReviewTarget};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{

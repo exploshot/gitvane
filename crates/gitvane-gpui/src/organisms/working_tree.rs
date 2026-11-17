@@ -6,17 +6,21 @@ use gpui::{
     px, rgb,
 };
 
-use crate::atoms::{SurfaceVariant, muted_text, scrolled_rows, surface, text_action, virtual_list};
+use crate::atoms::{
+    SurfaceVariant, muted_text, scrolled_rows, section_title, surface, text_action, virtual_list,
+};
 use crate::copy;
 use crate::element_ids::{
-    WORKING_EMPTY_SELECTOR, WORKING_HEADER_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR,
-    WORKING_TITLE_SELECTOR, working_action_id, working_action_selector, working_bulk_id,
-    working_ignore_id, working_row_id, working_row_selector,
+    OWNERSHIP_LIST_ID, OWNERSHIP_NOTICE_SELECTOR, OWNERSHIP_PANEL_SELECTOR, WORKING_EMPTY_SELECTOR,
+    WORKING_HEADER_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
+    working_action_id, working_action_selector, working_bulk_id, working_ignore_id, working_row_id,
+    working_row_selector,
 };
 use crate::model::{
-    WorkingGroup, WorkingItem, WorkingRow, WorkingStatus, WorkingTreeModel, unavailable_line,
+    OwnershipGapsModel, OwnershipLine, OwnershipRows, WorkingGroup, WorkingItem, WorkingRow,
+    WorkingStatus, WorkingTreeModel, unavailable_line,
 };
-use crate::molecules::{changed_file_row, empty_state, panel_header};
+use crate::molecules::{changed_file_row, empty_state, panel_frame, panel_header};
 use crate::theme;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
@@ -25,6 +29,7 @@ pub type WorkingGroupAction = Rc<dyn Fn(WorkingGroup, &mut App)>;
 
 pub struct WorkingTree<'a> {
     pub model: &'a WorkingTreeModel,
+    pub ownership: Option<&'a OwnershipGapsModel>,
     pub scroll: &'a ScrollHandle,
     pub title: SharedString,
     pub path: Option<SharedString>,
@@ -180,6 +185,40 @@ fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     .into_any_element()
 }
 
+fn ownership_line(line: &OwnershipLine) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .text_sm()
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(line.path.clone())))
+        .child(muted_text(SharedString::from(line.detail.clone())))
+}
+
+fn ownership_panel(model: &OwnershipGapsModel) -> Option<Div> {
+    let body = match model.rows() {
+        OwnershipRows::Hidden => return None,
+        OwnershipRows::Absent => muted_text(copy::OWNERSHIP_ABSENT).into_any_element(),
+        OwnershipRows::Covered => muted_text(copy::OWNERSHIP_NO_GAPS)
+            .debug_selector(|| OWNERSHIP_NOTICE_SELECTOR.to_owned())
+            .into_any_element(),
+        OwnershipRows::Gaps(lines) => div()
+            .id(OWNERSHIP_LIST_ID)
+            .max_h(px(theme::OWNERSHIP_LIST_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(lines.iter().map(ownership_line))
+            .into_any_element(),
+    };
+    Some(
+        panel_frame(OWNERSHIP_PANEL_SELECTOR)
+            .child(section_title(copy::OWNERSHIP_TITLE))
+            .child(body),
+    )
+}
+
 pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &WorkingActions) -> Div {
     let body = match props.model.status() {
         WorkingStatus::Loading | WorkingStatus::Failed => div().into_any_element(),
@@ -206,6 +245,12 @@ pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &Workin
         .children(props.path.clone().map(|path| {
             div().px(px(theme::PANEL_PADDING_X_PX)).pb_1().truncate().child(muted_text(path))
         }))
+        .children(
+            props
+                .ownership
+                .filter(|_| matches!(props.model.status(), WorkingStatus::Ready))
+                .and_then(ownership_panel),
+        )
         .child(div().px(px(theme::PANEL_PADDING_X_PX)).pb_2().child(filter))
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
 }

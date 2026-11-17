@@ -1869,6 +1869,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn ownership_gaps(
+        &self,
+        path: PathBuf,
+        since: i64,
+    ) -> RuntimeFuture<shared_types::repository_insights::OwnershipGaps> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::CurrentOwnershipGaps { since, provider_kind: None })
+                .await?
+                .into_ownership_gaps()
+        })
+    }
+
     pub fn message_insights(
         &self,
         path: PathBuf,

@@ -11,7 +11,7 @@ use shared_types::history_purge::{PurgeReport, PurgeRequest, RefScope};
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
-use crate::jobs::{JobOutcome, track};
+use crate::jobs::JobOutcome;
 use crate::messages::deliver_from_task;
 use crate::model::{
     PurgeAction, PurgeRefusal, PurgeTarget, literal_path, purge_job_id, repository_name,
@@ -168,50 +168,34 @@ impl RepositoryView {
 
     fn spawn_purge_size_audit(&mut self, scope: RefScope, cx: &mut Context<Self>) {
         let reading = self.runtime.history_size(self.path.clone(), scope);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_AUDITING_HISTORY_SIZE, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(size) => view.history_purge.set_size(size),
-                        Err(error) => {
-                            view.history_purge.fail_size_audit();
-                            view.report_operation_error(
-                                copy::HISTORY_PURGE_SIZE_FAILED,
-                                &error,
-                                cx,
-                            );
-                        }
+        self.spawn_tracked(
+            copy::JOB_AUDITING_HISTORY_SIZE,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(size) => view.history_purge.set_size(size),
+                    Err(error) => {
+                        view.history_purge.fail_size_audit();
+                        view.report_operation_error(copy::HISTORY_PURGE_SIZE_FAILED, &error, cx);
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn spawn_purge_previous(&mut self, cx: &mut Context<Self>) {
         let reading = self.runtime.history_purges(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LISTING_PURGES, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(manifests) => view.history_purge.set_previous(manifests),
-                        Err(error) => {
-                            view.report_operation_error(copy::HISTORY_PURGE_LIST_FAILED, &error, cx)
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(copy::JOB_LISTING_PURGES, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(manifests) => view.history_purge.set_previous(manifests),
+                Err(error) => {
+                    view.report_operation_error(copy::HISTORY_PURGE_LIST_FAILED, &error, cx)
+                }
             }
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     fn undo_purge(&mut self, target: PurgeTarget, cx: &mut Context<Self>) {
@@ -254,28 +238,20 @@ impl RepositoryView {
         working: RuntimeFuture<T>,
         cx: &mut Context<Self>,
     ) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(_) => {
-                            view.history_purge.finish_housekeeping();
-                            view.announce(done, cx);
-                            view.reload(cx);
-                        }
-                        Err(error) => {
-                            view.history_purge.fail();
-                            view.report_operation_error(failure, &error, cx);
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(_) => {
+                    view.history_purge.finish_housekeeping();
+                    view.announce(done, cx);
+                    view.reload(cx);
+                }
+                Err(error) => {
+                    view.history_purge.fail();
+                    view.report_operation_error(failure, &error, cx);
+                }
             }
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     pub(super) fn history_purge_panel(

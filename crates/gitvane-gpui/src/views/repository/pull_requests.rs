@@ -221,43 +221,27 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let syncing = self.runtime.sync_repository_pull_requests(repository);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_SYNCING_REPO_PRS, syncing, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    let resync = view.repository_pull_requests.finish_sync();
-                    match outcome {
-                        Ok(summary) => {
-                            let outcome = sync_outcome(&summary);
-                            if let Some(line) = outcome.notice {
-                                view.messages.update(cx, |messages, cx| {
-                                    messages.push_severity(
-                                        MessageSeverity::Warning,
-                                        line,
-                                        None,
-                                        None,
-                                        cx,
-                                    )
-                                });
-                            }
-                            if outcome.reload && view.subview == RepositorySubview::PullRequests {
-                                view.load_repository_pull_requests(false, cx);
-                            }
-                        }
-                        Err(error) => {
-                            view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx)
-                        }
+        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
+            let resync = view.repository_pull_requests.finish_sync();
+            match outcome {
+                Ok(summary) => {
+                    let outcome = sync_outcome(&summary);
+                    if let Some(line) = outcome.notice {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
+                        });
                     }
-                    if let Some(repository) = resync {
-                        view.sync_repository_pull_requests(repository, cx);
+                    if outcome.reload && view.subview == RepositorySubview::PullRequests {
+                        view.load_repository_pull_requests(false, cx);
                     }
-                    cx.notify();
-                });
+                }
+                Err(error) => view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx),
             }
-        })
-        .detach();
+            if let Some(repository) = resync {
+                view.sync_repository_pull_requests(repository, cx);
+            }
+            cx.notify();
+        });
     }
 
     fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {
@@ -270,29 +254,19 @@ impl RepositoryView {
             }
         };
         let creating = self.runtime.create_local_pull_request(self.path.clone(), draft);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_CREATING_LOCAL_PR, creating, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.repository_pull_requests.local_form_mut().finish_create();
-                    match outcome {
-                        Ok(()) => {
-                            view.repository_pull_requests.local_form_mut().clear();
-                            view.load_repository_pull_requests(false, cx);
-                        }
-                        Err(error) => view.report_operation_error(
-                            copy::REPO_PR_LOCAL_CREATE_FAILED,
-                            &error,
-                            cx,
-                        ),
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(copy::JOB_CREATING_LOCAL_PR, creating, cx, move |view, outcome, cx| {
+            view.repository_pull_requests.local_form_mut().finish_create();
+            match outcome {
+                Ok(()) => {
+                    view.repository_pull_requests.local_form_mut().clear();
+                    view.load_repository_pull_requests(false, cx);
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::REPO_PR_LOCAL_CREATE_FAILED, &error, cx)
+                }
             }
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     fn pull_requests_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

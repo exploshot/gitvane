@@ -92,15 +92,9 @@ impl RepositoryView {
         let path = self.path.clone();
         let reading =
             retry_superseded(move || runtime.changelog(path.clone(), from.clone(), to.clone()));
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_BUILDING_RELEASE, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_release(generation, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(copy::JOB_BUILDING_RELEASE, reading, cx, move |view, outcome, cx| {
+            view.apply_release(generation, outcome, cx)
+        });
     }
 
     fn apply_release(

@@ -1,11 +1,10 @@
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::Context;
 use shared_errors::Result;
 use shared_types::preview::PreviewSessionOutcome;
 use workspace_runtime::preview::PreviewReview;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::jobs::track;
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::PreviewAction;
 use crate::runtime::RuntimeFuture;
@@ -155,33 +154,24 @@ impl RepositoryView {
         apply: impl FnOnce(&mut Self, T) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, request, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(value) => {
-                            apply(view, value);
-                            if view.repository_pull_requests.preview().is_current(sequence) {
-                                view.sync_preview_message(cx);
-                            }
-                        }
-                        Err(error) => {
-                            let current =
-                                view.repository_pull_requests.preview().is_current(sequence);
-                            view.repository_pull_requests.preview_mut().fail(sequence);
-                            if current {
-                                view.sync_preview_message(cx);
-                                view.report_operation_error(failure, &error, cx);
-                            }
-                        }
+        self.spawn_tracked(job, request, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(value) => {
+                    apply(view, value);
+                    if view.repository_pull_requests.preview().is_current(sequence) {
+                        view.sync_preview_message(cx);
                     }
-                    cx.notify();
-                });
+                }
+                Err(error) => {
+                    let current = view.repository_pull_requests.preview().is_current(sequence);
+                    view.repository_pull_requests.preview_mut().fail(sequence);
+                    if current {
+                        view.sync_preview_message(cx);
+                        view.report_operation_error(failure, &error, cx);
+                    }
+                }
             }
-        })
-        .detach();
+            cx.notify();
+        });
     }
 }

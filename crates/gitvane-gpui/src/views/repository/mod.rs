@@ -128,6 +128,7 @@ mod release;
 mod settings;
 mod sidebar;
 mod stack;
+mod tracked;
 mod workers;
 mod worktree_inspection;
 

@@ -1,10 +1,9 @@
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::Context;
 use shared_errors::Result;
 use shared_types::repository_insights::CouplingReport;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::jobs::track;
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::coupling_notices;
 
@@ -39,15 +38,9 @@ impl RepositoryView {
             return;
         }
         let reading = self.runtime.coupling(self.path.clone(), paths.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_ANALYZING_COUPLING, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_coupling(&paths, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(copy::JOB_ANALYZING_COUPLING, reading, cx, move |view, outcome, cx| {
+            view.apply_coupling(&paths, outcome, cx)
+        });
     }
 
     fn apply_coupling(

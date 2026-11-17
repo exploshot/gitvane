@@ -1,16 +1,12 @@
 use std::rc::Rc;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
-use gpui::{
-    App, AsyncApp, ClickEvent, Context, Deferred, Div, IntoElement, Pixels, Point, Stateful,
-    WeakEntity, Window,
-};
+use gpui::{App, ClickEvent, Context, Deferred, Div, IntoElement, Pixels, Point, Stateful, Window};
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 
 use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
 use crate::copy;
-use crate::jobs::track;
 use crate::model::{DependencyAction, DependencyInsightsModel, TokenPointer};
 use crate::molecules::{dependency_hovercard, hovercard_host};
 use crate::organisms::{dependency_banner, dependency_detail_pane};
@@ -64,16 +60,12 @@ impl RepositoryView {
         let reading =
             self.runtime.dependency_summary(self.path.clone(), load.head, load.base, load.paths);
         let generation = load.generation;
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_DEPENDENCIES, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_dependencies(slot, generation, outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_DEPENDENCIES,
+            reading,
+            cx,
+            move |view, outcome, cx| view.apply_dependencies(slot, generation, outcome, cx),
+        );
     }
 
     fn apply_dependencies(
@@ -225,17 +217,9 @@ impl RepositoryView {
             copy::JOB_LOADING_DEPENDENCY_DETAIL
         };
         let generation = load.generation;
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.apply_dependency_detail(slot, &manifest, generation, scan, outcome, cx)
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
+            view.apply_dependency_detail(slot, &manifest, generation, scan, outcome, cx)
+        });
     }
 
     fn apply_dependency_detail(
@@ -263,16 +247,12 @@ impl RepositoryView {
 
     fn sync_dependency_corpus(&mut self, cx: &mut Context<Self>) {
         let syncing = self.runtime.dependency_sync_corpus();
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_SYNCING_ADVISORY_CORPUS, syncing, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_corpus_sync(outcome, cx));
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_SYNCING_ADVISORY_CORPUS,
+            syncing,
+            cx,
+            move |view, outcome, cx| view.apply_corpus_sync(outcome, cx),
+        );
     }
 
     fn apply_corpus_sync(

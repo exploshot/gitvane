@@ -122,24 +122,16 @@ impl RepositoryView {
         apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
         cx: &mut Context<Self>,
     ) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(value) => match apply(&mut view.settings, value) {
-                            Ok(()) => view.report_unreadable_grants(cx),
-                            Err(error) => view.report_operation_error(failure, &error, cx),
-                        },
-                        Err(error) => view.report_operation_error(failure, &error, cx),
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(job, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(value) => match apply(&mut view.settings, value) {
+                    Ok(()) => view.report_unreadable_grants(cx),
+                    Err(error) => view.report_operation_error(failure, &error, cx),
+                },
+                Err(error) => view.report_operation_error(failure, &error, cx),
             }
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     fn report_unreadable_grants(&mut self, cx: &mut Context<Self>) {
@@ -158,23 +150,13 @@ impl RepositoryView {
 
     fn spawn_grant_revocation(&mut self, identity: String, cx: &mut Context<Self>) {
         let revoking = self.runtime.revoke_repository_grant(identity);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_REVOKING_GRANT, revoking, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(_) => view.load_grants(cx),
-                        Err(error) => {
-                            view.report_operation_error(copy::GRANT_REVOKE_FAILED, &error, cx)
-                        }
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(copy::JOB_REVOKING_GRANT, revoking, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(_) => view.load_grants(cx),
+                Err(error) => view.report_operation_error(copy::GRANT_REVOKE_FAILED, &error, cx),
             }
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     pub(super) fn settings_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

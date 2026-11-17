@@ -11,7 +11,7 @@ use super::{DiffSlot, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
-use crate::jobs::{JobCanceller, is_cancelled, track, track_cancellable};
+use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
 use crate::model::{DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice};
 use crate::organisms::{LocalReviewHandler, local_review_panel};
@@ -69,34 +69,26 @@ impl RepositoryView {
         };
         let loading =
             self.runtime.open_local_review(self.path.clone(), LocalPullRequestId::new(id));
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_LOCAL_REVIEW, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(snapshot) => {
-                            if view.local_review.apply(generation, snapshot) {
-                                view.load_local_review_diff(cx);
-                            }
-                        }
-                        Err(error) => {
-                            if view.local_review.fail(generation) {
-                                view.report_operation_error(
-                                    copy::LOCAL_REVIEW_LOAD_FAILED,
-                                    &error,
-                                    cx,
-                                );
-                            }
+        self.spawn_tracked(
+            copy::JOB_LOADING_LOCAL_REVIEW,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(snapshot) => {
+                        if view.local_review.apply(generation, snapshot) {
+                            view.load_local_review_diff(cx);
                         }
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    Err(error) => {
+                        if view.local_review.fail(generation) {
+                            view.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn local_review_action(
@@ -156,36 +148,28 @@ impl RepositoryView {
             return false;
         }
         let running = start(self, draft);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, running, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.local_review.finish_busy();
-                    match outcome {
-                        Ok(projection_failure) => {
-                            if let Some(detail) = projection_failure {
-                                view.messages.update(cx, |messages, cx| {
-                                    messages.push_severity(
-                                        MessageSeverity::Warning,
-                                        copy::LOCAL_REVIEW_PROJECTION_FAILED,
-                                        Some(detail),
-                                        None,
-                                        cx,
-                                    )
-                                });
-                            }
-                            view.reload_repository_pull_requests(cx);
-                        }
-                        Err(error) => view.report_operation_error(failure, &error, cx),
+        self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
+            view.local_review.finish_busy();
+            match outcome {
+                Ok(projection_failure) => {
+                    if let Some(detail) = projection_failure {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(
+                                MessageSeverity::Warning,
+                                copy::LOCAL_REVIEW_PROJECTION_FAILED,
+                                Some(detail),
+                                None,
+                                cx,
+                            )
+                        });
                     }
-                    view.reload_local_review(cx);
-                    cx.notify();
-                });
+                    view.reload_repository_pull_requests(cx);
+                }
+                Err(error) => view.report_operation_error(failure, &error, cx),
             }
-        })
-        .detach();
+            view.reload_local_review(cx);
+            cx.notify();
+        });
         true
     }
 

@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use shared_errors::{Error, Result, StackRejection};
+use shared_errors::{ConflictAgentRefusal, Error, Result, StackRejection};
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackCheckoutRefresh,
     StackDiscoveryState, StackImportOutcome, StackImportPreview, StackListing, StackMergeDetection,
@@ -11,9 +12,11 @@ use shared_types::{
     StackSubmissionReceipt,
 };
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::jobs::MutationInterruption;
 
+use crate::conflict_agent;
 use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
@@ -269,6 +272,35 @@ pub async fn continue_restack(
                 job(),
                 &context,
             )
+        })
+        .await
+}
+
+pub async fn accept_conflict_agent(
+    session: &DashboardSession,
+    path: PathBuf,
+    operation_id: String,
+    branch_name: String,
+    run_id: AgentRunId,
+) -> Result<()> {
+    let scope = session.repository_scope();
+    let repository = ConflictAgentAdmission::new(Arc::clone(&scope), scope.admit(&path)?)?;
+    let store = session.store();
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+            if canonical.to_str() != Some(repository.canonical()?) {
+                return Err(Error::ConflictAgentRefused {
+                    reason: ConflictAgentRefusal::Unavailable,
+                });
+            }
+            crate::stack_journal::block_on(conflict_agent::accept_stored(
+                store.as_ref(),
+                &repository,
+                operation_id,
+                branch_name,
+                run_id,
+                true,
+            ))
         })
         .await
 }

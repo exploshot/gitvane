@@ -292,6 +292,7 @@ pub use stack::{
     StackTitle, StackTrunkRow, StackUpstreamNotice, import_issues, submission_notice,
 };
 pub use stack_lanes::stack_rails;
+pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
 pub use summary::SummaryTabView;
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabModel};

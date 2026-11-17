@@ -7,7 +7,7 @@ use gpui::{
     Stateful, WeakEntity, Window,
 };
 
-use shared_types::{RefKind, StackDiscoveryState};
+use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
@@ -162,6 +162,8 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::ResolveWithAgent => self.run_stack(self.stack.conflict_agent_plan(), cx),
+            StackAction::AcceptAgentProposal => self.run_stack(self.stack.accept_agent_plan(), cx),
+            StackAction::RejectAgentProposal => self.run_stack(self.stack.reject_agent_plan(), cx),
             StackAction::ResolveBranch(index) => match self.stack.resolve_branch(index) {
                 Ok(path) => self.open_conflicts(ConflictScope::Worktree(path), cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -293,12 +295,92 @@ impl RepositoryView {
                             for detail in view.stack.take_failures() {
                                 view.warn(copy::STACK_OPERATION_FAILED_LINE, Some(detail), cx);
                             }
+                            if let Some(target) = view.stack.pending_agent_probe() {
+                                view.probe_conflict_agent(generation, target, cx);
+                            }
                             if available && !view.stack.imports_detected() {
                                 view.load_stack_imports(generation, cx);
                             }
                         }
                         Err(error) => {
                             view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn probe_conflict_agent(
+        &mut self,
+        generation: u64,
+        target: (String, String),
+        cx: &mut Context<Self>,
+    ) {
+        let (operation_id, branch_name) = target;
+        let reading =
+            self.runtime.read_conflict_agent(self.path.clone(), operation_id, branch_name);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_CHECKING_CONFLICT_AGENT, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if !view.stack.admits(generation) {
+                        return;
+                    }
+                    match outcome {
+                        Ok(readout) => {
+                            let pending =
+                                view.stack.set_conflict_agent(readout.lane, readout.draft);
+                            if let Some(run_id) = pending {
+                                view.follow_conflict_agent(run_id, cx);
+                            }
+                        }
+                        Err(error) => {
+                            view.report_operation_error(
+                                copy::STACK_CONFLICT_AGENT_CHECK_FAILED,
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn follow_conflict_agent(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        let (operation_id, branch_name) = match self.stack.conflict_agent_target() {
+            Ok(target) => target,
+            Err(refusal) => return self.refuse_management(refusal.line(), cx),
+        };
+        let following = self.runtime.follow_conflict_agent(
+            self.path.clone(),
+            operation_id,
+            branch_name,
+            run_id,
+        );
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_FOLLOWING_CONFLICT_AGENT, following, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(proposal) => view.stack.set_agent_proposal(run_id, proposal),
+                        Err(error) => {
+                            view.report_operation_error(
+                                copy::STACK_CONFLICT_AGENT_RUN_FAILED,
+                                &error,
+                                cx,
+                            );
                         }
                     }
                     cx.notify();
@@ -375,8 +457,17 @@ impl RepositoryView {
                                 view.warn(copy::STACK_OPEN_PR_FAILED, None, cx);
                             }
                         }
-                        Ok(StackOutcome::ConflictAgentStarted) => {
+                        Ok(StackOutcome::ConflictAgentStarted(run_id)) => {
                             view.announce(copy::STACK_CONFLICT_AGENT_STARTED, cx);
+                            match view.stack.track_agent_run(run_id) {
+                                Ok(()) => view.follow_conflict_agent(run_id, cx),
+                                Err(refusal) => view.refuse_management(refusal.line(), cx),
+                            }
+                        }
+                        Ok(StackOutcome::ConflictAgentSettled) => {
+                            view.stack.forget_agent_run();
+                            view.announce(copy::STACK_DONE, cx);
+                            view.reload(cx);
                         }
                         Ok(StackOutcome::Done) => {
                             view.announce(copy::STACK_DONE, cx);

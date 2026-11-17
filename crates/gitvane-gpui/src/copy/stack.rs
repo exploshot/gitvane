@@ -509,6 +509,24 @@ pub const STACK_ACTION_CLEAN_UP: &str = "Clean up";
 pub const STACK_ACTION_SELECT_PAUSE: &str = "Select";
 pub const STACK_ACTION_RESOLVE: &str = "Resolve conflicts";
 pub const STACK_ACTION_RESOLVE_WITH_AGENT: &str = "Resolve with agent";
+pub const STACK_ACTION_ACCEPT_PROPOSAL: &str = "Accept proposal";
+pub const STACK_ACTION_REJECT_PROPOSAL: &str = "Reject proposal";
+pub const STACK_CONFLICT_AGENT_ENTRY: &str = "Conflict agent";
+pub const STACK_CONFLICT_AGENT_UNAVAILABLE: &str =
+    "No signed-in model account is eligible to run the conflict agent.";
+pub const STACK_CONFLICT_AGENT_RUNNING: &str = "The agent is resolving this conflict.";
+pub const STACK_AGENT_PROPOSAL: &str = "Agent proposal";
+pub const STACK_AGENT_OURS: &str = "keep ours";
+pub const STACK_AGENT_THEIRS: &str = "keep theirs";
+pub const STACK_REFUSAL_NO_AGENT_PROPOSAL: &str = "The agent has not proposed a resolution yet";
+pub const JOB_CHECKING_CONFLICT_AGENT: &str = "Checking the conflict agent";
+pub const JOB_FOLLOWING_CONFLICT_AGENT: &str = "Conflict agent resolving";
+pub const JOB_ACCEPTING_AGENT_PROPOSAL: &str = "Applying the agent proposal";
+pub const JOB_REJECTING_AGENT_PROPOSAL: &str = "Discarding the agent proposal";
+pub const STACK_CONFLICT_AGENT_CHECK_FAILED: &str = "Could not check the conflict agent";
+pub const STACK_CONFLICT_AGENT_RUN_FAILED: &str = "The conflict agent did not finish";
+pub const STACK_AGENT_ACCEPT_FAILED: &str = "Could not apply the agent proposal";
+pub const STACK_AGENT_REJECT_FAILED: &str = "Could not discard the agent proposal";
 pub const STACK_REFUSAL_NO_WORKTREE: &str = "The paused branch has no usable worktree";
 pub const STACK_PAUSE_DIVERGED_EXPLAINER: &str = "The original merge deliberately left this content out. Restore the exclusion here before continuing, or continue to accept the rebuilt merge.";
 pub const STACK_PAUSE_SELECTED_MARK: &str = "› ";
@@ -693,6 +711,14 @@ pub fn stack_merge_summary(kind: &str, matched: usize, unmatched: usize) -> Stri
     format!(
         "Merge kind: {kind}{STACK_DETAIL_SEPARATOR}{matched} matched{STACK_DETAIL_SEPARATOR}{unmatched} unmatched"
     )
+}
+
+pub fn stack_agent_resolution(path: &str, choice: &str) -> String {
+    format!("{path}: {choice}")
+}
+
+pub fn stack_agent_merged(path: &str, bytes: usize) -> String {
+    format!("{path}: merged content, {bytes} bytes")
 }
 
 pub fn stack_pause_diverged_detail(paths: &str) -> String {

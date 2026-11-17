@@ -1,10 +1,74 @@
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::{
-    StackOperation, StackPause, StackResolutionTier, StackStepAction, StackStepState,
+    ConflictAgentProposal, ConflictResolution, ConflictResolutionChoice, StackOperation,
+    StackPause, StackResolutionTier, StackStepAction, StackStepState,
 };
 
 use crate::copy;
 use crate::model::short_oid;
 use crate::model::stack::{StackAction, StackEntry, paused_pauses};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentLane {
+    #[default]
+    Unknown,
+    Withheld,
+    Offered,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentTrack {
+    pub operation_id: String,
+    pub branch_name: String,
+    pub run_id: AgentRunId,
+    pub proposal: Option<ConflictAgentProposal>,
+}
+
+fn resolution_line(resolution: &ConflictResolution) -> String {
+    match &resolution.choice {
+        ConflictResolutionChoice::Ours => {
+            copy::stack_agent_resolution(&resolution.path, copy::STACK_AGENT_OURS)
+        }
+        ConflictResolutionChoice::Theirs => {
+            copy::stack_agent_resolution(&resolution.path, copy::STACK_AGENT_THEIRS)
+        }
+        ConflictResolutionChoice::Merged { content } => {
+            copy::stack_agent_merged(&resolution.path, content.len())
+        }
+    }
+}
+
+pub fn agent_entries(lane: AgentLane, track: Option<&AgentTrack>) -> Vec<StackEntry> {
+    let entry = |detail: String, actions: Vec<(StackAction, &'static str)>| StackEntry {
+        label: copy::STACK_CONFLICT_AGENT_ENTRY.to_owned(),
+        detail,
+        actions,
+    };
+    match (track, lane) {
+        (Some(AgentTrack { proposal: Some(proposal), .. }), _) => vec![StackEntry {
+            label: copy::STACK_AGENT_PROPOSAL.to_owned(),
+            detail: proposal
+                .resolutions
+                .iter()
+                .map(resolution_line)
+                .collect::<Vec<_>>()
+                .join(copy::STACK_DETAIL_SEPARATOR),
+            actions: vec![
+                (StackAction::AcceptAgentProposal, copy::STACK_ACTION_ACCEPT_PROPOSAL),
+                (StackAction::RejectAgentProposal, copy::STACK_ACTION_REJECT_PROPOSAL),
+            ],
+        }],
+        (Some(_), _) => vec![entry(copy::STACK_CONFLICT_AGENT_RUNNING.to_owned(), Vec::new())],
+        (None, AgentLane::Offered) => vec![entry(
+            String::new(),
+            vec![(StackAction::ResolveWithAgent, copy::STACK_ACTION_RESOLVE_WITH_AGENT)],
+        )],
+        (None, AgentLane::Withheld) => {
+            vec![entry(copy::STACK_CONFLICT_AGENT_UNAVAILABLE.to_owned(), Vec::new())]
+        }
+        (None, AgentLane::Unknown) => Vec::new(),
+    }
+}
 
 pub fn selected_pause<'a>(
     operation: &'a StackOperation,
@@ -62,10 +126,7 @@ pub fn pause_detail(
     let mut entries = vec![StackEntry {
         label: copy::STACK_PAUSE_WORKTREE.to_owned(),
         detail: pause.worktree_path.clone(),
-        actions: vec![
-            (StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE),
-            (StackAction::ResolveWithAgent, copy::STACK_ACTION_RESOLVE_WITH_AGENT),
-        ],
+        actions: vec![(StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE)],
     }];
     entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED, &pause.conflicted_paths));
     entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED, &pause.diverged_paths).map(

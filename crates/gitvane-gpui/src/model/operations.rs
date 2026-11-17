@@ -586,7 +586,9 @@ pub fn finish_plan(
 pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, OperationRefusal> {
     let resolutions = conflicts.resolutions()?;
     let operations = match conflicts.scope() {
-        ConflictScope::Repository => vec![MutationOperation::ResolveConflicts { resolutions }],
+        ConflictScope::Repository | ConflictScope::Worktree(_) => {
+            vec![MutationOperation::ResolveConflicts { resolutions }]
+        }
         ConflictScope::Session(session) => {
             if session.unavailable_reason.is_some() {
                 return Err(OperationRefusal::SessionUnavailable);

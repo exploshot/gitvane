@@ -36,6 +36,7 @@ pub struct StackPanelData {
     pub listing: StackListing,
     pub operations: Vec<StackOperation>,
     pub recoverable_operations: Vec<StackOperation>,
+    pub latest_operation: Option<StackOperation>,
     pub selected: Option<Stack>,
     pub summaries: Vec<StackBranchSummary>,
     pub reconciliations: Vec<StackReconciliation>,
@@ -81,6 +82,27 @@ async fn read_recoverable_operations(
         .collect())
 }
 
+async fn read_latest_operation(
+    store: &store::SqlStore,
+    identity: PathBuf,
+    stack_id: &str,
+) -> Result<Option<StackOperation>> {
+    let repository_identity = stack_commands::path_to_utf8_owned(&identity)?;
+    let ids =
+        store.list_stack_operation_ids_for_stack(stack_id.to_owned(), repository_identity).await?;
+    match ids.first() {
+        Some(id) => stack_commands::get_stack_operation_impl(
+            &STACK_SERVICES,
+            store,
+            identity,
+            id.as_str().to_owned(),
+        )
+        .await
+        .map(Some),
+        None => Ok(None),
+    }
+}
+
 pub async fn read_stack_panel(
     session: &DashboardSession,
     path: PathBuf,
@@ -122,12 +144,15 @@ pub async fn read_stack_panel(
             listing,
             operations,
             recoverable_operations,
+            latest_operation: None,
             selected: None,
             summaries: Vec::new(),
             reconciliations: Vec::new(),
             restore_points,
         });
     };
+    let latest_operation =
+        read_latest_operation(&store, identity.clone(), selected.id.as_str()).await?;
     let reading = selected.clone();
     let reading_store = std::sync::Arc::clone(&store);
     let (mut summaries, reconciliations, restore_points) =
@@ -153,6 +178,7 @@ pub async fn read_stack_panel(
         listing,
         operations,
         recoverable_operations,
+        latest_operation,
         selected: Some(selected),
         summaries,
         reconciliations,

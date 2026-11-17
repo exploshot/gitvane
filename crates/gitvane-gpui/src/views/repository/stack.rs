@@ -17,7 +17,7 @@ use crate::jobs::track;
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    StackAction, StackField, StackOutcome, StackPlan, StackRefusal, import_issues,
+    ConflictScope, StackAction, StackField, StackOutcome, StackPlan, StackRefusal, import_issues,
     submission_notice,
 };
 use crate::organisms::{StackHandler, stack_panel};
@@ -148,6 +148,10 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
+            StackAction::OpenResolver => match self.stack.resolver_path() {
+                Ok(path) => self.open_conflicts(ConflictScope::Worktree(path), cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             StackAction::Restore(index) => {
                 if let Err(refusal) = self.stack.request_restore(index) {
                     self.refuse_management(refusal.line(), cx);

@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -195,7 +196,14 @@ impl RepositoryView {
             }
             OperationAction::SubmitConflicts => {
                 let plan = self.operations.conflicts.as_ref().map(submit_plan);
-                self.run_plan(plan, cx);
+                match plan {
+                    Some(Ok(plan)) => {
+                        let path = self.conflict_target();
+                        self.spawn_plan_at(path, plan, cx)
+                    }
+                    Some(Err(refusal)) => self.refuse_operation(refusal, cx),
+                    None => {}
+                }
             }
             OperationAction::CloseConflicts => self.operations.conflicts = None,
             OperationAction::ToggleStepMenu(index) => self.with_rebase(|d| d.toggle_menu(index)),
@@ -348,15 +356,27 @@ impl RepositoryView {
         let conflicts = self.operations.conflicts.as_ref()?;
         match conflicts.scope() {
             ConflictScope::Session(session) => Some(session.request.clone()),
-            ConflictScope::Repository => None,
+            ConflictScope::Repository | ConflictScope::Worktree(_) => None,
+        }
+    }
+
+    fn conflict_target(&self) -> PathBuf {
+        match self.operations.conflicts.as_ref().map(ConflictsModel::scope) {
+            Some(ConflictScope::Worktree(path)) => path.clone(),
+            _ => self.path.clone(),
         }
     }
 
     pub(super) fn spawn_plan(&mut self, plan: OperationPlan, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        self.spawn_plan_at(path, plan, cx);
+    }
+
+    fn spawn_plan_at(&mut self, path: PathBuf, plan: OperationPlan, cx: &mut Context<Self>) {
         let OperationPlan { operations, job, failure } = plan;
         self.release_shown_stash(&operations);
         let request = self.session_request();
-        let working = self.runtime.mutate_all(self.path.clone(), operations);
+        let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         let checkout = job == copy::JOB_CONTEXT_CHECKOUT;
@@ -482,9 +502,10 @@ impl RepositoryView {
         .detach();
     }
 
-    fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
+    pub(super) fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
         let loading = match &scope {
             ConflictScope::Repository => self.runtime.merge_conflicts(self.path.clone()),
+            ConflictScope::Worktree(path) => self.runtime.merge_conflicts(path.clone()),
             ConflictScope::Session(session) => {
                 let session: BranchIntegrationSession = (**session).clone();
                 self.runtime.session_conflicts(self.path.clone(), session)

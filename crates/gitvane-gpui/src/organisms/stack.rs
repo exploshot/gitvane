@@ -5,8 +5,8 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, SurfaceVariant, action_button, action_click,
-    badge, compact_tab, icon_sized, lane_canvas, muted_text, pressable, section_title, surface,
-    text_action,
+    badge, compact_tab, icon_sized, lane_canvas, meta_text, muted_text, pressable, section_title,
+    surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -825,10 +825,9 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
         .items_center()
         .gap_2()
         .text_sm()
-        .child(SharedString::from(row.label.clone()))
+        .child(div().min_w_0().child(SharedString::from(row.label.clone())))
         .child(badge(row.count.clone(), BadgeTone::Neutral))
         .children(row.age.as_ref().map(|age| muted_text(age.clone())))
-        .children(row.pills.iter().map(pill))
         .children(row.actions.iter().map(|(action, label)| {
             text_action(
                 stack_restore_action_id(index, label),
@@ -842,6 +841,14 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
         .flex_col()
         .gap_1()
         .child(header)
+        .children(row.pills.iter().map(|chip| {
+            div()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(chip.tone.color()))
+                .child(SharedString::from(chip.label.clone()))
+        }))
+        .child(meta_text(row.operation.clone()).min_w_0())
         .child(text_action(
             stack_restore_branches_action_id(index, copy::STACK_RESTORE_BRANCHES_SLUG),
             row.disclosure.clone(),

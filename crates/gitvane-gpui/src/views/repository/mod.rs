@@ -4230,7 +4230,7 @@ impl RepositoryView {
                 selected: self.selected.as_deref(),
                 layout: &self.sidebar,
                 scroll: &self.sidebar_scroll,
-                collapsed_sections: &self.collapsed_sections,
+                section_states: &self.section_states,
                 collapsed_folders: &self.collapsed_folders,
                 can_fetch: self.can_fetch_remotes(),
                 can_open_menu: true,

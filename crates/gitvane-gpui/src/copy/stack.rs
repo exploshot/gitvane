@@ -566,7 +566,6 @@ pub const STACK_PROJECTION_TITLE: &str = "Provider projection";
 pub const STACK_PROJECTION_NATIVE: &str = "Native chains";
 pub const STACK_PROJECTION_BASE: &str = "Base chains";
 pub const STACK_PROVIDER_ACTIONS_TITLE: &str = "Provider actions";
-pub const STACK_CHAIN_SEPARATOR: &str = " \u{2192} ";
 const STACK_GRAPH_RESOLVED_NODE: &str = "\u{25cf}";
 const STACK_GRAPH_UNRESOLVED_NODE: &str = "\u{25cb}";
 

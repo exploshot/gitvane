@@ -3448,6 +3448,20 @@ impl RepositoryView {
         self.graph_selected.as_deref()
     }
 
+    pub fn reveal_diagnostic(&self) -> String {
+        format!(
+            "revealing={:?} selected={:?} generation={} origin={} rows={} reload_pending={} in_flight={} status={:?}",
+            self.revealing,
+            self.graph_selected,
+            self.reveal_generation,
+            self.graph.origin(),
+            self.graph.len(),
+            self.graph.reload_pending(),
+            self.graph.in_flight(),
+            self.graph.status(),
+        )
+    }
+
     fn begin_column_drag(&mut self, column: GraphColumn, pointer_x: f32, cx: &mut Context<Self>) {
         self.graph_columns.begin(column, pointer_x);
         cx.notify();

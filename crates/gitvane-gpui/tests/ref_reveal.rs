@@ -236,7 +236,37 @@ impl Mounted<'_> {
             }
             sleep(READY_POLL_INTERVAL);
         }
-        panic!("{what}");
+        let diagnostic = self.diagnostic();
+        panic!("{what}\n{diagnostic}");
+    }
+
+    fn diagnostic(&mut self) -> String {
+        let messages = self.messages.read_with(&*self.cx, |messages, _| {
+            messages
+                .entries()
+                .iter()
+                .map(|message| {
+                    format!("  [{:?}] {} | {:?}", message.severity, message.summary, message.detail)
+                })
+                .collect::<Vec<_>>()
+        });
+        let jobs = self.jobs.read_with(&*self.cx, |jobs, _| {
+            jobs.running()
+                .chain(jobs.queued())
+                .map(|job| format!("  {} {:?}", job.label, job.stage))
+                .collect::<Vec<_>>()
+        });
+        let view = self.shell.read_with(&*self.cx, |shell, cx| {
+            shell.repository_view().map(|view| view.read(cx).reveal_diagnostic())
+        });
+        format!(
+            "view: {}\nmessages ({}):\n{}\njobs ({}):\n{}",
+            view.unwrap_or_else(|| "no repository view".to_owned()),
+            messages.len(),
+            messages.join("\n"),
+            jobs.len(),
+            jobs.join("\n"),
+        )
     }
 
     fn has_ref(&mut self, prefix: &str, label: &str) -> bool {

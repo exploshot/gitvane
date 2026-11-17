@@ -187,6 +187,10 @@ impl CommitCard {
         Some(CardTimer { epoch: self.epoch, delay_ms, show: entered })
     }
 
+    pub fn confirms(&self, timer: CardTimer) -> bool {
+        timer.epoch == self.epoch
+    }
+
     pub fn settle(&mut self, timer: CardTimer, sha: String) {
         if timer.epoch != self.epoch {
             return;

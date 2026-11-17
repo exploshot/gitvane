@@ -75,9 +75,9 @@ use crate::model::{
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
-    InsightsToggleAction, IssueOpen, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel,
-    centre_bar, centre_tab, choice_row, dropdown_host, file_selector, hunk_actions, menu_row,
-    segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
+    InsightsToggleAction, IssueHover, IssueOpen, RowContext, Segment, Switcher, SwitcherChoice,
+    SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host, file_selector, hunk_actions,
+    menu_row, segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
@@ -4191,6 +4191,12 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_issue_card(key, pointer, cx));
             })
         };
+        let on_issue_hover: IssueHover = {
+            let entity = entity.clone();
+            Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_issue_pill(key, entered, pointer, cx));
+            })
+        };
         let on_card_hover: CardHover = {
             let entity = entity.clone();
             Rc::new(move |sha: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
@@ -4266,6 +4272,7 @@ impl RepositoryView {
                 on_card: &on_card_hover,
                 on_copy: &on_card_copy,
                 on_issue: &on_issue,
+                on_issue_hover: &on_issue_hover,
                 on_act: &on_ref_act,
                 on_focus: &on_commit_focus,
                 on_reorder: &on_commit_reorder,

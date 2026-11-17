@@ -9,6 +9,7 @@ use gpui::{
 use crate::theme;
 
 pub type IssueOpen = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
+pub type IssueHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
 
 pub fn issue_ranges<'a>(
     text: &'a str,

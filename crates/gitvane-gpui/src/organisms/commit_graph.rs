@@ -21,7 +21,7 @@ use crate::model::{
 };
 use crate::molecules::{
     ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
-    HashAction, InsightsToggle, IssueOpen, UncommittedRowHandlers, UncommittedRowState,
+    HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers, UncommittedRowState,
     commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host,
     issue_hovercard, ref_menu_row, searched_empty_state, uncommitted_row,
 };
@@ -83,6 +83,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_card: &'a CardHover,
     pub on_copy: &'a HashAction,
     pub on_issue: &'a IssueOpen,
+    pub on_issue_hover: &'a IssueHover,
     pub on_act: &'a RefAct,
     pub on_focus: &'a CommitFocus,
     pub on_reorder: &'a CommitReorder,
@@ -128,6 +129,7 @@ fn card_panel(
         issue_binding: props.issue_binding,
         on_copy: handlers.on_copy,
         on_issue: handlers.on_issue,
+        on_issue_hover: handlers.on_issue_hover,
         on_hover: Box::new(move |hovered, window, cx| {
             hover(&sha, *hovered, window.mouse_position(), cx)
         }),

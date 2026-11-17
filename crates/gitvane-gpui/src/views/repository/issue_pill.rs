@@ -1,5 +1,7 @@
 use gitvane_core::issue_references::parse_issue_references;
-use gpui::{Context, Pixels, Point};
+use std::time::Duration;
+
+use gpui::{AsyncApp, Context, Pixels, Point, WeakEntity};
 use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
@@ -15,9 +17,7 @@ impl RepositoryView {
     ) {
         self.card.dismiss();
         self.pill_card.dismiss();
-        let provider = parse_issue_references(key).into_iter().find_map(|reference| {
-            reference.provider_number().map(|number| (number, reference.is_merge_request()))
-        });
+        let provider = provider_reference(key);
         if let Some((number, merge_request)) = provider {
             self.open_provider_reference(number, merge_request, cx);
             return;
@@ -45,6 +45,34 @@ impl RepositoryView {
             },
         );
         cx.notify();
+    }
+
+    pub(super) fn hover_issue_pill(
+        &mut self,
+        key: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(timer) = self.pill_card.hover(key, entered) else {
+            return;
+        };
+        if !entered || is_provider_reference(key) {
+            return;
+        }
+        let key = key.to_owned();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(Duration::from_millis(timer.delay_ms)).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                if view.pill_card.confirms(timer) {
+                    view.open_issue_card(&key, pointer, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn open_provider_reference(
@@ -78,6 +106,16 @@ impl RepositoryView {
         view.branches = self.issues.branches_mentioning(&issue.issue_id);
         Some((view, issue))
     }
+}
+
+fn provider_reference(key: &str) -> Option<(u64, bool)> {
+    parse_issue_references(key).into_iter().find_map(|reference| {
+        reference.provider_number().map(|number| (number, reference.is_merge_request()))
+    })
+}
+
+fn is_provider_reference(key: &str) -> bool {
+    provider_reference(key).is_some()
 }
 
 fn refusal_line(outcome: &TrackerIssueOutcome) -> &'static str {

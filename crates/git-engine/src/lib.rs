@@ -36,6 +36,7 @@ mod graph_pages;
 pub mod history_blob_headers;
 mod history_edit;
 pub mod history_purge;
+mod history_reorder;
 mod history_search;
 mod image_blob;
 mod incremental_graph_layout;
@@ -180,6 +181,7 @@ pub use graph_pages::{
     render_graph_page_with_input_state, render_stock_log,
 };
 pub use history_edit::{apply_history_edit, preview_drop_commit};
+pub use history_reorder::history_reorder_preflight;
 pub use history_search::{
     MAX_HISTORY_SEARCH_COMMITS, MAX_HISTORY_SEARCH_HITS, MAX_HISTORY_SEARCH_SUMMARY_CHARS,
     search_history,

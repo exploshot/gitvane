@@ -96,6 +96,7 @@ pub enum ContextTarget {
         index: usize,
         path: String,
     },
+    ReviewFile(String),
     Issue(IssueTarget),
     Worktree {
         index: usize,
@@ -510,6 +511,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::Tag(_) => &[&[&[C::DeleteTag], &[C::CopyName]]],
         ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
         ContextTarget::File { .. } => FILE_GROUPS,
+        ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
         ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
         ContextTarget::Commit { .. } => &[COMMIT_GROUPS],
         ContextTarget::WorkingFile { .. } => &[WORKING_FILE_GROUPS],
@@ -726,7 +728,7 @@ fn effect_on_mainline(
         (ContextTarget::File { path, .. }, C::RevealFile) => {
             Ok(ContextEffect::RevealWorkingFile(path.clone()))
         }
-        (ContextTarget::File { path, .. }, C::PurgeHistory) => {
+        (ContextTarget::File { path, .. } | ContextTarget::ReviewFile(path), C::PurgeHistory) => {
             Ok(ContextEffect::PurgeFromHistory(path.clone()))
         }
         (ContextTarget::Branch(branch, _), C::Merge) => {
@@ -1062,6 +1064,7 @@ fn subject(target: &ContextTarget) -> Option<String> {
         }
         ContextTarget::WorkingFile { path, .. }
         | ContextTarget::File { path, .. }
+        | ContextTarget::ReviewFile(path)
         | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
         ContextTarget::Header { .. } => return None,

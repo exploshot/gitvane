@@ -86,7 +86,7 @@ pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{empty_state, icon_empty_state, searched_empty_state};
-pub use file_selector::file_selector;
+pub use file_selector::{RowContext, file_selector};
 pub use graph_column_header::{
     ColumnDragStart, InsightsToggle, InsightsToggleAction, graph_column_header,
 };

@@ -75,23 +75,23 @@ use crate::model::{
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
-    InsightsToggleAction, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab,
-    choice_row, dropdown_host, file_selector, hunk_actions, menu_row, segmented_control,
-    switcher_button, switcher_dropdown, switcher_item_id,
+    InsightsToggleAction, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar,
+    centre_tab, choice_row, dropdown_host, file_selector, hunk_actions, menu_row,
+    segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
     AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers, CommandPanelState,
     CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers,
     CommitSelect, CompareRun, ComposerHandlers, DependencyLens, DetailActions, DetailIntent,
-    DiffViewer, FileAction, FileContext, FocusAction, GraphInsightsProps, HunkAction,
-    InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler, PreviewDiff,
-    RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
-    SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
-    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel, commit_composer,
-    commit_detail, commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation,
-    diff_viewer, inspector_panel, modal_frame, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, submodule_inspector, working_tree,
+    DiffViewer, FileAction, FocusAction, GraphInsightsProps, HunkAction, InsightsClear,
+    IntentAction, LayoutAction, LineAction, MenuHandler, PreviewDiff, RecoveryHandlers,
+    RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SidebarNavigation,
+    SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
+    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
+    modal_frame, repository_recovery, repository_sidebar, repository_toolbar_actions,
+    source_editor, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -1546,6 +1546,7 @@ impl RepositoryView {
                 compare_file_id,
                 std::convert::identity,
                 &on_select,
+                None,
             ))
     }
 
@@ -4355,7 +4356,7 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.select_file(index, cx));
             })
         };
-        let on_file_context: FileContext = {
+        let on_file_context: RowContext = {
             let entity = entity.clone();
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
                 entity.update(cx, |view, cx| view.open_file_menu(index, position, cx));

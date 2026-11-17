@@ -338,6 +338,20 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
     }
 
+    pub(super) fn open_review_file_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self
+            .review_diff
+            .new_path(index)
+            .map(|path| ContextTarget::ReviewFile(path.to_owned()))
+            .ok_or(copy::REFUSAL_TARGET_CHANGED);
+        self.open_context_menu(target, position, cx);
+    }
+
     pub(super) fn open_issue_menu(
         &mut self,
         index: usize,

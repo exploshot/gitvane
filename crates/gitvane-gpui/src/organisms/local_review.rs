@@ -22,8 +22,8 @@ use crate::model::{
     ThreadCommentView, ThreadView,
 };
 use crate::molecules::{
-    CentreTabView, FIELD_MIN_HEIGHT_PX, centre_tab, file_selector, labeled_input, panel_frame,
-    tab_track,
+    CentreTabView, FIELD_MIN_HEIGHT_PX, RowContext, centre_tab, file_selector, labeled_input,
+    panel_frame, tab_track,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -89,7 +89,11 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
         .children(view.comments.iter().map(comment))
 }
 
-fn files(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+fn files(
+    view: &LocalReviewView<'_>,
+    on_action: &LocalReviewHandler,
+    on_file_context: &RowContext,
+) -> Div {
     div()
         .flex()
         .flex_col()
@@ -123,6 +127,7 @@ fn files(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
                 local_review_file_id,
                 LocalReviewAction::SelectFile,
                 on_action,
+                Some(on_file_context),
             )
         }))
 }
@@ -437,9 +442,13 @@ fn tabs(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
     )
 }
 
-fn tab_body(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+fn tab_body(
+    view: &LocalReviewView<'_>,
+    on_action: &LocalReviewHandler,
+    on_file_context: &RowContext,
+) -> Div {
     match view.tab {
-        LocalReviewTab::Files => files(view, on_action),
+        LocalReviewTab::Files => files(view, on_action, on_file_context),
         LocalReviewTab::Comments => comments(view, on_action),
         LocalReviewTab::Agent => div()
             .flex()
@@ -451,7 +460,11 @@ fn tab_body(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
     }
 }
 
-pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+pub fn local_review_panel(
+    view: &LocalReviewView<'_>,
+    on_action: &LocalReviewHandler,
+    on_file_context: &RowContext,
+) -> Div {
     panel_frame(LOCAL_REVIEW_PANEL_SELECTOR)
         .child(
             div()
@@ -475,5 +488,5 @@ pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHan
         .child(button_row(vec![advance_button()], view.busy, on_action))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
         .child(tabs(view, on_action))
-        .child(tab_body(view, on_action))
+        .child(tab_body(view, on_action, on_file_context))
 }

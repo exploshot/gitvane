@@ -60,7 +60,7 @@ pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
-    CommitDetail, DetailActions, DetailIntent, FileAction, FileContext, IntentAction, PreviewDiff,
+    CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, PreviewDiff,
     commit_detail, inspector_panel,
 };
 pub use commit_graph::{

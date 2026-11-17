@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
-    SharedString, div, px, rgb,
+    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, ScrollHandle, SharedString, div,
+    px, rgb,
 };
 
 use crate::atoms::{
@@ -23,14 +23,14 @@ use crate::model::{
     InspectionStatus, Preview, SplitLayout, Unavailable,
 };
 use crate::molecules::{
-    CommitHeaderProps, HashAction, InspectionRowHandlers, changed_file_row, commit_header,
-    directory_row, empty_state, inspection_row, panel_header, stat_summary, untitled_panel_header,
+    CommitHeaderProps, HashAction, InspectionRowHandlers, RowContext, changed_file_row,
+    commit_header, directory_row, empty_state, inspection_row, panel_header, stat_summary,
+    untitled_panel_header,
 };
 use crate::organisms::diff_viewer::{DiffViewer, LayoutAction, diff_viewer};
 use crate::theme;
 
 pub type FileAction = Rc<dyn Fn(usize, &mut App)>;
-pub type FileContext = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailIntent {
@@ -49,7 +49,7 @@ pub type IntentAction = Rc<dyn Fn(DetailIntent, &mut App)>;
 
 pub struct DetailActions {
     pub on_file: FileAction,
-    pub on_file_context: FileContext,
+    pub on_file_context: RowContext,
     pub on_intent: IntentAction,
 }
 

@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AsyncApp, Context, Div, KeyDownEvent, ParentElement, SharedString, Styled, WeakEntity,
-    Window, div, px,
+    App, AsyncApp, Context, Div, KeyDownEvent, ParentElement, Pixels, Point, SharedString, Styled,
+    WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::{BranchRef, LocalPullRequestId};
@@ -14,6 +14,7 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
 use crate::model::{DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice};
+use crate::molecules::RowContext;
 use crate::organisms::{LocalReviewHandler, local_review_panel};
 use crate::runtime::RuntimeFuture;
 
@@ -335,7 +336,12 @@ impl RepositoryView {
         let files = (self.review_diff.status() == DiffStatus::Ready)
             .then(|| self.review_diff.file_titles().cloned().collect());
         let view = self.local_review.view(files, self.review_diff.layout())?;
-        Some(local_review_panel(&view, &self.local_review_handler(cx)))
+        let entity = cx.entity();
+        let on_file_context: RowContext =
+            Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_review_file_menu(index, position, cx))
+            });
+        Some(local_review_panel(&view, &self.local_review_handler(cx), &on_file_context))
     }
 
     fn local_review_handler(&self, cx: &mut Context<Self>) -> LocalReviewHandler {

@@ -47,6 +47,7 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
+use crate::model::preview_files;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
@@ -59,7 +60,7 @@ use crate::model::{
     InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect,
     LoadGate, LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction,
     MenuChoice, MenuHighlight, OperationAction, OperationsModel, PageEffect, PageRequest,
-    PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
+    PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
     RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
     RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
     RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks,
@@ -82,11 +83,11 @@ use crate::organisms::{
     CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers,
     CommitSelect, CompareRun, ComposerHandlers, DependencyLens, DetailActions, DetailIntent,
     DiffViewer, FileAction, FileContext, FocusAction, GraphInsightsProps, HunkAction,
-    InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler, RecoveryHandlers,
-    RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction,
-    SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler, PreviewDiff,
+    RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
+    SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
+    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
     commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
     modal_frame, repository_recovery, repository_sidebar, repository_toolbar_actions,
     source_editor, submodule_inspector, working_tree,
@@ -277,6 +278,9 @@ pub struct RepositoryView {
     diff_pane_touched: bool,
     diff_pane_save: Rc<Cell<diff_pane::DiffPaneSave>>,
     diff_close_focus: FocusHandle,
+    preview: DiffModel,
+    preview_scroll: ScrollHandle,
+    preview_close_focus: FocusHandle,
     diff_focused: bool,
     diff_closed: bool,
     drag: Option<SplitDrag>,
@@ -458,6 +462,9 @@ impl RepositoryView {
             diff_pane_touched: false,
             diff_pane_save: Rc::default(),
             diff_close_focus: cx.focus_handle().tab_stop(true),
+            preview: DiffModel::default(),
+            preview_scroll: ScrollHandle::new(),
+            preview_close_focus: cx.focus_handle().tab_stop(true),
             diff_focused: false,
             diff_closed: false,
             drag: None,
@@ -1594,6 +1601,7 @@ impl RepositoryView {
         revision: String,
         cx: &mut Context<Self>,
     ) {
+        self.preview.reset();
         let request = self.detail.inspection_mut().begin(mode, path, revision);
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
@@ -1602,6 +1610,44 @@ impl RepositoryView {
             view.apply_inspection(generation, outcome, cx)
         });
         cx.notify();
+    }
+
+    fn load_preview(
+        &mut self,
+        sha: String,
+        parent: Option<String>,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.preview.begin(&path);
+        let loading =
+            self.runtime.commit_diff(self.path.clone(), sha, parent.into_iter().collect());
+        self.spawn_tracked(copy::JOB_LOADING_DIFF, loading, cx, move |view, outcome, cx| {
+            let outcome = outcome.map(|files| preview_files(files, &path));
+            match view.preview.apply(generation, outcome) {
+                DiffEffect::Applied => view.load_preview_images(generation, cx),
+                DiffEffect::Failed(detail) => view.messages.update(cx, |messages, cx| {
+                    messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)
+                }),
+                DiffEffect::Stale => {}
+            }
+        });
+        cx.notify();
+    }
+
+    fn load_preview_images(&mut self, generation: u64, cx: &mut Context<Self>) {
+        for oid in self.preview.pending_images() {
+            let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
+            self.spawn_tracked(copy::JOB_LOADING_IMAGE, loading, cx, move |view, outcome, cx| {
+                if let DiffEffect::Failed(detail) =
+                    view.preview.apply_image(generation, &oid, outcome)
+                {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
+                    });
+                }
+            });
+        }
     }
 
     fn apply_inspection(
@@ -1624,6 +1670,7 @@ impl RepositoryView {
         match intent {
             DetailIntent::Inspect(mode) => self.open_inspection(mode, cx),
             DetailIntent::Close => {
+                self.preview.reset();
                 self.detail.inspection_mut().close();
                 cx.notify();
             }
@@ -1633,12 +1680,16 @@ impl RepositoryView {
                     self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
                 None => {
+                    self.preview.reset();
                     self.detail.inspection_mut().mark_outside_window();
                     cx.notify();
                 }
             },
             DetailIntent::Before(Before { revision, path }) => {
                 self.begin_inspection(InspectionMode::Blame, path, revision, cx)
+            }
+            DetailIntent::Preview(Preview { sha, parent, path }) => {
+                self.load_preview(sha, parent, path, cx)
             }
             DetailIntent::CopyHash(sha) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(sha.clone()));
@@ -4266,6 +4317,43 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.detail_intent(intent, cx));
             })
         };
+        let preview_layout: LayoutAction = {
+            let entity = entity.clone();
+            Rc::new(move |layout: DiffLayout, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.preview.set_layout(layout);
+                    cx.notify();
+                })
+            })
+        };
+        let preview_close: CloseAction = {
+            let entity = entity.clone();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.preview.reset();
+                    cx.notify();
+                })
+            })
+        };
+        let preview_noop: FocusAction = Rc::new(|_| {});
+        let preview_context: GapAction = Rc::new(|_, _, _, _| {});
+        let preview = (self.preview.status() != DiffStatus::Idle).then(|| PreviewDiff {
+            viewer: DiffViewer {
+                model: &self.preview,
+                scroll: &self.preview_scroll,
+                hunk_action: None,
+                line_action: None,
+                focused: false,
+                on_focus: &preview_noop,
+                on_close: &preview_close,
+                close_focus: &self.preview_close_focus,
+                on_edit: None,
+                on_context: &preview_context,
+                on_less_all: &preview_noop,
+                dependencies: None,
+            },
+            on_layout: &preview_layout,
+        });
         let detail = if let Some(inspector) = self.shown_submodule_inspector(data, cx) {
             inspector_panel(&self.inspector, &on_intent, inspector.into_any_element())
         } else if self.centre_tab == CentreTab::Commits && self.selected_worktree().is_some() {
@@ -4282,6 +4370,7 @@ impl RepositoryView {
                     inspection_scroll: &self.inspection_scroll,
                     layout: &self.inspector,
                     issue_prefixes: self.settings.issue_prefixes(),
+                    preview,
                 },
                 &DetailActions { on_file, on_file_context, on_intent },
             )

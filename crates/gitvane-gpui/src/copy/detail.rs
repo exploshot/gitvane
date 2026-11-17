@@ -85,6 +85,9 @@ pub fn inspection_title(mode: &str, path: &str) -> String {
 pub const STATS_UNAVAILABLE: &str = "—";
 pub const STATS_PENDING: &str = "…";
 pub const STATS_BINARY: &str = "bin";
+pub const STATS_PENDING_REASON: &str = "Counting changed lines in the background";
+pub const STATS_UNAVAILABLE_PROVIDER: &str =
+    "The provider did not report line counts for this file";
 
 pub fn stats_truncated(shown: u32, total: u32) -> String {
     format!("Line counts for {shown} of {total} files")

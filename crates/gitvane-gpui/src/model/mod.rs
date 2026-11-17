@@ -169,7 +169,7 @@ pub use insights::{
 };
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
-    InspectionRow, InspectionStatus,
+    InspectionRow, InspectionStatus, Preview, preview_files,
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issues::{

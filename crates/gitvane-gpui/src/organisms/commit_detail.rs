@@ -20,12 +20,13 @@ use crate::element_ids::{
 };
 use crate::model::{
     Before, DetailModel, DetailRow, DetailStatus, InspectionMode, InspectionModel,
-    InspectionStatus, SplitLayout, Unavailable,
+    InspectionStatus, Preview, SplitLayout, Unavailable,
 };
 use crate::molecules::{
     CommitHeaderProps, HashAction, InspectionRowHandlers, changed_file_row, commit_header,
     directory_row, empty_state, inspection_row, panel_header, stat_summary, untitled_panel_header,
 };
+use crate::organisms::diff_viewer::{DiffViewer, LayoutAction, diff_viewer};
 use crate::theme;
 
 pub type FileAction = Rc<dyn Fn(usize, &mut App)>;
@@ -38,6 +39,7 @@ pub enum DetailIntent {
     Navigate(String),
     CopyHash(String),
     Before(Before),
+    Preview(Preview),
     ToggleTree,
     ToggleDirectory(String),
     ToggleInspector,
@@ -57,6 +59,12 @@ pub struct CommitDetail<'a> {
     pub inspection_scroll: &'a ScrollHandle,
     pub layout: &'a SplitLayout,
     pub issue_prefixes: &'a [String],
+    pub preview: Option<PreviewDiff<'a>>,
+}
+
+pub struct PreviewDiff<'a> {
+    pub viewer: DiffViewer<'a>,
+    pub on_layout: &'a LayoutAction,
 }
 
 fn intent_handler(on_intent: &IntentAction, intent: DetailIntent) -> ClickHandler {
@@ -202,6 +210,9 @@ fn inspection_list(
                             .before
                             .clone()
                             .map(|before| intent_handler(on_intent, DetailIntent::Before(before))),
+                        preview: row.preview.clone().map(|preview| {
+                            intent_handler(on_intent, DetailIntent::Preview(preview))
+                        }),
                     };
                     div()
                         .debug_selector(move || inspection_row_selector(index))
@@ -313,6 +324,13 @@ fn files(props: &CommitDetail, actions: &DetailActions) -> Div {
         .min_h_0()
         .child(files_header(props, &actions.on_intent))
         .child(list)
+        .children(props.preview.as_ref().map(|preview| {
+            div()
+                .flex()
+                .flex_none()
+                .h(px(theme::INSPECTION_PREVIEW_HEIGHT_PX))
+                .child(diff_viewer(&preview.viewer, preview.on_layout))
+        }))
 }
 
 pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {

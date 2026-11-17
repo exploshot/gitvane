@@ -572,6 +572,7 @@ impl Render for DetailHost {
                 inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
                 issue_prefixes: &[],
+                preview: None,
             },
             &actions,
         )

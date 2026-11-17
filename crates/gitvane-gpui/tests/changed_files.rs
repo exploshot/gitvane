@@ -101,6 +101,7 @@ impl Render for Host {
                 inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
                 issue_prefixes: &[],
+                preview: None,
             },
             &actions,
         )
@@ -244,6 +245,7 @@ fn mount_row(cx: &mut TestAppContext, stats: FileStats, selected: bool) -> &mut 
             path: SharedString::from("a.rs"),
             status: StatusCode::Modified,
             stats,
+            stats_reason: None,
         },
         selected,
     };

@@ -1452,6 +1452,17 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn worktree_wip_diff(
+        &self,
+        path: PathBuf,
+        target_ref: String,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::WorktreeWipDiff { target_ref }).await?.into_diff()
+        })
+    }
+
     pub fn open_workdir_file(
         &self,
         path: PathBuf,

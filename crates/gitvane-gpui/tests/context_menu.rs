@@ -3,7 +3,8 @@ use std::sync::Arc;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget, HighlightStep,
-    Inspection, Listing, MenuHighlight, OperationRefusal, RepositoryData, effect, items,
+    Inspection, Listing, MenuHighlight, OperationPlan, OperationRefusal, RepositoryData, effect,
+    items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -136,6 +137,13 @@ fn plan_operation(effect: ContextEffect) -> MutationOperation {
     }
 }
 
+fn submitted(menu: &mut ContextMenu) -> OperationPlan {
+    match menu.submit_prompt().expect("effect").expect("some") {
+        ContextEffect::Plan(plan) => plan,
+        other => panic!("expected a plan, got {other:?}"),
+    }
+}
+
 #[test]
 fn ref_targets_resolve_from_sidebar_ids() {
     let data = data();
@@ -233,7 +241,7 @@ fn rename_and_upstream_collect_a_name_before_planning() {
     menu.set_prompt_text("   ".to_owned());
     assert!(matches!(menu.submit_prompt(), Err(OperationRefusal::EmptyName)));
     menu.set_prompt_text("renamed".to_owned());
-    let plan = menu.submit_prompt().expect("plan").expect("some");
+    let plan = submitted(&mut menu);
     assert!(!menu.is_open());
     assert!(matches!(
         &plan.operations[..],
@@ -243,7 +251,7 @@ fn rename_and_upstream_collect_a_name_before_planning() {
     menu.open(feature());
     menu.activate(ContextCommand::SetUpstream, None).expect("prompt");
     menu.set_prompt_text("origin/feature".to_owned());
-    let plan = menu.submit_prompt().expect("plan").expect("some");
+    let plan = submitted(&mut menu);
     assert!(matches!(
         &plan.operations[..],
         [MutationOperation::SetBranchUpstream { request }]
@@ -285,7 +293,7 @@ fn tags_are_created_from_refs_and_commits_and_deleted_by_name() {
     menu.open(feature());
     menu.activate(ContextCommand::CreateTag, None).expect("prompt");
     menu.set_prompt_text("v2".to_owned());
-    let from_branch = menu.submit_prompt().expect("plan").expect("some");
+    let from_branch = submitted(&mut menu);
     assert!(matches!(
         &from_branch.operations[..],
         [MutationOperation::CreateTag { request }]
@@ -326,7 +334,7 @@ fn commit_menu_checks_out_branches_tags_and_copies_the_sha() {
     menu.open(commit(SINGLE_PARENT));
     menu.activate(ContextCommand::CreateBranch, head).expect("prompt");
     menu.set_prompt_text("topic".to_owned());
-    let created = menu.submit_prompt().expect("plan").expect("some");
+    let created = submitted(&mut menu);
     assert!(matches!(
         &created.operations[..],
         [MutationOperation::CreateBranch { request }]
@@ -335,7 +343,7 @@ fn commit_menu_checks_out_branches_tags_and_copies_the_sha() {
     menu.open(commit(SINGLE_PARENT));
     menu.activate(ContextCommand::CreateTag, head).expect("prompt");
     menu.set_prompt_text("release".to_owned());
-    let tagged = menu.submit_prompt().expect("plan").expect("some");
+    let tagged = submitted(&mut menu);
     assert!(matches!(
         &tagged.operations[..],
         [MutationOperation::CreateTag { request }]

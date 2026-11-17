@@ -2,7 +2,7 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
     BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, ContextTargetState, HistoryEdit,
     PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest, StashEntry,
-    TagAnnotation, TagCreateRequest,
+    TagAnnotation, TagCreateRequest, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -30,6 +30,7 @@ const BRANCH_STAGES: &[&str] = &[copy::PROMPT_CREATE_BRANCH];
 const TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG];
 const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
 const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
+const COMPARE_STAGES: &[&str] = &[copy::PROMPT_COMPARE_TARGET];
 const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
 const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
@@ -136,6 +137,9 @@ pub enum ContextCommand {
     OpenWorktreeTab,
     RemoveWorktree,
     RemoveWorktreeWithBranch,
+    LockWorktree,
+    UnlockWorktree,
+    CompareWorktree,
     StageFile,
     UnstageFile,
     IgnoreFile,
@@ -194,6 +198,9 @@ impl ContextCommand {
             Self::OpenWorktreeTab => copy::MENU_OPEN_WORKTREE_TAB,
             Self::RemoveWorktree => copy::MENU_REMOVE_WORKTREE,
             Self::RemoveWorktreeWithBranch => copy::MENU_REMOVE_WORKTREE_WITH_BRANCH,
+            Self::LockWorktree => copy::WORKTREE_LOCK,
+            Self::UnlockWorktree => copy::WORKTREE_UNLOCK,
+            Self::CompareWorktree => copy::MENU_COMPARE_WORKTREE,
             Self::StageFile => copy::MENU_STAGE_FILE,
             Self::UnstageFile => copy::MENU_UNSTAGE_FILE,
             Self::IgnoreFile => copy::MENU_IGNORE_FILE,
@@ -252,6 +259,9 @@ impl ContextCommand {
             Self::OpenWorktreeTab => ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB,
             Self::RemoveWorktree => ids::CONTEXT_SLUG_REMOVE_WORKTREE,
             Self::RemoveWorktreeWithBranch => ids::CONTEXT_SLUG_REMOVE_WORKTREE_WITH_BRANCH,
+            Self::LockWorktree => ids::CONTEXT_SLUG_LOCK_WORKTREE,
+            Self::UnlockWorktree => ids::CONTEXT_SLUG_UNLOCK_WORKTREE,
+            Self::CompareWorktree => ids::CONTEXT_SLUG_COMPARE_WORKTREE,
             Self::StageFile => ids::CONTEXT_SLUG_STAGE_FILE,
             Self::UnstageFile => ids::CONTEXT_SLUG_UNSTAGE_FILE,
             Self::IgnoreFile => ids::CONTEXT_SLUG_IGNORE_FILE,
@@ -303,53 +313,7 @@ impl ContextCommand {
             Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
             Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
             Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
-            Self::Checkout
-            | Self::CheckoutCommit
-            | Self::Merge
-            | Self::Rebase
-            | Self::Rename
-            | Self::SetUpstream
-            | Self::Push
-            | Self::Pull
-            | Self::CreateTag
-            | Self::CreateAnnotatedTag
-            | Self::CreateWorktree
-            | Self::EditMessage
-            | Self::MoveDown
-            | Self::CreateBranch
-            | Self::CopyName
-            | Self::CopySha
-            | Self::ResetSoft
-            | Self::ResetMixed
-            | Self::ApplyStash
-            | Self::PopStash
-            | Self::OpenDiff
-            | Self::CopyPath
-            | Self::OpenDefault
-            | Self::RevealFile
-            | Self::PurgeHistory
-            | Self::OpenIssue
-            | Self::StartWork
-            | Self::CopyKey
-            | Self::SelectCommit
-            | Self::CherryPick
-            | Self::RebaseFromHere
-            | Self::CompareWorkdir
-            | Self::ApplyPatch
-            | Self::PastePatch
-            | Self::StartPullRequest
-            | Self::CreatePatch
-            | Self::InspectWorktree
-            | Self::OpenWorktreeTab
-            | Self::RemoveWorktree
-            | Self::RemoveWorktreeWithBranch
-            | Self::StageFile
-            | Self::UnstageFile
-            | Self::IgnoreFile
-            | Self::OpenSettings
-            | Self::OpenRelease
-            | Self::ManageWorktrees
-            | Self::RefreshSubmodules => None,
+            _ => None,
         }
     }
 
@@ -363,6 +327,7 @@ impl ContextCommand {
             Self::EditMessage => EDIT_MESSAGE_STAGES,
             Self::SetUpstream => UPSTREAM_STAGES,
             Self::PastePatch => PATCH_STAGES,
+            Self::CompareWorktree => COMPARE_STAGES,
             _ => NAME_STAGES,
         }
     }
@@ -389,40 +354,11 @@ impl ContextCommand {
             }
             Self::Merge => Some((copy::JOB_MERGING, copy::MERGE_FAILED)),
             Self::PastePatch => Some((copy::JOB_APPLYING_PATCH, copy::PATCH_APPLY_FAILED)),
-            Self::Rebase
-            | Self::ApplyStash
-            | Self::PopStash
-            | Self::DropStash
-            | Self::Push
-            | Self::Pull
-            | Self::CopyName
-            | Self::CopySha
-            | Self::OpenDiff
-            | Self::CopyPath
-            | Self::OpenDefault
-            | Self::RevealFile
-            | Self::PurgeHistory
-            | Self::OpenIssue
-            | Self::StartWork
-            | Self::CopyKey
-            | Self::SelectCommit
-            | Self::RebaseFromHere
-            | Self::CompareWorkdir
-            | Self::CherryPick
-            | Self::ApplyPatch
-            | Self::StartPullRequest
-            | Self::CreatePatch
-            | Self::InspectWorktree
-            | Self::OpenWorktreeTab
-            | Self::RemoveWorktree
-            | Self::RemoveWorktreeWithBranch
-            | Self::StageFile
-            | Self::UnstageFile
-            | Self::IgnoreFile
-            | Self::OpenSettings
-            | Self::OpenRelease
-            | Self::ManageWorktrees
-            | Self::RefreshSubmodules => None,
+            Self::LockWorktree => Some((copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)),
+            Self::UnlockWorktree => {
+                Some((copy::JOB_UNLOCKING_WORKTREE, copy::WORKTREE_UNLOCK_FAILED))
+            }
+            _ => None,
         }
     }
 }
@@ -454,6 +390,7 @@ pub enum ContextEffect {
     InspectWorktree(String),
     OpenWorktreeTab(usize),
     RemoveWorktree { index: usize, with_branch: bool },
+    CompareWorktree { path: String, target: String },
     ToggleWorkingFile { path: String, group: WorkingGroup },
     IgnoreWorkingFile { path: String, group: WorkingGroup },
     Issue(IssueTarget, fn(usize) -> IssuesAction),
@@ -639,14 +576,17 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         }
         ContextTarget::Worktree { has_branch, locked, current, .. } => {
             let removable = needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL);
+            let lock = if *locked { C::UnlockWorktree } else { C::LockWorktree };
             vec![
                 item(C::InspectWorktree, true),
                 item(C::OpenWorktreeTab, true),
+                item(C::CompareWorktree, true),
                 split(gated(C::RemoveWorktree, removable)),
                 gated(
                     C::RemoveWorktreeWithBranch,
                     removable.or(needs(*has_branch, copy::MENU_REASON_WORKTREE_NO_BRANCH)),
                 ),
+                split(item(lock, true)),
             ]
         }
     }
@@ -812,6 +752,16 @@ fn effect_on_mainline(
         (ContextTarget::Worktree { index, .. }, C::RemoveWorktreeWithBranch) => {
             Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: true })
         }
+        (ContextTarget::Worktree { path, .. }, C::LockWorktree | C::UnlockWorktree) => plan(
+            command,
+            MutationOperation::WorktreeLock {
+                request: WorktreeLockRequest {
+                    worktree_path: path.clone(),
+                    locked: command == C::LockWorktree,
+                    reason: None,
+                },
+            },
+        ),
         (ContextTarget::Header { .. }, C::OpenSettings) => {
             Ok(ContextEffect::Surface(RepositorySurface::Settings))
         }
@@ -920,15 +870,25 @@ pub fn submit(
     target: &ContextTarget,
     command: ContextCommand,
     answers: &[String],
-) -> Result<OperationPlan, OperationRefusal> {
+) -> Result<ContextEffect, OperationRefusal> {
     use ContextCommand as C;
     if command == C::PastePatch {
-        return answers.first().cloned().map(apply_patch_plan).ok_or(OperationRefusal::EmptyPatch);
+        return answers
+            .first()
+            .cloned()
+            .map(|text| ContextEffect::Plan(apply_patch_plan(text)))
+            .ok_or(OperationRefusal::EmptyPatch);
     }
     let name = answers.first().map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
     let name = name.ok_or(OperationRefusal::EmptyName)?;
     let second = answers.get(1).map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
     let operation = match (target, command) {
+        (ContextTarget::Worktree { path, .. }, C::CompareWorktree) => {
+            return Ok(ContextEffect::CompareWorktree {
+                path: path.clone(),
+                target: name.to_owned(),
+            });
+        }
         (ContextTarget::Branch(branch, _), C::Rename) => MutationOperation::RenameBranch {
             request: BranchRenameRequest {
                 current_name: branch.name.clone(),
@@ -990,7 +950,7 @@ pub fn submit(
         }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
-    operation_plan(command, operation)
+    plan(command, operation)
 }
 
 #[derive(Debug, Clone)]
@@ -1235,7 +1195,7 @@ impl ContextMenu {
         Ok(Some(outcome))
     }
 
-    pub fn submit_prompt(&mut self) -> Result<Option<OperationPlan>, OperationRefusal> {
+    pub fn submit_prompt(&mut self) -> Result<Option<ContextEffect>, OperationRefusal> {
         let Some(open) = self.open.as_mut() else {
             return Ok(None);
         };
@@ -1261,9 +1221,9 @@ impl ContextMenu {
             prompt.answers = answers;
             return Ok(None);
         }
-        let plan = submit(&open.target, command, &answers)?;
+        let outcome = submit(&open.target, command, &answers)?;
         self.close();
-        Ok(Some(plan))
+        Ok(Some(outcome))
     }
 }
 

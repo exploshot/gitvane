@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -206,6 +206,16 @@ impl RepositoryView {
         self.open_diff(cx);
     }
 
+    fn compare_worktree_with_ref(&mut self, path: String, target: String, cx: &mut Context<Self>) {
+        let subject = copy::worktree_wip_subject(&target);
+        self.dependencies_mut(DiffSlot::History).clear();
+        self.compare_file = None;
+        let loading = self.runtime.worktree_wip_diff(PathBuf::from(path), target);
+        self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+        self.compare_subject = Some(subject);
+        self.open_diff(cx);
+    }
+
     fn create_commit_patch(&mut self, sha: String, cx: &mut Context<Self>) {
         let creating = self.runtime.commit_patch(self.path.clone(), sha);
         let messages = self.messages.clone();
@@ -402,7 +412,7 @@ impl RepositoryView {
                 }
             }
             ContextAction::Submit => match self.context.submit_prompt() {
-                Ok(Some(plan)) => self.spawn_plan(plan, cx),
+                Ok(Some(effect)) => self.apply_context_effect(effect, cx),
                 Ok(None) => self.context_focus_pending = self.context.awaiting_input(),
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
@@ -478,6 +488,9 @@ impl RepositoryView {
             }
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
+            ContextEffect::CompareWorktree { path, target } => {
+                self.compare_worktree_with_ref(path, target, cx)
+            }
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
             ContextEffect::SelectWorkingFile { path, group } => {
                 match self.shown().index_of(&path, group) {

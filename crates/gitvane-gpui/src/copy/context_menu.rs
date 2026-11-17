@@ -39,6 +39,7 @@ pub const MENU_REVEAL_FILE: &str = "Reveal in file manager";
 pub const MENU_PURGE_HISTORY: &str = "Purge from history...";
 pub const MENU_INSPECT_WORKTREE: &str = "Inspect worktree";
 pub const MENU_OPEN_WORKTREE_TAB: &str = "Open worktree in new tab";
+pub const MENU_COMPARE_WORKTREE: &str = "Compare WIP with ref";
 pub const MENU_REMOVE_WORKTREE: &str = "Remove worktree";
 pub const MENU_REMOVE_WORKTREE_WITH_BRANCH: &str = "Remove worktree and delete branch";
 pub const MENU_STAGE_FILE: &str = "Stage";
@@ -72,6 +73,7 @@ pub const PROMPT_SET_UPSTREAM: &str = "Remote-tracking reference";
 pub const PROMPT_TAG_ANNOTATION: &str = "Tag annotation";
 pub const PROMPT_WORKTREE_NAME: &str = "Worktree name";
 pub const PROMPT_WORKTREE_PATH: &str = "Worktree path";
+pub const PROMPT_COMPARE_TARGET: &str = "Target branch, tag, or SHA";
 pub const PROMPT_EDIT_MESSAGE: &str = "Commit message";
 pub const PROMPT_PASTE_PATCH: &str = "Patch text";
 pub const PROMPT_SUBMIT: &str = "Apply";
@@ -99,6 +101,10 @@ pub const PATCH_COPIED: &str = "Patch copied to the clipboard";
 
 pub fn workdir_compare_subject(sha: &str) -> String {
     format!("{sha}..{WORKDIR_COMPARE_LABEL}")
+}
+
+pub fn worktree_wip_subject(target: &str) -> String {
+    format!("{target}..{WORKDIR_COMPARE_LABEL}")
 }
 
 const WORKDIR_COMPARE_LABEL: &str = "working directory";

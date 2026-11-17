@@ -130,7 +130,10 @@ fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &Managemen
             &entry.actions,
             |label| management_action_id(index, label),
             on_action,
-            matches!(tab, ManagementTab::BranchHealth | ManagementTab::Subtrees),
+            matches!(
+                tab,
+                ManagementTab::BranchHealth | ManagementTab::Subtrees | ManagementTab::Worktrees
+            ),
         );
         match &entry.worktree {
             Some(worktree) => worktree_row(row, index, worktree, on_action),

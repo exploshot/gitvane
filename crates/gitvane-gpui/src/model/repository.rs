@@ -1,6 +1,4 @@
 use std::collections::HashMap;
-use std::ffi::OsStr;
-use std::path::Path;
 
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -12,7 +10,7 @@ use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
 use crate::model::{
     CommandsModel, ContextTarget, HistoryPurgeModel, Inspection, ManagementAction, ManagementModel,
-    ManagementTab, OperationsModel, worktree_tooltip, worktree_unavailable_line,
+    ManagementTab, OperationsModel, describe_worktree, worktree_tooltip, worktree_unavailable_line,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -608,20 +606,12 @@ fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
     RefRowView { id, kind, label, current: false, ahead: 0, behind: 0, tooltip: None }
 }
 
-fn worktree_name(worktree: &Worktree) -> &str {
-    let folder = Path::new(&worktree.path).file_name().and_then(OsStr::to_str);
-    match (&worktree.branch_name, folder) {
-        (Some(branch), _) => branch,
-        (None, Some(folder)) => folder,
-        (None, None) => &worktree.path,
-    }
-}
-
 fn worktree_label(worktree: &Worktree) -> String {
-    let name = worktree_name(worktree);
+    let description = describe_worktree(worktree);
+    let label = copy::worktree_name_branch(&description.name, &description.branch);
     match worktree.unavailable_reason {
-        Some(reason) => copy::worktree_row_label(name, worktree_unavailable_line(reason)),
-        None => name.to_owned(),
+        Some(reason) => copy::worktree_row_label(&label, worktree_unavailable_line(reason)),
+        None => label,
     }
 }
 

@@ -101,7 +101,7 @@ fn worktree_rows_offer_removal_except_locked() {
     assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
     assert_eq!(
         rows[2].detail,
-        format!("feature{}{}", copy::DETAIL_SEPARATOR, copy::WORKTREE_MISSING)
+        format!("feature{sep}{}{sep}/work/c", copy::WORKTREE_MISSING, sep = copy::DETAIL_SEPARATOR)
     );
 }
 

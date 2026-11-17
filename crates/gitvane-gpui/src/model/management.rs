@@ -18,6 +18,7 @@ use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 use super::Listing;
 use super::consequence::{ConsequenceRead, ConsequenceView};
 use super::context_menu::ContextTarget;
+use super::describe_worktree;
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
 use crate::copy;
@@ -1749,10 +1750,7 @@ fn worktree_row(
     confirmed: bool,
     current: bool,
 ) -> ManagementRow {
-    let branch = match &worktree.branch_name {
-        Some(name) => name.clone(),
-        None => copy::WORKTREE_DETACHED.to_owned(),
-    };
+    let description = describe_worktree(worktree);
     let lease = live_lease_for(leases, worktree);
     let lease_failed = leases.is_some_and(|listing| listing.failure().is_some());
     let flags = [
@@ -1793,8 +1791,12 @@ fn worktree_row(
     let open = (!registration_only)
         .then_some((ManagementAction::OpenWorktree(index), copy::WORKTREE_OPEN));
     ManagementRow {
-        label: worktree.path.clone(),
-        detail: join(std::iter::once(branch).chain(flags.into_iter().flatten())),
+        label: description.name,
+        detail: join(
+            std::iter::once(description.branch)
+                .chain(flags.into_iter().flatten())
+                .chain(std::iter::once(description.path)),
+        ),
         actions: actions.into_iter().chain(open).collect(),
         worktree: Some(WorktreeRow { index, refused }),
     }

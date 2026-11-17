@@ -5,7 +5,8 @@ use std::path::Path;
 use shared_types::{Worktree, WorktreeUnavailableReason};
 
 use crate::copy;
-use crate::model::{ChangeCounts, worktree_unavailable_line};
+use crate::model::{ChangeCounts, short_oid, worktree_unavailable_line};
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorktreeReadout {
@@ -18,6 +19,43 @@ pub fn worktree_tooltip(path: &str, reason: Option<WorktreeUnavailableReason>) -
         Some(reason) => copy::worktree_tooltip(path, worktree_unavailable_line(reason)),
         None => path.to_owned(),
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeDescription {
+    pub name: String,
+    pub branch: String,
+    pub path: String,
+}
+
+pub fn describe_worktree(worktree: &Worktree) -> WorktreeDescription {
+    let name = match Path::new(&worktree.path).file_name().and_then(OsStr::to_str) {
+        Some(segment) => segment.to_owned(),
+        None => worktree.path.clone(),
+    };
+    let branch = match (&worktree.branch_name, &worktree.head_oid) {
+        (Some(branch), _) => branch.clone(),
+        (None, Some(oid)) => short_oid(oid),
+        (None, None) => copy::WORKTREE_DETACHED.to_owned(),
+    };
+    WorktreeDescription {
+        name,
+        branch,
+        path: middle_ellipsis(&worktree.path, theme::WORKTREE_PATH_MAX_CHARS),
+    }
+}
+
+pub fn middle_ellipsis(text: &str, max_chars: usize) -> String {
+    let length = text.chars().count();
+    let ellipsis = copy::REF_LABEL_ELLIPSIS.chars().count();
+    if length <= max_chars || max_chars <= ellipsis {
+        return text.to_owned();
+    }
+    let kept = max_chars - ellipsis;
+    let tail = kept.div_ceil(2);
+    let head: String = text.chars().take(kept - tail).collect();
+    let end: String = text.chars().skip(length - tail).collect();
+    format!("{head}{}{end}", copy::REF_LABEL_ELLIPSIS)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

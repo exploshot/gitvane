@@ -659,6 +659,7 @@ pub const REF_CHIP_GAP_PX: f32 = 5.0;
 pub const REF_CHIP_TEXT_PX: f32 = 11.0;
 pub const REF_LABEL_MAX_CHARS: usize = 18;
 pub const REF_LABEL_MIN_PREFIX_CHARS: usize = 3;
+pub const WORKTREE_PATH_MAX_CHARS: usize = 48;
 pub const GRAPH_MENU_ROW_HEIGHT_PX: f32 = 30.0;
 pub const GRAPH_MENU_ROW_GAP_PX: f32 = 6.0;
 pub const GRAPH_MENU_ROW_PADDING_X_PX: f32 = 8.0;

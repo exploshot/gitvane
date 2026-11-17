@@ -491,6 +491,8 @@ const WORKING_FILE_GROUPS: &[Group] = &[
     &[C::OpenDiff, C::CopyPath, C::PurgeHistory, C::StageFile, C::UnstageFile],
     &[C::IgnoreFile, C::OpenDefault, C::RevealFile],
 ];
+const FILE_GROUPS: &[&[Group]] =
+    &[&[&[C::OpenDiff, C::CopyPath, C::PurgeHistory], &[C::OpenDefault, C::RevealFile]]];
 const WORKTREE_GROUPS: &[Group] = &[
     &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree],
     &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
@@ -503,7 +505,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
         ContextTarget::Remote(_) => &[REMOTE_GROUPS, TIP_GROUPS],
         ContextTarget::Tag(_) => &[&[&[C::DeleteTag], &[C::CopyName]]],
         ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
-        ContextTarget::File { .. } => &[&[&[C::OpenDiff, C::CopyPath]]],
+        ContextTarget::File { .. } => FILE_GROUPS,
         ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
         ContextTarget::Commit { .. } => &[COMMIT_GROUPS],
         ContextTarget::WorkingFile { .. } => &[WORKING_FILE_GROUPS],
@@ -682,6 +684,15 @@ fn effect_on_mainline(
             Ok(ContextEffect::Copy(target.issue_id.clone()))
         }
         (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
+        (ContextTarget::File { path, .. }, C::OpenDefault) => {
+            Ok(ContextEffect::OpenWorkingFile(path.clone()))
+        }
+        (ContextTarget::File { path, .. }, C::RevealFile) => {
+            Ok(ContextEffect::RevealWorkingFile(path.clone()))
+        }
+        (ContextTarget::File { path, .. }, C::PurgeHistory) => {
+            Ok(ContextEffect::PurgeFromHistory(path.clone()))
+        }
         (ContextTarget::Branch(branch, _), C::Merge) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;
             plan(

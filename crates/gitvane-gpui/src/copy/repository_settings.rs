@@ -53,7 +53,6 @@ pub const REPO_SETTINGS_AUTHORIZE_PROMPT: &str = "Authorize";
 pub const JOB_AUTHORIZING_GRANT: &str = "Authorizing repository access";
 pub const GRANT_AUTHORIZE_FAILED: &str = "Could not authorize repository";
 pub const JOB_REVOKING_GRANT: &str = "Revoking repository access";
-pub const REPO_SETTINGS_LOAD_FAILED: &str = "Could not load repository settings";
 pub const ACCOUNTS_LOAD_FAILED: &str = "Could not load provider accounts";
 pub const GRANTS_LOAD_FAILED: &str = "Could not load repository access";
 pub const SETTING_SAVE_FAILED: &str = "Could not save the repository setting";

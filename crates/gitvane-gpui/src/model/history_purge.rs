@@ -383,12 +383,6 @@ impl HistoryPurgeModel {
         }
     }
 
-    pub fn restart(&mut self) {
-        if !self.busy {
-            *self = Self { open: self.open, ..Self::default() };
-        }
-    }
-
     pub fn size(&self) -> &SizeAudit {
         &self.size
     }

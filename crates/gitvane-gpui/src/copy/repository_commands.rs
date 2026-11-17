@@ -109,10 +109,6 @@ pub fn push_ignored_hook(path: &str) -> String {
     format!("The '{path}' hook was ignored because it's not set as executable.")
 }
 
-pub fn command_value(label: &str, value: &str) -> String {
-    format!("{label}: {value}")
-}
-
 pub fn command_options_of(label: &str) -> String {
     format!("{label} options")
 }

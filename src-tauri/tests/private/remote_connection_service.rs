@@ -5,7 +5,7 @@ use crate::remote_connections::tests::{
 };
 use gitvane_core::remote_reconnect::RECONNECT_ATTEMPTS;
 use providers_remote::{DaemonDeploymentConsent, StagedFiles, TransportLimits};
-use shared_types::remote_connect::decode_remote_connect_intent;
+use shared_types::remote_connect::{RemoteDisconnectReason, decode_remote_connect_intent};
 use shared_types::remote_protocol::{ProtocolText, RpcResponse};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

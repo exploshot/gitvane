@@ -269,6 +269,7 @@ impl ReadOperation {
             | Self::ConfiguredFetchRefspecs { .. }
             | Self::ConfiguredPullPolicy {}
             | Self::BuildRebase { .. }
+            | Self::HistoryReorderPreflight { .. }
             | Self::RebaseAvailability { .. }
             | Self::ParseRebase { .. }
             | Self::MergeRecovery {}
@@ -671,6 +672,7 @@ impl ReadResult {
                 | Self::ConfiguredFetchRefspecs(_)
                 | Self::ConfiguredPullPolicy(_)
                 | Self::BuildRebase(_)
+                | Self::HistoryReorderPreflight(_)
                 | Self::RebaseAvailability(_)
                 | Self::ParseRebase(_)
                 | Self::MergeRecovery(_)

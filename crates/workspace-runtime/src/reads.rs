@@ -158,6 +158,9 @@ pub enum ReadOperation {
         upstream_oid: String,
         head_oid: String,
     },
+    HistoryReorderPreflight {
+        branch_name: String,
+    },
     ParseRebase {
         plan: RebasePlan,
     },
@@ -359,6 +362,7 @@ pub enum ReadResult {
     ConfiguredFetchRefspecs(Vec<String>),
     ConfiguredPullPolicy(Option<shared_types::PullPolicy>),
     BuildRebase(RebasePlan),
+    HistoryReorderPreflight(shared_types::history_reorder::HistoryReorderPreflight),
     RebaseAvailability(shared_types::RebaseAvailability),
     ParseRebase(RebasePlan),
     MergeRecovery(shared_types::MergeRecoveryState),
@@ -450,6 +454,7 @@ impl ReadOperation {
             Self::ConfiguredPullPolicy { .. } => "configured_pull_policy",
             Self::CommitPatch { .. } => "create_patch_from_commit",
             Self::BuildRebase { .. } => "build_rebase_plan",
+            Self::HistoryReorderPreflight { .. } => "get_history_reorder_preflight",
             Self::RebaseAvailability { .. } => "get_rebase_availability",
             Self::ParseRebase { .. } => "parse_rebase_plan",
             Self::MergeRecovery {} => "merge_recovery_state",
@@ -536,6 +541,7 @@ impl ReadOperation {
                 GitOperationKind::Read
             }
             Self::BuildRebase { .. } => GitOperationKind::Read,
+            Self::HistoryReorderPreflight { .. } => GitOperationKind::Read,
             Self::RebaseAvailability { .. } => GitOperationKind::Read,
             Self::ParseRebase { .. } => GitOperationKind::Read,
             Self::MergeRecovery {} => GitOperationKind::Read,
@@ -617,6 +623,7 @@ impl ReadResult {
         into_resolve_repository_provider_link => ResolveRepositoryProviderLink: Vec<RemoteEntry>,
         into_show_remote => RemoteShow: git_engine::RemoteShowOutcome,
         into_build_rebase_plan => BuildRebase: RebasePlan,
+        into_history_reorder_preflight => HistoryReorderPreflight: shared_types::history_reorder::HistoryReorderPreflight,
         into_rebase_availability => RebaseAvailability: shared_types::RebaseAvailability,
         into_parse_rebase_plan => ParseRebase: RebasePlan,
         into_merge_recovery => MergeRecovery: shared_types::MergeRecoveryState,
@@ -716,6 +723,7 @@ impl ReadResult {
                 | (Self::ConfiguredFetchRefspecs(_), ReadOperation::ConfiguredFetchRefspecs { .. })
                 | (Self::ConfiguredPullPolicy(_), ReadOperation::ConfiguredPullPolicy {})
                 | (Self::BuildRebase(_), ReadOperation::BuildRebase { .. })
+                | (Self::HistoryReorderPreflight(_), ReadOperation::HistoryReorderPreflight { .. })
                 | (Self::RebaseAvailability(_), ReadOperation::RebaseAvailability { .. })
                 | (Self::ParseRebase(_), ReadOperation::ParseRebase { .. })
                 | (Self::MergeRecovery(_), ReadOperation::MergeRecovery {})
@@ -1306,6 +1314,10 @@ fn dispatch_read(
         ReadOperation::ConfiguredPullPolicy {} => {
             git_engine::configured_pull_policy(path, environment)
                 .map(ReadResult::ConfiguredPullPolicy)
+        }
+        ReadOperation::HistoryReorderPreflight { branch_name } => {
+            git_engine::history_reorder_preflight(path, &branch_name)
+                .map(ReadResult::HistoryReorderPreflight)
         }
         ReadOperation::BuildRebase { upstream_oid, head_oid } => {
             git_engine::build_rebase_plan(path, &upstream_oid, &head_oid)

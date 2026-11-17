@@ -93,6 +93,7 @@ mod validation_helpers_tests;
 
 pub mod endpoint;
 pub mod history_purge;
+pub mod history_reorder;
 pub mod host_platform;
 pub mod local_agent_review;
 pub mod local_checks;

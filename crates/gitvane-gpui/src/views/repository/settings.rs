@@ -173,13 +173,17 @@ impl RepositoryView {
             },
             remotes: &data.remotes,
         };
+        let body = self.settings.body(context);
+        let sections = body
+            .as_ref()
+            .and_then(|body| self.integrations_sections(body.row_count(), cx))
+            .or_else(|| self.submodule_sections(window, cx));
         Some(repository_settings_panel(
             tab,
             repository_name(&self.path).map(SharedString::from),
-            self.settings.body(context).as_ref(),
+            body.as_ref(),
             self.settings.confirmation(),
-            self.integrations_sections(&data.remotes, cx)
-                .or_else(|| self.submodule_sections(window, cx)),
+            sections,
             &self.settings_handler(cx),
         ))
     }

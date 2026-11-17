@@ -71,10 +71,10 @@ impl SettingsView {
                 }),
             )
         });
-        let empty_line = (!matches!(
+        let empty_line = matches!(
             self.managed_state(),
-            Some(ManagedState::Loaded(rows)) if has_trackers(rows)
-        ))
+            Some(ManagedState::Loaded(rows)) if !has_trackers(rows)
+        )
         .then(|| tracker_empty_line().into_any_element());
         let trackers = tracker_connect(&self.accounts.form, empty_line, &on_action);
         account_connect(

@@ -112,7 +112,7 @@ impl RepositoryView {
 
     pub(super) fn integrations_sections(
         &self,
-        remotes: &[RemoteEntry],
+        first_index: usize,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         self.integrations.backend.as_ref()?;
@@ -125,7 +125,7 @@ impl RepositoryView {
             let form = &self.integrations.form;
             let trackers = tracker_group(
                 &self.settings.tracker_rows(),
-                self.settings.integrations(remotes).len(),
+                first_index,
                 &self.settings_handler(cx),
             );
             div()

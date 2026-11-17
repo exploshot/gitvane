@@ -66,11 +66,11 @@ use crate::model::{
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, SectionStates,
     SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
-    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
-    commit_prefix, remote_host_label, reorder_block, row_scroll_offset_px, short_oid,
-    sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
+    SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction,
+    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, commit_prefix, remote_host_label, reorder_block, row_scroll_offset_px,
+    short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
     worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
@@ -192,7 +192,7 @@ pub struct RepositoryView {
     filter: String,
     filter_focus: FocusHandle,
     selected: Option<String>,
-    shown_stash: Option<String>,
+    shown_stash: Option<StashPreview>,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
     reveal_generation: u64,
@@ -1112,7 +1112,7 @@ impl RepositoryView {
     }
 
     fn sync_shown_stash(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
-        let Some(oid) = self.shown_stash.clone() else {
+        let Some(oid) = self.shown_stash.as_ref().map(|preview| preview.oid().to_owned()) else {
             return;
         };
         match data.stash_id_for_oid(&oid) {
@@ -1126,7 +1126,7 @@ impl RepositoryView {
     }
 
     fn release_shown_stash(&mut self, operations: &[MutationOperation]) {
-        let Some(shown) = self.shown_stash.as_deref() else {
+        let Some(shown) = self.shown_stash.as_ref().map(StashPreview::oid) else {
             return;
         };
         let removes_shown = operations.iter().any(|operation| match operation {
@@ -1152,10 +1152,51 @@ impl RepositoryView {
         self.close_inspection();
         self.clear_selection();
         self.selected = Some(id.to_owned());
-        self.shown_stash = Some(stash.oid.clone());
-        let loading = self.runtime.stash_diff(self.path.clone(), &stash);
-        self.load_diff_with(&stash_label(&stash), loading, DiffSlot::History, cx);
+        self.shown_stash = Some(StashPreview::new(stash));
+        self.load_stash_part(cx);
         self.open_diff(cx);
+    }
+
+    fn load_stash_part(&mut self, cx: &mut Context<Self>) {
+        let Some(preview) = &self.shown_stash else {
+            return;
+        };
+        let subject = stash_label(preview.stash());
+        let loading = self.runtime.working_diff(self.path.clone(), preview.target());
+        self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+    }
+
+    fn select_stash_part(&mut self, part: StashPart, cx: &mut Context<Self>) {
+        let changed = self.shown_stash.as_mut().is_some_and(|preview| preview.select(part));
+        if changed {
+            self.load_stash_part(cx);
+        }
+    }
+
+    fn stash_part_tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let preview = self.shown_stash.as_ref()?;
+        let tabs = preview.tabs();
+        if tabs.is_empty() {
+            return None;
+        }
+        let tabs = tabs
+            .into_iter()
+            .map(|part| {
+                centre_tab(
+                    &CentreTabView {
+                        id: part.id(),
+                        label: part.label(),
+                        count: None,
+                        selected: preview.part() == part,
+                    },
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.select_stash_part(part, cx)
+                    }),
+                )
+                .into_any_element()
+            })
+            .collect();
+        Some(centre_bar(tabs, Vec::new()))
     }
 
     fn focus_graph_on_ref(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -3688,7 +3729,12 @@ impl RepositoryView {
                     (history && self.comparing() && self.diff.status() == DiffStatus::Ready)
                         .then(|| self.compare_file_selector(cx));
                 let detail_pane = self.dependency_detail_pane(cx);
-                if banner.is_none() && files.is_none() && detail_pane.is_none() {
+                let stash_tabs = if history { self.stash_part_tabs(cx) } else { None };
+                if banner.is_none()
+                    && files.is_none()
+                    && detail_pane.is_none()
+                    && stash_tabs.is_none()
+                {
                     diff
                 } else {
                     div()
@@ -3696,6 +3742,7 @@ impl RepositoryView {
                         .flex_col()
                         .flex_1()
                         .min_h_0()
+                        .children(stash_tabs)
                         .children(banner)
                         .children(files)
                         .child(

@@ -210,6 +210,17 @@ pub struct ManagementRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthTableRow {
+    pub label: String,
+    pub status: String,
+    pub age: String,
+    pub ahead: String,
+    pub behind: String,
+    pub debt: String,
+    pub actions: Vec<(ManagementAction, &'static str)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeRow {
     pub index: usize,
     pub refused: Option<(&'static str, &'static str)>,
@@ -236,6 +247,7 @@ pub enum ManagementBody {
     Notice(&'static str),
     Rows(Vec<ManagementRow>),
     Incomplete(Vec<ManagementRow>),
+    Health { controls: ManagementRow, rows: Vec<HealthTableRow> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1575,14 +1587,17 @@ impl ManagementModel {
                 None => ManagementBody::Loading,
                 Some(report) => match &report.health {
                     None => ManagementBody::Notice(copy::HEALTH_EMPTY),
-                    Some(health) => rows_or(
-                        std::iter::once(self.health_controls_row(report)).chain(
-                            health.rows.iter().enumerate().map(|(index, row)| {
+                    Some(health) => ManagementBody::Health {
+                        controls: self.health_controls_row(report),
+                        rows: health
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .map(|(index, row)| {
                                 health_row(index, row, report, &self.health.selected)
-                            }),
-                        ),
-                        copy::HEALTH_EMPTY,
-                    ),
+                            })
+                            .collect(),
+                    },
                 },
             },
         }
@@ -2129,34 +2144,40 @@ fn removal_operation(
     })
 }
 
+fn number_or_unknown(value: Option<impl ToString>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => copy::UNKNOWN_VALUE.to_owned(),
+    }
+}
+
 fn health_row(
     index: usize,
     row: &BranchHealthRow,
     report: &BranchHygieneReport,
     selected: &BTreeSet<String>,
-) -> ManagementRow {
-    let divergence = match (row.ahead, row.behind) {
-        (Some(ahead), Some(behind)) => copy::ahead_behind(ahead, behind),
-        _ => copy::UNKNOWN_VALUE.to_owned(),
-    };
+) -> HealthTableRow {
     let age = match row.age_days {
         Some(days) => copy::age_days(days),
         None => copy::UNKNOWN_VALUE.to_owned(),
     };
-    let debt = match row.debt {
-        Some(debt) => copy::health_debt(&debt.to_string()),
-        None => copy::health_debt(copy::UNKNOWN_VALUE),
-    };
     let removable = removable_entry(report, row).is_some();
     let chosen = selected.contains(&row.branch_name);
-    ManagementRow {
-        label: row.branch_name.clone(),
-        detail: join(
-            [reason_line(row.reason).to_owned(), divergence, age, debt]
+    HealthTableRow {
+        label: if chosen {
+            copy::marked(copy::MARK_DONE, &row.branch_name)
+        } else {
+            row.branch_name.clone()
+        },
+        status: join(
+            [reason_line(row.reason).to_owned()]
                 .into_iter()
-                .chain(row.protected.then(|| copy::HEALTH_PROTECTED.to_owned()))
-                .chain(chosen.then(|| copy::HEALTH_SELECTED.to_owned())),
+                .chain(row.protected.then(|| copy::HEALTH_PROTECTED.to_owned())),
         ),
+        age,
+        ahead: number_or_unknown(row.ahead),
+        behind: number_or_unknown(row.behind),
+        debt: number_or_unknown(row.debt),
         actions: [
             removable.then_some((
                 ManagementAction::ToggleHealthSelection(index),
@@ -2170,6 +2191,5 @@ fn health_row(
         .into_iter()
         .flatten()
         .collect(),
-        worktree: None,
     }
 }

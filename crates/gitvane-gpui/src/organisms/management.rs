@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Div, FocusHandle, MouseButton, MouseDownEvent, SharedString, Stateful, Window,
-    div, px,
+    div, px, rgb,
 };
 
 use crate::atoms::{
@@ -14,19 +14,19 @@ use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID,
     MANAGEMENT_DELETE_CONFIRM_ID, MANAGEMENT_DELETE_ROWS_ID, MANAGEMENT_DELETE_SUBMIT_ID,
-    MANAGEMENT_HEALTH_BASE_ID, MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_PANEL_SELECTOR,
-    MANAGEMENT_REFRESH_ID, MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID,
-    MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id, management_delete_choice_id,
-    management_field_id, management_health_base_item_id, management_notice_selector,
-    management_row_id, management_tab_id,
+    MANAGEMENT_HEALTH_BASE_ID, MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_HEALTH_HEADER_SELECTOR,
+    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID,
+    MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id,
+    management_delete_choice_id, management_field_id, management_health_base_item_id,
+    management_notice_selector, management_row_id, management_tab_id,
 };
 use crate::model::{
-    ConsequenceView, ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput,
-    ManagementRow, ManagementTab, WorktreeRow,
+    ConsequenceView, HealthTableRow, ManagementAction, ManagementBody, ManagementConfirmation,
+    ManagementInput, ManagementRow, ManagementTab, WorktreeRow,
 };
 use crate::molecules::{
-    DropdownAlign, action_row, dropdown_host, empty_state, field_row, menu_row, muted_row,
-    option_row, panel_frame,
+    DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,
+    muted_row, option_row, panel_frame,
 };
 use crate::organisms::{consequence_confirmation, settings_card_with_action};
 use crate::theme;
@@ -139,6 +139,91 @@ fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &Managemen
     }))
 }
 
+const HEALTH_ROW_ID_OFFSET: usize = 1;
+
+fn health_cell(width: f32, text: SharedString) -> Div {
+    div().w(px(width)).flex_none().truncate().child(text)
+}
+
+fn health_line(label: SharedString, status: SharedString, numbers: [SharedString; 4]) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(health_cell(theme::HEALTH_STATUS_WIDTH_PX, status))
+        .children(
+            numbers
+                .into_iter()
+                .map(|text| health_cell(theme::HEALTH_NUMBER_WIDTH_PX, text).text_right()),
+        )
+}
+
+fn health_header() -> Div {
+    health_line(
+        copy::COLUMN_BRANCH.into(),
+        copy::HEALTH_COLUMN_STATUS.into(),
+        [
+            copy::HEALTH_COLUMN_AGE.into(),
+            copy::HEALTH_COLUMN_AHEAD.into(),
+            copy::HEALTH_COLUMN_BEHIND.into(),
+            copy::HEALTH_COLUMN_DEBT.into(),
+        ],
+    )
+    .debug_selector(|| MANAGEMENT_HEALTH_HEADER_SELECTOR.to_owned())
+    .text_xs()
+    .text_color(rgb(theme::palette().text_muted))
+}
+
+fn health_table_row(
+    scope: &str,
+    index: usize,
+    row: &HealthTableRow,
+    on_action: &ManagementHandler,
+) -> Div {
+    let position = index + HEALTH_ROW_ID_OFFSET;
+    let selector = management_row_id(scope, position);
+    let cells =
+        action_cells(&row.actions, |label| management_action_id(position, label), on_action);
+    div()
+        .debug_selector(move || selector)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .text_sm()
+        .child(health_line(
+            row.label.clone().into(),
+            row.status.clone().into(),
+            [
+                row.age.clone().into(),
+                row.ahead.clone().into(),
+                row.behind.clone().into(),
+                row.debt.clone().into(),
+            ],
+        ))
+        .children((!cells.is_empty()).then(|| div().flex().flex_wrap().gap_3().children(cells)))
+}
+
+fn health_table(
+    tab: ManagementTab,
+    controls: &ManagementRow,
+    rows: &[HealthTableRow],
+    on_action: &ManagementHandler,
+) -> Div {
+    let scope = tab.slug();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(action_rows(tab, std::slice::from_ref(controls), on_action))
+        .child(health_header())
+        .children(
+            rows.iter()
+                .enumerate()
+                .map(|(index, row)| health_table_row(scope, index, row, on_action)),
+        )
+}
+
 fn worktree_row(
     row: Div,
     position: usize,
@@ -172,6 +257,7 @@ fn management_rows(
             div().child(empty_state(line, None, management_notice_selector(scope)))
         }
         ManagementBody::Rows(rows) => action_rows(tab, rows, on_action),
+        ManagementBody::Health { controls, rows } => health_table(tab, controls, rows, on_action),
         ManagementBody::Incomplete(rows) => div()
             .flex()
             .flex_col()

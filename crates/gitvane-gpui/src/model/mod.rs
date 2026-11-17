@@ -73,6 +73,7 @@ mod source_edit;
 mod stack;
 mod stack_lanes;
 mod stack_operation;
+mod stash_preview;
 mod summary;
 mod tab_drag;
 mod tab_model;
@@ -208,9 +209,9 @@ pub use managed::{
 };
 pub use management::{
     BRANCH_INPUT, BranchStart, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT,
-    InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
-    ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
-    ManagementTab, SubmoduleInspectorView, SubtreeDraft, SubtreeMode, WorktreeRow,
+    HealthTableRow, InspectorField, ManagementAction, ManagementBatch, ManagementBody,
+    ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
+    ManagementRow, ManagementTab, SubmoduleInspectorView, SubtreeDraft, SubtreeMode, WorktreeRow,
     remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
@@ -300,6 +301,7 @@ pub use stack::{
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
+pub use stash_preview::{StashPart, StashPreview};
 pub use summary::SummaryTabView;
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabModel};

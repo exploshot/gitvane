@@ -64,7 +64,7 @@ mod window_controls;
 mod window_frame;
 mod workspace_tab;
 
-pub use action_row::{action_row, action_row_with_label};
+pub use action_row::{action_cells, action_row, action_row_with_label};
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;

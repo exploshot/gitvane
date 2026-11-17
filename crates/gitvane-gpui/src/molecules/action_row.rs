@@ -4,7 +4,7 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div};
 use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
 use crate::molecules::name_column;
 
-fn action_cells<A: Clone + 'static>(
+pub fn action_cells<A: Clone + 'static>(
     actions: &[(A, &'static str)],
     action_id: impl Fn(&'static str) -> SharedString,
     on_action: &ActionHandler<A>,

@@ -2,9 +2,9 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    BranchStart, HEAD_START_POINT, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
-    ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
-    PurgeTarget, SizeAudit, SubtreeMode, mutation_unavailable_reason, purge_job_id,
+    BranchStart, HEAD_START_POINT, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction,
+    ManagementBody, ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal,
+    PurgeStep, PurgeTarget, SizeAudit, SubtreeMode, mutation_unavailable_reason, purge_job_id,
     remove_worktree_plan, repository_name,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -30,7 +30,6 @@ const EXPECTED_WORKTREES: usize = 3;
 const EXPECTED_STASHES: usize = 2;
 const EXPECTED_HEALTH_ROWS: usize = 2;
 const EXPECTED_REMOVABLE: usize = 1;
-const HEALTH_CONTROL_ROWS: usize = 1;
 const SUBMODULE_PATH: &str = "vendor/lib";
 const SUBMODULE_WORKDIR: &str = "/work/repo/vendor/lib";
 const SUBTREE_PREFIX: &str = "vendor/tool";
@@ -71,6 +70,13 @@ fn rows(body: ManagementBody) -> Vec<gitvane_gpui::model::ManagementRow> {
     match body {
         ManagementBody::Rows(rows) => rows,
         other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+fn health(body: ManagementBody) -> (gitvane_gpui::model::ManagementRow, Vec<HealthTableRow>) {
+    match body {
+        ManagementBody::Health { controls, rows } => (controls, rows),
+        other => panic!("expected health rows, got {other:?}"),
     }
 }
 
@@ -255,10 +261,17 @@ fn branch_health_rows_map_report() {
             ],
         }),
     });
-    let listed = rows(model.body(&[]));
-    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS + HEALTH_CONTROL_ROWS);
-    assert!(listed[1].detail.contains(copy::HEALTH_STALE));
-    assert!(listed[2].detail.contains(copy::HEALTH_PROTECTED));
+    let (controls, listed) = health(model.body(&[]));
+    assert_eq!(controls.label, copy::HEALTH_CONTROLS);
+    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
+    assert_eq!(listed[0].status, copy::HEALTH_STALE);
+    assert!(listed[1].status.contains(copy::HEALTH_PROTECTED));
+    for row in &listed {
+        assert_eq!(row.age, copy::age_days(40));
+        assert_eq!(row.ahead, "1");
+        assert_eq!(row.behind, "2");
+        assert_eq!(row.debt, copy::UNKNOWN_VALUE);
+    }
     assert!(!listed.iter().flat_map(|row| &row.actions).any(|(action, _)| matches!(
         action,
         ManagementAction::RemoveBranch(_) | ManagementAction::ToggleHealthSelection(_)
@@ -331,7 +344,7 @@ fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
             rows: vec![row("topic", false), row("main", true)],
         }),
     });
-    let listed = rows(model.body(&[]));
+    let (_, listed) = health(model.body(&[]));
     let removable: Vec<_> = listed
         .iter()
         .filter(|row| {
@@ -340,7 +353,7 @@ fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
                 .any(|(action, _)| matches!(action, ManagementAction::RemoveBranch(_)))
         })
         .collect();
-    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS + HEALTH_CONTROL_ROWS);
+    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
     assert_eq!(removable.len(), EXPECTED_REMOVABLE);
     assert!(
         removable[0]

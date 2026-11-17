@@ -252,10 +252,6 @@ pub fn lease_detail(owner: &str, task_id: &str) -> String {
     format!("{owner} / {task_id}")
 }
 
-pub fn ahead_behind(ahead: usize, behind: usize) -> String {
-    format!("+{ahead} -{behind}")
-}
-
 pub fn age_days(days: u64) -> String {
     format!("{days}d")
 }
@@ -300,9 +296,11 @@ pub fn health_selected(count: usize) -> String {
     format!("{count} selected")
 }
 
-pub fn health_debt(value: &str) -> String {
-    format!("Debt {value}")
-}
+pub const HEALTH_COLUMN_STATUS: &str = "Status";
+pub const HEALTH_COLUMN_AGE: &str = "Age";
+pub const HEALTH_COLUMN_AHEAD: &str = "Ahead";
+pub const HEALTH_COLUMN_BEHIND: &str = "Behind";
+pub const HEALTH_COLUMN_DEBT: &str = "Debt";
 
 pub fn remove_branches_subject(count: usize) -> String {
     format!("{HEALTH_REMOVE_SELECTED} ({count})")

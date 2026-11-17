@@ -1240,34 +1240,30 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
     });
     let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).unwrap();
     window.simulate_click(toolbar.origin + gpui::point(px(1.0), px(1.0)), gpui::Modifiers::none());
-    let required_stops =
-        [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID, DIFF_CLOSE_ID]
+    let required_stops = [
+        REPOSITORY_SWITCHER_ID,
+        BRANCH_SWITCHER_ID,
+        REMOTES_SWITCHER_ID,
+        DIFF_CLOSE_ID,
+        REPOSITORY_SIDEBAR_SELECTOR,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain(
+        [VIEW_HISTORY_ID, REPO_PR_OPEN_ID, STACK_TOGGLE_ID, ISSUES_BUTTON_ID, INSIGHTS_OPEN_ID]
             .into_iter()
-            .map(str::to_owned)
-            .chain(
-                [
-                    VIEW_HISTORY_ID,
-                    REPO_PR_OPEN_ID,
-                    STACK_TOGGLE_ID,
-                    ISSUES_BUTTON_ID,
-                    INSIGHTS_OPEN_ID,
-                ]
-                .into_iter()
-                .map(str::to_owned),
-            )
-            .chain(
-                [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU, SLUG_SETTINGS]
-                    .into_iter()
-                    .map(|slug| toolbar_action_id(slug).to_string()),
-            )
-            .chain(CommandKind::ALL.into_iter().flat_map(|kind| {
-                [
-                    command_run_id(kind.slug()).to_string(),
-                    command_options_id(kind.slug()).to_string(),
-                ]
-            }))
-            .filter(|selector| support::bounds(window, selector.clone()).is_some())
-            .count();
+            .map(str::to_owned),
+    )
+    .chain(
+        [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU, SLUG_SETTINGS]
+            .into_iter()
+            .map(|slug| toolbar_action_id(slug).to_string()),
+    )
+    .chain(CommandKind::ALL.into_iter().flat_map(|kind| {
+        [command_run_id(kind.slug()).to_string(), command_options_id(kind.slug()).to_string()]
+    }))
+    .filter(|selector| support::bounds(window, selector.clone()).is_some())
+    .count();
     assert!(required_stops >= 4 + 5 + 5 + 2 * CommandKind::ALL.len());
     let mut visited = Vec::new();
     for _ in 0..TAB_PRESSES {

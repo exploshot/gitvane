@@ -10,7 +10,7 @@ use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, ContextTargetState, RebaseAvailability, RefKind, ResetMode, StashEntry,
-    SubmoduleListing, SubtreeListing,
+    SubmoduleListing, SubtreeListing, Worktree,
 };
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -557,4 +557,37 @@ fn branch_rebase_follows_the_engine_availability() {
         reason(&with(Inspection::Failed)),
         Some((false, Some(copy::MENU_REASON_INSPECT_FAILED)))
     );
+}
+
+fn checked_out_in_worktree(branch_name: &str) -> Worktree {
+    Worktree {
+        path: format!("/work/{branch_name}"),
+        branch_name: Some(branch_name.to_owned()),
+        head_oid: None,
+        locked: false,
+        lock_reason: None,
+        prunable: false,
+        unavailable_reason: None,
+    }
+}
+
+#[test]
+fn deletable_branches_exclude_head_and_worktree_checkouts_and_are_never_empty_here() {
+    let mut data = data();
+    data.branches.push(branch("topic", false, FEATURE_OID));
+    data.branches.push(branch("busy", false, FEATURE_OID));
+    data.worktrees = Listing::Listed(vec![checked_out_in_worktree("busy")]);
+    let names: Vec<&str> =
+        data.deletable_branches().into_iter().map(|found| found.name.as_str()).collect();
+    assert!(!names.is_empty());
+    assert_eq!(names, vec!["feature", "topic"]);
+}
+
+#[test]
+fn deletable_branches_are_empty_when_only_head_and_worktree_branches_remain() {
+    let mut data = data();
+    data.branches.retain(|found| found.is_head || matches!(found.kind, RefKind::RemoteBranch));
+    data.branches.push(branch("busy", false, FEATURE_OID));
+    data.worktrees = Listing::Listed(vec![checked_out_in_worktree("busy")]);
+    assert!(data.deletable_branches().is_empty());
 }

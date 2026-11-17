@@ -15,6 +15,26 @@ use crate::provider_adapter::{
 
 const INVALID_RETRY_TIME: &str = "conflict retry deadline is not representable";
 pub const TARGET_LISTING_RETRY_SECONDS: u64 = 30;
+pub const MAX_FAILURE_REASON_CHARS: usize = 200;
+const REDACTED_REASON_CHARACTER: char = '?';
+
+pub fn validation_reason(error: &Error) -> Option<String> {
+    match error {
+        Error::Dispatch { source, .. } => validation_reason(source),
+        Error::Validation { reason } => Some(
+            reason
+                .chars()
+                .take(MAX_FAILURE_REASON_CHARS)
+                .map(
+                    |character| {
+                        if character.is_control() { REDACTED_REASON_CHARACTER } else { character }
+                    },
+                )
+                .collect(),
+        ),
+        _ => None,
+    }
+}
 
 pub type FactRefreshEmitter = Arc<dyn Fn(PrFactRefreshEvent) -> Result<()> + Send + Sync>;
 
@@ -29,7 +49,7 @@ pub struct PrFactRefreshEvent {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrFactRefreshOutcome {
     Succeeded,
-    SyncFailed { error_code: Option<String> },
+    SyncFailed { error_code: Option<String>, reason: Option<String> },
     TargetListingFailed,
 }
 
@@ -38,7 +58,7 @@ impl PrFactRefreshOutcome {
         match summary {
             PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => Self::Succeeded,
             PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => {
-                Self::SyncFailed { error_code: None }
+                Self::SyncFailed { error_code: None, reason: None }
             }
         }
     }
@@ -359,6 +379,7 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     Ok(summary) => PrFactRefreshOutcome::from_sync_summary(&summary),
                     Err(error) => PrFactRefreshOutcome::SyncFailed {
                         error_code: Some(error.code().to_owned()),
+                        reason: validation_reason(&error),
                     },
                 };
                 emit(PrFactRefreshEvent {

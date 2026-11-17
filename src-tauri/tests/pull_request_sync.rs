@@ -2009,6 +2009,7 @@ async fn a_rejected_stored_cursor_restarts_once_from_the_first_page_and_complete
     let state = sync_pull_requests(&store, &scope, &source, &clock).await.unwrap();
 
     assert_eq!(state.status, PullRequestSyncStatus::Complete);
+    assert_eq!(state.failure, None);
     let requested = source.requested_checkpoints.lock().unwrap().clone();
     assert_eq!(requested.len(), 2);
     assert!(requested[0].is_some());

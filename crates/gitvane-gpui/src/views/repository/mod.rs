@@ -2342,8 +2342,9 @@ impl RepositoryView {
                 match choice {
                     MenuChoice::Operation(action) => self.operation_action(action, cx),
                     MenuChoice::Command(action) => self.command_action(action, cx),
-                    MenuChoice::BranchForm => self.toggle_branch_form(cx),
-                    MenuChoice::DeleteBranch => self.delete_toolbar_branch(cx),
+                    MenuChoice::BranchForm | MenuChoice::DeleteBranch => {
+                        self.toggle_branch_form(cx)
+                    }
                     MenuChoice::CompareWithCurrent => self.compare_with_current(cx),
                 }
             }
@@ -2660,6 +2661,7 @@ impl RepositoryView {
                 compact,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
+                branch_deletable: self.has_deletable_branch(),
                 command_panel: self.commands.open().and_then(|kind| match &self.state {
                     RepositoryState::Ready(data) => Some(CommandPanelState {
                         kind,

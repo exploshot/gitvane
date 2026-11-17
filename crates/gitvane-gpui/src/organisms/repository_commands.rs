@@ -16,11 +16,11 @@ use crate::element_ids::{
     toolbar_menu_item_id,
 };
 use crate::model::{
-    CommandAction, CommandKind, MenuAction, PULL_POLICIES, ToolbarAction, ToolbarMenu,
+    CommandAction, CommandKind, MenuAction, MenuChoice, PULL_POLICIES, ToolbarAction, ToolbarMenu,
     ToolbarReadiness, default_remote_name, policy_label,
 };
 use crate::molecules::{
-    DropdownAlign, Segment, dropdown_host, ghost_split, menu_row, muted_row, option_row,
+    DropdownAlign, Segment, dropdown_host, ghost_split, muted_row, option_row, reason_menu_row,
     recovery_row, segmented_control,
 };
 use crate::shortcuts::ShortcutRegistry;
@@ -46,6 +46,7 @@ pub struct ToolbarState<'a> {
     pub compact: bool,
     pub remote_host: Option<String>,
     pub open_menu: Option<ToolbarMenu>,
+    pub branch_deletable: bool,
     pub command_panel: Option<CommandPanelState<'a>>,
     pub shortcuts: &'a ShortcutRegistry,
     pub focus: &'a FocusRing,
@@ -158,22 +159,25 @@ fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHan
     )
 }
 
-fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
+fn menu_panel(menu: ToolbarMenu, state: &ToolbarState, on_menu: &MenuHandler) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .p(px(theme::MENU_PADDING_PX))
         .children(menu.items().into_iter().map(|item| {
             let id = toolbar_menu_item_id(&item.slug);
+            let reason = (item.choice == MenuChoice::DeleteBranch && !state.branch_deletable)
+                .then(|| SharedString::from(copy::BRANCH_DELETE_EMPTY));
             div()
                 .debug_selector({
                     let id = id.clone();
                     move || id.to_string()
                 })
-                .child(menu_row(
+                .child(reason_menu_row(
                     id,
                     item.label,
-                    true,
+                    reason,
+                    None,
                     item.destructive,
                     action_click(on_menu, MenuAction::Pick(item.choice)),
                 ))
@@ -209,7 +213,8 @@ fn menu_split(
         menu.enabled(state.readiness),
         action_click(on_menu, MenuAction::Toggle(menu)),
     );
-    let panel = form.or_else(|| (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu)));
+    let panel =
+        form.or_else(|| (state.open_menu == Some(menu)).then(|| menu_panel(menu, state, on_menu)));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
         ghost_split(primary, chevron),

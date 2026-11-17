@@ -290,6 +290,10 @@ impl RepositoryView {
         })
     }
 
+    pub(super) fn has_deletable_branch(&self) -> bool {
+        !self.deletable_branch_names().is_empty()
+    }
+
     fn deletable_branch_names(&self) -> Vec<String> {
         match &self.state {
             RepositoryState::Ready(data) => {

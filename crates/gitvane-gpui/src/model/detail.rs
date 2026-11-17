@@ -158,6 +158,7 @@ pub struct FileEntry {
     pub path: SharedString,
     pub status: StatusCode,
     pub stats: FileStats,
+    pub stats_reason: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +227,7 @@ fn entry(file: &DiffFileSummary) -> FileEntry {
         path: SharedString::from(current_path(&file.old_path, &file.new_path)),
         status: StatusCode::from(file.status),
         stats: FileStats::Pending,
+        stats_reason: None,
     }
 }
 
@@ -339,28 +341,33 @@ impl DetailModel {
         }
         match outcome {
             Ok(stats) => {
-                let by_path: HashMap<&str, FileStats> = stats
+                let by_path: HashMap<&str, (FileStats, Option<SharedString>)> = stats
                     .iter()
                     .filter_map(|stat| match stat {
                         DiffFileStats::Ready { path, binary: true, .. } => {
-                            Some((path.as_str(), FileStats::Binary))
+                            Some((path.as_str(), (FileStats::Binary, None)))
                         }
                         DiffFileStats::Ready { path, additions, deletions, .. } => Some((
                             path.as_str(),
-                            FileStats::Ready(LineCounts {
-                                additions: *additions,
-                                deletions: *deletions,
-                            }),
+                            (
+                                FileStats::Ready(LineCounts {
+                                    additions: *additions,
+                                    deletions: *deletions,
+                                }),
+                                None,
+                            ),
                         )),
-                        DiffFileStats::Unavailable { path, .. } => {
-                            Some((path.as_str(), FileStats::Unavailable))
-                        }
+                        DiffFileStats::Unavailable { path, reason } => Some((
+                            path.as_str(),
+                            (FileStats::Unavailable, Some(SharedString::from(reason.clone()))),
+                        )),
                         DiffFileStats::Truncated { .. } => None,
                     })
                     .collect();
                 for (file, path) in self.files.iter_mut().zip(&self.paths) {
                     if let Some(stat) = by_path.get(path.as_str()) {
-                        file.stats = *stat;
+                        file.stats = stat.0;
+                        file.stats_reason = stat.1.clone();
                     }
                 }
                 self.truncation = stats.iter().find_map(|stat| match stat {

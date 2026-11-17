@@ -252,6 +252,7 @@ fn row(
             path: SharedString::from(path.to_owned()),
             status,
             stats: FileStats::Absent,
+            stats_reason: None,
         },
     }
 }

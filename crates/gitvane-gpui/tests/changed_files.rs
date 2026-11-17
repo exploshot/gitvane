@@ -244,6 +244,7 @@ fn mount_row(cx: &mut TestAppContext, stats: FileStats, selected: bool) -> &mut 
             path: SharedString::from("a.rs"),
             status: StatusCode::Modified,
             stats,
+            stats_reason: None,
         },
         selected,
     };

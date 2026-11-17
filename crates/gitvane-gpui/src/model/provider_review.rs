@@ -281,6 +281,7 @@ fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
                 path: SharedString::from(file.path.clone()),
                 status: StatusCode::from(status_of(&file.kind)?),
                 stats: stats_of(file)?,
+                stats_reason: stats_reason_of(file),
             })
         })
         .collect()
@@ -355,6 +356,11 @@ fn stats_of(file: &ProviderChangedFile) -> Result<FileStats> {
         }
         None => Ok(FileStats::Unavailable),
     }
+}
+
+fn stats_reason_of(file: &ProviderChangedFile) -> Option<SharedString> {
+    (file.binary != Some(true) && file.additions.zip(file.deletions).is_none())
+        .then_some(SharedString::from(copy::STATS_UNAVAILABLE_PROVIDER))
 }
 
 fn diff_file(file: &ProviderChangedFile) -> Result<DiffFile> {

@@ -1,11 +1,13 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{pressable, status_code};
+use crate::atoms::{pressable, status_code, text_tooltip};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
 use crate::theme::{self, Tint};
+
+const STATS_TOOLTIP_ID: &str = "changed-file-stats-tooltip";
 
 fn meta(text: String, color: u32) -> gpui::Div {
     div()
@@ -33,11 +35,21 @@ pub fn file_row_fill(selected: bool) -> Option<Tint> {
     selected.then(|| theme::palette().accent_bg)
 }
 
-fn stats_cell(stats: FileStats) -> Option<gpui::Div> {
-    let cells = file_stat_cells(stats);
+fn stats_tooltip(file: &FileEntry) -> Option<SharedString> {
+    match file.stats {
+        FileStats::Pending => Some(SharedString::from(copy::STATS_PENDING_REASON)),
+        FileStats::Unavailable => file.stats_reason.clone(),
+        FileStats::Absent | FileStats::Ready(_) | FileStats::Binary => None,
+    }
+}
+
+fn stats_cell(file: &FileEntry) -> Option<Stateful<gpui::Div>> {
+    let cells = file_stat_cells(file.stats);
     (!cells.is_empty()).then(|| {
         div()
+            .id(STATS_TOOLTIP_ID)
             .debug_selector(|| CHANGED_FILE_STATS_SELECTOR.to_owned())
+            .when_some(stats_tooltip(file), |cell, reason| cell.tooltip(text_tooltip(reason)))
             .flex()
             .flex_none()
             .gap(px(theme::FILE_ROW_GAP_PX))
@@ -71,7 +83,7 @@ pub fn changed_file_row(
                     .child(status_code(file.status)),
             )
             .child(div().flex_1().min_w_0().truncate().child(label))
-            .children(stats_cell(file.stats)),
+            .children(stats_cell(file)),
         id,
         true,
         on_click,

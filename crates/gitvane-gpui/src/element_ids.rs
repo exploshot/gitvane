@@ -701,6 +701,9 @@ pub fn inspection_before_id(index: usize) -> SharedString {
 }
 
 pub const WORKING_LIST_ID: &str = "working-list";
+pub const OWNERSHIP_PANEL_SELECTOR: &str = "ownership-gaps-panel";
+pub const OWNERSHIP_LIST_ID: &str = "ownership-gaps-list";
+pub const OWNERSHIP_NOTICE_SELECTOR: &str = "ownership-gaps-notice";
 pub const WORKING_HEADER_SELECTOR: &str = "working-column-header";
 pub const WORKING_LIST_SELECTOR: &str = "working-list";
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";

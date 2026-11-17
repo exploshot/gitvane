@@ -60,18 +60,18 @@ use crate::model::{
     HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuePill,
     IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
     LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    MenuHighlight, OperationAction, OperationsModel, PageEffect, PageRequest, PaletteStep, Preview,
-    PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks, SelectionGesture,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, remote_host_label,
-    reorder_block, row_scroll_offset_px, short_oid, sidebar_sections, stash_label,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PageEffect, PageRequest,
+    PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks,
+    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
+    SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
+    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
+    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
+    commit_prefix, remote_host_label, reorder_block, row_scroll_offset_px, short_oid,
+    sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
@@ -128,6 +128,7 @@ mod issues;
 mod local_review;
 mod management;
 mod operations;
+mod ownership;
 mod pin;
 mod pull_request_preview;
 mod pull_requests;
@@ -256,6 +257,7 @@ pub struct RepositoryView {
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
     coupling_paths: Vec<String>,
+    ownership: OwnershipGapsModel,
     noticed: NoticedComposer,
     commit_prefix: Option<String>,
     working_scroll: ScrollHandle,
@@ -447,6 +449,7 @@ impl RepositoryView {
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             coupling_paths: Vec::new(),
+            ownership: OwnershipGapsModel::default(),
             noticed: NoticedComposer::QUIET,
             commit_prefix: None,
             working_scroll: ScrollHandle::new(),
@@ -1901,6 +1904,7 @@ impl RepositoryView {
                     .update(cx, |messages, cx| messages.dismiss_worktree_status(&path_text, cx));
                 if target == WorkingTarget::Current {
                     self.refresh_coupling(cx);
+                    self.load_ownership_gaps(cx);
                 }
                 self.refresh_amend_notices(cx);
             }
@@ -3053,6 +3057,7 @@ impl RepositoryView {
         let tree = working_tree(
             &WorkingTree {
                 model: self.shown(),
+                ownership: self.inspected.is_none().then_some(&self.ownership),
                 scroll: &self.working_scroll,
                 title: self.working_title(),
                 path: self.working_path_line(),

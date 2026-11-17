@@ -87,7 +87,7 @@ use crate::organisms::{
     WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel, commit_composer,
     commit_detail, commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation,
     diff_viewer, inspector_panel, modal_frame, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, working_tree,
+    repository_toolbar_actions, source_editor, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -287,8 +287,6 @@ pub struct RepositoryView {
     release: ReleaseModel,
     stack: StackModel,
     stack_focus: FocusHandle,
-    stack_trunk_focus: FocusHandle,
-    stack_initial_focus: FocusHandle,
     issues: IssuesModel,
     issues_focus: FocusHandle,
     issues_list_focus: FocusHandle,
@@ -467,8 +465,6 @@ impl RepositoryView {
             release: ReleaseModel::default(),
             stack: StackModel::default(),
             stack_focus: cx.focus_handle(),
-            stack_trunk_focus: cx.focus_handle(),
-            stack_initial_focus: cx.focus_handle(),
             issues: IssuesModel::default(),
             issues_focus: cx.focus_handle(),
             issues_list_focus: cx.focus_handle(),
@@ -1043,10 +1039,11 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let path = data.submodule_id_path(self.selected.as_deref()?)?;
-        if self.graph_selected.is_some() || self.management.submodule_inspector()?.path != path {
+        let inspector = self.management.submodule_inspector()?;
+        if self.graph_selected.is_some() || inspector.path != path {
             return None;
         }
-        self.submodule_inspector(&self.management_handler(cx))
+        Some(submodule_inspector(&inspector, &self.management_handler(cx)))
     }
 
     fn select_listed_worktree(&mut self, path: Option<String>, cx: &mut Context<Self>) -> bool {

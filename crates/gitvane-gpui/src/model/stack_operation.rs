@@ -67,7 +67,7 @@ pub fn pause_detail(
     entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED, &pause.conflicted_paths));
     entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED, &pause.diverged_paths).map(
         |mut entry| {
-            entry.detail = format!("{} {}", copy::STACK_PAUSE_DIVERGED_EXPLAINER, entry.detail);
+            entry.detail = copy::stack_pause_diverged_detail(&entry.detail);
             entry
         },
     ));

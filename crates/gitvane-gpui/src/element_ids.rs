@@ -1526,8 +1526,8 @@ pub fn stack_inspector_field_id(slug: &str) -> String {
     format!("{STACK_INSPECTOR_FIELD_PREFIX}{slug}")
 }
 pub const STACK_INPUT_ID: &str = "stack-input";
-pub const STACK_TRUNK_INPUT_ID: &str = "stack-trunk-input";
-pub const STACK_INITIAL_INPUT_ID: &str = "stack-initial-input";
+pub const STACK_TRUNK_SELECT_ID: &str = "stack-trunk-select";
+pub const STACK_INITIAL_SELECT_ID: &str = "stack-initial-select";
 pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
 pub const STACK_APPLY_ID: &str = "stack-apply";

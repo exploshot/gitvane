@@ -110,8 +110,8 @@ pub const STACK_REJECTED: &str = "Rejected candidates";
 pub const STACK_MORE_COMMITS: &str = "Older commits are not listed";
 pub const STACK_BRANCH_SEPARATOR: &str = ", ";
 pub const STACK_NAME_PLACEHOLDER: &str = "Stack name";
-pub const STACK_TRUNK_PLACEHOLDER: &str = "Trunk branch";
-pub const STACK_INITIAL_PLACEHOLDER: &str = "Initial branch";
+pub const STACK_TRUNK_LABEL: &str = "Trunk branch";
+pub const STACK_INITIAL_LABEL: &str = "Initial branch";
 
 pub const STACK_OUTCOME_IN_SYNC: &str = "In sync";
 pub const STACK_OUTCOME_PARENT_MOVED: &str = "Needs restack";
@@ -207,6 +207,7 @@ pub const STACK_REFUSAL_NO_ADOPTABLE_TIP: &str = "The branch tip cannot be adopt
 pub const STACK_REFUSAL_NO_IMPORTABLE: &str = "No importable local stack was found.";
 pub const STACK_REFUSAL_NO_PR: &str = "The branch has no pull request";
 pub const STACK_REFUSAL_UNKNOWN_ROW: &str = "That row is no longer listed";
+pub const STACK_REFUSAL_AMBIGUOUS_ADOPT: &str = "This stack overlaps more than one saved stack";
 
 pub const JOB_LOADING_STACKS: &str = "Loading stacks";
 pub const JOB_PREVIEWING_RESTACK: &str = "Previewing restack";
@@ -684,4 +685,12 @@ pub fn stack_merge_summary(kind: &str, matched: usize, unmatched: usize) -> Stri
     format!(
         "Merge kind: {kind}{STACK_DETAIL_SEPARATOR}{matched} matched{STACK_DETAIL_SEPARATOR}{unmatched} unmatched"
     )
+}
+
+pub fn stack_pause_diverged_detail(paths: &str) -> String {
+    format!("{STACK_PAUSE_DIVERGED_EXPLAINER} {paths}")
+}
+
+pub fn stack_trunk_key(stack_id: &str, trunk: &str) -> String {
+    format!("{stack_id}\u{1f}{trunk}")
 }

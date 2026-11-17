@@ -12,7 +12,7 @@ use shared_types::{RefKind, StackDiscoveryState};
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
-use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
+use crate::element_ids::STACK_INPUT_ID;
 use crate::jobs::track;
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
@@ -20,7 +20,7 @@ use crate::model::{
     ConflictScope, StackAction, StackField, StackOutcome, StackPlan, StackRefusal, import_issues,
     submission_notice,
 };
-use crate::organisms::{StackHandler, stack_panel};
+use crate::organisms::{StackFormView, StackHandler, stack_panel};
 use crate::runtime::{credential_warning_sink, drain_warnings};
 
 impl RepositoryView {
@@ -129,7 +129,16 @@ impl RepositoryView {
                 Ok(name) => cx.write_to_clipboard(ClipboardItem::new_string(name)),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
-            StackAction::OpenCreate => self.stack.open_create(),
+            StackAction::OpenCreate => {
+                let branches = self.local_branch_names();
+                self.stack.open_create(branches);
+            }
+            StackAction::SetSelectOpen(field, open) => self.stack.set_select_open(field, open),
+            StackAction::ChooseBranch(field, index) => {
+                if let Err(refusal) = self.stack.choose_branch(field, index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
             StackAction::OpenRename => {
                 if let Err(refusal) = self.stack.open_rename() {
                     self.refuse_management(refusal.line(), cx);
@@ -226,15 +235,18 @@ impl RepositoryView {
                     }
                     match outcome {
                         Ok(readout) => {
-                            for unsupported in &readout.unsupported {
-                                view.warn(
-                                    copy::STACK_IMPORT_UNSUPPORTED,
-                                    Some(copy::stack_import_unsupported(
+                            let details = readout
+                                .unsupported
+                                .iter()
+                                .map(|unsupported| {
+                                    copy::stack_import_unsupported(
                                         unsupported.tool,
                                         &unsupported.found,
-                                    )),
-                                    cx,
-                                );
+                                    )
+                                })
+                                .collect();
+                            for detail in view.stack.unannounced_unsupported(details) {
+                                view.warn(copy::STACK_IMPORT_UNSUPPORTED, Some(detail), cx);
                             }
                             view.stack.set_imports(readout.offers);
                         }
@@ -381,6 +393,17 @@ impl RepositoryView {
         .detach();
     }
 
+    fn local_branch_names(&self) -> Vec<String> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return Vec::new();
+        };
+        data.branches
+            .iter()
+            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+            .map(|branch| branch.name.clone())
+            .collect()
+    }
+
     fn warn_unavailable_trunk(&mut self, cx: &mut Context<Self>) {
         let RepositoryState::Ready(data) = &self.state else {
             return;
@@ -403,18 +426,20 @@ impl RepositoryView {
     }
 
     pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let form = self.stack.form();
-        let inputs = form
-            .into_iter()
-            .flat_map(|kind| kind.fields().iter())
-            .map(|field| self.stack_input(*field, window, cx))
-            .collect();
+        let form = self.stack.form().map(|kind| StackFormView {
+            kind,
+            subject: self.stack.form_subject(),
+            inputs: kind
+                .fields()
+                .iter()
+                .map(|field| self.stack_input(*field, window, cx))
+                .collect(),
+            selects: self.stack.create_selects(),
+        });
         stack_panel(
             &self.stack.body(epoch_seconds(SystemTime::now())),
             form,
-            self.stack.form_subject(),
             self.stack.can_rename(),
-            inputs,
             self.stack.confirmation(),
             &self.stack_handler(cx),
         )
@@ -426,28 +451,25 @@ impl RepositoryView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (id, placeholder, focus) = match field {
-            StackField::Name => (STACK_INPUT_ID, copy::STACK_NAME_PLACEHOLDER, &self.stack_focus),
-            StackField::Trunk => {
-                (STACK_TRUNK_INPUT_ID, copy::STACK_TRUNK_PLACEHOLDER, &self.stack_trunk_focus)
-            }
-            StackField::Initial => {
-                (STACK_INITIAL_INPUT_ID, copy::STACK_INITIAL_PLACEHOLDER, &self.stack_initial_focus)
-            }
-        };
+        let focus = &self.stack_focus;
         let target = focus.clone();
-        search_field(id, self.stack.draft(field), placeholder, focus.is_focused(window))
-            .track_focus(focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if let Some(draft) = edited_query(this.stack.draft(field), &event.keystroke) {
-                    this.stack.set_draft(field, draft);
-                    cx.notify();
-                }
-            }))
+        search_field(
+            STACK_INPUT_ID,
+            self.stack.draft(field),
+            copy::STACK_NAME_PLACEHOLDER,
+            focus.is_focused(window),
+        )
+        .track_focus(focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
+        )
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            if let Some(draft) = edited_query(this.stack.draft(field), &event.keystroke) {
+                this.stack.set_draft(field, draft);
+                cx.notify();
+            }
+        }))
     }
 
     fn stack_handler(&self, cx: &mut Context<Self>) -> StackHandler {

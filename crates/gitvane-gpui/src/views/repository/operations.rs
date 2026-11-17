@@ -196,14 +196,7 @@ impl RepositoryView {
             }
             OperationAction::SubmitConflicts => {
                 let plan = self.operations.conflicts.as_ref().map(submit_plan);
-                match plan {
-                    Some(Ok(plan)) => {
-                        let path = self.conflict_target();
-                        self.spawn_plan_at(path, plan, cx)
-                    }
-                    Some(Err(refusal)) => self.refuse_operation(refusal, cx),
-                    None => {}
-                }
+                self.run_plan_at(self.conflict_target(), plan, cx);
             }
             OperationAction::CloseConflicts => self.operations.conflicts = None,
             OperationAction::ToggleStepMenu(index) => self.with_rebase(|d| d.toggle_menu(index)),
@@ -262,8 +255,17 @@ impl RepositoryView {
         plan: Option<Result<OperationPlan, OperationRefusal>>,
         cx: &mut Context<Self>,
     ) {
+        self.run_plan_at(self.path.clone(), plan, cx);
+    }
+
+    fn run_plan_at(
+        &mut self,
+        path: PathBuf,
+        plan: Option<Result<OperationPlan, OperationRefusal>>,
+        cx: &mut Context<Self>,
+    ) {
         match plan {
-            Some(Ok(plan)) => self.spawn_plan(plan, cx),
+            Some(Ok(plan)) => self.spawn_plan_at(path, plan, cx),
             Some(Err(refusal)) => self.refuse_operation(refusal, cx),
             None => {}
         }

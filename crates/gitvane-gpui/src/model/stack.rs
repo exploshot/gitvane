@@ -65,6 +65,8 @@ pub enum StackAction {
     DismissHandoff,
     OpenRename,
     OpenCreate,
+    SetSelectOpen(StackField, bool),
+    ChooseBranch(StackField, usize),
     CloseForm,
     Rename,
     Create,
@@ -112,7 +114,8 @@ pub enum StackField {
 
 const FIELD_COUNT: usize = 3;
 const RENAME_FIELDS: &[StackField] = &[StackField::Name];
-const CREATE_FIELDS: &[StackField] = &[StackField::Name, StackField::Trunk, StackField::Initial];
+const CREATE_FIELDS: &[StackField] = &[StackField::Name];
+const CREATE_SELECTS: &[StackField] = &[StackField::Trunk, StackField::Initial];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackFormKind {
@@ -125,6 +128,13 @@ impl StackFormKind {
         match self {
             Self::Create => CREATE_FIELDS,
             Self::Rename => RENAME_FIELDS,
+        }
+    }
+
+    pub fn selects(self) -> &'static [StackField] {
+        match self {
+            Self::Create => CREATE_SELECTS,
+            Self::Rename => &[],
         }
     }
 
@@ -255,6 +265,7 @@ pub enum StackRefusal {
     NoPause,
     NoWorktree,
     UnknownRow,
+    AmbiguousAdopt,
     NoSubmission,
     NoUpstream,
     NoDiff,
@@ -273,6 +284,7 @@ impl StackRefusal {
             Self::NoPause => copy::STACK_REFUSAL_NO_PAUSE,
             Self::NoWorktree => copy::STACK_REFUSAL_NO_WORKTREE,
             Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
+            Self::AmbiguousAdopt => copy::STACK_REFUSAL_AMBIGUOUS_ADOPT,
             Self::NoSubmission => copy::STACK_REFUSAL_NO_SUBMISSION,
             Self::NoUpstream => copy::STACK_REFUSAL_NO_UPSTREAM,
             Self::NoDiff => copy::STACK_REFUSAL_NO_DIFF,
@@ -476,6 +488,14 @@ enum Pending {
     Import(ForeignStackTool, Box<StackImportPreview>),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackSelect {
+    pub field: StackField,
+    pub value: String,
+    pub open: bool,
+    pub choices: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct StackModel {
     data: Option<StackPanelData>,
@@ -491,6 +511,8 @@ pub struct StackModel {
     pending_scan_rounds: usize,
     drafts: [String; FIELD_COUNT],
     form: Option<OpenForm>,
+    local_branches: Vec<String>,
+    open_select: Option<StackField>,
     pending: Option<Pending>,
     expanded: Vec<String>,
     expanded_restores: Vec<String>,
@@ -500,6 +522,7 @@ pub struct StackModel {
     pause_choice: Option<(String, String)>,
     reported_failures: Vec<String>,
     warned_trunks: Vec<String>,
+    warned_unsupported: Vec<String>,
     refreshed_at: Option<i64>,
     gate: LoadGate,
 }
@@ -1299,7 +1322,9 @@ fn scoped_preview(preview: &StackPreview, stack: &Stack) -> StackPreview {
             .filter(|edge| scope.contains(&edge.child_branch))
             .cloned()
             .collect(),
-        ..preview.clone()
+        root_branch: preview.root_branch.clone(),
+        stack_id: preview.stack_id.clone(),
+        operation_kind: preview.operation_kind,
     }
 }
 
@@ -1394,7 +1419,7 @@ fn preview_graph(
     for edge in edges {
         parents.entry(edge.child_branch.as_str()).or_default().push(edge.parent_branch.as_str());
     }
-    let mut rows: Vec<StackGraphRow> = names
+    let mut rows: Vec<(&str, StackGraphRow)> = names
         .iter()
         .map(|name| {
             let incoming: Vec<&StackPreviewEdge> =
@@ -1412,15 +1437,41 @@ fn preview_graph(
                 Some(node) => node.verdict,
                 None => StackNodePreviewVerdict::Unchanged,
             };
-            StackGraphRow {
+            let row = StackGraphRow {
                 depth: graph_depth(&parents, name, &mut Vec::new()),
                 label: copy::stack_graph_label(name, unresolved, &joins),
                 tone: verdict_tone(verdict),
-            }
+            };
+            (*name, row)
         })
         .collect();
-    rows.sort_by_key(|row| row.depth);
-    StackPreviewGraph { heading, rows }
+    let order = grouped_order(&names, &parents);
+    rows.sort_by_key(|(name, _)| order.iter().position(|ordered| ordered == name));
+    StackPreviewGraph { heading, rows: rows.into_iter().map(|(_, row)| row).collect() }
+}
+
+fn grouped_order<'a>(
+    names: &BTreeSet<&'a str>,
+    parents: &BTreeMap<&'a str, Vec<&'a str>>,
+) -> Vec<&'a str> {
+    let mut children: BTreeMap<&str, Vec<&'a str>> = BTreeMap::new();
+    for name in names {
+        for parent in parents.get(name).into_iter().flatten() {
+            children.entry(*parent).or_default().push(*name);
+        }
+    }
+    let (roots, rest): (Vec<&'a str>, Vec<&'a str>) =
+        names.iter().copied().partition(|name| !parents.contains_key(name));
+    let mut pending: Vec<&'a str> = roots.into_iter().chain(rest).rev().collect();
+    let mut seen = BTreeSet::new();
+    let mut order = Vec::new();
+    while let Some(name) = pending.pop() {
+        if seen.insert(name) {
+            order.push(name);
+            pending.extend(children.get(name).into_iter().flatten().rev().copied());
+        }
+    }
+    order
 }
 
 fn preview_graphs(preview: &StackPreview) -> Vec<StackPreviewGraph> {
@@ -1675,13 +1726,22 @@ impl StackModel {
         let Some(selected) = self.data.as_ref().and_then(|data| data.selected.as_ref()) else {
             return false;
         };
-        let key = format!("{}{}", selected.id.as_str(), selected.trunk_branch);
+        let key = copy::stack_trunk_key(selected.id.as_str(), &selected.trunk_branch);
         let missing = selected.nodes.is_empty() && !is_local(selected.trunk_branch.as_str());
         let unannounced = !self.warned_trunks.contains(&key);
         if missing && unannounced {
             self.warned_trunks.push(key);
         }
         missing && unannounced
+    }
+
+    pub fn unannounced_unsupported(&mut self, details: Vec<String>) -> Vec<String> {
+        let unannounced: Vec<String> = details
+            .into_iter()
+            .filter(|detail| !self.warned_unsupported.contains(detail))
+            .collect();
+        self.warned_unsupported.extend(unannounced.iter().cloned());
+        unannounced
     }
 
     pub fn select_pause(&mut self, index: usize) -> Result<(), StackRefusal> {
@@ -1960,9 +2020,85 @@ impl StackModel {
         Some(stack_title(stack))
     }
 
-    pub fn open_create(&mut self) {
+    pub fn open_create(&mut self, local_branches: Vec<String>) {
         self.drafts = Default::default();
+        self.local_branches = local_branches;
+        self.open_select = None;
+        let trunk = self
+            .data
+            .as_ref()
+            .and_then(|data| data.selected.as_ref())
+            .map(|selected| selected.trunk_branch.clone())
+            .or_else(|| self.local_branches.first().cloned());
+        if let Some(trunk) = trunk {
+            self.drafts[StackField::Trunk as usize] = trunk;
+        }
+        self.reset_initial();
         self.form = Some(OpenForm::Create);
+    }
+
+    pub fn create_selects(&self) -> Vec<StackSelect> {
+        StackFormKind::Create
+            .selects()
+            .iter()
+            .map(|field| StackSelect {
+                field: *field,
+                value: self.draft(*field).to_owned(),
+                open: self.open_select == Some(*field),
+                choices: self.create_choices(*field),
+            })
+            .collect()
+    }
+
+    fn create_choices(&self, field: StackField) -> Vec<String> {
+        match field {
+            StackField::Name => Vec::new(),
+            StackField::Trunk => self.local_branches.clone(),
+            StackField::Initial => {
+                let trunk = self.draft(StackField::Trunk);
+                let stacked: BTreeSet<&str> = self
+                    .data
+                    .iter()
+                    .flat_map(|data| data.listing.stacks.iter())
+                    .flat_map(|stack| stack.nodes.iter())
+                    .map(|node| node.branch_name.as_str())
+                    .collect();
+                self.local_branches
+                    .iter()
+                    .filter(|branch| branch.as_str() != trunk && !stacked.contains(branch.as_str()))
+                    .cloned()
+                    .collect()
+            }
+        }
+    }
+
+    fn reset_initial(&mut self) {
+        let first = self.create_choices(StackField::Initial).into_iter().next();
+        let draft = &mut self.drafts[StackField::Initial as usize];
+        draft.clear();
+        if let Some(first) = first {
+            *draft = first;
+        }
+    }
+
+    pub fn set_select_open(&mut self, field: StackField, open: bool) {
+        self.open_select = open.then_some(field);
+    }
+
+    pub fn choose_branch(&mut self, field: StackField, index: usize) -> Result<(), StackRefusal> {
+        let choice =
+            self.create_choices(field).into_iter().nth(index).ok_or(StackRefusal::UnknownRow)?;
+        self.drafts[field as usize] = choice;
+        self.open_select = None;
+        let initial = self.draft(StackField::Initial);
+        let still_valid = self
+            .create_choices(StackField::Initial)
+            .iter()
+            .any(|branch| branch.as_str() == initial);
+        if !still_valid {
+            self.reset_initial();
+        }
+        Ok(())
     }
 
     pub fn open_rename(&mut self) -> Result<(), StackRefusal> {
@@ -1977,6 +2113,7 @@ impl StackModel {
 
     pub fn close_form(&mut self) {
         self.drafts = Default::default();
+        self.open_select = None;
         self.form = None;
     }
 
@@ -2720,7 +2857,7 @@ impl StackModel {
         let into_stack_id = match candidate.overlapping_stack_ids.as_slice() {
             [] => None,
             [target] => Some(target.as_str().to_owned()),
-            _ => return Err(StackRefusal::UnknownRow),
+            _ => return Err(StackRefusal::AmbiguousAdopt),
         };
         Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned(), into_stack_id))
     }

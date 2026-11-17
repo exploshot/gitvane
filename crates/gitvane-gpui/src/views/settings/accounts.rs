@@ -9,9 +9,9 @@ use shared_types::TrackerConnection;
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
 use super::{ProviderAccountsChanged, SettingsView, report_to};
-use crate::atoms::{ActionHandler, edited_text};
+use crate::atoms::{ActionHandler, action_click, edited_text, text_action};
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::element_ids::{ACCOUNT_REMOVE_REMAINING_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
@@ -34,6 +34,7 @@ pub(super) struct AccountsState {
     sign_in: Option<SignInProgress>,
     beginning: bool,
     removing_tracker: Option<TrackerConnection>,
+    remaining: Option<TrackerConnection>,
 }
 
 impl AccountsState {
@@ -47,6 +48,10 @@ impl AccountsState {
 
     pub(super) fn begin_tracker_removal(&mut self, tracker: TrackerConnection) {
         self.removing_tracker = Some(tracker);
+    }
+
+    pub(super) fn begin_tracker_edit(&mut self, tracker: &TrackerConnection) {
+        self.form.begin_edit(tracker, None);
     }
 }
 
@@ -71,12 +76,25 @@ impl SettingsView {
                 }),
             )
         });
-        let empty_line = (!matches!(
+        let empty_line = matches!(
             self.managed_state(),
-            Some(ManagedState::Loaded(rows)) if has_trackers(rows)
-        ))
+            Some(ManagedState::Loaded(rows)) if !has_trackers(rows)
+        )
         .then(|| tracker_empty_line().into_any_element());
-        let trackers = tracker_connect(&self.accounts.form, empty_line, &on_action);
+        let remaining = self.accounts.remaining.is_some().then(|| {
+            text_action(
+                ACCOUNT_REMOVE_REMAINING_ID,
+                copy::ACCOUNT_REMOVE_REMAINING,
+                true,
+                action_click(&on_action, AccountAction::RemoveRemaining),
+            )
+            .into_any_element()
+        });
+        let trackers = tracker_connect(
+            &self.accounts.form,
+            empty_line.into_iter().chain(remaining),
+            &on_action,
+        );
         account_connect(
             &self.accounts.form,
             self.accounts.form.visible(no_accounts),
@@ -131,6 +149,11 @@ impl SettingsView {
             }
             AccountAction::PickTokenKind(kind) => self.accounts.form.pick_token_kind(kind),
             AccountAction::CancelEdit => self.accounts.form.close(),
+            AccountAction::RemoveRemaining => {
+                if let Some(tracker) = self.accounts.remaining.take() {
+                    self.run_managed(ManagedCommand::RemoveTracker(tracker), cx);
+                }
+            }
             AccountAction::ConnectTracker => self.accounts.form.connect_tracker(),
             AccountAction::BindPrefixes | AccountAction::ClearPrefixes => {
                 let error =
@@ -405,7 +428,8 @@ impl SettingsView {
                 match outcome {
                     Ok(follow_ups) => {
                         view.account_connected(cx);
-                        for (summary, error) in follow_ups {
+                        view.accounts.remaining = follow_ups.partial;
+                        for (summary, error) in follow_ups.reports {
                             view.report_account(
                                 copy::ACCOUNT_CONNECT_GROUP,
                                 None,

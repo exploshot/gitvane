@@ -6,8 +6,8 @@ use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, di
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_click, icon_sized, pressable, section_title,
-    text_action, text_input,
+    ActionHandler, IconName, IconSize, action_click, chevron_action, section_title, text_action,
+    text_input,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -92,17 +92,10 @@ pub fn select_row<A: Clone + 'static>(
     let dismiss = Rc::clone(on_action);
     let close = set_open(false);
     let trigger_selector = select_trigger_selector(selector);
-    let accent = theme::palette().accent;
-    let trigger = pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .text_sm()
-            .text_color(rgb(accent))
-            .child(value.into())
-            .child(icon_sized(IconName::ChevronDown, IconSize::Chip, accent)),
+    let trigger = chevron_action(
         selector,
+        value,
+        (IconName::ChevronDown, IconSize::Chip, false),
         enabled,
         action_click(on_action, set_open(!open)),
     )

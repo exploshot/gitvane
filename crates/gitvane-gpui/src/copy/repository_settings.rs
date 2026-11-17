@@ -53,15 +53,15 @@ pub const GRANT_REVOKE_FAILED: &str = "Could not revoke repository access";
 pub const REPO_SETTINGS_CONNECT: &str = "Connect";
 pub const JOB_LOADING_TRACKERS: &str = "Loading issue trackers";
 pub const JOB_DISCONNECTING_ACCOUNT: &str = "Disconnecting Git host account";
-pub const JOB_REMOVING_TRACKER: &str = "Removing issue tracker";
+pub const JOB_REMOVING_TRACKER: &str = "Disconnecting issue tracker";
 pub const TRACKERS_LOAD_FAILED: &str = "Could not load issue trackers";
 pub const ACCOUNT_DISCONNECT_FAILED: &str = "The account could not be disconnected";
-pub const TRACKER_REMOVE_FAILED: &str = "The issue tracker could not be removed";
+pub const TRACKER_REMOVE_FAILED: &str = "The issue tracker could not be disconnected";
 pub const TRACKER_CONNECT_FAILED: &str = "The issue tracker could not be connected";
-pub const TRACKER_PARTIAL_METADATA: &str = "The issue tracker connection is incomplete. Remove the \
-     connection and connect it again";
-pub const TRACKER_PARTIAL_CLEANUP: &str = "The incomplete issue tracker connection could not be \
-     cleaned up. Remove the connection and connect it again";
+pub const TRACKER_PARTIAL_METADATA: &str = "Connection setup is incomplete. Credentials may have \
+     changed; settings were not saved";
+pub const TRACKER_PARTIAL_CLEANUP: &str = "The incomplete connection could not be cleaned up. \
+     Remove the remaining credentials";
 pub const TRACKER_EMAIL_REQUIRED: &str = "Jira Cloud needs an account email";
 pub const REPO_SETTINGS_EDIT: &str = "Edit";
 pub const REPO_SETTINGS_PREFIXES: &str = "Project keys";
@@ -78,7 +78,7 @@ pub const REPO_SETTINGS_DISCONNECT_WARNING: &str =
     "The account is removed from GitVane for every repository, not only this one.";
 pub const REPO_SETTINGS_TARGET_VANISHED: &str = "The item no longer exists; nothing was changed.";
 pub const REPO_SETTINGS_CHANGE_FAILED: &str = "The confirmed change could not be applied";
-pub const REPO_SETTINGS_REMOVE_TRACKER_TITLE: &str = "Remove this issue tracker?";
+pub const REPO_SETTINGS_REMOVE_TRACKER_TITLE: &str = "Disconnect this issue tracker?";
 pub const REPO_SETTINGS_REMOVE_TRACKER_WARNING: &str =
     "The stored credential is deleted and the tracker is removed for every repository.";
 pub const REMOTE_NOT_CONNECTED_PREFIX: &str = "No connected account found for remote ";

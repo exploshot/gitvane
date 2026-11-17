@@ -17,9 +17,9 @@ use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
-    ACCENT_KEY, EffectInputs, FONT_SIZE_KEY, ManagedPage, ManagedState, RepositoryTarget,
-    SCALE_PERCENT_KEY, SettingsDestination, SettingsModel, SettingsState, ShellNavigation,
-    ShellPage, live_effect,
+    ACCENT_KEY, AccountAction, AccountMenu, EffectInputs, FONT_SIZE_KEY, ManagedPage, ManagedState,
+    RepositoryTarget, SCALE_PERCENT_KEY, SettingsDestination, SettingsModel, SettingsState,
+    ShellNavigation, ShellPage, live_effect,
 };
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
@@ -637,6 +637,33 @@ fn escape_closes_settings_when_no_edit_or_recording_is_active(cx: &mut TestAppCo
     });
     window_cx.update(|window, cx| view.update(cx, |view, cx| view.focus(window, cx)));
     support::redraw(window_cx);
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert_eq!(closed.get(), 1);
+}
+
+#[gpui::test]
+fn escape_with_an_open_dropdown_closes_only_the_dropdown(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view(move |_, cx| {
+        SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    let closed = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+    let counter = closed.clone();
+    window_cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, _: &SettingsClosed, _| counter.set(counter.get() + 1)).detach()
+    });
+    window_cx.update(|window, cx| view.update(cx, |view, cx| view.focus(window, cx)));
+    view.update(window_cx, |view, cx| {
+        view.account_action(AccountAction::SetMenu(Some(AccountMenu::Kind)), cx)
+    });
+    support::redraw(window_cx);
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert_eq!(closed.get(), 0);
     window_cx.simulate_keystrokes(KEY_ESCAPE);
     assert_eq!(closed.get(), 1);
 }

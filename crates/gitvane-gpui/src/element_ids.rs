@@ -1037,6 +1037,7 @@ pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
 pub const ACCOUNT_CANCEL_EDIT_ID: &str = "account-cancel-edit";
 pub const ACCOUNT_BIND_PREFIXES_ID: &str = "account-bind-prefixes";
 pub const ACCOUNT_CLEAR_PREFIXES_ID: &str = "account-clear-prefixes";
+pub const ACCOUNT_REMOVE_REMAINING_ID: &str = "account-remove-remaining";
 const ACCOUNT_FIELD_PREFIX: &str = "account-field-";
 const SOURCE_FIELD_PREFIX: &str = "source-field-";
 const LAYER_FIELD_PREFIX: &str = "layer-field-";

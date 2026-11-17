@@ -116,20 +116,25 @@ pub fn back_action(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    chevron_action(id, label, (IconName::ChevronLeft, IconSize::Tiny, true), enabled, on_click)
+}
+
+pub fn chevron_action(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    (glyph, size, leading): (IconName, IconSize, bool),
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let accent = theme::palette().accent;
-    pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .text_sm()
-            .text_color(rgb(accent))
-            .child(icon_sized(IconName::ChevronLeft, IconSize::Tiny, accent))
-            .child(label.into()),
-        id,
-        enabled,
-        on_click,
-    )
+    let chevron = icon_sized(glyph, size, accent);
+    let body = div().flex().items_center().gap_1().text_sm().text_color(rgb(accent));
+    let body = if leading {
+        body.child(chevron).child(label.into())
+    } else {
+        body.child(label.into()).child(chevron)
+    };
+    pressable(body, id, enabled, on_click)
 }
 
 pub fn control_button(

@@ -128,6 +128,15 @@ pub enum RepositorySettingsBody {
     Access(RepositoryAccessBody),
 }
 
+impl RepositorySettingsBody {
+    pub fn row_count(&self) -> usize {
+        match self {
+            Self::Rows(rows) => rows.len(),
+            Self::Notice(_) | Self::Access(_) => 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryHead<'a> {
     Branch(&'a str),
@@ -474,7 +483,7 @@ impl RepositorySettingsModel {
                     ),
                     (
                         RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
-                        copy::ACTION_REMOVE,
+                        copy::ACTION_DISCONNECT,
                     ),
                 ],
             })

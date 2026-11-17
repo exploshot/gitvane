@@ -23,7 +23,7 @@ trait FollowUps {
 
 impl FollowUps for () {
     fn follow_ups(self) -> SetupFollowUps {
-        Vec::new()
+        SetupFollowUps::default()
     }
 }
 
@@ -112,7 +112,7 @@ impl RepositoryView {
 
     pub(super) fn integrations_sections(
         &self,
-        remotes: &[RemoteEntry],
+        first_index: usize,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         self.integrations.backend.as_ref()?;
@@ -125,7 +125,7 @@ impl RepositoryView {
             let form = &self.integrations.form;
             let trackers = tracker_group(
                 &self.settings.tracker_rows(),
-                self.settings.integrations(remotes).len(),
+                first_index,
                 &self.settings_handler(cx),
             );
             div()
@@ -182,6 +182,7 @@ impl RepositoryView {
             | AccountAction::CancelSignIn
             | AccountAction::OpenVerification
             | AccountAction::CopyCode
+            | AccountAction::RemoveRemaining
             | AccountAction::CycleScope => {}
         }
         cx.notify();
@@ -333,7 +334,7 @@ impl RepositoryView {
                 Ok(done) => {
                     on_success(&mut view.integrations.form);
                     cx.emit(RepositoryEvent::AccountsChanged);
-                    for (summary, error) in done.follow_ups() {
+                    for (summary, error) in done.follow_ups().reports {
                         view.report_operation_error(summary, &error, cx);
                     }
                 }

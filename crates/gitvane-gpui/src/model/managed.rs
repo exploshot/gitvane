@@ -49,6 +49,7 @@ pub enum ManagedCommand {
     Disconnect(String),
     RemoveTracker(TrackerConnection),
     BeginRemoveTracker(TrackerConnection),
+    BeginEditTracker(TrackerConnection),
     SetModelEnabled {
         account: String,
         enabled: bool,
@@ -252,6 +253,7 @@ pub struct ManagedRow {
     pub actions: Vec<ManagedAction>,
     pub provider: Option<ProviderKind>,
     pub menu: bool,
+    pub tracker: bool,
     pub failure: Option<String>,
 }
 
@@ -280,6 +282,7 @@ pub(super) fn row(
         actions,
         provider: None,
         menu: false,
+        tracker: false,
         failure: None,
     }
 }
@@ -330,7 +333,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
 }
 
 pub fn has_trackers(rows: &[ManagedRow]) -> bool {
-    rows.iter().any(|row| row.id.starts_with(TRACKER_ROW_PREFIX))
+    rows.iter().any(|row| row.tracker)
 }
 
 pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
@@ -341,15 +344,24 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
                 TrackerSource::YouTrack => copy::ACCOUNT_YOUTRACK,
                 TrackerSource::Jira => copy::ACCOUNT_JIRA,
             };
-            row(
-                format!("{TRACKER_ROW_PREFIX}{}", tracker.connection_id),
-                &tracker.label,
-                copy::account_detail(&tracker.base_url, kind, None),
-                vec![action(
-                    copy::ACTION_REMOVE,
-                    ManagedCommand::BeginRemoveTracker(tracker.clone()),
-                )],
-            )
+            ManagedRow {
+                tracker: true,
+                ..row(
+                    format!("{TRACKER_ROW_PREFIX}{}", tracker.connection_id),
+                    &tracker.label,
+                    copy::account_detail(&tracker.base_url, kind, None),
+                    vec![
+                        action(
+                            copy::ACTION_REPLACE_TOKEN,
+                            ManagedCommand::BeginEditTracker(tracker.clone()),
+                        ),
+                        action(
+                            copy::ACTION_DISCONNECT,
+                            ManagedCommand::BeginRemoveTracker(tracker.clone()),
+                        ),
+                    ],
+                )
+            }
         })
         .collect()
 }

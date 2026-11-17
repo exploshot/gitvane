@@ -119,15 +119,22 @@ async fn transport(
     Ok(EngineOutcome { report, warning: settlement.warning, rows })
 }
 
-pub type SetupFollowUps = Vec<(&'static str, Error)>;
+#[derive(Default)]
+pub struct SetupFollowUps {
+    pub reports: Vec<(&'static str, Error)>,
+    pub partial: Option<TrackerConnection>,
+}
 
 fn settled(persistence: TrackerPersistence) -> SetupFollowUps {
     match persistence {
-        TrackerPersistence::Connected(_) => Vec::new(),
-        TrackerPersistence::Partial { metadata_error, cleanup_error, .. } => {
-            std::iter::once((copy::TRACKER_PARTIAL_METADATA, *metadata_error))
-                .chain(cleanup_error.map(|error| (copy::TRACKER_PARTIAL_CLEANUP, *error)))
-                .collect()
+        TrackerPersistence::Connected(_) => SetupFollowUps::default(),
+        TrackerPersistence::Partial { connection, metadata_error, cleanup_error, .. } => {
+            SetupFollowUps {
+                reports: std::iter::once((copy::TRACKER_PARTIAL_METADATA, *metadata_error))
+                    .chain(cleanup_error.map(|error| (copy::TRACKER_PARTIAL_CLEANUP, *error)))
+                    .collect(),
+                partial: Some(connection),
+            }
         }
     }
 }
@@ -344,7 +351,7 @@ impl ManagedBackend {
             AccountRequest::Provider(request) => {
                 let connecting = self.connect(request);
                 (
-                    Box::pin(async move { connecting.await.map(|()| Vec::new()) }),
+                    Box::pin(async move { connecting.await.map(|()| SetupFollowUps::default()) }),
                     copy::ACCOUNT_CONNECT_FAILED,
                 )
             }
@@ -558,6 +565,7 @@ impl ManagedBackend {
                 ManagedCommand::BeginRenameModel { .. }
                 | ManagedCommand::BeginRemoveModel { .. }
                 | ManagedCommand::BeginRemoveTracker(_)
+                | ManagedCommand::BeginEditTracker(_)
                 | ManagedCommand::BeginRevokeConsent { .. }
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }

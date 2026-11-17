@@ -308,7 +308,7 @@ impl ManagementConfirmation {
         Self {
             title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,
             warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING,
-            confirm: copy::ACTION_REMOVE,
+            confirm: copy::ACTION_DISCONNECT,
             subject: label,
         }
     }

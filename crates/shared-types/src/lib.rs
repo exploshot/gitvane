@@ -1339,6 +1339,7 @@ pub struct WorktreeViewPatch {
 }
 
 const LAYOUT_PATCH_FIELD: &str = "layout";
+const PINNED_REF_PATCH_FIELD: &str = "pinnedRef";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1359,6 +1360,16 @@ impl WorktreeViewPatch {
             worktree_path,
             changes: std::collections::BTreeMap::from([(LAYOUT_PATCH_FIELD.to_owned(), layout)]),
         })
+    }
+
+    pub fn pinned_ref(worktree_path: String, pinned_ref: Option<String>) -> Self {
+        Self {
+            worktree_path,
+            changes: std::collections::BTreeMap::from([(
+                PINNED_REF_PATCH_FIELD.to_owned(),
+                serde_json::Value::from(pinned_ref),
+            )]),
+        }
     }
 }
 

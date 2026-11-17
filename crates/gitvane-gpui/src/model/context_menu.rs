@@ -54,6 +54,13 @@ impl<T> Inspection<T> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitPin {
+    Unavailable,
+    Offered(String),
+    Held,
+}
+
 #[derive(Debug, Clone)]
 pub struct BranchContext {
     pub rebase: Inspection<RebaseAvailability>,
@@ -78,6 +85,7 @@ pub enum ContextTarget {
         summary: String,
         body: Option<String>,
         remote_branch: Option<String>,
+        pin: CommitPin,
         inspection: Inspection<ContextTargetState>,
     },
     WorkingFile {
@@ -142,6 +150,8 @@ pub enum ContextCommand {
     CherryPick,
     RebaseFromHere,
     CompareWorkdir,
+    PinToLeft,
+    UnpinFromLeft,
     ApplyPatch,
     PastePatch,
     StartPullRequest,
@@ -203,6 +213,8 @@ impl ContextCommand {
             Self::CherryPick => copy::OPS_CHERRY_PICK,
             Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
+            Self::PinToLeft => copy::MENU_PIN_TO_LEFT,
+            Self::UnpinFromLeft => copy::MENU_UNPIN_FROM_LEFT,
             Self::ApplyPatch => copy::MENU_APPLY_PATCH,
             Self::PastePatch => copy::MENU_PASTE_PATCH,
             Self::StartPullRequest => copy::MENU_START_PULL_REQUEST,
@@ -264,6 +276,8 @@ impl ContextCommand {
             Self::CherryPick => ids::CONTEXT_SLUG_CHERRY_PICK,
             Self::RebaseFromHere => ids::CONTEXT_SLUG_REBASE_FROM_HERE,
             Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
+            Self::PinToLeft => ids::CONTEXT_SLUG_PIN_TO_LEFT,
+            Self::UnpinFromLeft => ids::CONTEXT_SLUG_UNPIN_FROM_LEFT,
             Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
             Self::PastePatch => ids::CONTEXT_SLUG_PASTE_PATCH,
             Self::StartPullRequest => ids::CONTEXT_SLUG_START_PULL_REQUEST,
@@ -394,6 +408,7 @@ pub enum ContextEffect {
     CompareWithWorkdir(String),
     ApplyPatch,
     StartPullRequest { remote_ref_name: String, expected_oid: String },
+    Pin(Option<String>),
     CreatePatch(String),
     Run(CommandKind),
     SelectWorkingFile { path: String, group: WorkingGroup },
@@ -473,7 +488,7 @@ const COMMIT_GROUPS: &[Group] = &[
         C::PastePatch,
         C::CreatePatch,
     ],
-    &[C::CompareWorkdir, C::CreateTag, C::CreateAnnotatedTag],
+    &[C::CompareWorkdir, C::PinToLeft, C::UnpinFromLeft, C::CreateTag, C::CreateAnnotatedTag],
 ];
 const WORKING_FILE_GROUPS: &[Group] = &[
     &[C::OpenDiff, C::CopyPath, C::PurgeHistory, C::StageFile, C::UnstageFile],
@@ -511,6 +526,8 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
             *group != WorkingGroup::Staged
         }
         (ContextTarget::WorkingFile { group, .. }, C::IgnoreFile) => !group.edits_source(),
+        (ContextTarget::Commit { pin, .. }, C::PinToLeft) => *pin == CommitPin::Held,
+        (ContextTarget::Commit { pin, .. }, C::UnpinFromLeft) => *pin != CommitPin::Held,
         (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
         (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
         _ => false,
@@ -546,6 +563,9 @@ fn blocked(
         }
         (ContextTarget::Branch(_, context), C::StartPullRequest) => {
             needs(context.upstream.is_some(), copy::MENU_REASON_NO_UPSTREAM)
+        }
+        (ContextTarget::Commit { pin, .. }, C::PinToLeft) => {
+            needs(*pin != CommitPin::Unavailable, copy::MENU_REASON_NO_REF)
         }
         (ContextTarget::Commit { remote_branch, .. }, C::StartPullRequest) => {
             needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH)
@@ -823,6 +843,10 @@ fn effect_on_mainline(
                 expected_oid: remote.target_sha.clone(),
             })
         }
+        (ContextTarget::Commit { pin: CommitPin::Offered(reference), .. }, C::PinToLeft) => {
+            Ok(ContextEffect::Pin(Some(reference.clone())))
+        }
+        (ContextTarget::Commit { .. }, C::UnpinFromLeft) => Ok(ContextEffect::Pin(None)),
         (ContextTarget::Commit { sha, .. }, C::CreatePatch) => {
             Ok(ContextEffect::CreatePatch(sha.clone()))
         }

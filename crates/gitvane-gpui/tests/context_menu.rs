@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    BranchContext, CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget,
-    HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan, OperationRefusal,
-    RepositoryData, effect, items,
+    BranchContext, CommandKind, CommitPin, ContextCommand, ContextEffect, ContextMenu,
+    ContextTarget, HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan,
+    OperationRefusal, RepositoryData, effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -20,7 +20,7 @@ const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const EXPECTED_BRANCH_ITEMS: usize = 18;
 const EXPECTED_REMOTE_ITEMS: usize = 11;
-const EXPECTED_COMMIT_ITEMS: usize = 21;
+const EXPECTED_COMMIT_ITEMS: usize = 22;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
 const NO_PARENTS: usize = 0;
@@ -109,6 +109,7 @@ fn commit(parents: usize) -> ContextTarget {
         summary: String::new(),
         body: None,
         remote_branch: Some("refs/remotes/origin/feature".to_owned()),
+        pin: CommitPin::Offered("refs/heads/feature".to_owned()),
         inspection: Inspection::Ready(ContextTargetState {
             rewrite_reachable: true,
             interactive_rebase_range: false,

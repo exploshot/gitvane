@@ -186,6 +186,7 @@ pub async fn index_page<R, F>(
     read: &R,
     cursor: Option<&GraphCursor>,
     limit: u32,
+    pinned_sha: Option<&str>,
 ) -> Result<GraphPage>
 where
     R: Fn(ReadOperation) -> F,
@@ -194,7 +195,8 @@ where
     let fetch = |snapshot: String, start: u64| async move {
         let window_end = start.saturating_add(u64::from(limit));
         wait_indexed(read, &snapshot, window_end.saturating_add(1)).await?;
-        read(ReadOperation::CommitRange { snapshot, start, count: limit, pinned_sha: None })
+        let pinned_sha = pinned_sha.map(str::to_owned);
+        read(ReadOperation::CommitRange { snapshot, start, count: limit, pinned_sha })
             .await?
             .into_commit_range()
             .and_then(page_from_range)

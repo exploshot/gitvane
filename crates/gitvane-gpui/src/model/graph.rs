@@ -16,7 +16,8 @@ use workspace_runtime::history_reveal::page_from_range;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
-    GraphHover, GraphRefView, LoadGate, WorktreeReadout, WorktreeRowView, pass_through, short_oid,
+    CommitPin, GraphHover, GraphRefView, LoadGate, WorktreeReadout, WorktreeRowView, pass_through,
+    short_oid,
 };
 use crate::theme;
 
@@ -140,6 +141,7 @@ pub struct PageRequest {
     pub generation: u64,
     pub cursor: Option<GraphCursor>,
     pub limit: u32,
+    pub pinned_sha: Option<String>,
 }
 
 #[derive(Debug)]
@@ -172,6 +174,8 @@ pub struct GraphModel {
     rows: GraphRows,
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
+    pinned_ref: Option<String>,
+    pinned_sha: Option<String>,
     wip: Vec<WorktreeRowView>,
     worktree_heads: HashMap<String, Vec<String>>,
     gate: LoadGate,
@@ -284,12 +288,42 @@ impl GraphModel {
         self.len() + self.slots("").len()
     }
 
-    pub fn set_refs(&mut self, branches: &[BranchRef]) {
+    pub fn set_refs(&mut self, branches: &[BranchRef]) -> bool {
         self.refs.clear();
         for branch in branches {
             self.refs.entry(branch.target_sha.clone()).or_default().push(GraphRefView::of(branch));
         }
         self.match_count.take();
+        self.resolve_pin(branches)
+    }
+
+    pub fn pin(&mut self, pinned_ref: Option<String>, branches: &[BranchRef]) -> bool {
+        self.pinned_ref = pinned_ref;
+        self.resolve_pin(branches)
+    }
+
+    pub fn pinned_ref(&self) -> Option<&str> {
+        self.pinned_ref.as_deref()
+    }
+
+    pub fn commit_pin(&self, sha: &str) -> CommitPin {
+        match self.refs.get(sha).and_then(|refs| refs.first()) {
+            None => CommitPin::Unavailable,
+            Some(primary) if self.pinned_ref() == Some(primary.id.as_str()) => CommitPin::Held,
+            Some(primary) => CommitPin::Offered(primary.id.clone()),
+        }
+    }
+
+    fn resolve_pin(&mut self, branches: &[BranchRef]) -> bool {
+        let resolved = self.pinned_ref.as_ref().and_then(|pinned| {
+            branches
+                .iter()
+                .find(|branch| &branch.full_name == pinned)
+                .map(|branch| branch.target_sha.clone())
+        });
+        let moved = resolved != self.pinned_sha;
+        self.pinned_sha = resolved;
+        moved
     }
 
     pub fn reload_pending(&self) -> bool {
@@ -372,6 +406,7 @@ impl GraphModel {
             generation: self.gate.current(),
             cursor,
             limit: remaining.min(DEFAULT_GRAPH_PAGE_SIZE),
+            pinned_sha: self.pinned_sha.clone(),
         }))
     }
 
@@ -402,7 +437,12 @@ impl GraphModel {
         };
         self.loading = true;
         self.backward = Some(count);
-        Ok(Some(PageRequest { generation: self.gate.current(), cursor: Some(cursor), limit }))
+        Ok(Some(PageRequest {
+            generation: self.gate.current(),
+            cursor: Some(cursor),
+            limit,
+            pinned_sha: self.pinned_sha.clone(),
+        }))
     }
 
     pub fn wants_before(&self, scrolled_rows: usize, viewport_rows: usize, query: &str) -> bool {

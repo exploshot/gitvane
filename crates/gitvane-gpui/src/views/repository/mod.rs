@@ -124,6 +124,7 @@ mod issues;
 mod local_review;
 mod management;
 mod operations;
+mod pin;
 mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
@@ -506,6 +507,7 @@ impl RepositoryView {
             return view;
         }
         view.restore_diff_pane(cx);
+        view.restore_pin(cx);
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
@@ -605,13 +607,13 @@ impl RepositoryView {
                 self.load_identity(cx);
                 self.load_commit_prefix(cx);
                 self.load_command_options(cx);
-                self.graph.set_refs(&data.branches);
+                let pin_moved = self.graph.set_refs(&data.branches);
                 self.graph_menu_highlight = MenuHighlight::default();
                 if let Listing::Listed(worktrees) = &data.worktrees {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
                 }
-                if self.reloads_graph(&data) {
+                if pin_moved || self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
                     self.restart_history(cx);
                 } else if self.selection_checks.take_deferred() {

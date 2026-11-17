@@ -794,9 +794,10 @@ impl Fixture {
 
     fn first_page(&self) -> shared_errors::Result<GraphPage> {
         let (_dashboard, runtime, canonical) = self.open(self.root.path());
-        self.tokio.block_on(
-            runtime.graph_page(canonical, PageRequest { generation: 0, cursor: None, limit: 500 }),
-        )
+        self.tokio.block_on(runtime.graph_page(
+            canonical,
+            PageRequest { generation: 0, cursor: None, limit: 500, pinned_sha: None },
+        ))
     }
 }
 
@@ -805,14 +806,13 @@ fn session_graph_page_read_returns_the_fixture_commits() {
     let commits = 3;
     let fixture = Fixture::new(commits);
     let (dashboard, runtime, canonical) = fixture.open(fixture.root.path());
-    let page =
-        fixture
-            .tokio
-            .block_on(runtime.graph_page(
-                canonical.clone(),
-                PageRequest { generation: 0, cursor: None, limit: 10 },
-            ))
-            .unwrap();
+    let page = fixture
+        .tokio
+        .block_on(runtime.graph_page(
+            canonical.clone(),
+            PageRequest { generation: 0, cursor: None, limit: 10, pinned_sha: None },
+        ))
+        .unwrap();
     assert_eq!(page.nodes.len(), commits);
     let ReadResult::CommitGraph(cached) = fixture
         .tokio
@@ -845,9 +845,10 @@ fn a_first_open_creates_a_missing_data_directory() {
     assert!(data.is_dir());
     let page = fixture
         .tokio
-        .block_on(
-            runtime.graph_page(canonical, PageRequest { generation: 0, cursor: None, limit: 10 }),
-        )
+        .block_on(runtime.graph_page(
+            canonical,
+            PageRequest { generation: 0, cursor: None, limit: 10, pinned_sha: None },
+        ))
         .unwrap();
     assert_eq!(page.nodes.len(), commits);
 }
@@ -943,14 +944,13 @@ fn the_first_page_of_three_branches_fills_the_page_and_carries_head() {
     let head = git(&fixture.repository, &["rev-parse", "HEAD"]);
     let (_dashboard, runtime, canonical) = fixture.open(fixture.root.path());
     let page_size = u32::try_from(total).unwrap();
-    let page =
-        fixture
-            .tokio
-            .block_on(runtime.graph_page(
-                canonical,
-                PageRequest { generation: 0, cursor: None, limit: page_size },
-            ))
-            .unwrap();
+    let page = fixture
+        .tokio
+        .block_on(runtime.graph_page(
+            canonical,
+            PageRequest { generation: 0, cursor: None, limit: page_size, pinned_sha: None },
+        ))
+        .unwrap();
     assert_eq!(page.nodes.len(), page_size as usize);
     let mut model = GraphModel::default();
     let generation = model.begin_reload();

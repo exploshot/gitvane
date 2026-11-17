@@ -166,6 +166,30 @@ fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
     assert_eq!(created.layout.explorer_width, 220);
 }
 
+#[test]
+fn pinned_ref_patch_persists_across_reopen_and_clears_to_none() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let worktree_text = worktree.to_string_lossy().into_owned();
+    let pinned = "refs/heads/topic".to_owned();
+    {
+        let sql = sql_store(root.path());
+        let patch = WorktreeViewPatch::pinned_ref(worktree_text.clone(), Some(pinned.clone()));
+        store::patch_worktree_view_state(&sql, &patch).unwrap();
+    }
+    let reopened = sql_store(root.path());
+    let saved = store::get_worktree_view_state(&reopened, &worktree).unwrap().state.unwrap();
+    assert_eq!(saved.pinned_ref, Some(pinned));
+    store::patch_worktree_view_state(
+        &reopened,
+        &WorktreeViewPatch::pinned_ref(worktree_text, None),
+    )
+    .unwrap();
+    let cleared = store::get_worktree_view_state(&reopened, &worktree).unwrap().state.unwrap();
+    assert_eq!(cleared.pinned_ref, None);
+}
+
 fn insert_raw(root: &Path, key: &str, payload: &[u8]) {
     let store = sql_store(root);
     store::put_raw_durable_blob_for_test(

@@ -182,6 +182,18 @@ fn repository_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
 }
 
+fn saved_view_state(
+    store: &store::SqlStore,
+    path: &Path,
+) -> Result<Option<shared_types::WorktreeViewState>> {
+    let read = store::get_worktree_view_state(store, path)?;
+    match (read.state, read.recovery) {
+        (Some(state), _) => Ok(Some(state)),
+        (None, Some(unreadable)) => Err(unreadable),
+        (None, None) => Ok(None),
+    }
+}
+
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 pub type OpenFuture = RuntimeFuture<PathBuf>;
 
@@ -1200,13 +1212,32 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let store = session.store();
+            let state =
+                run_blocking(PANE_LAYOUT_OPERATION, move || saved_view_state(&store, &path))
+                    .await?;
+            Ok(state.map(|state| state.layout))
+        })
+    }
+
+    pub fn pinned_ref(&self, path: PathBuf) -> RuntimeFuture<Option<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let state =
+                run_blocking(PANE_LAYOUT_OPERATION, move || saved_view_state(&store, &path))
+                    .await?;
+            Ok(state.and_then(|state| state.pinned_ref))
+        })
+    }
+
+    pub fn set_pinned_ref(&self, path: PathBuf, pinned_ref: Option<String>) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let worktree_path = repository_text(&path)?.to_owned();
+            let store = session.store();
+            let patch = shared_types::WorktreeViewPatch::pinned_ref(worktree_path, pinned_ref);
             run_blocking(PANE_LAYOUT_OPERATION, move || {
-                let read = store::get_worktree_view_state(&store, &path)?;
-                match (read.state, read.recovery) {
-                    (Some(state), _) => Ok(Some(state.layout)),
-                    (None, Some(unreadable)) => Err(unreadable),
-                    (None, None) => Ok(None),
-                }
+                store::patch_worktree_view_state(&store, &patch)
             })
             .await
         })
@@ -1307,7 +1338,8 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            index_page(&read, request.cursor.as_ref(), request.limit).await
+            index_page(&read, request.cursor.as_ref(), request.limit, request.pinned_sha.as_deref())
+                .await
         })
     }
 

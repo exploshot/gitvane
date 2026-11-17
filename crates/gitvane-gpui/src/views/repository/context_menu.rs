@@ -96,6 +96,7 @@ impl RepositoryView {
             .map(|(node, _)| ContextTarget::Commit {
                 inspection: Inspection::Inspecting,
                 remote_branch,
+                pin: self.graph.commit_pin(sha),
                 sha: sha.to_owned(),
                 parent_labels: (1..)
                     .zip(&node.parents)
@@ -486,6 +487,7 @@ impl RepositoryView {
             ContextEffect::StartPullRequest { remote_ref_name, expected_oid } => {
                 self.start_pull_request(remote_ref_name, expected_oid, cx)
             }
+            ContextEffect::Pin(reference) => self.pin_graph(reference, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::CompareWorktree { path, target } => {

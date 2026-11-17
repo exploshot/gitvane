@@ -255,6 +255,7 @@ pub enum StackRefusal {
     NoPause,
     NoWorktree,
     UnknownRow,
+    AmbiguousAdopt,
     NoSubmission,
     NoUpstream,
     NoDiff,
@@ -273,6 +274,7 @@ impl StackRefusal {
             Self::NoPause => copy::STACK_REFUSAL_NO_PAUSE,
             Self::NoWorktree => copy::STACK_REFUSAL_NO_WORKTREE,
             Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
+            Self::AmbiguousAdopt => copy::STACK_REFUSAL_AMBIGUOUS_ADOPT,
             Self::NoSubmission => copy::STACK_REFUSAL_NO_SUBMISSION,
             Self::NoUpstream => copy::STACK_REFUSAL_NO_UPSTREAM,
             Self::NoDiff => copy::STACK_REFUSAL_NO_DIFF,
@@ -500,6 +502,7 @@ pub struct StackModel {
     pause_choice: Option<(String, String)>,
     reported_failures: Vec<String>,
     warned_trunks: Vec<String>,
+    warned_unsupported: Vec<String>,
     refreshed_at: Option<i64>,
     gate: LoadGate,
 }
@@ -1299,7 +1302,9 @@ fn scoped_preview(preview: &StackPreview, stack: &Stack) -> StackPreview {
             .filter(|edge| scope.contains(&edge.child_branch))
             .cloned()
             .collect(),
-        ..preview.clone()
+        root_branch: preview.root_branch.clone(),
+        stack_id: preview.stack_id.clone(),
+        operation_kind: preview.operation_kind,
     }
 }
 
@@ -1394,7 +1399,7 @@ fn preview_graph(
     for edge in edges {
         parents.entry(edge.child_branch.as_str()).or_default().push(edge.parent_branch.as_str());
     }
-    let mut rows: Vec<StackGraphRow> = names
+    let mut rows: Vec<(&str, StackGraphRow)> = names
         .iter()
         .map(|name| {
             let incoming: Vec<&StackPreviewEdge> =
@@ -1412,15 +1417,41 @@ fn preview_graph(
                 Some(node) => node.verdict,
                 None => StackNodePreviewVerdict::Unchanged,
             };
-            StackGraphRow {
+            let row = StackGraphRow {
                 depth: graph_depth(&parents, name, &mut Vec::new()),
                 label: copy::stack_graph_label(name, unresolved, &joins),
                 tone: verdict_tone(verdict),
-            }
+            };
+            (*name, row)
         })
         .collect();
-    rows.sort_by_key(|row| row.depth);
-    StackPreviewGraph { heading, rows }
+    let order = grouped_order(&names, &parents);
+    rows.sort_by_key(|(name, _)| order.iter().position(|ordered| ordered == name));
+    StackPreviewGraph { heading, rows: rows.into_iter().map(|(_, row)| row).collect() }
+}
+
+fn grouped_order<'a>(
+    names: &BTreeSet<&'a str>,
+    parents: &BTreeMap<&'a str, Vec<&'a str>>,
+) -> Vec<&'a str> {
+    let mut children: BTreeMap<&str, Vec<&'a str>> = BTreeMap::new();
+    for name in names {
+        for parent in parents.get(name).into_iter().flatten() {
+            children.entry(*parent).or_default().push(*name);
+        }
+    }
+    let (roots, rest): (Vec<&'a str>, Vec<&'a str>) =
+        names.iter().copied().partition(|name| !parents.contains_key(name));
+    let mut pending: Vec<&'a str> = roots.into_iter().chain(rest).rev().collect();
+    let mut seen = BTreeSet::new();
+    let mut order = Vec::new();
+    while let Some(name) = pending.pop() {
+        if seen.insert(name) {
+            order.push(name);
+            pending.extend(children.get(name).into_iter().flatten().rev().copied());
+        }
+    }
+    order
 }
 
 fn preview_graphs(preview: &StackPreview) -> Vec<StackPreviewGraph> {
@@ -1675,13 +1706,22 @@ impl StackModel {
         let Some(selected) = self.data.as_ref().and_then(|data| data.selected.as_ref()) else {
             return false;
         };
-        let key = format!("{}{}", selected.id.as_str(), selected.trunk_branch);
+        let key = copy::stack_trunk_key(selected.id.as_str(), &selected.trunk_branch);
         let missing = selected.nodes.is_empty() && !is_local(selected.trunk_branch.as_str());
         let unannounced = !self.warned_trunks.contains(&key);
         if missing && unannounced {
             self.warned_trunks.push(key);
         }
         missing && unannounced
+    }
+
+    pub fn unannounced_unsupported(&mut self, details: Vec<String>) -> Vec<String> {
+        let unannounced: Vec<String> = details
+            .into_iter()
+            .filter(|detail| !self.warned_unsupported.contains(detail))
+            .collect();
+        self.warned_unsupported.extend(unannounced.iter().cloned());
+        unannounced
     }
 
     pub fn select_pause(&mut self, index: usize) -> Result<(), StackRefusal> {
@@ -2720,7 +2760,7 @@ impl StackModel {
         let into_stack_id = match candidate.overlapping_stack_ids.as_slice() {
             [] => None,
             [target] => Some(target.as_str().to_owned()),
-            _ => return Err(StackRefusal::UnknownRow),
+            _ => return Err(StackRefusal::AmbiguousAdopt),
         };
         Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned(), into_stack_id))
     }

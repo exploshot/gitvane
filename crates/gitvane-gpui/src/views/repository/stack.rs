@@ -226,15 +226,18 @@ impl RepositoryView {
                     }
                     match outcome {
                         Ok(readout) => {
-                            for unsupported in &readout.unsupported {
-                                view.warn(
-                                    copy::STACK_IMPORT_UNSUPPORTED,
-                                    Some(copy::stack_import_unsupported(
+                            let details = readout
+                                .unsupported
+                                .iter()
+                                .map(|unsupported| {
+                                    copy::stack_import_unsupported(
                                         unsupported.tool,
                                         &unsupported.found,
-                                    )),
-                                    cx,
-                                );
+                                    )
+                                })
+                                .collect();
+                            for detail in view.stack.unannounced_unsupported(details) {
+                                view.warn(copy::STACK_IMPORT_UNSUPPORTED, Some(detail), cx);
                             }
                             view.stack.set_imports(readout.offers);
                         }

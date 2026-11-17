@@ -110,8 +110,16 @@ async fn read_latest_operation(
             id.as_str().to_owned(),
         )
         .await
-        .map(Some),
+        .map(Some)
+        .or_else(pruned_operation_absent),
         None => Ok(None),
+    }
+}
+
+pub fn pruned_operation_absent<T>(error: Error) -> Result<Option<T>> {
+    match error {
+        Error::RecordNotFound { table: store::STACK_OPERATION_TABLE, .. } => Ok(None),
+        other => Err(other),
     }
 }
 

@@ -276,7 +276,51 @@ impl ContextCommand {
             Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
             Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
             Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
-            _ => None,
+            Self::Checkout
+            | Self::CheckoutCommit
+            | Self::Merge
+            | Self::Rebase
+            | Self::Rename
+            | Self::SetUpstream
+            | Self::Push
+            | Self::Pull
+            | Self::CreateTag
+            | Self::CreateAnnotatedTag
+            | Self::CreateWorktree
+            | Self::EditMessage
+            | Self::MoveDown
+            | Self::CreateBranch
+            | Self::CopyName
+            | Self::CopySha
+            | Self::ResetSoft
+            | Self::ResetMixed
+            | Self::ApplyStash
+            | Self::PopStash
+            | Self::OpenDiff
+            | Self::CopyPath
+            | Self::OpenDefault
+            | Self::RevealFile
+            | Self::PurgeHistory
+            | Self::OpenIssue
+            | Self::StartWork
+            | Self::CopyKey
+            | Self::SelectCommit
+            | Self::CherryPick
+            | Self::RebaseFromHere
+            | Self::CompareWorkdir
+            | Self::ApplyPatch
+            | Self::CreatePatch
+            | Self::InspectWorktree
+            | Self::OpenWorktreeTab
+            | Self::RemoveWorktree
+            | Self::RemoveWorktreeWithBranch
+            | Self::StageFile
+            | Self::UnstageFile
+            | Self::IgnoreFile
+            | Self::OpenSettings
+            | Self::OpenRelease
+            | Self::ManageWorktrees
+            | Self::RefreshSubmodules => None,
         }
     }
 

@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle,
-    Stateful, Window, div, px, rgb,
+    App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle, Stateful,
+    Window, div, px, rgb,
 };
 
 use crate::atoms::{IconName, SurfaceVariant, surface};

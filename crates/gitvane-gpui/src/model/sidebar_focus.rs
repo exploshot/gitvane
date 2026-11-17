@@ -102,6 +102,10 @@ impl SidebarFocus {
         self.cursor.as_ref()
     }
 
+    pub fn place(&mut self, target: SidebarTarget) {
+        self.cursor = Some(target);
+    }
+
     pub fn press(&mut self, key: SidebarKey, stops: &[SidebarStop]) -> Option<SidebarStep> {
         let position = self
             .cursor

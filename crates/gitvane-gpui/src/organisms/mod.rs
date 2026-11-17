@@ -121,8 +121,8 @@ pub use repository_settings::{
 };
 pub use repository_sidebar::{
     BranchDropHandler, FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, SelectRef,
-    SidebarActions, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
-    ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
+    SidebarActions, SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation,
+    StashDropHandler, ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_pull_requests_panel};
 pub use setting_row::{

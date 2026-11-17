@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::{
@@ -48,6 +50,7 @@ pub enum StackAction {
     Skip(usize),
     Abort(usize),
     SelectPause(usize),
+    OpenResolver,
     Restore(usize),
     Recover(usize),
     Adopt(usize),
@@ -248,6 +251,7 @@ pub enum StackRefusal {
     Rename,
     Create,
     NoPause,
+    NoWorktree,
     UnknownRow,
     NoSubmission,
     NoUpstream,
@@ -265,6 +269,7 @@ impl StackRefusal {
             Self::Rename => copy::STACK_REFUSAL_RENAME,
             Self::Create => copy::STACK_REFUSAL_CREATE,
             Self::NoPause => copy::STACK_REFUSAL_NO_PAUSE,
+            Self::NoWorktree => copy::STACK_REFUSAL_NO_WORKTREE,
             Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
             Self::NoSubmission => copy::STACK_REFUSAL_NO_SUBMISSION,
             Self::NoUpstream => copy::STACK_REFUSAL_NO_UPSTREAM,
@@ -1419,10 +1424,25 @@ impl StackModel {
         Ok(())
     }
 
+    pub fn resolver_path(&self) -> Result<PathBuf, StackRefusal> {
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        let operation = self.latest_paused(data).ok_or(StackRefusal::NoPause)?;
+        let pause =
+            selected_pause(operation, self.pause_choice.as_ref()).ok_or(StackRefusal::NoPause)?;
+        let path = PathBuf::from(&pause.worktree_path);
+        path.is_absolute().then_some(path).ok_or(StackRefusal::NoWorktree)
+    }
+
     pub fn take_failures(&mut self) -> Vec<String> {
         let Some(data) = &self.data else {
             return Vec::new();
         };
+        if matches!(
+            data.listing.discovery_state,
+            shared_types::StackDiscoveryState::RepositoryUnavailable
+        ) {
+            return Vec::new();
+        }
         let failed: Vec<(&str, &String)> = all_operations(data)
             .filter_map(|operation| match &operation.state {
                 StackOperationState::Failed { detail } => Some((operation.id.as_str(), detail)),
@@ -1793,13 +1813,7 @@ impl StackModel {
                     pause_detail(operation, pause, self.reparent_offered(&pause.branch_name))
                 })
                 .collect(),
-            steps: data
-                .selected
-                .as_ref()
-                .and_then(|stack| latest_operation(data, stack))
-                .into_iter()
-                .flat_map(step_entries)
-                .collect(),
+            steps: data.latest_operation.iter().flat_map(step_entries).collect(),
             clean_up: all_operations(data)
                 .enumerate()
                 .filter(|(_, operation)| awaiting_clean_up(operation))

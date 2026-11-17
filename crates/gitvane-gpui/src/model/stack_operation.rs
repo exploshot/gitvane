@@ -62,10 +62,15 @@ pub fn pause_detail(
     let mut entries = vec![StackEntry {
         label: copy::STACK_PAUSE_WORKTREE.to_owned(),
         detail: pause.worktree_path.clone(),
-        actions: Vec::new(),
+        actions: vec![(StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE)],
     }];
     entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED, &pause.conflicted_paths));
-    entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED, &pause.diverged_paths));
+    entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED, &pause.diverged_paths).map(
+        |mut entry| {
+            entry.detail = format!("{} {}", copy::STACK_PAUSE_DIVERGED_EXPLAINER, entry.detail);
+            entry
+        },
+    ));
     entries.extend(path_entry(copy::STACK_PAUSE_BLOCKED, &pause.blocked_descendants));
     let decline = operation
         .merge_base_collapses

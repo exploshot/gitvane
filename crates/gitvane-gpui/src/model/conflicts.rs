@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::path::PathBuf;
 
 use shared_types::{
     BranchIntegrationSession, ConflictBlob, ConflictResolution, ConflictResolutionChoice,
@@ -37,6 +38,7 @@ impl ConflictCase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConflictScope {
     Repository,
+    Worktree(PathBuf),
     Session(Box<BranchIntegrationSession>),
 }
 

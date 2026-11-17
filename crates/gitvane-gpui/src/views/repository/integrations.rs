@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, div};
 use shared_errors::Error;
-use shared_types::{RemoteEntry, RepositoryTrackerBinding};
+use shared_types::RepositoryTrackerBinding;
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};

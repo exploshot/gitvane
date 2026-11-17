@@ -38,6 +38,12 @@ pub(super) struct AccountsState {
 }
 
 impl AccountsState {
+    pub(super) fn close_menu(&mut self) -> bool {
+        let was_open = self.form.menu().is_some();
+        self.form.set_menu(None);
+        was_open
+    }
+
     pub(super) fn unfocus(&mut self) {
         self.form.focus(None);
     }

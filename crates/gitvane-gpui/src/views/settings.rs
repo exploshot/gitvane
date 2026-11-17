@@ -885,10 +885,9 @@ impl SettingsView {
     }
 
     fn close_open_dropdown(&mut self) -> bool {
-        let was_open = self.accounts.form.menu().is_some() || self.models.menu().is_some();
-        self.accounts.form.set_menu(None);
+        let models_open = self.models.menu().is_some();
         self.models.set_menu(None);
-        was_open
+        self.accounts.close_menu() || models_open
     }
 
     fn clear_editing(&mut self, cx: &mut Context<Self>) {

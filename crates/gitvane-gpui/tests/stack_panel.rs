@@ -2,6 +2,7 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
@@ -28,7 +29,7 @@ use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 use shared_types::recent_repositories::RecentRepositoryProfile;
-use tokio::runtime::Runtime;
+use tokio::runtime::{Builder, Runtime};
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 mod click_support;
@@ -72,7 +73,7 @@ fn commit(directory: &Path, file: &str) {
     git(directory, &["commit", "--quiet", "-m", file]);
 }
 
-fn fixture() -> (tempfile::TempDir, Runtime) {
+fn fixture_root() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("directory");
     git(root.path(), &["init", "--quiet", "--initial-branch", TRUNK, "repository"]);
     let repository = root.path().join("repository");
@@ -87,7 +88,11 @@ fn fixture() -> (tempfile::TempDir, Runtime) {
     git(&repository, &["switch", "--quiet", "-c", SIDE_BRANCH]);
     commit(&repository, "side.txt");
     git(&repository, &["switch", "--quiet", TRUNK]);
-    (root, Runtime::new().expect("tokio runtime"))
+    root
+}
+
+fn fixture() -> (tempfile::TempDir, Runtime) {
+    (fixture_root(), Runtime::new().expect("tokio runtime"))
 }
 
 struct Mounted<'a> {
@@ -330,9 +335,12 @@ fn selecting_another_stack_closes_the_rename_form() {
 
 #[test]
 fn loading_stacks_shows_no_inline_notice_and_runs_as_a_background_job() {
-    let (root, tokio) = fixture();
+    let root = fixture_root();
+    let tokio = Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("tokio");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
+    let (release, held) = mpsc::channel::<()>();
+    tokio.spawn(async move { held.recv() });
     let started = mounted.jobs_started();
     mounted.show(RepositorySubview::Stacks);
     assert_eq!(mounted.body(), StackBody::Idle);
@@ -346,6 +354,9 @@ fn loading_stacks_shows_no_inline_notice_and_runs_as_a_background_job() {
     }
     assert!(mounted.present(STACK_PANEL_SELECTOR));
     assert!(mounted.jobs_started() > started, "no background job tracked the stack load");
+    drop(release);
+    let loaded = mounted.settle(|mounted| matches!(mounted.body(), StackBody::Sections(_)));
+    assert!(loaded, "stacks never loaded after the hold was released");
 }
 
 #[test]

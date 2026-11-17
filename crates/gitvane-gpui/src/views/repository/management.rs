@@ -282,19 +282,6 @@ impl RepositoryView {
         self.messages.update(cx, |messages, cx| messages.push_lines(severity, summary, lines, cx));
     }
 
-    pub(super) fn spawn_tracked<T: Send + 'static>(
-        &mut self,
-        job: &'static str,
-        work: RuntimeFuture<T>,
-        finish: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        self.spawn_tracked(job, work, cx, move |view, outcome, cx| {
-            finish(view, outcome, cx);
-            cx.notify();
-        });
-    }
-
     fn spawn_management_read<T: Send + 'static>(
         &mut self,
         job: &'static str,
@@ -303,15 +290,10 @@ impl RepositoryView {
         apply: fn(&mut ManagementModel, T),
         cx: &mut Context<Self>,
     ) {
-        self.spawn_tracked(
-            job,
-            reading,
-            move |view, outcome, cx| match outcome {
-                Ok(value) => apply(&mut view.management, value),
-                Err(error) => view.report_operation_error(failure, &error, cx),
-            },
-            cx,
-        );
+        self.spawn_tracked(job, reading, cx, move |view, outcome, cx| match outcome {
+            Ok(value) => apply(&mut view.management, value),
+            Err(error) => view.report_operation_error(failure, &error, cx),
+        });
     }
 
     fn load_consequence(&mut self, request: ConsequenceRequest, cx: &mut Context<Self>) {
@@ -334,16 +316,11 @@ impl RepositoryView {
         let generation = self.lease_loads.begin();
         self.management.begin_lease_read();
         let reading = self.runtime.agent_leases(self.path.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_LEASES,
-            reading,
-            move |view, outcome, cx| {
-                if view.lease_loads.admits(generation) {
-                    view.apply_leases(outcome, cx);
-                }
-            },
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_LOADING_LEASES, reading, cx, move |view, outcome, cx| {
+            if view.lease_loads.admits(generation) {
+                view.apply_leases(outcome, cx);
+            }
+        });
     }
 
     fn apply_leases(&mut self, outcome: Result<Vec<AgentWorktreeLease>>, cx: &mut Context<Self>) {
@@ -369,6 +346,7 @@ impl RepositoryView {
         self.spawn_tracked(
             copy::JOB_BREAKING_LEASE,
             working,
+            cx,
             |view, outcome, cx| match outcome {
                 Ok(()) => {
                     view.announce(copy::MANAGEMENT_DONE, cx);
@@ -376,7 +354,6 @@ impl RepositoryView {
                 }
                 Err(error) => view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx),
             },
-            cx,
         );
     }
 
@@ -399,53 +376,46 @@ impl RepositoryView {
         let ManagementBatch { operations, job, failure } = batch;
         self.release_shown_stash(&operations);
         let working = self.runtime.mutate_each(self.path.clone(), operations);
-        self.spawn_tracked(
-            job,
-            working,
-            move |view, outcome, cx| {
-                let results = match outcome {
-                    Ok(results) => results,
-                    Err(error) => vec![Err(error)],
-                };
-                let mut failed = false;
-                for error in results.iter().filter_map(|result| result.as_ref().err()) {
-                    failed = true;
-                    view.report_operation_error(failure, error, cx);
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            let results = match outcome {
+                Ok(results) => results,
+                Err(error) => vec![Err(error)],
+            };
+            let mut failed = false;
+            for error in results.iter().filter_map(|result| result.as_ref().err()) {
+                failed = true;
+                view.report_operation_error(failure, error, cx);
+            }
+            if !failed {
+                let attention =
+                    results.iter().flatten().flat_map(prune_attention).collect::<Vec<_>>();
+                if attention.is_empty() {
+                    view.announce(copy::MANAGEMENT_DONE, cx);
+                } else {
+                    view.push_management_lines(
+                        MessageSeverity::Error,
+                        copy::WORKTREES_PRUNE_UNRECOVERED,
+                        &attention,
+                        cx,
+                    );
                 }
-                if !failed {
-                    let attention =
-                        results.iter().flatten().flat_map(prune_attention).collect::<Vec<_>>();
-                    if attention.is_empty() {
-                        view.announce(copy::MANAGEMENT_DONE, cx);
-                    } else {
-                        view.push_management_lines(
-                            MessageSeverity::Error,
-                            copy::WORKTREES_PRUNE_UNRECOVERED,
-                            &attention,
-                            cx,
-                        );
-                    }
-                    let skipped =
-                        results.iter().flatten().flat_map(subtree_skips).collect::<Vec<_>>();
-                    if !skipped.is_empty() {
-                        view.push_management_lines(
-                            MessageSeverity::Warning,
-                            copy::SUBTREE_PUSH_SKIPPED,
-                            &skipped,
-                            cx,
-                        );
-                    }
-                    view.management.clear_drafts();
+                let skipped = results.iter().flatten().flat_map(subtree_skips).collect::<Vec<_>>();
+                if !skipped.is_empty() {
+                    view.push_management_lines(
+                        MessageSeverity::Warning,
+                        copy::SUBTREE_PUSH_SKIPPED,
+                        &skipped,
+                        cx,
+                    );
                 }
-                view.reload(cx);
-                if let Some(tab) =
-                    view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
-                {
-                    view.load_management(tab, cx);
-                }
-            },
-            cx,
-        );
+                view.management.clear_drafts();
+            }
+            view.reload(cx);
+            if let Some(tab) = view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
+            {
+                view.load_management(tab, cx);
+            }
+        });
     }
 
     pub(super) fn management_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {

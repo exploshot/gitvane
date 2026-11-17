@@ -17,7 +17,10 @@ impl RepositoryView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, label, work, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| apply(view, outcome, cx));
+                view.update(cx, |view, cx| {
+                    apply(view, outcome, cx);
+                    cx.notify();
+                });
             }
         })
         .detach();

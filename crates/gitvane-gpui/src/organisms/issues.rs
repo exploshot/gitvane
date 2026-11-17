@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::molecules::{
     IssueMenu, action_row, empty_state, hovercard_host, issue_fields, issue_headings,
-    issue_hovercard, issue_row,
+    issue_hovercard, issue_row, panel_frame,
 };
 use crate::theme;
 

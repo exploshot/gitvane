@@ -513,12 +513,9 @@ impl RepositoryView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let generation = self.loads.begin();
         let loading = self.runtime.load(self.path.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_REPOSITORY,
-            loading,
-            move |view, outcome, cx| view.apply_load(generation, outcome, cx),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_LOADING_REPOSITORY, loading, cx, move |view, outcome, cx| {
+            view.apply_load(generation, outcome, cx)
+        });
     }
 
     fn apply_load(
@@ -755,12 +752,9 @@ impl RepositoryView {
         }
         let generation = self.selection_checks.begin();
         let checking = self.runtime.unreachable_commits(self.path.clone(), selected.clone());
-        self.spawn_tracked(
-            copy::JOB_CHECKING_SELECTION,
-            checking,
-            move |view, outcome, cx| view.apply_selection_check(generation, &selected, outcome, cx),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_CHECKING_SELECTION, checking, cx, move |view, outcome, cx| {
+            view.apply_selection_check(generation, &selected, outcome, cx)
+        });
     }
 
     fn apply_selection_check(
@@ -1532,12 +1526,9 @@ impl RepositoryView {
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
         let loading = self.runtime.file_inspection(self.path.clone(), request);
-        self.spawn_tracked(
-            mode.job_label(),
-            loading,
-            move |view, outcome, cx| view.apply_inspection(generation, outcome, cx),
-            cx,
-        );
+        self.spawn_tracked(mode.job_label(), loading, cx, move |view, outcome, cx| {
+            view.apply_inspection(generation, outcome, cx)
+        });
         cx.notify();
     }
 
@@ -1639,12 +1630,9 @@ impl RepositoryView {
     ) {
         let generation = self.slot_diff_mut(slot).begin(subject);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        self.spawn_tracked(
-            copy::JOB_LOADING_DIFF,
-            loading,
-            move |view, outcome, cx| view.apply_diff(generation, outcome, slot, cx),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_LOADING_DIFF, loading, cx, move |view, outcome, cx| {
+            view.apply_diff(generation, outcome, slot, cx)
+        });
     }
 
     fn apply_diff(
@@ -1704,12 +1692,9 @@ impl RepositoryView {
 
     fn load_context(&mut self, load: ContextLoad, cx: &mut Context<Self>) {
         let loading = self.runtime.diff_context(self.shown_path(), load.request.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_CONTEXT,
-            loading,
-            move |view, outcome, cx| view.apply_context(&load, outcome, cx),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_LOADING_CONTEXT, loading, cx, move |view, outcome, cx| {
+            view.apply_context(&load, outcome, cx)
+        });
     }
 
     fn apply_context(
@@ -1785,12 +1770,9 @@ impl RepositoryView {
             WorkingTarget::Inspected => (self.inspected_working.begin(), self.shown_path()),
         };
         let loading = self.runtime.status(path);
-        self.spawn_tracked(
-            copy::JOB_LOADING_WORKING,
-            loading,
-            move |view, outcome, cx| view.apply_working(generation, target, outcome, cx),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_LOADING_WORKING, loading, cx, move |view, outcome, cx| {
+            view.apply_working(generation, target, outcome, cx)
+        });
     }
 
     fn apply_working(
@@ -1982,12 +1964,9 @@ impl RepositoryView {
 
     fn load_identity(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.commit_identity(self.path.clone());
-        self.spawn_tracked(
-            copy::JOB_LOADING_IDENTITY,
-            loading,
-            move |view, outcome, cx| view.apply_identity(outcome, cx),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_LOADING_IDENTITY, loading, cx, move |view, outcome, cx| {
+            view.apply_identity(outcome, cx)
+        });
     }
 
     fn apply_identity(&mut self, outcome: Result<Option<CommitIdentity>>, cx: &mut Context<Self>) {
@@ -2008,8 +1987,8 @@ impl RepositoryView {
         self.spawn_tracked(
             copy::JOB_LOADING_MESSAGE_INSIGHTS,
             loading,
-            move |view, outcome, cx| view.apply_commit_prefix(generation, outcome, cx),
             cx,
+            move |view, outcome, cx| view.apply_commit_prefix(generation, outcome, cx),
         );
     }
 
@@ -2068,8 +2047,8 @@ impl RepositoryView {
         self.spawn_tracked(
             copy::JOB_LOADING_WORKING_DIFF,
             loading,
-            move |view, outcome, cx| view.apply_diff(generation, outcome, DiffSlot::History, cx),
             cx,
+            move |view, outcome, cx| view.apply_diff(generation, outcome, DiffSlot::History, cx),
         );
     }
 
@@ -2118,18 +2097,13 @@ impl RepositoryView {
         }
         let target = self.working_target();
         let running = self.runtime.mutate_all(self.shown_path(), operations);
-        self.spawn_tracked(
-            job,
-            running,
-            move |view, outcome, cx| {
-                view.working_model_mut(target).finish();
-                match outcome {
-                    Ok(_) => view.finish_mutation(commit, cx),
-                    Err(error) => view.fail_mutation(failure, commit, error, cx),
-                }
-            },
-            cx,
-        );
+        self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
+            view.working_model_mut(target).finish();
+            match outcome {
+                Ok(_) => view.finish_mutation(commit, cx),
+                Err(error) => view.fail_mutation(failure, commit, error, cx),
+            }
+        });
     }
 
     fn finish_mutation(&mut self, commit: bool, cx: &mut Context<Self>) {
@@ -3217,20 +3191,13 @@ impl RepositoryView {
             return;
         };
         let loading = self.runtime.history_search(self.path.clone(), request);
-        self.spawn_tracked(
-            copy::JOB_CODE_SEARCH,
-            loading,
-            move |view, outcome, cx| {
-                if let CodeSearchEffect::Failed(detail) =
-                    view.code_search.apply(generation, outcome)
-                {
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push(copy::CODE_SEARCH_FAILED, Some(detail), cx)
-                    });
-                }
-            },
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_CODE_SEARCH, loading, cx, move |view, outcome, cx| {
+            if let CodeSearchEffect::Failed(detail) = view.code_search.apply(generation, outcome) {
+                view.messages.update(cx, |messages, cx| {
+                    messages.push(copy::CODE_SEARCH_FAILED, Some(detail), cx)
+                });
+            }
+        });
         cx.notify();
     }
 
@@ -3400,12 +3367,9 @@ impl RepositoryView {
         };
         let generation = self.source.begin_open(&file);
         let loading = self.runtime.working_file(self.shown_path(), file.to_string());
-        self.spawn_tracked(
-            copy::JOB_OPENING_FILE,
-            loading,
-            move |view, outcome, cx| view.apply_source_read(generation, outcome, cx),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_OPENING_FILE, loading, cx, move |view, outcome, cx| {
+            view.apply_source_read(generation, outcome, cx)
+        });
         cx.notify();
     }
 
@@ -3432,12 +3396,9 @@ impl RepositoryView {
             return;
         };
         let saving = self.runtime.save_working_file(self.shown_path(), request);
-        self.spawn_tracked(
-            copy::JOB_SAVING_FILE,
-            saving,
-            move |view, outcome, cx| view.apply_source_save(generation, outcome, cx),
-            cx,
-        );
+        self.spawn_tracked(copy::JOB_SAVING_FILE, saving, cx, move |view, outcome, cx| {
+            view.apply_source_save(generation, outcome, cx)
+        });
         cx.notify();
     }
 

@@ -189,7 +189,7 @@ pub struct RepositoryView {
     revealing: Option<String>,
     history_job: Rc<Cell<Option<u64>>>,
     graph_query: String,
-    insights: GraphInsights,
+    graph_insights: GraphInsights,
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_members: CommitSelection,
@@ -370,7 +370,7 @@ impl RepositoryView {
             history_job: Rc::default(),
             scroll_anchor: None,
             graph_query: String::new(),
-            insights: GraphInsights::default(),
+            graph_insights: GraphInsights::default(),
             graph_focus: cx.focus_handle(),
             graph_selected: None,
             graph_members: CommitSelection::default(),
@@ -1207,7 +1207,7 @@ impl RepositoryView {
     }
 
     fn toggle_insights(&mut self, cx: &mut Context<Self>) {
-        self.insights.toggle();
+        self.graph_insights.toggle();
         self.refresh_insights(cx);
         cx.notify();
     }
@@ -1216,25 +1216,25 @@ impl RepositoryView {
         let Some(snapshot) = self.graph.snapshot().map(str::to_owned) else {
             return;
         };
-        if !self.insights.wants_load(&snapshot) {
+        if !self.graph_insights.wants_load(&snapshot) {
             return;
         }
-        self.insights.begin_load();
+        self.graph_insights.begin_load();
         let loading = self.runtime.graph_date_map(self.path.clone(), snapshot);
         self.spawn_tracked(copy::JOB_GRAPH_INSIGHTS, loading, cx, |view, outcome, _| {
-            view.insights.finish_load(outcome.ok())
+            view.graph_insights.finish_load(outcome.ok())
         });
     }
 
     fn pick_insight_bin(&mut self, bin: usize, cx: &mut Context<Self>) {
-        let Some(range) = self.insights.click_bin(bin) else {
+        let Some(range) = self.graph_insights.click_bin(bin) else {
             cx.notify();
             return;
         };
-        let (from, to) = match self.insights.bounds(range) {
+        let (from, to) = match self.graph_insights.bounds(range) {
             Ok(bounds) => bounds,
             Err(error) => {
-                self.insights.clear();
+                self.graph_insights.clear();
                 self.messages.update(cx, |messages, cx| {
                     messages.push_error(copy::GRAPH_INSIGHTS_RANGE_INVALID, &error, cx)
                 });
@@ -1242,21 +1242,21 @@ impl RepositoryView {
                 return;
             }
         };
-        let Some(snapshot) = self.insights.map().map(|map| map.snapshot.clone()) else {
+        let Some(snapshot) = self.graph_insights.map().map(|map| map.snapshot.clone()) else {
             return;
         };
         let locating = self.runtime.graph_range_first_commit(self.path.clone(), snapshot, from, to);
         self.spawn_tracked(copy::JOB_REVEALING_COMMIT, locating, cx, |view, outcome, cx| {
             match outcome {
                 Ok((_, Some(sha))) => view.scroll_to_commit(&sha, cx),
-                Ok((_, None)) => view.insights.mark_empty(true),
-                Err(_) => view.insights.clear(),
+                Ok((_, None)) => view.graph_insights.mark_empty(true),
+                Err(_) => view.graph_insights.clear(),
             }
         });
     }
 
     fn clear_insights(&mut self, cx: &mut Context<Self>) {
-        self.insights.clear();
+        self.graph_insights.clear();
         cx.notify();
     }
 
@@ -4185,7 +4185,7 @@ impl RepositoryView {
         };
         let insights = if self.graph_query.trim().is_empty() {
             Some(GraphInsightsProps {
-                state: &self.insights,
+                state: &self.graph_insights,
                 on_toggle: &on_insights_toggle,
                 on_pick: &on_insight_pick,
                 on_clear: &on_insight_clear,

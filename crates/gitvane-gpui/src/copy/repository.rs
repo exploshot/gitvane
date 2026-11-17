@@ -145,6 +145,9 @@ pub fn graph_wip_tooltip(count: usize, noun: &str) -> String {
 pub fn worktree_tooltip(path: &str, reason: &str) -> String {
     format!("{path}\n{reason}")
 }
+pub fn worktree_name_branch(name: &str, branch: &str) -> String {
+    format!("{name}{DETAIL_SEPARATOR}{branch}")
+}
 pub fn worktree_row_label(name: &str, reason: &str) -> String {
     format!("{name} ({reason})")
 }

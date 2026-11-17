@@ -267,6 +267,10 @@ name = "history_job"
 path = "tests/history_job.rs"
 
 [[test]]
+name = "worktree_description"
+path = "tests/worktree_description.rs"
+
+[[test]]
 name = "worktree_health"
 path = "tests/worktree_health.rs"
 

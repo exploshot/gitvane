@@ -257,7 +257,13 @@ fn worktree_submodule_and_subtree_sections_list_every_entry() {
     let fixture = data();
     let worktrees = labels(&fixture, "", RefSectionKind::Worktrees);
     assert_eq!(worktrees.len(), listed_worktree_count(&fixture));
-    assert_eq!(worktrees, vec!["main", "gone (Unavailable: the worktree path no longer exists)"]);
+    assert_eq!(
+        worktrees,
+        vec![
+            "repo \u{b7} main",
+            "gone \u{b7} Detached (Unavailable: the worktree path no longer exists)"
+        ]
+    );
     let submodules = labels(&fixture, "", RefSectionKind::Submodules);
     assert_eq!(submodules.len(), listed_submodule_count(&fixture));
     assert_eq!(submodules, vec!["lib", "vendor/raw"]);
@@ -271,7 +277,7 @@ fn filter_narrows_worktrees_submodules_and_subtrees_by_path() {
     let fixture = data();
     assert_eq!(
         labels(&fixture, "GONE", RefSectionKind::Worktrees),
-        vec!["gone (Unavailable: the worktree path no longer exists)"]
+        vec!["gone \u{b7} Detached (Unavailable: the worktree path no longer exists)"]
     );
     assert_eq!(labels(&fixture, "RAW", RefSectionKind::Submodules), vec!["vendor/raw"]);
     assert_eq!(labels(&fixture, "THEME", RefSectionKind::Subtrees), vec!["docs/theme"]);

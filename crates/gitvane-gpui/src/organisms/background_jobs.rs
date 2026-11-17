@@ -29,22 +29,14 @@ fn stage_icon(stage: JobStage) -> IconName {
     }
 }
 
-fn outcome_icon(outcome: JobOutcome) -> (IconName, u32) {
+fn outcome_mark(outcome: JobOutcome) -> (IconName, u32, &'static str) {
+    let palette = theme::palette();
     match outcome {
-        JobOutcome::Finished => (IconName::CircleCheck, theme::palette().success),
-        JobOutcome::Failed => (IconName::CircleX, theme::palette().danger),
-        JobOutcome::Cancelled => (IconName::X, theme::palette().text_muted),
-        JobOutcome::Unavailable(_) => (IconName::Info, theme::palette().text_muted),
-        JobOutcome::Warning(_) => (IconName::TriangleAlert, theme::palette().warning),
-    }
-}
-
-fn outcome_text(outcome: JobOutcome) -> &'static str {
-    match outcome {
-        JobOutcome::Finished => copy::JOB_FINISHED,
-        JobOutcome::Failed => copy::JOB_FAILED,
-        JobOutcome::Cancelled => copy::JOB_CANCELLED,
-        JobOutcome::Unavailable(reason) | JobOutcome::Warning(reason) => reason,
+        JobOutcome::Finished => (IconName::CircleCheck, palette.success, copy::JOB_FINISHED),
+        JobOutcome::Failed => (IconName::CircleX, palette.danger, copy::JOB_FAILED),
+        JobOutcome::Cancelled => (IconName::X, palette.text_muted, copy::JOB_CANCELLED),
+        JobOutcome::Unavailable(reason) => (IconName::Info, palette.text_muted, reason),
+        JobOutcome::Warning(reason) => (IconName::TriangleAlert, palette.warning, reason),
     }
 }
 
@@ -177,13 +169,13 @@ fn open_control(job: &FinishedJob, on_open: &JobOpener) -> Option<Stateful<Div>>
 }
 
 fn finished_row(job: &FinishedJob, on_open: &JobOpener) -> Div {
-    let (mark, color) = outcome_icon(job.outcome);
+    let (mark, color, text) = outcome_mark(job.outcome);
     job_row(
         job.id,
         icon(mark, color),
         job.label.clone(),
         None,
-        Some(SharedString::from(outcome_text(job.outcome))),
+        Some(SharedString::from(text)),
         job.elapsed,
         open_control(job, on_open),
     )

@@ -721,6 +721,9 @@ impl IssuesModel {
             return IssuesBody::Loading;
         }
         let provider_rows = !self.provider_entries().is_empty();
+        if !provider_rows && self.provider_pending() {
+            return IssuesBody::Loading;
+        }
         match &self.listing {
             None if !provider_rows => return self.withheld(),
             Some(listing) if listing.connections.is_empty() && !provider_rows => {

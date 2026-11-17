@@ -18,11 +18,11 @@ use gpui::{
 
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CouplingNotice, HeadChip, Listing, LoadEffect, LoadGate, ManagementAction, OperationKind,
-    RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates,
-    ShellEntryKind, ShellHistory, ShellPage, SplitDrag, SplitLayout, SplitSide, StashDropStep,
-    StickySection, coupling_notices, remote_host_section, repository_tab_label, shell_entries,
-    sidebar_sections, sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
+    HeadChip, Listing, LoadEffect, LoadGate, ManagementAction, Notice, OperationKind, RefRowKind,
+    RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates, ShellEntryKind,
+    ShellHistory, ShellPage, SplitDrag, SplitLayout, SplitSide, StashDropStep, StickySection,
+    coupling_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
+    sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -724,7 +724,7 @@ fn coupling_notices_name_each_missing_companion_and_unobserved_files() {
     );
     assert_eq!(
         notices[2],
-        CouplingNotice {
+        Notice {
             severity: MessageSeverity::Warning,
             summary: "Coupling unavailable for 1 file".to_owned(),
             detail: vec!["b.rs".to_owned()],

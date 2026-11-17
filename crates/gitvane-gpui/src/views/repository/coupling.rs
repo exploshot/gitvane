@@ -4,16 +4,12 @@ use shared_types::repository_insights::CouplingReport;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::messages::{MessageKey, MessageKind};
+use crate::messages::MessageKind;
 use crate::model::coupling_notices;
 
 pub(super) const COUPLING_MESSAGE_GROUP: &str = "repository-coupling";
 
 impl RepositoryView {
-    fn coupling_group(&self) -> String {
-        self.notice_group(COUPLING_MESSAGE_GROUP)
-    }
-
     pub(super) fn refresh_coupling(&mut self, cx: &mut Context<Self>) {
         if self.local_review.is_open() {
             return;
@@ -32,8 +28,7 @@ impl RepositoryView {
             return;
         }
         self.coupling_paths = paths.clone();
-        let group = self.coupling_group();
-        self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+        self.sync_notices(COUPLING_MESSAGE_GROUP, MessageKind::CouplingWarning, &[], cx);
         if paths.is_empty() {
             return;
         }
@@ -53,27 +48,12 @@ impl RepositoryView {
             return;
         }
         match outcome {
-            Ok(report) => {
-                let group = self.coupling_group();
-                let repository = Some(self.repository_label.clone());
-                self.messages.update(cx, |messages, cx| {
-                    for notice in coupling_notices(paths, &report) {
-                        let key = MessageKey {
-                            group: group.clone(),
-                            kind: MessageKind::CouplingWarning,
-                            code: Some(notice.summary.clone()),
-                        };
-                        messages.push_keyed_lines_in(
-                            key,
-                            notice.severity,
-                            repository.clone(),
-                            notice.summary,
-                            &notice.detail,
-                            cx,
-                        );
-                    }
-                });
-            }
+            Ok(report) => self.sync_notices(
+                COUPLING_MESSAGE_GROUP,
+                MessageKind::CouplingWarning,
+                &coupling_notices(paths, &report),
+                cx,
+            ),
             Err(error) => self.report_operation_error(copy::COUPLING_FAILED, &error, cx),
         }
     }

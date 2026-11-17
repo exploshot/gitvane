@@ -1101,3 +1101,27 @@ fn sidebar_click_places_the_cursor_so_down_continues_from_it() {
         assert_eq!(focus.cursor(), Some(&stops[index + 1].target));
     }
 }
+
+#[test]
+fn a_superseded_snapshot_error_is_never_a_failure_and_a_real_one_keeps_its_reason() {
+    let superseded = Error::JobCancelled {
+        query_key: "gitvane:cherry_pick_in_progress".to_owned(),
+        sequence: 786,
+        reason: "SupersededByNewerRequest".to_owned(),
+        cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+    };
+    let real = Error::Git { operation: "status", detail: "index locked".to_owned() };
+    let outcomes = [(superseded, true), (real, false)];
+    assert_eq!(outcomes.len(), 2);
+    for (error, expect_superseded) in outcomes {
+        let mut gate = LoadGate::default();
+        let generation = gate.begin();
+        let expected = error.to_string();
+        match gate.resolve(generation, Err(error)) {
+            LoadEffect::Superseded(detail) => assert!(expect_superseded && detail == expected),
+            LoadEffect::Failed(detail) => assert!(!expect_superseded && detail == expected),
+            _ => panic!("unexpected load effect"),
+        }
+        assert!(!gate.in_flight());
+    }
+}

@@ -150,7 +150,7 @@ enum RepositoryState {
     Remote,
     Ready(Box<RepositoryData>),
     Unavailable(RepositoryUnavailableReason),
-    Failed,
+    Failed(String),
 }
 
 pub struct RepositoryHeader {
@@ -652,11 +652,12 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
-            LoadEffect::Failed(detail) => {
+            LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => return,
+            LoadEffect::Failed(detail) | LoadEffect::Superseded(detail) => {
                 self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::REPOSITORY_LOAD_FAILED, Some(detail), cx)
+                    messages.push(copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx)
                 });
-                RepositoryState::Failed
+                RepositoryState::Failed(detail)
             }
         };
         cx.notify();
@@ -2078,7 +2079,7 @@ impl RepositoryView {
                 self.report_identity(cx);
             }
             Err(error) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::IDENTITY_LOAD_FAILED, Some(error.to_string()), cx)
+                messages.push_error(copy::IDENTITY_LOAD_FAILED, &error, cx)
             }),
         }
     }
@@ -4651,11 +4652,18 @@ impl Render for RepositoryView {
             RepositoryState::Loading => {
                 div().flex_1().debug_selector(|| REPOSITORY_LOADING_SELECTOR.to_owned())
             }
-            RepositoryState::Failed => self.recovery_body(None, REPOSITORY_FAILED_SELECTOR, cx),
+            RepositoryState::Failed(detail) => self.recovery_body(
+                Some(RecoveryNotice {
+                    line: copy::REPOSITORY_LOAD_FAILED,
+                    detail: Some(detail.clone().into()),
+                }),
+                REPOSITORY_FAILED_SELECTOR,
+                cx,
+            ),
             RepositoryState::Unavailable(reason) => self.recovery_body(
                 Some(RecoveryNotice {
                     line: copy::REPOSITORY_UNAVAILABLE,
-                    detail: Some(unavailable_line(*reason)),
+                    detail: Some(unavailable_line(*reason).into()),
                 }),
                 REPOSITORY_UNAVAILABLE_SELECTOR,
                 cx,

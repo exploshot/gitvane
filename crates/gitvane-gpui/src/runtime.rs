@@ -264,20 +264,28 @@ pub fn run_on<T: Send + 'static>(
     })
 }
 
+async fn read_retried<T: Send + 'static>(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    operation: ReadOperation,
+    extract: fn(ReadResult) -> Result<T>,
+) -> Result<T> {
+    retry_superseded(|| {
+        let session = Arc::clone(session);
+        let path = path.to_path_buf();
+        let operation = operation.clone();
+        Box::pin(async move { extract(session.read(path, operation).await?) })
+    })
+    .await
+}
+
 async fn read_listing<T: Send + 'static>(
     session: &Arc<DashboardSession>,
     path: &Path,
     operation: ReadOperation,
     extract: fn(ReadResult) -> Result<T>,
 ) -> Listing<T> {
-    let read = retry_superseded(|| {
-        let session = Arc::clone(session);
-        let path = path.to_path_buf();
-        let operation = operation.clone();
-        Box::pin(async move { extract(session.read(path, operation).await?) })
-    })
-    .await;
-    Listing::from_read(read)
+    Listing::from_read(read_retried(session, path, operation, extract).await)
 }
 
 async fn discover_lease_host() -> Result<Option<HostClient>> {
@@ -1092,14 +1100,29 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();
         run_on(&self.handle, async move {
-            let branches =
-                session.read(path.clone(), ReadOperation::Branches {}).await?.into_branches()?;
+            let branches = read_retried(
+                &session,
+                &path,
+                ReadOperation::Branches {},
+                ReadResult::into_branches,
+            )
+            .await?;
             let tags =
                 read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags).await;
-            let remotes =
-                session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
-            let stashes =
-                session.read(path.clone(), ReadOperation::Stashes {}).await?.into_list_stashes()?;
+            let remotes = read_retried(
+                &session,
+                &path,
+                ReadOperation::Remotes {},
+                ReadResult::into_list_remotes,
+            )
+            .await?;
+            let stashes = read_retried(
+                &session,
+                &path,
+                ReadOperation::Stashes {},
+                ReadResult::into_list_stashes,
+            )
+            .await?;
             let (worktrees, submodules, subtrees) = tokio::join!(
                 read_listing(
                     &session,
@@ -1121,15 +1144,22 @@ impl RepositoryRuntime {
                 ),
             );
             let status =
-                session.read(path.clone(), ReadOperation::Status {}).await?.into_status()?;
-            let rebasing = session
-                .read(path.clone(), ReadOperation::NativeRebaseInProgress {})
-                .await?
-                .into_native_rebase_in_progress()?;
-            let cherry_picking = session
-                .read(path, ReadOperation::CherryPickInProgress {})
-                .await?
-                .into_cherry_pick_in_progress()?;
+                read_retried(&session, &path, ReadOperation::Status {}, ReadResult::into_status)
+                    .await?;
+            let rebasing = read_retried(
+                &session,
+                &path,
+                ReadOperation::NativeRebaseInProgress {},
+                ReadResult::into_native_rebase_in_progress,
+            )
+            .await?;
+            let cherry_picking = read_retried(
+                &session,
+                &path,
+                ReadOperation::CherryPickInProgress {},
+                ReadResult::into_cherry_pick_in_progress,
+            )
+            .await?;
             Ok(RepositoryData {
                 branches,
                 tags,

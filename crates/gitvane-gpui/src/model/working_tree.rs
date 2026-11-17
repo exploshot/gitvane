@@ -13,6 +13,7 @@ use super::detail::{FileEntry, FileStats, StatusCode};
 use super::diff::path_title;
 use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
+use crate::jobs::is_superseded;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkingGroup {
@@ -343,6 +344,7 @@ impl WorkingTreeModel {
                 self.status = WorkingStatus::Ready;
                 WorkingEffect::Applied
             }
+            Err(error) if is_superseded(&error) => WorkingEffect::Stale,
             Err(error) => match unavailable_reason(&error) {
                 Some(reason) => {
                     self.clear();

@@ -39,6 +39,7 @@ pub const REMOTE_HOST_INVALID: &str = "Host must be 1-253 bytes: letters, digits
 pub const REMOTE_PORT_INVALID: &str = "Port must be between 1 and 65535.";
 pub const REMOTE_PATH_INVALID: &str =
     "Repository path must be absolute, under 4096 bytes, without \".\" or \"..\" segments.";
+pub const REMOTE_LABEL_INVALID: &str = "Label must be 1-256 characters with no control characters.";
 pub const REMOTE_USER_INVALID: &str =
     "User must be 1-64 bytes: letters, digits, \".\", \"_\", \"-\", and must not start with \"-\".";
 pub const REMOTE_SEARCH: &str = "Search hosts";
@@ -55,6 +56,7 @@ pub const REMOTE_DIRECTORIES_TRUNCATED: &str =
     "More subdirectories than shown. Type the path instead.";
 pub const FILE_LIST_TRUNCATED: &str = "Only the first files are listed";
 pub const REMOTE_HOSTS_FAILED: &str = "Could not read the SSH config hosts.";
+pub const REMOTE_REPOSITORY_BADGE: &str = "repository";
 pub const REMOTE_DIRECTORY_FAILED: &str = "Could not list the remote directory.";
 pub const JOB_LISTING_HOSTS: &str = "Reading SSH config hosts";
 pub const JOB_LISTING_DIRECTORY: &str = "Listing remote directory";

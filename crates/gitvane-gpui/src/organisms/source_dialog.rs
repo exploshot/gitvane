@@ -1,6 +1,8 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
 
+use shared_types::remote_connect::RemoteDirectoryEntry;
+
 use crate::atoms::{ActionHandler, FocusRing, action_button, action_click, section_title};
 use crate::copy;
 use crate::element_ids::{
@@ -13,19 +15,20 @@ use crate::model::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
 };
 use crate::molecules::{
-    Segment, empty_state, field_row, menu_row, searched_empty_state, segmented_control,
+    Segment, empty_state, field_row_flagged, menu_row, searched_empty_state, segmented_control,
 };
 use crate::theme;
 
 type Handler = ActionHandler<SourceDialogAction>;
 
 fn source_field(form: &SourceForm, field: SourceField, on_action: &Handler) -> Div {
-    field_row(
+    field_row_flagged(
         source_field_id(field.slug()),
         field.label(),
         form.text(field),
         field.placeholder(),
         form.focused() == Some(field),
+        form.invalid(field),
         action_click(on_action, SourceDialogAction::Focus(field)),
     )
 }
@@ -111,6 +114,14 @@ fn hosts_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     ]
 }
 
+fn directory_label(entry: &RemoteDirectoryEntry) -> String {
+    if entry.is_git_repository {
+        format!("{} ({})", entry.name, copy::REMOTE_REPOSITORY_BADGE)
+    } else {
+        entry.name.clone()
+    }
+}
+
 fn directory_rows(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     let parent = form.parent_path().map(|_| {
         list_row(
@@ -129,7 +140,7 @@ fn directory_rows(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
         directories.iter().take(theme::SOURCE_LIST_MAX_ROWS).enumerate().map(|(index, entry)| {
             list_row(
                 source_row_id(index),
-                entry.name.clone(),
+                directory_label(entry),
                 SourceDialogAction::OpenDirectory(index),
                 on_action,
             )
@@ -137,7 +148,7 @@ fn directory_rows(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     parent.into_iter().chain(entries).chain(truncation).collect()
 }
 
-fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
+fn path_browser(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     let rows = directory_rows(form, on_action);
     let browser = if !form.has_listing() {
         None
@@ -149,6 +160,17 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     } else {
         Some(list(rows).into_any_element())
     };
+    [
+        source_field(form, SourceField::Path, on_action).into_any_element(),
+        button(SOURCE_BROWSE_ID, copy::REMOTE_BROWSE, SourceDialogAction::ListDirectory, on_action)
+            .into_any_element(),
+    ]
+    .into_iter()
+    .chain(browser)
+    .collect()
+}
+
+fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     vec![
         div()
             .flex()
@@ -162,12 +184,9 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
                 on_action,
             ))
             .into_any_element(),
-        source_field(form, SourceField::Path, on_action).into_any_element(),
-        button(SOURCE_BROWSE_ID, copy::REMOTE_BROWSE, SourceDialogAction::ListDirectory, on_action)
-            .into_any_element(),
     ]
     .into_iter()
-    .chain(browser)
+    .chain(path_browser(form, on_action))
     .chain([
         source_field(form, SourceField::Label, on_action).into_any_element(),
         submit_row(form, None, on_action).into_any_element(),
@@ -246,9 +265,13 @@ fn fields_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
                 on_action,
             )
         });
+    let browsing = form.kind() == SourceKind::Remote;
     form.fields()
         .iter()
-        .map(|field| source_field(form, *field, on_action).into_any_element())
+        .flat_map(|field| match field {
+            SourceField::Path if browsing => path_browser(form, on_action),
+            field => vec![source_field(form, *field, on_action).into_any_element()],
+        })
         .chain([submit_row(form, back, on_action).into_any_element()])
         .collect()
 }

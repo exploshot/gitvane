@@ -10,6 +10,7 @@ use shared_types::remote_connect::{
     RemoteEntryKind, SSH_CONFIG_PORT, SshConfigHost, USER_BYTES, ssh_label, valid_ssh_host,
 };
 use shared_types::remote_path::is_valid_ssh_absolute_path;
+use shared_types::remote_protocol::ProtocolText;
 
 use super::form_focus::FieldFocus;
 use crate::copy;
@@ -29,6 +30,7 @@ const FIELD_COUNT: usize = 8;
 const HOST_FIELDS: [SourceField; 1] = [SourceField::Search];
 const DETAIL_FIELDS: [SourceField; 2] = [SourceField::Path, SourceField::Label];
 const ROOT_PATH: &str = "/";
+const HOME_PREFIX: &str = "~/";
 const CLONE_FIELDS: [SourceField; 2] = [SourceField::Url, SourceField::Destination];
 const REMOTE_FIELDS: [SourceField; 5] = [
     SourceField::Host,
@@ -178,6 +180,45 @@ pub struct SourceForm {
     hosts: Option<Vec<SshConfigHost>>,
     listing: Option<RemoteDirectoryListing>,
     listing_generation: u64,
+    completion_parent: Option<String>,
+    completing: Option<u64>,
+    invalid: Option<SourceField>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FieldViolation {
+    field: SourceField,
+    message: &'static str,
+}
+
+struct RemoteDraft<'a> {
+    host: &'a str,
+    port: Option<u16>,
+    path: &'a str,
+    user: Option<&'a str>,
+    label: &'a str,
+}
+
+fn split_browsable(path: &str) -> Option<(&str, &str)> {
+    if path == REMOTE_HOME_ALIAS {
+        return Some((REMOTE_HOME_ALIAS, EMPTY));
+    }
+    if !path.starts_with(PATH_SEPARATOR) && !path.starts_with(HOME_PREFIX) {
+        return None;
+    }
+    if let Some(trimmed) = path.strip_suffix(PATH_SEPARATOR) {
+        return Some((if trimmed.is_empty() { ROOT_PATH } else { trimmed }, EMPTY));
+    }
+    let (parent, prefix) = path.rsplit_once(PATH_SEPARATOR)?;
+    Some((if parent.is_empty() { ROOT_PATH } else { parent }, prefix))
+}
+
+fn directory_text(path: &str) -> String {
+    if path == ROOT_PATH {
+        ROOT_PATH.to_owned()
+    } else {
+        format!("{}{PATH_SEPARATOR}", path.trim_end_matches(PATH_SEPARATOR))
+    }
 }
 
 fn validation(reason: &str) -> Error {
@@ -221,6 +262,9 @@ impl SourceForm {
             hosts: None,
             listing: None,
             listing_generation: 0,
+            completion_parent: None,
+            completing: None,
+            invalid: None,
         };
         form.focus.set(form.fields().first().copied());
         form
@@ -309,9 +353,69 @@ impl SourceForm {
 
     fn enter(&mut self, step: RemoteStep, focus: SourceField) {
         self.step = step;
-        self.listing = None;
-        self.listing_generation += 1;
+        self.dismiss_completion();
         self.focus.set(Some(focus));
+    }
+
+    fn dismiss_completion(&mut self) {
+        self.listing = None;
+        self.completion_parent = None;
+        self.completing = None;
+        self.listing_generation += 1;
+    }
+
+    fn host_ready(&self) -> bool {
+        let user = self.text(SourceField::User).trim();
+        valid_ssh_host(self.text(SourceField::Host).trim())
+            && (user.is_empty() || ssh_label(user, USER_BYTES))
+            && match self.text(SourceField::Port).trim() {
+                EMPTY => true,
+                text => text.parse::<u16>().is_ok_and(|port| port > 0),
+            }
+    }
+
+    pub fn begin_completion(&mut self) -> Option<(u64, String)> {
+        let parent = split_browsable(self.text(SourceField::Path))
+            .filter(|_| self.host_ready())
+            .map(|(parent, _)| parent.to_owned());
+        let Some(parent) = parent else {
+            if self.completion_parent.is_some() {
+                self.dismiss_completion();
+            }
+            return None;
+        };
+        if self.completion_parent.as_deref() == Some(parent.as_str()) {
+            return None;
+        }
+        self.listing = None;
+        self.completion_parent = Some(parent.clone());
+        self.listing_generation += 1;
+        self.completing = Some(self.listing_generation);
+        Some((self.listing_generation, parent))
+    }
+
+    pub fn completion_current(&self, generation: u64) -> bool {
+        self.listing_generation == generation
+    }
+
+    pub fn open_directory(&mut self, index: usize) -> Option<String> {
+        let child = self.child_path(index)?;
+        let repository = self.directories().get(index)?.is_git_repository;
+        if !repository {
+            return Some(child);
+        }
+        self.set_text(SourceField::Path, child);
+        self.dismiss_completion();
+        None
+    }
+
+    pub fn invalid(&self, field: SourceField) -> bool {
+        self.invalid == Some(field)
+    }
+
+    pub fn validated_remote_uri(&mut self) -> Result<String> {
+        self.invalid = self.check_remote().err().map(|violation| violation.field);
+        self.remote_uri()
     }
 
     pub fn listing_path(&self) -> &str {
@@ -345,16 +449,25 @@ impl SourceForm {
         if generation != self.listing_generation {
             return;
         }
-        self.set_text(SourceField::Path, listing.path.clone());
+        if self.completing != Some(generation) {
+            let text = directory_text(&listing.path);
+            self.completion_parent = split_browsable(&text).map(|(parent, _)| parent.to_owned());
+            self.set_text(SourceField::Path, text);
+        }
         self.listing = Some(listing);
     }
 
     pub fn directories(&self) -> Vec<&RemoteDirectoryEntry> {
-        self.listing
+        let prefix = split_browsable(self.text(SourceField::Path)).map(|(_, prefix)| prefix);
+        let mut directories: Vec<&RemoteDirectoryEntry> = self
+            .listing
             .iter()
             .flat_map(|listing| listing.entries.iter())
             .filter(|entry| entry.kind == RemoteEntryKind::Directory)
-            .collect()
+            .filter(|entry| prefix.is_none_or(|prefix| entry.name.starts_with(prefix)))
+            .collect();
+        directories.sort_by(|left, right| left.name.cmp(&right.name));
+        directories
     }
 
     pub fn has_listing(&self) -> bool {
@@ -392,6 +505,14 @@ impl SourceForm {
 
     pub fn set_text(&mut self, field: SourceField, text: String) {
         self.texts[field as usize] = text;
+        if self.invalid == Some(field) {
+            self.invalid = None;
+        }
+        if matches!(field, SourceField::Host | SourceField::User | SourceField::Port)
+            && self.completion_parent.is_some()
+        {
+            self.dismiss_completion();
+        }
     }
 
     pub fn browsed(&mut self, parent: &Path) {
@@ -415,18 +536,15 @@ impl SourceForm {
         )
     }
 
-    pub fn remote_uri(&self) -> Result<String> {
+    fn check_remote(&self) -> std::result::Result<RemoteDraft<'_>, FieldViolation> {
+        let violation = |field, message| FieldViolation { field, message };
         let host = self.text(SourceField::Host).trim();
         if !valid_ssh_host(host) {
-            return Err(validation(copy::REMOTE_HOST_INVALID));
-        }
-        let path = self.text(SourceField::Path).trim();
-        if !is_valid_ssh_absolute_path(path) {
-            return Err(validation(copy::REMOTE_PATH_INVALID));
+            return Err(violation(SourceField::Host, copy::REMOTE_HOST_INVALID));
         }
         let user = self.text(SourceField::User).trim();
         if !user.is_empty() && !ssh_label(user, USER_BYTES) {
-            return Err(validation(copy::REMOTE_USER_INVALID));
+            return Err(violation(SourceField::User, copy::REMOTE_USER_INVALID));
         }
         let port = match self.text(SourceField::Port).trim() {
             EMPTY => None,
@@ -434,15 +552,27 @@ impl SourceForm {
                 text.parse::<u16>()
                     .ok()
                     .filter(|port| *port > 0)
-                    .ok_or_else(|| validation(copy::REMOTE_PORT_INVALID))?,
+                    .ok_or(violation(SourceField::Port, copy::REMOTE_PORT_INVALID))?,
             ),
         };
+        let path = self.text(SourceField::Path).trim();
+        if !is_valid_ssh_absolute_path(path) {
+            return Err(violation(SourceField::Path, copy::REMOTE_PATH_INVALID));
+        }
         let typed = self.text(SourceField::Label).trim();
         let label = match (typed, last_segment(path)) {
             ("", Some(derived)) => derived,
             (typed, _) => typed,
         };
-        remote_open_uri(host, port, path, (!user.is_empty()).then_some(user), label)
+        if ProtocolText::try_from(label.to_owned()).is_err() {
+            return Err(violation(SourceField::Label, copy::REMOTE_LABEL_INVALID));
+        }
+        Ok(RemoteDraft { host, port, path, user: (!user.is_empty()).then_some(user), label })
+    }
+
+    pub fn remote_uri(&self) -> Result<String> {
+        let draft = self.check_remote().map_err(|violation| validation(violation.message))?;
+        remote_open_uri(draft.host, draft.port, draft.path, draft.user, draft.label)
     }
 }
 

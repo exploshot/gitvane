@@ -7,7 +7,7 @@ use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, IconName, IconSize, action_click, chevron_action, section_title, text_action,
-    text_input,
+    text_input, text_input_flagged,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -131,16 +131,26 @@ pub fn field_row(
     focused: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    field_row_flagged(id, label, text, placeholder, focused, false, on_click)
+}
+
+pub fn field_row_flagged(
+    id: SharedString,
+    label: &'static str,
+    text: &str,
+    placeholder: &'static str,
+    focused: bool,
+    invalid: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
     let selector = id.to_string();
-    div().debug_selector(move || selector).min_w_0().child(labeled_input(
-        id,
-        label,
-        text,
-        placeholder,
-        focused,
-        FIELD_MIN_HEIGHT_PX,
-        on_click,
-    ))
+    div().debug_selector(move || selector).min_w_0().child(
+        div().flex().flex_col().gap_1().child(section_title(label)).child(
+            text_input_flagged(id, text, placeholder, focused, FIELD_MIN_HEIGHT_PX, invalid)
+                .cursor_text()
+                .on_click(on_click),
+        ),
+    )
 }
 
 pub fn labeled_input(

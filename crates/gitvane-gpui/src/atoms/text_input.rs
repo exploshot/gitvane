@@ -60,7 +60,23 @@ pub fn text_input(
     focused: bool,
     min_height_px: f32,
 ) -> Stateful<gpui::Div> {
-    let border = if focused { theme::palette().text_muted } else { theme::palette().border };
+    text_input_flagged(id, text, placeholder, focused, min_height_px, false)
+}
+
+pub fn text_input_flagged(
+    id: impl Into<ElementId>,
+    text: &str,
+    placeholder: &'static str,
+    focused: bool,
+    min_height_px: f32,
+    invalid: bool,
+) -> Stateful<gpui::Div> {
+    let palette = theme::palette();
+    let border = match (invalid, focused) {
+        (true, _) => palette.danger,
+        (false, true) => palette.text_muted,
+        (false, false) => palette.border,
+    };
     let shown = if text.is_empty() {
         div().text_color(rgb(theme::palette().text_muted)).child(placeholder)
     } else {

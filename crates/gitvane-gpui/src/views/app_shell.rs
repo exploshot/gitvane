@@ -25,8 +25,9 @@ use crate::model::{
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
     RemoteHealthBoard, RemoteStep, RepositoryShortcut, RepositorySurface, RepositoryTarget,
     ReviewTarget, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
-    SourceDialogAction, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus,
-    palette_entries, repository_tab_label, shell_entries, unavailable_line, unavailable_reason,
+    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect,
+    TabStatus, palette_entries, repository_tab_label, shell_entries, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -54,7 +55,7 @@ use crate::views::{
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
-use shared_types::remote_connect::{RemoteDirectoryListing, SshConfigHost};
+use shared_types::remote_connect::{RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHost};
 use shared_types::settings_schema::SettingCategory;
 use shared_types::{
     CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
@@ -389,8 +390,11 @@ impl AppShell {
     }
 
     fn report(&self, summary: &'static str, error: Error, cx: &mut Context<Self>) {
-        self.messages
-            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+        let detail = match error {
+            Error::Validation { reason } => reason,
+            other => other.to_string(),
+        };
+        self.messages.update(cx, |messages, cx| messages.push(summary, Some(detail), cx));
     }
 
     fn report_lines(&self, summary: &'static str, lines: &[String], cx: &mut Context<Self>) {
@@ -978,6 +982,37 @@ impl AppShell {
         };
         let request = form.directory_request(&path);
         let generation = form.begin_listing();
+        self.fetch_listing(generation, request, cx);
+    }
+
+    fn complete_path(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.source_dialog.as_mut() else {
+            return;
+        };
+        let Some((generation, parent)) = form.begin_completion() else {
+            return;
+        };
+        let request = form.directory_request(&parent);
+        self.fetch_listing(generation, request, cx);
+        cx.notify();
+    }
+
+    fn schedule_completion(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::REMOTE_COMPLETION_DEBOUNCE).await;
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| shell.complete_path(cx));
+            }
+        })
+        .detach();
+    }
+
+    fn fetch_listing(
+        &mut self,
+        generation: u64,
+        request: Result<RemoteDirectoryRequest, Error>,
+        cx: &mut Context<Self>,
+    ) {
         let remote = self.remote_runtime().ok_or(Error::RemoteSessionUnavailable);
         let listing = match (request, remote) {
             (Ok(request), Ok(remote)) => remote.list_directory(request),
@@ -1014,7 +1049,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if let Some(form) =
-            self.source_dialog.as_mut().filter(|form| form.step() == RemoteStep::Details)
+            self.source_dialog.as_mut().filter(|form| form.step() != RemoteStep::Hosts)
         {
             form.listed(generation, listing);
         }
@@ -1080,7 +1115,7 @@ impl AppShell {
             SourceDialogAction::ConnectRemote => self.open_source_dialog(SourceKind::Remote, cx),
             SourceDialogAction::ListDirectory => self.list_current_directory(cx),
             SourceDialogAction::OpenDirectory(index) => {
-                let child = self.source_dialog.as_ref().and_then(|form| form.child_path(index));
+                let child = self.source_dialog.as_mut().and_then(|form| form.open_directory(index));
                 if let Some(child) = child {
                     self.list_directory(child, cx);
                 }
@@ -1108,6 +1143,9 @@ impl AppShell {
                     && let Some(edited) = edited_text(form.text(field), &event.keystroke, false)
                 {
                     form.set_text(field, edited);
+                    if field == SourceField::Path && form.kind() == SourceKind::Remote {
+                        self.schedule_completion(cx);
+                    }
                 }
             }
         }
@@ -1115,7 +1153,7 @@ impl AppShell {
     }
 
     fn submit_source(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.source_dialog.as_ref() else {
+        let Some(form) = self.source_dialog.as_mut() else {
             return;
         };
         let submitted = match form.kind() {
@@ -1138,7 +1176,7 @@ impl AppShell {
                     .map_err(|error| (copy::CLONE_START_FAILED, error))
             }
             SourceKind::Remote => form
-                .remote_uri()
+                .validated_remote_uri()
                 .map(|uri| {
                     self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
                 })

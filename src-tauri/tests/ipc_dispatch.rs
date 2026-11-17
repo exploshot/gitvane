@@ -244,7 +244,7 @@ const REMOTE_WORKER_EXPORT_TYPES: [&str; 7] = [
     "RemoteWorkerOutputUpdate",
     "RemoteWorkerOutcome",
 ];
-const REVIEW_ANALYSIS_COMMANDS: [&str; 11] = [
+const REVIEW_ANALYSIS_COMMANDS: [&str; 13] = [
     "analyze_pull_request",
     "get_review_analysis_manifest",
     "get_review_analysis_page",
@@ -255,9 +255,11 @@ const REVIEW_ANALYSIS_COMMANDS: [&str; 11] = [
     "get_review_node_expansions",
     "rank_pull_request_inbox",
     "get_review_file_diff",
+    "get_review_image_diff",
+    "read_review_image_blob",
     "resolve_review_pull_request_id",
 ];
-const REVIEW_ANALYSIS_EXPORT_NAMES: [&str; 11] = [
+const REVIEW_ANALYSIS_EXPORT_NAMES: [&str; 13] = [
     "analyzePullRequest",
     "getReviewAnalysisManifest",
     "getReviewAnalysisPage",
@@ -268,6 +270,8 @@ const REVIEW_ANALYSIS_EXPORT_NAMES: [&str; 11] = [
     "getReviewNodeExpansions",
     "rankPullRequestInbox",
     "getReviewFileDiff",
+    "getReviewImageDiff",
+    "readReviewImageBlob",
     "resolveReviewPullRequestId",
 ];
 

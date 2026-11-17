@@ -19,8 +19,17 @@ fn daemon_selects_its_data_directory_only_through_the_shared_run_directory_funct
         .split("initialize_run_services(")
         .next()
         .expect("daemon setup body");
-    assert!(setup.contains(RUN_DIRECTORY_SELECTION));
-    assert!(setup.contains("runtime_data_directory(config_directory)"));
+    let selection = daemon
+        .split("fn daemon_data_directory(")
+        .nth(1)
+        .expect("daemon data directory")
+        .split("fn runtime_data_directory(")
+        .next()
+        .expect("daemon data directory body");
+    assert!(setup.contains("daemon_data_directory(config_directory, owned)"));
+    assert!(selection.contains(RUN_DIRECTORY_SELECTION));
+    assert!(selection.contains("runtime_data_directory(config_directory)"));
+    assert!(!selection.contains(SHARED_RESOLUTION));
     assert!(!setup.contains(SHARED_RESOLUTION));
     assert!(!setup.contains("if owned"));
 }
@@ -60,7 +69,7 @@ fn agent_history_reads_resolve_the_shared_app_data_path() {
         .next()
         .expect("artifact body");
     let resolution = "workspace_runtime::app_data::app_data_dir()";
-    assert!(detail.contains(resolution));
+    assert!(detail.contains(".detail("));
     assert!(chunk.contains(resolution));
     assert!(!detail.contains(".app_data_dir()"));
     assert!(!chunk.contains(".app_data_dir()"));

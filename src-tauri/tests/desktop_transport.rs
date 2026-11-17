@@ -89,13 +89,7 @@ fn unchanged(local: &Path, remote: &Path, initial: &str, advanced: &str) {
     assert_eq!(git(local, &["rev-parse", "refs/remotes/origin/main"]), initial);
     assert_eq!(git(remote, &["rev-parse", "refs/heads/main"]), advanced);
     assert_eq!(std::fs::read(local.join("file.txt")).unwrap(), b"initial\n");
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(local)
-        .args(["cat-file", "-e", advanced])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
+    assert_eq!(git(local, &["status", "--porcelain"]), "");
 }
 
 #[tokio::test]

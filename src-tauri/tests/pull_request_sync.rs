@@ -59,6 +59,8 @@ const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
 const REMOTE_CONNECT_CODE_PREFIX: &str = "remote_connect_";
 const REMOTE_PROTOCOL_FAILURE_CODE_COUNT: usize = 8;
+const SETTINGS_EDIT_VARIANT: &str = "SettingsEdit";
+const PRIMARY_CLEANUP_VARIANT: &str = "PrimaryCleanup";
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const DYNAMIC_REMOTE_CALL_VARIANT: &str = "RemoteCall";
 const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
@@ -204,6 +206,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         "AgentHistory",
         "Flow",
         "Multiplan",
+        SETTINGS_EDIT_VARIANT,
     ];
     for variant in split_variants {
         assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
@@ -217,6 +220,13 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         // see NGG-1968
         assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
     }
+    let shared_database_newer_variants = ["PeerDatabaseNewer", "DaemonDatabaseNewer"];
+    for variant in shared_database_newer_variants {
+        assert_eq!(error_variants.iter().filter(|candidate| *candidate == variant).count(), 1);
+    }
+    let codeless_delegating_variant_count =
+        error_variants.iter().filter(|variant| *variant == PRIMARY_CLEANUP_VARIANT).count();
+    assert_eq!(codeless_delegating_variant_count, 1);
     let dynamic_remote_call_count =
         error_variants.iter().filter(|variant| *variant == DYNAMIC_REMOTE_CALL_VARIANT).count();
     assert_eq!(dynamic_remote_call_count, 1);
@@ -244,6 +254,16 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         .matches("Error::JobCancelled {")
         .count();
     assert!(job_cancelled_code_count > 1, "JobCancelled splits its code");
+    let agent_run_host_code_count = include_str!("../../crates/shared-errors/src/code.rs")
+        .matches("Error::AgentRunHostUnavailable {")
+        .count();
+    assert!(agent_run_host_code_count > 1, "AgentRunHostUnavailable splits the host code");
+    let settings_edit_reason_count = enum_variants(
+        include_str!("../../crates/shared-errors/src/settings_edit.rs"),
+        "SettingsEditRejection",
+    )
+    .len();
+    assert!(settings_edit_reason_count > 1, "SettingsEditRejection splits the settings code");
     let transport_cause_count = enum_variants(source, TRANSPORT_CAUSE_ENUM).len();
     assert!(transport_cause_count > 1, "{TRANSPORT_CAUSE_ENUM} splits the transport code");
     let agent_run_source = include_str!("../../crates/shared-errors/src/agent_run.rs");
@@ -277,6 +297,8 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             - (repository_loss_variants.len() - 1)
             // see NGG-1968
             - (shared_worktree_code_variants.len() - 1)
+            - (shared_database_newer_variants.len() - 1)
+            - codeless_delegating_variant_count
             - dynamic_remote_call_count
             - provider_response_variant_count
             + provider_response_code_count
@@ -296,6 +318,9 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             + agent_history_reason_count
             + flow_reason_count
             + multiplan_reason_count
+            + settings_edit_reason_count
+            + agent_run_host_code_count
+            - 1
             + remote_connect_code_count
             + REMOTE_PROTOCOL_FAILURE_CODE_COUNT
     );

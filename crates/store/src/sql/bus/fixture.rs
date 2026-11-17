@@ -16,9 +16,9 @@ const SAMPLE_FIXTURE_CHUNK: usize = 1_000;
 const NOTE_THREAD_KIND: &str = "note";
 const FIXTURE_RUN_GROUP: &str = "group";
 const FIXTURE_REPOSITORY: &str = "repo";
-const FIXTURE_RUN_KIND: &str = "local_task";
+const FIXTURE_RUN_KIND: &str = "localTask";
 const FIXTURE_TASK_REF: &str = "task";
-const FIXTURE_ISOLATION: &str = "micro_vm";
+const FIXTURE_ISOLATION: &str = "microVm";
 const FIXTURE_DISPOSITION: &str = "active";
 const FIXTURE_LEASE: &str = "lease";
 pub use crate::agent_records::{

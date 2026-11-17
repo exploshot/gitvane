@@ -18,13 +18,13 @@ const SET_PREVIEW_VIEWPORT_SIGNATURE: &str = "async setPreviewViewport(sessionId
 const REPOSITORY_PR_INSIGHTS_SIGNATURE: &str = "async getRepositoryPrInsights(repoPath: string) : Promise<Result<RepositoryPrInsightsState, IpcError>> {";
 const CI_INSIGHTS_SIGNATURE: &str = "async getCiInsights(repository: ProviderRepository, number: number) : Promise<Result<CiInsights, IpcError>> {";
 const FLOW_EXECUTION_SIGNATURES: [&str; 7] = [
-    "async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {",
-    "async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {",
-    "async getFlowExecutionForRun(runId: string) : Promise<Result<FlowExecution | null, IpcError>> {",
+    "async listFlowExecutions(flowId: string, repoPath: string | null) : Promise<Result<FlowExecution[], IpcError>> {",
+    "async getFlowExecution(id: string, repoPath: string | null) : Promise<Result<FlowExecution, IpcError>> {",
+    "async getFlowExecutionForRun(runId: string, repoPath: string | null) : Promise<Result<FlowExecution | null, IpcError>> {",
     "async startFlowExecution(flowId: string, version: number, flowPackage: FlowPackage) : Promise<Result<FlowExecution, IpcError>> {",
-    "async approveFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
-    "async rejectFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
-    "async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {",
+    "async approveFlowExecution(id: string, expectedRevision: number, repoPath: string | null) : Promise<Result<FlowExecution, IpcError>> {",
+    "async rejectFlowExecution(id: string, expectedRevision: number, repoPath: string | null) : Promise<Result<FlowExecution, IpcError>> {",
+    "async stopFlowExecution(id: string, expectedRevision: number, repoPath: string | null) : Promise<Result<FlowExecution, IpcError>> {",
 ];
 const CHANGELOG_SIGNATURE: &str = "async getChangelog(repoPath: string, fromRef: string, toRef: string) : Promise<Result<ChangelogReport, IpcError>> {";
 const USER_LAYER_SIGNATURES: [&str; 4] = [

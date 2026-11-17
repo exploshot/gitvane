@@ -121,6 +121,7 @@ pub enum AccountAction {
     ConnectTracker,
     BindPrefixes,
     ClearPrefixes,
+    RemoveRemaining,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

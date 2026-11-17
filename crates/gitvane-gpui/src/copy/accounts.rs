@@ -72,6 +72,7 @@ pub const ACCOUNT_PROXY: &str = "Proxy URL";
 pub const ACCOUNT_TRUSTED_ROOT: &str = "Trusted CA certificate (PEM)";
 pub const ACCOUNT_CONNECT: &str = "Connect account";
 pub const ACCOUNT_REPLACE_TOKEN: &str = "Replace token and save";
+pub const ACCOUNT_REMOVE_REMAINING: &str = "Remove remaining credentials";
 pub const ACCOUNT_CANCEL_EDIT: &str = "Cancel edit";
 pub const ACCOUNT_LABEL: &str = "Connection name";
 pub const ACCOUNT_LABEL_PLACEHOLDER: &str = "Defaults to the site address";

@@ -417,6 +417,11 @@ impl SettingsView {
             cx.notify();
             return;
         }
+        if let ManagedCommand::BeginEditTracker(tracker) = &command {
+            self.accounts.begin_tracker_edit(tracker);
+            cx.notify();
+            return;
+        }
         if let ManagedCommand::BeginRevokeConsent { key, destination } = &command {
             self.engine.begin_revoke(key.clone(), destination.clone());
             cx.notify();

@@ -58,10 +58,10 @@ pub const TRACKERS_LOAD_FAILED: &str = "Could not load issue trackers";
 pub const ACCOUNT_DISCONNECT_FAILED: &str = "The account could not be disconnected";
 pub const TRACKER_REMOVE_FAILED: &str = "The issue tracker could not be disconnected";
 pub const TRACKER_CONNECT_FAILED: &str = "The issue tracker could not be connected";
-pub const TRACKER_PARTIAL_METADATA: &str = "The issue tracker connection is incomplete. Remove the \
-     connection and connect it again";
-pub const TRACKER_PARTIAL_CLEANUP: &str = "The incomplete issue tracker connection could not be \
-     cleaned up. Remove the connection and connect it again";
+pub const TRACKER_PARTIAL_METADATA: &str = "Connection setup is incomplete. Credentials may have \
+     changed; settings were not saved";
+pub const TRACKER_PARTIAL_CLEANUP: &str = "The incomplete connection could not be cleaned up. \
+     Remove the remaining credentials";
 pub const TRACKER_EMAIL_REQUIRED: &str = "Jira Cloud needs an account email";
 pub const REPO_SETTINGS_EDIT: &str = "Edit";
 pub const REPO_SETTINGS_PREFIXES: &str = "Project keys";

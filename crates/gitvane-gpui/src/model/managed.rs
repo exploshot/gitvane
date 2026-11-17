@@ -49,6 +49,7 @@ pub enum ManagedCommand {
     Disconnect(String),
     RemoveTracker(TrackerConnection),
     BeginRemoveTracker(TrackerConnection),
+    BeginEditTracker(TrackerConnection),
     SetModelEnabled {
         account: String,
         enabled: bool,
@@ -349,10 +350,16 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
                     format!("{TRACKER_ROW_PREFIX}{}", tracker.connection_id),
                     &tracker.label,
                     copy::account_detail(&tracker.base_url, kind, None),
-                    vec![action(
-                        copy::ACTION_DISCONNECT,
-                        ManagedCommand::BeginRemoveTracker(tracker.clone()),
-                    )],
+                    vec![
+                        action(
+                            copy::ACTION_REPLACE_TOKEN,
+                            ManagedCommand::BeginEditTracker(tracker.clone()),
+                        ),
+                        action(
+                            copy::ACTION_DISCONNECT,
+                            ManagedCommand::BeginRemoveTracker(tracker.clone()),
+                        ),
+                    ],
                 )
             }
         })

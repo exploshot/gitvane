@@ -261,7 +261,11 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
             .bg(rgb(theme::palette().panel_background))
             .border_b_1()
             .border_color(rgb(theme::palette().border))
-            .child(header(SIDEBAR_STICKY_SECTION_PREFIX, sticky.index, entry, expanded, actions)),
+            .child(focus_marked(
+                header(SIDEBAR_STICKY_SECTION_PREFIX, sticky.index, entry, expanded, actions),
+                SidebarTarget::Section(entry.kind),
+                frame,
+            )),
     )
 }
 

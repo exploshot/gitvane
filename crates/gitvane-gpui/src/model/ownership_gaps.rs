@@ -15,6 +15,7 @@ pub enum OwnershipRows {
     #[default]
     Hidden,
     Absent,
+    Unavailable,
     Covered,
     Gaps(Vec<OwnershipLine>),
 }
@@ -24,7 +25,6 @@ pub enum OwnershipEffect {
     Stale,
     Settled,
     Building,
-    Unavailable(String),
     Failed(Error),
 }
 
@@ -57,10 +57,11 @@ impl OwnershipGapsModel {
             Ok(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced) => {
                 OwnershipEffect::Building
             }
-            Ok(OwnershipGaps::Unavailable { reason }) => OwnershipEffect::Unavailable(reason),
-            Ok(OwnershipGaps::RepositoryUnavailable { reason }) => {
-                OwnershipEffect::Unavailable(reason)
+            Ok(OwnershipGaps::Unavailable { .. }) => {
+                self.rows = OwnershipRows::Unavailable;
+                OwnershipEffect::Settled
             }
+            Ok(OwnershipGaps::RepositoryUnavailable { .. }) => OwnershipEffect::Settled,
             Ok(OwnershipGaps::Available { codeowners_path: None, .. }) => {
                 self.rows = OwnershipRows::Absent;
                 OwnershipEffect::Settled

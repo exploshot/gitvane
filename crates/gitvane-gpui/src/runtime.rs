@@ -21,7 +21,9 @@ use gitvane_core::provider_commands::{
     get_provider_review_impl, list_provider_issues_impl, provider_issue_browser_url_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_core::repository_provider_links::start_pull_request_url_for_local;
+use gitvane_core::repository_provider_links::{
+    resolve_ownership_provider_kind, start_pull_request_url_for_local,
+};
 use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
     repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
@@ -1875,9 +1877,18 @@ impl RepositoryRuntime {
         since: i64,
     ) -> RuntimeFuture<shared_types::repository_insights::OwnershipGaps> {
         let session = Arc::clone(&self.session);
+        let source = self.dependencies.clone();
         run_on(&self.handle, async move {
+            let remotes = session
+                .read(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
+                .await?
+                .into_resolve_repository_provider_link()?;
+            let provider_kind = match source {
+                Some(source) => resolve_ownership_provider_kind(&source.store, &remotes).await?,
+                None => None,
+            };
             session
-                .read(path, ReadOperation::CurrentOwnershipGaps { since, provider_kind: None })
+                .read(path, ReadOperation::CurrentOwnershipGaps { since, provider_kind })
                 .await?
                 .into_ownership_gaps()
         })

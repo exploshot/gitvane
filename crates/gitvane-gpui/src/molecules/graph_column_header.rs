@@ -3,13 +3,40 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Axis, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, div, px, rgb};
 
-use crate::atoms::split_handle;
-use crate::element_ids::{GRAPH_HEADER_SELECTOR, graph_column_handle_id};
+use crate::atoms::{IconButtonKind, IconName, icon_button, split_handle};
+use crate::copy;
+use crate::element_ids::{GRAPH_HEADER_SELECTOR, GRAPH_INSIGHTS_TOGGLE_ID, graph_column_handle_id};
 use crate::model::{GraphColumn, GraphColumns};
 use crate::molecules::graph_cell;
 use crate::theme;
 
 pub type ColumnDragStart = Rc<dyn Fn(GraphColumn, f32, &mut App)>;
+pub type InsightsToggleAction = Rc<dyn Fn(&mut App)>;
+
+pub struct InsightsToggle<'a> {
+    pub pressed: bool,
+    pub on_toggle: &'a InsightsToggleAction,
+}
+
+fn insights_button(toggle: &InsightsToggle) -> Div {
+    let action = Rc::clone(toggle.on_toggle);
+    let label = if toggle.pressed { copy::GRAPH_INSIGHTS_HIDE } else { copy::GRAPH_INSIGHTS_SHOW };
+    let button = icon_button(
+        GRAPH_INSIGHTS_TOGGLE_ID,
+        IconName::Clock,
+        label,
+        IconButtonKind::Toggle { pressed: toggle.pressed },
+        move |_, _, cx| action(cx),
+    );
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(theme::GRAPH_INSIGHTS_TOGGLE_INSET_PX))
+        .flex()
+        .items_center()
+        .child(button)
+}
 
 fn column_cell(columns: &GraphColumns, column: GraphColumn, on_begin: &ColumnDragStart) -> Div {
     let width = columns.width(column);
@@ -30,10 +57,15 @@ fn column_cell(columns: &GraphColumns, column: GraphColumn, on_begin: &ColumnDra
         .child(div().absolute().top_0().right_0().h_full().child(handle))
 }
 
-pub fn graph_column_header(columns: &GraphColumns, on_begin: &ColumnDragStart) -> Div {
+pub fn graph_column_header(
+    columns: &GraphColumns,
+    on_begin: &ColumnDragStart,
+    toggle: Option<&InsightsToggle>,
+) -> Div {
     let palette = theme::palette();
     div()
         .debug_selector(|| GRAPH_HEADER_SELECTOR.to_owned())
+        .relative()
         .flex()
         .flex_none()
         .items_center()
@@ -45,4 +77,5 @@ pub fn graph_column_header(columns: &GraphColumns, on_begin: &ColumnDragStart) -
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(palette.text_secondary))
         .children(GraphColumn::ALL.map(|column| column_cell(columns, column, on_begin)))
+        .children(toggle.map(insights_button))
 }

@@ -486,6 +486,13 @@ pub const GRAPH_MENU_ID: &str = "graph-ref-menu";
 pub const GRAPH_MENU_SELECTOR: &str = "graph-ref-menu";
 pub const GRAPH_EMPTY_SELECTOR: &str = "graph-empty";
 pub const GRAPH_HEADER_SELECTOR: &str = "graph-column-header";
+pub const GRAPH_INSIGHTS_TOGGLE_ID: &str = "graph-insights-toggle";
+pub const GRAPH_INSIGHTS_CLEAR_ID: &str = "graph-insights-clear";
+const GRAPH_INSIGHT_BIN_PREFIX: &str = "graph-insight-bin-";
+
+pub fn graph_insight_bin_id(index: usize) -> SharedString {
+    SharedString::from(format!("{GRAPH_INSIGHT_BIN_PREFIX}{index}"))
+}
 const GRAPH_COLUMN_HANDLE_PREFIX: &str = "graph-column-handle-";
 
 pub fn graph_column_handle_selector(label: &str) -> String {

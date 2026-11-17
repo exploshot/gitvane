@@ -222,3 +222,10 @@ pub fn branch_tooltip(full_name: &str, link: BranchLink, ahead: u32, behind: u32
 pub const REPOSITORY_SEARCH_PLACEHOLDER: &str = "Search recent repositories…";
 pub const BRANCH_SEARCH_PLACEHOLDER: &str = "Search local branches…";
 pub const BRANCH_SWITCHER_SWITCHING: &str = "Switching branch…";
+pub const JOB_GRAPH_INSIGHTS: &str = "Loading history insights";
+pub const GRAPH_INSIGHTS_SHOW: &str = "Show history insights";
+pub const GRAPH_INSIGHTS_HIDE: &str = "Hide history insights";
+pub const GRAPH_INSIGHTS_TITLE: &str = "Commit dates";
+pub const GRAPH_INSIGHTS_CLEAR: &str = "Clear";
+pub const GRAPH_INSIGHTS_NONE: &str = "No commits in this date range";
+pub const GRAPH_INSIGHTS_RANGE_INVALID: &str = "The selected date range is not valid";

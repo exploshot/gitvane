@@ -19,10 +19,11 @@ use crate::model::{
 };
 use crate::molecules::{
     ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
-    HashAction, UncommittedRowHandlers, UncommittedRowState, commit_hovercard, commit_row,
-    empty_state, graph_column_header, hovercard_host, ref_menu_row, searched_empty_state,
-    uncommitted_row,
+    HashAction, InsightsToggle, UncommittedRowHandlers, UncommittedRowState, commit_hovercard,
+    commit_row, empty_state, graph_column_header, hovercard_host, ref_menu_row,
+    searched_empty_state, uncommitted_row,
 };
+use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
 
 pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
@@ -57,6 +58,7 @@ pub struct CommitGraph<'a> {
     pub uncommitted_selected: Option<&'a str>,
     pub open_pending: bool,
     pub issue_prefixes: &'a [String],
+    pub insights: Option<GraphInsightsProps<'a>>,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -228,12 +230,18 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
     } else {
         list(props, handlers).into_any_element()
     };
+    let toggle = props.insights.as_ref().map(|insights| InsightsToggle {
+        pressed: insights.state.is_enabled(),
+        on_toggle: insights.on_toggle,
+    });
+    let strip = props.insights.as_ref().and_then(graph_insights);
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .child(graph_column_header(props.columns, handlers.on_column))
+        .child(graph_column_header(props.columns, handlers.on_column, toggle.as_ref()))
+        .children(strip)
         .child(body)
 }

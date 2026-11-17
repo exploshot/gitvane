@@ -87,7 +87,9 @@ pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{empty_state, icon_empty_state, searched_empty_state};
 pub use file_selector::file_selector;
-pub use graph_column_header::{ColumnDragStart, graph_column_header};
+pub use graph_column_header::{
+    ColumnDragStart, InsightsToggle, InsightsToggleAction, graph_column_header,
+};
 pub use head_chip::head_chip;
 pub use hovercard_frame::{hovercard_frame, hovercard_header};
 pub use hunk_actions::hunk_actions;

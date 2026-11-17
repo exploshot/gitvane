@@ -133,6 +133,23 @@ pub fn stash_row_button(
     )
 }
 
+pub const STASH_ROW_GROUP: &str = "sidebar-stash-row";
+
+pub fn stash_row_actions(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    div()
+        .absolute()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
+        .bg(rgb(theme::palette().surface_raised))
+        .opacity(theme::STASH_ACTIONS_HIDDEN_OPACITY)
+        .group_hover(STASH_ROW_GROUP, |hover| hover.opacity(theme::STASH_ACTIONS_VISIBLE_OPACITY))
+        .children(buttons)
+}
+
 pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
     div()
         .flex()

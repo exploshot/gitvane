@@ -19,10 +19,10 @@ use crate::model::{
     StashDropStep, StashRowAction, group_entries, stash_index, sticky_section,
 };
 use crate::molecules::{
-    ContextRequest, HeaderButton, SectionAction, SidebarHeader, branch_drag_source,
-    branch_drop_target, empty_state, group_heading, head_chip, ref_folder_row, ref_row,
-    remote_fetch_button, section_header, sidebar_header, sidebar_rail, stash_drop_confirm,
-    stash_row_button, subtree_pull_button,
+    ContextRequest, HeaderButton, STASH_ROW_GROUP, SectionAction, SidebarHeader,
+    branch_drag_source, branch_drop_target, empty_state, group_heading, head_chip, ref_folder_row,
+    ref_row, remote_fetch_button, section_header, sidebar_header, sidebar_rail, stash_drop_confirm,
+    stash_row_actions, stash_row_button, subtree_pull_button,
 };
 use crate::theme;
 
@@ -47,7 +47,12 @@ fn leaf_row(
     actions: &SidebarActions,
 ) -> Div {
     let stash = stash_index(&row.id).filter(|_| row.kind == RefRowKind::Stash);
-    let container = div().pl(px(theme::REF_ROW_INDENT_PX * depth as f32)).flex().items_center();
+    let container = div()
+        .group(STASH_ROW_GROUP)
+        .relative()
+        .pl(px(theme::REF_ROW_INDENT_PX * depth as f32))
+        .flex()
+        .items_center();
     if confirming && stash.is_some() {
         let decide = Rc::clone(&actions.stash_drop);
         let target = row.id.clone();
@@ -79,10 +84,8 @@ fn leaf_row(
         let target = row.id.clone();
         subtree_pull_button(&row.id, move |_, _, cx| act(&target, cx))
     });
-    let stash_buttons = stash
-        .into_iter()
-        .flat_map(|index| StashRowAction::ALL.into_iter().map(move |action| (index, action)))
-        .map(|(index, action)| {
+    let stash_buttons = stash.map(|index| {
+        stash_row_actions(StashRowAction::ALL.into_iter().map(|action| {
             let section = Rc::clone(&actions.section_action);
             let ask = Rc::clone(&actions.stash_drop);
             let target = row.id.clone();
@@ -90,7 +93,8 @@ fn leaf_row(
                 Some(step) => section(step, cx),
                 None => ask(StashDropStep::Ask, &target, cx),
             })
-        });
+        }))
+    });
     container.child(div().flex_1().min_w_0().child(ref_row)).children(pull).children(stash_buttons)
 }
 

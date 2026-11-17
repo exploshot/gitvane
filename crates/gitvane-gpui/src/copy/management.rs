@@ -72,6 +72,10 @@ pub const STASH_DROP_CONFIRM_YES: &str = "Yes, drop it";
 pub const STASH_DROP_CONFIRM_CANCEL: &str = "Cancel";
 pub const STASH_NO_MESSAGE: &str = "(no message)";
 pub const STASH_NO_BRANCH: &str = "detached";
+pub fn stash_tooltip(message: &str, branch: &str) -> String {
+    format!("{message} · {branch}")
+}
+
 pub const STASH_EMPTY: &str = "There are no stashes";
 pub const STASH_PREVIEW_TRACKED: &str = "Tracked files";
 pub const STASH_PREVIEW_UNTRACKED: &str = "Untracked files";

@@ -638,6 +638,14 @@ fn stash_row_label(stash: &StashEntry) -> String {
     if stash.message.is_empty() { copy::STASH_NO_MESSAGE.to_owned() } else { stash.message.clone() }
 }
 
+fn stash_tooltip(stash: &StashEntry) -> String {
+    let label = stash_row_label(stash);
+    match stash.branch_name.as_deref() {
+        Some(branch) => copy::stash_tooltip(&label, branch),
+        None => label,
+    }
+}
+
 fn stash_meta(stash: &StashEntry, now: i64) -> String {
     match (stash.created_at, stash.branch_name.as_deref()) {
         (Some(created), _) => relative_short(created, now),
@@ -662,6 +670,7 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
             })
             .map(|stash| RefRowView {
                 meta: Some(stash_meta(stash, now)),
+                tooltip: Some(stash_tooltip(stash)),
                 ..plain_row(stash_row_id(stash), RefRowKind::Stash, stash_row_label(stash))
             })
             .collect(),

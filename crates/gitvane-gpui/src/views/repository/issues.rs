@@ -11,7 +11,7 @@ use gpui::{
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
 
-use super::{RepositoryState, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{
@@ -54,6 +54,7 @@ impl RepositoryView {
         self.sync_issue_branches();
         match action {
             IssuesAction::Refresh => self.refresh_issues(cx),
+            IssuesAction::OpenAccounts => cx.emit(RepositoryEvent::OpenAccountSettings),
             IssuesAction::LoadMore => {
                 if let Some((generation, cursor)) = self.issues.begin_more() {
                     self.load_issues(generation, cursor, cx);

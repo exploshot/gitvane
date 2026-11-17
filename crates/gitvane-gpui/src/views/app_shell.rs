@@ -1224,6 +1224,9 @@ impl AppShell {
             RepositoryEvent::OpenDependencySettings => {
                 this.open_settings(SettingsDestination::Category(SettingCategory::Dependencies), cx)
             }
+            RepositoryEvent::OpenAccountSettings => {
+                this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+            }
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }

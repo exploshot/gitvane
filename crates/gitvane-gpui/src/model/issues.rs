@@ -165,6 +165,7 @@ pub enum IssuesAction {
     CycleSource,
     CycleScope,
     LoadMore,
+    OpenAccounts,
     OpenIssue(usize),
     StartWork(usize),
     Link(usize),
@@ -229,6 +230,7 @@ pub enum IssuesBody {
     Loading,
     Withheld,
     Notice(&'static str),
+    Unconnected,
     Rows(Vec<IssueEntry>),
     Unlinked(Vec<IssueRow>),
 }
@@ -724,7 +726,7 @@ impl IssuesModel {
         match &self.listing {
             None if !provider_rows => return self.withheld(),
             Some(listing) if listing.connections.is_empty() && !provider_rows => {
-                return IssuesBody::Notice(copy::ISSUES_NO_CONNECTION);
+                return IssuesBody::Unconnected;
             }
             Some(listing) if !listing.linked && !provider_rows => {
                 return IssuesBody::Unlinked(

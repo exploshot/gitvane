@@ -166,6 +166,7 @@ pub enum RepositoryEvent {
     RemoveRecent(String),
     AccountsChanged,
     OpenDependencySettings,
+    OpenAccountSettings,
     OpenReview(ReviewTarget),
 }
 

@@ -14,10 +14,10 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
-    ISSUES_HINT_SELECTOR, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
-    ISSUES_REFRESH_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID, ISSUES_SOURCE_ID,
-    ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID, issue_action_id,
-    issue_row_id, jira_transition_id,
+    ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR,
+    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID,
+    ISSUES_SOURCE_ID, ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID,
+    issue_action_id, issue_row_id, jira_transition_id,
 };
 use crate::model::{
     IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction, IssuesBody,
@@ -310,6 +310,15 @@ pub fn issues_panel(
         IssuesBody::Notice(line) => {
             div().child(empty_state(line, None, ISSUES_NOTICE_SELECTOR)).into_any_element()
         }
+        IssuesBody::Unconnected => div()
+            .child(empty_state(copy::ISSUES_NO_CONNECTION, None, ISSUES_NOTICE_SELECTOR))
+            .child(text_action(
+                ISSUES_CONNECT_ID,
+                copy::ISSUES_CONNECT,
+                true,
+                action_click(on_action, IssuesAction::OpenAccounts),
+            ))
+            .into_any_element(),
         IssuesBody::Rows(rows) => {
             let table = IssueTable { rows, previews, now, card: card.as_ref() };
             issue_table(table, on_action, on_hover, on_context, scroll).into_any_element()

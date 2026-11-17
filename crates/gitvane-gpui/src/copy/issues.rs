@@ -1,6 +1,7 @@
 pub const ISSUES_TITLE: &str = "Issues";
 pub const ISSUES_HEADING: &str = "Repository issues";
-pub const ISSUES_NO_CONNECTION: &str = "No issue tracker connected; connect one in Settings";
+pub const ISSUES_NO_CONNECTION: &str = "No issue tracker connected";
+pub const ISSUES_CONNECT: &str = "Connect";
 pub const ISSUES_NO_RESULTS: &str = "No issues match the filters";
 pub const ISSUES_LINK_HINT: &str =
     "Not linked to a tracker: enter the issue key prefix, then link a connection";

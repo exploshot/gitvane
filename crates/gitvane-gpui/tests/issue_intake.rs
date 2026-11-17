@@ -178,7 +178,7 @@ fn missing_connection_and_loading_have_their_own_notices() {
     let mut empty = listing(true);
     empty.connections.clear();
     assert!(model.apply(generation, empty, false));
-    assert_eq!(model.body(), IssuesBody::Notice(copy::ISSUES_NO_CONNECTION));
+    assert_eq!(model.body(), IssuesBody::Unconnected);
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn the_no_connection_notice_waits_for_the_provider_load() {
     };
     assert_eq!(model.body(), IssuesBody::Loading);
     assert!(model.apply_provider(provider_generation, None, false));
-    assert_eq!(model.body(), IssuesBody::Notice(copy::ISSUES_NO_CONNECTION));
+    assert_eq!(model.body(), IssuesBody::Unconnected);
 }
 
 #[test]

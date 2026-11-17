@@ -13,6 +13,7 @@ use gitvane_core::remote_connections::{
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
 };
+use gitvane_core::remote_reconnect::ReconnectSupervision;
 use gitvane_core::remote_reopen::{
     RemoteHostSummary, RemoteSession, SessionClone, SessionRemoteReopener, cancel_session_clone,
     consent_target_for_recent, launch_session_worker, list_session_worker_profiles,
@@ -91,6 +92,7 @@ pub struct RemoteRuntime {
     host_summary_source: HostSummarySource,
     host_specs_probe: HostSpecsProbe,
     resource_dir_failure: Option<String>,
+    _reconnect: ReconnectSupervision,
 }
 
 impl RemoteRuntime {
@@ -125,6 +127,7 @@ impl RemoteRuntime {
         resource_dir_failure: Option<String>,
     ) -> Self {
         let summaries = Arc::clone(&reopener);
+        let reconnect = reopener.supervise(&handle);
         Self {
             handle,
             next_ticket: AtomicU64::new(0),
@@ -134,6 +137,7 @@ impl RemoteRuntime {
             host_summary_source: Arc::new(move |endpoint| summaries.host_summary(endpoint)),
             host_specs_probe,
             resource_dir_failure,
+            _reconnect: reconnect,
         }
     }
 

@@ -9,7 +9,8 @@ use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_connect::{
-    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, SSH_CONFIG_PORT,
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
+    SSH_CONFIG_PORT,
 };
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
@@ -30,6 +31,7 @@ use crate::remote_connections::{
     connect_headless_staged, launch_worker_impl, list_worker_profiles_impl,
     start_remote_clone_impl,
 };
+use crate::remote_reconnect::{Intents, ReconnectSupervision, ReconnectTarget, catalog_key};
 use crate::remote_repository_events::RepositoryEventHub;
 use crate::remote_workers::{
     OutputOwner, RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile,
@@ -68,6 +70,9 @@ pub trait RemoteSession: Send + Sync {
     fn release_worker_output(&self, subscription: u64) -> Result<()>;
     fn worker_output_ended(&self) -> Result<Option<String>>;
     fn subscribe_clone_progress(&self) -> Result<CloneProgressReceiver>;
+    fn catalog(&self) -> Option<RemoteConnectionCatalog> {
+        None
+    }
 }
 
 pub struct SessionClone {
@@ -405,6 +410,10 @@ impl Drop for HeadlessSession {
 }
 
 impl RemoteSession for HeadlessSession {
+    fn catalog(&self) -> Option<RemoteConnectionCatalog> {
+        Some(self.catalog.clone())
+    }
+
     fn endpoints(&self) -> Vec<String> {
         self.catalog
             .repositories()
@@ -517,6 +526,7 @@ pub struct SessionRemoteReopener {
     connector: Arc<dyn RemoteSessionConnector>,
     state: Mutex<ReopenState>,
     events: RepositoryEventHub,
+    intents: Intents,
 }
 
 fn wire_port(port: Option<u16>) -> u16 {
@@ -576,7 +586,12 @@ impl SessionRemoteReopener {
         connector: Arc<dyn RemoteSessionConnector>,
         events: RepositoryEventHub,
     ) -> Self {
-        Self { connector, state: Mutex::new(ReopenState::default()), events }
+        Self {
+            connector,
+            state: Mutex::new(ReopenState::default()),
+            events,
+            intents: Intents::default(),
+        }
     }
 
     pub fn staged(config: Arc<RemoteTransportConfig>) -> Self {
@@ -754,18 +769,31 @@ impl SessionRemoteReopener {
         if let Some(endpoint) = self.reusable_endpoint(&location)? {
             return Ok(endpoint);
         }
-        let session = match self.connector.connect(reconnect_intent(&recent)?).await {
+        let intent = reconnect_intent(&recent)?;
+        let session = match self.connector.connect(intent.clone()).await {
             Ok(session) => session,
             Err(error) => {
                 self.record_reachability(location, &error)?;
                 return Err(error);
             }
         };
+        self.adopt(location, session, intent).await
+    }
+
+    async fn adopt(
+        &self,
+        location: RemoteRecentLocation,
+        session: Arc<dyn RemoteSession>,
+        intent: RemoteConnectIntent,
+    ) -> std::result::Result<String, RemoteConnectError> {
         let Some(endpoint) = session.endpoints().into_iter().next() else {
             return Err(shutdown_after(session, RemoteConnectError::InvalidCatalog).await);
         };
         match self.admit(location.clone(), &endpoint, &session) {
-            Ok(Admission::Adopted) => Ok(endpoint),
+            Ok(Admission::Adopted) => {
+                self.register_intent(&session, intent)?;
+                Ok(endpoint)
+            }
             Ok(Admission::Existing(existing)) => {
                 if let Err(cleanup) = session.shutdown().await {
                     self.retain_cleanup_failure(location, cleanup)?;
@@ -775,6 +803,59 @@ impl SessionRemoteReopener {
             Ok(Admission::Full) => Err(shutdown_after(session, capacity_reached()).await),
             Err(error) => Err(shutdown_after(session, error).await),
         }
+    }
+
+    fn register_intent(
+        &self,
+        session: &Arc<dyn RemoteSession>,
+        intent: RemoteConnectIntent,
+    ) -> std::result::Result<(), RemoteConnectError> {
+        if let Some(catalog) = session.catalog() {
+            self.intents
+                .lock()
+                .map_err(|_| RemoteConnectError::SupervisorStopped)?
+                .insert(catalog_key(&catalog), intent);
+        }
+        Ok(())
+    }
+
+    pub fn supervise(self: &Arc<Self>, runtime: &tokio::runtime::Handle) -> ReconnectSupervision {
+        ReconnectSupervision::start(
+            runtime,
+            self.events.clone(),
+            Arc::clone(&self.intents),
+            Arc::clone(self) as Arc<dyn ReconnectTarget>,
+        )
+    }
+
+    async fn reconnect_session(
+        &self,
+        event: &RemoteRepositoryEvent,
+        intent: RemoteConnectIntent,
+    ) -> std::result::Result<RemoteConnectionCatalog, RemoteConnectError> {
+        let location = RemoteRecentLocation::new(
+            intent.host(),
+            intent.user(),
+            intent.port(),
+            intent.repository().path(),
+        );
+        if let Some(closed) = self.evict_unreachable(event.endpoint())?
+            && let Err(cleanup) = closed.shutdown().await
+        {
+            self.retain_cleanup_failure(location.clone(), cleanup)?;
+        }
+        let session = match self.connector.connect(intent.clone()).await {
+            Ok(session) => session,
+            Err(error) => {
+                self.record_reachability(location, &error)?;
+                return Err(error);
+            }
+        };
+        let Some(catalog) = session.catalog() else {
+            return Err(shutdown_after(session, RemoteConnectError::InvalidCatalog).await);
+        };
+        self.adopt(location, session, intent).await?;
+        Ok(catalog)
     }
 
     fn evict_unreachable(&self, endpoint: &str) -> Result<Option<Arc<dyn RemoteSession>>> {
@@ -813,6 +894,16 @@ impl SessionRemoteReopener {
 
 fn capacity_reached() -> RemoteConnectError {
     RemoteConnectError::Protocol(Error::Validation { reason: SESSION_CAPACITY_REACHED.to_owned() })
+}
+
+impl ReconnectTarget for SessionRemoteReopener {
+    fn reconnect<'a>(
+        &'a self,
+        event: &'a RemoteRepositoryEvent,
+        intent: RemoteConnectIntent,
+    ) -> SessionFuture<'a, RemoteConnectionCatalog> {
+        Box::pin(self.reconnect_session(event, intent))
+    }
 }
 
 impl RemoteReopener for SessionRemoteReopener {

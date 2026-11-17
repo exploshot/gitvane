@@ -978,6 +978,7 @@ fn the_create_branch_arm_refuses_an_empty_name_to_the_message_centre() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
     click_support::click(window, toolbar_action_id(SLUG_BRANCHES).to_string());
     settle(window, |cx| support::bounds(cx, MANAGEMENT_SUBMIT_ID.to_owned()).is_some());
     assert!(summaries(&mounted, window).is_empty());

@@ -74,7 +74,9 @@ impl RepositoryView {
     pub(super) fn issue_pill_card(
         &self,
     ) -> Option<(crate::model::IssueView, shared_types::TrackerIssuePreview)> {
-        self.issue_pill.ready(self.pill_card.open()?)
+        let (mut view, issue) = self.issue_pill.ready(self.pill_card.open()?)?;
+        view.branches = self.issues.branches_mentioning(&issue.issue_id);
+        Some((view, issue))
     }
 }
 

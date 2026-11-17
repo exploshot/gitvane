@@ -395,6 +395,10 @@ fn mentions_provider_work_branch(branch: &str, number: &str) -> bool {
         .is_some_and(|after| !after.starts_with(|next: char| next.is_ascii_digit()))
 }
 
+fn mentioning_branches(branches: &[String], issue_id: &str) -> Vec<String> {
+    branches.iter().filter(|branch| mentions_issue(branch, issue_id)).cloned().collect()
+}
+
 fn mentions_issue(branch: &str, issue_id: &str) -> bool {
     match issue_id.strip_prefix(PROVIDER_ISSUE_PREFIX) {
         Some(number) => mentions(branch, issue_id) || mentions_provider_work_branch(branch, number),
@@ -503,6 +507,10 @@ impl IssuesModel {
                 let listing = self.listing.as_ref()?;
                 source_of(listing, &issue.connection_id).map(IssueOrigin::from)
             })
+    }
+
+    pub fn branches_mentioning(&self, issue_id: &str) -> Vec<String> {
+        mentioning_branches(&self.branches, issue_id)
     }
 
     fn is_mentioned(&self, issue: &TrackerIssuePreview) -> bool {
@@ -846,11 +854,7 @@ impl IssuesModel {
             id: issue.issue_id.clone(),
             summary: issue.summary.clone(),
             description: issue.description_excerpt.clone(),
-            branches: branches
-                .iter()
-                .filter(|branch| mentions_issue(branch, &issue.issue_id))
-                .cloned()
-                .collect(),
+            branches: mentioning_branches(branches, &issue.issue_id),
             jira: self.origin_of(issue) == Some(IssueOrigin::Jira),
         })
     }

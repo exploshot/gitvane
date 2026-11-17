@@ -101,7 +101,7 @@ pub use insight_charts::{
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use inspector_field_row::inspector_field_row;
-pub use issue_hovercard::{issue_fields, issue_hovercard};
+pub use issue_hovercard::{issue_fields, issue_hovercard, linked_field, list_field};
 pub use issue_row::{IssueMenu, issue_headings, issue_row};
 pub use issue_text::{IssueOpen, issue_links, issue_ranges, issue_text};
 pub use managed_row::managed_row;

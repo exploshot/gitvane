@@ -3,7 +3,7 @@ use gpui::{Div, SharedString, div, px, rgb};
 use shared_types::{TrackerAssignee, TrackerField, TrackerIssuePreview};
 
 use super::commit_hovercard::field;
-use crate::atoms::{BadgeTone, HoverHandler, avatar, badge, status_dot};
+use crate::atoms::{BadgeTone, HoverHandler, avatar, badge, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::ISSUE_CARD_SELECTOR;
 use crate::model::{IssueView, initials};
@@ -77,6 +77,38 @@ pub fn issue_fields(issue: &TrackerIssuePreview) -> Div {
         }))
 }
 
+pub fn list_field(label: &'static str, items: &[String], empty: &'static str) -> Div {
+    let body = if items.is_empty() {
+        muted_text(empty)
+    } else {
+        div().flex().flex_col().children(items.iter().map(|item| div().child(item.clone())))
+    };
+    div().flex().flex_col().child(muted_text(label)).child(body)
+}
+
+pub fn linked_field(issue: &TrackerIssuePreview) -> Div {
+    let body = if issue.linked_issues.is_empty() {
+        muted_text(copy::ISSUE_NO_LINKED_ISSUES)
+    } else {
+        div().flex().flex_col().gap_1().children(issue.linked_issues.iter().map(|linked| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(div().flex_none().child(muted_text(linked.link_type.clone())))
+                .child(div().flex_none().child(linked.issue_id.clone()))
+                .child(div().flex_1().min_w_0().truncate().child(linked.summary.clone()))
+                .children(linked.state.as_ref().map(|state| {
+                    div()
+                        .flex_none()
+                        .child(badge(SharedString::from(state.name.clone()), BadgeTone::Neutral))
+                }))
+        }))
+    };
+    div().flex().flex_col().child(muted_text(copy::ISSUE_LINKED_ISSUES)).child(body)
+}
+
 pub fn issue_hovercard(
     view: &IssueView,
     issue: &TrackerIssuePreview,
@@ -99,6 +131,12 @@ pub fn issue_hovercard(
             .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
             .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
             .children(description)
-            .child(issue_fields(issue)),
+            .child(issue_fields(issue))
+            .children(
+                (!view.branches.is_empty()).then(|| {
+                    list_field(copy::ISSUE_BRANCHES, &view.branches, copy::ISSUE_NO_BRANCHES)
+                }),
+            )
+            .children((!issue.linked_issues.is_empty()).then(|| linked_field(issue))),
     )
 }

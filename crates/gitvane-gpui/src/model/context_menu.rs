@@ -419,47 +419,22 @@ fn headed(head: Option<&BranchRef>) -> Option<&'static str> {
     needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH)
 }
 
-struct CommitGating<'a> {
-    parents: usize,
-    head: Option<&'a BranchRef>,
-    inspection: &'a Inspection<ContextTargetState>,
+fn rewritable(
+    head: Option<&BranchRef>,
+    inspection: &Inspection<ContextTargetState>,
+) -> Option<&'static str> {
+    headed(head)
+        .or(inspection
+            .check(|state| needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD)))
 }
 
-impl CommitGating<'_> {
-    fn headed(&self) -> Option<&'static str> {
-        headed(self.head)
-    }
-
-    fn rewritable(&self) -> Option<&'static str> {
-        self.headed().or(self
-            .inspection
-            .check(|state| needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD)))
-    }
-
-    fn linear(&self) -> Option<&'static str> {
-        self.rewritable()
-            .or(needs(self.parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR))
-    }
-
-    fn reason(&self, command: ContextCommand) -> Option<&'static str> {
-        match command {
-            C::EditMessage => self.rewritable().or(self
-                .inspection
-                .check(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
-            C::CherryPick => {
-                needs(self.parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT)
-            }
-            C::Revert => needs(self.parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
-            C::DropCommit => self.linear(),
-            C::MoveDown => self.linear().or(self.inspection.check(|state| {
-                needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
-            })),
-            C::RebaseFromHere => self.headed().or(self
-                .inspection
-                .check(|state| needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE))),
-            _ => None,
-        }
-    }
+fn linear(
+    parents: usize,
+    head: Option<&BranchRef>,
+    inspection: &Inspection<ContextTargetState>,
+) -> Option<&'static str> {
+    rewritable(head, inspection)
+        .or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR))
 }
 
 type Group = &'static [ContextCommand];
@@ -575,8 +550,23 @@ fn blocked(
         (ContextTarget::Commit { remote_branch, .. }, C::StartPullRequest) => {
             needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH)
         }
-        (ContextTarget::Commit { parent_labels, inspection, .. }, _) => {
-            CommitGating { parents: parent_labels.len(), head, inspection }.reason(command)
+        (ContextTarget::Commit { parent_labels, inspection, .. }, command) => {
+            let parents = parent_labels.len();
+            match command {
+                C::EditMessage => rewritable(head, inspection).or(inspection
+                    .check(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
+                C::CherryPick => {
+                    needs(parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT)
+                }
+                C::Revert => needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
+                C::DropCommit => linear(parents, head, inspection),
+                C::MoveDown => linear(parents, head, inspection).or(inspection.check(|state| {
+                    needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
+                })),
+                C::RebaseFromHere => headed(head).or(inspection
+                    .check(|state| needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE))),
+                _ => None,
+            }
         }
         (ContextTarget::Header { tags, .. }, C::OpenRelease) => match tags {
             Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),

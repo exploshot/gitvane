@@ -47,7 +47,7 @@ pub fn card_sections(card: &CardView) -> Div {
     )
 }
 
-pub fn issue_hovercard(card: &CardView, on_hover: HoverHandler) -> impl IntoElement {
+pub fn issue_hovercard(card: &CardView, on_hover: HoverHandler) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let web_url = card.web_url.clone();
     hovercard_frame(ISSUE_CARD_SELECTOR, on_hover)

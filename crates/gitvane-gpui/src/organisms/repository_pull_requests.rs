@@ -320,7 +320,7 @@ fn linked(
         .gap_1()
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, on_action))
-        .child(if view.loading {
+        .child(if view.loading && visible.is_empty() {
             div().into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
@@ -362,11 +362,7 @@ fn linked(
 }
 
 fn unloaded(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
-    div().flex().flex_col().gap_1().child(filter_toolbar(filter, on_action)).child(empty_state(
-        copy::REPO_PR_EMPTY,
-        None,
-        REPO_PR_NOTICE_SELECTOR,
-    ))
+    div().flex().flex_col().gap_1().child(filter_toolbar(filter, on_action))
 }
 
 fn body_content(

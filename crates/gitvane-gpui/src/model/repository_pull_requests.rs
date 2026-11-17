@@ -395,7 +395,6 @@ impl RepositoryPullRequestsModel {
         let changed = self.filter.state != state;
         self.filter.state = state;
         if let (true, Some(RepositoryPullRequestsBody::Linked(view))) = (changed, &mut self.body) {
-            view.rows.clear();
             view.truncated = false;
             view.loading = true;
             view.page = 0;
@@ -525,6 +524,9 @@ impl RepositoryPullRequestsModel {
     pub fn fail_load(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         if admitted {
+            if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
+                view.loading = false;
+            }
             self.retain_selection();
         }
         admitted

@@ -369,7 +369,7 @@ fn a_reload_keeps_the_loaded_rows_and_a_failed_reload_does_too() {
 }
 
 #[test]
-fn changing_the_state_pill_clears_rows_and_selection() {
+fn changing_the_state_pill_keeps_rows_while_loading_and_clears_selection() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));
     assert!(model.select(FIRST_KEY).is_some());
@@ -378,9 +378,15 @@ fn changing_the_state_pill_clears_rows_and_selection() {
     assert!(model.set_state_filter(PullRequestStateFilter::Closed));
     assert!(matches!(
         model.body(),
-        Some(RepositoryPullRequestsBody::Linked(view)) if view.rows.is_empty() && view.loading
+        Some(RepositoryPullRequestsBody::Linked(view)) if !view.rows.is_empty() && view.loading
     ));
     assert_eq!(model.selected(), None);
+    let generation = model.begin_reload();
+    assert!(model.fail_load(generation));
+    assert!(matches!(
+        model.body(),
+        Some(RepositoryPullRequestsBody::Linked(view)) if !view.loading
+    ));
 }
 
 #[test]

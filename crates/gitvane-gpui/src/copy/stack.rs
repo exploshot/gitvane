@@ -554,6 +554,81 @@ pub fn stack_anchor_decline(
     }
 }
 
+pub const STACK_COLLAPSE_BADGE: &str = "Parent rewritten";
+pub const STACK_ANCHOR_DECLINED_BADGE: &str = "Anchor declined";
+pub const STACK_GRAPH_TITLE: &str = "Restack shape";
+pub const STACK_GRAPH_BEFORE: &str = "Before this restack";
+pub const STACK_GRAPH_AFTER: &str = "After this restack";
+pub const STACK_GRAPH_UNRESOLVED_LEGEND: &str =
+    "Hollow nodes have no resolved position in this restack.";
+pub const STACK_GRAPH_JOIN_LEGEND: &str = "Join lists a second parent merged into the branch.";
+pub const STACK_PROJECTION_TITLE: &str = "Provider projection";
+pub const STACK_PROJECTION_NATIVE: &str = "Native chains";
+pub const STACK_PROJECTION_BASE: &str = "Base chains";
+pub const STACK_PROVIDER_ACTIONS_TITLE: &str = "Provider actions";
+pub const STACK_CHAIN_SEPARATOR: &str = " \u{2192} ";
+const STACK_GRAPH_RESOLVED_NODE: &str = "\u{25cf}";
+const STACK_GRAPH_UNRESOLVED_NODE: &str = "\u{25cb}";
+
+pub fn stack_collapse_state(verdict: &str, badge: &str) -> String {
+    format!("{verdict} \u{b7} {badge}")
+}
+
+pub fn stack_collapse_line(branch: &str, badge: &str, explainer: &str) -> String {
+    format!("{branch}: {badge} \u{2014} {explainer}")
+}
+
+pub fn stack_collapse_explainer(
+    verdict: shared_types::StackSyntheticAnchorVerdict,
+    merge_base: &str,
+    recovered_anchor: Option<&str>,
+) -> String {
+    if let Some(declined) = stack_anchor_decline(verdict, merge_base) {
+        return declined;
+    }
+    match (verdict, recovered_anchor) {
+        (shared_types::StackSyntheticAnchorVerdict::Recovered, Some(anchor)) => format!(
+            "The parent branch was squashed or rebased, so the graph merge base ({merge_base}) no longer matches what this branch actually forked from. GitVane replayed against the recovered content-equivalent commit ({anchor}) instead."
+        ),
+        _ => format!(
+            "The parent branch was rewritten and the graph merge base ({merge_base}) no longer matches what this branch forked from, but GitVane could not recover a reliable replacement. Review this restack carefully."
+        ),
+    }
+}
+
+pub fn stack_graph_label(branch: &str, unresolved: bool, joins: &[&str]) -> String {
+    let node = match unresolved {
+        true => STACK_GRAPH_UNRESOLVED_NODE,
+        false => STACK_GRAPH_RESOLVED_NODE,
+    };
+    match joins.is_empty() {
+        true => format!("{node} {branch}"),
+        false => format!("{node} {branch} (also merges {})", joins.join(", ")),
+    }
+}
+
+pub fn stack_chain_line(label: &str, chain: &[String]) -> String {
+    format!("{label}: {}", chain.join(STACK_CHAIN_SEPARATOR))
+}
+
+pub fn stack_submission_action(action: &shared_types::StackSubmissionAction) -> String {
+    use shared_types::StackSubmissionAction as Action;
+    match action {
+        Action::LeasePush { layer, .. } => format!("Push {}", layer.branch_name),
+        Action::CreateChangeRequest { branch_name, target_branch, .. } => {
+            format!("Create PR for {branch_name} targeting {target_branch}")
+        }
+        Action::RetargetBase { branch_name, .. } => format!("Retarget {branch_name}"),
+        Action::UnstackPullRequest { branch_name, .. } => {
+            format!("Remove {branch_name} from its native stack")
+        }
+        Action::AddToNativeStack { branch_name, .. } => {
+            format!("Add {branch_name} to its native stack")
+        }
+        Action::CreateNativeStack { .. } => STACK_STEP_CREATE_NATIVE.to_owned(),
+    }
+}
+
 pub const GIT_LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 pub const STACK_VALUE_MISSING: &str = "\u{2014}";
 pub const STACK_PREVIEW_UNCHANGED: &str = "unchanged";

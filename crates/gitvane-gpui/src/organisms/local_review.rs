@@ -186,8 +186,6 @@ fn suggestion(
 ) -> Div {
     let accept_id = local_review_accept_id(index);
     let reject_id = local_review_reject_id(index);
-    let accept_selector = accept_id.clone();
-    let reject_selector = reject_id.clone();
     div()
         .flex()
         .items_center()
@@ -216,34 +214,23 @@ fn suggestion(
                 })),
         )
         .child(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .gap_2()
-                .child(
-                    action_button(
+            button_row(
+                vec![
+                    (
                         accept_id,
                         copy::LOCAL_REVIEW_ACCEPT,
-                        !busy,
-                        action_click(
-                            on_action,
-                            LocalReviewAction::SettleSuggestion(row.id.clone(), true),
-                        ),
-                    )
-                    .debug_selector(move || accept_selector.to_string()),
-                )
-                .child(
-                    action_button(
+                        LocalReviewAction::SettleSuggestion(row.id.clone(), true),
+                    ),
+                    (
                         reject_id,
                         copy::LOCAL_REVIEW_REJECT,
-                        !busy,
-                        action_click(
-                            on_action,
-                            LocalReviewAction::SettleSuggestion(row.id.clone(), false),
-                        ),
-                    )
-                    .debug_selector(move || reject_selector.to_string()),
-                ),
+                        LocalReviewAction::SettleSuggestion(row.id.clone(), false),
+                    ),
+                ],
+                busy,
+                on_action,
+            )
+            .flex_shrink_0(),
         )
 }
 
@@ -294,46 +281,55 @@ fn agent_history(history: &[String]) -> Div {
         .children(history.iter().map(|row| muted_text(SharedString::from(row.clone()))))
 }
 
-type ActionButton = (&'static str, &'static str, LocalReviewAction);
+type ActionButton = (SharedString, &'static str, LocalReviewAction);
 
 fn button_row(buttons: Vec<ActionButton>, busy: bool, on_action: &LocalReviewHandler) -> Div {
     div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
         let enabled = !busy || matches!(action, LocalReviewAction::CancelAgentRun);
+        let selector = id.clone();
         action_button(id, label, enabled, action_click(on_action, action))
-            .debug_selector(|| id.to_owned())
+            .debug_selector(move || selector.to_string())
     }))
 }
 
 fn agent_button(agent_running: bool) -> ActionButton {
     if agent_running {
         (
-            LOCAL_REVIEW_CANCEL_AGENT_ID,
+            LOCAL_REVIEW_CANCEL_AGENT_ID.into(),
             copy::LOCAL_REVIEW_CANCEL_AGENT,
             LocalReviewAction::CancelAgentRun,
         )
     } else {
-        (LOCAL_REVIEW_REVISE_ID, copy::LOCAL_REVIEW_REVISE, LocalReviewAction::ReviseWithAgent)
+        (
+            LOCAL_REVIEW_REVISE_ID.into(),
+            copy::LOCAL_REVIEW_REVISE,
+            LocalReviewAction::ReviseWithAgent,
+        )
     }
 }
 
 fn advance_button() -> ActionButton {
-    (LOCAL_REVIEW_ADVANCE_ID, copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead)
+    (LOCAL_REVIEW_ADVANCE_ID.into(), copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead)
 }
 
 fn send_reply_button() -> ActionButton {
-    (LOCAL_REVIEW_SEND_REPLY_ID, copy::LOCAL_REVIEW_SEND_REPLY, LocalReviewAction::SendReply)
+    (LOCAL_REVIEW_SEND_REPLY_ID.into(), copy::LOCAL_REVIEW_SEND_REPLY, LocalReviewAction::SendReply)
 }
 
 fn check_buttons() -> Vec<ActionButton> {
     vec![
-        (LOCAL_REVIEW_RUN_CHECKS_ID, copy::LOCAL_REVIEW_RUN_CHECKS, LocalReviewAction::RunChecks),
         (
-            LOCAL_REVIEW_MERGE_ID,
+            LOCAL_REVIEW_RUN_CHECKS_ID.into(),
+            copy::LOCAL_REVIEW_RUN_CHECKS,
+            LocalReviewAction::RunChecks,
+        ),
+        (
+            LOCAL_REVIEW_MERGE_ID.into(),
             copy::LOCAL_REVIEW_MERGE,
             LocalReviewAction::Ask(MergeChoice::Merge),
         ),
         (
-            LOCAL_REVIEW_SQUASH_ID,
+            LOCAL_REVIEW_SQUASH_ID.into(),
             copy::LOCAL_REVIEW_SQUASH,
             LocalReviewAction::Ask(MergeChoice::Squash),
         ),

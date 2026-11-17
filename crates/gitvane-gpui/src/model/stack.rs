@@ -315,6 +315,7 @@ pub struct StackRestoreRow {
     pub label: String,
     pub count: String,
     pub age: Option<String>,
+    pub operation: String,
     pub pills: Vec<StackChip>,
     pub disclosure: String,
     pub expanded: bool,
@@ -912,6 +913,7 @@ fn restore_entry(
         age: point
             .written_at_unix_ms
             .map(|written| relative_long(now, written / MILLIS_PER_SECOND)),
+        operation: copy::stack_restore_operation(point.operation_id.as_str()),
         pills,
         disclosure: copy::stack_restore_show_branches(point.branches.len()),
         expanded,

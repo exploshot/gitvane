@@ -244,6 +244,10 @@ pub fn stack_restore_label(stack: &str) -> String {
     format!("Before restack \u{b7} {stack}")
 }
 
+pub fn stack_restore_operation(id: &str) -> String {
+    format!("Operation {id}")
+}
+
 pub fn stack_restore_show_all(count: usize) -> String {
     format!("Show all ({count})")
 }

@@ -206,10 +206,6 @@ fn page_cards(
     state: &ManagedState,
 ) -> Result<Vec<EffectCard>> {
     match (page, state) {
-        (ManagedPage::GitAccounts, ManagedState::Loaded(rows)) => Ok(vec![EffectCard {
-            heading: copy::page_label(page),
-            lines: vec![rows.len().to_string()],
-        }]),
         (ManagedPage::ModelProviders, ManagedState::Loaded(rows)) => Ok(vec![EffectCard {
             heading: copy::MODEL_AVAILABLE_CAPACITY,
             lines: vec![

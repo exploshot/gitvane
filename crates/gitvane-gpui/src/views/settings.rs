@@ -1168,6 +1168,7 @@ impl SettingsView {
             ManagedState::Loading => div(),
             ManagedState::Failed => div().child(Self::retry_button(page, cx)),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
+            ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => div(),
             ManagedState::Loaded(rows) => {
                 Self::managed_list(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
             }

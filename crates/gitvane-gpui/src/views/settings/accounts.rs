@@ -3,20 +3,21 @@ use std::time::Duration;
 
 use gpui::{
     AsyncApp, ClipboardItem, Context, Div, IntoElement, KeyDownEvent, ParentElement, WeakEntity,
+    div,
 };
 use shared_errors::Error;
 use shared_types::TrackerConnection;
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
 use super::{ProviderAccountsChanged, SettingsView, report_to};
-use crate::atoms::{ActionHandler, action_click, edited_text, text_action};
+use crate::atoms::{ActionHandler, action_click, edited_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{ACCOUNT_REMOVE_REMAINING_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
-    AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedState,
-    ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
+    AccountAction, AccountForm, ConsequenceView, ManagedCommand, ManagedPage, ManagedRow,
+    ManagedState, ManagementConfirmation, SIGN_IN_KINDS, SignInAvailability, has_trackers,
     sign_in_failure_detail, sign_in_finished,
 };
 use crate::organisms::{account_connect, confirmation_card, tracker_connect, tracker_empty_line};
@@ -96,9 +97,30 @@ impl SettingsView {
             )
             .into_any_element()
         });
+        let (tracker_rows, account_rows): (Vec<ManagedRow>, Vec<ManagedRow>) = match self
+            .managed_state()
+        {
+            Some(ManagedState::Loaded(rows)) => rows.iter().cloned().partition(|row| row.tracker),
+            _ => (Vec::new(), Vec::new()),
+        };
+        let list = |rows: &[ManagedRow], cx: &mut Context<Self>| {
+            (!rows.is_empty()).then(|| {
+                Self::managed_list(rows, &[], &self.models.busy, self.models.menu(), cx)
+                    .into_any_element()
+            })
+        };
+        let tracker_list = list(&tracker_rows, cx);
+        let connected = list(&account_rows, cx).map(|accounts| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(section_title(copy::ACCOUNT_CONNECTED_TITLE))
+                .child(accounts)
+        });
         let trackers = tracker_connect(
             &self.accounts.form,
-            empty_line.into_iter().chain(remaining),
+            tracker_list.into_iter().chain(empty_line).chain(remaining),
             &on_action,
         );
         account_connect(
@@ -109,6 +131,7 @@ impl SettingsView {
                 SIGN_IN_KINDS
                     .map(|kind| (kind, SignInAvailability::of(kind, self.accounts.beginning))),
             )),
+            connected,
             &on_action,
         )
         .child(trackers)

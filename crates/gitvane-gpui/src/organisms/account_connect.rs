@@ -256,6 +256,7 @@ pub fn account_connect(
     form: &AccountForm,
     visible: bool,
     sign_in: Option<(Option<&ProviderSignInStatus>, SignInChoices)>,
+    connected: Option<Div>,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let panel = sign_in.map(|(status, choices)| sign_in_panel(form, status, choices, on_action));
@@ -268,7 +269,15 @@ pub fn account_connect(
     );
     let header = label_actions_row(copy::ACCOUNT_ADVANCED, [toggle.into_any_element()]);
     let body = visible.then(|| connection_form(form, on_action));
-    div().flex().flex_col().gap_3().pb_4().children(panel).child(header).children(body)
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .pb_4()
+        .children(panel)
+        .children(connected)
+        .child(header)
+        .children(body)
 }
 
 pub fn tracker_empty_line() -> Div {

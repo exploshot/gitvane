@@ -44,6 +44,7 @@ pub const ACCOUNT_CONNECT_GROUP: &str = "settings-account-connect";
 pub const JOB_SIGNING_IN: &str = "Signing in to a Git host";
 pub const JOB_CONNECTING_ACCOUNT: &str = "Connecting Git host account";
 pub const JOB_CANCELLING_SIGN_IN: &str = "Cancelling sign-in";
+pub const ACCOUNT_CONNECTED_TITLE: &str = "Connected accounts";
 pub const ACCOUNT_ADVANCED: &str = "Connect with a token";
 pub const ACCOUNT_PROVIDER: &str = "Provider";
 pub const ACCOUNT_GITHUB: &str = "GitHub";

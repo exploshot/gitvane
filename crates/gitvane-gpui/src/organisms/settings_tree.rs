@@ -50,7 +50,7 @@ pub fn settings_tree_row(label: &'static str, active: bool, icon: Option<IconNam
         .text_sm()
         .bg(rgb(if active { theme::palette().surface_raised } else { theme::palette().surface }))
         .children(icon.map(|name| icon_sized(name, IconSize::Control, theme::palette().text_muted)))
-        .child(label)
+        .child(div().min_w_0().truncate().child(label))
 }
 
 pub fn settings_tree_frame() -> Div {

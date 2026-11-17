@@ -882,7 +882,7 @@ fn live_effect_is_empty_while_settings_are_unavailable_and_for_uncarded_pages() 
 }
 
 #[test]
-fn live_effect_counts_accounts_and_shortcuts() {
+fn live_effect_omits_accounts_and_counts_shortcuts() {
     let loaded = model(None);
     let accounts = ManagedState::Loaded(Vec::new());
     let cards = live_effect(&effect_inputs(
@@ -892,8 +892,7 @@ fn live_effect_counts_accounts_and_shortcuts() {
         None,
     ))
     .expect("cards");
-    assert_eq!(cards.len(), 1);
-    assert_eq!(cards[0].lines, vec!["0".to_owned()]);
+    assert!(cards.is_empty());
     let keyboard =
         live_effect(&effect_inputs(&loaded, Some(SettingCategory::Keyboard), None, None))
             .expect("cards");

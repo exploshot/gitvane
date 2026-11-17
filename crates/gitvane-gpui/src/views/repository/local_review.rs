@@ -359,12 +359,12 @@ impl RepositoryView {
     ) -> Div {
         let panel = Self::subview_body(self.subview, self.pull_requests_panel(branches, cx));
         let shown = self.local_review.is_open()
-            && !self.diff_closed
+            && !self.diff_pane.is_closed()
             && self.review_diff.subject().is_some();
         let diff = shown.then(|| self.diff_surface(window, cx));
         let surface = div().flex().flex_col().flex_1().min_h_0();
         match diff {
-            Some(diff) if self.diff_focused => surface.child(diff),
+            Some(diff) if self.diff_pane.is_expanded() => surface.child(diff),
             Some(diff) => surface.child(panel).child(diff.flex_none().h(px(self.diff_height))),
             None => surface.child(panel),
         }

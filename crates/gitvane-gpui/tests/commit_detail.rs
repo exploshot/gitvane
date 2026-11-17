@@ -15,7 +15,9 @@ use gitvane_gpui::model::{
     CommitHeader, DetailEffect, DetailModel, DetailRow, DetailStatus, DiffModel, FileLocation,
     GraphModel, SplitDrag, SplitLayout, SplitSide, Unavailable,
 };
-use gitvane_gpui::molecules::{CommitHeaderProps, HashAction, commit_header};
+use gitvane_gpui::molecules::{
+    CommitHeaderProps, HashAction, IssueHover, IssueOpen, commit_header,
+};
 use gitvane_gpui::organisms::{CommitDetail, DetailActions, DetailIntent, commit_detail};
 use gitvane_gpui::{copy, theme};
 use gpui::{Context, IntoElement, Render, ScrollHandle, TestAppContext, VisualTestContext, Window};
@@ -518,12 +520,16 @@ struct HeaderHost {
 impl Render for HeaderHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let action: HashAction = Rc::new(|_, _| {});
+        let on_issue: IssueOpen = Rc::new(|_, _, _| {});
+        let on_issue_hover: IssueHover = Rc::new(|_, _, _, _| {});
         commit_header(&CommitHeaderProps {
             header: &self.header,
             copied: None,
             on_reveal: &action,
             on_copy: &action,
             issue_binding: ReferenceBinding::default(),
+            on_issue: &on_issue,
+            on_issue_hover: &on_issue_hover,
         })
     }
 }
@@ -565,6 +571,8 @@ impl Render for DetailHost {
             on_file: Rc::new(|_, _| {}),
             on_file_context: Rc::new(|_, _, _| {}),
             on_intent: Rc::new(move |intent, _| intents.borrow_mut().push(intent)),
+            on_issue: Rc::new(|_, _, _| {}),
+            on_issue_hover: Rc::new(|_, _, _, _| {}),
         };
         commit_detail(
             &CommitDetail {

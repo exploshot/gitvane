@@ -45,6 +45,7 @@ pub type WorktreeOpen = Rc<dyn Fn(&str, &mut App)>;
 pub struct GraphIssueCard<'a> {
     pub view: &'a IssueView,
     pub issue: &'a TrackerIssuePreview,
+    pub key: &'a str,
     pub anchor: Point<Pixels>,
 }
 
@@ -186,6 +187,7 @@ fn commit_item(
             context: Box::new(move |event, _, cx| request(&context_sha, event.position, cx)),
             reorder: Box::new(move |drag, _, cx| reorder(&drag.sha, &target_sha, cx)),
             issue: Rc::clone(handlers.on_issue),
+            issue_hover: Rc::clone(handlers.on_issue_hover),
         },
     )
     .relative()
@@ -193,8 +195,14 @@ fn commit_item(
     .into_any_element()
 }
 
-fn issue_panel(card: &GraphIssueCard) -> Deferred {
-    let panel = issue_hovercard(card.view, card.issue, Box::new(|_, _, _| {}));
+fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferred {
+    let hover = Rc::clone(handlers.on_issue_hover);
+    let key = card.key.to_owned();
+    let panel = issue_hovercard(
+        card.view,
+        card.issue,
+        Box::new(move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx)),
+    );
     hovercard_host(panel.into_any_element(), theme::COMMIT_CARD_WIDTH_PX, card.anchor)
 }
 
@@ -271,5 +279,5 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .child(graph_column_header(props.columns, handlers.on_column, toggle.as_ref()))
         .children(strip)
         .child(body)
-        .children(props.issue_card.as_ref().map(issue_panel))
+        .children(props.issue_card.as_ref().map(|card| issue_panel(card, handlers)))
 }

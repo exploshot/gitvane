@@ -8,11 +8,27 @@ use super::RepositoryView;
 use crate::copy;
 use crate::model::is_browsable;
 
+#[derive(Clone, Copy)]
+enum IssueCardOrigin {
+    Click,
+    Hover,
+}
+
 impl RepositoryView {
     pub(super) fn open_issue_card(
         &mut self,
         key: &str,
         pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_issue_card(key, pointer, IssueCardOrigin::Click, cx);
+    }
+
+    fn load_issue_card(
+        &mut self,
+        key: &str,
+        pointer: Point<Pixels>,
+        origin: IssueCardOrigin,
         cx: &mut Context<Self>,
     ) {
         self.card.dismiss();
@@ -23,6 +39,7 @@ impl RepositoryView {
             return;
         }
         self.pill_card.track_pointer(pointer);
+        let hover_epoch = self.pill_card.epoch();
         let generation = self.issue_pill.begin();
         let key = key.to_owned();
         let working = self.runtime.issue_preview(self.path.clone(), key.clone());
@@ -33,9 +50,15 @@ impl RepositoryView {
             move |view, outcome, cx| match outcome {
                 Ok(TrackerIssueOutcome::Found { issue }) => {
                     if view.issue_pill.resolve(generation, key.clone(), *issue) {
-                        view.pill_card.open_pinned(key);
+                        match origin {
+                            IssueCardOrigin::Click => view.pill_card.open_pinned(key),
+                            IssueCardOrigin::Hover => {
+                                view.pill_card.open_hovered(key, hover_epoch);
+                            }
+                        }
                     }
                 }
+                Ok(_) if matches!(origin, IssueCardOrigin::Hover) => {}
                 Ok(refused) => {
                     if view.issue_pill.is_current(generation) {
                         view.warn(refusal_line(&refused), None, cx);
@@ -54,12 +77,12 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        if is_provider_reference(key) {
+            return;
+        }
         let Some(timer) = self.pill_card.hover(key, entered) else {
             return;
         };
-        if !entered || is_provider_reference(key) {
-            return;
-        }
         let key = key.to_owned();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(Duration::from_millis(timer.delay_ms)).await;
@@ -67,8 +90,14 @@ impl RepositoryView {
                 return;
             };
             view.update(cx, |view, cx| {
-                if view.pill_card.confirms(timer) {
-                    view.open_issue_card(&key, pointer, cx);
+                if !view.pill_card.confirms(timer) {
+                    return;
+                }
+                if timer.show {
+                    view.load_issue_card(&key, pointer, IssueCardOrigin::Hover, cx);
+                } else {
+                    view.pill_card.settle(timer, key);
+                    cx.notify();
                 }
             });
         })

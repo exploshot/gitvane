@@ -16,7 +16,7 @@ impl RepositoryView {
             };
             view.update(cx, |view, cx| match outcome {
                 Ok(Some(layout)) if !view.diff_pane_touched => {
-                    view.diff_closed = layout.diff_closed;
+                    view.diff_pane.set_closed(layout.diff_closed);
                     view.diff_height = (layout.diff_height as f32)
                         .clamp(theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX);
                     view.diff_height_saved = view.diff_height;
@@ -37,7 +37,7 @@ impl RepositoryView {
         let path = self.path.clone();
         WriteQueue::spawn(
             &self.diff_pane_save,
-            (self.diff_height.round() as u32, self.diff_closed),
+            (self.diff_height.round() as u32, self.diff_pane.is_closed()),
             copy::PANE_LAYOUT_SAVE_FAILED,
             self.messages.clone(),
             move |(height, closed)| runtime.set_diff_pane(path.clone(), height, closed),
@@ -51,7 +51,6 @@ impl RepositoryView {
             CentreTab::Commits => &self.rows_focus,
         };
         window.focus(target, cx);
-        self.diff_focused = false;
         self.drag = None;
         self.set_diff_closed(true, cx);
     }
@@ -62,10 +61,9 @@ impl RepositoryView {
 
     fn set_diff_closed(&mut self, closed: bool, cx: &mut Context<Self>) {
         self.diff_pane_touched = true;
-        if self.diff_closed == closed {
+        if !self.diff_pane.set_closed(closed) {
             return;
         }
-        self.diff_closed = closed;
         self.dismiss_dependency_card();
         self.persist_diff_pane(cx);
         cx.notify();

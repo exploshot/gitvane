@@ -1,7 +1,10 @@
 use gitvane_core::issue_references::ReferenceBinding;
+use gitvane_gpui::model::CommitCard;
 use gitvane_gpui::molecules::issue_ranges;
+use gitvane_gpui::theme;
 
 const PROVIDER_PATH: &str = "acme/widgets";
+const KEY: &str = "NGG-12";
 
 fn prefixes() -> Vec<String> {
     vec!["NGG".to_owned(), "ABC_9".to_owned()]
@@ -40,4 +43,49 @@ fn provider_refs_bind_only_to_the_linked_repository() {
     let found = keys(text, binding);
     assert_eq!(found, vec!["#5", "!6", "acme/widgets#7", "ACME/Widgets!8"]);
     assert!(found.len() >= 4);
+}
+
+#[test]
+fn hover_opens_after_the_delay_and_leave_closes_after_the_close_delay() {
+    let mut card = CommitCard::default();
+    let enter = card.hover(KEY, true);
+    assert_eq!(enter.map(|timer| timer.delay_ms), Some(theme::COMMIT_CARD_OPEN_DELAY_MS));
+    assert!(enter.is_some_and(|timer| card.confirms(timer)));
+    assert!(card.open_hovered(KEY.to_owned(), card.epoch()));
+    assert_eq!(card.open(), Some(KEY));
+    assert!(!card.pinned());
+    let leave = card.hover(KEY, false);
+    assert_eq!(leave.map(|timer| timer.delay_ms), Some(theme::COMMIT_CARD_CLOSE_DELAY_MS));
+    let Some(timer) = leave else {
+        return;
+    };
+    card.settle(timer, KEY.to_owned());
+    assert_eq!(card.open(), None);
+}
+
+#[test]
+fn returning_to_the_card_cancels_the_pending_close_and_a_stale_load_never_opens() {
+    let mut card = CommitCard::default();
+    assert!(card.open_hovered(KEY.to_owned(), card.epoch()));
+    let leave = card.hover(KEY, false);
+    assert!(card.hover(KEY, true).is_none());
+    assert!(leave.is_some_and(|timer| !card.confirms(timer)));
+    let loading = card.epoch();
+    card.dismiss();
+    let started = card.epoch();
+    assert!(card.hover(KEY, false).is_none());
+    assert!(!card.open_hovered(KEY.to_owned(), started));
+    assert_ne!(loading, started);
+    assert_eq!(card.open(), None);
+}
+
+#[test]
+fn click_pins_and_leave_does_not_close_a_pinned_card() {
+    let mut card = CommitCard::default();
+    card.open_pinned(KEY.to_owned());
+    assert!(card.pinned());
+    assert!(card.hover(KEY, false).is_none());
+    assert_eq!(card.open(), Some(KEY));
+    assert!(card.dismiss());
+    assert_eq!(card.open(), None);
 }

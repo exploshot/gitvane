@@ -23,7 +23,8 @@ use crate::model::{
     drag_line,
 };
 use crate::molecules::{
-    DragPreview, DropHandler, IssueOpen, graph_cell, graph_row_states, issue_links, popover_host,
+    DragPreview, DropHandler, IssueHover, IssueOpen, graph_cell, graph_row_states, issue_links,
+    popover_host,
 };
 use crate::theme;
 
@@ -35,6 +36,7 @@ pub struct CommitRowHandlers {
     pub focus: HoverHandler,
     pub reorder: DropHandler<CommitDrag>,
     pub issue: IssueOpen,
+    pub issue_hover: IssueHover,
 }
 
 fn chip(sha: &str, row: &GraphRefView) -> Div {
@@ -160,6 +162,7 @@ pub fn commit_row(
                     SharedString::from(view.summary.clone()),
                     issue_binding,
                     handlers.issue,
+                    handlers.issue_hover,
                 ),
                 selected,
             ))

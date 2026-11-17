@@ -14,6 +14,7 @@ use workspace_runtime::repository_scope::{
 
 const BRANCH: &str = "main";
 const MIN_ROWS: usize = 2;
+const ORIGIN_URL: &str = "https://example.invalid/origin.git";
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -37,6 +38,7 @@ fn fixture() -> (Fixture, Oid) {
     let repo = Repository::init(&path).unwrap();
     let base = commit(&repo, &[], Some("refs/heads/main"), "base");
     repo.set_head("refs/heads/main").unwrap();
+    repo.remote("origin", ORIGIN_URL).unwrap();
     repo.reference("refs/remotes/origin/main", base, true, "fixture").unwrap();
     let mut config = repo.config().unwrap();
     config.set_str("branch.main.remote", "origin").unwrap();

@@ -441,7 +441,9 @@ impl RepositoryView {
         let ManagementBatch { operations, job, failure } = batch;
         self.release_shown_stash(&operations);
         let working = self.runtime.mutate_each(self.path.clone(), operations);
+        self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.ref_mutations = view.ref_mutations.saturating_sub(1);
             let results = match outcome {
                 Ok(results) => results,
                 Err(error) => vec![Err(error)],

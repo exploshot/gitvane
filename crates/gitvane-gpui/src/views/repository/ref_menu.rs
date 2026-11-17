@@ -97,7 +97,7 @@ impl RepositoryView {
     }
 
     pub(super) fn ref_actions_pending(&self) -> bool {
-        self.shown().mutating() || self.checkout_pending
+        self.shown().mutating() || self.ref_mutations > 0 || self.management.has_pending()
     }
 
     pub(super) fn ref_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {

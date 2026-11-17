@@ -117,6 +117,7 @@ pub struct OperationPlan {
     pub operations: Vec<MutationOperation>,
     pub job: &'static str,
     pub failure: &'static str,
+    pub checkout: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -139,6 +140,7 @@ pub fn cherry_pick_plan(commit: &str) -> OperationPlan {
         }],
         job: copy::JOB_CHERRY_PICKING,
         failure: copy::CHERRY_PICK_FAILED,
+        checkout: false,
     }
 }
 
@@ -171,6 +173,7 @@ impl<'a> OperationContext<'a> {
             }],
             job: copy::JOB_MERGING,
             failure: copy::MERGE_FAILED,
+            checkout: false,
         })
     }
 
@@ -463,7 +466,7 @@ pub fn recovery_plan(
         }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
-    Ok(OperationPlan { operations: vec![operation], job, failure })
+    Ok(OperationPlan { operations: vec![operation], job, failure, checkout: false })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -508,6 +511,7 @@ impl UndoOffer {
             }],
             job: copy::JOB_UNDOING_INTEGRATION,
             failure: copy::INTEGRATION_UNDO_FAILED,
+            checkout: false,
         })
     }
 }
@@ -582,7 +586,7 @@ pub fn finish_plan(
         }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
-    Ok(OperationPlan { operations: vec![operation], job, failure })
+    Ok(OperationPlan { operations: vec![operation], job, failure, checkout: false })
 }
 
 pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, OperationRefusal> {
@@ -621,6 +625,7 @@ pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, Operatio
         operations,
         job: copy::JOB_RESOLVING_CONFLICTS,
         failure: copy::CONFLICTS_RESOLVE_FAILED,
+        checkout: false,
     })
 }
 

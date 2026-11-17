@@ -641,6 +641,7 @@ pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
         }],
         job: copy::JOB_APPLYING_PATCH,
         failure: copy::PATCH_APPLY_FAILED,
+        checkout: false,
     }
 }
 
@@ -649,6 +650,7 @@ fn stash_effect(plan: ManagementPlan) -> ContextEffect {
         operations: vec![plan.operation],
         job: plan.job,
         failure: plan.failure,
+        checkout: false,
     })
 }
 
@@ -657,7 +659,12 @@ fn operation_plan(
     operation: MutationOperation,
 ) -> Result<OperationPlan, OperationRefusal> {
     let (job, failure) = command.job().ok_or(OperationRefusal::ActionUnsupported)?;
-    Ok(OperationPlan { operations: vec![operation], job, failure })
+    Ok(OperationPlan {
+        operations: vec![operation],
+        job,
+        failure,
+        checkout: matches!(command, ContextCommand::Checkout | ContextCommand::CheckoutCommit),
+    })
 }
 
 fn plan(

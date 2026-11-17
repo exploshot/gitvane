@@ -227,7 +227,7 @@ pub struct RepositoryView {
     toolbar_menu: Option<ToolbarMenu>,
     switcher_menu: Option<SwitcherMenu>,
     switcher_search: CommandPalette,
-    checkout_pending: bool,
+    ref_mutations: u32,
     toolbar_focus: FocusRing,
     repository_label: SharedString,
     parent: Option<(PathBuf, SharedString)>,
@@ -417,7 +417,7 @@ impl RepositoryView {
             toolbar_menu: None,
             switcher_menu: None,
             switcher_search: CommandPalette::default(),
-            checkout_pending: false,
+            ref_mutations: 0,
             toolbar_focus: FocusRing::default(),
             repository_label: header.label,
             parent: None,
@@ -2423,36 +2423,9 @@ impl RepositoryView {
             .into_any_element()
     }
 
-    fn repository_panel(&self, cx: &mut Context<Self>) -> SwitcherPanel {
-        let current = self.path.to_string_lossy();
-        let trigger: SharedString = REPOSITORY_SWITCHER_ID.into();
-        let entries = self.repository_entries();
-        let active = self.switcher_search.active(entries.len());
-        let rows = entries
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let is_current = row.path == current;
-                let path = row.path.clone();
-                choice_row(SwitcherChoice {
-                    id: switcher_item_id(&trigger, index),
-                    glyph: Some(IconName::Folder),
-                    title: row.title.clone().into(),
-                    detail: Some(row.display_path.clone().into()),
-                    tooltip: copy::repository_switcher_tooltip(&row.title, &row.display_path)
-                        .into(),
-                    meta: is_current.then_some(copy::GRAPH_REF_MENU_CURRENT),
-                    highlighted: active == Some(index),
-                    on_click: Self::switcher_click(cx, move |this, cx| this.open_recent(&path, cx)),
-                })
-            })
-            .collect();
-        SwitcherPanel {
-            title: copy::SWITCH_REPOSITORY,
-            search: Some(self.switcher_search_field(copy::REPOSITORY_SEARCH_PLACEHOLDER)),
-            rows,
-            empty: copy::RECENT_EMPTY,
-            footer: vec![
+    fn switcher_footer(&self, menu: SwitcherMenu, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        match menu {
+            SwitcherMenu::Repository => vec![
                 Self::footer_row(
                     REPOSITORY_OPEN_ID,
                     copy::OPEN_REPOSITORY,
@@ -2464,91 +2437,163 @@ impl RepositoryView {
                     Self::switcher_click(cx, |_, cx| cx.emit(RepositoryEvent::Closed)),
                 ),
             ],
+            SwitcherMenu::Branch => {
+                let note = if self.ref_mutations > 0 {
+                    copy::BRANCH_SWITCHER_SWITCHING
+                } else {
+                    copy::BRANCH_SWITCHER_HINT
+                };
+                vec![div().px_3().py_1().child(muted_text(note)).into_any_element()]
+            }
+            SwitcherMenu::Remotes => Vec::new(),
         }
     }
 
-    fn local_branches(&self) -> Vec<&BranchRef> {
-        let RepositoryState::Ready(data) = &self.state else {
-            return Vec::new();
-        };
-        let term = self.switcher_term();
-        let mut local: Vec<_> = data
-            .branches
-            .iter()
-            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-            .filter(|branch| term_matches(&term, &[branch.name.as_str()]))
+    fn switcher_panel(&self, menu: SwitcherMenu, cx: &mut Context<Self>) -> SwitcherPanel {
+        let spec = switcher_spec(menu);
+        let entries = self.switcher_entries(menu);
+        let active = self.switcher_search.active(entries.len());
+        let rows = entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let SwitcherEntry { glyph, title, detail, tooltip, meta, pick } = entry;
+                choice_row(SwitcherChoice {
+                    id: switcher_item_id(&spec.trigger.into(), index),
+                    glyph: Some(glyph),
+                    title,
+                    detail,
+                    tooltip,
+                    meta,
+                    highlighted: active == Some(index),
+                    on_click: Self::switcher_click(cx, move |this, cx| this.choose(&pick, cx)),
+                })
+            })
             .collect();
-        local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
-        local
+        let search =
+            search_field(SWITCHER_SEARCH_ID, self.switcher_search.query(), spec.placeholder, true)
+                .debug_selector(|| SWITCHER_SEARCH_ID.to_owned())
+                .into_any_element();
+        SwitcherPanel {
+            title: spec.title,
+            search: Some(search),
+            rows,
+            empty: spec.empty,
+            footer: self.switcher_footer(menu, cx),
+        }
     }
 
-    fn branch_entries(&self) -> Vec<GraphRefView> {
-        let RepositoryState::Ready(data) = &self.state else {
-            return Vec::new();
-        };
-        let worktrees = match &data.worktrees {
-            Listing::Listed(worktrees) => worktrees.as_slice(),
-            _ => &[],
-        };
-        self.local_branches()
-            .into_iter()
-            .map(|branch| {
-                let mut entry = GraphRefView::of(branch);
-                entry.occupy(&self.path, worktrees);
-                entry
+    fn switcher_entries(&self, menu: SwitcherMenu) -> Vec<SwitcherEntry> {
+        let term = self.switcher_search.query().trim().to_lowercase();
+        match (menu, &self.state) {
+            (SwitcherMenu::Repository, _) => self.repository_entries(&term),
+            (SwitcherMenu::Branch, RepositoryState::Ready(data)) => {
+                self.branch_entries(data, &term)
+            }
+            (SwitcherMenu::Remotes, RepositoryState::Ready(data)) => data
+                .remotes
+                .iter()
+                .filter(|remote| term_matches(&term, &[remote.name.as_str()]))
+                .map(|remote| SwitcherEntry {
+                    glyph: IconName::Server,
+                    title: remote.name.clone().into(),
+                    detail: None,
+                    tooltip: remote.name.clone().into(),
+                    meta: None,
+                    pick: SwitcherPick::Remote,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn repository_entries(&self, term: &str) -> Vec<SwitcherEntry> {
+        let current = self.path.to_string_lossy();
+        self.recents
+            .iter()
+            .filter(|row| term_matches(term, &[row.title.as_str(), row.display_path.as_str()]))
+            .map(|row| SwitcherEntry {
+                glyph: IconName::Folder,
+                title: row.title.clone().into(),
+                detail: Some(row.display_path.clone().into()),
+                tooltip: copy::repository_switcher_tooltip(&row.title, &row.display_path).into(),
+                meta: (row.path == current).then_some(copy::GRAPH_REF_MENU_CURRENT),
+                pick: SwitcherPick::Repository(row.path.clone()),
             })
             .collect()
     }
 
-    fn repository_entries(&self) -> Vec<&RowView> {
-        let term = self.switcher_term();
-        self.recents
+    fn branch_entries(&self, data: &RepositoryData, term: &str) -> Vec<SwitcherEntry> {
+        let worktrees = match &data.worktrees {
+            Listing::Listed(worktrees) => worktrees.as_slice(),
+            _ => &[],
+        };
+        let mut local: Vec<&BranchRef> = data
+            .branches
             .iter()
-            .filter(|row| term_matches(&term, &[row.title.as_str(), row.display_path.as_str()]))
+            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+            .filter(|branch| term_matches(term, &[branch.name.as_str()]))
+            .collect();
+        local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
+        local
+            .into_iter()
+            .map(|branch| {
+                let mut entry = GraphRefView::of(branch);
+                entry.occupy(&self.path, worktrees);
+                let occupied = entry.worktree.clone().filter(|_| !entry.current());
+                let meta = match entry.action {
+                    _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
+                    GraphRefAction::Switch => Some(copy::SWITCHER_CHECKOUT),
+                    GraphRefAction::OpenWorktree => Some(copy::GRAPH_REF_MENU_OPEN_WORKTREE),
+                    GraphRefAction::None => None,
+                };
+                let (glyph, tooltip): (IconName, SharedString) = match &occupied {
+                    Some(path) => (
+                        IconName::FolderTree,
+                        copy::worktree_choice_tooltip(&entry.name, path).into(),
+                    ),
+                    None => (IconName::GitBranch, entry.name.clone().into()),
+                };
+                SwitcherEntry {
+                    glyph,
+                    title: entry.name.clone().into(),
+                    detail: occupied.map(SharedString::from),
+                    tooltip,
+                    meta,
+                    pick: SwitcherPick::Branch(entry),
+                }
+            })
             .collect()
+    }
+
+    fn choose(&mut self, pick: &SwitcherPick, cx: &mut Context<Self>) {
+        match pick {
+            SwitcherPick::Repository(path) if *path != self.path.to_string_lossy() => {
+                cx.emit(RepositoryEvent::OpenRecent(path.clone()))
+            }
+            SwitcherPick::Repository(_) => {}
+            SwitcherPick::Branch(entry) => self.ref_action(entry, cx),
+            SwitcherPick::Remote => self.settings_action(
+                RepositorySettingsAction::Select(RepositorySettingsTab::General),
+                cx,
+            ),
+        }
     }
 
     fn key_context(&self) -> KeyContext {
         let mut context = KeyContext::default();
         context.add(REPOSITORY_CONTEXT);
-        if self.searchable_switcher().is_some() {
+        if self.switcher_menu.is_some() {
             context.add(TEXT_FIELD_CONTEXT);
         }
         context
     }
 
-    fn switcher_term(&self) -> String {
-        self.switcher_search.query().trim().to_lowercase()
-    }
-
-    fn switcher_search_field(&self, placeholder: &'static str) -> AnyElement {
-        search_field(SWITCHER_SEARCH_ID, self.switcher_search.query(), placeholder, true)
-            .debug_selector(|| SWITCHER_SEARCH_ID.to_owned())
-            .into_any_element()
-    }
-
-    fn open_recent(&mut self, path: &str, cx: &mut Context<Self>) {
-        if path != self.path.to_string_lossy() {
-            cx.emit(RepositoryEvent::OpenRecent(path.to_owned()))
-        }
-    }
-
-    fn switch_branch(&mut self, entry: &GraphRefView, cx: &mut Context<Self>) {
-        if !self.checkout_pending {
-            self.ref_action(entry, cx)
-        }
-    }
-
-    fn searchable_switcher(&self) -> Option<SwitcherMenu> {
-        self.switcher_menu
-            .filter(|menu| matches!(menu, SwitcherMenu::Repository | SwitcherMenu::Branch))
-    }
-
     fn switcher_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let Some(menu) = self.searchable_switcher() else {
+        let Some(menu) = self.switcher_menu else {
             return false;
         };
-        let count = self.switcher_len(menu);
+        let count = self.switcher_entries(menu).len();
         match keystroke.key.as_str() {
             KEY_UP => self.switcher_search.step(PaletteStep::Previous, count),
             KEY_DOWN => self.switcher_search.step(PaletteStep::Next, count),
@@ -2563,138 +2608,28 @@ impl RepositoryView {
         true
     }
 
-    fn switcher_len(&self, menu: SwitcherMenu) -> usize {
-        match menu {
-            SwitcherMenu::Repository => self.repository_entries().len(),
-            _ => self.local_branches().len(),
-        }
-    }
-
     fn switcher_enter(&mut self, menu: SwitcherMenu, cx: &mut Context<Self>) {
-        let Some(index) = self.switcher_search.active(self.switcher_len(menu)) else {
+        let entries = self.switcher_entries(menu);
+        let Some(entry) = self
+            .switcher_search
+            .active(entries.len())
+            .and_then(|index| entries.into_iter().nth(index))
+        else {
             return;
         };
-        match menu {
-            SwitcherMenu::Repository => {
-                let Some(path) = self.repository_entries().get(index).map(|row| row.path.clone())
-                else {
-                    return;
-                };
-                self.switcher_menu = None;
-                self.open_recent(&path, cx);
-            }
-            _ => {
-                let Some(entry) = self.branch_entries().into_iter().nth(index) else {
-                    return;
-                };
-                if !self.checkout_pending {
-                    self.switcher_menu = None;
-                    self.ref_action(&entry, cx);
-                }
-            }
-        }
-    }
-
-    fn branch_panel(&self, cx: &mut Context<Self>) -> SwitcherPanel {
-        let trigger: SharedString = BRANCH_SWITCHER_ID.into();
-        let entries = self.branch_entries();
-        let active = self.switcher_search.active(entries.len());
-        let rows = entries
-            .into_iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                let target = entry.clone();
-                let occupied = entry.worktree.clone().filter(|_| !entry.current());
-                let meta = match entry.action {
-                    _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
-                    GraphRefAction::Switch => Some(copy::SWITCHER_CHECKOUT),
-                    GraphRefAction::OpenWorktree => Some(copy::GRAPH_REF_MENU_OPEN_WORKTREE),
-                    GraphRefAction::None => None,
-                };
-                choice_row(SwitcherChoice {
-                    id: switcher_item_id(&trigger, index),
-                    glyph: Some(match occupied {
-                        Some(_) => IconName::FolderTree,
-                        None => IconName::GitBranch,
-                    }),
-                    title: entry.name.clone().into(),
-                    tooltip: match &occupied {
-                        Some(path) => copy::worktree_choice_tooltip(&entry.name, path).into(),
-                        None => entry.name.clone().into(),
-                    },
-                    detail: occupied.map(SharedString::from),
-                    meta,
-                    highlighted: active == Some(index),
-                    on_click: Self::switcher_click(cx, move |this, cx| {
-                        this.switch_branch(&target, cx)
-                    }),
-                })
-            })
-            .collect();
-        let note = if self.checkout_pending {
-            copy::BRANCH_SWITCHER_SWITCHING
-        } else {
-            copy::BRANCH_SWITCHER_HINT
-        };
-        SwitcherPanel {
-            title: copy::GRAPH_REF_MENU_SWITCH,
-            search: Some(self.switcher_search_field(copy::BRANCH_SEARCH_PLACEHOLDER)),
-            rows,
-            empty: copy::NO_BRANCHES,
-            footer: vec![div().px_3().py_1().child(muted_text(note)).into_any_element()],
-        }
-    }
-
-    fn remote_names(&self) -> Vec<String> {
-        match &self.state {
-            RepositoryState::Ready(data) => {
-                data.remotes.iter().map(|remote| remote.name.clone()).collect()
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    fn remotes_panel(&self, names: Vec<String>, cx: &mut Context<Self>) -> SwitcherPanel {
-        let trigger: SharedString = REMOTES_SWITCHER_ID.into();
-        let open_settings = |cx: &mut Context<Self>| {
-            Self::switcher_click(cx, |this, cx| {
-                this.settings_action(
-                    RepositorySettingsAction::Select(RepositorySettingsTab::General),
-                    cx,
-                )
-            })
-        };
-        let rows = names
-            .into_iter()
-            .enumerate()
-            .map(|(index, name)| {
-                choice_row(SwitcherChoice {
-                    id: switcher_item_id(&trigger, index),
-                    glyph: Some(IconName::Server),
-                    tooltip: SharedString::from(name.clone()),
-                    title: SharedString::from(name),
-                    detail: None,
-                    meta: None,
-                    highlighted: false,
-                    on_click: open_settings(cx),
-                })
-            })
-            .collect();
-        SwitcherPanel {
-            title: copy::REMOTES_SWITCHER_TOOLTIP,
-            search: None,
-            rows,
-            empty: copy::NO_REMOTES,
-            footer: Vec::new(),
-        }
+        self.switcher_menu = None;
+        self.choose(&entry.pick, cx);
     }
 
     fn remotes_switcher(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let names = self.remote_names();
-        let loaded = matches!(self.state, RepositoryState::Ready(_));
-        let label = (!compact && loaded).then(|| copy::remotes_count_label(names.len()));
-        let panel =
-            self.switcher_open(SwitcherMenu::Remotes).then(|| self.remotes_panel(names, cx));
+        let count = match &self.state {
+            RepositoryState::Ready(data) => Some(data.remotes.len()),
+            _ => None,
+        };
+        let label = count.filter(|_| !compact).map(copy::remotes_count_label);
+        let panel = self
+            .switcher_open(SwitcherMenu::Remotes)
+            .then(|| self.switcher_panel(SwitcherMenu::Remotes, cx));
         let id: SharedString = REMOTES_SWITCHER_ID.into();
         self.switcher_trigger(
             SwitcherMenu::Remotes,
@@ -2704,7 +2639,7 @@ impl RepositoryView {
                 label: label.map(SharedString::from),
                 tooltip: copy::REMOTES_SWITCHER_TOOLTIP.into(),
                 accent: false,
-                enabled: matches!(self.state, RepositoryState::Ready(_)),
+                enabled: count.is_some(),
             },
             panel,
             DropdownAlign::End,
@@ -3997,8 +3932,9 @@ impl RepositoryView {
 
     fn toolbar(&self, compact: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let enabled = matches!(self.state, RepositoryState::Ready(_));
-        let repository_panel =
-            self.switcher_open(SwitcherMenu::Repository).then(|| self.repository_panel(cx));
+        let repository_panel = self
+            .switcher_open(SwitcherMenu::Repository)
+            .then(|| self.switcher_panel(SwitcherMenu::Repository, cx));
         let repository = self.switcher_trigger(
             SwitcherMenu::Repository,
             Switcher {
@@ -4026,7 +3962,9 @@ impl RepositoryView {
             _ => SharedString::from(copy::BRANCHES_LABEL),
         };
         let branch_tooltip = copy::branch_switcher_tooltip(&branch_label);
-        let branch_panel = self.switcher_open(SwitcherMenu::Branch).then(|| self.branch_panel(cx));
+        let branch_panel = self
+            .switcher_open(SwitcherMenu::Branch)
+            .then(|| self.switcher_panel(SwitcherMenu::Branch, cx));
         let branch = self.switcher_trigger(
             SwitcherMenu::Branch,
             Switcher {
@@ -4035,7 +3973,7 @@ impl RepositoryView {
                 label: Some(branch_label),
                 tooltip: branch_tooltip.into(),
                 accent: true,
-                enabled: enabled && !self.checkout_pending,
+                enabled: enabled && !self.ref_actions_pending(),
             },
             branch_panel,
             DropdownAlign::Start,
@@ -4804,6 +4742,51 @@ impl Render for RepositoryView {
             .child(body)
             .children(self.context_panel(window, cx))
             .children(self.discard_modal(cx))
+    }
+}
+
+struct SwitcherEntry {
+    glyph: IconName,
+    title: SharedString,
+    detail: Option<SharedString>,
+    tooltip: SharedString,
+    meta: Option<&'static str>,
+    pick: SwitcherPick,
+}
+
+enum SwitcherPick {
+    Repository(String),
+    Branch(GraphRefView),
+    Remote,
+}
+
+struct SwitcherSpec {
+    trigger: &'static str,
+    title: &'static str,
+    placeholder: &'static str,
+    empty: &'static str,
+}
+
+fn switcher_spec(menu: SwitcherMenu) -> SwitcherSpec {
+    match menu {
+        SwitcherMenu::Repository => SwitcherSpec {
+            trigger: REPOSITORY_SWITCHER_ID,
+            title: copy::SWITCH_REPOSITORY,
+            placeholder: copy::REPOSITORY_SEARCH_PLACEHOLDER,
+            empty: copy::RECENT_EMPTY,
+        },
+        SwitcherMenu::Branch => SwitcherSpec {
+            trigger: BRANCH_SWITCHER_ID,
+            title: copy::GRAPH_REF_MENU_SWITCH,
+            placeholder: copy::BRANCH_SEARCH_PLACEHOLDER,
+            empty: copy::NO_BRANCHES,
+        },
+        SwitcherMenu::Remotes => SwitcherSpec {
+            trigger: REMOTES_SWITCHER_ID,
+            title: copy::REMOTES_SWITCHER_TOOLTIP,
+            placeholder: copy::REMOTES_SEARCH_PLACEHOLDER,
+            empty: copy::NO_REMOTES,
+        },
     }
 }
 

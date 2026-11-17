@@ -465,19 +465,18 @@ impl RepositoryView {
     }
 
     fn spawn_plan_at(&mut self, path: PathBuf, plan: OperationPlan, cx: &mut Context<Self>) {
-        let OperationPlan { operations, job, failure } = plan;
+        let OperationPlan { operations, job, failure, checkout } = plan;
         self.release_shown_stash(&operations);
         let request = self.session_request();
         let working = self.runtime.mutate_all(path, operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        let checkout = job == copy::JOB_CONTEXT_CHECKOUT;
-        self.checkout_pending |= checkout;
+        self.ref_mutations += u32::from(checkout);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.checkout_pending &= !checkout;
+                    view.ref_mutations = view.ref_mutations.saturating_sub(u32::from(checkout));
                     match outcome {
                         Ok(results) => view
                             .finish_plan_outcome(classify_results(&results, request.as_ref()), cx),

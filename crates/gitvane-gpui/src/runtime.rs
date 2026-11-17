@@ -1678,13 +1678,17 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn message_insights(&self, path: PathBuf) -> RuntimeFuture<shared_types::MessageInsights> {
+    pub fn message_insights(
+        &self,
+        path: PathBuf,
+        message: Option<String>,
+    ) -> RuntimeFuture<shared_types::MessageInsights> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let mut attempt = 0;
             loop {
                 let insights = session
-                    .read(path.clone(), ReadOperation::MessageInsights { message: None })
+                    .read(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await?
                     .into_message_insights()?;
                 if insights.availability != shared_types::MessageAvailability::Indexing

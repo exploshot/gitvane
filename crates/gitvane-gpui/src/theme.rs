@@ -521,6 +521,7 @@ pub const MONO_FONT_FAMILY: &str =
     if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
 pub const JOB_HISTORY_LIMIT: usize = 5;
 pub const MESSAGE_INSIGHTS_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+pub const MESSAGE_INSIGHTS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MESSAGE_INSIGHTS_MAX_RETRIES: u32 = 30;
 pub const JOBS_ELAPSED_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 pub const PROGRESS_TRACK_WIDTH_PX: f32 = 48.0;

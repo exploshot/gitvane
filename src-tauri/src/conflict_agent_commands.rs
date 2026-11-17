@@ -73,11 +73,14 @@ pub async fn conflict_agent_available(
     {
         return Ok(None);
     }
-    let Some(family) = services.conflict_model_family().map_err(map_core_error)? else {
-        return Ok(None);
-    };
-    let snapshot = crate::agent_run_commands::get_model_provider_snapshot(app, store).await?;
-    Ok(gitvane_core::conflict_agent::eligible_conflict_lane(&snapshot, &family))
+    let profile_root = crate::agent_run_commands::model_provider_profile_root(&app)?;
+    gitvane_core::conflict_agent::available_lane(
+        Arc::clone(store.inner()),
+        services.inner().as_ref(),
+        &profile_root,
+    )
+    .await
+    .map_err(map_core_error)
 }
 
 #[tauri::command]

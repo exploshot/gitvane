@@ -20,7 +20,9 @@ use workspace_runtime::conflict_agent::{
     ConflictAgentAdmission, bundle_for_paused_node, proposal_from_output, verified_paused_node,
 };
 
-use crate::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
+use crate::model_providers::{
+    ModelProviderAvailability, ModelProviderSnapshot, snapshot_with_probe,
+};
 use crate::stack_commands::{STACK_SERVICES, get_stack_operation_impl};
 
 const CONFLICT_AGENT_TASK_REF: &str = "conflict-agent";
@@ -153,6 +155,34 @@ pub fn eligible_conflict_lane(
             None
         }
     })
+}
+
+pub async fn available_lane(
+    store: Arc<SqlStore>,
+    services: &RunServices,
+    profile_root: &Path,
+) -> Result<Option<ConflictAgentLane>> {
+    let Some(family) = services.conflict_model_family()? else {
+        return Ok(None);
+    };
+    let snapshot = snapshot_with_probe(store, profile_root).await?;
+    Ok(eligible_conflict_lane(&snapshot, &family))
+}
+
+pub fn require_lane(lane: Option<ConflictAgentLane>) -> Result<ConflictAgentLane> {
+    lane.ok_or_else(|| refused(ConflictAgentRefusal::Unavailable))
+}
+
+pub async fn start(
+    store: Arc<SqlStore>,
+    services: &RunServices,
+    profile_root: &Path,
+    target: PausedNodeTarget<'_>,
+    checkpoint: impl Fn() -> Result<()>,
+) -> Result<AgentRun> {
+    checkpoint()?;
+    let lane = require_lane(available_lane(Arc::clone(&store), services, profile_root).await?)?;
+    dispatch(store.as_ref(), services, target, lane.account_id, lane.model_id, checkpoint).await
 }
 
 pub async fn bundle(

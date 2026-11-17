@@ -161,6 +161,7 @@ impl RepositoryView {
                 Ok(path) => self.open_conflicts(ConflictScope::Worktree(path), cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
+            StackAction::ResolveWithAgent => self.run_stack(self.stack.conflict_agent_plan(), cx),
             StackAction::ResolveBranch(index) => match self.stack.resolve_branch(index) {
                 Ok(path) => self.open_conflicts(ConflictScope::Worktree(path), cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -373,6 +374,9 @@ impl RepositoryView {
                             } else {
                                 view.warn(copy::STACK_OPEN_PR_FAILED, None, cx);
                             }
+                        }
+                        Ok(StackOutcome::ConflictAgentStarted) => {
+                            view.announce(copy::STACK_CONFLICT_AGENT_STARTED, cx);
                         }
                         Ok(StackOutcome::Done) => {
                             view.announce(copy::STACK_DONE, cx);

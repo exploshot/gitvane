@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 use git_engine::GitEnvironmentPolicy;
+use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_corpus::AdvisoryCorpusSync;
 use gitvane_core::dependency_local::{
@@ -15,6 +16,7 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::model_providers;
 use gitvane_core::provider_commands::{
     get_provider_review_impl, list_provider_issues_impl, provider_issue_browser_url_impl,
 };
@@ -67,6 +69,7 @@ use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::commit_diff::commit_diff_target;
+use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
@@ -1105,6 +1108,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<StackOutcome> {
         let session = Arc::clone(&self.session);
         let providers = self.providers();
+        let run_services = Arc::clone(&self.run_services);
         run_on(&self.handle, async move {
             match plan {
                 StackPlan::AdoptTip(stack) => {
@@ -1160,6 +1164,28 @@ impl RepositoryRuntime {
                 StackPlan::Skip { operation_id, branch_name } => {
                     stack_panel::skip_restack_node(&session, path, operation_id, branch_name)
                         .await?;
+                }
+                StackPlan::ConflictAgent { operation_id, branch_name } => {
+                    let repository = ConflictAgentAdmission::new(
+                        session.repository_scope(),
+                        session.repository_scope().admit(&path)?,
+                    )?;
+                    let profile_root = model_providers::model_provider_profile_root(
+                        &workspace_runtime::app_data::app_data_dir()?,
+                    );
+                    conflict_agent::start(
+                        session.store(),
+                        resolve_run_services(&run_services, &session)?.as_ref(),
+                        &profile_root,
+                        PausedNodeTarget {
+                            repository: &repository,
+                            operation_id,
+                            branch_name: &branch_name,
+                        },
+                        || repository.validate(),
+                    )
+                    .await?;
+                    return Ok(StackOutcome::ConflictAgentStarted);
                 }
                 StackPlan::Abort(operation_id) => {
                     stack_panel::abort_restack(&session, path, operation_id).await?;

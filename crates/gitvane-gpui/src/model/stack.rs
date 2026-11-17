@@ -53,6 +53,7 @@ pub enum StackAction {
     Abort(usize),
     SelectPause(usize),
     OpenResolver,
+    ResolveWithAgent,
     ResolveBranch(usize),
     Restore(usize),
     Recover(usize),
@@ -177,6 +178,7 @@ pub enum StackPlan {
     Apply(Stack, Box<StackPreview>),
     Continue { operation_id: String, branch_name: String },
     Skip { operation_id: String, branch_name: String },
+    ConflictAgent { operation_id: String, branch_name: String },
     Abort(String),
     Restore(String),
     RefreshCheckout(String),
@@ -206,6 +208,7 @@ impl StackPlan {
             Self::Apply(..) => copy::JOB_APPLYING_RESTACK,
             Self::Continue { .. } => copy::JOB_CONTINUING_RESTACK,
             Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
+            Self::ConflictAgent { .. } => copy::JOB_STARTING_CONFLICT_AGENT,
             Self::Abort(_) => copy::JOB_ABORTING_RESTACK,
             Self::Restore(_) => copy::JOB_RESTORING_STACK,
             Self::RefreshCheckout(_) => copy::JOB_REFRESHING_CHECKOUT,
@@ -230,6 +233,7 @@ impl StackPlan {
             Self::Apply(..) => copy::STACK_APPLY_FAILED,
             Self::Continue { .. } => copy::STACK_CONTINUE_FAILED,
             Self::Skip { .. } => copy::STACK_SKIP_FAILED,
+            Self::ConflictAgent { .. } => copy::STACK_CONFLICT_AGENT_FAILED,
             Self::Abort(_) => copy::STACK_ABORT_FAILED,
             Self::Restore(_) => copy::STACK_RESTORE_FAILED,
             Self::RefreshCheckout(_) => copy::STACK_REFRESH_CHECKOUT_FAILED,
@@ -254,6 +258,7 @@ pub enum StackOutcome {
     Imported(Box<StackImportOutcome>),
     UpstreamChecked(Box<StackUpstreamMergeCheck>),
     PullRequestUrl(String),
+    ConflictAgentStarted,
     Done,
 }
 
@@ -1777,6 +1782,17 @@ impl StackModel {
         let pause =
             selected_pause(operation, self.pause_choice.as_ref()).ok_or(StackRefusal::NoPause)?;
         pause_worktree(pause)
+    }
+
+    pub fn conflict_agent_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        let operation = self.latest_paused(data).ok_or(StackRefusal::NoPause)?;
+        let pause =
+            selected_pause(operation, self.pause_choice.as_ref()).ok_or(StackRefusal::NoPause)?;
+        Ok(StackPlan::ConflictAgent {
+            operation_id: operation.id.as_str().to_owned(),
+            branch_name: pause.branch_name.clone(),
+        })
     }
 
     pub fn resolve_branch(&mut self, index: usize) -> Result<PathBuf, StackRefusal> {

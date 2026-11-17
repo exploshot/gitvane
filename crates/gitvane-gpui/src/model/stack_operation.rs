@@ -62,7 +62,10 @@ pub fn pause_detail(
     let mut entries = vec![StackEntry {
         label: copy::STACK_PAUSE_WORKTREE.to_owned(),
         detail: pause.worktree_path.clone(),
-        actions: vec![(StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE)],
+        actions: vec![
+            (StackAction::OpenResolver, copy::STACK_ACTION_RESOLVE),
+            (StackAction::ResolveWithAgent, copy::STACK_ACTION_RESOLVE_WITH_AGENT),
+        ],
     }];
     entries.extend(path_entry(copy::STACK_PAUSE_CONFLICTED, &pause.conflicted_paths));
     entries.extend(path_entry(copy::STACK_PAUSE_DIVERGED, &pause.diverged_paths).map(

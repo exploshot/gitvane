@@ -447,7 +447,9 @@ pub fn cancel_model_provider_login(
     gitvane_core::model_providers::cancel_login(&account_id).map_err(IpcError::from)
 }
 
-fn model_provider_profile_root(app: &AppHandle) -> std::result::Result<PathBuf, IpcError> {
+pub(crate) fn model_provider_profile_root(
+    app: &AppHandle,
+) -> std::result::Result<PathBuf, IpcError> {
     app.path()
         .app_data_dir()
         .map(|directory| gitvane_core::model_providers::model_provider_profile_root(&directory))

@@ -320,6 +320,10 @@ fn advance_button() -> ActionButton {
     (LOCAL_REVIEW_ADVANCE_ID, copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead)
 }
 
+fn send_reply_button() -> ActionButton {
+    (LOCAL_REVIEW_SEND_REPLY_ID, copy::LOCAL_REVIEW_SEND_REPLY, LocalReviewAction::SendReply)
+}
+
 fn check_buttons() -> Vec<ActionButton> {
     vec![
         (LOCAL_REVIEW_RUN_CHECKS_ID, copy::LOCAL_REVIEW_RUN_CHECKS, LocalReviewAction::RunChecks),
@@ -407,15 +411,7 @@ fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
             view.threads.iter().enumerate().map(|(index, view)| thread(index, view, on_action)),
         )
         .child(field(view, 2, LocalReviewField::Reply, on_action))
-        .child(
-            action_button(
-                LOCAL_REVIEW_SEND_REPLY_ID,
-                copy::LOCAL_REVIEW_SEND_REPLY,
-                !view.busy,
-                action_click(on_action, LocalReviewAction::SendReply),
-            )
-            .debug_selector(|| LOCAL_REVIEW_SEND_REPLY_ID.to_owned()),
-        )
+        .child(button_row(vec![send_reply_button()], view.busy, on_action))
 }
 
 fn tab_count(view: &LocalReviewView<'_>, tab: LocalReviewTab) -> Option<usize> {

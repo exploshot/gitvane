@@ -4256,10 +4256,8 @@ impl RepositoryView {
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
-                issue_card: pill.as_ref().map(|(view, issue)| GraphIssueCard {
-                    view,
-                    issue,
-                    anchor: self.pill_card.anchor(),
+                issue_card: self.pill_card.open().zip(pill.as_ref()).map(|(key, (view, issue))| {
+                    GraphIssueCard { view, issue, key, anchor: self.pill_card.anchor() }
                 }),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),
@@ -4378,7 +4376,13 @@ impl RepositoryView {
                     issue_binding: self.settings.issue_binding(),
                     preview,
                 },
-                &DetailActions { on_file, on_file_context, on_intent },
+                &DetailActions {
+                    on_file,
+                    on_file_context,
+                    on_intent,
+                    on_issue: Rc::clone(&on_issue),
+                    on_issue_hover: Rc::clone(&on_issue_hover),
+                },
             )
         };
         let body = match self.centre_tab {

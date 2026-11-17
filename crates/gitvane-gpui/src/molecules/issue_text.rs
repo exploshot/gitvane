@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -38,6 +39,7 @@ pub fn issue_links(
     text: impl Into<SharedString>,
     binding: ReferenceBinding,
     on_open: IssueOpen,
+    on_hover: IssueHover,
 ) -> InteractiveText {
     let text: SharedString = text.into();
     let (ranges, keys): (Vec<_>, Vec<_>) = issue_ranges(&text, binding)
@@ -46,14 +48,29 @@ pub fn issue_links(
             Some((range, key))
         })
         .unzip();
-    InteractiveText::new(id, issue_text(text, binding)).on_click(
-        ranges,
-        move |index, window, cx| {
+    let hover_ranges = ranges.clone();
+    let hover_keys = keys.clone();
+    let hovered = Cell::new(None::<usize>);
+    InteractiveText::new(id, issue_text(text, binding))
+        .on_click(ranges, move |index, window, cx| {
             let Some(key) = keys.get(index) else {
                 return;
             };
             cx.stop_propagation();
             on_open(key, window.mouse_position(), cx)
-        },
-    )
+        })
+        .on_hover(move |character, _, window, cx| {
+            let next =
+                character.and_then(|at| hover_ranges.iter().position(|range| range.contains(&at)));
+            let previous = hovered.replace(next);
+            if previous == next {
+                return;
+            }
+            let pointer = window.mouse_position();
+            for (index, entered) in [(previous, false), (next, true)] {
+                if let Some(key) = index.and_then(|index| hover_keys.get(index)) {
+                    on_hover(key, entered, pointer, cx);
+                }
+            }
+        })
 }

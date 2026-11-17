@@ -24,9 +24,9 @@ use crate::model::{
     InspectionStatus, Preview, SplitLayout, Unavailable,
 };
 use crate::molecules::{
-    CommitHeaderProps, HashAction, InspectionRowHandlers, RowContext, changed_file_row,
-    commit_header, directory_row, empty_state, inspection_row, panel_header, stat_summary,
-    untitled_panel_header,
+    CommitHeaderProps, HashAction, InspectionRowHandlers, IssueHover, IssueOpen, RowContext,
+    changed_file_row, commit_header, directory_row, empty_state, inspection_row, panel_header,
+    stat_summary, untitled_panel_header,
 };
 use crate::organisms::diff_viewer::{DiffViewer, LayoutAction, diff_viewer};
 use crate::theme;
@@ -52,6 +52,8 @@ pub struct DetailActions {
     pub on_file: FileAction,
     pub on_file_context: RowContext,
     pub on_intent: IntentAction,
+    pub on_issue: IssueOpen,
+    pub on_issue_hover: IssueHover,
 }
 
 pub struct CommitDetail<'a> {
@@ -356,6 +358,8 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
                     on_reveal: &hash_action(&actions.on_intent, DetailIntent::Navigate),
                     on_copy: &hash_action(&actions.on_intent, DetailIntent::CopyHash),
                     issue_binding: props.issue_binding,
+                    on_issue: &actions.on_issue,
+                    on_issue_hover: &actions.on_issue_hover,
                 })
             }))
             .child(files(props, actions))

@@ -1,13 +1,15 @@
+use std::rc::Rc;
+
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, div, px, relative, rgb};
 
 use super::commit_hash::{CommitHash, HashAction, commit_hash};
 use super::commit_identity::commit_identity;
-use super::issue_text::issue_text;
+use super::issue_text::{IssueHover, IssueOpen, issue_links};
 use crate::copy;
 use crate::element_ids::{
-    DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR, DETAIL_HEADER_SELECTOR,
+    DETAIL_BODY_SELECTOR, DETAIL_COMMIT_ROW_SELECTOR, DETAIL_HEADER_SELECTOR, DETAIL_ISSUE_TEXT_ID,
     DETAIL_MERGE_NOTE_SELECTOR, DETAIL_PARENT_ROW_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR,
 };
 use crate::model::CommitHeader;
@@ -19,6 +21,8 @@ pub struct CommitHeaderProps<'a> {
     pub on_reveal: &'a HashAction,
     pub on_copy: &'a HashAction,
     pub issue_binding: ReferenceBinding<'a>,
+    pub on_issue: &'a IssueOpen,
+    pub on_issue_hover: &'a IssueHover,
 }
 
 fn label(text: &'static str) -> Div {
@@ -82,7 +86,13 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                 .line_height(relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.text))
-                .child(issue_text(header.summary.clone(), props.issue_binding)),
+                .child(issue_links(
+                    DETAIL_ISSUE_TEXT_ID,
+                    header.summary.clone(),
+                    props.issue_binding,
+                    Rc::clone(props.on_issue),
+                    Rc::clone(props.on_issue_hover),
+                )),
         )
         .child(div().mt(px(theme::DETAIL_SECTION_GAP_PX)).child(commit_identity(
             &header.author,

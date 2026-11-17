@@ -49,7 +49,7 @@ pub enum ContextTarget {
     Stash(StashEntry),
     Commit {
         sha: String,
-        parents: Vec<String>,
+        parent_labels: Vec<String>,
         summary: String,
         body: Option<String>,
         inspection: CommitInspection,
@@ -268,15 +268,15 @@ impl ContextCommand {
         )
     }
 
-    fn warning(self) -> &'static str {
+    fn warning(self) -> Option<&'static str> {
         match self {
-            Self::Delete => copy::CONFIRM_WARNING_DELETE_BRANCH,
-            Self::DeleteTag => copy::CONFIRM_WARNING_DELETE_TAG,
-            Self::ResetHard => copy::CONFIRM_WARNING_RESET_HARD,
-            Self::DropCommit => copy::CONFIRM_WARNING_DROP_COMMIT,
-            Self::Revert => copy::CONFIRM_WARNING_REVERT,
-            Self::DropStash => copy::CONFIRM_WARNING_DROP_STASH,
-            _ => copy::CONFIRM_WARNING_GENERIC,
+            Self::Delete => Some(copy::CONFIRM_WARNING_DELETE_BRANCH),
+            Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG),
+            Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD),
+            Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
+            Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
+            Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
+            _ => None,
         }
     }
 
@@ -507,8 +507,8 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         ContextTarget::Issue(_) => {
             vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
         }
-        ContextTarget::Commit { parents, inspection, .. } => {
-            let gating = CommitGating { parents: parents.len(), head, inspection };
+        ContextTarget::Commit { parent_labels, inspection, .. } => {
+            let gating = CommitGating { parents: parent_labels.len(), head, inspection };
             let gate = |command| gated(command, gating.reason(command));
             vec![
                 item(C::SelectCommit, true),
@@ -767,8 +767,8 @@ fn effect_on_mainline(
             let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
             Ok(ContextEffect::Rebase { upstream: sha.clone(), head: head.target_sha.clone() })
         }
-        (ContextTarget::Commit { sha, parents, .. }, C::CherryPick) => {
-            if parents.len() > SINGLE_PARENT_COUNT {
+        (ContextTarget::Commit { sha, parent_labels, .. }, C::CherryPick) => {
+            if parent_labels.len() > SINGLE_PARENT_COUNT {
                 return Err(OperationRefusal::ActionUnsupported);
             }
             Ok(ContextEffect::Plan(cherry_pick_plan(sha)))
@@ -786,8 +786,8 @@ fn effect_on_mainline(
                 },
             },
         ),
-        (ContextTarget::Commit { sha, parents, .. }, C::Revert) => {
-            if parents.is_empty() {
+        (ContextTarget::Commit { sha, parent_labels, .. }, C::Revert) => {
+            if parent_labels.is_empty() {
                 return Err(OperationRefusal::RootCommit);
             }
             plan(
@@ -795,7 +795,7 @@ fn effect_on_mainline(
                 MutationOperation::RevertCommit {
                     request: RevertRequest {
                         commit_oid: sha.clone(),
-                        mainline_parent_index: (parents.len() > MERGE_PARENT_COUNT)
+                        mainline_parent_index: (parent_labels.len() > MERGE_PARENT_COUNT)
                             .then_some(mainline),
                     },
                 },
@@ -941,7 +941,7 @@ fn initial_text(target: &ContextTarget, command: ContextCommand, stage: usize) -
 }
 
 fn is_merge(target: &ContextTarget) -> bool {
-    matches!(target, ContextTarget::Commit { parents, .. } if parents.len() > MERGE_PARENT_COUNT)
+    matches!(target, ContextTarget::Commit { parent_labels, .. } if parent_labels.len() > MERGE_PARENT_COUNT)
 }
 
 fn subject(target: &ContextTarget) -> String {
@@ -1027,7 +1027,7 @@ impl ContextMenu {
         };
         Some(ManagementConfirmation {
             title: confirm.command.label(),
-            warning: confirm.command.warning(),
+            warning: confirm.command.warning()?,
             confirm: copy::CONFIRM_ACTION,
             subject,
         })
@@ -1036,7 +1036,7 @@ impl ContextMenu {
     pub fn mainline_choices(&self) -> Option<&[String]> {
         let open = self.open.as_ref().filter(|open| open.choosing_mainline)?;
         match &open.target {
-            ContextTarget::Commit { parents, .. } => Some(parents),
+            ContextTarget::Commit { parent_labels, .. } => Some(parent_labels),
             _ => None,
         }
     }
@@ -1105,11 +1105,11 @@ impl ContextMenu {
         let Some(open) = self.open.as_mut() else {
             return Ok(());
         };
-        let ContextTarget::Commit { parents, .. } = &open.target else {
+        let ContextTarget::Commit { parent_labels, .. } = &open.target else {
             return Err(OperationRefusal::ActionUnsupported);
         };
         let within =
-            usize::try_from(parent).is_ok_and(|index| (1..=parents.len()).contains(&index));
+            usize::try_from(parent).is_ok_and(|index| (1..=parent_labels.len()).contains(&index));
         if !within {
             return Err(OperationRefusal::InvalidMainline);
         }
@@ -1140,14 +1140,19 @@ impl ContextMenu {
         let Some(prompt) = open.prompt.as_mut() else {
             return Ok(None);
         };
+        let command = prompt.command;
+        let blank = if command == ContextCommand::EditMessage {
+            OperationRefusal::BlankRewordMessage
+        } else {
+            OperationRefusal::EmptyName
+        };
         let answer = prompt
             .text
             .as_deref()
             .map(str::trim)
             .filter(|text| !text.is_empty())
-            .ok_or(OperationRefusal::EmptyName)?
+            .ok_or(blank)?
             .to_owned();
-        let command = prompt.command;
         let mut answers = prompt.answers.clone();
         answers.push(answer);
         if answers.len() < command.prompt_stages().len() {

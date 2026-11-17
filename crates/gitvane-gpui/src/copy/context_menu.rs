@@ -118,7 +118,6 @@ pub const CONFIRM_WARNING_RESET_HARD: &str =
 pub const CONFIRM_WARNING_DROP_COMMIT: &str = "History is rewritten without this commit.";
 pub const CONFIRM_WARNING_REVERT: &str = "A new commit is created that undoes this commit.";
 pub const CONFIRM_WARNING_DROP_STASH: &str = "The stash entry is deleted permanently.";
-pub const CONFIRM_WARNING_GENERIC: &str = "This action changes the repository.";
 
 pub fn parent_choice(number: usize, short_sha: &str, summary: Option<&str>) -> String {
     match summary {

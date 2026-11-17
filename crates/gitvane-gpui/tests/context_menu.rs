@@ -96,7 +96,7 @@ fn feature() -> ContextTarget {
 fn commit(parents: usize) -> ContextTarget {
     ContextTarget::Commit {
         sha: FEATURE_OID.to_owned(),
-        parents: (0..parents).map(|index| format!("parent-{index}")).collect(),
+        parent_labels: (0..parents).map(|index| format!("parent-{index}")).collect(),
         summary: String::new(),
         body: None,
         inspection: CommitInspection::Ready(ContextTargetState {

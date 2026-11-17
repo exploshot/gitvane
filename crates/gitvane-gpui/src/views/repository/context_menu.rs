@@ -85,7 +85,7 @@ impl RepositoryView {
             .map(|(node, _)| ContextTarget::Commit {
                 inspection: CommitInspection::Inspecting,
                 sha: sha.to_owned(),
-                parents: (1..)
+                parent_labels: (1..)
                     .zip(&node.parents)
                     .map(|(number, parent)| self.parent_choice(number, parent))
                     .collect(),

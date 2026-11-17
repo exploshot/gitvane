@@ -64,8 +64,9 @@ pub use commit_detail::{
     commit_detail, inspector_panel,
 };
 pub use commit_graph::{
-    CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct,
-    RefHover, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
+    CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
+    CommitSelect, RefAct, RefHover, UncommittedSelect, WorktreeOpen, commit_graph,
+    commit_rows_scope,
 };
 pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;

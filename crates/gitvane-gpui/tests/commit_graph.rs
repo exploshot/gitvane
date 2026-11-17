@@ -22,10 +22,10 @@ use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CardKey, CardMove, CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel,
     CodeSearchStatus, CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns,
-    GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, PageEffect,
-    PageRequest, RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target,
-    rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label, worktree_rows,
-    worktree_status_targets,
+    GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder,
+    PageEffect, PageRequest, RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView,
+    cursor_target, rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label,
+    worktree_rows, worktree_status_targets,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
@@ -35,8 +35,9 @@ use gitvane_gpui::molecules::{
     ref_menu_title,
 };
 use gitvane_gpui::organisms::{
-    CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct,
-    RefHover, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
+    CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
+    CommitSelect, RefAct, RefHover, UncommittedSelect, WorktreeOpen, commit_graph,
+    commit_rows_scope,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
@@ -1110,6 +1111,8 @@ impl Render for GraphHost {
                 cx.notify();
             })
         });
+        let reorder_model = HistoryReorder::default();
+        let on_reorder: CommitReorder = Rc::new(|_, _, _| {});
         let props = CommitGraph {
             model: &self.model,
             query: self.query,
@@ -1130,6 +1133,7 @@ impl Render for GraphHost {
             cursor: None,
             issue_prefixes: &[],
             insights: None,
+            reorder: reorder_model.gate(None),
         };
         div().size_full().child(commit_graph(
             &props,
@@ -1145,6 +1149,7 @@ impl Render for GraphHost {
                 on_copy: &on_copy,
                 on_act: &act,
                 on_focus: &focus,
+                on_reorder: &on_reorder,
             },
         ))
     }

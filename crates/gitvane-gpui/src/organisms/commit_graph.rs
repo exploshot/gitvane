@@ -15,7 +15,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
-    GraphRefView, GraphRow, SelectionGesture, WorktreeRowView,
+    GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
@@ -34,6 +34,7 @@ pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
 pub type RefHover = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type CardHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
 pub type CommitFocus = Rc<dyn Fn(&str, bool, &mut App)>;
+pub type CommitReorder = Rc<dyn Fn(&str, &str, &mut App)>;
 pub type RefAct = Rc<dyn Fn(&GraphRefView, &mut App)>;
 pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
 pub type UncommittedSelect = Rc<dyn Fn(&str, &mut App)>;
@@ -59,6 +60,7 @@ pub struct CommitGraph<'a> {
     pub open_pending: bool,
     pub issue_prefixes: &'a [String],
     pub insights: Option<GraphInsightsProps<'a>>,
+    pub reorder: ReorderGate<'a>,
 }
 
 pub struct CommitGraphHandlers<'a> {
@@ -73,6 +75,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_copy: &'a HashAction,
     pub on_act: &'a RefAct,
     pub on_focus: &'a CommitFocus,
+    pub on_reorder: &'a CommitReorder,
 }
 
 fn ref_menu(
@@ -137,6 +140,8 @@ fn commit_item(
     let (select_sha, overflow_sha, context_sha, hover_sha, focus_sha) =
         (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
     let select_parents = view.parents.clone();
+    let reorder = Rc::clone(handlers.on_reorder);
+    let target_sha = view.sha.clone();
     commit_row(
         &view,
         rail,
@@ -147,6 +152,7 @@ fn commit_item(
             cursor: props.cursor == Some(view.sha.as_str()),
             now: props.now,
             issue_prefixes: props.issue_prefixes,
+            reorder: props.reorder.refusal(&view.sha),
         },
         props.columns,
         menu,
@@ -164,6 +170,7 @@ fn commit_item(
                 card_hover(&focus_sha, *hovered, window.mouse_position(), cx)
             }),
             context: Box::new(move |event, _, cx| request(&context_sha, event.position, cx)),
+            reorder: Box::new(move |drag, _, cx| reorder(&drag.sha, &target_sha, cx)),
         },
     )
     .relative()

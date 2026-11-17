@@ -57,12 +57,12 @@ use crate::model::{
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect,
     DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection,
     FileLocation, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction,
-    GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind,
-    InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect,
-    LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction,
-    ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction,
-    OperationsModel, PageEffect, PageRequest, PaletteStep, Preview, PurgeAction, RebaseDraft,
-    RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
+    GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder,
+    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
+    LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
+    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
+    OperationAction, OperationsModel, PageEffect, PageRequest, PaletteStep, Preview, PurgeAction,
+    RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
     RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks, SelectionGesture,
@@ -70,9 +70,9 @@ use crate::model::{
     StashPart, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
     WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, remote_host_label,
-    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, stash_part_target,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    reorder_block, row_scroll_offset_px, short_oid, sidebar_sections, stash_label,
+    stash_part_target, unavailable_line, watch_start_effect, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
@@ -83,9 +83,9 @@ use crate::molecules::{
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
-    CommitGraphHandlers, CommitSelect, CompareRun, ComposerHandlers, DependencyLens, DetailActions,
-    DetailIntent, DiffViewer, FileAction, FocusAction, GraphInsightsProps, HunkAction,
-    InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler, PreviewDiff,
+    CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
+    DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, GraphInsightsProps,
+    HunkAction, InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler, PreviewDiff,
     RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
     SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
     ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
@@ -180,6 +180,8 @@ pub struct RepositoryView {
     loads: LoadGate,
     lease_loads: LoadGate,
     insight_loads: LoadGate,
+    history_reorder: HistoryReorder,
+    reorder_loads: LoadGate,
     selection_checks: SelectionChecks,
     filter: String,
     filter_focus: FocusHandle,
@@ -366,6 +368,8 @@ impl RepositoryView {
             loads: LoadGate::default(),
             lease_loads: LoadGate::default(),
             insight_loads: LoadGate::default(),
+            history_reorder: HistoryReorder::default(),
+            reorder_loads: LoadGate::default(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
@@ -612,6 +616,7 @@ impl RepositoryView {
                 self.refresh_working(cx);
                 self.load_identity(cx);
                 self.load_commit_prefix(cx);
+                self.load_history_reorder(data.current_branch().map(str::to_owned), cx);
                 self.load_command_options(cx);
                 let pin_moved = self.graph.set_refs(&data.branches);
                 self.graph_menu_highlight = MenuHighlight::default();
@@ -4133,6 +4138,12 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.hover_commit(sha, entered, cx));
             })
         };
+        let on_commit_reorder: CommitReorder = {
+            let entity = entity.clone();
+            Rc::new(move |source: &str, target: &str, cx: &mut App| {
+                entity.update(cx, |view, cx| view.reorder_commits(source, target, cx));
+            })
+        };
         let on_ref_act: RefAct = {
             let entity = entity.clone();
             Rc::new(move |entry: &GraphRefView, cx: &mut App| {
@@ -4332,6 +4343,7 @@ impl RepositoryView {
                 open_pending: self.ref_actions_pending(),
                 issue_prefixes: self.settings.issue_prefixes(),
                 insights,
+                reorder: self.history_reorder.gate(reorder_block(&self.operations)),
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,
@@ -4345,6 +4357,7 @@ impl RepositoryView {
                 on_copy: &on_card_copy,
                 on_act: &on_ref_act,
                 on_focus: &on_commit_focus,
+                on_reorder: &on_commit_reorder,
             },
         );
         let rows = commit_rows_scope(history, &self.rows_focus)

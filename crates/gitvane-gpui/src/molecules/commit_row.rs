@@ -17,8 +17,13 @@ use crate::element_ids::{
     commit_row_selector, commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
-use crate::model::{CommitRowView, GraphColumn, GraphColumns, GraphHover, GraphRefView};
-use crate::molecules::{graph_cell, graph_row_states, issue_text, popover_host};
+use crate::model::{
+    CommitDrag, CommitRowView, GraphColumn, GraphColumns, GraphHover, GraphRefView, ReorderReason,
+    drag_line,
+};
+use crate::molecules::{
+    DragPreview, DropHandler, graph_cell, graph_row_states, issue_text, popover_host,
+};
 use crate::theme;
 
 pub struct CommitRowHandlers {
@@ -27,6 +32,7 @@ pub struct CommitRowHandlers {
     pub hover: HoverHandler,
     pub context: MouseDownHandler,
     pub focus: HoverHandler,
+    pub reorder: DropHandler<CommitDrag>,
 }
 
 fn chip(sha: &str, row: &GraphRefView) -> Div {
@@ -92,6 +98,7 @@ pub struct CommitRowState<'a> {
     pub cursor: bool,
     pub now: i64,
     pub issue_prefixes: &'a [String],
+    pub reorder: Option<ReorderReason>,
 }
 
 pub fn commit_row(
@@ -102,7 +109,7 @@ pub fn commit_row(
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { hover, selected, member, cursor, now, issue_prefixes } = state;
+    let CommitRowState { hover, selected, member, cursor, now, issue_prefixes, reorder } = state;
     let selector = commit_row_selector(&view.sha);
     let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
@@ -165,6 +172,7 @@ pub fn commit_row(
             ));
     let select = handlers.select;
     let focus = handlers.focus;
+    let drag_label = SharedString::from(drag_line(reorder));
     graph_row_states(
         pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
             select(event, window, cx)
@@ -175,4 +183,12 @@ pub fn commit_row(
     .h_full()
     .when(cursor, |element| element.border_1().border_color(rgb(palette.accent)))
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
+    .on_drag(CommitDrag { sha: view.sha.clone() }, move |_, _, _, cx| {
+        cx.new(|_| DragPreview { label: drag_label.clone() })
+    })
+    .when(reorder.is_none(), |element| {
+        element
+            .drag_over::<CommitDrag>(|style, _, _, _| style.bg(theme::palette().accent_bg.rgba()))
+    })
+    .on_drop::<CommitDrag>(handlers.reorder)
 }

@@ -2,13 +2,17 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DISCARD_CONFIRMATION, UNDO_CONFIRMATION};
 use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HistoryPurgeModel,
-    HunkState, IntegrationDialog, Listing, ManagementModel, ManagementTab, OperationAction,
-    OperationContext, OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText,
-    RebaseDraft, RepositoryData, RepositorySurfaces, StepMove, classify_results, finish_plan,
-    integration_slug, mutation_unavailable_reason, recovery_plan, recovery_rows,
-    session_from_outcome, session_rows, submit_plan, unavailable_reason, undo_offer,
+    HistoryReorder, HunkState, IntegrationDialog, Listing, ManagementModel, ManagementTab,
+    OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
+    OperationRefusal, OperationsModel, PaneText, RebaseDraft, ReorderReason, RepositoryData,
+    RepositorySurfaces, StepMove, classify_results, finish_plan, integration_slug,
+    mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, session_from_outcome,
+    session_rows, submit_plan, unavailable_reason, undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
+use shared_types::history_reorder::{
+    HistoryReorderPreflight, HistoryReorderRefusal, HistoryReorderRow, HistoryReorderRowRefusal,
+};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
@@ -1025,4 +1029,69 @@ fn the_undo_confirmation_ids_differ_from_the_discard_ids() {
     assert_ne!(UNDO_CONFIRMATION.cancel_id, DISCARD_CONFIRMATION.cancel_id);
     assert_ne!(UNDO_CONFIRMATION.selector, DISCARD_CONFIRMATION.selector);
     assert_ne!(UNDO_CONFIRMATION.confirm_id, UNDO_CONFIRMATION.cancel_id);
+}
+
+const PUBLISHED_ROW: &str = "aaaaaaaaaaaa";
+const MOVABLE_FIRST: &str = "bbbbbbbbbbbb";
+const MOVABLE_LAST: &str = "cccccccccccc";
+
+fn reorderable() -> HistoryReorderPreflight {
+    let row = |oid: &str, refusal| HistoryReorderRow { commit_oid: oid.to_owned(), refusal };
+    HistoryReorderPreflight::Reorderable {
+        plan: plan(),
+        rows: vec![
+            row(PUBLISHED_ROW, Some(HistoryReorderRowRefusal::Published)),
+            row(MOVABLE_FIRST, None),
+            row(MOVABLE_LAST, None),
+        ],
+    }
+}
+
+fn executed_order(plan: OperationPlan) -> Vec<String> {
+    let [MutationOperation::ExecuteRebase { plan }] = plan.operations.as_slice() else {
+        panic!("expected a single rebase execution");
+    };
+    plan.steps.iter().map(|step| step.commit_oid.clone()).collect()
+}
+
+#[test]
+fn a_reorderable_history_moves_the_dragged_commit_into_the_target_slot() {
+    let mut reorder = HistoryReorder::default();
+    reorder.apply(reorderable());
+    let gate = reorder.gate(None);
+    let draggable = [PUBLISHED_ROW, MOVABLE_FIRST, MOVABLE_LAST]
+        .into_iter()
+        .filter(|sha| gate.refusal(sha).is_none())
+        .count();
+    assert_eq!(draggable, 2);
+    assert_eq!(gate.refusal(PUBLISHED_ROW), Some(ReorderReason::Published));
+    assert_eq!(gate.refusal("dddddddddddd"), Some(ReorderReason::Boundary));
+    let moved = gate.drop_plan(MOVABLE_FIRST, MOVABLE_LAST).expect("plan").expect("executable");
+    assert_eq!(executed_order(moved), [PUBLISHED_ROW, MOVABLE_LAST, MOVABLE_FIRST]);
+    assert!(gate.drop_plan(MOVABLE_FIRST, MOVABLE_FIRST).is_none());
+    assert!(gate.drop_plan(PUBLISHED_ROW, MOVABLE_LAST).is_none());
+    assert!(gate.drop_plan(MOVABLE_FIRST, PUBLISHED_ROW).is_none());
+}
+
+#[test]
+fn a_refused_or_blocked_history_never_yields_a_drop_plan() {
+    let mut reorder = HistoryReorder::default();
+    assert_eq!(reorder.gate(None).refusal(MOVABLE_FIRST), Some(ReorderReason::Checking));
+    reorder
+        .apply(HistoryReorderPreflight::Refused { reason: HistoryReorderRefusal::BehindUpstream });
+    assert_eq!(reorder.gate(None).refusal(MOVABLE_FIRST), Some(ReorderReason::BehindUpstream));
+    assert!(reorder.gate(None).drop_plan(MOVABLE_FIRST, MOVABLE_LAST).is_none());
+    reorder.apply(reorderable());
+    let blocked = reorder.gate(Some(ReorderReason::Draft));
+    assert_eq!(blocked.refusal(MOVABLE_FIRST), Some(ReorderReason::Draft));
+    assert!(blocked.drop_plan(MOVABLE_FIRST, MOVABLE_LAST).is_none());
+    assert!(!ReorderReason::Draft.line().is_empty());
+}
+
+#[test]
+fn a_rebase_draft_blocks_reordering() {
+    let mut operations = OperationsModel::default();
+    assert_eq!(reorder_block(&operations), None);
+    operations.rebase = Some(RebaseDraft::new(plan()).expect("draft"));
+    assert_eq!(reorder_block(&operations), Some(ReorderReason::Draft));
 }

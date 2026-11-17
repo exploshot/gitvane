@@ -17,9 +17,9 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, RebaseDraft, ResultEditor, StepMove, UndoOffer, classify_results,
-    finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome,
-    session_rows, submit_plan, undo_offer,
+    OperationRefusal, RebaseDraft, ReorderReason, ResultEditor, StepMove, UndoOffer,
+    classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows,
+    reorder_block, session_from_outcome, session_rows, submit_plan, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
@@ -248,6 +248,43 @@ impl RepositoryView {
             draft.set_editing_text(edited);
             cx.notify();
         }
+    }
+
+    pub(super) fn load_history_reorder(&mut self, branch: Option<String>, cx: &mut Context<Self>) {
+        let generation = self.reorder_loads.begin();
+        let Some(branch) = branch else {
+            self.history_reorder.refuse(ReorderReason::NoUpstream);
+            return;
+        };
+        self.history_reorder.checking();
+        let loading = self.runtime.history_reorder_preflight(self.path.clone(), branch);
+        self.spawn_tracked(
+            copy::JOB_CHECKING_HISTORY_REORDER,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.reorder_loads.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(preflight) => view.history_reorder.apply(preflight),
+                    Err(error) => {
+                        view.history_reorder.refuse(ReorderReason::Unavailable);
+                        view.report_operation_error(copy::HISTORY_REORDER_CHECK_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(super) fn reorder_commits(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
+        let block = reorder_block(&self.operations);
+        let plan = self.history_reorder.gate(block).drop_plan(source, target);
+        if plan.is_some() {
+            self.reorder_loads.begin();
+            self.history_reorder.checking();
+        }
+        self.run_plan(plan, cx);
     }
 
     fn run_plan(

@@ -31,6 +31,7 @@ use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
@@ -71,6 +72,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
@@ -1340,6 +1342,18 @@ impl RepositoryRuntime {
             let read = |operation| session.read(path.clone(), operation);
             index_page(&read, request.cursor.as_ref(), request.limit, request.pinned_sha.as_deref())
                 .await
+        })
+    }
+
+    pub fn history_reorder_preflight(
+        &self,
+        path: PathBuf,
+        branch_name: String,
+    ) -> RuntimeFuture<HistoryReorderPreflight> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.read(path.clone(), operation);
+            history_reorder_preflight(&read, branch_name).await
         })
     }
 

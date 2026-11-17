@@ -114,7 +114,7 @@ struct Supervised {
 fn supervised(target: &Arc<ScriptedTarget>) -> Supervised {
     let hub = RepositoryEventHub::default();
     let observed = hub.subscribe_channel();
-    let original = catalog("session-lost", "incarnation-lost", LOST_REPOSITORY);
+    let original = catalog("fixture-session-lost", "incarnation-lost", LOST_REPOSITORY);
     let intents: Intents = Arc::new(Mutex::new(HashMap::new()));
     intents.lock().unwrap().insert(catalog_key(&original), intent());
     let supervision = ReconnectSupervision::start(
@@ -208,7 +208,7 @@ fn reconnect_queue_emits_disconnect_when_reservation_cap_is_reached() {
 
 #[tokio::test(start_paused = true)]
 async fn transport_loss_announces_reconnecting_then_reconnected() {
-    let recovered = catalog("session-lost", "incarnation-recovered", LOST_REPOSITORY);
+    let recovered = catalog("fixture-session-lost", "incarnation-recovered", LOST_REPOSITORY);
     let target = ScriptedTarget::new(vec![Ok(recovered)]);
     let mut supervised = supervised(&target);
     supervised.hub.publish(&supervised.lost).unwrap();
@@ -225,7 +225,7 @@ async fn transport_loss_announces_reconnecting_then_reconnected() {
 
 #[tokio::test(start_paused = true)]
 async fn reconnect_that_changes_endpoint_reports_the_new_endpoint() {
-    let moved = catalog("session-moved", "incarnation-moved", MOVED_REPOSITORY);
+    let moved = catalog("fixture-session-moved", "incarnation-moved", MOVED_REPOSITORY);
     let target = ScriptedTarget::new(vec![Ok(moved)]);
     let mut supervised = supervised(&target);
     supervised.hub.publish(&supervised.lost).unwrap();
@@ -271,7 +271,7 @@ async fn loss_without_a_registered_intent_passes_through_unannounced() {
         Arc::default(),
         Arc::clone(&target) as Arc<dyn ReconnectTarget>,
     );
-    let unregistered = lost_event(&catalog("session-lost", "incarnation-lost", LOST_REPOSITORY));
+    let unregistered = lost_event(&catalog("fixture-session-lost", "incarnation-lost", LOST_REPOSITORY));
     hub.publish(&unregistered).unwrap();
     let received = next_event(&mut observed).await;
     assert!(matches!(received.event(), RemoteRepositoryEventKind::Disconnected { .. }));

@@ -173,15 +173,16 @@ fn header(
     index: usize,
     section: &RefSection,
     expanded: bool,
+    frame: &SidebarFrame,
     actions: &SidebarActions,
-) -> Stateful<Div> {
+) -> Div {
     let toggle = Rc::clone(&actions.toggle_section);
     let kind = section.kind;
     let action = section_action_spec(kind).map(|(icon, label, action)| {
         let handler = Rc::clone(&actions.section_action);
         SectionAction { icon, label, on_click: Box::new(move |_, _, cx| handler(action, cx)) }
     });
-    section_header(
+    let row = section_header(
         prefix,
         index,
         section.kind.title(),
@@ -189,7 +190,8 @@ fn header(
         expanded,
         move |_, _, cx| toggle(kind, cx),
         action,
-    )
+    );
+    focus_marked(row, SidebarTarget::Section(kind), frame)
 }
 
 fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, ManagementAction)> {
@@ -231,11 +233,7 @@ fn section(
     div()
         .flex()
         .flex_col()
-        .child(focus_marked(
-            header(SIDEBAR_SECTION_PREFIX, index, section, expanded, actions),
-            SidebarTarget::Section(section.kind),
-            frame,
-        ))
+        .child(header(SIDEBAR_SECTION_PREFIX, index, section, expanded, frame, actions))
         .when(expanded, |body| {
             body.children(
                 section.groups.iter().map(|entry| group(section.kind, entry, frame, actions)),
@@ -261,7 +259,14 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
             .bg(rgb(theme::palette().panel_background))
             .border_b_1()
             .border_color(rgb(theme::palette().border))
-            .child(header(SIDEBAR_STICKY_SECTION_PREFIX, sticky.index, entry, expanded, actions)),
+            .child(header(
+                SIDEBAR_STICKY_SECTION_PREFIX,
+                sticky.index,
+                entry,
+                expanded,
+                frame,
+                actions,
+            )),
     )
 }
 

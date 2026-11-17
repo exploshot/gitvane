@@ -538,7 +538,7 @@ impl RepositoryView {
         .detach();
     }
 
-    fn spawn_preview(&mut self, source: String, target: String, cx: &mut Context<Self>) {
+    pub(super) fn spawn_preview(&mut self, source: String, target: String, cx: &mut Context<Self>) {
         let loading = self.runtime.integration_preview(self.path.clone(), source, Some(target));
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

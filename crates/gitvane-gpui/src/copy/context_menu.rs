@@ -165,7 +165,5 @@ pub const REFUSAL_TARGET_CHANGED: &str = "The repository changed; open the menu 
 pub const REFUSAL_DROP_BUSY: &str = "Another repository command is running";
 pub const REFUSAL_DROP_SAME_BRANCH: &str = "Choose a different source and target branch";
 pub const REFUSAL_DROP_DETACHED: &str = "Check out a branch before integrating branches";
-pub const REFUSAL_DROP_NEITHER_CURRENT: &str =
-    "Drop onto the current branch, or drag the current branch";
 pub const REFUSAL_DROP_REMOTE_NOT_CURRENT: &str =
     "Only the current branch can be dropped onto a remote branch";

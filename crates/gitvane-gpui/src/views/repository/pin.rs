@@ -1,8 +1,6 @@
-use std::rc::Rc;
-
 use gpui::{AsyncApp, Context, WeakEntity};
 
-use super::{RepositoryState, RepositoryView};
+use super::{RepositoryState, RepositoryView, WriteQueue};
 use crate::copy;
 
 impl RepositoryView {
@@ -33,29 +31,16 @@ impl RepositoryView {
     }
 
     pub(super) fn persist_pin(&mut self, reference: Option<String>, cx: &mut Context<Self>) {
-        let Some(write) = self.pin_save.borrow_mut().submit(reference) else {
-            return;
-        };
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let messages = self.messages.clone();
-        let save = Rc::clone(&self.pin_save);
-        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut write = write;
-            loop {
-                if let Err(error) = runtime.set_pinned_ref(path.clone(), write).await {
-                    messages.update(cx, |messages, cx| {
-                        messages.push(copy::PINNED_REF_SAVE_FAILED, Some(error.to_string()), cx)
-                    });
-                }
-                let next = save.borrow_mut().next();
-                match next {
-                    Some(next) => write = next,
-                    None => return,
-                }
-            }
-        })
-        .detach();
+        WriteQueue::spawn(
+            &self.pin_save,
+            reference,
+            copy::PINNED_REF_SAVE_FAILED,
+            self.messages.clone(),
+            move |reference| runtime.set_pinned_ref(path.clone(), reference),
+            cx,
+        );
     }
 
     fn apply_pin(&mut self, reference: Option<String>, cx: &mut Context<Self>) {

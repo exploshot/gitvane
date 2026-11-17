@@ -2,7 +2,9 @@ use shared_types::provider::{
     ProviderCheck, ProviderCheckPage, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
     ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
 };
-use shared_types::{PrReviewDecision, TrackerAssignee, TrackerField, TrackerIssuePreview};
+use shared_types::{
+    PrReviewDecision, TrackerAssignee, TrackerColor, TrackerField, TrackerIssuePreview,
+};
 
 use super::provider_review::{state_label, state_tone};
 use super::stack::{review_label, review_tone};
@@ -21,11 +23,32 @@ pub enum ProviderReference {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct CardValue {
+    pub text: String,
+    pub color: Option<u32>,
+    pub avatar: Option<String>,
+}
+
+impl From<String> for CardValue {
+    fn from(text: String) -> Self {
+        Self { text, color: None, avatar: None }
+    }
+}
+
+fn plain(lines: impl IntoIterator<Item = String>) -> Vec<CardValue> {
+    lines.into_iter().map(CardValue::from).collect()
+}
+
+fn colour_code(color: TrackerColor) -> u32 {
+    (u32::from(color.red) << 16) | (u32::from(color.green) << 8) | u32::from(color.blue)
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct CardView {
     pub heading: String,
     pub description: Option<String>,
     pub badges: Vec<(&'static str, BadgeTone)>,
-    pub sections: Vec<(&'static str, Vec<String>)>,
+    pub sections: Vec<(&'static str, Vec<CardValue>)>,
     pub web_url: Option<String>,
 }
 
@@ -49,39 +72,45 @@ impl PillCardBody {
 impl CardView {
     pub fn tracker(view: &IssueView, issue: &TrackerIssuePreview) -> Self {
         let named = |label, field: &Option<TrackerField>| {
-            (label, field.iter().map(|field| field.name.clone()).collect())
+            let value = |field: &TrackerField| CardValue {
+                text: field.name.clone(),
+                color: field.color.map(colour_code),
+                avatar: None,
+            };
+            (label, field.iter().map(value).collect::<Vec<_>>())
         };
-        let logins =
-            |users: &[TrackerAssignee]| users.iter().map(|user| user.login.clone()).collect();
+        let people = |users: &[TrackerAssignee]| {
+            users
+                .iter()
+                .map(|user| CardValue {
+                    text: user.login.clone(),
+                    color: None,
+                    avatar: Some(user.login.clone()),
+                })
+                .collect::<Vec<_>>()
+        };
         Self {
             heading: copy::provider_card_link(&view.id, &view.summary),
             description: view.description.clone(),
             badges: Vec::new(),
             sections: vec![
-                (copy::ISSUE_FIELD_PROJECT, vec![issue.project.name.clone()]),
+                (copy::ISSUE_FIELD_PROJECT, plain([issue.project.name.clone()])),
                 named(copy::ISSUE_FIELD_TYPE, &issue.issue_type),
                 named(copy::ISSUE_FIELD_STATE, &issue.state),
                 named(copy::ISSUES_COLUMN_PRIORITY, &issue.priority),
-                (
-                    copy::ISSUE_FIELD_REPORTER,
-                    issue.reporter.iter().map(|user| user.login.clone()).collect(),
-                ),
-                (copy::ISSUE_FIELD_ASSIGNEES, logins(&issue.assignees)),
-                (copy::ISSUE_LABELS, issue.labels.clone()),
-                (copy::ISSUE_BRANCHES, view.branches.clone()),
+                (copy::ISSUE_FIELD_REPORTER, people(issue.reporter.as_slice())),
+                (copy::ISSUE_FIELD_ASSIGNEES, people(&issue.assignees)),
+                (copy::ISSUE_LABELS, plain(issue.labels.clone())),
+                (copy::ISSUE_BRANCHES, plain(view.branches.clone())),
                 (
                     copy::ISSUE_LINKED_ISSUES,
-                    issue
-                        .linked_issues
-                        .iter()
-                        .map(|linked| {
-                            copy::issue_linked_line(
-                                &linked.link_type,
-                                &linked.issue_id,
-                                &linked.summary,
-                            )
-                        })
-                        .collect(),
+                    plain(issue.linked_issues.iter().map(|linked| {
+                        copy::issue_linked_line(
+                            &linked.link_type,
+                            &linked.issue_id,
+                            &linked.summary,
+                        )
+                    })),
                 ),
             ],
             web_url: None,
@@ -111,19 +140,17 @@ impl CardView {
                         description: None,
                         badges: badges.into_iter().flatten().collect(),
                         sections: [
-                            (copy::PROVIDER_CARD_AUTHOR, vec![request.author.clone()]),
+                            (copy::PROVIDER_CARD_AUTHOR, plain([request.author.clone()])),
                             (
                                 copy::PROVIDER_CARD_BRANCHES,
-                                vec![copy::repo_pr_branches(
+                                plain([copy::repo_pr_branches(
                                     &request.source_branch,
                                     &request.target_branch,
-                                )],
+                                )]),
                             ),
                             (
                                 copy::PROVIDER_CARD_CHECKS,
-                                checks_line(checks.as_ref(), statuses.as_ref())
-                                    .into_iter()
-                                    .collect(),
+                                plain(checks_line(checks.as_ref(), statuses.as_ref())),
                             ),
                         ]
                         .into(),
@@ -155,8 +182,7 @@ impl CardView {
             .iter()
             .filter_map(|details| details.linked_issues.as_ref())
             .flatten()
-            .map(|link| copy::provider_card_link(&link.id, &link.title))
-            .collect();
+            .map(|link| copy::provider_card_link(&link.id, &link.title));
         Self {
             heading: copy::provider_card_link(key, &issue.title),
             description: None,
@@ -165,9 +191,9 @@ impl CardView {
                 (source, BadgeTone::Neutral),
             ],
             sections: [
-                (copy::ISSUE_FIELD_ASSIGNEES, issue.assignees.clone()),
-                (copy::ISSUE_LABELS, issue.labels.clone()),
-                (copy::ISSUE_LINKED_ISSUES, linked),
+                (copy::ISSUE_FIELD_ASSIGNEES, plain(issue.assignees.clone())),
+                (copy::ISSUE_LABELS, plain(issue.labels.clone())),
+                (copy::ISSUE_LINKED_ISSUES, plain(linked)),
             ]
             .into(),
             web_url: Some(issue.web_url.clone()),

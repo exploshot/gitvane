@@ -1,19 +1,31 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
-use crate::atoms::{HoverHandler, action_button, badge, muted_text};
+use crate::atoms::{HoverHandler, action_button, avatar, badge, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR};
-use crate::model::CardView;
+use crate::model::{CardValue, CardView, initials};
 use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
 
-fn list_field(label: &'static str, items: &[String]) -> Div {
+fn value_row(value: &CardValue) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(
+            value.avatar.as_ref().map(|login| avatar(initials(login), theme::ISSUE_AVATAR_PX)),
+        )
+        .children(value.color.map(status_dot))
+        .child(value.text.clone())
+}
+
+fn list_field(label: &'static str, items: &[CardValue]) -> Div {
     div()
         .flex()
         .flex_col()
         .child(muted_text(label))
-        .child(div().flex().flex_col().children(items.iter().map(|item| div().child(item.clone()))))
+        .child(div().flex().flex_col().children(items.iter().map(value_row)))
 }
 
 pub fn card_sections(card: &CardView) -> Div {

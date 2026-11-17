@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommandKind, CommitInspection, ContextCommand, ContextEffect, ContextMenu, ContextTarget,
-    HighlightStep, Listing, MenuHighlight, OperationRefusal, RepositoryData, effect, items,
+    CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget, HighlightStep,
+    Inspection, Listing, MenuHighlight, OperationRefusal, RepositoryData, effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
-    BranchRef, ContextTargetState, RefKind, ResetMode, StashEntry, SubmoduleListing, SubtreeListing,
+    BranchRef, ContextTargetState, RebaseAvailability, RefKind, ResetMode, StashEntry,
+    SubmoduleListing, SubtreeListing,
 };
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -16,8 +18,8 @@ use workspace_runtime::mutations::MutationOperation;
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const EXPECTED_BRANCH_ITEMS: usize = 17;
-const EXPECTED_REMOTE_ITEMS: usize = 9;
-const EXPECTED_COMMIT_ITEMS: usize = 19;
+const EXPECTED_REMOTE_ITEMS: usize = 10;
+const EXPECTED_COMMIT_ITEMS: usize = 21;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
 const NO_PARENTS: usize = 0;
@@ -90,7 +92,10 @@ fn data() -> RepositoryData {
 }
 
 fn feature() -> ContextTarget {
-    ContextTarget::Branch(branch("feature", false, FEATURE_OID))
+    ContextTarget::Branch(
+        branch("feature", false, FEATURE_OID),
+        Inspection::Ready(RebaseAvailability::Available),
+    )
 }
 
 fn commit(parents: usize) -> ContextTarget {
@@ -99,7 +104,8 @@ fn commit(parents: usize) -> ContextTarget {
         parent_labels: (0..parents).map(|index| format!("parent-{index}")).collect(),
         summary: String::new(),
         body: None,
-        inspection: CommitInspection::Ready(ContextTargetState {
+        remote_branch: Some("refs/remotes/origin/feature".to_owned()),
+        inspection: Inspection::Ready(ContextTargetState {
             rewrite_reachable: true,
             interactive_rebase_range: false,
             replay_blocked: false,
@@ -145,7 +151,9 @@ fn ref_targets_resolve_from_sidebar_ids() {
     .map(|id| data.context_target(id))
     .collect();
     assert_eq!(resolved.len(), 6);
-    assert!(matches!(&resolved[0], Some(ContextTarget::Branch(found)) if found.name == "feature"));
+    assert!(
+        matches!(&resolved[0], Some(ContextTarget::Branch(found, _)) if found.name == "feature")
+    );
     assert!(
         matches!(&resolved[1], Some(ContextTarget::Remote(found)) if found.name == "origin/main")
     );
@@ -164,7 +172,7 @@ fn branch_menu_offers_checkout_integration_and_housekeeping() {
     let disabled: Vec<ContextCommand> =
         rows.iter().filter(|item| !item.enabled).map(|item| item.command).collect();
     assert_eq!(disabled, vec![ContextCommand::Push, ContextCommand::Pull]);
-    let current = ContextTarget::Branch(branch("main", true, HEAD_OID));
+    let current = ContextTarget::Branch(branch("main", true, HEAD_OID), Inspection::Inspecting);
     assert!(!enabled(&current, head, ContextCommand::Checkout));
     assert!(!enabled(&current, head, ContextCommand::Delete));
     assert!(enabled(&current, head, ContextCommand::Push));
@@ -442,7 +450,7 @@ fn highlight_stays_unset_when_nothing_is_enabled() {
 
 fn commit_with(state: impl FnOnce(&mut ContextTargetState)) -> ContextTarget {
     let mut target = commit(SINGLE_PARENT);
-    if let ContextTarget::Commit { inspection: CommitInspection::Ready(ready), .. } = &mut target {
+    if let ContextTarget::Commit { inspection: Inspection::Ready(ready), .. } = &mut target {
         state(ready);
     }
     target
@@ -505,4 +513,30 @@ fn an_oversized_patch_file_is_refused_before_it_is_read() {
     let accepted = files.path().join("small.patch");
     std::fs::write(&accepted, "diff").expect("small patch");
     assert_eq!(tokio.block_on(runtime.read_patch_file(accepted)).expect("read"), "diff");
+}
+
+#[test]
+fn branch_rebase_follows_the_engine_availability() {
+    let data = data();
+    let head = data.head_branch();
+    let with = |rebase| ContextTarget::Branch(branch("feature", false, FEATURE_OID), rebase);
+    let reason = |target: &ContextTarget| {
+        items(target, head)
+            .into_iter()
+            .find(|item| item.command == ContextCommand::Rebase)
+            .map(|item| (item.enabled, item.reason))
+    };
+    let blocked = with(Inspection::Ready(RebaseAvailability::BlockedByMergeCommit {
+        merge_oid: HEAD_OID.to_owned(),
+    }));
+    assert_eq!(reason(&feature()), Some((true, None)));
+    assert_eq!(reason(&blocked), Some((false, Some(copy::MENU_REASON_MERGE_IN_RANGE))));
+    assert_eq!(
+        reason(&with(Inspection::Inspecting)),
+        Some((false, Some(copy::MENU_REASON_INSPECTING)))
+    );
+    assert_eq!(
+        reason(&with(Inspection::Failed)),
+        Some((false, Some(copy::MENU_REASON_INSPECT_FAILED)))
+    );
 }

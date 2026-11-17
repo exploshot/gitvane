@@ -12,20 +12,23 @@ use workspace_runtime::workdir_files::WorkdirFileAction;
 use shared_types::DiffTarget;
 
 use super::{DiffSlot, RepositoryState, RepositoryView};
-use crate::atoms::{edited_text, placeholder_field, search_field, text_input, typed_query};
+use crate::atoms::{
+    edited_text, pasted_text, placeholder_field, search_field, text_input, typed_query,
+};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
 use crate::messages::deliver_from_task;
 use crate::model::{
-    CommandAction, CommitInspection, ContextAction, ContextEffect, ContextItem, ContextTarget,
-    IssueTarget, IssuesAction, ManagementAction, ManagementTab, apply_patch_plan,
-    items as context_items, short_oid,
+    CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
+    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, apply_patch_plan,
+    is_browsable, items as context_items, short_oid,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
 };
 use crate::picker::picked_directories;
+use crate::runtime::RuntimeFuture;
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
@@ -55,7 +58,11 @@ impl RepositoryView {
             _ => None,
         }
         .ok_or(copy::REFUSAL_TARGET_CHANGED);
+        let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
+        if opened {
+            self.inspect_rebase_target(cx);
+        }
     }
 
     pub(super) fn open_header_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -79,11 +86,16 @@ impl RepositoryView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let remote_branch = match &self.state {
+            RepositoryState::Ready(data) => data.remote_branch_at(sha),
+            _ => None,
+        };
         let target = self
             .graph
             .detail(sha)
             .map(|(node, _)| ContextTarget::Commit {
-                inspection: CommitInspection::Inspecting,
+                inspection: Inspection::Inspecting,
+                remote_branch,
                 sha: sha.to_owned(),
                 parent_labels: (1..)
                     .zip(&node.parents)
@@ -101,24 +113,61 @@ impl RepositoryView {
     }
 
     fn inspect_commit_target(&mut self, sha: String, cx: &mut Context<Self>) {
-        let generation = self.context.generation();
         let inspecting = self.runtime.inspect_context_target(self.path.clone(), sha);
+        self.await_inspection(
+            inspecting,
+            copy::CONTEXT_INSPECT_FAILED,
+            ContextMenu::resolve_commit,
+            cx,
+        );
+    }
+
+    fn inspect_rebase_target(&mut self, cx: &mut Context<Self>) {
+        let (Some(ContextTarget::Branch(branch, _)), Some(head)) =
+            (self.context.target(), self.context_head())
+        else {
+            return;
+        };
+        if branch.is_head {
+            return;
+        }
+        let checking = self.runtime.rebase_availability(
+            self.path.clone(),
+            branch.target_sha.clone(),
+            head.target_sha,
+        );
+        self.await_inspection(
+            checking,
+            copy::CONTEXT_REBASE_CHECK_FAILED,
+            ContextMenu::resolve_rebase,
+            cx,
+        );
+    }
+
+    fn await_inspection<T: 'static>(
+        &mut self,
+        inspecting: RuntimeFuture<T>,
+        failure: &'static str,
+        resolve: fn(&mut ContextMenu, u64, Inspection<T>),
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.context.generation();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = inspecting.await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     let inspection = match outcome {
-                        Ok(state) => CommitInspection::Ready(state),
+                        Ok(state) => Inspection::Ready(state),
                         Err(error) => {
                             if generation == view.context.generation() {
                                 view.messages.update(cx, |messages, cx| {
-                                    messages.push_error(copy::CONTEXT_INSPECT_FAILED, &error, cx)
+                                    messages.push_error(failure, &error, cx)
                                 });
                             }
-                            CommitInspection::Failed
+                            Inspection::Failed
                         }
                     };
-                    view.context.resolve_inspection(generation, inspection);
+                    resolve(&mut view.context, generation, inspection);
                     cx.notify();
                 });
             }
@@ -205,6 +254,38 @@ impl RepositoryView {
                 view.update(cx, |view, cx| match outcome {
                     Ok(text) => view.spawn_plan(apply_patch_plan(text), cx),
                     Err(error) => view.report_operation_error(copy::PATCH_READ_FAILED, &error, cx),
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn start_pull_request(
+        &mut self,
+        remote_ref_name: String,
+        expected_oid: String,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        let path = self.path.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(
+                &jobs,
+                &messages,
+                copy::JOB_STARTING_PULL_REQUEST,
+                runtime.start_pull_request_url(path, remote_ref_name, expected_oid),
+                cx,
+            )
+            .await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(url) if is_browsable(&url) => cx.open_url(&url),
+                    Ok(_) => view.warn(copy::PULL_REQUEST_START_FAILED, None, cx),
+                    Err(error) => {
+                        view.report_operation_error(copy::PULL_REQUEST_START_FAILED, &error, cx)
+                    }
                 });
             }
         })
@@ -392,6 +473,9 @@ impl RepositoryView {
             }
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
             ContextEffect::ApplyPatch => self.apply_patch_file(cx),
+            ContextEffect::StartPullRequest { remote_ref_name, expected_oid } => {
+                self.start_pull_request(remote_ref_name, expected_oid, cx)
+            }
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
@@ -471,7 +555,7 @@ impl RepositoryView {
         }
         let focused = self.context_focus.is_focused(window);
         let label = self.context.prompt_label();
-        let multiline = self.context.edits_message();
+        let multiline = self.context.multiline_prompt();
         let field = self.context.prompt().and_then(|(_, text)| {
             let label = label?;
             let field = match (text, multiline) {
@@ -499,7 +583,8 @@ impl RepositoryView {
                             this.context_action(ContextAction::Submit, cx);
                         } else {
                             let edited = this.context.prompt().and_then(|(_, text)| match text {
-                                Some(text) => edited_text(text, &event.keystroke, multiline),
+                                Some(text) => pasted_text(text, &event.keystroke, multiline, cx)
+                                    .or_else(|| edited_text(text, &event.keystroke, multiline)),
                                 None => typed_query(&event.keystroke),
                             });
                             if let Some(edited) = edited {
@@ -512,9 +597,7 @@ impl RepositoryView {
             )
         });
         match field {
-            Some(field) if multiline => {
-                Some(reword_modal(copy::PROMPT_EDIT_MESSAGE, field, &handler))
-            }
+            Some(field) if multiline => Some(reword_modal(label?, field, &handler)),
             field => Some(context_menu(
                 &ContextMenuView {
                     items: &items,

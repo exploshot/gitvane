@@ -1,8 +1,8 @@
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
     BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, ContextTargetState, HistoryEdit,
-    PatchApplyRequest, ResetMode, ResetRequest, RevertRequest, StashEntry, TagAnnotation,
-    TagCreateRequest,
+    PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest, StashEntry,
+    TagAnnotation, TagCreateRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -33,17 +33,28 @@ const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORK
 const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
 const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
 const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
+const PATCH_STAGES: &[&str] = &[copy::PROMPT_PASTE_PATCH];
 
 #[derive(Debug, Clone)]
-pub enum CommitInspection {
+pub enum Inspection<T> {
     Inspecting,
     Failed,
-    Ready(ContextTargetState),
+    Ready(T),
+}
+
+impl<T> Inspection<T> {
+    fn check(&self, check: impl Fn(&T) -> Option<&'static str>) -> Option<&'static str> {
+        match self {
+            Self::Inspecting => Some(copy::MENU_REASON_INSPECTING),
+            Self::Failed => Some(copy::MENU_REASON_INSPECT_FAILED),
+            Self::Ready(value) => check(value),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub enum ContextTarget {
-    Branch(BranchRef),
+    Branch(BranchRef, Inspection<RebaseAvailability>),
     Remote(BranchRef),
     Tag(String),
     Stash(StashEntry),
@@ -52,7 +63,8 @@ pub enum ContextTarget {
         parent_labels: Vec<String>,
         summary: String,
         body: Option<String>,
-        inspection: CommitInspection,
+        remote_branch: Option<String>,
+        inspection: Inspection<ContextTargetState>,
     },
     WorkingFile {
         path: String,
@@ -117,6 +129,8 @@ pub enum ContextCommand {
     RebaseFromHere,
     CompareWorkdir,
     ApplyPatch,
+    PastePatch,
+    StartPullRequest,
     CreatePatch,
     InspectWorktree,
     OpenWorktreeTab,
@@ -173,6 +187,8 @@ impl ContextCommand {
             Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
             Self::ApplyPatch => copy::MENU_APPLY_PATCH,
+            Self::PastePatch => copy::MENU_PASTE_PATCH,
+            Self::StartPullRequest => copy::MENU_START_PULL_REQUEST,
             Self::CreatePatch => copy::MENU_CREATE_PATCH,
             Self::InspectWorktree => copy::MENU_INSPECT_WORKTREE,
             Self::OpenWorktreeTab => copy::MENU_OPEN_WORKTREE_TAB,
@@ -229,6 +245,8 @@ impl ContextCommand {
             Self::RebaseFromHere => ids::CONTEXT_SLUG_REBASE_FROM_HERE,
             Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
             Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
+            Self::PastePatch => ids::CONTEXT_SLUG_PASTE_PATCH,
+            Self::StartPullRequest => ids::CONTEXT_SLUG_START_PULL_REQUEST,
             Self::CreatePatch => ids::CONTEXT_SLUG_CREATE_PATCH,
             Self::InspectWorktree => ids::CONTEXT_SLUG_INSPECT_WORKTREE,
             Self::OpenWorktreeTab => ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB,
@@ -309,6 +327,8 @@ impl ContextCommand {
             | Self::RebaseFromHere
             | Self::CompareWorkdir
             | Self::ApplyPatch
+            | Self::PastePatch
+            | Self::StartPullRequest
             | Self::CreatePatch
             | Self::InspectWorktree
             | Self::OpenWorktreeTab
@@ -333,6 +353,7 @@ impl ContextCommand {
             Self::CreateWorktree => WORKTREE_STAGES,
             Self::EditMessage => EDIT_MESSAGE_STAGES,
             Self::SetUpstream => UPSTREAM_STAGES,
+            Self::PastePatch => PATCH_STAGES,
             _ => NAME_STAGES,
         }
     }
@@ -358,6 +379,7 @@ impl ContextCommand {
                 Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
             }
             Self::Merge => Some((copy::JOB_MERGING, copy::MERGE_FAILED)),
+            Self::PastePatch => Some((copy::JOB_APPLYING_PATCH, copy::PATCH_APPLY_FAILED)),
             Self::Rebase
             | Self::ApplyStash
             | Self::PopStash
@@ -379,6 +401,7 @@ impl ContextCommand {
             | Self::CompareWorkdir
             | Self::CherryPick
             | Self::ApplyPatch
+            | Self::StartPullRequest
             | Self::CreatePatch
             | Self::InspectWorktree
             | Self::OpenWorktreeTab
@@ -412,6 +435,7 @@ pub enum ContextEffect {
     SelectCommit(String),
     CompareWithWorkdir(String),
     ApplyPatch,
+    StartPullRequest { remote_ref_name: String, expected_oid: String },
     CreatePatch(String),
     Run(CommandKind),
     SelectWorkingFile { path: String, group: WorkingGroup },
@@ -463,26 +487,19 @@ fn tip_items(headed: Option<&'static str>, worktree: bool) -> Vec<ContextItem> {
         .collect()
 }
 
+fn headed(head: Option<&BranchRef>) -> Option<&'static str> {
+    needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH)
+}
+
 struct CommitGating<'a> {
     parents: usize,
     head: Option<&'a BranchRef>,
-    inspection: &'a CommitInspection,
+    inspection: &'a Inspection<ContextTargetState>,
 }
 
 impl CommitGating<'_> {
-    fn inspected(
-        &self,
-        check: impl Fn(&ContextTargetState) -> Option<&'static str>,
-    ) -> Option<&'static str> {
-        match self.inspection {
-            CommitInspection::Inspecting => Some(copy::MENU_REASON_INSPECTING),
-            CommitInspection::Failed => Some(copy::MENU_REASON_INSPECT_FAILED),
-            CommitInspection::Ready(state) => check(state),
-        }
-    }
-
     fn headed(&self) -> Option<&'static str> {
-        needs(self.head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH)
+        headed(self.head)
     }
 
     fn rewritable(&self) -> Option<&'static str> {
@@ -500,15 +517,15 @@ impl CommitGating<'_> {
         use ContextCommand as C;
         match command {
             C::ResetSoft | C::ResetMixed | C::ResetHard => self.headed(),
-            C::EditMessage => self
-                .rewritable()
-                .or(self.inspected(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
+            C::EditMessage => self.rewritable().or(self
+                .inspection
+                .check(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
             C::CherryPick => {
                 needs(self.parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT)
             }
             C::Revert => needs(self.parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
             C::DropCommit => self.linear(),
-            C::MoveDown => self.linear().or(self.inspected(|state| {
+            C::MoveDown => self.linear().or(self.inspection.check(|state| {
                 needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
             })),
             C::RebaseFromHere => self.headed().or(self
@@ -521,14 +538,20 @@ impl CommitGating<'_> {
 pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
     use ContextCommand as C;
     match target {
-        ContextTarget::Branch(branch) => {
+        ContextTarget::Branch(branch, rebase) => {
             let elsewhere = needs(!branch.is_head, copy::MENU_REASON_CURRENT_BRANCH);
-            let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
+            let headed = headed(head);
+            let replayable = rebase.check(|availability| match availability {
+                RebaseAvailability::Available => None,
+                RebaseAvailability::BlockedByMergeCommit { .. } => {
+                    Some(copy::MENU_REASON_MERGE_IN_RANGE)
+                }
+            });
             let current = needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH);
             vec![
                 gated(C::Checkout, elsewhere),
                 gated(C::Merge, elsewhere.or(headed)),
-                gated(C::Rebase, elsewhere.or(headed)),
+                gated(C::Rebase, elsewhere.or(headed).or(replayable)),
                 split(item(C::Rename, true)),
                 gated(C::Delete, elsewhere),
                 item(C::SetUpstream, true),
@@ -539,10 +562,10 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
             .chain(tip_items(headed, true))
             .collect()
         }
-        ContextTarget::Remote(_) => {
-            let headed = needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH);
-            std::iter::once(item(C::Checkout, true)).chain(tip_items(headed, false)).collect()
-        }
+        ContextTarget::Remote(_) => [item(C::Checkout, true), item(C::StartPullRequest, true)]
+            .into_iter()
+            .chain(tip_items(headed(head), false))
+            .collect(),
         ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), split(item(C::CopyName, true))],
         ContextTarget::Stash(_) => {
             vec![item(C::ApplyStash, true), item(C::PopStash, true), item(C::DropStash, true)]
@@ -551,7 +574,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         ContextTarget::Issue(_) => {
             vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
         }
-        ContextTarget::Commit { parent_labels, inspection, .. } => {
+        ContextTarget::Commit { parent_labels, inspection, remote_branch, .. } => {
             let gating = CommitGating { parents: parent_labels.len(), head, inspection };
             let gate = |command| gated(command, gating.reason(command));
             vec![
@@ -569,7 +592,12 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 gate(C::DropCommit),
                 gate(C::MoveDown),
                 gate(C::RebaseFromHere),
+                gated(
+                    C::StartPullRequest,
+                    needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH),
+                ),
                 item(C::ApplyPatch, true),
+                item(C::PastePatch, true),
                 item(C::CreatePatch, true),
                 split(item(C::CompareWorkdir, true)),
                 item(C::CreateTag, true),
@@ -687,13 +715,13 @@ fn effect_on_mainline(
 ) -> Result<ContextEffect, OperationRefusal> {
     use ContextCommand as C;
     match (target, command) {
-        (ContextTarget::Branch(branch) | ContextTarget::Remote(branch), C::Checkout) => plan(
+        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch), C::Checkout) => plan(
             command,
             MutationOperation::Checkout {
                 request: CheckoutRequest { target: branch.name.clone() },
             },
         ),
-        (ContextTarget::Branch(branch) | ContextTarget::Remote(branch), C::CopyName) => {
+        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch), C::CopyName) => {
             Ok(ContextEffect::Copy(branch.name.clone()))
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
@@ -708,7 +736,7 @@ fn effect_on_mainline(
             Ok(ContextEffect::Copy(target.issue_id.clone()))
         }
         (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
-        (ContextTarget::Branch(branch), C::Merge) => {
+        (ContextTarget::Branch(branch, _), C::Merge) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;
             plan(
                 command,
@@ -720,14 +748,14 @@ fn effect_on_mainline(
                 },
             )
         }
-        (ContextTarget::Branch(branch), C::Rebase) => {
+        (ContextTarget::Branch(branch, _), C::Rebase) => {
             let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
             Ok(ContextEffect::Rebase {
                 upstream: branch.target_sha.clone(),
                 head: head.target_sha.clone(),
             })
         }
-        (ContextTarget::Branch(branch), C::Delete) => plan(
+        (ContextTarget::Branch(branch, _), C::Delete) => plan(
             command,
             MutationOperation::DeleteBranch {
                 request: BranchDeleteRequest {
@@ -737,8 +765,8 @@ fn effect_on_mainline(
                 },
             },
         ),
-        (ContextTarget::Branch(_), C::Push) => Ok(ContextEffect::Run(CommandKind::Push)),
-        (ContextTarget::Branch(_), C::Pull) => Ok(ContextEffect::Run(CommandKind::Pull)),
+        (ContextTarget::Branch(_, _), C::Push) => Ok(ContextEffect::Run(CommandKind::Push)),
+        (ContextTarget::Branch(_, _), C::Pull) => Ok(ContextEffect::Run(CommandKind::Pull)),
         (ContextTarget::Tag(name), C::DeleteTag) => {
             plan(command, MutationOperation::DeleteTag { name: name.clone() })
         }
@@ -804,6 +832,17 @@ fn effect_on_mainline(
             Ok(ContextEffect::CompareWithWorkdir(sha.clone()))
         }
         (ContextTarget::Commit { .. }, C::ApplyPatch) => Ok(ContextEffect::ApplyPatch),
+        (ContextTarget::Commit { sha, remote_branch, .. }, C::StartPullRequest) => {
+            let remote_ref_name =
+                remote_branch.clone().ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::StartPullRequest { remote_ref_name, expected_oid: sha.clone() })
+        }
+        (ContextTarget::Remote(branch), C::StartPullRequest) => {
+            Ok(ContextEffect::StartPullRequest {
+                remote_ref_name: branch.full_name.clone(),
+                expected_oid: branch.target_sha.clone(),
+            })
+        }
         (ContextTarget::Commit { sha, .. }, C::CreatePatch) => {
             Ok(ContextEffect::CreatePatch(sha.clone()))
         }
@@ -860,7 +899,9 @@ fn effect_on_mainline(
 
 fn tip_oid(target: &ContextTarget) -> Option<&str> {
     match target {
-        ContextTarget::Branch(branch) | ContextTarget::Remote(branch) => Some(&branch.target_sha),
+        ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch) => {
+            Some(&branch.target_sha)
+        }
         ContextTarget::Commit { sha, .. } => Some(sha),
         _ => None,
     }
@@ -879,22 +920,27 @@ pub fn submit(
     answers: &[String],
 ) -> Result<OperationPlan, OperationRefusal> {
     use ContextCommand as C;
+    if command == C::PastePatch {
+        return answers.first().cloned().map(apply_patch_plan).ok_or(OperationRefusal::EmptyPatch);
+    }
     let name = answers.first().map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
     let name = name.ok_or(OperationRefusal::EmptyName)?;
     let second = answers.get(1).map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
     let operation = match (target, command) {
-        (ContextTarget::Branch(branch), C::Rename) => MutationOperation::RenameBranch {
+        (ContextTarget::Branch(branch, _), C::Rename) => MutationOperation::RenameBranch {
             request: BranchRenameRequest {
                 current_name: branch.name.clone(),
                 new_name: name.to_owned(),
             },
         },
-        (ContextTarget::Branch(branch), C::SetUpstream) => MutationOperation::SetBranchUpstream {
-            request: BranchUpstreamRequest {
-                branch_name: branch.name.clone(),
-                upstream_ref: name.to_owned(),
-            },
-        },
+        (ContextTarget::Branch(branch, _), C::SetUpstream) => {
+            MutationOperation::SetBranchUpstream {
+                request: BranchUpstreamRequest {
+                    branch_name: branch.name.clone(),
+                    upstream_ref: name.to_owned(),
+                },
+            }
+        }
         (_, C::CreateTag) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             MutationOperation::CreateTag {
@@ -975,8 +1021,10 @@ pub struct ContextMenu {
 
 fn initial_text(target: &ContextTarget, command: ContextCommand, stage: usize) -> Option<String> {
     match (target, command, stage) {
-        (ContextTarget::Branch(branch), ContextCommand::Rename, 0) => Some(branch.name.clone()),
-        (ContextTarget::Branch(branch), ContextCommand::SetUpstream, 0) => branch.upstream.clone(),
+        (ContextTarget::Branch(branch, _), ContextCommand::Rename, 0) => Some(branch.name.clone()),
+        (ContextTarget::Branch(branch, _), ContextCommand::SetUpstream, 0) => {
+            branch.upstream.clone()
+        }
         (ContextTarget::Commit { summary, body, .. }, ContextCommand::EditMessage, 0) => {
             Some(full_message(summary, body.as_deref()))
         }
@@ -990,7 +1038,7 @@ fn is_merge(target: &ContextTarget) -> bool {
 
 fn subject(target: &ContextTarget) -> String {
     match target {
-        ContextTarget::Branch(branch) | ContextTarget::Remote(branch) => branch.name.clone(),
+        ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch) => branch.name.clone(),
         ContextTarget::Tag(name) => name.clone(),
         ContextTarget::Stash(entry) => entry.message.clone(),
         ContextTarget::Commit { sha, summary, .. } => {
@@ -1009,14 +1057,20 @@ impl ContextMenu {
         self.generation
     }
 
-    pub fn resolve_inspection(&mut self, generation: u64, resolved: CommitInspection) {
-        if generation != self.generation {
-            return;
-        }
-        if let Some(ContextTarget::Commit { inspection, .. }) =
-            self.open.as_mut().map(|open| &mut open.target)
-        {
+    fn live_target(&mut self, generation: u64) -> Option<&mut ContextTarget> {
+        let open = self.open.as_mut().filter(|_| generation == self.generation)?;
+        Some(&mut open.target)
+    }
+
+    pub fn resolve_commit(&mut self, generation: u64, resolved: Inspection<ContextTargetState>) {
+        if let Some(ContextTarget::Commit { inspection, .. }) = self.live_target(generation) {
             *inspection = resolved;
+        }
+    }
+
+    pub fn resolve_rebase(&mut self, generation: u64, resolved: Inspection<RebaseAvailability>) {
+        if let Some(ContextTarget::Branch(_, rebase)) = self.live_target(generation) {
+            *rebase = resolved;
         }
     }
 
@@ -1089,8 +1143,10 @@ impl ContextMenu {
         self.open.as_ref().is_some_and(|open| open.prompt.is_some() || open.confirm.is_some())
     }
 
-    pub fn edits_message(&self) -> bool {
-        self.prompt().is_some_and(|(command, _)| command == ContextCommand::EditMessage)
+    pub fn multiline_prompt(&self) -> bool {
+        self.prompt().is_some_and(|(command, _)| {
+            matches!(command, ContextCommand::EditMessage | ContextCommand::PastePatch)
+        })
     }
 
     pub fn prompt(&self) -> Option<(ContextCommand, Option<&str>)> {
@@ -1111,7 +1167,7 @@ impl ContextMenu {
     }
 
     pub fn cancel_prompt(&mut self) {
-        if self.edits_message() || self.confirmation().is_some() {
+        if self.multiline_prompt() || self.confirmation().is_some() {
             self.close();
         } else if let Some(open) = self.open.as_mut() {
             open.prompt = None;
@@ -1185,18 +1241,17 @@ impl ContextMenu {
             return Ok(None);
         };
         let command = prompt.command;
-        let blank = if command == ContextCommand::EditMessage {
-            OperationRefusal::BlankRewordMessage
-        } else {
-            OperationRefusal::EmptyName
+        let blank = match command {
+            ContextCommand::EditMessage => OperationRefusal::BlankRewordMessage,
+            ContextCommand::PastePatch => OperationRefusal::EmptyPatch,
+            _ => OperationRefusal::EmptyName,
         };
-        let answer = prompt
-            .text
-            .as_deref()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .ok_or(blank)?
-            .to_owned();
+        let text = prompt.text.as_deref().filter(|text| !text.trim().is_empty()).ok_or(blank)?;
+        let answer = if command == ContextCommand::PastePatch {
+            text.to_owned()
+        } else {
+            text.trim().to_owned()
+        };
         let mut answers = prompt.answers.clone();
         answers.push(answer);
         if answers.len() < command.prompt_stages().len() {

@@ -11,7 +11,7 @@ use shared_types::{
 use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
 use crate::model::{
-    CommandsModel, ContextTarget, HistoryPurgeModel, ManagementModel, OperationsModel,
+    CommandsModel, ContextTarget, HistoryPurgeModel, Inspection, ManagementModel, OperationsModel,
     worktree_tooltip, worktree_unavailable_line,
 };
 
@@ -340,6 +340,13 @@ impl RepositoryData {
             .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.is_head)
     }
 
+    pub fn remote_branch_at(&self, sha: &str) -> Option<String> {
+        self.branches
+            .iter()
+            .find(|branch| matches!(branch.kind, RefKind::RemoteBranch) && branch.target_sha == sha)
+            .map(|branch| branch.full_name.clone())
+    }
+
     pub fn context_target(&self, id: &str) -> Option<ContextTarget> {
         let by_full_name = |prefix: &str, kind: fn(&BranchRef) -> bool| {
             let full_name = id.strip_prefix(prefix)?;
@@ -351,7 +358,7 @@ impl RepositoryData {
         if let Some(branch) =
             by_full_name(BRANCH_ID_PREFIX, |branch| matches!(branch.kind, RefKind::LocalBranch))
         {
-            return Some(ContextTarget::Branch(branch));
+            return Some(ContextTarget::Branch(branch, Inspection::Inspecting));
         }
         if let Some(branch) =
             by_full_name(REMOTE_ID_PREFIX, |branch| matches!(branch.kind, RefKind::RemoteBranch))

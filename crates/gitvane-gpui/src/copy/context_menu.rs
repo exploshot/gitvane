@@ -2,6 +2,8 @@ pub const MENU_SELECT_COMMIT: &str = "Select commit";
 pub const MENU_REBASE_FROM_HERE: &str = "Rebase interactively from here\u{2026}";
 pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory";
 pub const MENU_APPLY_PATCH: &str = "Apply patch";
+pub const MENU_PASTE_PATCH: &str = "Paste patch";
+pub const MENU_START_PULL_REQUEST: &str = "Start a pull request";
 pub const MENU_CREATE_PATCH: &str = "Create patch from commit (copy)";
 pub const MENU_CHECKOUT: &str = "Checkout";
 pub const MENU_CHECKOUT_COMMIT: &str = "Checkout this commit (detached HEAD)";
@@ -53,10 +55,12 @@ pub const MENU_REASON_NOT_LINEAR: &str = "Needs a single-parent commit";
 pub const MENU_REASON_ROOT_COMMIT: &str = "A root commit has no parent";
 pub const MENU_REASON_OUTSIDE_HEAD: &str =
     "This commit is not reachable from the current checked-out branch.";
-pub const MENU_REASON_INSPECTING: &str = "Checking this commit";
-pub const MENU_REASON_INSPECT_FAILED: &str = "This commit could not be checked";
+pub const MENU_REASON_INSPECTING: &str = "Checking availability";
+pub const MENU_REASON_INSPECT_FAILED: &str = "Availability could not be checked";
 pub const MENU_REASON_NO_OLDER_NEIGHBOR: &str = "There is no older commit to move below";
 pub const CONTEXT_INSPECT_FAILED: &str = "Could not check the commit";
+pub const CONTEXT_REBASE_CHECK_FAILED: &str = "Could not check whether the rebase can run";
+pub const MENU_REASON_NO_REMOTE_BRANCH: &str = "Needs a remote branch on this commit";
 pub const MENU_REASON_MERGE_IN_RANGE: &str =
     "A merge commit lies between here and the current branch";
 pub const MENU_REASON_MERGE_COMMIT: &str = "A merge commit cannot be cherry-picked";
@@ -69,6 +73,7 @@ pub const PROMPT_TAG_ANNOTATION: &str = "Tag annotation";
 pub const PROMPT_WORKTREE_NAME: &str = "Worktree name";
 pub const PROMPT_WORKTREE_PATH: &str = "Worktree path";
 pub const PROMPT_EDIT_MESSAGE: &str = "Commit message";
+pub const PROMPT_PASTE_PATCH: &str = "Patch text";
 pub const PROMPT_SUBMIT: &str = "Apply";
 pub const PROMPT_CANCEL: &str = "Cancel";
 
@@ -85,6 +90,7 @@ pub const JOB_CONTEXT_HISTORY_EDIT: &str = "Rewriting history";
 pub const JOB_CONTEXT_STASH: &str = "Popping stash";
 
 pub const JOB_APPLYING_PATCH: &str = "Applying patch";
+pub const JOB_STARTING_PULL_REQUEST: &str = "Starting pull request";
 pub const JOB_CREATING_PATCH: &str = "Creating patch";
 pub const PATCH_APPLY_FAILED: &str = "Could not apply the patch";
 pub const PATCH_CREATE_FAILED: &str = "Could not create the patch";
@@ -135,6 +141,8 @@ pub fn confirm_mainline_subject(subject: &str, mainline: u32) -> String {
 }
 
 pub const REFUSAL_EMPTY_NAME: &str = "Enter a name first";
+pub const REFUSAL_EMPTY_PATCH: &str = "Paste a patch first";
+pub const PULL_REQUEST_START_FAILED: &str = "Could not start the pull request";
 pub const REFUSAL_ROOT_REVERT: &str = "A root commit has no parent to revert onto";
 pub const REFUSAL_INVALID_MAINLINE: &str = "That is not a parent number of this merge commit";
 pub const REFUSAL_COMMIT_UNKNOWN: &str = "That commit is outside the loaded history";

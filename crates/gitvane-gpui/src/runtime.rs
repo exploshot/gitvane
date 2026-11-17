@@ -19,6 +19,7 @@ use gitvane_core::provider_commands::{
     get_provider_review_impl, list_provider_issues_impl, provider_issue_browser_url_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::repository_provider_links::start_pull_request_url_for_local;
 use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
     repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
@@ -891,6 +892,46 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::ContextTarget { commit_oid, branch_name: None })
                 .await?
                 .into_context_target()
+        })
+    }
+
+    pub fn rebase_availability(
+        &self,
+        path: PathBuf,
+        upstream_oid: String,
+        head_oid: String,
+    ) -> RuntimeFuture<shared_types::RebaseAvailability> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::RebaseAvailability { upstream_oid, head_oid })
+                .await?
+                .into_rebase_availability()
+        })
+    }
+
+    pub fn start_pull_request_url(
+        &self,
+        path: PathBuf,
+        remote_ref_name: String,
+        expected_oid: String,
+    ) -> RuntimeFuture<String> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let repo_path = repository_text(&path)?.to_owned();
+            let metadata = git_engine::repository_metadata(&repo_path)?;
+            start_pull_request_url_for_local(
+                environment.store(),
+                environment.provider(),
+                metadata.common(),
+                shared_types::ResolveRemoteBranchReviewRequest {
+                    repo_path,
+                    remote_ref_name,
+                    expected_oid,
+                },
+            )
+            .await
         })
     }
 

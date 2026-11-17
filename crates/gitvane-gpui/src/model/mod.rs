@@ -114,8 +114,8 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use context_menu::{
-    CommitInspection, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
-    ContextTarget, apply_patch_plan, effect, items, submit,
+    ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu, ContextTarget,
+    Inspection, apply_patch_plan, effect, items, submit,
 };
 pub use coupling::{CouplingNotice, coupling_notices};
 pub use dependency_insights::{

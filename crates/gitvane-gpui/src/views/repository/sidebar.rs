@@ -101,6 +101,13 @@ impl RepositoryView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        if let RepositoryState::Ready(data) = &self.state
+            && self.commands.running().is_none()
+            && let Some((source, target)) = data.neither_current_pair(source, target)
+        {
+            self.spawn_preview(source, target, cx);
+            return;
+        }
         let resolved = match &self.state {
             RepositoryState::Ready(data) => {
                 data.drop_menu_target(source, target, self.commands.running().is_some())

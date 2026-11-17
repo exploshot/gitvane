@@ -411,6 +411,17 @@ impl RepositoryData {
         self.stash_entry(id).cloned().map(ContextTarget::Stash)
     }
 
+    pub fn neither_current_pair(
+        &self,
+        source_id: &str,
+        target_id: &str,
+    ) -> Option<(String, String)> {
+        let source = self.local_branch(source_id)?;
+        let target = self.local_branch(target_id)?;
+        (!source.is_head && !target.is_head && source.full_name != target.full_name)
+            .then(|| (source.full_name.clone(), target.full_name.clone()))
+    }
+
     pub fn drop_menu_target(
         &self,
         source_id: &str,
@@ -432,9 +443,6 @@ impl RepositoryData {
             (ContextTarget::Branch(_, _), ContextTarget::Branch(onto, _)) if onto.is_head => true,
             (ContextTarget::Branch(dragged, _), ContextTarget::Branch(_, _)) if dragged.is_head => {
                 false
-            }
-            (ContextTarget::Branch(_, _), ContextTarget::Branch(_, _)) => {
-                return Err(copy::REFUSAL_DROP_NEITHER_CURRENT);
             }
             (ContextTarget::Branch(dragged, _), ContextTarget::Remote(_)) if dragged.is_head => {
                 true

@@ -100,6 +100,7 @@ pub mod review_precompute;
 pub mod review_progress;
 
 pub mod history_index;
+pub mod history_reorder;
 pub mod history_reveal;
 pub mod history_size;
 pub mod hunk_id;

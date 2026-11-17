@@ -82,6 +82,8 @@ mod guarded_transport;
 mod guest_layers;
 #[path = "../history_registry.rs"]
 mod history_registry;
+#[path = "../history_reorder.rs"]
+mod history_reorder;
 #[path = "../history_search.rs"]
 mod history_search;
 #[path = "../history_size.rs"]

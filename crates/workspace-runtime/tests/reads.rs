@@ -470,6 +470,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::ResolveRepositoryProviderLink(_)
             | ReadResult::BuildRebase(_)
             | ReadResult::RebaseAvailability(_)
+            | ReadResult::HistoryReorderPreflight(_)
             | ReadResult::ParseRebase(_)
             | ReadResult::MergeRecovery(_)
             | ReadResult::MergeConflicts(_)

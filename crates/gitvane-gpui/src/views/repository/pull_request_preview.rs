@@ -89,7 +89,7 @@ impl RepositoryView {
     }
 
     fn sync_preview_message(&mut self, cx: &mut Context<Self>) {
-        let group = format!("{}:{}", copy::PREVIEW_UNAVAILABLE_GROUP, self.path.display());
+        let group = self.notice_group(copy::PREVIEW_UNAVAILABLE_GROUP);
         let line = self.repository_pull_requests.preview().unavailable_message();
         self.messages.update(cx, |messages, cx| match line {
             Some(line) => {

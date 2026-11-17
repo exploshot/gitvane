@@ -82,6 +82,25 @@ fn path_text(path: &Path) -> Result<&str, Error> {
     path.to_str().ok_or_else(|| Error::Validation { reason: copy::TAB_PATH_NOT_UTF8.to_owned() })
 }
 
+fn tab_status(
+    open: &OpenRepository,
+    remote: Option<&RemoteRuntime>,
+    mut observe: impl FnMut(&str, &Result<String, Error>),
+) -> TabStatus {
+    match open.content {
+        TabContent::Restoring => TabStatus::Restoring,
+        TabContent::Unavailable(_) => TabStatus::Unavailable,
+        TabContent::Open(_) | TabContent::Deferred => TabStatus::for_path(&open.path, |endpoint| {
+            let host = match remote {
+                Some(remote) => remote.host_name(endpoint),
+                None => Err(Error::RemoteSessionUnavailable),
+            };
+            observe(endpoint, &host);
+            host
+        }),
+    }
+}
+
 fn shown_repository(tab: &WorkspaceTab) -> Result<Option<(PathBuf, SharedString)>, Error> {
     let local_review = tab.surface.starts_with(LOCAL_REVIEW_SURFACE_PREFIX);
     let Some(path) =
@@ -496,8 +515,35 @@ impl AppShell {
         self.persist_tabs(cx);
     }
 
+    fn report_host_lookups(&mut self, cx: &mut Context<Self>) {
+        let remote = self.remote_runtime();
+        let mut lookups: Vec<(String, Option<String>)> = Vec::new();
+        for open in self.tabs.tabs() {
+            tab_status(open, remote.as_deref(), |endpoint, host| {
+                let failure = host
+                    .as_ref()
+                    .err()
+                    .filter(|error| !matches!(error, Error::RemoteSessionUnavailable))
+                    .map(ToString::to_string);
+                lookups.push((endpoint.to_owned(), failure));
+            });
+        }
+        for (endpoint, failure) in lookups {
+            match failure {
+                Some(detail) if self.host_lookup_reports.first_report(&endpoint, &detail) => {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(copy::TAB_HOST_LOOKUP_FAILED, Some(detail), cx)
+                    });
+                }
+                Some(_) => {}
+                None => self.host_lookup_reports.recovered(&endpoint),
+            }
+        }
+    }
+
     fn show_tabs(&mut self, cx: &mut Context<Self>) {
         self.tab_drag = None;
+        self.report_host_lookups(cx);
         self.build_active_view(cx);
         self.refresh_settings_target(cx);
         self.show_page(cx);
@@ -526,9 +572,11 @@ impl AppShell {
                 .active()
                 .and_then(OpenRepository::view)
                 .and_then(|view| view.read(cx).review_label()),
-            ShellPage::Dashboard | ShellPage::Agents | ShellPage::Settings | ShellPage::Review => {
-                None
-            }
+            ShellPage::Review => self
+                .review
+                .as_ref()
+                .map(|review| SharedString::from(review.read(cx).target().footer_label())),
+            ShellPage::Dashboard | ShellPage::Agents | ShellPage::Settings => None,
         };
         self.footer.update(cx, |footer, cx| footer.set_review_label(label, cx));
     }
@@ -1497,7 +1545,6 @@ impl Render for AppShell {
                 shell.update(cx, |shell, _| shell.begin_tab_drag(index, event))
             })
         };
-        let mut lookups: Vec<(String, Option<String>)> = Vec::new();
         let repositories: Vec<RepositoryTab> = self
             .tabs
             .tabs()
@@ -1505,44 +1552,13 @@ impl Render for AppShell {
             .enumerate()
             .map(|(index, open)| RepositoryTab {
                 label: open.label.clone(),
-                status: match open.content {
-                    TabContent::Restoring => TabStatus::Restoring,
-                    TabContent::Unavailable(_) => TabStatus::Unavailable,
-                    TabContent::Open(_) | TabContent::Deferred => {
-                        TabStatus::for_path(&open.path, |endpoint| match &remote {
-                            Some(remote) => {
-                                let host = remote.host_name(endpoint);
-                                let failure = host
-                                    .as_ref()
-                                    .err()
-                                    .filter(|error| {
-                                        !matches!(error, Error::RemoteSessionUnavailable)
-                                    })
-                                    .map(ToString::to_string);
-                                lookups.push((endpoint.to_owned(), failure));
-                                host
-                            }
-                            None => Err(Error::RemoteSessionUnavailable),
-                        })
-                    }
-                },
+                status: tab_status(open, remote.as_deref(), |_, _| {}),
                 offset_px: match &self.tab_drag {
                     Some(drag) => drag.displacement_for(&index),
                     None => 0.0,
                 },
             })
             .collect();
-        for (endpoint, failure) in lookups {
-            match failure {
-                Some(detail) if self.host_lookup_reports.first_report(&endpoint, &detail) => {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push(copy::TAB_HOST_LOOKUP_FAILED, Some(detail), cx)
-                    });
-                }
-                Some(_) => {}
-                None => self.host_lookup_reports.recovered(&endpoint),
-            }
-        }
         let account_lines: Vec<(ProviderKind, String)> = match self.account_menu_open {
             true => self
                 .dashboard

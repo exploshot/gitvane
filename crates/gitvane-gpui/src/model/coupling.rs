@@ -4,21 +4,27 @@ use crate::copy;
 use crate::messages::MessageSeverity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CouplingNotice {
+pub struct Notice {
     pub severity: MessageSeverity,
     pub summary: String,
     pub detail: Vec<String>,
 }
 
-fn warning(summary: String, detail: Vec<String>) -> CouplingNotice {
-    CouplingNotice { severity: MessageSeverity::Warning, summary, detail }
+impl Notice {
+    pub fn line(severity: MessageSeverity, summary: &str) -> Self {
+        Self { severity, summary: summary.to_owned(), detail: Vec::new() }
+    }
 }
 
-fn unavailable() -> Vec<CouplingNotice> {
+fn warning(summary: String, detail: Vec<String>) -> Notice {
+    Notice { severity: MessageSeverity::Warning, summary, detail }
+}
+
+fn unavailable() -> Vec<Notice> {
     vec![warning(copy::COUPLING_UNAVAILABLE.to_owned(), Vec::new())]
 }
 
-fn selection_limit(selected: usize, limit: usize) -> Vec<CouplingNotice> {
+fn selection_limit(selected: usize, limit: usize) -> Vec<Notice> {
     vec![warning(
         format!(
             "{}{selected}{}{limit}{}",
@@ -30,12 +36,12 @@ fn selection_limit(selected: usize, limit: usize) -> Vec<CouplingNotice> {
     )]
 }
 
-fn unobserved(paths: &[String]) -> CouplingNotice {
+fn unobserved(paths: &[String]) -> Notice {
     let noun = if paths.len() == 1 { copy::COUPLING_FILE_ONE } else { copy::COUPLING_FILE_MANY };
     warning(format!("{}{}{noun}", copy::COUPLING_UNOBSERVED_LEAD, paths.len()), paths.to_vec())
 }
 
-pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<CouplingNotice> {
+pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice> {
     match report {
         CouplingReport::Unavailable {
             reason: CouplingUnavailableReason::SelectionLimit { selected, limit },

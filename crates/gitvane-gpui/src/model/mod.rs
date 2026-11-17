@@ -118,7 +118,7 @@ pub use context_menu::{
     ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu, ContextTarget,
     Inspection, apply_patch_plan, effect, items, submit,
 };
-pub use coupling::{CouplingNotice, coupling_notices};
+pub use coupling::{Notice, coupling_notices};
 pub use dependency_insights::{
     DependencyAction, DependencyBannerView, DependencyDetailLoad, DependencyDetailRowView,
     DependencyDetailView, DependencyFindingView, DependencyInsightsModel, DependencyLoad,

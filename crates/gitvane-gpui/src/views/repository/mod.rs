@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gpui::prelude::*;
 use gpui::{
@@ -2108,7 +2108,29 @@ impl RepositoryView {
 
     fn load_commit_prefix(&mut self, cx: &mut Context<Self>) {
         let generation = self.insight_loads.begin();
-        let loading = self.runtime.message_insights(self.path.clone());
+        let message =
+            Some(self.composer.summary().trim().to_owned()).filter(|text| !text.is_empty());
+        let delay =
+            if message.is_some() { theme::MESSAGE_INSIGHTS_DEBOUNCE } else { Duration::ZERO };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(delay).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.read_commit_prefix(generation, message, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn read_commit_prefix(
+        &mut self,
+        generation: u64,
+        message: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.insight_loads.admits(generation) {
+            return;
+        }
+        let loading = self.runtime.message_insights(self.path.clone(), message);
         self.spawn_tracked(
             copy::JOB_LOADING_MESSAGE_INSIGHTS,
             loading,
@@ -3042,6 +3064,9 @@ impl RepositoryView {
                     edited_text(this.composer.active_text(), &event.keystroke, multiline)
                 {
                     this.composer.set_active_text(text);
+                    if field == ComposerField::Summary {
+                        this.load_commit_prefix(cx);
+                    }
                     cx.notify();
                 }
             }))

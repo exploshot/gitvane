@@ -4,7 +4,7 @@ use super::RepositoryView;
 use super::coupling::COUPLING_MESSAGE_GROUP;
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
-use crate::model::AmendState;
+use crate::model::{AmendState, Notice};
 
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
 const IDENTITY_NOTICE_GROUP: &str = "composer-identity";
@@ -17,8 +17,6 @@ pub(super) struct NoticedComposer {
 impl NoticedComposer {
     pub(super) const QUIET: Self = Self { amend: AmendState::Off, identity_missing: false };
 }
-
-type Notice = Option<(MessageSeverity, &'static str)>;
 
 impl RepositoryView {
     pub(super) fn notice_group(&self, group: &str) -> String {
@@ -39,20 +37,28 @@ impl RepositoryView {
         .detach();
     }
 
-    fn replace_notice(
+    pub(super) fn sync_notices(
         &mut self,
         group: &str,
         kind: MessageKind,
-        notice: Notice,
+        notices: &[Notice],
         cx: &mut Context<Self>,
     ) {
         let group = self.notice_group(group);
         let repository = Some(self.repository_label.clone());
         self.messages.update(cx, |messages, cx| {
             messages.dismiss_group(&group, cx);
-            if let Some((severity, line)) = notice {
-                let key = MessageKey { group, kind, code: Some(line.to_owned()) };
-                messages.push_keyed_in(key, severity, repository, line, None, cx);
+            for notice in notices {
+                let key =
+                    MessageKey { group: group.clone(), kind, code: Some(notice.summary.clone()) };
+                messages.push_keyed_lines_in(
+                    key,
+                    notice.severity,
+                    repository.clone(),
+                    notice.summary.clone(),
+                    &notice.detail,
+                    cx,
+                );
             }
         });
     }
@@ -63,15 +69,19 @@ impl RepositoryView {
             return;
         }
         self.noticed.amend = state;
-        let notice = match state {
-            AmendState::Off => None,
-            AmendState::Current => Some((MessageSeverity::Warning, copy::COMPOSER_AMEND_WARNING)),
-            AmendState::Unknown => {
-                Some((MessageSeverity::Error, copy::COMPOSER_AMEND_HEAD_UNKNOWN))
+        let notices = match state {
+            AmendState::Off => Vec::new(),
+            AmendState::Current => {
+                vec![Notice::line(MessageSeverity::Warning, copy::COMPOSER_AMEND_WARNING)]
             }
-            AmendState::Moved => Some((MessageSeverity::Error, copy::COMPOSER_AMEND_HEAD_CHANGED)),
+            AmendState::Unknown => {
+                vec![Notice::line(MessageSeverity::Error, copy::COMPOSER_AMEND_HEAD_UNKNOWN)]
+            }
+            AmendState::Moved => {
+                vec![Notice::line(MessageSeverity::Error, copy::COMPOSER_AMEND_HEAD_CHANGED)]
+            }
         };
-        self.replace_notice(AMEND_NOTICE_GROUP, MessageKind::AmendNotice, notice, cx);
+        self.sync_notices(AMEND_NOTICE_GROUP, MessageKind::AmendNotice, &notices, cx);
     }
 
     pub(super) fn report_identity(&mut self, cx: &mut Context<Self>) {
@@ -80,7 +90,11 @@ impl RepositoryView {
             return;
         }
         self.noticed.identity_missing = missing;
-        let notice = missing.then_some((MessageSeverity::Error, copy::COMPOSER_IDENTITY_MISSING));
-        self.replace_notice(IDENTITY_NOTICE_GROUP, MessageKind::IdentityNotice, notice, cx);
+        let notices = if missing {
+            vec![Notice::line(MessageSeverity::Error, copy::COMPOSER_IDENTITY_MISSING)]
+        } else {
+            Vec::new()
+        };
+        self.sync_notices(IDENTITY_NOTICE_GROUP, MessageKind::IdentityNotice, &notices, cx);
     }
 }

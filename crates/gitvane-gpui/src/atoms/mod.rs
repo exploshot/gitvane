@@ -24,7 +24,7 @@ mod tooltip;
 mod virtual_list;
 
 pub use avatar::avatar;
-pub use badge::{BadgeTone, badge, icon_badge};
+pub use badge::{BadgeTone, badge, health_dot, icon_badge};
 pub use button::{
     action_button, back_action, chevron_action, compact_button, control_button, primary_button,
     text_action,

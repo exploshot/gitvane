@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    BadgeTone, IconName, badge, icon, icon_badge, pressable, status_dot, text_tooltip,
+    BadgeTone, IconName, badge, health_dot, icon, icon_badge, pressable, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -56,13 +56,7 @@ fn status_pills(index: usize, status: TabStatus) -> Div {
                         .debug_selector(move || tab_remote_host_selector(index))
                         .child(icon_badge(IconName::Server, host, BadgeTone::Info)),
                 )
-                .child(
-                    status_dot(tone.color())
-                        .flex_none()
-                        .id(selector.clone())
-                        .debug_selector(move || selector.clone())
-                        .tooltip(text_tooltip(label)),
-                )
+                .child(health_dot(tone, label, selector))
         }
         TabStatus::Restoring => pills.child(
             div()

@@ -125,6 +125,7 @@ pub async fn reveal_window<R, F>(
     read: &R,
     known: Option<&str>,
     revision: &str,
+    pinned_sha: Option<&str>,
 ) -> Result<(String, RevealOutcome)>
 where
     R: Fn(ReadOperation) -> F,
@@ -138,7 +139,8 @@ where
         .await?
         .into_reveal_commit()?;
         let sha = revealed.sha;
-        let range = match revealed.range {
+        let unpinned = revealed.range.filter(|_| pinned_sha.is_none());
+        let range = match unpinned {
             Some(range) => range,
             None => {
                 let Some(position) = settled_position(read, &snapshot, &sha).await? else {
@@ -148,7 +150,7 @@ where
                     snapshot,
                     start: window_start(position),
                     count: REVEAL_WINDOW_ROWS,
-                    pinned_sha: None,
+                    pinned_sha: pinned_sha.map(str::to_owned),
                 })
                 .await?
                 .into_commit_range()?

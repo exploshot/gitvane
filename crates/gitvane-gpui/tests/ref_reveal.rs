@@ -534,7 +534,7 @@ fn a_reveal_against_a_cold_or_stale_index_answers_without_a_store_error() {
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
     for known in [None, Some(STALE_SNAPSHOT.to_owned())] {
         let (sha, outcome) = tokio
-            .block_on(runtime.reveal_commit(canonical.clone(), target.clone(), known))
+            .block_on(runtime.reveal_commit(canonical.clone(), target.clone(), known, None))
             .expect("a cold or stale index is not an error");
         assert_eq!(sha, target);
         assert!(matches!(outcome, RevealOutcome::Window(_)));

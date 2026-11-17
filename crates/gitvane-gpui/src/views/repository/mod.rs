@@ -137,7 +137,9 @@ mod stack;
 mod tracked;
 mod workers;
 mod worktree_inspection;
+mod write_queue;
 
+use self::write_queue::WriteQueue;
 use amend_notices::NoticedComposer;
 
 enum RepositoryState {
@@ -283,7 +285,8 @@ pub struct RepositoryView {
     diff_height: f32,
     diff_height_saved: f32,
     diff_pane_touched: bool,
-    diff_pane_save: Rc<Cell<diff_pane::DiffPaneSave>>,
+    diff_pane_save: Rc<RefCell<WriteQueue<diff_pane::DiffPaneWrite>>>,
+    pin_save: Rc<RefCell<WriteQueue<Option<String>>>>,
     diff_close_focus: FocusHandle,
     preview: DiffModel,
     preview_scroll: ScrollHandle,
@@ -473,6 +476,7 @@ impl RepositoryView {
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_pane_touched: false,
             diff_pane_save: Rc::default(),
+            pin_save: Rc::default(),
             diff_close_focus: cx.focus_handle().tab_stop(true),
             preview: DiffModel::default(),
             preview_scroll: ScrollHandle::new(),
@@ -618,13 +622,16 @@ impl RepositoryView {
                 self.load_commit_prefix(cx);
                 self.load_history_reorder(data.current_branch().map(str::to_owned), cx);
                 self.load_command_options(cx);
-                let pin_moved = self.graph.set_refs(&data.branches);
+                let pin = self.graph.set_refs(&data.branches);
+                if pin.cleared {
+                    self.persist_pin(None, cx);
+                }
                 self.graph_menu_highlight = MenuHighlight::default();
                 if let Listing::Listed(worktrees) = &data.worktrees {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
                 }
-                if pin_moved || self.reloads_graph(&data) {
+                if pin.moved || self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
                     self.restart_history(cx);
                 } else if self.selection_checks.take_deferred() {
@@ -3410,8 +3417,12 @@ impl RepositoryView {
         self.history_job_id(cx);
         let generation = self.reveal_generation;
         self.revealing = Some(revision.to_owned());
-        let revealing =
-            self.runtime.reveal_commit(self.path.clone(), revision.to_owned(), known_snapshot);
+        let revealing = self.runtime.reveal_commit(
+            self.path.clone(),
+            revision.to_owned(),
+            known_snapshot,
+            self.graph.pinned_sha().map(str::to_owned),
+        );
         let job = Rc::clone(&self.history_job);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

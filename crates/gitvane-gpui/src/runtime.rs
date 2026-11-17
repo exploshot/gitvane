@@ -1362,11 +1362,12 @@ impl RepositoryRuntime {
         path: PathBuf,
         revision: String,
         snapshot: Option<String>,
+        pinned_sha: Option<String>,
     ) -> RuntimeFuture<(String, RevealOutcome)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            reveal_window(&read, snapshot.as_deref(), &revision).await
+            reveal_window(&read, snapshot.as_deref(), &revision, pinned_sha.as_deref()).await
         })
     }
 

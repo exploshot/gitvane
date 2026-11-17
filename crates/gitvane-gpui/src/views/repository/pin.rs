@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::{AsyncApp, Context, WeakEntity};
 
 use super::{RepositoryState, RepositoryView};
@@ -27,24 +29,48 @@ impl RepositoryView {
 
     pub(super) fn pin_graph(&mut self, reference: Option<String>, cx: &mut Context<Self>) {
         self.apply_pin(reference.clone(), cx);
-        let writing = self.runtime.set_pinned_ref(self.path.clone(), reference);
+        self.persist_pin(reference, cx);
+    }
+
+    pub(super) fn persist_pin(&mut self, reference: Option<String>, cx: &mut Context<Self>) {
+        let Some(write) = self.pin_save.borrow_mut().submit(reference) else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
         let messages = self.messages.clone();
+        let save = Rc::clone(&self.pin_save);
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if let Err(error) = writing.await {
-                messages.update(cx, |messages, cx| {
-                    messages.push(copy::PINNED_REF_SAVE_FAILED, Some(error.to_string()), cx)
-                });
+            let mut write = write;
+            loop {
+                if let Err(error) = runtime.set_pinned_ref(path.clone(), write).await {
+                    messages.update(cx, |messages, cx| {
+                        messages.push(copy::PINNED_REF_SAVE_FAILED, Some(error.to_string()), cx)
+                    });
+                }
+                let next = save.borrow_mut().next();
+                match next {
+                    Some(next) => write = next,
+                    None => return,
+                }
             }
         })
         .detach();
     }
 
     fn apply_pin(&mut self, reference: Option<String>, cx: &mut Context<Self>) {
-        let branches = match &self.state {
-            RepositoryState::Ready(data) => data.branches.as_slice(),
-            _ => &[],
+        let (moved, cleared) = match &self.state {
+            RepositoryState::Ready(data) => {
+                let moved = self.graph.pin(reference, &data.branches);
+                let reconciled = self.graph.reconcile_pin(&data.branches);
+                (moved || reconciled.moved, reconciled.cleared)
+            }
+            _ => (self.graph.pin(reference, &[]), false),
         };
-        if self.graph.pin(reference, branches) {
+        if cleared {
+            self.persist_pin(None, cx);
+        }
+        if moved {
             self.scroll_anchor = self.first_visible_anchor();
             self.restart_history(cx);
         }

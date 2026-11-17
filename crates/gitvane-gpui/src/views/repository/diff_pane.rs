@@ -13,12 +13,6 @@ pub(super) struct DiffPaneWrite {
     closed: bool,
 }
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct DiffPaneSave {
-    saving: bool,
-    queued: Option<DiffPaneWrite>,
-}
-
 impl RepositoryView {
     pub(super) fn restore_diff_pane(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.pane_layout(self.path.clone());
@@ -49,12 +43,9 @@ impl RepositoryView {
         self.diff_height_saved = self.diff_height;
         let write =
             DiffPaneWrite { height: self.diff_height.round() as u32, closed: self.diff_closed };
-        let state = self.diff_pane_save.get();
-        if state.saving {
-            self.diff_pane_save.set(DiffPaneSave { queued: Some(write), ..state });
+        let Some(write) = self.diff_pane_save.borrow_mut().submit(write) else {
             return;
-        }
-        self.diff_pane_save.set(DiffPaneSave { saving: true, queued: None });
+        };
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let messages = self.messages.clone();
@@ -68,15 +59,10 @@ impl RepositoryView {
                         messages.push(copy::PANE_LAYOUT_SAVE_FAILED, Some(error.to_string()), cx)
                     });
                 }
-                match save.get().queued {
-                    Some(next) => {
-                        save.set(DiffPaneSave { saving: true, queued: None });
-                        write = next;
-                    }
-                    None => {
-                        save.set(DiffPaneSave::default());
-                        return;
-                    }
+                let next = save.borrow_mut().next();
+                match next {
+                    Some(next) => write = next,
+                    None => return,
                 }
             }
         })

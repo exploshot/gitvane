@@ -434,6 +434,7 @@ pub fn split_hit_selector(handle_id: &str) -> String {
 pub const DIFF_FOCUS_ID: &str = "diff-focus";
 pub const DIFF_CLOSE_ID: &str = "diff-close";
 pub const DIFF_EDIT_ID: &str = "diff-edit";
+pub const DIFF_READ_ONLY_ID: &str = "diff-read-only";
 pub const SOURCE_EDITOR_ID: &str = "source-editor";
 pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";
 pub const SOURCE_SAVE_ID: &str = "source-save";

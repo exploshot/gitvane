@@ -7,13 +7,13 @@ use shared_types::DiffLineOrigin;
 use crate::atoms::{
     IconButtonKind, IconName, LineDecoration, TokenHover, decorated_diff_line, diff_line,
     focus_ring, icon_button, muted_text, pressable, scrolled_rows, scrolled_top, text_action,
-    virtual_list,
+    text_tooltip, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR,
     DIFF_HUNK_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR,
-    DIFF_PINNED_SELECTOR, diff_line_id, diff_line_selector,
+    DIFF_PINNED_SELECTOR, DIFF_READ_ONLY_ID, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     DependencyInsightsModel, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, Emphasis,
@@ -221,7 +221,10 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                         text_action(DIFF_EDIT_ID, copy::SOURCE_EDIT, true, move |_, _, cx| edit(cx))
                             .into_any_element()
                     }
-                    None => muted_text(copy::SOURCE_READ_ONLY).into_any_element(),
+                    None => muted_text(copy::SOURCE_READ_ONLY)
+                        .id(DIFF_READ_ONLY_ID)
+                        .tooltip(text_tooltip(copy::SOURCE_READ_ONLY_REASON))
+                        .into_any_element(),
                 })
                 .children(model.has_expanded_context().then(|| {
                     let less = Rc::clone(props.on_less_all);

@@ -1,3 +1,5 @@
+pub const SOURCE_READ_ONLY_REASON: &str =
+    "Only the working-tree comparison of the active checkout can be edited.";
 pub const JOB_LOADING_DIFF: &str = "Loading diff";
 pub const JOB_LOADING_IMAGE: &str = "Loading image";
 pub const DIFF_LOAD_FAILED: &str = "Could not load the diff";

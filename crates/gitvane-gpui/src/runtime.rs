@@ -43,7 +43,7 @@ use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
-use shared_types::repository_insights::HistorySizeOutcome;
+use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
@@ -116,6 +116,8 @@ const CLONE_UNAVAILABLE: &str = "local clones are not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
 const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configured";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
+const GRAPH_POSITION_UNRESOLVED: &str =
+    "the selected date range has no commit at its first position";
 const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
 const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
 const ISSUE_KEY_SEPARATOR: char = '-';
@@ -1869,6 +1871,53 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::RepositoryActivity { snapshot: status.snapshot, query })
                 .await?
                 .into_repository_activity()
+        })
+    }
+
+    pub fn graph_date_map(&self, path: PathBuf, snapshot: String) -> RuntimeFuture<GraphDateMap> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::GraphDateMap { snapshot })
+                .await?
+                .into_graph_date_map()
+        })
+    }
+
+    pub fn graph_range_first_commit(
+        &self,
+        path: PathBuf,
+        snapshot: String,
+        from_timestamp: i64,
+        to_timestamp: i64,
+    ) -> RuntimeFuture<(GraphDateSelection, Option<String>)> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let selection = session
+                .read(
+                    path.clone(),
+                    ReadOperation::GraphDateSelection {
+                        snapshot: snapshot.clone(),
+                        from_timestamp,
+                        to_timestamp,
+                    },
+                )
+                .await?
+                .into_graph_date_selection()?;
+            let Some(start) = selection.first_position else {
+                return Ok((selection, None));
+            };
+            let range = session
+                .read(
+                    path,
+                    ReadOperation::CommitRange { snapshot, start, count: 1, pinned_sha: None },
+                )
+                .await?
+                .into_commit_range()?;
+            let node = range.nodes.into_iter().next().ok_or_else(|| Error::Validation {
+                reason: GRAPH_POSITION_UNRESOLVED.to_owned(),
+            })?;
+            Ok((selection, Some(node.sha)))
         })
     }
 

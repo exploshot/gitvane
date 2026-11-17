@@ -53,41 +53,42 @@ use crate::model::{
     CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect,
     DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection,
-    FileLocation, GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView,
-    GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
-    InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
-    LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    MenuHighlight, OperationAction, OperationsModel, PageEffect, PageRequest, PaletteStep,
-    PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks, SelectionGesture,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    StashPart, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, remote_host_label,
-    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, stash_part_target,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    FileLocation, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction,
+    GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind,
+    InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect,
+    LoadGate, LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction,
+    MenuChoice, MenuHighlight, OperationAction, OperationsModel, PageEffect, PageRequest,
+    PaletteStep, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks,
+    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
+    SplitSide, StackModel, StashPart, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
+    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
+    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
+    commit_prefix, remote_host_label, row_scroll_offset_px, short_oid, sidebar_sections,
+    stash_label, stash_part_target, unavailable_line, watch_start_effect, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
-    Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
-    file_selector, hunk_actions, menu_row, segmented_control, switcher_button, switcher_dropdown,
-    switcher_item_id,
+    CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
+    InsightsToggleAction, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab,
+    choice_row, dropdown_host, file_selector, hunk_actions, menu_row, segmented_control,
+    switcher_button, switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
-    AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommandPanelState, CommitAction,
-    CommitComposer, CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect,
-    CompareRun, ComposerHandlers, DependencyLens, DetailActions, DetailIntent, DiffViewer,
-    FileAction, FileContext, FocusAction, HunkAction, IntentAction, LayoutAction, LineAction,
-    MenuHandler, RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions,
-    SidebarFrame, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
-    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel, commit_composer,
-    commit_detail, commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation,
-    diff_viewer, inspector_panel, modal_frame, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, submodule_inspector, working_tree,
+    AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers, CommandPanelState,
+    CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers,
+    CommitSelect, CompareRun, ComposerHandlers, DependencyLens, DetailActions, DetailIntent,
+    DiffViewer, FileAction, FileContext, FocusAction, GraphInsightsProps, HunkAction,
+    InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler, RecoveryHandlers,
+    RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction,
+    SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
+    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
+    modal_frame, repository_recovery, repository_sidebar, repository_toolbar_actions,
+    source_editor, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -187,6 +188,7 @@ pub struct RepositoryView {
     revealing: Option<String>,
     history_job: Rc<Cell<Option<u64>>>,
     graph_query: String,
+    insights: GraphInsights,
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_members: CommitSelection,
@@ -366,6 +368,7 @@ impl RepositoryView {
             history_job: Rc::default(),
             scroll_anchor: None,
             graph_query: String::new(),
+            insights: GraphInsights::default(),
             graph_focus: cx.focus_handle(),
             graph_selected: None,
             graph_members: CommitSelection::default(),
@@ -734,6 +737,7 @@ impl RepositoryView {
             PageEffect::Retry { before: true } => self.load_before(cx),
             PageEffect::Stale | PageEffect::Abandoned => {}
         }
+        self.refresh_insights(cx);
         self.sync_history_job(cx);
         cx.notify();
     }
@@ -1194,6 +1198,69 @@ impl RepositoryView {
         if let Some(row) = self.graph.display_index(sha, &self.graph_query) {
             self.graph_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))));
         }
+    }
+
+    fn toggle_insights(&mut self, cx: &mut Context<Self>) {
+        self.insights.toggle();
+        self.refresh_insights(cx);
+        cx.notify();
+    }
+
+    fn refresh_insights(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.graph.snapshot().map(str::to_owned) else {
+            return;
+        };
+        if !self.insights.wants_load(&snapshot) {
+            return;
+        }
+        self.insights.begin_load();
+        let loading = self.runtime.graph_date_map(self.path.clone(), snapshot);
+        self.spawn_tracked(copy::JOB_GRAPH_INSIGHTS, loading, cx, |view, outcome, _| {
+            view.insights.finish_load(outcome.ok())
+        });
+    }
+
+    fn pick_insight_bin(&mut self, bin: usize, cx: &mut Context<Self>) {
+        let Some(range) = self.insights.click_bin(bin) else {
+            cx.notify();
+            return;
+        };
+        let (from, to) = match self.insights.bounds(range) {
+            Ok(bounds) => bounds,
+            Err(error) => {
+                self.insights.clear();
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::GRAPH_INSIGHTS_RANGE_INVALID, &error, cx)
+                });
+                cx.notify();
+                return;
+            }
+        };
+        let Some(snapshot) = self.insights.map().map(|map| map.snapshot.clone()) else {
+            return;
+        };
+        let locating = self.runtime.graph_range_first_commit(self.path.clone(), snapshot, from, to);
+        self.spawn_tracked(copy::JOB_REVEALING_COMMIT, locating, cx, |view, outcome, cx| {
+            match outcome {
+                Ok((_, Some(sha))) => view.scroll_to_commit(&sha, cx),
+                Ok((_, None)) => view.insights.mark_empty(true),
+                Err(_) => view.insights.clear(),
+            }
+        });
+    }
+
+    fn clear_insights(&mut self, cx: &mut Context<Self>) {
+        self.insights.clear();
+        cx.notify();
+    }
+
+    fn scroll_to_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
+        self.supersede_reveal();
+        if self.show_revealed(sha, cx) {
+            return;
+        }
+        let known_snapshot = self.graph.snapshot().map(str::to_owned);
+        self.reveal_window(sha, known_snapshot, cx);
     }
 
     fn set_centre_tab(&mut self, tab: CentreTab, cx: &mut Context<Self>) {
@@ -4055,6 +4122,30 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.copy_card_text(text, cx));
             })
         };
+        let on_insights_toggle: InsightsToggleAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_insights(cx)))
+        };
+        let on_insight_pick: BinPick = {
+            let entity = entity.clone();
+            Rc::new(move |bin: usize, cx: &mut App| {
+                entity.update(cx, |view, cx| view.pick_insight_bin(bin, cx))
+            })
+        };
+        let on_insight_clear: InsightsClear = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.clear_insights(cx)))
+        };
+        let insights = if self.graph_query.trim().is_empty() {
+            Some(GraphInsightsProps {
+                state: &self.insights,
+                on_toggle: &on_insights_toggle,
+                on_pick: &on_insight_pick,
+                on_clear: &on_insight_clear,
+            })
+        } else {
+            None
+        };
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -4075,6 +4166,7 @@ impl RepositoryView {
                 uncommitted_selected: self.selected_worktree(),
                 open_pending: self.ref_actions_pending(),
                 issue_prefixes: self.settings.issue_prefixes(),
+                insights,
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,

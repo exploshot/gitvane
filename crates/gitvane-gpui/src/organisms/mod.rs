@@ -15,6 +15,7 @@ mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;
 mod flow_library;
+mod graph_insights;
 mod history_purge;
 mod icon_rail;
 mod insights;
@@ -81,6 +82,7 @@ pub use discard_confirmation::{
     consequence_confirmation, danger_panel, discard_confirmation, modal_frame,
 };
 pub use flow_library::{flow_header_actions, flow_library};
+pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
 pub use insights::insights_panel;

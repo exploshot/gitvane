@@ -1113,6 +1113,7 @@ impl Render for GraphHost {
             card_copied: false,
             cursor: None,
             issue_prefixes: &[],
+            insights: None,
         };
         div().size_full().child(commit_graph(
             &props,

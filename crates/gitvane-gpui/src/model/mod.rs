@@ -26,6 +26,7 @@ mod form_focus;
 mod graph;
 mod graph_columns;
 mod graph_hover;
+mod graph_insights;
 mod graph_refs;
 mod graph_worktrees;
 mod history_purge;
@@ -148,6 +149,9 @@ pub use graph::{
 };
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_hover::GraphHover;
+pub use graph_insights::{
+    BinRange, GRAPH_INSIGHTS_BAR_MIN_FRACTION, GraphInsights, bar_fraction, bin_bounds,
+};
 pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
 pub use graph_worktrees::{
     WorktreeDescription, WorktreeReadout, WorktreeRowView, describe_worktree, middle_ellipsis,

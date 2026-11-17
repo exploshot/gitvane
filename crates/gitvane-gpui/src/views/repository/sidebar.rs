@@ -1,19 +1,22 @@
 use std::rc::Rc;
 
-use gpui::{App, Context, Pixels, Point};
+use gpui::{App, Context, KeyDownEvent, Pixels, Point, point, px};
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    ManagementAction, ManagementModel, ManagementRefusal, StashDropStep, stash_index,
+    ManagementAction, ManagementModel, ManagementRefusal, SidebarKey, SidebarStep, SidebarStop,
+    SidebarTarget, StashDropStep, sidebar_sections, sidebar_stops, stash_index,
 };
 use crate::organisms::{
     BranchDropHandler, FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler,
-    StashDropHandler, ToggleFolder,
+    SidebarKeyHandler, StashDropHandler, ToggleFolder,
 };
+use crate::theme;
 
 pub(super) struct SidebarHandlers {
     pub toggle_folder: ToggleFolder,
+    pub on_key: SidebarKeyHandler,
     pub fetch_remote: FetchRemote,
     pub row_action: RowAction,
     pub stash_drop: StashDropHandler,
@@ -27,6 +30,12 @@ impl RepositoryView {
     pub(super) fn sidebar_handlers(&self, cx: &mut Context<Self>) -> SidebarHandlers {
         let entity = cx.entity();
         SidebarHandlers {
+            on_key: Rc::new({
+                let entity = entity.clone();
+                move |event: &KeyDownEvent, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.sidebar_key(event, cx))
+                }
+            }),
             toggle_folder: Rc::new({
                 let entity = entity.clone();
                 move |key: &str, cx: &mut App| {
@@ -144,5 +153,47 @@ impl RepositoryView {
             self.collapsed_folders.insert(key.to_owned());
         }
         cx.notify();
+    }
+
+    fn sidebar_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let (Some(key), RepositoryState::Ready(data)) =
+            (SidebarKey::of(&event.keystroke), &self.state)
+        else {
+            return;
+        };
+        let sections = sidebar_sections(data, &self.filter);
+        let stops = sidebar_stops(&sections, &self.section_states, &self.collapsed_folders);
+        match self.sidebar_focus.press(key, &stops) {
+            Some(SidebarStep::Moved(stop)) => self.reveal_sidebar_stop(&stop),
+            Some(SidebarStep::Toggle(SidebarTarget::Section(kind))) => {
+                self.toggle_section(kind, cx)
+            }
+            Some(SidebarStep::Toggle(SidebarTarget::Folder(folder))) => {
+                self.toggle_folder(&folder, cx)
+            }
+            Some(SidebarStep::Open(SidebarTarget::Row(id))) => self.select(&id, cx),
+            Some(SidebarStep::Toggle(SidebarTarget::Row(_)))
+            | Some(SidebarStep::Open(SidebarTarget::Section(_) | SidebarTarget::Folder(_)))
+            | None => {}
+        }
+        cx.notify();
+    }
+
+    fn reveal_sidebar_stop(&self, stop: &SidebarStop) {
+        if stop.rows_above == 0 {
+            self.sidebar_scroll.scroll_to_item(stop.section);
+            return;
+        }
+        let Some(section) = self.sidebar_scroll.bounds_for_item(stop.section) else {
+            return;
+        };
+        let viewport = self.sidebar_scroll.bounds();
+        let top = f32::from(section.origin.y) + stop.rows_above as f32 * theme::REF_ROW_HEIGHT_PX;
+        let bottom = top + theme::REF_ROW_HEIGHT_PX;
+        let above = f32::from(viewport.origin.y) - top;
+        let below = bottom - f32::from(viewport.origin.y + viewport.size.height);
+        let shift = if above > 0.0 { above } else { -below.max(0.0) };
+        let offset = self.sidebar_scroll.offset();
+        self.sidebar_scroll.set_offset(point(offset.x, offset.y + px(shift)));
     }
 }

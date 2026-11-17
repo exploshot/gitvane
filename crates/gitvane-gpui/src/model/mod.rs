@@ -63,6 +63,7 @@ mod selection_check;
 mod settings;
 mod shell_chrome;
 mod shell_entries;
+mod sidebar_focus;
 mod source_dialog;
 mod source_edit;
 mod stack;
@@ -223,7 +224,7 @@ pub use rebase::{
     BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebaseRow, StepMove,
     action_label, short_oid,
 };
-pub use ref_folders::{RefEntry, RefFolder, fold_rows, folder_scope};
+pub use ref_folders::{RefEntry, RefFolder, fold_rows, folder_scope, group_entries};
 pub use release::{RELEASE_MINIMUM_TAGS, ReleaseAction, ReleaseEnd, ReleaseModel, ReleaseRefusal};
 pub use remote_host::{RemoteHostState, RemoteHostView, remote_host_section};
 pub use remote_workers::{
@@ -270,6 +271,9 @@ pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, ShellHistory, TabStatus, WindowControlAction,
 };
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
+pub use sidebar_focus::{
+    SidebarFocus, SidebarKey, SidebarStep, SidebarStop, SidebarTarget, sidebar_stops,
+};
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
     clone_directory_name, cloned_remote_uri,

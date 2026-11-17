@@ -105,8 +105,9 @@ pub enum ContextTarget {
         current: bool,
     },
     Header {
-        name: String,
         tags: Option<usize>,
+        submodules_loading: bool,
+        managing_worktrees: bool,
     },
 }
 
@@ -592,6 +593,12 @@ fn blocked(
             Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
             None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
         },
+        (ContextTarget::Header { submodules_loading, .. }, C::RefreshSubmodules) => {
+            needs(!*submodules_loading, copy::MENU_REASON_SUBMODULES_LOADING)
+        }
+        (ContextTarget::Header { managing_worktrees, .. }, C::ManageWorktrees) => {
+            needs(!*managing_worktrees, copy::MENU_REASON_WORKTREES_OPEN)
+        }
         (
             ContextTarget::Worktree { current, locked, has_branch, .. },
             C::RemoveWorktree | C::RemoveWorktreeWithBranch,
@@ -1045,8 +1052,8 @@ fn is_merge(target: &ContextTarget) -> bool {
     matches!(target, ContextTarget::Commit { parent_labels, .. } if parent_labels.len() > MERGE_PARENT_COUNT)
 }
 
-fn subject(target: &ContextTarget) -> String {
-    match target {
+fn subject(target: &ContextTarget) -> Option<String> {
+    Some(match target {
         ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch) => branch.name.clone(),
         ContextTarget::Tag(name) => name.clone(),
         ContextTarget::Stash(entry) => entry.message.clone(),
@@ -1057,8 +1064,8 @@ fn subject(target: &ContextTarget) -> String {
         | ContextTarget::File { path, .. }
         | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
-        ContextTarget::Header { name, .. } => name.clone(),
-    }
+        ContextTarget::Header { .. } => return None,
+    })
 }
 
 impl ContextMenu {
@@ -1128,9 +1135,9 @@ impl ContextMenu {
         let confirm = open.confirm?;
         let subject = match (confirm.command, is_merge(&open.target)) {
             (ContextCommand::Revert, true) => {
-                copy::confirm_mainline_subject(&subject(&open.target), confirm.mainline)
+                copy::confirm_mainline_subject(&subject(&open.target)?, confirm.mainline)
             }
-            _ => subject(&open.target),
+            _ => subject(&open.target)?,
         };
         Some(ManagementConfirmation {
             title: confirm.command.label(),

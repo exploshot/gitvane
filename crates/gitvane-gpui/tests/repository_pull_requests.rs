@@ -296,7 +296,7 @@ fn non_positive_provider_numbers_are_rejected() {
         let mut model = RepositoryPullRequestsModel::default();
         let generation = model.begin_load();
         assert!(model.apply_loaded(generation, &loaded, NOW).is_err());
-        assert_eq!(model.body(), Some(&RepositoryPullRequestsBody::Loading));
+        assert!(model.body().is_none());
         checked += 1;
     }
     assert!(checked > 0);
@@ -345,12 +345,27 @@ fn closing_drops_a_load_that_was_started_before_and_its_failure() {
     let generation = model.begin_load();
     model.close();
     model.apply_loaded(generation, &linked(true, true), NOW).expect("stale load is dropped");
-    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Loading)));
+    assert!(model.body().is_none());
     assert!(!model.fail_load(generation));
-    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Loading)));
+    assert!(model.body().is_none());
     let current = model.begin_load();
     assert!(model.fail_load(current));
     assert!(model.body().is_none());
+}
+
+#[test]
+fn a_reload_keeps_the_loaded_rows_and_a_failed_reload_does_too() {
+    let mut model = RepositoryPullRequestsModel::default();
+    assert!(model.body().is_none());
+    load(&mut model, &linked(false, false));
+    let generation = model.begin_load();
+    assert!(
+        matches!(model.body(), Some(RepositoryPullRequestsBody::Linked(view)) if !view.rows.is_empty())
+    );
+    assert!(model.fail_load(generation));
+    assert!(
+        matches!(model.body(), Some(RepositoryPullRequestsBody::Linked(view)) if !view.rows.is_empty())
+    );
 }
 
 #[test]

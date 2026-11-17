@@ -288,7 +288,6 @@ fn has_more(page: &PrPageResponse) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryPullRequestsBody {
-    Loading,
     Notice { line: &'static str, detail: Option<String> },
     Local(Vec<LocalRowView>),
     Linked(LinkedView),
@@ -457,7 +456,6 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn begin_load(&mut self) -> u64 {
-        self.body = Some(RepositoryPullRequestsBody::Loading);
         self.repository = None;
         self.sync_wanted = false;
         self.deselect();
@@ -527,7 +525,6 @@ impl RepositoryPullRequestsModel {
     pub fn fail_load(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         if admitted {
-            self.body = None;
             self.retain_selection();
         }
         admitted

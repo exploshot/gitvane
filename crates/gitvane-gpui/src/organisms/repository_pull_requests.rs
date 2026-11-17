@@ -345,6 +345,14 @@ fn linked(
         .children(selected.and_then(|number| view.row(number)).map(|row| aside(row, on_action)))
 }
 
+fn unloaded(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
+    div().flex().flex_col().gap_1().child(filter_toolbar(filter, on_action)).child(empty_state(
+        copy::REPO_PR_EMPTY,
+        None,
+        REPO_PR_NOTICE_SELECTOR,
+    ))
+}
+
 fn body_content(
     body: &RepositoryPullRequestsBody,
     selected: Option<u64>,
@@ -354,7 +362,6 @@ fn body_content(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     match body {
-        RepositoryPullRequestsBody::Loading => div(),
         RepositoryPullRequestsBody::Notice { line, detail } => div()
             .child(empty_state(line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
@@ -430,16 +437,17 @@ pub fn repository_pull_requests_panel(
                         })),
                 ),
         )
-        .children(view.body.map(|body| {
-            body_content(
+        .child(match view.body {
+            Some(body) => body_content(
                 body,
                 view.selected,
                 view.local_form,
                 view.filter,
                 &view.branches,
                 on_action,
-            )
-        }))
+            ),
+            None => unloaded(view.filter, on_action),
+        })
         .children(view.selected.and(view.ci).map(|ci| ci_insights_panel(ci, on_action)))
         .children(view.preview.map(|preview| pr_preview_panel(preview, on_action)))
 }

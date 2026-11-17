@@ -19,6 +19,7 @@ use super::{IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RepositorySurface};
 use crate::copy;
 use crate::element_ids as ids;
 use crate::shortcuts::{STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
+use ContextCommand as C;
 
 const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
@@ -398,35 +399,8 @@ pub enum ContextEffect {
     Management(ManagementAction),
 }
 
-fn item(command: ContextCommand, enabled: bool) -> ContextItem {
-    ContextItem { command, enabled, reason: None, separated: false }
-}
-
-fn gated(command: ContextCommand, reason: Option<&'static str>) -> ContextItem {
-    ContextItem { command, enabled: reason.is_none(), reason, separated: false }
-}
-
 fn needs(condition: bool, reason: &'static str) -> Option<&'static str> {
     (!condition).then_some(reason)
-}
-
-fn split(item: ContextItem) -> ContextItem {
-    ContextItem { separated: true, ..item }
-}
-
-fn tip_items(headed: Option<&'static str>) -> Vec<ContextItem> {
-    use ContextCommand as C;
-    vec![
-        split(item(C::CreateBranch, true)),
-        item(C::CreateWorktree, true),
-        gated(C::ResetSoft, headed),
-        gated(C::ResetMixed, headed),
-        gated(C::ResetHard, headed),
-        split(item(C::CreateTag, true)),
-        item(C::CreateAnnotatedTag, true),
-        split(item(C::CopyName, true)),
-        item(C::CopySha, true),
-    ]
 }
 
 fn headed(head: Option<&BranchRef>) -> Option<&'static str> {
@@ -456,9 +430,7 @@ impl CommitGating<'_> {
     }
 
     fn reason(&self, command: ContextCommand) -> Option<&'static str> {
-        use ContextCommand as C;
         match command {
-            C::ResetSoft | C::ResetMixed | C::ResetHard => self.headed(),
             C::EditMessage => self.rewritable().or(self
                 .inspection
                 .check(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
@@ -478,118 +450,147 @@ impl CommitGating<'_> {
     }
 }
 
-pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
-    use ContextCommand as C;
+type Group = &'static [ContextCommand];
+
+const TIP_GROUPS: &[Group] = &[
+    &[C::CreateBranch, C::CreateWorktree, C::ResetSoft, C::ResetMixed, C::ResetHard],
+    &[C::CreateTag, C::CreateAnnotatedTag],
+    &[C::CopyName, C::CopySha],
+];
+const BRANCH_GROUPS: &[Group] = &[
+    &[C::Checkout, C::Merge, C::Rebase],
+    &[C::Rename, C::Delete, C::SetUpstream],
+    &[C::Push, C::Pull],
+];
+const REMOTE_GROUPS: &[Group] = &[&[C::Checkout, C::StartPullRequest]];
+const COMMIT_GROUPS: &[Group] = &[
+    &[C::SelectCommit, C::CopySha],
+    &[
+        C::CreateBranch,
+        C::CheckoutCommit,
+        C::CreateWorktree,
+        C::ResetSoft,
+        C::ResetMixed,
+        C::ResetHard,
+    ],
+    &[
+        C::EditMessage,
+        C::CherryPick,
+        C::Revert,
+        C::DropCommit,
+        C::MoveDown,
+        C::RebaseFromHere,
+        C::StartPullRequest,
+        C::ApplyPatch,
+        C::PastePatch,
+        C::CreatePatch,
+    ],
+    &[C::CompareWorkdir, C::CreateTag, C::CreateAnnotatedTag],
+];
+const WORKING_FILE_GROUPS: &[Group] = &[
+    &[C::OpenDiff, C::CopyPath, C::PurgeHistory, C::StageFile, C::UnstageFile],
+    &[C::IgnoreFile, C::OpenDefault, C::RevealFile],
+];
+const WORKTREE_GROUPS: &[Group] = &[
+    &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree],
+    &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
+    &[C::LockWorktree, C::UnlockWorktree],
+];
+
+fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
     match target {
-        ContextTarget::Branch(branch, rebase) => {
-            let elsewhere = needs(!branch.is_head, copy::MENU_REASON_CURRENT_BRANCH);
-            let headed = headed(head);
+        ContextTarget::Branch(..) => &[BRANCH_GROUPS, TIP_GROUPS],
+        ContextTarget::Remote(_) => &[REMOTE_GROUPS, TIP_GROUPS],
+        ContextTarget::Tag(_) => &[&[&[C::DeleteTag], &[C::CopyName]]],
+        ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
+        ContextTarget::File { .. } => &[&[&[C::OpenDiff, C::CopyPath]]],
+        ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
+        ContextTarget::Commit { .. } => &[COMMIT_GROUPS],
+        ContextTarget::WorkingFile { .. } => &[WORKING_FILE_GROUPS],
+        ContextTarget::Header { .. } => {
+            &[&[&[C::OpenSettings, C::OpenRelease, C::ManageWorktrees, C::RefreshSubmodules]]]
+        }
+        ContextTarget::Worktree { .. } => &[WORKTREE_GROUPS],
+    }
+}
+
+fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
+    match (target, command) {
+        (ContextTarget::WorkingFile { group, .. }, C::StageFile) => *group == WorkingGroup::Staged,
+        (ContextTarget::WorkingFile { group, .. }, C::UnstageFile) => {
+            *group != WorkingGroup::Staged
+        }
+        (ContextTarget::WorkingFile { group, .. }, C::IgnoreFile) => !group.edits_source(),
+        (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
+        (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
+        _ => false,
+    }
+}
+
+fn blocked(
+    target: &ContextTarget,
+    command: ContextCommand,
+    head: Option<&BranchRef>,
+) -> Option<&'static str> {
+    match (target, command) {
+        (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => headed(head),
+        (ContextTarget::Branch(branch, rebase), C::Checkout | C::Delete | C::Merge | C::Rebase) => {
             let replayable = rebase.check(|availability| match availability {
                 RebaseAvailability::Available => None,
                 RebaseAvailability::BlockedByMergeCommit { .. } => {
                     Some(copy::MENU_REASON_MERGE_IN_RANGE)
                 }
             });
-            let current = needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH);
-            vec![
-                gated(C::Checkout, elsewhere),
-                gated(C::Merge, elsewhere.or(headed)),
-                gated(C::Rebase, elsewhere.or(headed).or(replayable)),
-                split(item(C::Rename, true)),
-                gated(C::Delete, elsewhere),
-                item(C::SetUpstream, true),
-                split(gated(C::Push, current)),
-                gated(C::Pull, current),
-            ]
-            .into_iter()
-            .chain(tip_items(headed))
-            .collect()
-        }
-        ContextTarget::Remote(_) => [item(C::Checkout, true), item(C::StartPullRequest, true)]
-            .into_iter()
-            .chain(tip_items(headed(head)))
-            .collect(),
-        ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), split(item(C::CopyName, true))],
-        ContextTarget::Stash(_) => {
-            vec![item(C::ApplyStash, true), item(C::PopStash, true), item(C::DropStash, true)]
-        }
-        ContextTarget::File { .. } => vec![item(C::OpenDiff, true), item(C::CopyPath, true)],
-        ContextTarget::Issue(_) => {
-            vec![item(C::OpenIssue, true), item(C::StartWork, true), split(item(C::CopyKey, true))]
-        }
-        ContextTarget::Commit { parent_labels, inspection, remote_branch, .. } => {
-            let gating = CommitGating { parents: parent_labels.len(), head, inspection };
-            let gate = |command| gated(command, gating.reason(command));
-            vec![
-                item(C::SelectCommit, true),
-                item(C::CopySha, true),
-                split(item(C::CreateBranch, true)),
-                item(C::CheckoutCommit, true),
-                item(C::CreateWorktree, true),
-                gate(C::ResetSoft),
-                gate(C::ResetMixed),
-                gate(C::ResetHard),
-                split(gate(C::EditMessage)),
-                gate(C::CherryPick),
-                gate(C::Revert),
-                gate(C::DropCommit),
-                gate(C::MoveDown),
-                gate(C::RebaseFromHere),
-                gated(
-                    C::StartPullRequest,
-                    needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH),
-                ),
-                item(C::ApplyPatch, true),
-                item(C::PastePatch, true),
-                item(C::CreatePatch, true),
-                split(item(C::CompareWorkdir, true)),
-                item(C::CreateTag, true),
-                item(C::CreateAnnotatedTag, true),
-            ]
-        }
-        ContextTarget::WorkingFile { group, .. } => {
-            let stage = if *group == WorkingGroup::Staged { C::UnstageFile } else { C::StageFile };
-            let ignorable = group.edits_source();
-            let open_default = ContextItem { separated: !ignorable, ..item(C::OpenDefault, true) };
-            [
-                item(C::OpenDiff, true),
-                item(C::CopyPath, true),
-                item(C::PurgeHistory, true),
-                item(stage, true),
-            ]
-            .into_iter()
-            .chain(ignorable.then(|| split(item(C::IgnoreFile, true))))
-            .chain([open_default, item(C::RevealFile, true)])
-            .collect()
-        }
-        ContextTarget::Header { tags, .. } => {
-            let release = match tags {
-                Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
-                None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
+            let integration = match command {
+                C::Merge => headed(head),
+                C::Rebase => headed(head).or(replayable),
+                _ => None,
             };
-            vec![
-                item(C::OpenSettings, true),
-                gated(C::OpenRelease, release),
-                item(C::ManageWorktrees, true),
-                item(C::RefreshSubmodules, true),
-            ]
+            needs(!branch.is_head, copy::MENU_REASON_CURRENT_BRANCH).or(integration)
         }
-        ContextTarget::Worktree { has_branch, locked, current, .. } => {
-            let removable = needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL);
-            let lock = if *locked { C::UnlockWorktree } else { C::LockWorktree };
-            vec![
-                item(C::InspectWorktree, true),
-                item(C::OpenWorktreeTab, true),
-                item(C::CompareWorktree, true),
-                split(gated(C::RemoveWorktree, removable)),
-                gated(
-                    C::RemoveWorktreeWithBranch,
-                    removable.or(needs(*has_branch, copy::MENU_REASON_WORKTREE_NO_BRANCH)),
-                ),
-                split(item(lock, true)),
-            ]
+        (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
+            needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
         }
+        (ContextTarget::Commit { remote_branch, .. }, C::StartPullRequest) => {
+            needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH)
+        }
+        (ContextTarget::Commit { parent_labels, inspection, .. }, _) => {
+            CommitGating { parents: parent_labels.len(), head, inspection }.reason(command)
+        }
+        (ContextTarget::Header { tags, .. }, C::OpenRelease) => match tags {
+            Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
+            None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
+        },
+        (
+            ContextTarget::Worktree { current, locked, has_branch, .. },
+            C::RemoveWorktree | C::RemoveWorktreeWithBranch,
+        ) => needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL).or(needs(
+            *has_branch || command == C::RemoveWorktree,
+            copy::MENU_REASON_WORKTREE_NO_BRANCH,
+        )),
+        _ => None,
     }
+}
+
+pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
+    layout(target)
+        .iter()
+        .flat_map(|part| part.iter())
+        .enumerate()
+        .flat_map(|(group, commands)| {
+            commands.iter().filter(|command| !hidden(target, **command)).enumerate().map(
+                move |(position, command)| {
+                    let reason = blocked(target, *command, head);
+                    ContextItem {
+                        command: *command,
+                        enabled: reason.is_none(),
+                        reason,
+                        separated: group > 0 && position == 0,
+                    }
+                },
+            )
+        })
+        .collect()
 }
 
 pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
@@ -659,7 +660,6 @@ fn effect_on_mainline(
     head: Option<&BranchRef>,
     mainline: u32,
 ) -> Result<ContextEffect, OperationRefusal> {
-    use ContextCommand as C;
     match (target, command) {
         (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch), C::Checkout) => plan(
             command,
@@ -871,7 +871,6 @@ pub fn submit(
     command: ContextCommand,
     answers: &[String],
 ) -> Result<ContextEffect, OperationRefusal> {
-    use ContextCommand as C;
     if command == C::PastePatch {
         return answers
             .first()

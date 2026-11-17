@@ -101,7 +101,7 @@ fn every_status_has_its_own_headline() {
         copy::DEPENDENCY_STATUS_UNSUPPORTED,
         copy::DEPENDENCY_STATUS_STALE,
         copy::DEPENDENCY_STATUS_OFFLINE,
-        copy::DEPENDENCY_STATUS_FAILED,
+        copy::DEPENDENCY_FAILED,
         copy::DEPENDENCY_STATUS_ABSENT,
     ];
     expected.sort_unstable();

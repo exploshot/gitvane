@@ -94,7 +94,7 @@ fn sign_in_panel(
         .flex()
         .flex_col()
         .gap_2()
-        .child(section_title(copy::ACCOUNT_SIGN_IN_TITLE))
+        .child(section_title(copy::MODEL_ACTION_SIGN_IN))
         .child(muted_text(copy::ACCOUNT_SIGN_IN_HELP));
     let Some(status) = status else {
         let note = choices
@@ -158,7 +158,7 @@ fn sign_in_panel(
         .children(expires)
         .child(div().flex().gap_3().children(copy_code).children(verification).child(text_action(
             ACCOUNT_SIGN_IN_CANCEL_ID,
-            copy::ACCOUNT_SIGN_IN_CANCEL,
+            copy::MODEL_ACTION_CANCEL,
             true,
             action_click(on_action, AccountAction::CancelSignIn),
         )))

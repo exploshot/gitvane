@@ -90,7 +90,7 @@ fn worktree_rows_offer_removal_except_locked() {
     model.set_leases(Listing::Listed(Vec::new()));
     let rows = rows(model.body(&[]));
     assert_eq!(rows.len(), EXPECTED_WORKTREES);
-    assert_eq!(rows[0].actions[0].1, copy::WORKTREE_REMOVE);
+    assert_eq!(rows[0].actions[0].1, copy::ACTION_REMOVE);
     assert_eq!(
         rows[1].actions,
         vec![

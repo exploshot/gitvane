@@ -20,46 +20,36 @@ const PULL_SCHEDULER_JOB: &str = "repository-pull";
 impl RepositoryView {
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.command_options(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_COMMAND_OPTIONS, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(options) => {
-                        view.commands.set_options(options);
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        view.report_command_error(copy::COMMAND_OPTIONS_LOAD_FAILED, &error, cx)
-                    }
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(
+            copy::JOB_LOADING_COMMAND_OPTIONS,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(options) => {
+                    view.commands.set_options(options);
+                    cx.notify();
+                }
+                Err(error) => {
+                    view.report_command_error(copy::COMMAND_OPTIONS_LOAD_FAILED, &error, cx)
+                }
+            },
+        );
     }
 
     fn reload_remotes(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.load_remotes(self.path.clone());
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_REMOTES, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(remotes) => {
-                        view.management.set_remotes(remotes.clone());
-                        if let RepositoryState::Ready(data) = &mut view.state {
-                            data.remotes = remotes;
-                        }
-                        cx.notify();
+        self.spawn_tracked(copy::JOB_LOADING_REMOTES, loading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(remotes) => {
+                    view.management.set_remotes(remotes.clone());
+                    if let RepositoryState::Ready(data) = &mut view.state {
+                        data.remotes = remotes;
                     }
-                    Err(error) => view.report_command_error(copy::REMOTES_LOAD_FAILED, &error, cx),
-                });
+                    cx.notify();
+                }
+                Err(error) => view.report_command_error(copy::REMOTES_LOAD_FAILED, &error, cx),
             }
-        })
-        .detach();
+        });
     }
 
     fn command_context(&self) -> Option<(Vec<RemoteEntry>, Option<String>)> {

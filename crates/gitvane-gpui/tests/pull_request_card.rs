@@ -1,10 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
 use gitvane_core::dashboard_pull_requests::{
     DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestCounts,
     DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
-    DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
+    DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
 };
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;

@@ -78,7 +78,6 @@ pub const BLOCK_MERGE_COMMIT: &str = "The range contains a merge commit";
 pub const BLOCK_REBASE_LIMIT: &str = "Too many commits to rebase";
 
 pub const SESSIONS_TITLE: &str = "Recovered integrations";
-pub const SESSION_RESUME: &str = "Resume";
 pub const RECOVERIES_TITLE: &str = "Paused rebases";
 pub const SESSION_UNAVAILABLE: &str = "Worktree unavailable";
 

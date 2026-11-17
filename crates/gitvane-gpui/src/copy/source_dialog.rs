@@ -10,7 +10,6 @@ pub const CLONE_DESTINATION: &str = "Destination path";
 pub const CLONE_DESTINATION_PLACEHOLDER: &str = "/path/to/repo";
 pub const CLONE_BROWSE: &str = "Browse…";
 pub const CLONE_BROWSE_PROMPT: &str = "Choose clone location";
-pub const CLONE_START: &str = "Clone";
 pub const CLONE_TARGET_LOCAL: &str = "Local";
 pub const CLONE_TARGET_REMOTE: &str = "Remote";
 pub const CLONE_REMOTE_NO_SESSION: &str = "Connect to a remote host to clone on it.";

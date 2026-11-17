@@ -27,7 +27,6 @@ pub const MODEL_WAITING: &str = "Waiting for browser sign-in";
 pub const MODEL_SIGNING_IN: &str = "Signing in";
 pub const MODEL_CLI_FOUND: &str = "CLI found";
 pub const MODEL_CLI_MISSING: &str = "CLI not found";
-pub const MODEL_DISABLED: &str = "Disabled";
 pub const MODEL_RUNNING: &str = "running";
 pub const MODEL_COOLING: &str = "Cooling down until";
 pub const MODEL_COOLING_ESTIMATED: &str = "estimated";

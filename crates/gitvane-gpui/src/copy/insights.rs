@@ -1,3 +1,5 @@
+use super::DETAIL_SEPARATOR;
+
 pub const JOB_LOADING_INSIGHTS: &str = "Loading repository insights";
 pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
 pub const INSIGHTS_OPEN: &str = "Insights";
@@ -44,14 +46,13 @@ pub const INSIGHTS_SELECTED_WEEKDAY_LEAD: &str = " \u{b7} ";
 pub const INSIGHTS_SELECTED_HOUR_SUFFIX: &str = ":00";
 pub const INSIGHTS_LINES_ADDED_SIGN: &str = "+";
 pub const INSIGHTS_LINES_DELETED_SIGN: &str = "-";
-pub const INSIGHTS_AUTHOR_SEPARATOR: &str = " \u{b7} ";
 
 pub fn insights_volume_summary(count: &str) -> String {
     format!("{count} commits in this range")
 }
 
 pub fn insights_churn_summary(added: &str, deleted: &str) -> String {
-    format!("{added} added{INSIGHTS_AUTHOR_SEPARATOR}{deleted} deleted")
+    format!("{added} added{DETAIL_SEPARATOR}{deleted} deleted")
 }
 
 pub fn insights_day_tooltip(day: &str, count: &str) -> String {
@@ -68,7 +69,7 @@ pub fn insights_selected_slot(weekday: &str, hour: u8) -> String {
 
 pub fn insights_byline(author: &str, date: Option<&str>) -> String {
     match date {
-        Some(date) => format!("{author}{INSIGHTS_AUTHOR_SEPARATOR}{date}"),
+        Some(date) => format!("{author}{DETAIL_SEPARATOR}{date}"),
         None => author.to_owned(),
     }
 }

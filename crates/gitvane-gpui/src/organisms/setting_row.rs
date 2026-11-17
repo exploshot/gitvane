@@ -150,14 +150,12 @@ fn number_control(
 }
 
 fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
-    div().flex().items_center().gap_2().child(muted_text(copy::SETTINGS_NOT_SET)).child(
-        text_action(
-            setting_control_id(key, copy::SETTINGS_ENABLE),
-            copy::SETTINGS_ENABLE,
-            true,
-            set_click(&handlers.edit, key, SettingValue::Toggle(true)),
-        ),
-    )
+    div().flex().items_center().gap_2().child(muted_text(copy::VALUE_UNSET)).child(text_action(
+        setting_control_id(key, copy::ACTION_ENABLE),
+        copy::ACTION_ENABLE,
+        true,
+        set_click(&handlers.edit, key, SettingValue::Toggle(true)),
+    ))
 }
 
 fn control(
@@ -170,7 +168,7 @@ fn control(
     let enabled = setting_enabled(key, state.agent_status);
     match display {
         SettingDisplay::Toggle(on) => div().child(toggle(
-            setting_control_id(key, copy::SETTINGS_ENABLE),
+            setting_control_id(key, copy::ACTION_ENABLE),
             *on,
             true,
             set_click(&handlers.edit, key, SettingValue::Toggle(!on)),
@@ -183,8 +181,9 @@ fn control(
             number_control(key, *value, *bounds, editing, enabled, handlers)
         }
         SettingDisplay::Text(current) => editable_field(key, current, editing, true, handlers),
-        SettingDisplay::UnsetText => editable_field(key, "", editing, true, handlers)
-            .child(muted_text(copy::SETTINGS_NOT_SET)),
+        SettingDisplay::UnsetText => {
+            editable_field(key, "", editing, true, handlers).child(muted_text(copy::VALUE_UNSET))
+        }
         SettingDisplay::Bindings(_) => {
             shortcut_editor(state.shortcuts, state.recording, &handlers.shortcut)
         }

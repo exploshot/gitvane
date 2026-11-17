@@ -85,6 +85,6 @@ pub fn commit_hash(props: &CommitHash) -> Div {
             div()
                 .debug_selector(|| DETAIL_HASH_COPIED_SELECTOR.to_owned())
                 .text_color(rgb(palette.success))
-                .child(copy::HASH_COPIED)
+                .child(copy::COMMIT_CARD_COPIED)
         }))
 }

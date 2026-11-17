@@ -134,7 +134,7 @@ pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyS
             (copy::DEPENDENCY_STATUS_OFFLINE, BadgeTone::Neutral, IconName::Globe)
         }
         Some(DependencyInsightStatus::Failed) => {
-            (copy::DEPENDENCY_STATUS_FAILED, BadgeTone::Danger, IconName::CircleX)
+            (copy::DEPENDENCY_FAILED, BadgeTone::Danger, IconName::CircleX)
         }
         None => (copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral, IconName::FileMinus),
     };

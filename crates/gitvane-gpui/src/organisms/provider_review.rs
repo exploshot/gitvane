@@ -86,7 +86,7 @@ fn header(props: &ReviewWorkspace<'_>, header: &ReviewHeader, on_action: &Review
                 .items_center()
                 .gap_2()
                 .child(badge(header.state, header.state_tone))
-                .children(header.draft.then(|| badge(copy::REVIEW_DRAFT, BadgeTone::Neutral)))
+                .children(header.draft.then(|| badge(copy::PR_DRAFT, BadgeTone::Neutral)))
                 .children(header.from_fork.then(|| badge(copy::REVIEW_FORK, BadgeTone::Neutral)))
                 .child(muted_text(SharedString::from(copy::review_author(&header.author))))
                 .child(muted_text(SharedString::from(copy::repo_pr_branches(

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div};
 use shared_types::history_purge::{PurgeManifest, PurgeReport};
 use shared_types::repository_insights::HistorySizeReport;
 
@@ -18,7 +18,7 @@ use crate::element_ids::{
 use crate::model::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeStep, PurgeTarget, SizeAudit, short_oid,
 };
-use crate::molecules::{muted_row, option_row};
+use crate::molecules::{muted_row, option_row, panel_frame};
 use crate::theme;
 
 pub type PurgeHandler = ActionHandler<PurgeAction>;
@@ -411,16 +411,8 @@ pub fn history_purge_panel(
         (PurgeStep::Result, _, Some(report)) => result_step(model, report, on_action),
         _ => select_step(model, on_action),
     };
-    div()
+    panel_frame(PURGE_PANEL_SELECTOR)
         .id(PURGE_PANEL_SELECTOR)
-        .debug_selector(|| PURGE_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
         .child(
             div()
                 .flex()

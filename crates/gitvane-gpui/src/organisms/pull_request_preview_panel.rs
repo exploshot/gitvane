@@ -30,7 +30,7 @@ fn control(
 }
 
 pub fn pr_preview_panel(view: &PreviewPanelView, on_action: &RepositoryPullRequestsHandler) -> Div {
-    let start_label = if view.retry { copy::PREVIEW_RETRY } else { copy::PREVIEW_START };
+    let start_label = if view.retry { copy::MANAGED_RETRY } else { copy::PREVIEW_START };
     let title = SharedString::from(format!("{}{}", copy::PREVIEW_TITLE_PREFIX, view.number));
     let dropped = (view.dropped_log_bytes > 0)
         .then(|| format!("{}{}", copy::PREVIEW_DROPPED_LOG_PREFIX, view.dropped_log_bytes));

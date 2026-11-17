@@ -9,7 +9,6 @@ pub const FLOW_NAME_PLACEHOLDER: &str = "Flow name";
 pub const FLOWS_IMPORT_TEXT_LABEL: &str = "Flow YAML";
 pub const FLOWS_IMPORT_TEXT_PLACEHOLDER: &str = "Paste flow YAML";
 pub const FLOWS_IMPORT_FILE: &str = "Choose file";
-pub const FLOWS_BACK: &str = "Flows";
 pub const FLOW_CREATE: &str = "Create";
 pub const FLOWS_IMPORT_PROMPT: &str = "Import flow";
 pub const FLOWS_PICK_FAILED: &str = "File picker unavailable";

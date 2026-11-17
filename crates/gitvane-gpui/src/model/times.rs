@@ -59,7 +59,7 @@ where
 }
 
 pub fn local_label(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local).format(copy::REPO_SETTINGS_GRANT_DATE_FORMAT).to_string()
+    at.with_timezone(&Local).format(copy::FETCHED_FORMAT).to_string()
 }
 
 pub fn grant_time_label(unix_seconds: i64, subject: &str) -> Result<String> {

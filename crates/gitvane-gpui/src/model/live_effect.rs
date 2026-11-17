@@ -83,7 +83,7 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
         SettingDisplay::Choice { current, .. } => Ok(current.clone()),
         SettingDisplay::Number { value, bounds } => Ok(bounds.unit.format(*value)),
         SettingDisplay::Text(text) => Ok(text.clone()),
-        SettingDisplay::UnsetText => Ok(copy::SETTINGS_NOT_SET.to_owned()),
+        SettingDisplay::UnsetText => Ok(copy::VALUE_UNSET.to_owned()),
         _ => Err(mismatch(key)),
     }
 }
@@ -177,7 +177,7 @@ fn engine_lines(inputs: &EffectInputs<'_>, state: &ManagedState) -> Result<Vec<S
         (Some(_), ManagedState::Loaded(rows)) => {
             let branch = match row_detail(rows, BRANCH_ROW_ID)? {
                 ManagedDetail::Text(name) => name.clone(),
-                ManagedDetail::Unset => copy::EFFECT_DETACHED.to_owned(),
+                ManagedDetail::Unset => copy::DETACHED_HEAD.to_owned(),
             };
             Ok(vec![row_text(rows, REPOSITORY_ROW_ID)?, branch, scope])
         }

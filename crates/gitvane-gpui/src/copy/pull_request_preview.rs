@@ -2,7 +2,6 @@ pub const PREVIEW_TITLE_PREFIX: &str = "Preview of pull request #";
 pub const PREVIEW_OPEN: &str = "Open preview";
 pub const PREVIEW_APPROVE: &str = "Approve configuration";
 pub const PREVIEW_START: &str = "Start";
-pub const PREVIEW_RETRY: &str = "Retry";
 pub const PREVIEW_STOP: &str = "Stop";
 pub const PREVIEW_REFRESH: &str = "Refresh";
 pub const PREVIEW_CLOSE: &str = "Close";

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, WeakEntity, Window, div};
+use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent, Window, div};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
@@ -10,7 +10,6 @@ use workspace_runtime::mutations::MutationResult;
 use super::{LEASES_MESSAGE_GROUP, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
 use crate::copy;
-use crate::jobs::track;
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
@@ -84,7 +83,7 @@ impl RepositoryView {
             },
             ManagementAction::SetHealthBaseMenu(true) => match &self.state {
                 RepositoryState::Ready(data) => self.management.open_base_menu(&data.branches),
-                _ => self.refuse_management(copy::DETAIL_REPOSITORY_UNAVAILABLE, cx),
+                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
             },
             ManagementAction::SetHealthBaseMenu(false) => self.management.close_base_menu(),
             ManagementAction::PickHealthBase(index) => {
@@ -290,18 +289,10 @@ impl RepositoryView {
         finish: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, work, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    finish(view, outcome, cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(job, work, cx, move |view, outcome, cx| {
+            finish(view, outcome, cx);
+            cx.notify();
+        });
     }
 
     fn spawn_management_read<T: Send + 'static>(
@@ -326,25 +317,17 @@ impl RepositoryView {
     fn load_consequence(&mut self, request: ConsequenceRequest, cx: &mut Context<Self>) {
         let ConsequenceRequest { operation, worktree_path, generation } = request;
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_PREVIEWING_REMOVAL, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    let read = match outcome {
-                        Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
-                        Err(error) => {
-                            view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
-                            ConsequenceRead::Failed
-                        }
-                    };
-                    view.management.set_consequence(&worktree_path, generation, read);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
+            let read = match outcome {
+                Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
+                Err(error) => {
+                    view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
+                    ConsequenceRead::Failed
+                }
+            };
+            view.management.set_consequence(&worktree_path, generation, read);
+            cx.notify();
+        });
     }
 
     fn load_leases(&mut self, cx: &mut Context<Self>) {

@@ -5,8 +5,8 @@ use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Point, Stateful, WeakEntity, Window, div,
+    App, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
+    Stateful, Window, div,
 };
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
@@ -18,7 +18,7 @@ use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
 };
-use crate::jobs::{retry_superseded, track};
+use crate::jobs::retry_superseded;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable, issue_shortcut,
@@ -199,34 +199,30 @@ impl RepositoryView {
         let path = self.path.clone();
         let reading =
             retry_superseded(move || runtime.provider_issues(path.clone(), cursor.clone()));
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_PROVIDER_ISSUES, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(batch) => {
-                            if view.issues.apply_provider(generation, batch, appended) {
-                                view.continue_provider_issues(cx);
-                            }
-                        }
-                        Err(error) => {
-                            if view.issues.apply_provider_failed(generation) {
-                                view.report_operation_error(
-                                    copy::ISSUES_PROVIDER_LOAD_FAILED,
-                                    &error,
-                                    cx,
-                                );
-                            }
+        self.spawn_tracked(
+            copy::JOB_LOADING_PROVIDER_ISSUES,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(batch) => {
+                        if view.issues.apply_provider(generation, batch, appended) {
+                            view.continue_provider_issues(cx);
                         }
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                    Err(error) => {
+                        if view.issues.apply_provider_failed(generation) {
+                            view.report_operation_error(
+                                copy::ISSUES_PROVIDER_LOAD_FAILED,
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn continue_provider_issues(&mut self, cx: &mut Context<Self>) {
@@ -244,25 +240,17 @@ impl RepositoryView {
         let path = self.path.clone();
         let reading =
             retry_superseded(move || runtime.issue_listing(path.clone(), scope, cursor.clone()));
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_ISSUES, reading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(listing) => view.apply_issues(generation, listing, appended, cx),
-                        Err(error) => {
-                            if view.issues.apply_failed(generation) {
-                                view.report_operation_error(copy::ISSUES_LOAD_FAILED, &error, cx);
-                            }
-                        }
+        self.spawn_tracked(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(listing) => view.apply_issues(generation, listing, appended, cx),
+                Err(error) => {
+                    if view.issues.apply_failed(generation) {
+                        view.report_operation_error(copy::ISSUES_LOAD_FAILED, &error, cx);
                     }
-                    cx.notify();
-                });
+                }
             }
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     fn apply_issues(
@@ -294,22 +282,14 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.issues.set_write_busy(true);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.issues.set_write_busy(false);
-                    match outcome {
-                        Ok(value) => on_done(view, value, cx),
-                        Err(error) => view.report_operation_error(failure, &error, cx),
-                    }
-                    cx.notify();
-                });
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.issues.set_write_busy(false);
+            match outcome {
+                Ok(value) => on_done(view, value, cx),
+                Err(error) => view.report_operation_error(failure, &error, cx),
             }
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     fn start_jira(

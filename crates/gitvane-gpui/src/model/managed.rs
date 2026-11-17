@@ -451,10 +451,10 @@ fn model_status(
     }
     if !account.enabled {
         return Ok(match account.running {
-            0 => copy::MODEL_DISABLED.to_owned(),
+            0 => copy::EFFECT_DISABLED.to_owned(),
             running => format!(
                 "{}{}{}",
-                copy::MODEL_DISABLED,
+                copy::EFFECT_DISABLED,
                 copy::MODEL_SEPARATOR,
                 copy::model_count(running, copy::MODEL_RUNNING)
             ),
@@ -754,7 +754,7 @@ pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> 
         copy::GUEST_LAYER_ALL_TITLE,
         copy::GUEST_LAYER_ALL_DETAIL,
         vec![
-            action(copy::GUEST_LAYER_REFRESH, ManagedCommand::RefreshGuestLayers),
+            action(copy::LAYER_REFRESH, ManagedCommand::RefreshGuestLayers),
             action(copy::GUEST_LAYER_PRUNE, ManagedCommand::PruneGuestLayers),
             action(copy::GUEST_LAYER_REMOVE_ALL, ManagedCommand::RemoveAllGuestLayers),
         ],

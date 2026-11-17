@@ -41,9 +41,8 @@ use crate::element_ids::{
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
     SPLIT_HANDLE_ID, STACK_TOGGLE_ID, STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_CLEAR_SELECTOR,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -129,6 +128,7 @@ mod release;
 mod settings;
 mod sidebar;
 mod stack;
+mod tracked;
 mod workers;
 mod worktree_inspection;
 
@@ -279,8 +279,7 @@ pub struct RepositoryView {
     operations: OperationsModel,
     management: ManagementModel,
     insights: InsightsModel,
-    dependencies: DependencyInsightsModel,
-    review_dependencies: DependencyInsightsModel,
+    dependencies: [DependencyInsightsModel; 2],
     insights_from_focus: FocusHandle,
     insights_through_focus: FocusHandle,
     history_purge: HistoryPurgeModel,
@@ -460,8 +459,7 @@ impl RepositoryView {
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
             insights: InsightsModel::default(),
-            dependencies: DependencyInsightsModel::default(),
-            review_dependencies: DependencyInsightsModel::default(),
+            dependencies: Default::default(),
             insights_from_focus: cx.focus_handle(),
             insights_through_focus: cx.focus_handle(),
             history_purge: HistoryPurgeModel::default(),
@@ -1336,7 +1334,7 @@ impl RepositoryView {
         self.graph_members.clear();
         self.detail.reset();
         self.diff.reset();
-        self.dependencies.clear();
+        self.dependencies_mut(DiffSlot::History).clear();
     }
 
     fn choose_commit(
@@ -1415,7 +1413,7 @@ impl RepositoryView {
     }
 
     fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
-        self.dependencies.set_commit(&new, std::slice::from_ref(&old));
+        self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
         self.compare_file = None;
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
@@ -1626,7 +1624,7 @@ impl RepositoryView {
 
     fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
         let short = short_oid(sha);
-        self.dependencies.set_commit(sha, &parents);
+        self.dependencies_mut(DiffSlot::History).set_commit(sha, &parents);
         self.dismiss_dependency_card();
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
         self.load_diff_with(&short, loading, DiffSlot::History, cx);
@@ -2063,7 +2061,7 @@ impl RepositoryView {
         self.working_side = Some(side);
         self.pending_discard = None;
         self.source.close_unless_dirty();
-        self.dependencies.clear();
+        self.dependencies_mut(DiffSlot::History).clear();
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
@@ -2291,7 +2289,7 @@ impl RepositoryView {
             title: copy::SWITCH_REPOSITORY,
             search: Some(self.switcher_search_field(copy::REPOSITORY_SEARCH_PLACEHOLDER)),
             rows,
-            empty: copy::NO_RECENT_REPOSITORIES,
+            empty: copy::RECENT_EMPTY,
             footer: vec![
                 Self::footer_row(
                     REPOSITORY_OPEN_ID,
@@ -2300,7 +2298,7 @@ impl RepositoryView {
                 ),
                 Self::footer_row(
                     REPOSITORY_DASHBOARD_ID,
-                    copy::BACK_TO_DASHBOARD,
+                    copy::TAB_DASHBOARD,
                     Self::switcher_click(cx, |_, cx| cx.emit(RepositoryEvent::Closed)),
                 ),
             ],
@@ -2448,7 +2446,7 @@ impl RepositoryView {
                 let meta = match entry.action {
                     _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
                     GraphRefAction::Switch => Some(copy::SWITCHER_CHECKOUT),
-                    GraphRefAction::OpenWorktree => Some(copy::SWITCHER_OPEN_WORKTREE),
+                    GraphRefAction::OpenWorktree => Some(copy::GRAPH_REF_MENU_OPEN_WORKTREE),
                     GraphRefAction::None => None,
                 };
                 choice_row(SwitcherChoice {
@@ -2477,7 +2475,7 @@ impl RepositoryView {
             copy::BRANCH_SWITCHER_HINT
         };
         SwitcherPanel {
-            title: copy::SWITCH_BRANCH,
+            title: copy::GRAPH_REF_MENU_SWITCH,
             search: Some(self.switcher_search_field(copy::BRANCH_SEARCH_PLACEHOLDER)),
             rows,
             empty: copy::NO_BRANCHES,
@@ -2994,8 +2992,7 @@ impl RepositoryView {
                     self.shown().tracked_count(),
                 )),
                 clear_id: WORKING_FILTER_CLEAR_ID,
-                clear_selector: WORKING_FILTER_CLEAR_SELECTOR,
-                clear_tooltip: copy::WORKING_FILTER_CLEAR,
+                clear_tooltip: copy::SAVED_CLEAR_FILTER,
             },
             move |_, _, cx| {
                 clear.update(cx, |view, cx| {
@@ -3710,7 +3707,7 @@ impl RepositoryView {
         }
         self.close_panels();
         self.close_subviews();
-        self.dependencies.dismiss_detail();
+        self.dependencies_mut(DiffSlot::History).dismiss_detail();
         self.subview = subview;
         match subview {
             RepositorySubview::History => {}
@@ -4335,8 +4332,8 @@ fn fill_overlay<E: Styled>(panel: E) -> E {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DiffSlot {
-    History,
-    Review,
+    History = 0,
+    Review = 1,
 }
 
 #[derive(Clone, Copy)]

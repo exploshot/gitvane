@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Context, Entity, SharedString};
 use shared_errors::{Error, JobCancellationCause, Result};
-use shared_types::{JobPhase, JobProgress};
 
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
@@ -178,34 +177,6 @@ impl BackgroundJobs {
         job.total = total;
         cx.notify();
         Ok(())
-    }
-
-    pub fn apply_progress(
-        &mut self,
-        id: u64,
-        progress: &JobProgress,
-        cx: &mut Context<Self>,
-    ) -> Result<()> {
-        let outcome = match &progress.phase {
-            JobPhase::Queued => {
-                self.job_mut(id)?.stage = JobStage::Queued;
-                None
-            }
-            JobPhase::Running => {
-                self.report(id, progress.completed_units, progress.total_units, cx)?;
-                None
-            }
-            JobPhase::Succeeded => Some(JobOutcome::Finished),
-            JobPhase::Cancelled { .. } => Some(JobOutcome::Cancelled),
-            JobPhase::Failed { .. } => Some(JobOutcome::Failed),
-        };
-        match outcome {
-            Some(outcome) => self.finish(id, outcome, cx),
-            None => {
-                cx.notify();
-                Ok(())
-            }
-        }
     }
 
     pub fn finish(&mut self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) -> Result<()> {

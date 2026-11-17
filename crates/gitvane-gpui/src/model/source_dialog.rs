@@ -61,7 +61,7 @@ impl SourceKind {
 
     pub fn submit_label(self) -> &'static str {
         match self {
-            Self::Clone => copy::CLONE_START,
+            Self::Clone => copy::SOURCE_CLONE,
             Self::Remote => copy::REMOTE_CONNECT,
         }
     }

@@ -56,14 +56,7 @@ fn rule_row(
                 ListEdit::Swap(index, (index + 1).min(last)),
                 edit,
             ),
-            rule_action(
-                key,
-                index,
-                copy::SETTINGS_RULE_REMOVE,
-                true,
-                ListEdit::Remove(index),
-                edit,
-            ),
+            rule_action(key, index, copy::ACTION_REMOVE, true, ListEdit::Remove(index), edit),
         ],
     )
 }

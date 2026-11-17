@@ -148,7 +148,7 @@ impl RepositoryView {
 
     fn compare_commit_with_workdir(&mut self, sha: String, cx: &mut Context<Self>) {
         let subject = copy::workdir_compare_subject(&short_oid(&sha));
-        self.dependencies.clear();
+        self.dependencies_mut(DiffSlot::History).clear();
         self.compare_file = None;
         let loading =
             self.runtime.working_diff(self.path.clone(), DiffTarget::TreeToWorkdir { sha });

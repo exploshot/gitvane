@@ -123,7 +123,7 @@ pub fn issue_row(
             .child(assignee_cell(issue))
             .child(source_cell(source))
             .child(cell(theme::ISSUE_UPDATED_WIDTH_PX).child(muted_text(updated))),
-        issue_action_id(index, copy::ISSUE_DETAILS),
+        issue_action_id(index, copy::DEPENDENCY_DETAILS),
         true,
         action_click(on_action, IssuesAction::SelectIssue(index)),
     )

@@ -7,7 +7,6 @@ pub const DETAIL_COMMIT_MISSING_LINE: &str =
 pub const DETAIL_OUTSIDE_WINDOW: &str = "Commit outside the loaded history";
 pub const DETAIL_OUTSIDE_WINDOW_LINE: &str =
     "This commit is older than the loaded graph window. Load more history to open it.";
-pub const DETAIL_REPOSITORY_UNAVAILABLE: &str = "Repository unavailable";
 pub const DETAIL_PATH_MISSING: &str = "A changed file has no path";
 pub const DETAIL_NO_FILES: &str = "This commit has no changed files";
 pub const DETAIL_COMMIT_LABEL: &str = "commit";
@@ -25,7 +24,6 @@ pub const HASH_MERGE_EXPLANATION: &str =
     "This merge combines histories. The diff below compares with Previous commit.";
 pub const HASH_REVEAL: &str = "Show commit in History";
 pub const HASH_COPY: &str = "Copy full commit hash";
-pub const HASH_COPIED: &str = "Copied";
 pub const RELATIVE_MINUTE_AGO: &str = "1 minute ago";
 pub const RELATIVE_HOUR_AGO: &str = "1 hour ago";
 pub const RELATIVE_YESTERDAY: &str = "yesterday";

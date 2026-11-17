@@ -117,11 +117,16 @@ fn saved_row(kind: SavedKind, row: &SavedRow, active: bool, on_action: &SavedHan
         actions.push((SavedAction::Apply(kind, row.id.clone()), copy::SAVED_APPLY));
     }
     if row.can_move_up {
-        actions.push((SavedAction::MoveView(row.id.clone(), ViewMove::Up), copy::SAVED_MOVE_UP));
+        actions.push((
+            SavedAction::MoveView(row.id.clone(), ViewMove::Up),
+            copy::MODEL_ACTION_MOVE_UP,
+        ));
     }
     if row.can_move_down {
-        actions
-            .push((SavedAction::MoveView(row.id.clone(), ViewMove::Down), copy::SAVED_MOVE_DOWN));
+        actions.push((
+            SavedAction::MoveView(row.id.clone(), ViewMove::Down),
+            copy::MODEL_ACTION_MOVE_DOWN,
+        ));
     }
     if row.editable {
         actions.push((SavedAction::Edit(row.id.clone()), copy::SAVED_EDIT));

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div, px, rgb};
+use gpui::{Div, Stateful, div};
 use shared_types::{ChangelogEntry, ChangelogReport};
 
 use crate::atoms::{
@@ -13,8 +13,7 @@ use crate::element_ids::{
     release_key_id, release_pick_id,
 };
 use crate::model::{RELEASE_MINIMUM_TAGS, ReleaseAction, ReleaseEnd, ReleaseModel};
-use crate::molecules::{icon_empty_state, option_row};
-use crate::theme;
+use crate::molecules::{icon_empty_state, option_row, panel_frame};
 
 pub type ReleaseHandler = ActionHandler<ReleaseAction>;
 
@@ -113,16 +112,8 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
 
 pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Stateful<Div> {
     let range = model.tags().filter(|tags| tags.len() >= RELEASE_MINIMUM_TAGS);
-    div()
+    panel_frame(RELEASE_PANEL_SELECTOR)
         .id(RELEASE_PANEL_SELECTOR)
-        .debug_selector(|| RELEASE_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
         .child(
             div()
                 .flex()

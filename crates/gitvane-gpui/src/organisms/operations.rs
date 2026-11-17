@@ -1,6 +1,6 @@
 use super::discard_confirmation;
 use gpui::prelude::*;
-use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 use shared_types::RebaseAction;
 use std::rc::Rc;
 
@@ -33,7 +33,7 @@ use crate::model::{
 };
 use crate::molecules::{
     RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, file_row_fill,
-    labeled_input, muted_row, panel_header, rebase_step_row, recovery_row,
+    labeled_input, muted_row, panel_frame, panel_header, rebase_step_row, recovery_row,
 };
 use crate::theme;
 
@@ -43,18 +43,6 @@ const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 4] = [
     (OPERATION_SKIP_SLUG, copy::OPS_SKIP, OperationAction::Skip),
     (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
 ];
-
-fn panel_frame(selector: &'static str) -> Div {
-    div()
-        .debug_selector(|| selector.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-}
 
 pub fn operations_toolbar(on_action: &ActionHandler<OperationAction>) -> Div {
     div()
@@ -162,7 +150,7 @@ pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<Operati
                 let control = if row.resumable {
                     text_action(
                         session_resume_id(row.index),
-                        copy::SESSION_RESUME,
+                        copy::RESUME,
                         true,
                         action_click(on_action, OperationAction::Resume(row.index)),
                     )

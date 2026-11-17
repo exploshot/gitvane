@@ -1,10 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    WeakEntity, div,
-};
+use gpui::{App, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, div};
 use shared_errors::Error;
 use shared_types::{RemoteEntry, RepositoryTrackerBinding};
 
@@ -12,7 +9,6 @@ use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, FieldKey, field_key};
 use crate::copy;
-use crate::jobs::track;
 use crate::managed::{ManagedBackend, SetupFollowUps};
 use crate::model::{
     AccountAction, AccountField, AccountForm, IntegrationKind, RepositorySettingsModel,
@@ -332,27 +328,19 @@ impl RepositoryView {
         on_success: fn(&mut AccountForm),
         cx: &mut Context<Self>,
     ) {
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, job, change, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(done) => {
-                            on_success(&mut view.integrations.form);
-                            cx.emit(RepositoryEvent::AccountsChanged);
-                            for (summary, error) in done.follow_ups() {
-                                view.report_operation_error(summary, &error, cx);
-                            }
-                        }
-                        Err(error) => view.report_operation_error(failure, &error, cx),
+        self.spawn_tracked(job, change, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(done) => {
+                    on_success(&mut view.integrations.form);
+                    cx.emit(RepositoryEvent::AccountsChanged);
+                    for (summary, error) in done.follow_ups() {
+                        view.report_operation_error(summary, &error, cx);
                     }
-                    view.load_integrations(cx);
-                    cx.notify();
-                });
+                }
+                Err(error) => view.report_operation_error(failure, &error, cx),
             }
-        })
-        .detach();
+            view.load_integrations(cx);
+            cx.notify();
+        });
     }
 }

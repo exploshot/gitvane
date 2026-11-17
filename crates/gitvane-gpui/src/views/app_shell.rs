@@ -452,15 +452,14 @@ impl AppShell {
         self.dashboard.read(cx).is_opening()
     }
 
-    fn remove_unavailable(&mut self, path: String, cx: &mut Context<Self>) {
+    fn remove_unavailable(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let shell = cx.entity().downgrade();
-        let closing = PathBuf::from(&path);
         self.dashboard.update(cx, |dashboard, cx| {
             dashboard.remove_recent_then(
-                path,
+                path.display().to_string(),
                 move |cx| {
                     if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |shell, cx| shell.close_tab_for(&closing, cx));
+                        shell.update(cx, |shell, cx| shell.close_tab_for(&path, cx));
                     }
                 },
                 cx,
@@ -1446,7 +1445,7 @@ impl Render for AppShell {
                                         })
                                     }),
                                     remove: Box::new(move |_, _, cx| {
-                                        let path = remove.1.display().to_string();
+                                        let path = remove.1.clone();
                                         remove.0.update(cx, |shell, cx| {
                                             shell.remove_unavailable(path, cx)
                                         })

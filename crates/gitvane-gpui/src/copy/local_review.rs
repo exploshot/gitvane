@@ -13,7 +13,6 @@ pub const LOCAL_REVIEW_MERGE: &str = "Merge";
 pub const LOCAL_REVIEW_SQUASH: &str = "Squash";
 pub const LOCAL_REVIEW_SEND_REPLY: &str = "Send reply";
 pub const LOCAL_REVIEW_RESOLVE: &str = "Resolve";
-pub const LOCAL_REVIEW_REOPEN: &str = "Reopen";
 pub const LOCAL_REVIEW_RESOLVED_TAG: &str = "Resolved";
 pub const LOCAL_REVIEW_THREADS_TITLE: &str = "Threads";
 pub const LOCAL_REVIEW_THREADS_EMPTY: &str = "No review threads.";

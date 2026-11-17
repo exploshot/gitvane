@@ -341,7 +341,7 @@ impl PullRequestPanel {
             .flat_map(|loaded| loaded.account_identities.values())
             .map(|identity| (identity.kind, identity.login.clone()))
             .collect();
-        lines.sort_by_key(|(kind, login)| (kind.label(), login.clone()));
+        lines.sort();
         lines
     }
 

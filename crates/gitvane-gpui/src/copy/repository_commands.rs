@@ -1,3 +1,5 @@
+use super::GRAPH_REF_MENU_SWITCH;
+
 pub const COMMAND_FETCH: &str = "Fetch";
 pub const COMMAND_PULL: &str = "Pull";
 pub const COMMAND_PUSH: &str = "Push";
@@ -109,10 +111,6 @@ pub fn push_ignored_hook(path: &str) -> String {
     format!("The '{path}' hook was ignored because it's not set as executable.")
 }
 
-pub fn command_value(label: &str, value: &str) -> String {
-    format!("{label}: {value}")
-}
-
 pub fn command_options_of(label: &str) -> String {
     format!("{label} options")
 }
@@ -133,10 +131,8 @@ pub const COMPARE_NEEDS_COMMIT: &str = "Select a commit to compare with the curr
 pub const MENU_DELETE_BRANCH: &str = "Delete branch…";
 pub const VIEW_HISTORY: &str = "History";
 pub const VIEW_PRS: &str = "PRs";
-pub const SWITCH_BRANCH: &str = "Switch branch";
 pub const SWITCH_REPOSITORY: &str = "Switch repository";
 pub const SWITCHER_CHECKOUT: &str = "Check out branch";
-pub const SWITCHER_OPEN_WORKTREE: &str = "Open worktree";
 pub const BRANCH_SWITCHER_HINT: &str = "Local branches · branches in use open their worktree.";
 
 pub fn repository_switcher_tooltip(name: &str, path: &str) -> String {
@@ -144,7 +140,7 @@ pub fn repository_switcher_tooltip(name: &str, path: &str) -> String {
 }
 
 pub fn branch_switcher_tooltip(label: &str) -> String {
-    format!("{SWITCH_BRANCH}\n{label}")
+    format!("{GRAPH_REF_MENU_SWITCH}\n{label}")
 }
 
 pub fn worktree_choice_tooltip(name: &str, path: &str) -> String {
@@ -154,5 +150,4 @@ pub const REMOTES_SWITCHER_TOOLTIP: &str = "Remotes";
 pub const BRANCH_DETACHED: &str = "detached";
 pub const BRANCHES_LABEL: &str = "Branches";
 pub const NO_REMOTES: &str = "No remotes";
-pub const NO_RECENT_REPOSITORIES: &str = "No recent repositories";
 pub const NO_BRANCHES: &str = "No branches";

@@ -10,7 +10,6 @@ pub const DEPENDENCY_STATUS_UNKNOWN: &str = "Vulnerability status unknown";
 pub const DEPENDENCY_STATUS_UNSUPPORTED: &str = "This dependency source cannot be analysed";
 pub const DEPENDENCY_STATUS_STALE: &str = "Advisory data is out of date";
 pub const DEPENDENCY_STATUS_OFFLINE: &str = "Advisory data is unavailable offline";
-pub const DEPENDENCY_STATUS_FAILED: &str = "Dependency analysis failed";
 pub const DEPENDENCY_STATUS_ABSENT: &str = "Advisory data is unavailable";
 pub const DEPENDENCY_STATUS_INVALID: &str = "Advisory data is invalid";
 pub const DEPENDENCY_NO_ADVISORIES: &str = "no advisories";

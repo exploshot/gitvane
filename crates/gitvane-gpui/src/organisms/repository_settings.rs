@@ -100,8 +100,8 @@ fn grant_row(
                 .into_any_element(),
         ],
         [text_action(
-            repo_settings_action_id(index, copy::REPO_SETTINGS_GRANT_REVOKE),
-            copy::REPO_SETTINGS_GRANT_REVOKE,
+            repo_settings_action_id(index, copy::ACTION_REVOKE),
+            copy::ACTION_REVOKE,
             true,
             action_click(on_action, RepositorySettingsAction::RevokeGrant(grant.identity.clone())),
         )

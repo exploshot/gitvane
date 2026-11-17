@@ -206,7 +206,7 @@ impl ClauseField {
             Self::RepoId => copy::SAVED_FIELD_REPO_ID,
             Self::HeadOid => copy::SAVED_FIELD_HEAD,
             Self::Assignee => copy::SAVED_FIELD_ASSIGNEE,
-            Self::ReviewRequested => copy::SAVED_FIELD_REVIEW_REQUESTED,
+            Self::ReviewRequested => copy::PR_GROUP_REVIEW,
             Self::CiStatus => copy::SAVED_FIELD_CI,
             Self::HasConflict => copy::SAVED_FIELD_CONFLICT,
             Self::IsStacked => copy::SAVED_FIELD_STACKED,

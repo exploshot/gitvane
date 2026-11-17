@@ -102,7 +102,7 @@ impl RepositorySettingsRow {
     }
 
     fn toggle(label: &str, detail: &str, enabled: bool, action: RepositorySettingsAction) -> Self {
-        let verb = if enabled { copy::REPO_SETTINGS_DISABLE } else { copy::REPO_SETTINGS_ENABLE };
+        let verb = if enabled { copy::ACTION_DISABLE } else { copy::ACTION_ENABLE };
         Self { label: label.to_owned(), detail: detail.to_owned(), actions: vec![(action, verb)] }
     }
 }
@@ -138,7 +138,7 @@ impl<'a> RepositoryHead<'a> {
     fn label(self) -> &'a str {
         match self {
             Self::Branch(name) => name,
-            Self::Detached => copy::REPO_SETTINGS_DETACHED,
+            Self::Detached => copy::DETACHED_HEAD,
         }
     }
 }
@@ -194,7 +194,7 @@ fn tracker_detail(
         .into_iter()
         .chain(keys.as_deref())
         .collect::<Vec<_>>()
-        .join(copy::REPO_SETTINGS_STATUS_SEPARATOR)
+        .join(copy::DETAIL_SEPARATOR)
 }
 
 fn tracker_label(source: TrackerSource) -> &'static str {
@@ -209,8 +209,7 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
         RemoteIntegrationStatus::Unknown => copy::REPO_SETTINGS_PROVIDER_UNKNOWN.to_owned(),
         RemoteIntegrationStatus::Unchecked(kind) => provider_label(*kind).to_owned(),
         RemoteIntegrationStatus::NotConnected(kind) => {
-            [provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED]
-                .join(copy::REPO_SETTINGS_STATUS_SEPARATOR)
+            [provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED].join(copy::DETAIL_SEPARATOR)
         }
         RemoteIntegrationStatus::Connected { kind, logins } => {
             let connected = format!(
@@ -218,13 +217,13 @@ fn integration_line(status: &RemoteIntegrationStatus) -> String {
                 copy::REPO_SETTINGS_CONNECTED_AS,
                 logins.join(copy::REPO_SETTINGS_LOGIN_SEPARATOR)
             );
-            [provider_label(*kind), connected.as_str()].join(copy::REPO_SETTINGS_STATUS_SEPARATOR)
+            [provider_label(*kind), connected.as_str()].join(copy::DETAIL_SEPARATOR)
         }
     }
 }
 
 fn state_text(enabled: bool) -> &'static str {
-    if enabled { copy::REPO_SETTINGS_ENABLED } else { copy::REPO_SETTINGS_DISABLED }
+    if enabled { copy::EFFECT_ENABLED } else { copy::EFFECT_DISABLED }
 }
 
 fn grant_entry(grant: &RepositoryGrantView) -> Result<RepositoryGrantRow> {
@@ -404,13 +403,13 @@ impl RepositorySettingsModel {
             PendingChange::Revoke(identity) => Some(ManagementConfirmation {
                 title: copy::REPO_SETTINGS_REVOKE_TITLE,
                 warning: copy::REPO_SETTINGS_REVOKE_WARNING,
-                confirm: copy::REPO_SETTINGS_GRANT_REVOKE,
+                confirm: copy::ACTION_REVOKE,
                 subject: self.grant(identity)?.path.clone(),
             }),
             PendingChange::Disconnect(remote) => Some(ManagementConfirmation {
                 title: copy::REPO_SETTINGS_DISCONNECT_TITLE,
                 warning: copy::REPO_SETTINGS_DISCONNECT_WARNING,
-                confirm: copy::REPO_SETTINGS_DISCONNECT,
+                confirm: copy::ACTION_DISCONNECT,
                 subject: remote.clone(),
             }),
             PendingChange::RemoveTracker(id) => {
@@ -475,7 +474,7 @@ impl RepositorySettingsModel {
                     ),
                     (
                         RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
-                        copy::REPO_SETTINGS_REMOVE,
+                        copy::ACTION_REMOVE,
                     ),
                 ],
             })
@@ -491,7 +490,7 @@ impl RepositorySettingsModel {
                 )),
                 RemoteIntegrationStatus::Connected { .. } => Some((
                     RepositorySettingsAction::DisconnectRemote(integration.name.clone()),
-                    copy::REPO_SETTINGS_DISCONNECT,
+                    copy::ACTION_DISCONNECT,
                 )),
                 RemoteIntegrationStatus::Unknown | RemoteIntegrationStatus::Unchecked(_) => None,
             };
@@ -518,8 +517,7 @@ impl RepositorySettingsModel {
         };
         Some(RepositorySettingsBody::Rows(vec![RepositorySettingsRow::toggle(
             copy::REPO_SETTINGS_AGENTS_SANDBOX,
-            &[state, copy::REPO_SETTINGS_AGENTS_DESCRIPTION]
-                .join(copy::REPO_SETTINGS_STATUS_SEPARATOR),
+            &[state, copy::REPO_SETTINGS_AGENTS_DESCRIPTION].join(copy::DETAIL_SEPARATOR),
             enabled,
             RepositorySettingsAction::ToggleOsSandbox,
         )]))

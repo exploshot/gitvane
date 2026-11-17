@@ -2,8 +2,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AsyncApp, ClipboardItem, Context, Div, IntoElement, KeyDownEvent, ParentElement, WeakEntity,
-    div,
+    AsyncApp, ClipboardItem, Context, Div, IntoElement, KeyDownEvent, ParentElement, Styled,
+    WeakEntity, div,
 };
 use shared_errors::Error;
 use shared_types::TrackerConnection;

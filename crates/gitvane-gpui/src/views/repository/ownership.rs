@@ -7,12 +7,10 @@ use shared_types::repository_insights::OwnershipGaps;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::messages::{MessageKind, MessageSeverity};
+use crate::model::OwnershipEffect;
 use crate::model::times::{SECONDS_PER_DAY, epoch_seconds};
-use crate::model::{Notice, OwnershipEffect};
 use crate::theme;
 
-pub(super) const OWNERSHIP_MESSAGE_GROUP: &str = "repository-ownership";
 const OWNERSHIP_WINDOW_DAYS: i64 = 90;
 
 impl RepositoryView {
@@ -37,27 +35,12 @@ impl RepositoryView {
             return;
         }
         match self.ownership.apply(generation, outcome) {
-            OwnershipEffect::Stale => {}
-            OwnershipEffect::Settled => self.sync_ownership_notice(Vec::new(), cx),
+            OwnershipEffect::Stale | OwnershipEffect::Settled => {}
             OwnershipEffect::Building => self.retry_ownership_gaps(generation, path, cx),
-            OwnershipEffect::Unavailable(reason) => self.sync_ownership_notice(vec![reason], cx),
             OwnershipEffect::Failed(error) => {
-                self.sync_ownership_notice(vec![error.to_string()], cx)
+                self.report_operation_error(copy::OWNERSHIP_UNAVAILABLE, &error, cx)
             }
         }
-    }
-
-    fn sync_ownership_notice(&mut self, detail: Vec<String>, cx: &mut Context<Self>) {
-        let notices = if detail.is_empty() {
-            Vec::new()
-        } else {
-            vec![Notice {
-                severity: MessageSeverity::Warning,
-                summary: copy::OWNERSHIP_UNAVAILABLE.to_owned(),
-                detail,
-            }]
-        };
-        self.sync_notices(OWNERSHIP_MESSAGE_GROUP, MessageKind::OwnershipUnavailable, &notices, cx);
     }
 
     fn retry_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {

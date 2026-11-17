@@ -877,6 +877,7 @@ impl Render for SidebarHost {
             }),
             toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
+            row_action: Rc::new(|_: &str, _: &mut App| {}),
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),

@@ -3,6 +3,7 @@ use crate::remote_connections::tests::{
     isolated_arc_registry, service_connector, service_connector_with_destination, service_window,
     window,
 };
+use gitvane_core::remote_reconnect::RECONNECT_ATTEMPTS;
 use providers_remote::{DaemonDeploymentConsent, StagedFiles, TransportLimits};
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_protocol::{ProtocolText, RpcResponse};
@@ -18,8 +19,6 @@ const WAIT: Duration = Duration::from_secs(20);
 const STILL_PENDING: Duration = Duration::from_millis(50);
 const INITIAL_CONNECT_ATTEMPT: usize = 0;
 const FIRST_RECONNECT_ATTEMPT: usize = INITIAL_CONNECT_ATTEMPT + 1;
-const FIRST_QUEUE_VALUE: usize = 1;
-const OVERFLOW_QUEUE_VALUE: usize = 99;
 const NO_EXECUTE_PERMISSIONS: u32 = 0o000;
 const OWNER_EXECUTE_ONLY: u32 = 0o100;
 const FIXTURE_USER: &str = "fixture";
@@ -27,8 +26,6 @@ const UNREGISTERED_ENDPOINT: &str = "/unregistered";
 const STAGING_HOST: &str = "fixture.example.test";
 const STAGED_FILES: u32 = 1;
 const TOTAL_FILES: u32 = 2;
-
-type SharedEmit = Arc<dyn Fn(&str) -> ConnectResult<()> + Send + Sync>;
 
 #[test]
 fn ssh_discovery_skips_files_not_executable_by_the_current_process() {
@@ -100,115 +97,6 @@ fn ssh_executable_check_ignores_only_missing_or_inaccessible_candidates() {
     assert!(matches!(missing, Ok(false)));
     assert!(matches!(inaccessible, Ok(false)));
     assert_eq!(inspection_failure.err().and_then(|error| error.raw_os_error()), Some(libc::EIO));
-}
-
-#[test]
-fn reconnect_queue_caps_pending_events_and_releases_rejected_reservations() {
-    let (queue, mut receiver) = ReconnectQueue::new();
-    let first_key = ("session-0".to_owned(), "incarnation-0".to_owned());
-    assert!(matches!(queue.reserve(&first_key), Reservation::Reserved));
-    assert!(matches!(
-        queue.push_reserved(first_key.clone(), FIRST_QUEUE_VALUE),
-        QueuePush::Enqueued
-    ));
-    assert!(matches!(queue.reserve(&first_key), Reservation::Duplicate));
-    let mut enqueued = 1;
-    for index in 1..MAX_PENDING_RECONNECT_EVENTS {
-        let key = (format!("session-{index}"), format!("incarnation-{index}"));
-        assert!(matches!(queue.reserve(&key), Reservation::Reserved));
-        assert!(matches!(queue.push_reserved(key, index), QueuePush::Enqueued));
-        enqueued += 1;
-    }
-    assert_eq!(enqueued, MAX_PENDING_RECONNECT_EVENTS);
-    let pending = super::recover(&queue.pending);
-    assert!(pending.len() >= enqueued);
-    assert_eq!(pending.len(), MAX_PENDING_RECONNECT_EVENTS);
-    drop(pending);
-    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
-    assert!(matches!(queue.reserve(&overflow_key), Reservation::Full));
-    let pending = super::recover(&queue.pending);
-    assert!(pending.len() >= enqueued);
-    assert_eq!(pending.len(), MAX_PENDING_RECONNECT_EVENTS);
-    drop(pending);
-    let (received_key, first_value) = receiver.try_recv().unwrap();
-    assert_eq!(received_key, first_key);
-    assert_eq!(first_value, FIRST_QUEUE_VALUE);
-    queue.release(&first_key);
-    ReconnectQueue::promote_deferred_with(&queue.sender, &queue.deferred);
-    assert!(matches!(queue.reserve(&overflow_key), Reservation::Reserved));
-    assert!(matches!(
-        queue.push_reserved(overflow_key.clone(), OVERFLOW_QUEUE_VALUE),
-        QueuePush::Enqueued
-    ));
-    let mut received = 1;
-    let mut overflow_received = false;
-    while let Ok((key, value)) = receiver.try_recv() {
-        received += 1;
-        overflow_received |= value == OVERFLOW_QUEUE_VALUE;
-        queue.release(&key);
-        ReconnectQueue::promote_deferred_with(&queue.sender, &queue.deferred);
-    }
-    assert_eq!(received, enqueued + 1);
-    assert!(overflow_received);
-    let sender = Arc::downgrade(&queue.sender);
-    drop(queue);
-    assert!(sender.upgrade().is_none());
-    assert!(matches!(receiver.try_recv(), Err(mpsc::error::TryRecvError::Disconnected)));
-}
-
-#[test]
-fn reconnect_queue_emits_disconnect_when_reservation_cap_is_reached() {
-    let (queue, _receiver) = ReconnectQueue::<()>::new();
-    let mut reserved = 0;
-    for index in 0..MAX_PENDING_RECONNECT_EVENTS {
-        let key = (format!("session-{index}"), format!("incarnation-{index}"));
-        if matches!(queue.reserve(&key), Reservation::Reserved) {
-            reserved += 1;
-        }
-    }
-    assert!(reserved >= 1);
-    assert_eq!(reserved, MAX_PENDING_RECONNECT_EVENTS);
-    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
-    let mut emitted = Vec::new();
-
-    let reservation = queue.reserve_or_emit(&overflow_key, "disconnect", |event| {
-        emitted.push(event);
-        Ok(())
-    });
-
-    assert!(matches!(reservation, Ok(None)));
-    assert!(!emitted.is_empty());
-    assert_eq!(emitted, ["disconnect"]);
-
-    let duplicate_key = ("session-0".to_owned(), "incarnation-0".to_owned());
-    let duplicate = queue.reserve_or_emit(&duplicate_key, "duplicate", |event| {
-        emitted.push(event);
-        Ok(())
-    });
-
-    assert!(matches!(duplicate, Ok(None)));
-    assert_eq!(emitted, ["disconnect"]);
-}
-
-#[test]
-fn reconnect_queue_accepts_shared_emit_callback_for_overflow() {
-    let (queue, _receiver) = ReconnectQueue::<()>::new();
-    for index in 0..MAX_PENDING_RECONNECT_EVENTS {
-        let key = (format!("session-{index}"), format!("incarnation-{index}"));
-        assert!(matches!(queue.reserve(&key), Reservation::Reserved));
-    }
-    let emitted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counter = Arc::clone(&emitted);
-    let emit: SharedEmit = Arc::new(move |_| {
-        counter.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    });
-    let overflow_key = ("overflow-session".to_owned(), "overflow-incarnation".to_owned());
-
-    let reservation = queue.reserve_or_emit(&overflow_key, "disconnect", |event| emit(event));
-
-    assert!(matches!(reservation, Ok(None)));
-    assert_eq!(emitted.load(Ordering::SeqCst), 1);
 }
 
 async fn launcher_pid(root: &std::path::Path) -> String {

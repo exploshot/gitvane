@@ -94,8 +94,11 @@ impl RemoteHealthBoard {
             RemoteRepositoryEventKind::Disconnected { .. } => {
                 self.observed.insert(endpoint.to_owned(), RemoteHealth::Disconnected);
             }
-            RemoteRepositoryEventKind::Reconnected { .. } => {
+            RemoteRepositoryEventKind::Reconnected { catalog } => {
                 self.observed.remove(endpoint);
+                for repository in catalog.repositories() {
+                    self.observed.remove(repository.endpoint());
+                }
             }
             RemoteRepositoryEventKind::Invalidated { .. }
             | RemoteRepositoryEventKind::StagingJobRegistered { .. } => {}

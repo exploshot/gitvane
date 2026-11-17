@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div};
+use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{ClickHandler, action_button, muted_text};
 use crate::copy;
@@ -17,7 +17,7 @@ pub struct RecoveryHandlers {
 
 pub struct RecoveryNotice {
     pub line: &'static str,
-    pub detail: Option<&'static str>,
+    pub detail: Option<SharedString>,
 }
 
 fn recovery_button(id: &'static str, label: &'static str, handler: ClickHandler) -> Stateful<Div> {
@@ -31,7 +31,9 @@ pub fn repository_recovery(
     handlers: RecoveryHandlers,
 ) -> Div {
     let state = match notice {
-        Some(notice) => empty_state(notice.line, notice.detail, selector),
+        Some(notice) => {
+            empty_state(notice.line, None, selector).children(notice.detail.map(muted_text))
+        }
         None => div().debug_selector(move || selector.to_owned()),
     };
     div()

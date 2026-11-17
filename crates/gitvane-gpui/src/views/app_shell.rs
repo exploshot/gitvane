@@ -1520,7 +1520,8 @@ impl Render for AppShell {
                                 path.display().to_string(),
                                 Some(RecoveryNotice {
                                     line: copy::TAB_UNAVAILABLE_BODY,
-                                    detail: unavailable.map(unavailable_line),
+                                    detail: unavailable
+                                        .map(|reason| unavailable_line(reason).into()),
                                 }),
                                 TAB_UNAVAILABLE_BODY_ID,
                                 RecoveryHandlers {

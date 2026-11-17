@@ -67,6 +67,8 @@ pub const MENU_REASON_NO_REF: &str = "Needs a branch or tag on this commit";
 pub const PINNED_REF_LOAD_FAILED: &str = "Could not restore the pinned graph reference";
 pub const PINNED_REF_SAVE_FAILED: &str = "Could not save the pinned graph reference";
 pub const MENU_REASON_NO_UPSTREAM: &str = "Needs an upstream branch";
+pub const MENU_REASON_SUBMODULES_LOADING: &str = "The repository is still loading";
+pub const MENU_REASON_WORKTREES_OPEN: &str = "Worktrees are already open";
 pub const MENU_REASON_NO_REMOTE_BRANCH: &str = "Needs a remote branch on this commit";
 pub const MENU_REASON_MERGE_IN_RANGE: &str =
     "A merge commit lies between here and the current branch";

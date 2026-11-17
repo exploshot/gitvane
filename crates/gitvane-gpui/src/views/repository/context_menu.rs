@@ -67,14 +67,11 @@ impl RepositoryView {
 
     pub(super) fn open_header_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let target = match &self.state {
-            RepositoryState::Ready(data) => self
-                .path
-                .file_name()
-                .map(|name| ContextTarget::Header {
-                    name: name.to_string_lossy().into_owned(),
-                    tags: data.tags.listed().map(Vec::len),
-                })
-                .ok_or(copy::REFUSAL_TARGET_CHANGED),
+            RepositoryState::Ready(data) => Ok(ContextTarget::Header {
+                tags: data.tags.listed().map(Vec::len),
+                submodules_loading: self.loads.in_flight(),
+                managing_worktrees: self.management.tab() == Some(ManagementTab::Worktrees),
+            }),
             _ => Err(copy::REFUSAL_TARGET_CHANGED),
         };
         self.open_context_menu(target, position, cx);

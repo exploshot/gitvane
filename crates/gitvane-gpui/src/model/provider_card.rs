@@ -2,7 +2,7 @@ use shared_types::provider::{
     ProviderCheck, ProviderCheckPage, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
     ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
 };
-use shared_types::{PrReviewDecision, TrackerIssuePreview};
+use shared_types::{PrReviewDecision, TrackerAssignee, TrackerField, TrackerIssuePreview};
 
 use super::provider_review::{state_label, state_tone};
 use super::stack::{review_label, review_tone};
@@ -21,31 +21,78 @@ pub enum ProviderReference {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ProviderCardView {
-    pub title: Option<String>,
+pub struct CardView {
+    pub heading: String,
+    pub description: Option<String>,
     pub badges: Vec<(&'static str, BadgeTone)>,
     pub sections: Vec<(&'static str, Vec<String>)>,
-    pub web_url: String,
+    pub web_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub enum PillCardBody {
-    Tracker { view: IssueView, issue: Box<TrackerIssuePreview> },
-    Provider(ProviderCardView),
+    Tracker(Box<TrackerIssuePreview>),
+    Provider(CardView),
 }
 
 impl PillCardBody {
-    pub fn tracker(issue: Box<TrackerIssuePreview>) -> Self {
-        Self::Tracker { view: IssueView::previewed(&issue), issue }
+    pub fn card(&self, branches: Vec<String>) -> CardView {
+        match self {
+            Self::Tracker(issue) => {
+                CardView::tracker(&IssueView { branches, ..IssueView::previewed(issue) }, issue)
+            }
+            Self::Provider(card) => card.clone(),
+        }
     }
 }
 
-impl ProviderCardView {
-    pub fn of(reference: &ProviderReference) -> Option<Self> {
+impl CardView {
+    pub fn tracker(view: &IssueView, issue: &TrackerIssuePreview) -> Self {
+        let named = |label, field: &Option<TrackerField>| {
+            (label, field.iter().map(|field| field.name.clone()).collect())
+        };
+        let logins =
+            |users: &[TrackerAssignee]| users.iter().map(|user| user.login.clone()).collect();
+        Self {
+            heading: copy::provider_card_link(&view.id, &view.summary),
+            description: view.description.clone(),
+            badges: Vec::new(),
+            sections: vec![
+                (copy::ISSUE_FIELD_PROJECT, vec![issue.project.name.clone()]),
+                named(copy::ISSUE_FIELD_TYPE, &issue.issue_type),
+                named(copy::ISSUE_FIELD_STATE, &issue.state),
+                named(copy::ISSUES_COLUMN_PRIORITY, &issue.priority),
+                (
+                    copy::ISSUE_FIELD_REPORTER,
+                    issue.reporter.iter().map(|user| user.login.clone()).collect(),
+                ),
+                (copy::ISSUE_FIELD_ASSIGNEES, logins(&issue.assignees)),
+                (copy::ISSUE_LABELS, issue.labels.clone()),
+                (copy::ISSUE_BRANCHES, view.branches.clone()),
+                (
+                    copy::ISSUE_LINKED_ISSUES,
+                    issue
+                        .linked_issues
+                        .iter()
+                        .map(|linked| {
+                            copy::issue_linked_line(
+                                &linked.link_type,
+                                &linked.issue_id,
+                                &linked.summary,
+                            )
+                        })
+                        .collect(),
+                ),
+            ],
+            web_url: None,
+        }
+    }
+
+    pub fn of(reference: &ProviderReference, key: &str) -> Option<Self> {
         let card = match reference {
-            ProviderReference::Link(url) => Self::link(url),
+            ProviderReference::Link(url) => Self::link(key, url),
             ProviderReference::Preview(outcome) => match &**outcome {
-                ProviderReferenceOutcome::Issue { issue } => Self::issue(issue),
+                ProviderReferenceOutcome::Issue { issue } => Self::issue(key, issue),
                 ProviderReferenceOutcome::PullRequest {
                     request,
                     checks,
@@ -60,7 +107,8 @@ impl ProviderCardView {
                         review,
                     ];
                     Self {
-                        title: Some(request.title.clone()),
+                        heading: copy::provider_card_link(key, &request.title),
+                        description: None,
                         badges: badges.into_iter().flatten().collect(),
                         sections: [
                             (copy::PROVIDER_CARD_AUTHOR, vec![request.author.clone()]),
@@ -78,22 +126,26 @@ impl ProviderCardView {
                                     .collect(),
                             ),
                         ]
-                        .into_iter()
-                        .filter(|(_, lines)| !lines.is_empty())
-                        .collect(),
-                        web_url: request.web_url.clone(),
+                        .into(),
+                        web_url: Some(request.web_url.clone()),
                     }
                 }
             },
         };
-        is_browsable(&card.web_url).then_some(card)
+        card.web_url.as_deref().is_some_and(is_browsable).then_some(card)
     }
 
-    fn link(url: &str) -> Self {
-        Self { title: None, badges: Vec::new(), sections: Vec::new(), web_url: url.to_owned() }
+    fn link(key: &str, url: &str) -> Self {
+        Self {
+            heading: key.to_owned(),
+            description: None,
+            badges: Vec::new(),
+            sections: Vec::new(),
+            web_url: Some(url.to_owned()),
+        }
     }
 
-    fn issue(issue: &ProviderIssue) -> Self {
+    fn issue(key: &str, issue: &ProviderIssue) -> Self {
         let source = match issue.source {
             ProviderKind::GitHub => copy::ISSUES_SOURCE_GITHUB,
             ProviderKind::GitLab => copy::ISSUES_SOURCE_GITLAB,
@@ -106,7 +158,8 @@ impl ProviderCardView {
             .map(|link| copy::provider_card_link(&link.id, &link.title))
             .collect();
         Self {
-            title: Some(issue.title.clone()),
+            heading: copy::provider_card_link(key, &issue.title),
+            description: None,
             badges: vec![
                 (state_label(issue.state), state_tone(issue.state)),
                 (source, BadgeTone::Neutral),
@@ -116,10 +169,8 @@ impl ProviderCardView {
                 (copy::ISSUE_LABELS, issue.labels.clone()),
                 (copy::ISSUE_LINKED_ISSUES, linked),
             ]
-            .into_iter()
-            .filter(|(_, lines)| !lines.is_empty())
-            .collect(),
-            web_url: issue.web_url.clone(),
+            .into(),
+            web_url: Some(issue.web_url.clone()),
         }
     }
 }
@@ -157,7 +208,7 @@ fn checks_line(
     let success = counted(&CHECK_SUCCESS_STATES);
     let failure = counted(&CHECK_FAILURE_STATES);
     let neutral = counted(&CHECK_NEUTRAL_STATES);
-    Some(copy::repo_pr_checks(success, failure, total - success - failure - neutral))
+    Some(copy::provider_card_checks(success, failure, neutral, total - success - failure - neutral))
 }
 
 fn check_state(check: &ProviderCheck) -> &str {

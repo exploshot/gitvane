@@ -15,14 +15,14 @@ use crate::element_ids::{
     GRAPH_NO_MATCHES_SELECTOR,
 };
 use crate::model::{
-    CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
-    GraphRefView, GraphRow, PillCardBody, ReorderGate, SelectionGesture, WorktreeRowView,
+    CardView, CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
+    GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
     HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers, UncommittedRowState,
     commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host,
-    issue_hovercard, provider_hovercard, ref_menu_row, searched_empty_state, uncommitted_row,
+    issue_hovercard, ref_menu_row, searched_empty_state, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -42,7 +42,7 @@ pub type UncommittedSelect = Rc<dyn Fn(&str, &mut App)>;
 pub type WorktreeOpen = Rc<dyn Fn(&str, &mut App)>;
 
 pub struct GraphIssueCard<'a> {
-    pub body: &'a PillCardBody,
+    pub body: &'a CardView,
     pub key: &'a str,
     pub anchor: Point<Pixels>,
 }
@@ -198,14 +198,7 @@ fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferre
     let key = card.key.to_owned();
     let on_hover: HoverHandler =
         Box::new(move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx));
-    let panel = match card.body {
-        PillCardBody::Tracker { view, issue } => {
-            issue_hovercard(view, issue, on_hover).into_any_element()
-        }
-        PillCardBody::Provider(provider) => {
-            provider_hovercard(card.key, provider, on_hover).into_any_element()
-        }
-    };
+    let panel = issue_hovercard(card.body, on_hover).into_any_element();
     hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor)
 }
 

@@ -71,9 +71,7 @@ pub const ISSUE_FIELD_REPORTER: &str = "Reporter";
 pub const ISSUE_FIELD_ASSIGNEES: &str = "Assignees";
 pub const ISSUE_LABELS: &str = "Labels";
 pub const ISSUE_BRANCHES: &str = "Branches";
-pub const ISSUE_NO_BRANCHES: &str = "No linked branches";
 pub const ISSUE_LINKED_ISSUES: &str = "Linked issues";
-pub const ISSUE_NO_LINKED_ISSUES: &str = "No linked issues";
 pub const JIRA_ACTIONS: &str = "Jira actions";
 pub const JIRA_LOAD_TRANSITIONS: &str = "Load transitions";
 pub const JIRA_COMMENT_PLACEHOLDER: &str = "Comment on the Jira issue";
@@ -112,12 +110,19 @@ pub const PROVIDER_REFERENCE_JOB: &str = "Opening provider reference";
 pub const PROVIDER_REFERENCE_FAILURE: &str = "Could not open the provider reference";
 pub const PROVIDER_LINK_JOB: &str = "Resolving the repository provider";
 pub const PROVIDER_LINK_FAILURE: &str = "Could not resolve the repository provider";
-pub const ISSUE_CARD_NONE: &str = "None";
 pub const PROVIDER_CARD_OPEN: &str = "Open on provider";
 pub const PROVIDER_CARD_AUTHOR: &str = "Author";
 pub const PROVIDER_CARD_BRANCHES: &str = "Branches";
 pub const PROVIDER_CARD_CHECKS: &str = "Checks";
 pub const PROVIDER_CARD_NO_REVIEW: &str = "No review decision";
+
+pub fn issue_linked_line(link_type: &str, id: &str, summary: &str) -> String {
+    format!("{link_type} {id}{}{summary}", super::DETAIL_SEPARATOR)
+}
+
+pub fn provider_card_checks(success: i64, failure: i64, neutral: i64, pending: i64) -> String {
+    format!("{success} passed, {failure} failed, {neutral} neutral or skipped, {pending} pending")
+}
 
 pub fn provider_card_link(id: &str, title: &str) -> String {
     format!("{id}{}{title}", super::DETAIL_SEPARATOR)

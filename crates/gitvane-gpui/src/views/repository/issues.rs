@@ -174,6 +174,7 @@ impl RepositoryView {
     }
 
     pub(super) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
+        self.issue_pill.refresh();
         self.sync_issue_branches();
         let generation = self.issues.begin_refresh();
         self.load_issues(generation, IssueCursor::new(), cx);

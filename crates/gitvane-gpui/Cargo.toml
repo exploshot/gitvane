@@ -315,5 +315,9 @@ name = "tab_drag"
 path = "tests/tab_drag.rs"
 
 [[test]]
+name = "issue_pill"
+path = "tests/issue_pill.rs"
+
+[[test]]
 name = "provider_card"
 path = "tests/provider_card.rs"

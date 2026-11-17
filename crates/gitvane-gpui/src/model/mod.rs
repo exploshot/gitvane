@@ -226,7 +226,7 @@ pub use operations::{
     session_from_outcome, session_rows, submit_plan, undo_offer,
 };
 pub use ownership_gaps::{OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows};
-pub use provider_card::{PillCardBody, ProviderCardView, ProviderReference};
+pub use provider_card::{CardView, PillCardBody, ProviderReference};
 pub use provider_review::{ProviderReviewModel, ReviewHeader, ReviewRow, ReviewTarget};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{

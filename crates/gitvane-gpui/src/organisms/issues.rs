@@ -18,11 +18,12 @@ use crate::element_ids::{
     issue_action_id, issue_row_id, jira_transition_id,
 };
 use crate::model::{
-    IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction, IssuesBody,
+    CardView, IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction,
+    IssuesBody,
 };
 use crate::molecules::{
-    IssueMenu, action_row, empty_state, hovercard_host, issue_fields, issue_headings,
-    issue_hovercard, issue_row, linked_field, list_field, panel_frame,
+    IssueMenu, action_row, card_sections, empty_state, hovercard_host, issue_headings,
+    issue_hovercard, issue_row, panel_frame,
 };
 use crate::theme;
 
@@ -126,8 +127,7 @@ fn issue_table(
                     let hover = Rc::clone(on_hover);
                     let key = entry.hover_key.clone();
                     let content = issue_hovercard(
-                        card.view,
-                        card.issue,
+                        &CardView::tracker(card.view, card.issue),
                         Box::new(move |hovered, window, cx| {
                             hover(&key, *hovered, window.mouse_position(), cx)
                         }),
@@ -244,9 +244,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
                 )),
         )
         .children(view.description.as_ref().map(|text| muted_text(text.clone())))
-        .child(issue_fields(issue))
-        .child(list_field(copy::ISSUE_BRANCHES, &view.branches, copy::ISSUE_NO_BRANCHES))
-        .child(linked_field(issue))
+        .child(card_sections(&CardView::tracker(view, issue)))
         .children(view.jira.then(|| jira_section(transitions, jira, on_action)))
 }
 

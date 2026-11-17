@@ -6,7 +6,7 @@ use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::model::{PillCardBody, ProviderCardView};
+use crate::model::{CardView, PillCardBody};
 
 #[derive(Clone, Copy)]
 enum IssueCardOrigin {
@@ -35,8 +35,12 @@ impl RepositoryView {
         self.pill_card.dismiss();
         self.pill_card.track_pointer(pointer);
         let hover_epoch = self.pill_card.epoch();
-        let generation = self.issue_pill.begin();
         let key = key.to_owned();
+        let Some(generation) = self.issue_pill.begin(&key) else {
+            self.reveal_issue_card(key, origin, hover_epoch);
+            cx.notify();
+            return;
+        };
         if let Some((number, merge_request)) = provider_reference(&key) {
             let resolving =
                 self.runtime.provider_reference(self.path.clone(), number, merge_request);
@@ -45,7 +49,7 @@ impl RepositoryView {
                 resolving,
                 cx,
                 move |view, outcome, cx| match outcome {
-                    Ok(reference) => match ProviderCardView::of(&reference) {
+                    Ok(reference) => match CardView::of(&reference, &key) {
                         Some(card) => view.show_issue_card(
                             generation,
                             key,
@@ -72,7 +76,7 @@ impl RepositoryView {
                 Ok(TrackerIssueOutcome::Found { issue }) => view.show_issue_card(
                     generation,
                     key,
-                    PillCardBody::tracker(issue),
+                    PillCardBody::Tracker(issue),
                     origin,
                     hover_epoch,
                 ),
@@ -97,11 +101,15 @@ impl RepositoryView {
         hover_epoch: u64,
     ) {
         if self.issue_pill.resolve(generation, key.clone(), body) {
-            match origin {
-                IssueCardOrigin::Click => self.pill_card.open_pinned(key),
-                IssueCardOrigin::Hover => {
-                    self.pill_card.open_hovered(key, hover_epoch);
-                }
+            self.reveal_issue_card(key, origin, hover_epoch);
+        }
+    }
+
+    fn reveal_issue_card(&mut self, key: String, origin: IssueCardOrigin, hover_epoch: u64) {
+        match origin {
+            IssueCardOrigin::Click => self.pill_card.open_pinned(key),
+            IssueCardOrigin::Hover => {
+                self.pill_card.open_hovered(key, hover_epoch);
             }
         }
     }
@@ -142,12 +150,13 @@ impl RepositoryView {
         self.pill_card.dismiss()
     }
 
-    pub(super) fn issue_pill_card(&self) -> Option<PillCardBody> {
-        let mut body = self.issue_pill.ready(self.pill_card.open()?)?;
-        if let PillCardBody::Tracker { view, issue } = &mut body {
-            view.branches = self.issues.branches_mentioning(&issue.issue_id);
-        }
-        Some(body)
+    pub(super) fn issue_pill_card(&self) -> Option<CardView> {
+        let body = self.issue_pill.ready(self.pill_card.open()?)?;
+        let branches = match body {
+            PillCardBody::Tracker(issue) => self.issues.branches_mentioning(&issue.issue_id),
+            PillCardBody::Provider(_) => Vec::new(),
+        };
+        Some(body.card(branches))
     }
 }
 

@@ -1,6 +1,6 @@
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{ProviderCardView, ProviderReference};
+use gitvane_gpui::model::{CardView, ProviderReference};
 use shared_types::PrReviewDecision;
 use shared_types::provider::{
     ProviderChangeRequest, ProviderIssue, ProviderKind, ProviderReferenceOutcome,
@@ -9,6 +9,7 @@ use shared_types::provider::{
 
 const SAFE_URL: &str = "https://example.test/acme/widgets/issues/7";
 const UNSAFE_URL: &str = "javascript:alert(1)";
+const KEY: &str = "#7";
 const MINIMUM_CASES: usize = 4;
 
 fn issue(url: &str) -> ProviderReferenceOutcome {
@@ -65,23 +66,27 @@ fn preview(outcome: ProviderReferenceOutcome) -> ProviderReference {
 #[test]
 fn outcomes_map_to_card_bodies() {
     let cases = [
-        (preview(issue(SAFE_URL)), Some("Crash on open"), 2),
-        (preview(pull_request(true, Some(PrReviewDecision::Approved))), Some("Fix crash"), 3),
-        (preview(pull_request(false, None)), Some("Fix crash"), 2),
-        (ProviderReference::Link(SAFE_URL.to_owned()), None, 0),
+        (preview(issue(SAFE_URL)), copy::provider_card_link(KEY, "Crash on open"), 2),
+        (
+            preview(pull_request(true, Some(PrReviewDecision::Approved))),
+            copy::provider_card_link(KEY, "Fix crash"),
+            3,
+        ),
+        (preview(pull_request(false, None)), copy::provider_card_link(KEY, "Fix crash"), 2),
+        (ProviderReference::Link(SAFE_URL.to_owned()), KEY.to_owned(), 0),
     ];
     assert!(cases.len() >= MINIMUM_CASES);
-    for (reference, title, badges) in cases {
-        let card = ProviderCardView::of(&reference).expect("safe reference yields a card");
-        assert_eq!(card.title.as_deref(), title);
+    for (reference, heading, badges) in cases {
+        let card = CardView::of(&reference, KEY).expect("safe reference yields a card");
+        assert_eq!(card.heading, heading);
         assert_eq!(card.badges.len(), badges);
-        assert_eq!(card.web_url, SAFE_URL);
+        assert_eq!(card.web_url.as_deref(), Some(SAFE_URL));
     }
 }
 
 #[test]
 fn pull_request_without_decision_says_so() {
-    let card = ProviderCardView::of(&preview(pull_request(false, None))).expect("card");
+    let card = CardView::of(&preview(pull_request(false, None)), KEY).expect("card");
     assert!(card.badges.contains(&(copy::PROVIDER_CARD_NO_REVIEW, BadgeTone::Neutral)));
 }
 
@@ -90,6 +95,6 @@ fn unsafe_addresses_yield_no_card() {
     let refused = [preview(issue(UNSAFE_URL)), ProviderReference::Link(UNSAFE_URL.to_owned())];
     assert!(refused.len() >= 2);
     for reference in refused {
-        assert!(ProviderCardView::of(&reference).is_none());
+        assert!(CardView::of(&reference, KEY).is_none());
     }
 }

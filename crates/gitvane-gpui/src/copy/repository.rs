@@ -94,6 +94,7 @@ pub const HISTORY_EMPTY: &str = "No commits yet";
 pub const HISTORY_SEARCH_LOADED_ONLY: &str =
     "Searches the loaded history. Commits outside this history are not included.";
 pub const WORKTREE_PATH_UNAVAILABLE: &str = "The worktree is no longer listed";
+pub const SUBMODULE_PATH_UNAVAILABLE: &str = "The submodule is no longer listed";
 pub const REF_TARGET_UNAVAILABLE: &str = "The ref has no commit to show in history";
 pub const COMMIT_UNREACHABLE: &str = "The commit is not reachable from any ref";
 pub const JOB_REVEALING_COMMIT: &str = "Locating commit in history";
@@ -196,24 +197,24 @@ fn commit_count(count: u32) -> String {
     }
 }
 
-pub fn branch_untracked(full_name: &str) -> String {
-    format!("{full_name} · {BRANCH_NO_UPSTREAM}")
+#[derive(Debug, Clone, Copy)]
+pub enum BranchLink<'a> {
+    Untracked,
+    Upstream(&'a str),
+    TrackedBy(&'a str),
 }
 
-pub fn branch_tracking(full_name: &str, upstream: &str, ahead: u32, behind: u32) -> String {
-    format!(
-        "{full_name} · Tracks {upstream}. {} ahead, {} behind the last fetched upstream.",
-        commit_count(ahead),
-        commit_count(behind)
-    )
-}
-
-pub fn branch_tracked_by(full_name: &str, tracker: &str, ahead: u32, behind: u32) -> String {
-    format!(
-        "{full_name} · Tracked by {tracker}, {} ahead, {} behind.",
-        commit_count(ahead),
-        commit_count(behind)
-    )
+pub fn branch_tooltip(full_name: &str, link: BranchLink, ahead: u32, behind: u32) -> String {
+    let (ahead, behind) = (commit_count(ahead), commit_count(behind));
+    match link {
+        BranchLink::Untracked => format!("{full_name} · {BRANCH_NO_UPSTREAM}"),
+        BranchLink::Upstream(upstream) => format!(
+            "{full_name} · Tracks {upstream}. {ahead} ahead, {behind} behind the last fetched upstream."
+        ),
+        BranchLink::TrackedBy(tracker) => {
+            format!("{full_name} · Tracked by {tracker}, {ahead} ahead, {behind} behind.")
+        }
+    }
 }
 
 pub const REPOSITORY_SEARCH_PLACEHOLDER: &str = "Search recent repositories…";

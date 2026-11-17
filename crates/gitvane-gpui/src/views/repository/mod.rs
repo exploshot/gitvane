@@ -62,10 +62,10 @@ use crate::model::{
     PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
     RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewTarget, RowView, SelectionChecks, SelectionGesture, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, StashPart,
-    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    StashPart, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, remote_host_label,
     row_scroll_offset_px, short_oid, sidebar_sections, stash_label, stash_part_target,
     unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
@@ -264,7 +264,7 @@ pub struct RepositoryView {
     host: RemoteHostState,
     sidebar: SplitLayout,
     sidebar_scroll: ScrollHandle,
-    collapsed_sections: HashSet<RefSectionKind>,
+    section_states: SectionStates,
     collapsed_folders: HashSet<String>,
     inspector: SplitLayout,
     diff_height: f32,
@@ -445,7 +445,7 @@ impl RepositoryView {
             host: RemoteHostState::NoSession,
             sidebar: SplitLayout::new(SplitSide::Sidebar),
             sidebar_scroll: ScrollHandle::new(),
-            collapsed_sections: HashSet::new(),
+            section_states: SectionStates::new(),
             collapsed_folders: HashSet::new(),
             inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
@@ -1003,12 +1003,16 @@ impl RepositoryView {
             }
             RepositoryState::Ready(data) if data.names_worktree(id) => {
                 let path = data.worktree_path(id).map(str::to_owned);
-                if self.shown_stash.is_some() {
-                    self.clear_selection();
-                }
                 if self.select_listed_worktree(path, cx) {
+                    if self.shown_stash.is_some() {
+                        self.clear_selection();
+                    }
                     self.selected = Some(id.to_owned());
                 }
+            }
+            RepositoryState::Ready(data) if data.names_submodule(id) => {
+                let index = data.submodule_index(id);
+                self.select_submodule(id, index, cx);
             }
             _ => {
                 self.selected = Some(id.to_owned());
@@ -1019,6 +1023,38 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    fn select_submodule(&mut self, id: &str, index: Option<usize>, cx: &mut Context<Self>) {
+        let Some(index) = index else {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::SUBMODULE_PATH_UNAVAILABLE, None, cx)
+            });
+            return;
+        };
+        if !self.release_source(cx) {
+            return;
+        }
+        self.supersede_reveal();
+        self.close_inspection();
+        self.clear_selection();
+        self.selected = Some(id.to_owned());
+        if self.inspector.is_collapsed() {
+            self.inspector.toggle();
+        }
+        self.management_action(ManagementAction::InspectSubmodule(index), cx);
+    }
+
+    fn shown_submodule_inspector(
+        &self,
+        data: &RepositoryData,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let path = data.submodule_id_path(self.selected.as_deref()?)?;
+        if self.graph_selected.is_some() || self.management.submodule_inspector()?.path != path {
+            return None;
+        }
+        self.submodule_inspector(&self.management_handler(cx))
     }
 
     fn select_listed_worktree(&mut self, path: Option<String>, cx: &mut Context<Self>) -> bool {
@@ -1283,8 +1319,12 @@ impl RepositoryView {
     }
 
     pub(super) fn toggle_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {
-        if !self.collapsed_sections.remove(&kind) {
-            self.collapsed_sections.insert(kind);
+        if let RepositoryState::Ready(data) = &self.state {
+            let sections = sidebar_sections(data, &self.filter);
+            if let Some(section) = sections.iter().find(|section| section.kind == kind) {
+                let expanded = section.expanded(&self.section_states);
+                self.section_states.insert(kind, !expanded);
+            }
         }
         cx.notify();
     }
@@ -4130,8 +4170,9 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.detail_intent(intent, cx));
             })
         };
-        let detail = if self.centre_tab == CentreTab::Commits && self.selected_worktree().is_some()
-        {
+        let detail = if let Some(inspector) = self.shown_submodule_inspector(data, cx) {
+            inspector_panel(&self.inspector, &on_intent, inspector.into_any_element())
+        } else if self.centre_tab == CentreTab::Commits && self.selected_worktree().is_some() {
             inspector_panel(
                 &self.inspector,
                 &on_intent,

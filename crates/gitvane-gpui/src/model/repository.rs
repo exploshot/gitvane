@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -8,7 +8,7 @@ use shared_types::{
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
 };
 
-use crate::copy;
+use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
 use crate::model::{
     CommandsModel, ContextTarget, HistoryPurgeModel, ManagementModel, OperationsModel,
@@ -80,6 +80,8 @@ impl RefSectionKind {
     }
 }
 
+pub type SectionStates = HashMap<RefSectionKind, bool>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefSection {
     pub kind: RefSectionKind,
@@ -100,8 +102,11 @@ impl RefSection {
         }
     }
 
-    pub fn expanded(&self, toggled: &HashSet<RefSectionKind>) -> bool {
-        (self.row_count() > 0) != toggled.contains(&self.kind)
+    pub fn expanded(&self, chosen: &SectionStates) -> bool {
+        match chosen.get(&self.kind) {
+            Some(expanded) => *expanded,
+            None => self.row_count() > 0,
+        }
     }
 }
 
@@ -303,6 +308,19 @@ impl RepositoryData {
         id.starts_with(SUBMODULE_ID_PREFIX) || id.starts_with(SUBTREE_ID_PREFIX)
     }
 
+    pub fn names_submodule(&self, id: &str) -> bool {
+        id.starts_with(SUBMODULE_ID_PREFIX)
+    }
+
+    pub fn submodule_id_path<'a>(&self, id: &'a str) -> Option<&'a str> {
+        id.strip_prefix(SUBMODULE_ID_PREFIX)
+    }
+
+    pub fn submodule_index(&self, id: &str) -> Option<usize> {
+        let path = self.submodule_id_path(id)?;
+        self.submodules.listed()?.entries.iter().position(|entry| entry.path == path)
+    }
+
     pub fn ref_target(&self, id: &str) -> Option<String> {
         if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
             let tags = self.tags.listed()?;
@@ -369,14 +387,20 @@ pub(super) fn matches_query(label: &str, query: &str) -> bool {
 }
 
 fn branch_tracking(data: &RepositoryData, branch: &BranchRef) -> (u32, u32, String) {
+    let full_name = &branch.full_name;
     if matches!(branch.kind, RefKind::LocalBranch) {
         return match &branch.upstream {
             Some(upstream) => (
                 branch.ahead,
                 branch.behind,
-                copy::branch_tracking(&branch.full_name, upstream, branch.ahead, branch.behind),
+                copy::branch_tooltip(
+                    full_name,
+                    BranchLink::Upstream(upstream),
+                    branch.ahead,
+                    branch.behind,
+                ),
             ),
-            None => (0, 0, copy::branch_untracked(&branch.full_name)),
+            None => (0, 0, copy::branch_tooltip(full_name, BranchLink::Untracked, 0, 0)),
         };
     }
     let tracker = data.branches.iter().find(|local| {
@@ -387,9 +411,14 @@ fn branch_tracking(data: &RepositoryData, branch: &BranchRef) -> (u32, u32, Stri
         Some(local) => (
             local.ahead,
             local.behind,
-            copy::branch_tracked_by(&branch.full_name, &local.name, local.ahead, local.behind),
+            copy::branch_tooltip(
+                full_name,
+                BranchLink::TrackedBy(&local.name),
+                local.ahead,
+                local.behind,
+            ),
         ),
-        None => (0, 0, branch.full_name.clone()),
+        None => (0, 0, full_name.clone()),
     }
 }
 
@@ -464,25 +493,22 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
         .collect()
 }
 
+fn listing_group<'a, T>(
+    listing: &'a Listing<T>,
+    rows: impl FnOnce(&'a T) -> Vec<RefRowView>,
+) -> RefGroup {
+    RefGroup { heading: None, rows: listing.listed().map(rows).into_iter().flatten().collect() }
+}
+
 fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
-    let mut names: Vec<&String> =
-        data.tags.listed().into_iter().flatten().filter(|tag| matches_query(tag, query)).collect();
-    names.sort_unstable();
-    RefGroup {
-        heading: None,
-        rows: names
+    listing_group(&data.tags, |tags| {
+        let mut names: Vec<&String> = tags.iter().filter(|tag| matches_query(tag, query)).collect();
+        names.sort_unstable();
+        names
             .into_iter()
-            .map(|tag| RefRowView {
-                id: format!("{}{tag}", TAG_ID_PREFIX),
-                kind: RefRowKind::Tag,
-                label: tag.clone(),
-                current: false,
-                ahead: 0,
-                behind: 0,
-                tooltip: None,
-            })
-            .collect(),
-    }
+            .map(|tag| plain_row(format!("{TAG_ID_PREFIX}{tag}"), RefRowKind::Tag, tag.clone()))
+            .collect()
+    })
 }
 
 fn stash_row_id(stash: &StashEntry) -> String {
@@ -537,13 +563,9 @@ fn worktree_label(worktree: &Worktree) -> String {
 }
 
 fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
-    RefGroup {
-        heading: None,
-        rows: data
-            .worktrees
-            .listed()
-            .into_iter()
-            .flatten()
+    listing_group(&data.worktrees, |worktrees| {
+        worktrees
+            .iter()
             .filter(|worktree| {
                 matches_query(&worktree.path, query)
                     || worktree
@@ -559,8 +581,8 @@ fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
                     worktree_label(worktree),
                 )
             })
-            .collect(),
-    }
+            .collect()
+    })
 }
 
 fn submodule_label(entry: &SubmoduleEntry) -> &str {
@@ -571,13 +593,10 @@ fn submodule_label(entry: &SubmoduleEntry) -> &str {
 }
 
 fn submodule_group(data: &RepositoryData, query: &str) -> RefGroup {
-    RefGroup {
-        heading: None,
-        rows: data
-            .submodules
-            .listed()
-            .into_iter()
-            .flat_map(|submodules| &submodules.entries)
+    listing_group(&data.submodules, |listing| {
+        listing
+            .entries
+            .iter()
             .filter(|entry| matches_query(&entry.path, query))
             .map(|entry| {
                 plain_row(
@@ -586,18 +605,15 @@ fn submodule_group(data: &RepositoryData, query: &str) -> RefGroup {
                     submodule_label(entry).to_owned(),
                 )
             })
-            .collect(),
-    }
+            .collect()
+    })
 }
 
 fn subtree_group(data: &RepositoryData, query: &str) -> RefGroup {
-    RefGroup {
-        heading: None,
-        rows: data
-            .subtrees
-            .listed()
-            .into_iter()
-            .flat_map(|subtrees| &subtrees.entries)
+    listing_group(&data.subtrees, |listing| {
+        listing
+            .entries
+            .iter()
             .filter(|entry| matches_query(&entry.prefix, query))
             .map(|entry| {
                 plain_row(
@@ -606,8 +622,8 @@ fn subtree_group(data: &RepositoryData, query: &str) -> RefGroup {
                     entry.prefix.clone(),
                 )
             })
-            .collect(),
-    }
+            .collect()
+    })
 }
 
 pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {

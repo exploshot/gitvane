@@ -19,10 +19,10 @@ use gpui::{
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CouplingNotice, HeadChip, Listing, LoadEffect, LoadGate, ManagementAction, OperationKind,
-    RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, ShellEntryKind,
-    ShellHistory, ShellPage, SplitDrag, SplitLayout, SplitSide, StickySection, coupling_notices,
-    remote_host_section, repository_tab_label, shell_entries, sidebar_sections, sticky_section,
-    unavailable_line, unavailable_reason, watch_start_effect,
+    RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates,
+    ShellEntryKind, ShellHistory, ShellPage, SplitDrag, SplitLayout, SplitSide, StickySection,
+    coupling_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
+    sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -858,7 +858,7 @@ struct SidebarHost {
     chip: Option<HeadChip>,
     layout: SplitLayout,
     scroll: ScrollHandle,
-    collapsed: HashSet<RefSectionKind>,
+    states: SectionStates,
     toggled: Rc<RefCell<Vec<RefSectionKind>>>,
     new_branches: Rc<Cell<usize>>,
 }
@@ -892,7 +892,7 @@ impl Render for SidebarHost {
                 selected: None,
                 layout: &self.layout,
                 scroll: &self.scroll,
-                collapsed_sections: &self.collapsed,
+                section_states: &self.states,
                 collapsed_folders: &collapsed_folders,
                 can_fetch: false,
                 can_open_menu: false,
@@ -902,13 +902,13 @@ impl Render for SidebarHost {
     }
 }
 
-fn sidebar_host(collapsed: HashSet<RefSectionKind>, with_chip: bool) -> SidebarHost {
+fn sidebar_host(states: SectionStates, with_chip: bool) -> SidebarHost {
     SidebarHost {
         sections: sidebar_sections(&data(), ""),
         chip: with_chip.then(|| HeadChip::of(&data(), Some(0))).flatten(),
         layout: SplitLayout::new(SplitSide::Sidebar),
         scroll: ScrollHandle::new(),
-        collapsed,
+        states,
         toggled: Rc::new(RefCell::new(Vec::new())),
         new_branches: Rc::new(Cell::new(0)),
     }
@@ -927,7 +927,7 @@ fn first_row_selector(section: &RefSection) -> String {
 
 #[test]
 fn every_section_renders_a_header_and_its_rows_when_expanded() {
-    let host = sidebar_host(HashSet::new(), true);
+    let host = sidebar_host(SectionStates::new(), true);
     let sections = host.sections.clone();
     assert_eq!(sections.len(), SIDEBAR_SECTION_COUNT);
     let mut cx = TestAppContext::single();
@@ -945,8 +945,8 @@ fn every_section_renders_a_header_and_its_rows_when_expanded() {
 
 #[test]
 fn a_collapsed_section_hides_its_rows_and_keeps_its_header() {
-    let collapsed = HashSet::from([RefSectionKind::Branches]);
-    let host = sidebar_host(collapsed, true);
+    let states = SectionStates::from([(RefSectionKind::Branches, false)]);
+    let host = sidebar_host(states, true);
     let sections = host.sections.clone();
     let hidden = first_row_selector(&sections[0]);
     let shown = first_row_selector(&sections[1]);
@@ -960,7 +960,7 @@ fn a_collapsed_section_hides_its_rows_and_keeps_its_header() {
 
 #[test]
 fn clicking_a_section_header_toggles_that_section() {
-    let host = sidebar_host(HashSet::new(), true);
+    let host = sidebar_host(SectionStates::new(), true);
     let toggled = Rc::clone(&host.toggled);
     let kinds: Vec<RefSectionKind> = host.sections.iter().map(|section| section.kind).collect();
     assert_eq!(kinds.len(), SIDEBAR_SECTION_COUNT);
@@ -972,7 +972,7 @@ fn clicking_a_section_header_toggles_that_section() {
 
 #[test]
 fn clicking_new_branch_requests_the_branch_form() {
-    let host = sidebar_host(HashSet::new(), true);
+    let host = sidebar_host(SectionStates::new(), true);
     let new_branches = Rc::clone(&host.new_branches);
     let mut cx = TestAppContext::single();
     let window = mount_sidebar(&mut cx, host);
@@ -982,7 +982,7 @@ fn clicking_new_branch_requests_the_branch_form() {
 
 #[test]
 fn a_detached_head_disables_new_branch_and_hides_the_chip() {
-    let host = sidebar_host(HashSet::new(), false);
+    let host = sidebar_host(SectionStates::new(), false);
     let new_branches = Rc::clone(&host.new_branches);
     let mut cx = TestAppContext::single();
     let window = mount_sidebar(&mut cx, host);
@@ -993,7 +993,7 @@ fn a_detached_head_disables_new_branch_and_hides_the_chip() {
 
 #[test]
 fn a_collapsed_sidebar_renders_the_header_without_sections() {
-    let mut host = sidebar_host(HashSet::new(), true);
+    let mut host = sidebar_host(SectionStates::new(), true);
     host.layout.toggle();
     assert!(host.layout.is_collapsed());
     let mut cx = TestAppContext::single();
@@ -1005,7 +1005,7 @@ fn a_collapsed_sidebar_renders_the_header_without_sections() {
 
 #[test]
 fn no_sticky_header_renders_before_the_list_scrolls() {
-    let host = sidebar_host(HashSet::new(), true);
+    let host = sidebar_host(SectionStates::new(), true);
     let mut cx = TestAppContext::single();
     let window = mount_sidebar(&mut cx, host);
     let sticky = (0..SIDEBAR_SECTION_COUNT)

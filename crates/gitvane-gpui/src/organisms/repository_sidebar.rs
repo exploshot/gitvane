@@ -12,7 +12,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowView, RefSection,
-    RefSectionKind, SplitLayout, fold_rows, folder_scope, sticky_section,
+    RefSectionKind, SectionStates, SplitLayout, fold_rows, folder_scope, sticky_section,
 };
 use crate::molecules::{
     ContextRequest, HeaderButton, SectionAction, SidebarHeader, empty_state, group_heading,
@@ -170,7 +170,7 @@ fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> 
     let viewport_top = f32::from(frame.scroll.bounds().origin.y);
     let sticky = sticky_section(&tops, viewport_top, theme::SECTION_HEADER_HEIGHT_PX)?;
     let entry = frame.sections.get(sticky.index)?;
-    let expanded = entry.expanded(frame.collapsed_sections);
+    let expanded = entry.expanded(frame.section_states);
     Some(
         div()
             .absolute()
@@ -206,7 +206,7 @@ pub struct SidebarFrame<'a> {
     pub selected: Option<&'a str>,
     pub layout: &'a SplitLayout,
     pub scroll: &'a ScrollHandle,
-    pub collapsed_sections: &'a HashSet<RefSectionKind>,
+    pub section_states: &'a SectionStates,
     pub collapsed_folders: &'a HashSet<String>,
     pub can_fetch: bool,
     pub can_open_menu: bool,
@@ -245,7 +245,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
             .overflow_hidden()
             .child(scroll_body(frame.scroll).pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)).children(
                 frame.sections.iter().enumerate().map(|(index, entry)| {
-                    let expanded = entry.expanded(frame.collapsed_sections);
+                    let expanded = entry.expanded(frame.section_states);
                     section(index, entry, expanded, frame, actions)
                 }),
             ))
@@ -288,7 +288,7 @@ fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
             .sections
             .iter()
             .find(|entry| entry.kind == kind)
-            .is_some_and(|entry| !entry.expanded(frame.collapsed_sections));
+            .is_some_and(|entry| !entry.expanded(frame.section_states));
         HeaderButton {
             enabled: true,
             on_click: Box::new(move |_, _, cx| {

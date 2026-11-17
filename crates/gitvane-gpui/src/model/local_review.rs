@@ -24,7 +24,9 @@ pub struct LocalReviewSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSuggestionRow {
     pub id: String,
-    pub location: String,
+    pub file_path: String,
+    pub line: u32,
+    pub old_side: bool,
     pub body: String,
     pub replacement: Option<String>,
 }
@@ -409,6 +411,13 @@ impl LocalReviewModel {
 
     pub fn take_ask(&mut self) -> Option<MergeChoice> {
         self.pending.take()
+    }
+
+    pub fn pending_suggestions(&self) -> &[AgentSuggestionRow] {
+        match self.snapshot.as_ref().and_then(|snapshot| snapshot.agent.as_ref()) {
+            Some(digest) => &digest.suggestions,
+            None => &[],
+        }
     }
 
     pub fn record(&self) -> Option<&LocalPullRequestRecord> {

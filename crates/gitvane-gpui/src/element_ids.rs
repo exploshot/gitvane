@@ -770,6 +770,10 @@ pub fn diff_context_id(intent: ContextIntent, file: usize, gap: usize) -> Shared
     SharedString::from(diff_context_selector(intent, file, gap))
 }
 
+pub fn diff_agent_marker_id(suggestion: &str) -> SharedString {
+    SharedString::from(format!("diff-agent-marker-{suggestion}"))
+}
+
 pub fn diff_line_id(anchor: LineAnchor) -> SharedString {
     SharedString::from(diff_line_selector(anchor))
 }

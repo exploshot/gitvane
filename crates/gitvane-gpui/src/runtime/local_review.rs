@@ -10,7 +10,7 @@ use shared_types::local_agent_review::{
     SettleLocalAgentSuggestionRequest, StartLocalAgentReviewRequest,
 };
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, DiffFile, GetLatestLocalCheckRunRequest,
+    AdvanceLocalPullRequestHeadRequest, DiffFile, DiffSide, GetLatestLocalCheckRunRequest,
     LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestAdvanceOutcome,
     LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal, LocalPullRequestId,
     LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
@@ -171,12 +171,9 @@ fn agent_digest(
             })
             .map(|suggestion| AgentSuggestionRow {
                 id: suggestion.id,
-                location: format!(
-                    "{}{}{}",
-                    suggestion.file_path,
-                    copy::LOCAL_REVIEW_LINE_SEPARATOR,
-                    suggestion.line
-                ),
+                file_path: suggestion.file_path,
+                line: suggestion.line,
+                old_side: matches!(suggestion.side, DiffSide::Old),
                 body: suggestion.body,
                 replacement: suggestion.replacement,
             })

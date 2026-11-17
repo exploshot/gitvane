@@ -75,7 +75,7 @@ pub use context_menu::{
 pub use dependency_detail::dependency_detail_pane;
 pub use dependency_insights::dependency_banner;
 pub use diff_viewer::{
-    CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction,
+    AgentMarkers, CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction,
     diff_viewer,
 };
 pub use discard_confirmation::{

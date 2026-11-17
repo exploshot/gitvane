@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, Window, div, px, rgb};
+use gpui::{
+    AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
+};
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{
@@ -13,11 +15,12 @@ use crate::copy;
 use crate::element_ids::{
     DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR,
     DIFF_HUNK_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR,
-    DIFF_PINNED_SELECTOR, DIFF_READ_ONLY_ID, diff_line_id, diff_line_selector,
+    DIFF_PINNED_SELECTOR, DIFF_READ_ONLY_ID, diff_agent_marker_id, diff_line_id,
+    diff_line_selector,
 };
 use crate::model::{
-    DependencyInsightsModel, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, Emphasis,
-    FileHeader, ImagePreview, LineAnchor, LineToken,
+    AgentSuggestionRow, DependencyInsightsModel, DiffLayout, DiffLineView, DiffModel, DiffRow,
+    DiffStatus, Emphasis, FileHeader, ImagePreview, LineAnchor, LineToken,
 };
 use crate::molecules::{GapAction, context_gap, empty_state, hunk_header, image_compare};
 use crate::theme;
@@ -27,6 +30,12 @@ pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
+
+#[derive(Clone, Copy)]
+pub struct AgentMarkers<'a> {
+    pub suggestions: &'a [AgentSuggestionRow],
+    pub on_open: &'a FocusAction,
+}
 
 #[derive(Clone, Copy)]
 pub struct DependencyLens<'a> {
@@ -47,6 +56,28 @@ pub struct DiffViewer<'a> {
     pub on_context: &'a GapAction,
     pub on_less_all: &'a FocusAction,
     pub dependencies: Option<DependencyLens<'a>>,
+    pub agent_markers: Option<AgentMarkers<'a>>,
+}
+
+fn agent_marker(view: &DiffLineView, props: &DiffViewer) -> Option<Stateful<Div>> {
+    let markers = props.agent_markers?;
+    let suggestion = markers.suggestions.iter().find(|suggestion| {
+        let (path, line) = match suggestion.old_side {
+            true => (props.model.old_path(view.file), view.old_lineno),
+            false => (props.model.new_path(view.file), view.new_lineno),
+        };
+        path == Some(suggestion.file_path.as_str()) && line == Some(suggestion.line)
+    })?;
+    let on_open = Rc::clone(markers.on_open);
+    Some(
+        pressable(
+            div().px_1().text_color(rgb(theme::palette().accent)).child(copy::DIFF_AGENT_MARKER),
+            diff_agent_marker_id(&suggestion.id),
+            true,
+            move |_, _, cx| on_open(cx),
+        )
+        .tooltip(text_tooltip(copy::DIFF_AGENT_MARKER_LABEL)),
+    )
 }
 
 fn file_row(file: &FileHeader) -> Div {
@@ -120,6 +151,7 @@ fn body_line(
         Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
     });
     decorated_diff_line(numbers, origin, chosen, view.text.clone(), &view.emphasis, decoration)
+        .children(agent_marker(view, props))
 }
 
 fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {

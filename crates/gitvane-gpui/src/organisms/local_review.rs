@@ -200,7 +200,12 @@ fn suggestion(
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(muted_text(SharedString::from(row.location.clone())))
+                .child(muted_text(SharedString::from(format!(
+                    "{}{}{}",
+                    row.file_path,
+                    copy::LOCAL_REVIEW_LINE_SEPARATOR,
+                    row.line
+                ))))
                 .child(div().child(SharedString::from(row.body.clone())))
                 .children(row.replacement.as_ref().map(|replacement| {
                     muted_text(SharedString::from(format!(

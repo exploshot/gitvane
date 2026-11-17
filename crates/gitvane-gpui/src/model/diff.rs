@@ -648,6 +648,10 @@ impl DiffModel {
         self.subject.as_deref()
     }
 
+    pub fn old_path(&self, file: usize) -> Option<&str> {
+        self.files.get(file)?.old_path.as_deref()
+    }
+
     pub fn new_path(&self, file: usize) -> Option<&str> {
         self.files.get(file)?.new_path.as_deref()
     }

@@ -41,9 +41,8 @@ use crate::element_ids::{
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
     SPLIT_HANDLE_ID, STACK_TOGGLE_ID, STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_CLEAR_SELECTOR,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -2954,7 +2953,6 @@ impl RepositoryView {
                     self.shown().tracked_count(),
                 )),
                 clear_id: WORKING_FILTER_CLEAR_ID,
-                clear_selector: WORKING_FILTER_CLEAR_SELECTOR,
                 clear_tooltip: copy::WORKING_FILTER_CLEAR,
             },
             move |_, _, cx| {

@@ -54,7 +54,6 @@ pub fn search_field(
 pub struct FilterTrailer {
     pub count: SharedString,
     pub clear_id: &'static str,
-    pub clear_selector: &'static str,
     pub clear_tooltip: &'static str,
 }
 
@@ -71,7 +70,7 @@ pub fn counted_search_field(
         return field;
     }
     let muted = theme::palette().text_muted;
-    let selector = trailer.clear_selector;
+    let selector = trailer.clear_id;
     field.child(div().flex_1()).child(div().text_color(rgb(muted)).child(trailer.count)).child(
         pressable(
             div()
@@ -80,7 +79,7 @@ pub fn counted_search_field(
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(theme::MESSAGE_DISMISS_PX)),
+                .size(px(theme::SEARCH_CLEAR_PX)),
             trailer.clear_id,
             true,
             on_clear,

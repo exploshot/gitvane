@@ -54,6 +54,10 @@ impl ReviewTarget {
         }
     }
 
+    pub fn footer_label(&self) -> String {
+        copy::review_footer_label(&self.full_path, self.number)
+    }
+
     pub fn tab_title(&self) -> String {
         copy::review_heading(self.number, &self.title)
     }

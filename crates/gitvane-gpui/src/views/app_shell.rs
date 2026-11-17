@@ -572,9 +572,11 @@ impl AppShell {
                 .active()
                 .and_then(OpenRepository::view)
                 .and_then(|view| view.read(cx).review_label()),
-            ShellPage::Dashboard | ShellPage::Agents | ShellPage::Settings | ShellPage::Review => {
-                None
-            }
+            ShellPage::Review => self
+                .review
+                .as_ref()
+                .map(|review| SharedString::from(review.read(cx).target().footer_label())),
+            ShellPage::Dashboard | ShellPage::Agents | ShellPage::Settings => None,
         };
         self.footer.update(cx, |footer, cx| footer.set_review_label(label, cx));
     }

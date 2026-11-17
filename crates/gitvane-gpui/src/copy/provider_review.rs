@@ -28,6 +28,10 @@ pub fn review_heading(number: u64, title: &str) -> String {
     format!("#{number} {title}")
 }
 
+pub fn review_footer_label(full_path: &str, number: u64) -> String {
+    format!("{full_path} \u{b7} #{number}")
+}
+
 pub fn review_kind_unknown(kind: &str) -> String {
     format!("The provider reported an unknown change kind: {kind}")
 }

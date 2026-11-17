@@ -2128,13 +2128,19 @@ impl RepositoryView {
         }
     }
 
+    pub fn open_branch_form(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.state, RepositoryState::Ready(_)) && !self.management.branch_form_open() {
+            self.toggle_branch_form(cx);
+        }
+    }
+
     fn toggle_branch_form(&mut self, cx: &mut Context<Self>) {
         if self.management.branch_form_open() {
             self.management.close_branch_form();
         } else {
             self.close_panels();
             self.switcher_menu = None;
-            self.management.open_branch_form();
+            self.management.open_branch_form(self.branch_form_start());
         }
         cx.notify();
     }
@@ -2165,9 +2171,8 @@ impl RepositoryView {
                 self.toolbar_menu = None;
                 match choice {
                     MenuChoice::Operation(action) => self.operation_action(action, cx),
-                    MenuChoice::Management(action) => self.management_action(action, cx),
                     MenuChoice::Command(action) => self.command_action(action, cx),
-                    MenuChoice::NewBranch => self.toggle_branch_form(cx),
+                    MenuChoice::BranchForm => self.toggle_branch_form(cx),
                     MenuChoice::CompareWithCurrent => self.compare_with_current(cx),
                 }
             }
@@ -2537,10 +2542,8 @@ impl RepositoryView {
         let command = self.command_handler(cx);
         let remote = self.remote_handler(cx);
         let remotes = self.remotes_switcher(compact, cx);
-        let branch_form = self.management.branch_form_open().then(|| {
-            self.management_form(window, cx)
-                .map(|form| div().p(px(theme::MENU_PADDING_PX)).child(form).into_any_element())
-        });
+        let branch_form =
+            self.management.branch_form_open().then(|| self.branch_popover(window, cx));
         let app: &App = cx;
         repository_toolbar_actions(
             &ToolbarState {
@@ -2766,9 +2769,6 @@ impl RepositoryView {
                 RepositorySettingsAction::Select(RepositorySettingsTab::General),
                 cx,
             ),
-            RepositorySurface::Branches => {
-                self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
-            }
             RepositorySurface::Stashes => {
                 self.management_action(ManagementAction::Open(ManagementTab::Stashes), cx)
             }
@@ -4159,9 +4159,7 @@ impl RepositoryView {
             context: on_ref_context,
             toggle: on_toggle,
             new_branch: Rc::new(move |cx: &mut App| {
-                new_branch_entity.update(cx, |view, cx| {
-                    view.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
-                })
+                new_branch_entity.update(cx, |view, cx| view.open_branch_form(cx))
             }),
             toggle_section: Rc::new(move |kind: RefSectionKind, cx: &mut App| {
                 section_entity.update(cx, |view, cx| view.toggle_section(kind, cx))

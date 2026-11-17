@@ -1311,6 +1311,12 @@ impl AppShell {
             PaletteAction::Settings => self.open_settings(SettingsDestination::Repository, cx),
             PaletteAction::Dashboard => self.select_page(ShellPage::Dashboard, cx),
             PaletteAction::Repository => self.select_page(ShellPage::Workspace, cx),
+            PaletteAction::BranchForm => {
+                if let Some(view) = self.repository_view() {
+                    view.update(cx, |view, cx| view.open_branch_form(cx));
+                    self.select_page(ShellPage::Workspace, cx);
+                }
+            }
             PaletteAction::Surface(surface) => {
                 if let Some(view) = self.repository_view() {
                     view.update(cx, |view, cx| view.open_surface(surface, cx));

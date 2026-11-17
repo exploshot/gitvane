@@ -34,22 +34,20 @@ const SINGLE_COMMIT: usize = 1;
 const CORRUPT_INDEX: &str = "not an index";
 const HISTORY_COMMITS: usize = 80;
 const SCROLL_PIXELS: f32 = 100_000.0;
-const OVERLAY_SURFACES: [(RepositorySurface, &str); 6] = [
+const OVERLAY_SURFACES: [(RepositorySurface, &str); 5] = [
     (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
     (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
-    (RepositorySurface::Branches, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
 ];
-const SURFACES: [(RepositorySurface, &str); 9] = [
+const SURFACES: [(RepositorySurface, &str); 8] = [
     (RepositorySurface::PullRequests, REPO_PR_PANEL_SELECTOR),
     (RepositorySurface::Issues, ISSUES_PANEL_SELECTOR),
     (RepositorySurface::Stack, STACK_PANEL_SELECTOR),
     (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
     (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
-    (RepositorySurface::Branches, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
 ];
@@ -337,7 +335,7 @@ fn selecting_the_active_subview_closes_the_management_panel_and_starts_no_reload
     let mut mounted = mount(&mut cx, &tokio, &root);
     for (subview, panel) in subviews() {
         mounted.show(subview);
-        mounted.open(RepositorySurface::Branches);
+        mounted.open(RepositorySurface::Stashes);
         assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
         mounted.show(subview);
         assert!(!mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
@@ -434,7 +432,7 @@ fn a_failed_reload_shows_its_message_while_an_overlay_is_open() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
-    mounted.open(RepositorySurface::Branches);
+    mounted.open(RepositorySurface::Stashes);
     assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR));
     std::fs::write(
         root.path().join(repository_mount::REPOSITORY_DIRECTORY).join(".git").join("index"),

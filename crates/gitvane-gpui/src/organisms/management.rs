@@ -12,20 +12,21 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
-    MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID,
-    MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID,
-    MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id, management_field_id,
-    management_health_base_item_id, management_notice_selector, management_row_id,
-    management_tab_id,
+    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID,
+    MANAGEMENT_DELETE_CONFIRM_ID, MANAGEMENT_DELETE_ROWS_ID, MANAGEMENT_DELETE_SUBMIT_ID,
+    MANAGEMENT_HEALTH_BASE_ID, MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_PANEL_SELECTOR,
+    MANAGEMENT_REFRESH_ID, MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID,
+    MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id, management_delete_choice_id,
+    management_field_id, management_health_base_item_id, management_notice_selector,
+    management_row_id, management_tab_id,
 };
 use crate::model::{
     ConsequenceView, ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput,
     ManagementRow, ManagementTab, WorktreeRow,
 };
 use crate::molecules::{
-    DropdownAlign, action_row, dropdown_host, empty_state, field_row, menu_row, option_row,
-    panel_frame,
+    DropdownAlign, action_row, dropdown_host, empty_state, field_row, menu_row, muted_row,
+    option_row, panel_frame,
 };
 use crate::organisms::{consequence_confirmation, settings_card_with_action};
 use crate::theme;
@@ -264,6 +265,7 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
                 ),
             )
         }))
+        .children(spec.hint.map(muted_row))
         .child(
             div().flex().justify_end().child(
                 action_button(
@@ -271,6 +273,68 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
                     spec.submit_label,
                     true,
                     action_click(on_action, spec.submit),
+                )
+                .flex_shrink_0(),
+            ),
+        )
+}
+
+pub struct BranchDeleteForm<'a> {
+    pub choices: &'a [String],
+    pub selected: Option<&'a str>,
+    pub confirmed: bool,
+}
+
+pub fn branch_delete_form(form: BranchDeleteForm, on_action: &ManagementHandler) -> Div {
+    let BranchDeleteForm { choices, selected, confirmed } = form;
+    let rows = if choices.is_empty() {
+        muted_row(copy::BRANCH_DELETE_EMPTY).into_any_element()
+    } else {
+        div()
+            .id(MANAGEMENT_DELETE_ROWS_ID)
+            .flex()
+            .flex_col()
+            .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .children(choices.iter().enumerate().map(|(index, name)| {
+                let label = if selected == Some(name.as_str()) {
+                    copy::marked(copy::MARK_DONE, name)
+                } else {
+                    name.clone()
+                };
+                menu_row(
+                    management_delete_choice_id(index),
+                    label,
+                    true,
+                    false,
+                    action_click(on_action, ManagementAction::ChooseDeleteBranch(index)),
+                )
+            }))
+            .into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(section_title(copy::BRANCH_DELETE))
+        .child(muted_row(copy::BRANCH_DELETE_WARNING))
+        .child(rows)
+        .child(option_row(
+            copy::BRANCH_DELETE_CONFIRM,
+            toggle(
+                MANAGEMENT_DELETE_CONFIRM_ID,
+                confirmed,
+                true,
+                action_click(on_action, ManagementAction::ToggleDeleteConfirm),
+            ),
+        ))
+        .child(
+            div().flex().justify_end().child(
+                action_button(
+                    MANAGEMENT_DELETE_SUBMIT_ID,
+                    copy::BRANCH_DELETE,
+                    true,
+                    action_click(on_action, ManagementAction::DeleteBranch),
                 )
                 .flex_shrink_0(),
             ),

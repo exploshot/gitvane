@@ -12,7 +12,13 @@ pub const MANAGE_CLOSE: &str = "Close";
 pub const BRANCH_CREATE: &str = "Create branch";
 pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name";
 pub const BRANCH_START_PLACEHOLDER: &str = "Selected commit, or HEAD";
-pub const BRANCH_CREATE_HINT: &str = "Creates a branch at the start point, or at the selected commit when it is empty; the checkout stays where it is.";
+pub const BRANCH_CREATE_HINT: &str = "Creates a reference; your current checkout stays active.";
+pub const BRANCH_DELETE: &str = "Delete branch";
+pub const BRANCH_DELETE_WARNING: &str = "Delete this local branch reference. The current branch and branches used by worktrees cannot be deleted.";
+pub const BRANCH_DELETE_CONFIRM: &str = "I want to delete this branch";
+pub const BRANCH_DELETE_EMPTY: &str = "No branch can be deleted";
+pub const REFUSAL_DELETE_NO_BRANCH: &str = "Choose the branch to delete first";
+pub const REFUSAL_DELETE_UNCONFIRMED: &str = "Confirm the deletion first";
 pub const JOB_CREATING_BRANCH: &str = "Creating branch";
 pub const BRANCH_CREATE_FAILED: &str = "Could not create the branch";
 

@@ -17,10 +17,10 @@ use shared_types::repository_insights::{
 use shared_types::{
     BranchContentEquivalence, BranchCreateRequest, BranchHealthReason, BranchHealthReport,
     BranchHealthRow, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
-    BranchLandedEvidence, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleCheckout,
-    SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection,
-    SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeEntry,
-    SubtreeListing, Worktree, WorktreeUnavailableReason,
+    BranchLandedEvidence, BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
+    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
+    SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -662,7 +662,7 @@ fn remote_model(fields: &[&str]) -> ManagementModel {
 
 #[test]
 
-fn branch_and_remote_tabs_are_listed_with_an_input() {
+fn the_remote_tab_is_listed_with_an_input() {
     let tabs = ManagementTab::ALL;
     assert_eq!(
         tabs,
@@ -672,14 +672,10 @@ fn branch_and_remote_tabs_are_listed_with_an_input() {
             ManagementTab::Submodules,
             ManagementTab::Subtrees,
             ManagementTab::BranchHealth,
-            ManagementTab::Branches,
             ManagementTab::Remotes,
         ]
     );
-    for tab in [ManagementTab::Branches, ManagementTab::Remotes] {
-        assert!(tabs.contains(&tab));
-        assert!(tab.input().is_some());
-    }
+    assert!(ManagementTab::Remotes.input().is_some());
     let slugs: std::collections::BTreeSet<&str> = tabs.iter().map(|tab| tab.slug()).collect();
     assert_eq!(slugs.len(), tabs.len());
 }
@@ -688,7 +684,7 @@ fn branch_and_remote_tabs_are_listed_with_an_input() {
 
 fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
     let mut model = ManagementModel::default();
-    model.open(ManagementTab::Branches);
+    model.open_branch_form(None);
     assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::EmptyName);
     fill(&mut model, &["  feature/login  "]);
     let plan = model.create_branch(BranchStart::Head).expect("plan");
@@ -715,7 +711,7 @@ fn create_branch_starts_at_an_explicit_point_else_the_given_start() {
         request.start_point
     };
     let mut model = ManagementModel::default();
-    model.open(ManagementTab::Branches);
+    model.open_branch_form(None);
     fill(&mut model, &["topic", ""]);
     assert_eq!(start_of(&model, BranchStart::Head), HEAD_START_POINT);
     assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "abc123");
@@ -727,6 +723,40 @@ fn create_branch_starts_at_an_explicit_point_else_the_given_start() {
         model.create_branch(BranchStart::Head).unwrap_err(),
         ManagementRefusal::InvalidStartPoint
     );
+}
+
+#[test]
+
+fn the_branch_form_prefills_the_start_point_and_the_delete_form_refuses_until_confirmed() {
+    let mut model = ManagementModel::default();
+    model.open_branch_form(Some("abc123".to_owned()));
+    assert_eq!(model.drafts()[1], "abc123");
+    let branch = |name: &str| BranchRef {
+        name: name.to_owned(),
+        full_name: format!("refs/heads/{name}"),
+        kind: RefKind::LocalBranch,
+        remote_name: None,
+        target_sha: OID.to_owned(),
+        is_head: false,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+    };
+    let (topic, other) = (branch("topic"), branch("other"));
+    let deletable = [&topic, &other];
+    assert_eq!(model.delete_branch(&deletable).unwrap_err(), ManagementRefusal::NoDeleteTarget);
+    model.choose_delete_target("topic".to_owned());
+    assert_eq!(model.delete_branch(&deletable).unwrap_err(), ManagementRefusal::DeleteUnconfirmed);
+    model.toggle_delete_confirmed();
+    let plan = model.delete_branch(&deletable).expect("plan");
+    let MutationOperation::DeleteBranch { request } = plan.operation else {
+        panic!("expected delete branch");
+    };
+    assert_eq!(request.branch_name, "topic");
+    assert!(!request.force);
+    assert_eq!(request.expected_tip_oid.as_deref(), Some(OID));
+    model.choose_delete_target("gone".to_owned());
+    assert_eq!(model.delete_branch(&deletable).unwrap_err(), ManagementRefusal::NoDeleteTarget);
 }
 
 #[test]

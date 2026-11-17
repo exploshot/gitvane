@@ -1132,6 +1132,13 @@ pub fn submodule_inspector_action_id(slug: &str) -> SharedString {
 }
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_SQUASH_ID: &str = "management-squash";
+pub const MANAGEMENT_DELETE_ROWS_ID: &str = "management-delete-rows";
+pub const MANAGEMENT_DELETE_CONFIRM_ID: &str = "management-delete-confirm";
+pub const MANAGEMENT_DELETE_SUBMIT_ID: &str = "management-delete-submit";
+const MANAGEMENT_DELETE_CHOICE_PREFIX: &str = "management-delete-choice-";
+pub fn management_delete_choice_id(index: usize) -> SharedString {
+    SharedString::from(format!("{MANAGEMENT_DELETE_CHOICE_PREFIX}{index}"))
+}
 pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";
 pub const MANAGEMENT_HEALTH_BASE_ROWS_ID: &str = "management-health-base-rows";
 pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";

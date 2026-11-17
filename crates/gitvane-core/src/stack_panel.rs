@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackBranchSummary, StackCheckoutRefresh,
     StackDiscoveryState, StackImportOutcome, StackImportPreview, StackListing, StackMergeDetection,
@@ -46,6 +46,18 @@ pub struct StackPanelData {
 pub struct StackImportOffer {
     pub tool: ForeignStackTool,
     pub preview: StackImportPreview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackImportUnsupported {
+    pub tool: ForeignStackTool,
+    pub found: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackImportReadout {
+    pub offers: Vec<StackImportOffer>,
+    pub unsupported: Vec<StackImportUnsupported>,
 }
 
 pub fn selected_stack<'a>(listing: &'a StackListing, wanted: Option<&str>) -> Option<&'a Stack> {
@@ -310,6 +322,7 @@ pub async fn adopt_candidate(
     session: &DashboardSession,
     path: PathBuf,
     candidate_id: String,
+    into_stack_id: Option<String>,
 ) -> Result<Stack> {
     let store = session.store();
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
@@ -320,7 +333,7 @@ pub async fn adopt_candidate(
                 store,
                 repo_path,
                 candidate_id,
-                None,
+                into_stack_id,
                 canonical,
                 &context,
             )
@@ -405,12 +418,13 @@ pub async fn create_named_stack(
 pub async fn read_import_offers(
     session: &DashboardSession,
     path: PathBuf,
-) -> Result<Vec<StackImportOffer>> {
+) -> Result<StackImportReadout> {
     let store = session.store();
     let identity = session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
     run_blocking(STACK_IMPORT_READ, move || {
         let mut offers = Vec::new();
+        let mut unsupported = Vec::new();
         for tool in IMPORT_TOOLS {
             let preview = stack_commands::preview_stack_import_impl(
                 &STACK_SERVICES,
@@ -418,10 +432,18 @@ pub async fn read_import_offers(
                 repo_path.clone(),
                 tool,
                 identity.clone(),
-            )?;
-            offers.extend(preview.map(|preview| StackImportOffer { tool, preview }));
+            );
+            match preview {
+                Ok(preview) => {
+                    offers.extend(preview.map(|preview| StackImportOffer { tool, preview }))
+                }
+                Err(Error::Stack {
+                    reason: StackRejection::ForeignSchemaUnsupported { found, .. },
+                }) => unsupported.push(StackImportUnsupported { tool, found }),
+                Err(error) => return Err(error),
+            }
         }
-        Ok(offers)
+        Ok(StackImportReadout { offers, unsupported })
     })
     .await
 }

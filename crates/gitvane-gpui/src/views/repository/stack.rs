@@ -7,9 +7,9 @@ use gpui::{
     Stateful, WeakEntity, Window,
 };
 
-use shared_types::StackDiscoveryState;
+use shared_types::{RefKind, StackDiscoveryState};
 
-use super::RepositoryView;
+use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
@@ -221,7 +221,19 @@ impl RepositoryView {
                         return;
                     }
                     match outcome {
-                        Ok(offers) => view.stack.set_imports(offers),
+                        Ok(readout) => {
+                            for unsupported in &readout.unsupported {
+                                view.warn(
+                                    copy::STACK_IMPORT_UNSUPPORTED,
+                                    Some(copy::stack_import_unsupported(
+                                        unsupported.tool,
+                                        &unsupported.found,
+                                    )),
+                                    cx,
+                                );
+                            }
+                            view.stack.set_imports(readout.offers);
+                        }
                         Err(error) => {
                             view.report_operation_error(
                                 copy::STACK_IMPORT_DETECT_FAILED,
@@ -256,6 +268,7 @@ impl RepositoryView {
                                 StackDiscoveryState::RepositoryUnavailable
                             );
                             view.stack.set_data(data, epoch_seconds(SystemTime::now()));
+                            view.warn_unavailable_trunk(cx);
                             for detail in view.stack.take_failures() {
                                 view.warn(copy::STACK_OPERATION_FAILED_LINE, Some(detail), cx);
                             }
@@ -362,6 +375,21 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    fn warn_unavailable_trunk(&mut self, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let branches = &data.branches;
+        let unavailable = self.stack.unannounced_empty_trunk(|trunk| {
+            branches
+                .iter()
+                .any(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == trunk)
+        });
+        if unavailable {
+            self.warn(copy::STACK_TRUNK_UNAVAILABLE, None, cx);
+        }
     }
 
     fn warn_credentials(&mut self, warnings: Vec<String>, cx: &mut Context<Self>) {

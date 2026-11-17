@@ -1,7 +1,8 @@
 use agents::conflict_delivery::guest_stdin_bytes;
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use gitvane_core::conflict_agent::{
-    dispatch_input, eligible_conflict_lane, reconcile_dispatched_draft, submit_checked,
+    dispatch_input, eligible_conflict_lane, reconcile_dispatched_draft, require_lane,
+    submit_checked,
 };
 use gitvane_core::model_providers::{
     ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
@@ -242,4 +243,22 @@ async fn assert_unsettled_draft(state: RunState) {
     assert!(
         store::get_conflict_agent_draft(&store, run_id).await.expect("retained draft").is_some()
     );
+}
+
+#[test]
+fn start_refuses_when_no_provider_account_is_eligible() {
+    let populated = snapshot(vec![account("eligible", GUEST_FAMILY)]);
+    assert_eq!(populated.accounts.len(), 1);
+    let lane = require_lane(eligible_conflict_lane(&populated, GUEST_FAMILY)).expect("lane");
+    assert_eq!(lane.account_id, "eligible");
+    let empty = snapshot(Vec::new());
+    assert!(empty.accounts.is_empty());
+    assert!(matches!(
+        require_lane(eligible_conflict_lane(&empty, GUEST_FAMILY)),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+    assert!(matches!(
+        require_lane(None),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
 }

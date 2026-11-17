@@ -409,3 +409,34 @@ fn failed_cli_stream_cannot_publish_an_earlier_proposal() {
         Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::InvalidBundle })
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn admission_refuses_a_repository_deleted_after_admission() {
+    use std::sync::Arc;
+    use workspace_runtime::conflict_agent::ConflictAgentAdmission;
+    use workspace_runtime::repository_scope::{
+        GrantSource, RepositoryScope, repository_identity_from_directory,
+    };
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let checkout = root.path().join("admitted");
+    Repository::init(&checkout).expect("repository");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&checkout).expect("identity"),
+            &checkout,
+            GrantSource::UserDialog,
+        )
+        .expect("grant");
+    let admission =
+        ConflictAgentAdmission::new(Arc::clone(&scope), scope.admit(&checkout).expect("admit"))
+            .expect("admitted");
+    assert!(admission.validate().is_ok());
+    std::fs::remove_dir_all(&checkout).expect("delete repository");
+    assert!(matches!(
+        admission.validate(),
+        Err(Error::ConflictAgentRefused { reason: ConflictAgentRefusal::Unavailable })
+    ));
+}

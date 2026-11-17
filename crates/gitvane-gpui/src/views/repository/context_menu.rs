@@ -20,10 +20,9 @@ use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
 use crate::messages::deliver_from_task;
 use crate::model::{
-    BranchContext, CommandAction, ContextAction, ContextCommand, ContextEffect, ContextItem,
-    ContextMenu, ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction,
-    ManagementTab, OperationRefusal, apply_patch_plan, is_browsable, items as context_items,
-    short_oid,
+    CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
+    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, apply_patch_plan,
+    is_browsable, items as context_items, short_oid,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -394,25 +393,6 @@ impl RepositoryView {
             Err(refusal) => self.warn(refusal, None, cx),
         }
         cx.notify();
-    }
-
-    pub(super) fn delete_toolbar_branch(&mut self, cx: &mut Context<Self>) {
-        let RepositoryState::Ready(data) = &self.state else {
-            return self.warn(copy::REPOSITORY_UNAVAILABLE, None, cx);
-        };
-        let Some(head) = data.head_branch().cloned() else {
-            return self.refuse_operation(OperationRefusal::NoCurrentBranch, cx);
-        };
-        let target = ContextTarget::Branch(head, BranchContext::inspecting(None));
-        if let Some(reason) = context_items(&target, data.head_branch())
-            .into_iter()
-            .find(|item| item.command == ContextCommand::Delete)
-            .and_then(|item| item.reason)
-        {
-            return self.warn(reason, None, cx);
-        }
-        self.open_context_menu(Ok(target), Point::default(), cx);
-        self.context_action(ContextAction::Activate(ContextCommand::Delete), cx);
     }
 
     pub(super) fn context_action(&mut self, action: ContextAction, cx: &mut Context<Self>) {

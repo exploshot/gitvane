@@ -438,12 +438,13 @@ fn toolbar_enablement_follows_readiness_and_the_running_command() {
 }
 
 #[test]
-fn toolbar_delete_branch_choice_starts_the_delete_flow_not_the_form() {
+fn toolbar_delete_branch_choice_opens_the_branch_form_not_the_head_refusal() {
     let items = ToolbarMenu::Branch.items();
     let delete: Vec<_> =
         items.iter().filter(|item| item.slug == element_ids::SLUG_MENU_DELETE_BRANCH).collect();
     assert_eq!(delete.len(), 1);
     assert_eq!(delete[0].choice, MenuChoice::DeleteBranch);
+    assert!(delete[0].destructive);
     let forms = items.iter().filter(|item| item.choice == MenuChoice::BranchForm).count();
     assert_eq!(forms, 1);
 }

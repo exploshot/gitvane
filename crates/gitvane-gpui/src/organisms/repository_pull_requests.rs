@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, div, rgb};
 
 use crate::atoms::{
     ActionHandler, action_button, action_click, meta_text, muted_text, pressable, search_field,
@@ -20,8 +20,8 @@ use crate::model::{
     updated_ago,
 };
 use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, SelectState, author_chip, empty_state, labeled_input, pull_request_detail,
-    pull_request_row, select_row,
+    FIELD_MIN_HEIGHT_PX, SelectState, author_chip, empty_state, labeled_input, panel_frame,
+    pull_request_detail, pull_request_row, select_row,
 };
 use crate::organisms::{ci_insights_panel, pr_preview_panel};
 use crate::theme;
@@ -388,15 +388,7 @@ pub fn repository_pull_requests_panel(
         _ => None,
     };
     let sync_label = if view.syncing { copy::REPO_PR_SYNCING } else { copy::REPO_PR_SYNC };
-    div()
-        .debug_selector(|| REPO_PR_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
+    panel_frame(REPO_PR_PANEL_SELECTOR)
         .child(
             div()
                 .flex()

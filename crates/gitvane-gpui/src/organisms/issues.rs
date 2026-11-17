@@ -319,15 +319,7 @@ pub fn issues_panel(
             .child(connection_rows(rows, on_action))
             .into_any_element(),
     };
-    div()
-        .debug_selector(|| ISSUES_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
+    panel_frame(ISSUES_PANEL_SELECTOR)
         .child(
             div()
                 .flex()

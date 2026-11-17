@@ -112,7 +112,7 @@ pub use message_card::{
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
 pub use option_row::{muted_row, option_row, recovery_row};
-pub use panel_header::{panel_header, untitled_panel_header};
+pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub use popover::{DropdownAlign, dropdown_host, hovercard_host, open_on_arrows, popover_host};
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_detail::pull_request_detail;

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, div, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, action_button, action_click, badge, muted_text,
@@ -20,7 +20,8 @@ use crate::model::{
     LocalReviewMeta, LocalReviewTab, LocalReviewView, MergeChoice, ThreadCommentView, ThreadView,
 };
 use crate::molecules::{
-    CentreTabView, FIELD_MIN_HEIGHT_PX, centre_tab, file_selector, labeled_input, tab_track,
+    CentreTabView, FIELD_MIN_HEIGHT_PX, centre_tab, file_selector, labeled_input, panel_frame,
+    tab_track,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -421,15 +422,7 @@ fn tab_body(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
 }
 
 pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
-    div()
-        .debug_selector(|| LOCAL_REVIEW_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
+    panel_frame(LOCAL_REVIEW_PANEL_SELECTOR)
         .child(
             div()
                 .flex()

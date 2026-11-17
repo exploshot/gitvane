@@ -307,7 +307,7 @@ pub fn sync_failure_detail(
             None => copy::PR_SYNC_ACCOUNT_UNKNOWN.to_owned(),
         };
     match code {
-        Some(code) => copy::pr_sync_failure_detail(&account, sync_failure_reason(code)),
+        Some(code) => copy::pr_sync_failure_detail(&account, sync_failure_reason(code), code),
         None => account,
     }
 }

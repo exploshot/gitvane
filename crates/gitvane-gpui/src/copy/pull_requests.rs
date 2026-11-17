@@ -162,8 +162,8 @@ pub fn pr_sync_account(provider: &str, login: &str) -> String {
     format!("{provider} account {login}")
 }
 
-pub fn pr_sync_failure_detail(account: &str, reason: &str) -> String {
-    format!("{account}: {reason}")
+pub fn pr_sync_failure_detail(account: &str, reason: &str, code: &str) -> String {
+    format!("{account}: {reason} ({code})")
 }
 pub fn saved_filter_rejected(name: &str) -> String {
     format!("Saved filter \"{name}\" is not supported")

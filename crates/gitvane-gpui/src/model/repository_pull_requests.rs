@@ -348,6 +348,7 @@ pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     gate: LoadGate,
+    loading: bool,
     body: Option<RepositoryPullRequestsBody>,
     repository: Option<ProviderRepository>,
     syncing: bool,
@@ -458,16 +459,19 @@ impl RepositoryPullRequestsModel {
         self.repository = None;
         self.sync_wanted = false;
         self.deselect();
+        self.loading = true;
         self.gate.begin()
     }
 
     pub fn begin_reload(&mut self) -> u64 {
         self.sync_wanted = false;
+        self.loading = true;
         self.gate.begin()
     }
 
     pub fn begin_focus_reload(&mut self) -> Option<(u64, bool)> {
-        if !matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_)))
+        if self.loading
+            || !matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_)))
             || self.selected.is_some()
         {
             return None;
@@ -502,6 +506,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn clear(&mut self) {
         self.gate.begin();
+        self.loading = false;
         self.body = None;
         self.repository = None;
         self.sync_wanted = false;
@@ -524,6 +529,7 @@ impl RepositoryPullRequestsModel {
     pub fn fail_load(&mut self, generation: u64) -> bool {
         let admitted = self.gate.admits(generation);
         if admitted {
+            self.loading = false;
             if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
                 view.loading = false;
             }
@@ -541,6 +547,7 @@ impl RepositoryPullRequestsModel {
         if !self.gate.admits(generation) {
             return Ok(());
         }
+        self.loading = false;
         self.repository = None;
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {

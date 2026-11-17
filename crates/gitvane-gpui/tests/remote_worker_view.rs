@@ -915,6 +915,7 @@ fn commit_subtree_without_remote(repository: &Path) {
     assert!(status.success());
 }
 fn open_management_tab(window: &mut VisualTestContext, slug: &str) {
+    wait_local_ready(window);
     click_support::click(window, toolbar_action_id(SLUG_BRANCH_MENU).to_string());
     let delete = toolbar_menu_item_id(SLUG_MENU_DELETE_BRANCH).to_string();
     settle(window, |cx| support::bounds(cx, delete.clone()).is_some());

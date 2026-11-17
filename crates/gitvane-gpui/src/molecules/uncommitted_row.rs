@@ -246,6 +246,5 @@ pub fn uncommitted_row(
     let select = handlers.select;
     let id = uncommitted_row_id(path);
     let row = pressable(base, id, true, move |event, window, cx| select(event, window, cx));
-    graph_row_states(row, state.selected, false)
-        .when(state.cursor, |element| element.h_full().border_1().border_color(rgb(palette.accent)))
+    graph_row_states(row, state.selected, false, state.cursor)
 }

@@ -144,7 +144,7 @@ impl RepositoryView {
     }
 
     pub(super) fn graph_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if self.ref_menu_key(event, cx) {
+        if self.switcher_menu.is_some() || self.ref_menu_key(event, cx) {
             return;
         }
         let current = self.cursor_row();
@@ -155,7 +155,7 @@ impl RepositoryView {
             }
             return;
         }
-        let Some(key) = CardKey::of_row(&event.keystroke) else {
+        let Some(key) = CardKey::of(&event.keystroke) else {
             return;
         };
         match (key, focused) {

@@ -133,7 +133,6 @@ pub fn commit_row(
     });
     let marker = (!view.unlinked_worktrees.is_empty())
         .then(|| worktree_marker(&view.sha, &view.unlinked_worktrees));
-    let palette = theme::palette();
     let base =
         div()
             .debug_selector(move || selector)
@@ -179,9 +178,9 @@ pub fn commit_row(
         }),
         selected,
         member,
+        cursor,
     )
     .h_full()
-    .when(cursor, |element| element.border_1().border_color(rgb(palette.accent)))
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
     .on_drag(CommitDrag { sha: view.sha.clone() }, move |_, _, _, cx| {
         cx.new(|_| DragPreview { label: drag_label.clone() })

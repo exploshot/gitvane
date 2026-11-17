@@ -37,15 +37,10 @@ impl CardKey {
             ("up", false, _) => Some(Self::Move(CardMove::Previous)),
             ("home", false, _) => Some(Self::Move(CardMove::First)),
             ("end", false, _) => Some(Self::Move(CardMove::Last)),
-            ("enter", false, _) => Some(Self::Select),
+            ("enter" | KEY_SPACE, false, _) => Some(Self::Select),
             ("escape", false, _) => Some(Self::Dismiss),
             _ => None,
         }
-    }
-
-    pub fn of_row(keystroke: &Keystroke) -> Option<Self> {
-        Self::of(keystroke)
-            .or_else(|| Self::unmodified(keystroke, KEY_SPACE).then_some(Self::Select))
     }
 
     pub fn focuses_refs(keystroke: &Keystroke) -> bool {

@@ -30,7 +30,12 @@ pub fn graph_cell(columns: &GraphColumns, column: GraphColumn, padded: bool) -> 
         .when(width <= 0.0, |cell| cell.overflow_hidden())
 }
 
-pub fn graph_row_states(row: Stateful<Div>, selected: bool, member: bool) -> Stateful<Div> {
+pub fn graph_row_states(
+    row: Stateful<Div>,
+    selected: bool,
+    member: bool,
+    cursor: bool,
+) -> Stateful<Div> {
     let palette = theme::palette();
     row.relative()
         .border_b_1()
@@ -49,6 +54,7 @@ pub fn graph_row_states(row: Stateful<Div>, selected: bool, member: bool) -> Sta
         })
         .when(member && !selected, |row| row.bg(rgb(palette.surface)))
         .when(!selected && !member, |row| row.hover(|style| style.bg(rgb(palette.surface))))
+        .when(cursor, |row| row.h_full().border_1().border_color(rgb(palette.accent)))
 }
 
 pub fn name_column() -> Div {

@@ -5,13 +5,15 @@ use shared_types::{
     StackAffectedRef, StackBranchPullRequest, StackBranchSummary, StackBranchUnavailable,
     StackEdge, StackId, StackImportOutcome, StackImportPreview, StackMembershipChoice,
     StackMembershipKeep, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackNode,
-    StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
-    StackOperationState, StackPause, StackPauseReason, StackPreview, StackProvenance,
-    StackProviderBinding, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
-    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
-    StackSubmissionPreview, StackSubmissionReceipt, StackSubmissionRejection,
-    StackSubmissionRemoteTip,
+    StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict, StackOperation,
+    StackOperationKind, StackOperationState, StackPause, StackPauseReason, StackPreview,
+    StackPreviewEdge, StackProjectedChain, StackProvenance, StackProviderBinding,
+    StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus, StackStepAction,
+    StackStepState, StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview,
+    StackSubmissionReceipt, StackSubmissionRejection, StackSubmissionRemoteTip,
+    StackSyntheticAnchorVerdict,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
 use crate::atoms::BadgeTone;
@@ -385,7 +387,20 @@ pub struct StackUpstreamNotice {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackGrid {
     pub headers: &'static [&'static str],
-    pub rows: Vec<Vec<Option<String>>>,
+    pub rows: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackGraphRow {
+    pub depth: usize,
+    pub label: String,
+    pub tone: BadgeTone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackPreviewGraph {
+    pub heading: &'static str,
+    pub rows: Vec<StackGraphRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -418,6 +433,10 @@ pub struct StackSections {
     pub branches: Vec<StackBranchRow>,
     pub preview: StackGrid,
     pub preview_summary: Vec<StackChip>,
+    pub preview_graphs: Vec<StackPreviewGraph>,
+    pub preview_collapses: Vec<String>,
+    pub submission_projection: Vec<String>,
+    pub submission_actions: Vec<String>,
     pub next_steps: Vec<String>,
     pub operations: Vec<StackEntry>,
     pub pauses: Vec<StackEntry>,
@@ -1130,8 +1149,8 @@ fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUp
                         .flat_map(|(_, matched, _)| matched)
                         .map(|pair| {
                             vec![
-                                Some(short_oid(&pair.branch_commit_oid)),
-                                Some(short_oid(&pair.upstream_commit_oid)),
+                                short_oid(&pair.branch_commit_oid),
+                                short_oid(&pair.upstream_commit_oid),
                             ]
                         })
                         .collect(),
@@ -1141,7 +1160,7 @@ fn upstream_notice(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackUp
                     rows: detail
                         .into_iter()
                         .flat_map(|(_, _, unmatched)| unmatched)
-                        .map(|oid| vec![Some(short_oid(oid))])
+                        .map(|oid| vec![short_oid(oid)])
                         .collect(),
                 },
                 incomplete: false,
@@ -1197,42 +1216,212 @@ fn affected_ref<'a>(preview: &'a StackPreview, branch: &str) -> Option<&'a Stack
     preview.affected_refs.iter().find(|reference| reference.ref_name == name)
 }
 
-fn after_cell(
-    reference: Option<&StackAffectedRef>,
-    verdict: StackNodePreviewVerdict,
-) -> Option<String> {
+fn after_cell(reference: Option<&StackAffectedRef>, verdict: StackNodePreviewVerdict) -> String {
     match reference.and_then(moved_oid) {
         Some(oid) if matches!(verdict, StackNodePreviewVerdict::BlockedByUpstreamConflict) => {
-            Some(copy::stack_provisional_oid(&short_oid(oid)))
+            copy::stack_provisional_oid(&short_oid(oid))
         }
-        Some(oid) => Some(short_oid(oid)),
-        None => Some(copy::STACK_PREVIEW_UNCHANGED.to_owned()),
+        Some(oid) => short_oid(oid),
+        None => copy::STACK_PREVIEW_UNCHANGED.to_owned(),
     }
 }
 
-fn preview_grid(preview: &StackPreview) -> StackGrid {
+fn text_cell(value: Option<String>) -> String {
+    match value {
+        Some(text) => text,
+        None => copy::STACK_VALUE_MISSING.to_owned(),
+    }
+}
+
+fn collapse_badge(verdict: StackSyntheticAnchorVerdict) -> &'static str {
+    match verdict {
+        StackSyntheticAnchorVerdict::Recovered | StackSyntheticAnchorVerdict::Unrecorded => {
+            copy::STACK_COLLAPSE_BADGE
+        }
+        _ => copy::STACK_ANCHOR_DECLINED_BADGE,
+    }
+}
+
+fn preview_scope(preview: &StackPreview, stack: &Stack) -> BTreeSet<String> {
+    let Some(root) = &preview.root_branch else {
+        return stack.nodes.iter().map(|node| node.branch_name.clone()).collect();
+    };
+    let mut scope = BTreeSet::from([root.clone()]);
+    let mut pending = vec![root.as_str()];
+    while let Some(parent) = pending.pop() {
+        for edge in stack.edges.iter().filter(|edge| edge.primary && edge.parent_branch == parent) {
+            if scope.insert(edge.child_branch.clone()) {
+                pending.push(edge.child_branch.as_str());
+            }
+        }
+    }
+    scope
+}
+
+fn scoped_preview(preview: &StackPreview, stack: &Stack) -> StackPreview {
+    let scope = preview_scope(preview, stack);
+    StackPreview {
+        nodes: preview
+            .nodes
+            .iter()
+            .filter(|node| scope.contains(&node.branch_name))
+            .cloned()
+            .collect(),
+        affected_refs: preview
+            .affected_refs
+            .iter()
+            .filter(|reference| {
+                reference
+                    .ref_name
+                    .strip_prefix(copy::GIT_LOCAL_BRANCH_PREFIX)
+                    .is_some_and(|branch| scope.contains(branch))
+            })
+            .cloned()
+            .collect(),
+        before_edges: preview
+            .before_edges
+            .iter()
+            .filter(|edge| scope.contains(&edge.child_branch))
+            .cloned()
+            .collect(),
+        after_edges: preview
+            .after_edges
+            .iter()
+            .filter(|edge| scope.contains(&edge.child_branch))
+            .cloned()
+            .collect(),
+        ..preview.clone()
+    }
+}
+
+fn preview_grid(preview: &StackPreview, stack: &Stack) -> StackGrid {
     let rows = preview
         .nodes
         .iter()
         .enumerate()
         .map(|(index, node)| {
             let reference = affected_ref(preview, &node.branch_name);
-            let parent = preview
-                .before_edges
+            let parent = stack
+                .edges
                 .iter()
                 .find(|edge| edge.primary && edge.child_branch == node.branch_name)
                 .map(|edge| edge.parent_branch.clone());
+            let tip = stack
+                .nodes
+                .iter()
+                .find(|member| member.branch_name == node.branch_name)
+                .map(|member| member.tip_oid.as_str());
+            let before = reference.map(|found| found.current_oid.as_str()).or(tip).map(short_oid);
+            let verdict = verdict_label(node.verdict);
+            let state = match &node.merge_base_collapse {
+                Some(collapse) => {
+                    copy::stack_collapse_state(verdict, collapse_badge(collapse.anchor_verdict))
+                }
+                None => verdict.to_owned(),
+            };
             vec![
-                Some((index + 1).to_string()),
-                Some(node.branch_name.clone()),
-                parent,
-                reference.map(|found| short_oid(&found.current_oid)),
+                (index + 1).to_string(),
+                node.branch_name.clone(),
+                text_cell(parent),
+                text_cell(before),
                 after_cell(reference, node.verdict),
-                Some(verdict_label(node.verdict).to_owned()),
+                state,
             ]
         })
         .collect();
     StackGrid { headers: copy::STACK_PREVIEW_COLUMNS, rows }
+}
+
+fn preview_collapses(preview: &StackPreview) -> Vec<String> {
+    preview
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            node.merge_base_collapse.as_ref().map(|collapse| {
+                let recovered = collapse.recovered_anchor_oid.as_deref().map(short_oid);
+                copy::stack_collapse_line(
+                    &node.branch_name,
+                    collapse_badge(collapse.anchor_verdict),
+                    &copy::stack_collapse_explainer(
+                        collapse.anchor_verdict,
+                        &short_oid(&collapse.graph_merge_base_oid),
+                        recovered.as_deref(),
+                    ),
+                )
+            })
+        })
+        .collect()
+}
+
+fn graph_depth(
+    parents: &BTreeMap<&str, Vec<&str>>,
+    branch: &str,
+    trail: &mut Vec<String>,
+) -> usize {
+    if trail.iter().any(|seen| seen == branch) {
+        return 0;
+    }
+    trail.push(branch.to_owned());
+    let depth = parents
+        .get(branch)
+        .into_iter()
+        .flatten()
+        .fold(0, |deepest, parent| deepest.max(graph_depth(parents, parent, trail) + 1));
+    trail.pop();
+    depth
+}
+
+fn preview_graph(
+    heading: &'static str,
+    edges: &[StackPreviewEdge],
+    nodes: &[StackNodePreview],
+) -> StackPreviewGraph {
+    let names: BTreeSet<&str> = edges
+        .iter()
+        .flat_map(|edge| [edge.child_branch.as_str(), edge.parent_branch.as_str()])
+        .chain(nodes.iter().map(|node| node.branch_name.as_str()))
+        .collect();
+    let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for edge in edges {
+        parents.entry(edge.child_branch.as_str()).or_default().push(edge.parent_branch.as_str());
+    }
+    let mut rows: Vec<StackGraphRow> = names
+        .iter()
+        .map(|name| {
+            let incoming: Vec<&StackPreviewEdge> =
+                edges.iter().filter(|edge| edge.child_branch == *name).collect();
+            let unresolved = match incoming.is_empty() {
+                true => !edges.iter().any(|edge| edge.parent_branch == *name),
+                false => incoming.iter().all(|edge| edge.child_oid.is_none()),
+            };
+            let joins: Vec<&str> = incoming
+                .iter()
+                .filter(|edge| !edge.primary)
+                .map(|edge| edge.parent_branch.as_str())
+                .collect();
+            let verdict = match nodes.iter().find(|node| node.branch_name == *name) {
+                Some(node) => node.verdict,
+                None => StackNodePreviewVerdict::Unchanged,
+            };
+            StackGraphRow {
+                depth: graph_depth(&parents, name, &mut Vec::new()),
+                label: copy::stack_graph_label(name, unresolved, &joins),
+                tone: verdict_tone(verdict),
+            }
+        })
+        .collect();
+    rows.sort_by_key(|row| row.depth);
+    StackPreviewGraph { heading, rows }
+}
+
+fn preview_graphs(preview: &StackPreview) -> Vec<StackPreviewGraph> {
+    if preview.before_edges.is_empty() && preview.after_edges.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        preview_graph(copy::STACK_GRAPH_BEFORE, &preview.before_edges, &preview.nodes),
+        preview_graph(copy::STACK_GRAPH_AFTER, &preview.after_edges, &preview.nodes),
+    ]
 }
 
 fn preview_summary(preview: &StackPreview) -> Vec<StackChip> {
@@ -1290,12 +1479,72 @@ fn next_steps(preview: &StackPreview, stack: &Stack) -> Vec<String> {
     pushes.chain(retargets).collect()
 }
 
-fn remote_tip_cell(tip: Option<&StackSubmissionRemoteTip>) -> Option<String> {
+fn remote_tip_cell(tip: Option<&StackSubmissionRemoteTip>) -> String {
     match tip {
-        Some(StackSubmissionRemoteTip::AtOid { oid }) => Some(short_oid(oid)),
-        Some(StackSubmissionRemoteTip::Absent) => Some(copy::STACK_REMOTE_ABSENT.to_owned()),
-        None => Some(copy::STACK_REMOTE_UNAVAILABLE.to_owned()),
+        Some(StackSubmissionRemoteTip::AtOid { oid }) => short_oid(oid),
+        Some(StackSubmissionRemoteTip::Absent) => copy::STACK_REMOTE_ABSENT.to_owned(),
+        None => copy::STACK_REMOTE_UNAVAILABLE.to_owned(),
     }
+}
+
+fn submission_in_scope(submission: &StackSubmissionPreview, branch: &str) -> bool {
+    submission.root_branch.is_none()
+        || submission.layers_bottom_to_top.iter().any(|layer| layer.branch_name == branch)
+}
+
+fn scoped_chains(
+    submission: &StackSubmissionPreview,
+    chains: &[StackProjectedChain],
+) -> Vec<Vec<String>> {
+    chains
+        .iter()
+        .map(|chain| {
+            chain
+                .bottom_to_top_branches
+                .iter()
+                .filter(|branch| submission_in_scope(submission, branch))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .filter(|chain| !chain.is_empty())
+        .collect()
+}
+
+fn submission_projection(submission: &StackSubmissionPreview) -> Vec<String> {
+    let projection = &submission.provider_projection;
+    let line =
+        |label: &'static str| move |chain: Vec<String>| copy::stack_chain_line(label, &chain);
+    scoped_chains(submission, &projection.native_chains)
+        .into_iter()
+        .map(line(copy::STACK_PROJECTION_NATIVE))
+        .chain(
+            scoped_chains(submission, &projection.base_chains)
+                .into_iter()
+                .map(line(copy::STACK_PROJECTION_BASE)),
+        )
+        .collect()
+}
+
+fn submission_actions(submission: &StackSubmissionPreview) -> Vec<String> {
+    submission
+        .planned_actions
+        .iter()
+        .filter(|action| match action {
+            StackSubmissionAction::LeasePush { .. } => false,
+            StackSubmissionAction::CreateNativeStack { projected_chain, .. } => {
+                let branches = &projected_chain.bottom_to_top_branches;
+                !branches.is_empty()
+                    && branches.iter().all(|branch| submission_in_scope(submission, branch))
+            }
+            StackSubmissionAction::CreateChangeRequest { branch_name, .. }
+            | StackSubmissionAction::RetargetBase { branch_name, .. }
+            | StackSubmissionAction::UnstackPullRequest { branch_name, .. }
+            | StackSubmissionAction::AddToNativeStack { branch_name, .. } => {
+                submission_in_scope(submission, branch_name)
+            }
+        })
+        .map(copy::stack_submission_action)
+        .collect()
 }
 
 fn submission_grid(submission: &StackSubmissionPreview) -> StackGrid {
@@ -1328,12 +1577,12 @@ fn submission_grid(submission: &StackSubmissionPreview) -> StackGrid {
                 .find(|base| base.branch_name == layer.branch_name)
                 .map(|base| base.target_branch.clone());
             vec![
-                Some((index + 1).to_string()),
-                Some(layer.branch_name.clone()),
-                Some(short_oid(&layer.tip_oid)),
+                (index + 1).to_string(),
+                layer.branch_name.clone(),
+                short_oid(&layer.tip_oid),
                 remote_tip_cell(fence),
                 remote_tip_cell(observed),
-                base,
+                text_cell(base),
             ]
         })
         .collect();
@@ -1397,9 +1646,11 @@ impl StackModel {
         self.refreshed_at = Some(now);
         let selected_id = data.selected.as_ref().map(|stack| stack.id.as_str().to_owned());
         let selected = selected_id.as_deref();
-        if self.preview.as_ref().is_some_and(|preview| selected != Some(preview.stack_id.as_str()))
+        let other_stack = |id: &StackId| selected != Some(id.as_str());
+        if self.preview.as_ref().is_some_and(|preview| other_stack(&preview.stack_id))
+            || self.submission.as_ref().is_some_and(|preview| other_stack(&preview.stack_id))
         {
-            self.preview = None;
+            self.clear_restack_preview();
         }
         self.data = Some(data);
         let stale = matches!(
@@ -1859,14 +2110,18 @@ impl StackModel {
             sections.upstream =
                 self.upstream.as_ref().map(|check| upstream_notice(check, &data.listing.stacks));
         }
-        if let Some(preview) = &self.preview {
-            sections.preview = preview_grid(preview);
-            sections.preview_summary = preview_summary(preview);
-            sections.next_steps =
-                data.selected.iter().flat_map(|stack| next_steps(preview, stack)).collect();
+        if let (Some(preview), Some(stack)) = (&self.preview, &data.selected) {
+            let scoped = scoped_preview(preview, stack);
+            sections.preview = preview_grid(&scoped, stack);
+            sections.preview_summary = preview_summary(&scoped);
+            sections.preview_graphs = preview_graphs(&scoped);
+            sections.preview_collapses = preview_collapses(&scoped);
+            sections.next_steps = next_steps(&scoped, stack);
         }
         if let Some(submission) = &self.submission {
             sections.submission = submission_grid(submission);
+            sections.submission_projection = submission_projection(submission);
+            sections.submission_actions = submission_actions(submission);
         }
         StackBody::Sections(Box::new(sections))
     }

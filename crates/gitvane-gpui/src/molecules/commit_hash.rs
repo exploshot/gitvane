@@ -27,6 +27,15 @@ pub fn hash_copy_button(
     glyph: IconName,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    copy_button(selector, copy::hash_copy_tooltip(sha), glyph, on_click)
+}
+
+pub fn copy_button(
+    selector: SharedString,
+    tooltip: String,
+    glyph: IconName,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     pressable(
         div()
             .debug_selector({
@@ -38,7 +47,7 @@ pub fn hash_copy_button(
         true,
         on_click,
     )
-    .tooltip(text_tooltip(copy::hash_copy_tooltip(sha)))
+    .tooltip(text_tooltip(tooltip))
 }
 
 pub fn commit_hash(props: &CommitHash) -> Div {

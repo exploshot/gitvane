@@ -1818,6 +1818,8 @@ pub const COMMIT_CARD_PIN_SELECTOR: &str = "commit-card-pin";
 pub const COMMIT_CARD_BODY_ID: &str = "commit-card-body";
 pub const COMMIT_CARD_STATUS_SELECTOR: &str = "commit-card-status";
 pub const COMMIT_CARD_ROOT_SELECTOR: &str = "commit-card-root";
+pub const COMMIT_CARD_ISSUE_SELECTOR: &str = "commit-card-issue";
+pub const COMMIT_CARD_ISSUE_COPY_SELECTOR: &str = "commit-card-issue-copy";
 const COMMIT_CARD_COPY_PREFIX: &str = "commit-card-copy-";
 const COMMIT_CARD_REF_PREFIX: &str = "commit-card-ref-";
 

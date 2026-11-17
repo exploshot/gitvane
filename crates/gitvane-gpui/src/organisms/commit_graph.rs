@@ -115,6 +115,7 @@ fn card_panel(
         card,
         pinned: props.card_pinned,
         copied: props.card_copied,
+        issue_prefixes: props.issue_prefixes,
         on_copy: handlers.on_copy,
         on_hover: Box::new(move |hovered, window, cx| {
             hover(&sha, *hovered, window.mouse_position(), cx)

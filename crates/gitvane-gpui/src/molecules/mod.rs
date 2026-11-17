@@ -73,7 +73,7 @@ pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_table, ci_slow_table, ci_trend_table};
 pub use code_search_hit::code_search_hit;
-pub use commit_hash::{HashAction, hash_copy_button};
+pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{CommitHovercard, commit_hovercard};
 pub use commit_row::{

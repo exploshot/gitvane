@@ -41,9 +41,8 @@ use crate::element_ids::{
     REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
     REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID,
-    WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
-    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -67,12 +66,12 @@ use crate::model::{
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks, SelectionGesture,
     SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    StashPart, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, remote_host_label,
     reorder_block, row_scroll_offset_px, short_oid, sidebar_sections, stash_label,
-    stash_part_target, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
@@ -189,8 +188,6 @@ pub struct RepositoryView {
     filter_focus: FocusHandle,
     selected: Option<String>,
     shown_stash: Option<String>,
-    stash_part: StashPart,
-    stash_fallthrough: bool,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
     reveal_generation: u64,
@@ -378,8 +375,6 @@ impl RepositoryView {
             filter_focus: cx.focus_handle(),
             selected: None,
             shown_stash: None,
-            stash_part: StashPart::Tracked,
-            stash_fallthrough: false,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
             reveal_generation: 0,
@@ -1142,77 +1137,9 @@ impl RepositoryView {
         self.clear_selection();
         self.selected = Some(id.to_owned());
         self.shown_stash = Some(stash.oid.clone());
-        self.stash_fallthrough = true;
-        self.load_stash_part(&stash, StashPart::Tracked, cx);
+        let loading = self.runtime.stash_diff(self.path.clone(), &stash);
+        self.load_diff_with(&stash_label(&stash), loading, DiffSlot::History, cx);
         self.open_diff(cx);
-    }
-
-    fn load_stash_part(&mut self, stash: &StashEntry, part: StashPart, cx: &mut Context<Self>) {
-        let Some(target) = stash_part_target(stash, part) else {
-            self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx);
-            return;
-        };
-        self.stash_part = part;
-        let loading = self.runtime.working_diff(self.path.clone(), target);
-        self.load_diff_with(&stash_label(stash), loading, DiffSlot::History, cx);
-    }
-
-    fn shown_stash_entry(&self) -> Option<StashEntry> {
-        let oid = self.shown_stash.as_deref()?;
-        match &self.state {
-            RepositoryState::Ready(data) => {
-                data.stash_id_for_oid(oid).and_then(|id| data.stash_entry(&id)).cloned()
-            }
-            _ => None,
-        }
-    }
-
-    fn select_stash_part(&mut self, part: StashPart, cx: &mut Context<Self>) {
-        let Some(stash) = self.shown_stash_entry() else {
-            self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx);
-            return;
-        };
-        self.stash_fallthrough = false;
-        self.load_stash_part(&stash, part, cx);
-        cx.notify();
-    }
-
-    fn show_untracked_when_tracked_empty(&mut self, cx: &mut Context<Self>) {
-        let armed = std::mem::take(&mut self.stash_fallthrough);
-        if !armed || self.stash_part != StashPart::Tracked || self.diff.file_count() > 0 {
-            return;
-        }
-        if let Some(stash) = self.shown_stash_entry().filter(|s| s.untracked_parent_oid.is_some()) {
-            self.load_stash_part(&stash, StashPart::Untracked, cx);
-        }
-    }
-
-    fn stash_part_tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let stash = self.shown_stash_entry()?;
-        let untracked = stash.untracked_parent_oid.is_some().then_some((
-            StashPart::Untracked,
-            copy::STASH_PREVIEW_UNTRACKED,
-            STASH_PART_UNTRACKED_ID,
-        ));
-        let parts = [(StashPart::Tracked, copy::STASH_PREVIEW_TRACKED, STASH_PART_TRACKED_ID)]
-            .into_iter()
-            .chain(untracked);
-        let segments = parts
-            .map(|(part, label, id)| {
-                let on_click =
-                    Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.select_stash_part(part, cx)
-                    }));
-                self.segment(id, label, self.stash_part == part, on_click, cx)
-            })
-            .collect();
-        Some(
-            div()
-                .flex_none()
-                .px(px(theme::PANEL_PADDING_X_PX))
-                .py_1()
-                .child(segmented_control(segments)),
-        )
     }
 
     fn focus_graph_on_ref(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1810,9 +1737,7 @@ impl RepositoryView {
                 }
                 self.load_dependencies(slot, cx);
                 self.load_images(generation, slot, cx);
-                if slot == DiffSlot::History {
-                    self.show_untracked_when_tracked_empty(cx);
-                } else {
+                if slot != DiffSlot::History {
                     self.refresh_review_coupling(cx);
                 }
             }
@@ -3724,13 +3649,8 @@ impl RepositoryView {
                 let files =
                     (history && self.comparing() && self.diff.status() == DiffStatus::Ready)
                         .then(|| self.compare_file_selector(cx));
-                let stash_tabs = history.then(|| self.stash_part_tabs(cx)).flatten();
                 let detail_pane = self.dependency_detail_pane(cx);
-                if banner.is_none()
-                    && files.is_none()
-                    && stash_tabs.is_none()
-                    && detail_pane.is_none()
-                {
+                if banner.is_none() && files.is_none() && detail_pane.is_none() {
                     diff
                 } else {
                     div()
@@ -3738,7 +3658,6 @@ impl RepositoryView {
                         .flex_col()
                         .flex_1()
                         .min_h_0()
-                        .children(stash_tabs)
                         .children(banner)
                         .children(files)
                         .child(

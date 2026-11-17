@@ -663,6 +663,61 @@ async fn desktop_diff_stats_include_untracked_files() {
     assert_eq!(tracked.len(), 0);
 }
 
+#[tokio::test]
+async fn stash_diff_targets_cover_the_untracked_files_of_a_stash() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", "Fixture").unwrap();
+    config.set_str("user.email", "fixture@example.test").unwrap();
+    std::fs::write(path.join("tracked.txt"), "base\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("tracked.txt")).unwrap();
+    index.write().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    std::fs::write(path.join("tracked.txt"), "changed\n").unwrap();
+    std::fs::write(path.join("untracked.txt"), "new\n").unwrap();
+    let request = shared_types::StashSaveRequest {
+        message: None,
+        include_untracked: true,
+        keep_index: false,
+    };
+    let stash = git_engine::save_stash(path.to_str().unwrap(), &request).unwrap();
+    let untracked_oid = stash.untracked_parent_oid.clone().unwrap();
+    let targets = workspace_runtime::commit_diff::stash_diff_targets(
+        &stash.parent_oid,
+        &stash.oid,
+        Some(&untracked_oid),
+    );
+    assert_eq!(targets.len(), 2);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let mut paths = Vec::new();
+    for target in targets {
+        let files = execute_read(
+            scope.clone(),
+            &scheduler,
+            ReadServices::default(),
+            path.clone(),
+            ReadOperation::Diff { target },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .unwrap()
+        .into_diff()
+        .unwrap();
+        paths.extend(files.into_iter().filter_map(|file| file.new_path));
+    }
+    assert!(!paths.is_empty());
+    assert_eq!(paths, ["tracked.txt", "untracked.txt"]);
+}
+
 #[test]
 fn wire_operations_reject_unknown_methods_and_parameters_and_mismatched_results() {
     for value in [

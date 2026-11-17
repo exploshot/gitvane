@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, rgb};
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{avatar, badge, meta_text};
 use crate::copy;
@@ -12,11 +12,13 @@ pub fn pull_request_row(
     row: &PullRequestRowView,
     shows_repository: bool,
     clickable: bool,
+    fixed: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
+) -> Stateful<Div> {
     let selector = pull_request_row_selector(&row.key);
-    let body: Stateful<Div> = div()
+    div()
         .id(pull_request_row_id(&row.key))
+        .debug_selector(move || selector)
         .flex()
         .flex_col()
         .gap_1()
@@ -38,7 +40,8 @@ pub fn pull_request_row(
         .child(
             div()
                 .flex()
-                .flex_wrap()
+                .when(fixed, |chips| chips.overflow_hidden())
+                .when(!fixed, |chips| chips.flex_wrap())
                 .items_center()
                 .gap_2()
                 .children(shows_repository.then(|| meta_text(row.repository.clone())))
@@ -48,8 +51,8 @@ pub fn pull_request_row(
                 .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone))),
         )
         .children(pull_request_detail(&row.detail, false))
-        .when(clickable, |body| body.cursor_pointer().on_click(on_click));
-    div().debug_selector(move || selector).child(body)
+        .when(clickable, |body| body.cursor_pointer().on_click(on_click))
+        .when(fixed, |body| body.h(px(theme::REPO_PR_ROW_HEIGHT_PX)).overflow_hidden())
 }
 
 pub fn author_chip(author: &str) -> Div {

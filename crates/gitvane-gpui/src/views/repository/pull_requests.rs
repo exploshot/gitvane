@@ -398,6 +398,7 @@ impl RepositoryView {
                 local_form: model.local_form(),
                 preview: preview.as_ref(),
                 filter: model.filter(),
+                scroll: &self.pull_requests_scroll,
                 now_seconds,
                 branches: branches
                     .iter()

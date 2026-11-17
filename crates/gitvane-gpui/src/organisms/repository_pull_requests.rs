@@ -1,18 +1,18 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, meta_text, muted_text, pressable, search_field,
-    section_title, status_dot, tab_pill, text_action, text_tooltip,
+    ActionHandler, action_button, action_click, meta_text, muted_text, pressable, scrolled_rows,
+    search_field, section_title, status_dot, tab_pill, text_action, text_tooltip, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LOAD_MORE_ID, REPO_PR_LOCAL_BASE_ID,
-    REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR,
-    REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_OPEN_REVIEW_ID, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID,
-    REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
-    repo_pr_state_id,
+    REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LIST_ID, REPO_PR_LOAD_MORE_ID,
+    REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID,
+    REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
+    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_OPEN_REVIEW_ID,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID, REPO_PR_SHOW_ALL_ID,
+    REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
 };
 use crate::model::{
     CiInsightsBody, FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm,
@@ -37,38 +37,49 @@ pub struct RepositoryPullRequestsView<'a> {
     pub local_form: &'a LocalPullRequestForm,
     pub preview: Option<&'a PreviewPanelView>,
     pub filter: &'a PullRequestFilter,
+    pub scroll: &'a ScrollHandle,
     pub now_seconds: i64,
     pub branches: Vec<&'a str>,
-}
-
-fn row_list(rows: impl IntoIterator<Item = Div>) -> Div {
-    div().flex().flex_col().gap_1().children(rows)
 }
 
 fn list(
     rows: &[&PullRequestRowView],
     selected: Option<u64>,
+    scroll: &ScrollHandle,
     on_action: &RepositoryPullRequestsHandler,
-) -> Div {
-    row_list(rows.iter().copied().map(|row| {
-        let action = RepositoryPullRequestsAction::Select(row.number);
-        pull_request_row(row, false, true, action_click(on_action, action))
-            .when(selected == Some(row.number), |row| row.bg(rgb(theme::palette().surface_raised)))
-    }))
+) -> Stateful<Div> {
+    let row_px = theme::REPO_PR_ROW_HEIGHT_PX;
+    let window = scrolled_rows(scroll, rows.len(), row_px);
+    let shown = rows[window.clone()]
+        .iter()
+        .map(|row| {
+            let action = RepositoryPullRequestsAction::Select(row.number);
+            pull_request_row(row, false, true, true, action_click(on_action, action))
+                .when(selected == Some(row.number), |row| {
+                    row.bg(rgb(theme::palette().surface_raised))
+                })
+                .into_any_element()
+        })
+        .collect();
+    virtual_list(REPO_PR_LIST_ID, scroll, rows.len(), window, row_px, shown)
+        .flex_none()
+        .h(px(theme::REPO_PR_LIST_ROWS as f32 * row_px))
 }
 
-fn local_row(index: usize, row: &LocalRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
+fn local_row(
+    index: usize,
+    row: &LocalRowView,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Stateful<Div> {
     let id = local_pull_request_row_id(index);
     let selector = id.clone();
-    div().child(
-        pressable(
-            local_row_body(row),
-            id,
-            true,
-            action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.key.clone())),
-        )
-        .debug_selector(move || selector.to_string()),
+    pressable(
+        local_row_body(row),
+        id,
+        true,
+        action_click(on_action, RepositoryPullRequestsAction::OpenLocal(row.key.clone())),
     )
+    .debug_selector(move || selector.to_string())
 }
 
 fn local_row_body(row: &LocalRowView) -> Div {
@@ -195,7 +206,9 @@ fn local_list(
         .child(if rows.is_empty() {
             empty_state(copy::REPO_PR_LOCAL_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
         } else {
-            row_list(rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)))
+            div().flex().flex_col().gap_1().children(
+                rows.iter().enumerate().map(|(index, row)| local_row(index, row, on_action)),
+            )
         })
         .child(local_form(form, branches, on_action))
 }
@@ -297,6 +310,7 @@ fn linked(
     view: &LinkedView,
     selected: Option<u64>,
     filter: &PullRequestFilter,
+    scroll: &ScrollHandle,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
     let visible = view.visible(filter);
@@ -307,7 +321,7 @@ fn linked(
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, on_action))
         .child(if view.loading {
-            div()
+            div().into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
                 .child(muted_text(SharedString::from(filter.state.empty_detail())))
@@ -324,14 +338,16 @@ fn linked(
                         ),
                     )
                 }))
+                .into_any_element()
         } else if visible.is_empty() {
             empty_state(
                 copy::REPO_PR_FILTERED_OUT,
                 Some(copy::REPO_PR_FILTERED_OUT_DETAIL),
                 REPO_PR_NOTICE_SELECTOR,
             )
+            .into_any_element()
         } else {
-            list(&visible, selected, on_action)
+            list(&visible, selected, scroll, on_action).into_any_element()
         })
         .children(view.truncated.then(|| muted_text(copy::PR_NOTICE_TRUNCATED)))
         .children((view.has_more && !view.loading).then(|| {
@@ -358,6 +374,7 @@ fn body_content(
     selected: Option<u64>,
     form: &LocalPullRequestForm,
     filter: &PullRequestFilter,
+    scroll: &ScrollHandle,
     branches: &[&str],
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
@@ -366,7 +383,9 @@ fn body_content(
             .child(empty_state(line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Local(rows) => local_list(rows, form, branches, on_action),
-        RepositoryPullRequestsBody::Linked(view) => linked(view, selected, filter, on_action),
+        RepositoryPullRequestsBody::Linked(view) => {
+            linked(view, selected, filter, scroll, on_action)
+        }
     }
 }
 
@@ -443,6 +462,7 @@ pub fn repository_pull_requests_panel(
                 view.selected,
                 view.local_form,
                 view.filter,
+                view.scroll,
                 &view.branches,
                 on_action,
             ),

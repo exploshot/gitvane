@@ -166,12 +166,13 @@ impl Staged {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PinReconcile {
     pub moved: bool,
     pub cleared: bool,
 }
 
+#[derive(Debug, Default)]
 pub struct GraphModel {
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
@@ -293,7 +294,7 @@ impl GraphModel {
         self.len() + self.slots("").len()
     }
 
-    pub fn set_refs(&mut self, branches: &[BranchRef]) -> bool {
+    pub fn set_refs(&mut self, branches: &[BranchRef]) -> PinReconcile {
         self.refs.clear();
         for branch in branches {
             self.refs.entry(branch.target_sha.clone()).or_default().push(GraphRefView::of(branch));

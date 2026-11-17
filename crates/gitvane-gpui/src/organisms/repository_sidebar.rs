@@ -12,13 +12,13 @@ use crate::element_ids::{
 };
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowKind, RefRowView,
-    RefSection, RefSectionKind, SectionStates, SplitLayout, fold_rows, folder_scope,
-    sticky_section,
+    RefSection, RefSectionKind, SectionStates, SplitLayout, StashRowAction, fold_rows,
+    folder_scope, stash_index, sticky_section,
 };
 use crate::molecules::{
     ContextRequest, HeaderButton, SectionAction, SidebarHeader, empty_state, group_heading,
     head_chip, ref_folder_row, ref_row, remote_fetch_button, section_header, sidebar_header,
-    sidebar_rail, subtree_pull_button,
+    sidebar_rail, stash_row_button, subtree_pull_button,
 };
 use crate::theme;
 
@@ -56,12 +56,23 @@ fn leaf_row(
         let target = row.id.clone();
         subtree_pull_button(&row.id, move |_, _, cx| act(&target, cx))
     });
+    let stash_buttons = stash_index(&row.id)
+        .filter(|_| row.kind == RefRowKind::Stash)
+        .into_iter()
+        .flat_map(|index| StashRowAction::ALL.into_iter().map(move |action| (index, action)))
+        .map(|(index, action)| {
+            let section = Rc::clone(&actions.section_action);
+            stash_row_button(action, &row.id, move |_, _, cx| {
+                action.steps(index).into_iter().for_each(|step| section(step, cx))
+            })
+        });
     div()
         .pl(px(theme::REF_ROW_INDENT_PX * depth as f32))
         .flex()
         .items_center()
         .child(div().flex_1().min_w_0().child(ref_row))
         .children(pull)
+        .children(stash_buttons)
 }
 
 fn heading_row(

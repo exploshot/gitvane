@@ -1,5 +1,5 @@
 use crate::messages::MessageSeverity;
-use crate::model::{ContextDirection, ContextIntent, LineAnchor};
+use crate::model::{ContextDirection, ContextIntent, LineAnchor, StashRowAction};
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
 use shared_types::RebaseAction;
@@ -1806,6 +1806,9 @@ pub fn commit_card_ref_selector(id: &str) -> String {
 const REF_FOLDER_PREFIX: &str = "ref-folder-";
 const REMOTE_FETCH_PREFIX: &str = "remote-fetch-";
 const SUBTREE_PULL_PREFIX: &str = "subtree-pull-";
+const STASH_APPLY_PREFIX: &str = "stash-apply-";
+const STASH_POP_PREFIX: &str = "stash-pop-";
+const STASH_DROP_PREFIX: &str = "stash-drop-";
 pub const SIDEBAR_FETCH_ALL_ID: &str = "sidebar-fetch-all";
 pub const SIDEBAR_MORE_ID: &str = "sidebar-more";
 pub const SIDEBAR_NAME_ID: &str = "sidebar-name";
@@ -1827,6 +1830,17 @@ pub fn subtree_pull_selector(row: &str) -> String {
 }
 pub fn subtree_pull_id(row: &str) -> SharedString {
     SharedString::from(subtree_pull_selector(row))
+}
+pub fn stash_row_button_selector(action: StashRowAction, row: &str) -> String {
+    let prefix = match action {
+        StashRowAction::Apply => STASH_APPLY_PREFIX,
+        StashRowAction::Pop => STASH_POP_PREFIX,
+        StashRowAction::Drop => STASH_DROP_PREFIX,
+    };
+    format!("{prefix}{row}")
+}
+pub fn stash_row_button_id(action: StashRowAction, row: &str) -> SharedString {
+    SharedString::from(stash_row_button_selector(action, row))
 }
 pub fn remote_fetch_id(remote: &str) -> SharedString {
     SharedString::from(remote_fetch_selector(remote))

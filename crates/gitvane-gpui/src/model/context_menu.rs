@@ -274,6 +274,15 @@ impl ContextCommand {
         self.destructive() || self == Self::PurgeHistory
     }
 
+    pub fn reset_mode(self) -> Option<ResetMode> {
+        match self {
+            Self::ResetSoft => Some(ResetMode::Soft),
+            Self::ResetMixed => Some(ResetMode::Mixed),
+            Self::ResetHard => Some(ResetMode::Hard),
+            _ => None,
+        }
+    }
+
     pub fn destructive(self) -> bool {
         matches!(
             self,
@@ -468,23 +477,19 @@ fn split(item: ContextItem) -> ContextItem {
     ContextItem { separated: true, ..item }
 }
 
-fn tip_items(headed: Option<&'static str>, worktree: bool) -> Vec<ContextItem> {
+fn tip_items(headed: Option<&'static str>) -> Vec<ContextItem> {
     use ContextCommand as C;
-    let create = split(item(C::CreateBranch, true));
-    let worktree = worktree.then(|| item(C::CreateWorktree, true));
-    [create]
-        .into_iter()
-        .chain(worktree)
-        .chain([
-            gated(C::ResetSoft, headed),
-            gated(C::ResetMixed, headed),
-            gated(C::ResetHard, headed),
-            split(item(C::CreateTag, true)),
-            item(C::CreateAnnotatedTag, true),
-            split(item(C::CopyName, true)),
-            item(C::CopySha, true),
-        ])
-        .collect()
+    vec![
+        split(item(C::CreateBranch, true)),
+        item(C::CreateWorktree, true),
+        gated(C::ResetSoft, headed),
+        gated(C::ResetMixed, headed),
+        gated(C::ResetHard, headed),
+        split(item(C::CreateTag, true)),
+        item(C::CreateAnnotatedTag, true),
+        split(item(C::CopyName, true)),
+        item(C::CopySha, true),
+    ]
 }
 
 fn headed(head: Option<&BranchRef>) -> Option<&'static str> {
@@ -560,12 +565,12 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                 gated(C::Pull, current),
             ]
             .into_iter()
-            .chain(tip_items(headed, true))
+            .chain(tip_items(headed))
             .collect()
         }
         ContextTarget::Remote(_) => [item(C::Checkout, true), item(C::StartPullRequest, true)]
             .into_iter()
-            .chain(tip_items(headed(head), false))
+            .chain(tip_items(headed(head)))
             .collect(),
         ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), split(item(C::CopyName, true))],
         ContextTarget::Stash(_) => {
@@ -887,11 +892,7 @@ fn effect_on_mainline(
         }
         (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
-            let mode = match command {
-                C::ResetSoft => ResetMode::Soft,
-                C::ResetMixed => ResetMode::Mixed,
-                _ => ResetMode::Hard,
-            };
+            let mode = command.reset_mode().ok_or(OperationRefusal::ActionUnsupported)?;
             reset(command, oid, head, mode)
         }
         _ => Err(OperationRefusal::ActionUnsupported),

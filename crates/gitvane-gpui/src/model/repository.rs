@@ -11,8 +11,8 @@ use shared_types::{
 use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
 use crate::model::{
-    CommandsModel, ContextTarget, HistoryPurgeModel, Inspection, ManagementModel, OperationsModel,
-    worktree_tooltip, worktree_unavailable_line,
+    CommandsModel, ContextTarget, HistoryPurgeModel, Inspection, ManagementAction, ManagementModel,
+    ManagementTab, OperationsModel, worktree_tooltip, worktree_unavailable_line,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -402,7 +402,7 @@ impl RepositoryData {
     }
 
     pub fn stash_entry(&self, id: &str) -> Option<&StashEntry> {
-        let index = id.strip_prefix(STASH_ID_PREFIX)?.parse::<usize>().ok()?;
+        let index = stash_index(id)?;
         self.stashes.iter().find(|stash| stash.index == index)
     }
 
@@ -542,6 +542,40 @@ fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
 
 fn stash_row_id(stash: &StashEntry) -> String {
     format!("{}{}", STASH_ID_PREFIX, stash.index)
+}
+
+pub fn stash_index(id: &str) -> Option<usize> {
+    id.strip_prefix(STASH_ID_PREFIX)?.parse::<usize>().ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StashRowAction {
+    Apply,
+    Pop,
+    Drop,
+}
+
+impl StashRowAction {
+    pub const ALL: [Self; 3] = [Self::Apply, Self::Pop, Self::Drop];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Apply => copy::STASH_APPLY,
+            Self::Pop => copy::STASH_POP,
+            Self::Drop => copy::STASH_DROP,
+        }
+    }
+
+    pub fn steps(self, index: usize) -> Vec<ManagementAction> {
+        match self {
+            Self::Apply => vec![ManagementAction::ApplyStash(index)],
+            Self::Pop => vec![ManagementAction::PopStash(index)],
+            Self::Drop => vec![
+                ManagementAction::Open(ManagementTab::Stashes),
+                ManagementAction::DropStash(index),
+            ],
+        }
+    }
 }
 
 fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {

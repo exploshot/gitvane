@@ -4,10 +4,10 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 use crate::atoms::{IconName, IconSize, count_badge, icon_sized, pressable, text_tooltip};
 use crate::copy;
 use crate::element_ids::{
-    ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector, subtree_pull_id,
-    subtree_pull_selector,
+    ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector,
+    stash_row_button_id, stash_row_button_selector, subtree_pull_id, subtree_pull_selector,
 };
-use crate::model::RefFolder;
+use crate::model::{RefFolder, StashRowAction};
 use crate::theme;
 
 pub fn ref_folder_row(
@@ -59,11 +59,13 @@ pub fn remote_fetch_button(
     .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)))
 }
 
-pub fn subtree_pull_button(
-    row: &str,
-    on_pull: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+fn row_button(
+    selector: String,
+    id: SharedString,
+    icon: IconName,
+    tooltip: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let selector = subtree_pull_selector(row);
     pressable(
         div()
             .flex()
@@ -72,14 +74,46 @@ pub fn subtree_pull_button(
             .justify_center()
             .size(px(theme::SIDEBAR_ACTION_PX))
             .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
-            .child(icon_sized(IconName::Download, IconSize::Nav, theme::palette().text_secondary)),
-        subtree_pull_id(row),
+            .child(icon_sized(icon, IconSize::Nav, theme::palette().text_secondary)),
+        id,
         true,
-        on_pull,
+        on_click,
     )
     .debug_selector(move || selector)
-    .tooltip(text_tooltip(copy::SUBTREE_PULL))
+    .tooltip(text_tooltip(tooltip))
     .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)))
+}
+
+pub fn subtree_pull_button(
+    row: &str,
+    on_pull: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    row_button(
+        subtree_pull_selector(row),
+        subtree_pull_id(row),
+        IconName::Download,
+        copy::SUBTREE_PULL,
+        on_pull,
+    )
+}
+
+pub fn stash_row_button(
+    action: StashRowAction,
+    row: &str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let icon = match action {
+        StashRowAction::Apply => IconName::Check,
+        StashRowAction::Pop => IconName::ArchiveRestore,
+        StashRowAction::Drop => IconName::Trash,
+    };
+    row_button(
+        stash_row_button_selector(action, row),
+        stash_row_button_id(action, row),
+        icon,
+        action.label(),
+        on_click,
+    )
 }
 
 pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {

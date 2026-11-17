@@ -1,18 +1,26 @@
+use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::molecules::issue_ranges;
+
+const PROVIDER_PATH: &str = "acme/widgets";
 
 fn prefixes() -> Vec<String> {
     vec!["NGG".to_owned(), "ABC_9".to_owned()]
 }
 
-fn keys<'a>(text: &'a str, prefixes: &[String]) -> Vec<&'a str> {
-    issue_ranges(text, prefixes).filter_map(|range| text.get(range)).collect()
+fn keys<'a>(text: &'a str, binding: ReferenceBinding<'a>) -> Vec<&'a str> {
+    issue_ranges(text, binding).filter_map(|range| text.get(range)).collect()
+}
+
+fn tracker_only(prefixes: &[String]) -> ReferenceBinding<'_> {
+    ReferenceBinding { prefixes, provider_path: None }
 }
 
 #[test]
 fn finds_bound_prefix_keys_at_word_boundaries() {
     let text = "fix(NGG-12): close ABC_9-3, see x/NGG-7, NGG-12-fix lk-NGG-12 ngg-4";
+    let bound = prefixes();
     assert_eq!(
-        keys(text, &prefixes()),
+        keys(text, tracker_only(&bound)),
         vec!["NGG-12", "ABC_9-3", "NGG-7", "NGG-12", "NGG-12", "ngg-4"]
     );
 }
@@ -20,6 +28,16 @@ fn finds_bound_prefix_keys_at_word_boundaries() {
 #[test]
 fn rejects_unbound_prefixes_malformed_keys_and_unresolved_provider_refs() {
     let text = "UTF-8 SHA-256 ISO-8601 X-1 NGG- -12 NGG-12345678901 NGG--1 NGG 12 #5 !6 a/b#7";
-    assert!(keys(text, &prefixes()).is_empty(), "{:?}", keys(text, &prefixes()));
-    assert!(keys("NGG-12", &[]).is_empty());
+    let bound = prefixes();
+    assert!(keys(text, tracker_only(&bound)).is_empty());
+    assert!(keys("NGG-12", ReferenceBinding::default()).is_empty());
+}
+
+#[test]
+fn provider_refs_bind_only_to_the_linked_repository() {
+    let text = "fix #5 and !6 and acme/widgets#7 and ACME/Widgets!8 but not other/repo#9";
+    let binding = ReferenceBinding { prefixes: &[], provider_path: Some(PROVIDER_PATH) };
+    let found = keys(text, binding);
+    assert_eq!(found, vec!["#5", "!6", "acme/widgets#7", "ACME/Widgets!8"]);
+    assert!(found.len() >= 4);
 }

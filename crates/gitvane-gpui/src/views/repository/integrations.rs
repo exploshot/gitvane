@@ -60,6 +60,14 @@ impl RepositoryView {
             stored(RepositorySettingsModel::set_bindings),
             cx,
         );
+        let linking = self.runtime.linked_provider(self.path.clone());
+        self.spawn_settings_read(
+            copy::PROVIDER_LINK_JOB,
+            copy::PROVIDER_LINK_FAILURE,
+            linking,
+            stored(RepositorySettingsModel::set_provider),
+            cx,
+        );
     }
 
     pub(super) fn load_integrations(&mut self, cx: &mut Context<Self>) {

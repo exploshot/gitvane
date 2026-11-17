@@ -1,3 +1,4 @@
+use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
@@ -20,7 +21,7 @@ pub struct CommitHovercard<'a> {
     pub card: &'a CommitCardView,
     pub pinned: bool,
     pub copied: bool,
-    pub issue_prefixes: &'a [String],
+    pub issue_binding: ReferenceBinding<'a>,
     pub on_copy: &'a HashAction,
     pub on_issue: &'a IssueOpen,
     pub on_hover: HoverHandler,
@@ -54,8 +55,8 @@ fn copy_target(text: &str, on_copy: &HashAction) -> impl IntoElement {
     )
 }
 
-fn issue_key(card: &CommitCardView, prefixes: &[String]) -> Option<SharedString> {
-    let range = issue_ranges(&card.summary, prefixes).next()?;
+fn issue_key(card: &CommitCardView, binding: ReferenceBinding) -> Option<SharedString> {
+    let range = issue_ranges(&card.summary, binding).next()?;
     card.summary.get(range).map(|key| SharedString::from(key.to_owned()))
 }
 
@@ -139,7 +140,7 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
 }
 
 pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
-    let CommitHovercard { card, pinned, copied, issue_prefixes, on_copy, on_issue, on_hover } =
+    let CommitHovercard { card, pinned, copied, issue_binding, on_copy, on_issue, on_hover } =
         props;
     let palette = theme::palette();
     let header = hovercard_header()
@@ -152,7 +153,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
                 .debug_selector(|| COMMIT_CARD_PIN_SELECTOR.to_owned())
                 .child(icon(IconName::Pin, palette.accent))
         }))
-        .children(issue_key(card, issue_prefixes).map(|key| issue_pill(key, on_copy, on_issue)));
+        .children(issue_key(card, issue_binding).map(|key| issue_pill(key, on_copy, on_issue)));
     let body = card.body.as_ref().map(|body| {
         div()
             .id(COMMIT_CARD_BODY_ID)

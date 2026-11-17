@@ -18,7 +18,8 @@ use gitvane_core::issue_intake::{
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::provider_commands::{
-    get_provider_review_impl, list_provider_issues_impl, provider_issue_browser_url_impl,
+    get_provider_reference_impl, get_provider_review_impl, list_provider_issues_impl,
+    provider_issue_browser_url_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_provider_links::start_pull_request_url_for_local;
@@ -37,8 +38,8 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderRepository,
-    ProviderReviewDetail,
+    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderReferenceOutcome,
+    ProviderRepository, ProviderReviewDetail,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -119,6 +120,7 @@ const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
+const REPOSITORY_NOT_LINKED: &str = "the repository is not linked to a provider";
 
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
@@ -667,6 +669,39 @@ impl RepositoryRuntime {
             )
             .await?;
             Ok(Some((repository, page)))
+        })
+    }
+
+    pub fn linked_provider(&self, path: PathBuf) -> RuntimeFuture<Option<ProviderRepository>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            resolve_linked_repository(&providers?.environment, path).await
+        })
+    }
+
+    pub fn provider_reference_url(
+        &self,
+        path: PathBuf,
+        number: u64,
+        merge_request: bool,
+    ) -> RuntimeFuture<String> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let repository = resolve_linked_repository(&environment, path)
+                .await?
+                .ok_or_else(|| Error::Validation { reason: REPOSITORY_NOT_LINKED.to_owned() })?;
+            let outcome = get_provider_reference_impl(
+                environment.provider().as_ref(),
+                repository,
+                number,
+                merge_request,
+            )
+            .await?;
+            Ok(match outcome {
+                ProviderReferenceOutcome::Issue { issue } => issue.web_url,
+                ProviderReferenceOutcome::PullRequest { request, .. } => request.web_url,
+            })
         })
     }
 

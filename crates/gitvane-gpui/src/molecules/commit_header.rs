@@ -1,3 +1,4 @@
+use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, div, px, relative, rgb};
 
@@ -17,7 +18,7 @@ pub struct CommitHeaderProps<'a> {
     pub copied: Option<&'a str>,
     pub on_reveal: &'a HashAction,
     pub on_copy: &'a HashAction,
-    pub issue_prefixes: &'a [String],
+    pub issue_binding: ReferenceBinding<'a>,
 }
 
 fn label(text: &'static str) -> Div {
@@ -81,7 +82,7 @@ pub fn commit_header(props: &CommitHeaderProps) -> Div {
                 .line_height(relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.text))
-                .child(issue_text(header.summary.clone(), props.issue_prefixes)),
+                .child(issue_text(header.summary.clone(), props.issue_binding)),
         )
         .child(div().mt(px(theme::DETAIL_SECTION_GAP_PX)).child(commit_identity(
             &header.author,

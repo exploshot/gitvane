@@ -1,10 +1,11 @@
 use std::rc::Rc;
 
+use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_core::remote_integrations::{
     RemoteIntegration, RemoteIntegrationStatus, remote_integrations,
 };
 use shared_errors::{Error, Result};
-use shared_types::provider::{ProviderAccount, ProviderKind};
+use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
 use shared_types::{RemoteEntry, RepositoryTrackerBinding, TrackerConnection, TrackerSource};
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
@@ -167,6 +168,7 @@ pub struct RepositorySettingsModel {
     trackers: Vec<TrackerConnection>,
     bindings: Vec<RepositoryTrackerBinding>,
     issue_prefixes: Vec<String>,
+    provider: Option<ProviderRepository>,
     grants: Option<Rc<[RepositoryGrantRow]>>,
     unreadable: usize,
     reported_unreadable: usize,
@@ -282,8 +284,15 @@ impl RepositorySettingsModel {
         self.bindings = bindings;
     }
 
-    pub fn issue_prefixes(&self) -> &[String] {
-        &self.issue_prefixes
+    pub fn set_provider(&mut self, provider: Option<ProviderRepository>) {
+        self.provider = provider;
+    }
+
+    pub fn issue_binding(&self) -> ReferenceBinding<'_> {
+        ReferenceBinding {
+            prefixes: &self.issue_prefixes,
+            provider_path: self.provider.as_ref().map(|provider| provider.full_path.as_str()),
+        }
     }
 
     pub fn binding(&self, connection_id: &str) -> Option<&RepositoryTrackerBinding> {

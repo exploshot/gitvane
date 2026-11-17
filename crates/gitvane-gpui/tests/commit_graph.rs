@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
@@ -1133,7 +1134,7 @@ impl Render for GraphHost {
             card_copied: false,
             issue_card: None,
             cursor: None,
-            issue_prefixes: &[],
+            issue_binding: ReferenceBinding::default(),
             insights: None,
             reorder: reorder_model.gate(None),
         };

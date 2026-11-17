@@ -1,8 +1,10 @@
+use gitvane_core::issue_references::parse_issue_references;
 use gpui::{Context, Pixels, Point};
 use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
 use crate::copy;
+use crate::model::is_browsable;
 
 impl RepositoryView {
     pub(super) fn open_issue_card(
@@ -13,6 +15,13 @@ impl RepositoryView {
     ) {
         self.card.dismiss();
         self.pill_card.dismiss();
+        let provider = parse_issue_references(key).into_iter().find_map(|reference| {
+            reference.provider_number().map(|number| (number, reference.is_merge_request()))
+        });
+        if let Some((number, merge_request)) = provider {
+            self.open_provider_reference(number, merge_request, cx);
+            return;
+        }
         self.pill_card.track_pointer(pointer);
         let generation = self.issue_pill.begin();
         let key = key.to_owned();
@@ -36,6 +45,25 @@ impl RepositoryView {
             },
         );
         cx.notify();
+    }
+
+    fn open_provider_reference(
+        &mut self,
+        number: u64,
+        merge_request: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let resolving =
+            self.runtime.provider_reference_url(self.path.clone(), number, merge_request);
+        self.spawn_tracked(copy::PROVIDER_REFERENCE_JOB, resolving, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(url) if is_browsable(&url) => cx.open_url(&url),
+                Ok(_) => view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx),
+                Err(error) => {
+                    view.report_operation_error(copy::PROVIDER_REFERENCE_FAILURE, &error, cx)
+                }
+            }
+        });
     }
 
     pub(super) fn dismiss_issue_card(&mut self) -> bool {

@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Deferred, Div, FocusHandle, Pixels, Point, ScrollHandle, Stateful, div, px,
@@ -66,7 +67,7 @@ pub struct CommitGraph<'a> {
     pub cursor: Option<&'a str>,
     pub uncommitted_selected: Option<&'a str>,
     pub open_pending: bool,
-    pub issue_prefixes: &'a [String],
+    pub issue_binding: ReferenceBinding<'a>,
     pub insights: Option<GraphInsightsProps<'a>>,
     pub reorder: ReorderGate<'a>,
 }
@@ -124,7 +125,7 @@ fn card_panel(
         card,
         pinned: props.card_pinned,
         copied: props.card_copied,
-        issue_prefixes: props.issue_prefixes,
+        issue_binding: props.issue_binding,
         on_copy: handlers.on_copy,
         on_issue: handlers.on_issue,
         on_hover: Box::new(move |hovered, window, cx| {
@@ -162,7 +163,7 @@ fn commit_item(
             member: props.members.contains(&view.sha),
             cursor: props.cursor == Some(view.sha.as_str()),
             now: props.now,
-            issue_prefixes: props.issue_prefixes,
+            issue_binding: props.issue_binding,
             reorder: props.reorder.refusal(&view.sha),
         },
         props.columns,

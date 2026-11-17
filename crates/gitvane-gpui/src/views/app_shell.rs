@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gitvane_core::remote_repository_events::RepositoryEvents;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
@@ -22,10 +23,10 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
-    RemoteStep, RepositoryShortcut, RepositoryTarget, ReviewTarget, SettingsDestination,
-    ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceForm, SourceKind, TabDrag,
-    TabEntry, TabModel, TabRect, TabStatus, palette_entries, repository_tab_label, shell_entries,
-    unavailable_line, unavailable_reason,
+    RemoteHealthBoard, RemoteStep, RepositoryShortcut, RepositoryTarget, ReviewTarget,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceForm,
+    SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus, palette_entries,
+    repository_tab_label, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -85,9 +86,10 @@ fn path_text(path: &Path) -> Result<&str, Error> {
 fn tab_status(
     open: &OpenRepository,
     remote: Option<&RemoteRuntime>,
+    health: &RemoteHealthBoard,
     mut observe: impl FnMut(&str, &Result<String, Error>),
 ) -> TabStatus {
-    match open.content {
+    let status = match open.content {
         TabContent::Restoring => TabStatus::Restoring,
         TabContent::Unavailable(_) => TabStatus::Unavailable,
         TabContent::Open(_) | TabContent::Deferred => TabStatus::for_path(&open.path, |endpoint| {
@@ -98,7 +100,8 @@ fn tab_status(
             observe(endpoint, &host);
             host
         }),
-    }
+    };
+    status.observed(health.health(&open.path))
 }
 
 fn shown_repository(tab: &WorkspaceTab) -> Result<Option<(PathBuf, SharedString)>, Error> {
@@ -138,6 +141,7 @@ pub struct AppShell {
     tab_bounds: TabBoundsSink,
     tab_drag: Option<TabDrag<usize>>,
     host_lookup_reports: HostLookupReports,
+    remote_health: RemoteHealthBoard,
     foreign: Vec<(usize, WorkspaceTab)>,
     foreign_active: Option<String>,
     session_save_failed: bool,
@@ -199,6 +203,7 @@ impl AppShell {
             tab_bounds: Rc::default(),
             tab_drag: None,
             host_lookup_reports: HostLookupReports::default(),
+            remote_health: RemoteHealthBoard::default(),
             foreign: Vec::new(),
             foreign_active: None,
             session_save_failed: false,
@@ -249,8 +254,26 @@ impl AppShell {
             }
         })
         .detach();
+        if let Some(remote) = runtime.remote() {
+            self.watch_remote_health(remote.subscribe_repository_events(), cx);
+        }
         self.repository_runtime = Some(runtime);
         self
+    }
+
+    fn watch_remote_health(&self, repository_events: RepositoryEvents, cx: &mut Context<Self>) {
+        let RepositoryEvents { subscription, mut events } = repository_events;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let _subscription = subscription;
+            while let Some(event) = events.recv().await {
+                let Some(shell) = this.upgrade() else { return };
+                shell.update(cx, |shell, cx| {
+                    shell.remote_health.apply(&event);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn with_settings(
@@ -519,7 +542,7 @@ impl AppShell {
         let remote = self.remote_runtime();
         let mut lookups: Vec<(String, Option<String>)> = Vec::new();
         for open in self.tabs.tabs() {
-            tab_status(open, remote.as_deref(), |endpoint, host| {
+            tab_status(open, remote.as_deref(), &self.remote_health, |endpoint, host| {
                 let failure = host
                     .as_ref()
                     .err()
@@ -1554,7 +1577,7 @@ impl Render for AppShell {
             .enumerate()
             .map(|(index, open)| RepositoryTab {
                 label: open.label.clone(),
-                status: tab_status(open, remote.as_deref(), |_, _| {}),
+                status: tab_status(open, remote.as_deref(), &self.remote_health, |_, _| {}),
                 offset_px: match &self.tab_drag {
                     Some(drag) => drag.displacement_for(&index),
                     None => 0.0,

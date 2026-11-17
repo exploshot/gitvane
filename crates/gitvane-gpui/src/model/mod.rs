@@ -272,7 +272,8 @@ pub use settings::{
     setting_enabled,
 };
 pub use shell_chrome::{
-    ChromeAction, HostLookupReports, RemoteHealth, ShellHistory, TabStatus, WindowControlAction,
+    ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,
+    WindowControlAction,
 };
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use sidebar_focus::{

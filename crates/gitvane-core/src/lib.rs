@@ -38,6 +38,7 @@ pub mod remote_consent;
 pub mod remote_integrations;
 pub mod remote_loss;
 pub mod remote_reopen;
+pub mod remote_repository_events;
 pub mod remote_workers;
 pub mod repository_provider_links;
 pub mod repository_pull_requests;

@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use shared_errors::{Error, Result};
+use shared_types::remote_connect::{RemoteRepositoryEvent, RemoteRepositoryEventKind};
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::settings::ShellPage;
@@ -36,6 +37,7 @@ pub enum WindowControlAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteHealth {
     Connected,
+    Reconnecting,
     Disconnected,
 }
 
@@ -65,6 +67,43 @@ impl TabStatus {
             },
             Err(_) => Self::Unresolved,
         }
+    }
+}
+
+impl TabStatus {
+    pub fn observed(self, health: Option<RemoteHealth>) -> Self {
+        match (self, health) {
+            (Self::Remote { host, .. }, Some(health)) => Self::Remote { host, health },
+            (status, _) => status,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct RemoteHealthBoard {
+    observed: HashMap<String, RemoteHealth>,
+}
+
+impl RemoteHealthBoard {
+    pub fn apply(&mut self, event: &RemoteRepositoryEvent) {
+        let endpoint = event.endpoint();
+        match event.event() {
+            RemoteRepositoryEventKind::Reconnecting => {
+                self.observed.insert(endpoint.to_owned(), RemoteHealth::Reconnecting);
+            }
+            RemoteRepositoryEventKind::Disconnected { .. } => {
+                self.observed.insert(endpoint.to_owned(), RemoteHealth::Disconnected);
+            }
+            RemoteRepositoryEventKind::Reconnected { .. } => {
+                self.observed.remove(endpoint);
+            }
+            RemoteRepositoryEventKind::Invalidated { .. }
+            | RemoteRepositoryEventKind::StagingJobRegistered { .. } => {}
+        }
+    }
+
+    pub fn health(&self, path: &Path) -> Option<RemoteHealth> {
+        path.to_str().and_then(|endpoint| self.observed.get(endpoint)).copied()
     }
 }
 

@@ -10,6 +10,7 @@ use gitvane_core::remote_connections::{
 use gitvane_core::remote_loss::{
     ProcessEvidence, RemoteLossEvidence, RemoteLossLog, classify_loss,
 };
+use gitvane_core::remote_repository_events::RepositoryEventHub;
 use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, ClientWorkerOutput, OwnedRemoteDaemon,
     RemoteClient, SshTunnel, StagedFiles,
@@ -86,16 +87,18 @@ pub struct RemoteWindow {
 impl RemoteWindow {
     pub fn new(window: tauri::Window) -> Self {
         let progress_window = window.clone();
+        let events = RepositoryEventHub::default();
+        events.subscribe_for_life(Arc::new(move |event| {
+            window.emit(REMOTE_REPOSITORY_EVENT, event.clone()).map_err(|source| ConnectError::Io {
+                phase: RemoteConnectPhase::Shutdown,
+                operation: "emit_remote_repository_event",
+                source: std::io::Error::other(source),
+            })
+        }));
         Self {
             identity: Arc::new(()),
             closed: Arc::new(AtomicBool::new(false)),
-            emit: Arc::new(move |event| {
-                window.emit(REMOTE_REPOSITORY_EVENT, event).map_err(|source| ConnectError::Io {
-                    phase: RemoteConnectPhase::Shutdown,
-                    operation: "emit_remote_repository_event",
-                    source: std::io::Error::other(source),
-                })
-            }),
+            emit: Arc::new(move |event| events.publish(&event)),
             emit_clone_progress: Arc::new(move |frame| {
                 progress_window.emit(REMOTE_CLONE_PROGRESS_EVENT, frame).map_err(|source| {
                     ConnectError::Io {

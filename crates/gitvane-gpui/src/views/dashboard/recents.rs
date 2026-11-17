@@ -73,7 +73,7 @@ impl DashboardView {
                 .child(badge(copy::filter_pill(label, count), BadgeTone::Warning))
                 .child(text_action(
                     SCOPE_CLEAR_ID,
-                    copy::CLEAR_STATUS_FILTER,
+                    copy::SHOW_ALL_REPOSITORIES,
                     true,
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if status_scope {

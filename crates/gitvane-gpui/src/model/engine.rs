@@ -69,7 +69,7 @@ fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
     if data.remotes.is_empty() {
         rows.push(row(
             format!("{REMOTE_ROW_PREFIX}empty"),
-            copy::ENGINE_NO_REMOTES,
+            copy::REPO_SETTINGS_NO_REMOTES,
             copy::ENGINE_NO_REMOTES_HINT,
             Vec::new(),
         ));

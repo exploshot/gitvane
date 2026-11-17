@@ -115,8 +115,8 @@ impl StatusCode {
             Self::Modified => copy::STATUS_MODIFIED,
             Self::Deleted => copy::STATUS_DELETED,
             Self::Renamed => copy::STATUS_RENAMED,
-            Self::Copied => copy::STATUS_COPIED,
-            Self::Untracked => copy::STATUS_UNTRACKED,
+            Self::Copied => copy::COMMIT_CARD_COPIED,
+            Self::Untracked => copy::GROUP_UNTRACKED,
             Self::Conflicted => copy::STATUS_CONFLICTED,
         }
     }
@@ -172,7 +172,7 @@ impl Unavailable {
         match self {
             Self::Commit => copy::DETAIL_COMMIT_MISSING,
             Self::OutsideWindow => copy::DETAIL_OUTSIDE_WINDOW,
-            Self::Repository(_) => copy::DETAIL_REPOSITORY_UNAVAILABLE,
+            Self::Repository(_) => copy::REPOSITORY_UNAVAILABLE,
         }
     }
 

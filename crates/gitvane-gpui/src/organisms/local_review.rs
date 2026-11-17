@@ -37,8 +37,7 @@ fn comment(view: &ThreadCommentView) -> Div {
 }
 
 fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Div {
-    let resolve_label =
-        if view.resolved { copy::LOCAL_REVIEW_REOPEN } else { copy::LOCAL_REVIEW_RESOLVE };
+    let resolve_label = if view.resolved { copy::REOPEN } else { copy::LOCAL_REVIEW_RESOLVE };
     let id = local_review_thread_id(index);
     let selector_id = id.clone();
     div()

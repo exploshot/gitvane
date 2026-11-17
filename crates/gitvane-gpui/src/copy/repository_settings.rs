@@ -8,15 +8,10 @@ pub const REPO_SETTINGS_TAB_ACCESS: &str = "Repository access";
 pub const REPO_SETTINGS_TAB_SUBMODULES: &str = "Submodules & subtrees";
 pub const REPO_SETTINGS_PATH: &str = "Repository path";
 pub const REPO_SETTINGS_BRANCH: &str = "Current branch";
-pub const REPO_SETTINGS_DETACHED: &str = "Detached HEAD";
 pub const REPO_SETTINGS_REMOTES: &str = "Remotes";
 pub const REPO_SETTINGS_NO_REMOTES: &str = "No remotes configured";
 pub const REPO_SETTINGS_REMOTE_SEPARATOR: &str = ", ";
 pub const REPO_SETTINGS_STRUCTURAL_MERGE: &str = "Structural merge resolution";
-pub const REPO_SETTINGS_ENABLED: &str = "Enabled";
-pub const REPO_SETTINGS_DISABLED: &str = "Disabled";
-pub const REPO_SETTINGS_ENABLE: &str = "Enable";
-pub const REPO_SETTINGS_DISABLE: &str = "Disable";
 pub const REPO_SETTINGS_AGENTS_SANDBOX: &str = "OS sandbox fallback";
 pub const REPO_SETTINGS_AGENTS_DESCRIPTION: &str = "Allow agents to use an OS sandbox when a microVM is unavailable. This provides weaker isolation. Agent access remains limited to its worktree, and network access is denied.";
 pub const REPO_SETTINGS_AGENTS_ENABLED: &str = "OS sandbox fallback enabled";
@@ -27,13 +22,11 @@ pub const REPO_SETTINGS_PROVIDER_GITHUB: &str = "GitHub";
 pub const REPO_SETTINGS_PROVIDER_GITLAB: &str = "GitLab";
 pub const REPO_SETTINGS_NOT_CONNECTED: &str = "Not connected";
 pub const REPO_SETTINGS_CONNECTED_AS: &str = "Connected as";
-pub const REPO_SETTINGS_STATUS_SEPARATOR: &str = " \u{b7} ";
 pub const REPO_SETTINGS_LOGIN_SEPARATOR: &str = ", ";
 pub const REPO_SETTINGS_GRANTS_EMPTY: &str = "No repositories are authorized";
 pub const REPO_SETTINGS_GRANT_GRANTED: &str = "Granted";
 pub const REPO_SETTINGS_GRANT_ACTIVE: &str = "Active in this session";
 pub const REPO_SETTINGS_GRANT_NEEDS_AUTHORIZATION: &str = "Needs authorization";
-pub const REPO_SETTINGS_GRANT_REVOKE: &str = "Revoke";
 pub const REPO_SETTINGS_GRANT_TIMESTAMP_INVALID: &str = "Grant time is out of range";
 pub const REPO_SETTINGS_REVOKE_TITLE: &str = "Revoke access to";
 pub const REPO_SETTINGS_REVOKE_WARNING: &str =
@@ -58,8 +51,6 @@ pub const GRANTS_LOAD_FAILED: &str = "Could not load repository access";
 pub const SETTING_SAVE_FAILED: &str = "Could not save the repository setting";
 pub const GRANT_REVOKE_FAILED: &str = "Could not revoke repository access";
 pub const REPO_SETTINGS_CONNECT: &str = "Connect";
-pub const REPO_SETTINGS_DISCONNECT: &str = "Disconnect";
-pub const REPO_SETTINGS_REMOVE: &str = "Remove";
 pub const JOB_LOADING_TRACKERS: &str = "Loading issue trackers";
 pub const JOB_DISCONNECTING_ACCOUNT: &str = "Disconnecting Git host account";
 pub const JOB_REMOVING_TRACKER: &str = "Removing issue tracker";
@@ -97,7 +88,6 @@ pub const INTEGRATIONS_UNAVAILABLE: &str = "Integrations are unavailable in this
 pub fn remote_not_connected(remote: &str) -> String {
     format!("{REMOTE_NOT_CONNECTED_PREFIX}{remote}")
 }
-pub const REPO_SETTINGS_GRANT_DATE_FORMAT: &str = "%b %-d, %Y, %-I:%M %p";
 
 pub fn grants_unreadable(count: usize) -> String {
     format!("Unreadable repository access records: {count}")

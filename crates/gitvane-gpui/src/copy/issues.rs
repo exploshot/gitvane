@@ -12,7 +12,6 @@ pub const ISSUES_STALE: &str = "Showing cached issues; the tracker could not be 
 pub const ISSUE_OPEN: &str = "Open";
 pub const ISSUE_START_WORK: &str = "Start work";
 pub const ISSUE_LINK: &str = "Link";
-pub const ISSUE_DETAIL_SEPARATOR: &str = " \u{b7} ";
 pub const ISSUE_NO_STATE: &str = "state unavailable";
 pub const ISSUE_NO_UPDATED: &str = "\u{2014}";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
@@ -57,7 +56,6 @@ pub fn issues_failure_rate_limited(seconds: u64) -> String {
 pub fn issues_failure_field(path: &str) -> String {
     format!("The tracker sent an unreadable response in {path}")
 }
-pub const ISSUE_DETAILS: &str = "Details";
 pub const ISSUE_DETAILS_CLOSE: &str = "Close details";
 pub const ISSUES_SOURCE_ALL: &str = "All sources";
 pub const ISSUES_SOURCE_GITHUB: &str = "GitHub";
@@ -68,7 +66,6 @@ pub const ISSUES_SOURCE_UNKNOWN: &str = "Unknown source";
 pub const ISSUE_FIELD_PROJECT: &str = "Project";
 pub const ISSUE_FIELD_STATE: &str = "State";
 pub const ISSUE_FIELD_TYPE: &str = "Type";
-pub const ISSUE_FIELD_PRIORITY: &str = "Priority";
 pub const ISSUE_FIELD_REPORTER: &str = "Reporter";
 pub const ISSUE_FIELD_ASSIGNEES: &str = "Assignees";
 pub const ISSUE_LABELS: &str = "Labels";

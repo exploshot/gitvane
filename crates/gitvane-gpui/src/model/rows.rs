@@ -88,7 +88,7 @@ fn head_label(summary: &RepositorySummary) -> String {
     match (&summary.head, summary.detached) {
         (_, true) => copy::DETACHED_HEAD.to_owned(),
         (Some(head), false) => head.clone(),
-        (None, false) => copy::UNBORN_HEAD.to_owned(),
+        (None, false) => copy::HISTORY_EMPTY.to_owned(),
     }
 }
 

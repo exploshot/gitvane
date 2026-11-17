@@ -336,7 +336,7 @@ impl DashboardView {
     }
 
     pub fn pick_and_open(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(directory_options(copy::PICKER_PROMPT));
+        let picked = cx.prompt_for_paths(directory_options(copy::OPEN_REPOSITORY));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

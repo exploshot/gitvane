@@ -2248,7 +2248,7 @@ impl RepositoryView {
             title: copy::SWITCH_REPOSITORY,
             search: Some(self.switcher_search_field(copy::REPOSITORY_SEARCH_PLACEHOLDER)),
             rows,
-            empty: copy::NO_RECENT_REPOSITORIES,
+            empty: copy::RECENT_EMPTY,
             footer: vec![
                 Self::footer_row(
                     REPOSITORY_OPEN_ID,
@@ -2257,7 +2257,7 @@ impl RepositoryView {
                 ),
                 Self::footer_row(
                     REPOSITORY_DASHBOARD_ID,
-                    copy::BACK_TO_DASHBOARD,
+                    copy::TAB_DASHBOARD,
                     Self::switcher_click(cx, |_, cx| cx.emit(RepositoryEvent::Closed)),
                 ),
             ],
@@ -2405,7 +2405,7 @@ impl RepositoryView {
                 let meta = match entry.action {
                     _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
                     GraphRefAction::Switch => Some(copy::SWITCHER_CHECKOUT),
-                    GraphRefAction::OpenWorktree => Some(copy::SWITCHER_OPEN_WORKTREE),
+                    GraphRefAction::OpenWorktree => Some(copy::GRAPH_REF_MENU_OPEN_WORKTREE),
                     GraphRefAction::None => None,
                 };
                 choice_row(SwitcherChoice {
@@ -2434,7 +2434,7 @@ impl RepositoryView {
             copy::BRANCH_SWITCHER_HINT
         };
         SwitcherPanel {
-            title: copy::SWITCH_BRANCH,
+            title: copy::GRAPH_REF_MENU_SWITCH,
             search: Some(self.switcher_search_field(copy::BRANCH_SEARCH_PLACEHOLDER)),
             rows,
             empty: copy::NO_BRANCHES,
@@ -2951,7 +2951,7 @@ impl RepositoryView {
                     self.shown().tracked_count(),
                 )),
                 clear_id: WORKING_FILTER_CLEAR_ID,
-                clear_tooltip: copy::WORKING_FILTER_CLEAR,
+                clear_tooltip: copy::SAVED_CLEAR_FILTER,
             },
             move |_, _, cx| {
                 clear.update(cx, |view, cx| {

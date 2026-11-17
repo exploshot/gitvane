@@ -2,6 +2,7 @@ use shared_types::SourcedSigningValue;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use workspace_runtime::signing_rows::SigningKey;
 
+use super::VALUE_UNSET;
 use crate::model::{ManagedPage, SavedSession, SettingsGroup};
 
 pub const SETTINGS_TITLE: &str = "Settings";
@@ -13,8 +14,6 @@ pub const SETTINGS_OPEN_AS_FILE: &str = "Open as file";
 pub const SETTINGS_RESET: &str = "Reset to inherited";
 pub const SETTINGS_OVERRIDDEN: &str = "Overridden";
 pub const SETTINGS_INHERITED: &str = "Inherited";
-pub const SETTINGS_NOT_SET: &str = "Not set";
-pub const SETTINGS_ENABLE: &str = "Enable";
 pub const SETTINGS_SHORTCUT_RECORD: &str = "Record";
 pub const SETTINGS_SHORTCUT_RECORDING: &str = "Press a chord";
 pub const SETTINGS_SHORTCUT_DEFAULT: &str = "Default";
@@ -29,7 +28,6 @@ pub const SETTINGS_SHORTCUT_RECORDING_CANCELLED: &str =
     "Recording stopped because the settings lost focus";
 pub const SETTINGS_RULE_UP: &str = "Up";
 pub const SETTINGS_RULE_DOWN: &str = "Down";
-pub const SETTINGS_RULE_REMOVE: &str = "Remove";
 pub const SETTINGS_RULE_PLACEHOLDER: &str = "Add: kind source => derived";
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_ARROW: &str = "=>";
@@ -174,7 +172,7 @@ pub fn signing_description(key: SigningKey) -> &'static str {
 pub fn signing_effective(key: SigningKey, effective: &SourcedSigningValue) -> String {
     let value = match &effective.value {
         Some(value) => value.as_str(),
-        None => SETTINGS_NOT_SET,
+        None => VALUE_UNSET,
     };
     let source = match &effective.level {
         Some(level) => level.as_str(),
@@ -198,7 +196,6 @@ pub const EFFECT_ENGINE_SCOPE: &str =
 pub const EFFECT_ENGINE_NO_REPOSITORY: &str =
     "No repository is open, so remote operations are unavailable.";
 pub const EFFECT_BRANCH_LOADING: &str = "Loading branches\u{2026}";
-pub const EFFECT_DETACHED: &str = "Detached HEAD";
 pub const EFFECT_SESSION_NONE: &str = "No tabs will be restored on the next launch.";
 pub const EFFECT_SESSION_OFF: &str =
     "The next launch will start without reopening the saved workspace.";

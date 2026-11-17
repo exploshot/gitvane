@@ -154,7 +154,7 @@ fn selected_header(summary: &FlowSummary, on_action: &ActionHandler<FlowAction>)
         .gap_1()
         .child(div().flex().child(action_button(
             FLOW_BACK_ID,
-            copy::FLOWS_BACK,
+            copy::AGENTS_SURFACE_FLOWS,
             true,
             action_click(on_action, FlowAction::Back),
         )))

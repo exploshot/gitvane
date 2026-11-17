@@ -1,3 +1,5 @@
+use super::ACTION_REMOVE;
+
 pub const MANAGE_WORKTREES: &str = "Worktrees";
 pub const MANAGE_STASHES: &str = "Stashes";
 pub const MANAGE_SUBMODULES: &str = "Submodules";
@@ -18,7 +20,6 @@ pub const REMOTE_ADD: &str = "Add remote";
 pub const REMOTE_NAME_PLACEHOLDER: &str = "origin";
 pub const REMOTE_URL_PLACEHOLDER: &str = "https://host/repo.git";
 pub const REMOTE_RENAME: &str = "Rename to typed name";
-pub const REMOTE_REMOVE: &str = "Remove";
 pub const REMOTES_EMPTY: &str = "No configured remotes";
 pub const JOB_ADDING_REMOTE: &str = "Adding remote";
 pub const JOB_RENAMING_REMOTE: &str = "Renaming remote";
@@ -33,12 +34,11 @@ pub const REMOVE_REMOTE_WARNING: &str =
     "The remote and its remote-tracking branches are deleted from this repository.";
 
 pub fn remove_remote_subject(name: &str) -> String {
-    format!("{REMOTE_REMOVE} {name}")
+    format!("{ACTION_REMOVE} {name}")
 }
 
 pub const WORKTREE_ADD: &str = "Add worktree";
 pub const WORKTREE_NAME_PLACEHOLDER: &str = "New branch name";
-pub const WORKTREE_REMOVE: &str = "Remove";
 pub const WORKTREE_REMOVE_REGISTRATION: &str = "Remove registration";
 pub const WORKTREE_CURRENT: &str = "Current worktree";
 pub const WORKTREE_LOCKED: &str = "Locked";
@@ -70,7 +70,6 @@ pub const SUBMODULE_INSPECT: &str = "Inspect";
 pub const SUBMODULE_INIT: &str = "Init";
 pub const SUBMODULE_SYNC_URL: &str = "Sync URL";
 pub const SUBMODULE_UPDATE: &str = "Update";
-pub const SUBMODULE_REMOVE: &str = "Remove";
 pub const SUBMODULE_OPEN: &str = "Open";
 pub const JOB_INITIALISING_SUBMODULE: &str = "Initialising submodule";
 pub const JOB_SYNCING_SUBMODULE_URL: &str = "Syncing submodule URL";
@@ -85,7 +84,7 @@ pub const REMOVE_SUBMODULE_WARNING: &str =
     "The local checkout and configuration entries are removed. Parent history is not rewritten.";
 
 pub fn remove_submodule_subject(path: &str) -> String {
-    format!("{SUBMODULE_REMOVE} {path}")
+    format!("{ACTION_REMOVE} {path}")
 }
 pub const SUBMODULE_EMPTY: &str = "This repository has no submodules";
 pub const SUBMODULE_PRESENT: &str = "Present";
@@ -116,7 +115,6 @@ pub const SUBMODULE_FIELD_MATCHES_INDEX: &str = "Matches index pin";
 pub const SUBMODULE_FIELD_DIRTY: &str = "Dirty";
 pub const SUBMODULE_ANSWER_YES: &str = "Yes";
 pub const SUBMODULE_ANSWER_NO: &str = "No";
-pub const SUBMODULE_ANSWER_UNKNOWN: &str = "Unknown";
 pub const SUBMODULE_NO_URL: &str = "No URL declared";
 pub const SUBMODULE_URL_SANITISED: &str = "Sanitized for display";
 pub const SUBMODULE_NO_STAGE: &str = "No stage recorded";
@@ -172,7 +170,6 @@ pub const REFUSAL_SUBTREE_INDEX: &str = "That subtree is no longer listed";
 pub const REFUSAL_SUBTREE_SPEC: &str = "Enter the prefix and repository, and a ref without spaces";
 pub const REFUSAL_SUBTREE_PUSH_BRANCH: &str = "Enter the branch to push the subtree to";
 pub const SUBTREE_PREFIX_PLACEHOLDER: &str = "vendor/library";
-pub const SUBTREE_REPOSITORY_PLACEHOLDER: &str = "https://host/repo.git";
 pub const SUBTREE_REF_PLACEHOLDER: &str = "HEAD";
 pub const SUBTREE_SQUASH: &str = "Squash history";
 pub const JOB_ADDING_SUBTREE: &str = "Adding subtree";
@@ -228,7 +225,7 @@ pub fn drop_subject(label: &str) -> String {
 }
 
 pub fn remove_subject(path: &str) -> String {
-    format!("{WORKTREE_REMOVE} {path}")
+    format!("{ACTION_REMOVE} {path}")
 }
 
 pub fn cleanup_recovery_line(path: &str, detail: Option<&str>, recovery: &[String]) -> String {

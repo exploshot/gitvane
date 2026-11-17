@@ -84,7 +84,7 @@ impl RepositoryView {
             },
             ManagementAction::SetHealthBaseMenu(true) => match &self.state {
                 RepositoryState::Ready(data) => self.management.open_base_menu(&data.branches),
-                _ => self.refuse_management(copy::DETAIL_REPOSITORY_UNAVAILABLE, cx),
+                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
             },
             ManagementAction::SetHealthBaseMenu(false) => self.management.close_base_menu(),
             ManagementAction::PickHealthBase(index) => {

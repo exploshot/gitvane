@@ -322,7 +322,7 @@ fn linked(
         } else {
             list(&visible, selected, on_action)
         })
-        .children(view.truncated.then(|| muted_text(copy::REPO_PR_TRUNCATED)))
+        .children(view.truncated.then(|| muted_text(copy::PR_NOTICE_TRUNCATED)))
         .children((view.has_more && !view.loading).then_some(text_action(
             REPO_PR_LOAD_MORE_ID,
             copy::INSIGHTS_LOAD_MORE,
@@ -387,7 +387,7 @@ pub fn repository_pull_requests_panel(
         Some(RepositoryPullRequestsBody::Linked(linked)) => Some(&linked.freshness),
         _ => None,
     };
-    let sync_label = if view.syncing { copy::REPO_PR_SYNCING } else { copy::REPO_PR_SYNC };
+    let sync_label = if view.syncing { copy::PR_SYNCING } else { copy::REPO_PR_SYNC };
     panel_frame(REPO_PR_PANEL_SELECTOR)
         .child(
             div()

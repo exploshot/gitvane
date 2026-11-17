@@ -8,7 +8,6 @@ pub const REVIEW_BACK: &str = "Back";
 pub const REVIEW_REFRESH: &str = "Refresh";
 pub const REVIEW_OPEN_PROVIDER: &str = "Open in provider";
 pub const REVIEW_COPY_OID: &str = "Copy head commit";
-pub const REVIEW_DRAFT: &str = "Draft";
 pub const REVIEW_FORK: &str = "Fork";
 pub const REVIEW_DESCRIPTION_SHOW: &str = "Show description";
 pub const REVIEW_DESCRIPTION_HIDE: &str = "Hide description";

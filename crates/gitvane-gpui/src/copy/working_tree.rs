@@ -32,7 +32,6 @@ pub const COMPOSER_AMEND_HEAD_UNKNOWN: &str = "The commit to amend is unknown";
 pub const COMPOSER_AMEND_HEAD_CHANGED: &str =
     "HEAD moved since amend was enabled; toggle amend again to target the current commit";
 pub const ACTION_CANCEL: &str = "Cancel";
-pub const STATUS_UNTRACKED: &str = "Untracked";
 pub const STATUS_CONFLICTED: &str = "Conflicted";
 pub const JOB_STAGING: &str = "Staging changes";
 pub const JOB_UNSTAGING: &str = "Unstaging changes";
@@ -47,7 +46,6 @@ pub const DISCARD_TITLE: &str = "Discard this hunk?";
 pub const DISCARD_LINES_TITLE: &str = "Discard selected lines?";
 pub const DISCARD_LINES_WARNING: &str =
     "The selected lines are removed from the working tree and cannot be recovered.";
-pub const WORKING_FILTER_CLEAR: &str = "Clear filter";
 pub const DISCARD_WARNING: &str =
     "The changes in this hunk are removed from the working tree and cannot be recovered.";
 pub const COMPOSER_TITLE: &str = "Commit";

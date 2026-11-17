@@ -125,7 +125,7 @@ const REMOTE_FIELDS: &[ManagementField] = &[
 ];
 const SUBTREE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_PREFIX, copy::SUBTREE_PREFIX_PLACEHOLDER),
-    field(copy::FIELD_REPOSITORY, copy::SUBTREE_REPOSITORY_PLACEHOLDER),
+    field(copy::FIELD_REPOSITORY, copy::REMOTE_URL_PLACEHOLDER),
     field(copy::FIELD_REF, copy::SUBTREE_REF_PLACEHOLDER),
 ];
 const HEALTH_FIELDS: &[ManagementField] =
@@ -308,7 +308,7 @@ impl ManagementConfirmation {
         Self {
             title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,
             warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING,
-            confirm: copy::REPO_SETTINGS_REMOVE,
+            confirm: copy::ACTION_REMOVE,
             subject: label,
         }
     }
@@ -936,7 +936,7 @@ impl ManagementModel {
                 Some(ManagementConfirmation {
                     title: copy::REMOVE_WORKTREE_TITLE,
                     warning: copy::REMOVE_WORKTREE_WARNING,
-                    confirm: copy::WORKTREE_REMOVE,
+                    confirm: copy::ACTION_REMOVE,
                     subject: copy::remove_subject(&worktree.path),
                 })
             }
@@ -980,7 +980,7 @@ impl ManagementModel {
             Pending::RemoveSubmodule(index) => Some(ManagementConfirmation {
                 title: copy::REMOVE_SUBMODULE_TITLE,
                 warning: copy::REMOVE_SUBMODULE_WARNING,
-                confirm: copy::SUBMODULE_REMOVE,
+                confirm: copy::ACTION_REMOVE,
                 subject: copy::remove_submodule_subject(&self.submodule_path(index)?),
             }),
             Pending::RemoveRemote(index) => {
@@ -988,7 +988,7 @@ impl ManagementModel {
                 Some(ManagementConfirmation {
                     title: copy::REMOVE_REMOTE_TITLE,
                     warning: copy::REMOVE_REMOTE_WARNING,
-                    confirm: copy::REMOTE_REMOVE,
+                    confirm: copy::ACTION_REMOVE,
                     subject: copy::remove_remote_subject(&remote.name),
                 })
             }
@@ -1594,7 +1594,7 @@ fn remote_row((index, remote): (usize, &RemoteEntry)) -> ManagementRow {
         detail: remote.sanitized_url.clone(),
         actions: vec![
             (ManagementAction::RenameRemote(index), copy::REMOTE_RENAME),
-            (ManagementAction::RemoveRemote(index), copy::REMOTE_REMOVE),
+            (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE),
         ],
     }
 }
@@ -1680,7 +1680,7 @@ fn worktree_row(
     ];
     let registration_only = worktree.unavailable_reason.is_some() || worktree.prunable;
     let remove_label =
-        if registration_only { copy::WORKTREE_REMOVE_REGISTRATION } else { copy::WORKTREE_REMOVE };
+        if registration_only { copy::WORKTREE_REMOVE_REGISTRATION } else { copy::ACTION_REMOVE };
     let actions = if lease.is_some() {
         vec![(ManagementAction::BreakLease(index), copy::LEASE_BREAK)]
     } else if !confirmed {
@@ -1867,7 +1867,7 @@ fn answer_field(label: &'static str, answer: Option<bool>) -> InspectorField {
         match answer {
             Some(true) => copy::SUBMODULE_ANSWER_YES,
             Some(false) => copy::SUBMODULE_ANSWER_NO,
-            None => copy::SUBMODULE_ANSWER_UNKNOWN,
+            None => copy::HEALTH_UNKNOWN,
         },
     )
 }
@@ -1924,7 +1924,7 @@ fn inspector_actions(
         uninitialised.then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT)),
         present.then_some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
         present.then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE)),
-        removable.then_some((ManagementAction::RemoveSubmodule(index), copy::SUBMODULE_REMOVE)),
+        removable.then_some((ManagementAction::RemoveSubmodule(index), copy::ACTION_REMOVE)),
         openable.then_some((ManagementAction::OpenSubmodule(index), copy::SUBMODULE_OPEN)),
     ]
     .into_iter()

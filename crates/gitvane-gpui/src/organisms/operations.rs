@@ -150,7 +150,7 @@ pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<Operati
                 let control = if row.resumable {
                     text_action(
                         session_resume_id(row.index),
-                        copy::SESSION_RESUME,
+                        copy::RESUME,
                         true,
                         action_click(on_action, OperationAction::Resume(row.index)),
                     )

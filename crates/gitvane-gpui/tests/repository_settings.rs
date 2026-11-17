@@ -110,7 +110,7 @@ fn general_reports_detached_head_and_missing_remotes() {
     model.open(RepositorySettingsTab::General);
     model.set_settings(RepositorySettings::default());
     let rows = rows(model.body(context(&[], RepositoryHead::Detached)));
-    assert_eq!(rows[1].detail, copy::REPO_SETTINGS_DETACHED);
+    assert_eq!(rows[1].detail, copy::DETACHED_HEAD);
     assert_eq!(rows[2].detail, copy::REPO_SETTINGS_NO_REMOTES);
 }
 

@@ -55,7 +55,7 @@ pub fn issue_fields(issue: &TrackerIssuePreview) -> Div {
             issue
                 .priority
                 .as_ref()
-                .map(|value| field(copy::ISSUE_FIELD_PRIORITY).child(tracker_field(value))),
+                .map(|value| field(copy::ISSUES_COLUMN_PRIORITY).child(tracker_field(value))),
         )
         .children(
             issue
@@ -83,12 +83,8 @@ pub fn issue_hovercard(
     on_hover: HoverHandler,
 ) -> impl IntoElement {
     let palette = theme::palette();
-    let header = hovercard_header().child(format!(
-        "{}{}{}",
-        view.id,
-        copy::ISSUE_DETAIL_SEPARATOR,
-        view.summary
-    ));
+    let header =
+        hovercard_header().child(format!("{}{}{}", view.id, copy::DETAIL_SEPARATOR, view.summary));
     let description = view.description.as_ref().map(|text| {
         div()
             .max_h(px(theme::COMMIT_CARD_BODY_MAX_HEIGHT_PX))

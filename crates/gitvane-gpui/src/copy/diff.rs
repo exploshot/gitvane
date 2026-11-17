@@ -23,7 +23,6 @@ pub const STATUS_ADDED: &str = "Added";
 pub const STATUS_MODIFIED: &str = "Modified";
 pub const STATUS_DELETED: &str = "Deleted";
 pub const STATUS_RENAMED: &str = "Renamed";
-pub const STATUS_COPIED: &str = "Copied";
 pub const STATUS_LETTER_ADDED: &str = "A";
 pub const STATUS_LETTER_MODIFIED: &str = "M";
 pub const STATUS_LETTER_DELETED: &str = "D";

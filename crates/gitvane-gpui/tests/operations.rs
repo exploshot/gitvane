@@ -1112,6 +1112,7 @@ fn a_history_change_between_drag_start_and_drop_is_refused() {
     let outcome = reorder.settle(started.clone(), changed, None, MOVABLE_FIRST, MOVABLE_LAST);
     assert!(matches!(outcome, ReorderOutcome::Refused(ReorderReason::Changed)));
     assert_ne!(reorder.fingerprint(), started);
+    reorder.apply(reorderable());
     let fresh_start = reorder.fingerprint();
     let accepted = reorder.settle(fresh_start, reorderable(), None, MOVABLE_FIRST, MOVABLE_LAST);
     assert!(matches!(accepted, ReorderOutcome::Plan(Ok(_))));

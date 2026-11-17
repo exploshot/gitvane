@@ -18,10 +18,11 @@ use gpui::{
 
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    HeadChip, Listing, LoadEffect, LoadGate, ManagementAction, Notice, OperationKind, RefRowKind,
-    RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates, ShellEntryKind,
-    ShellHistory, ShellPage, SplitDrag, SplitLayout, SplitSide, StashDropStep, StickySection,
-    coupling_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
+    CardMove, HeadChip, Listing, LoadEffect, LoadGate, ManagementAction, Notice, OperationKind,
+    RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates,
+    ShellEntryKind, ShellHistory, ShellPage, SidebarFocus, SidebarKey, SidebarStep, SidebarTarget,
+    SplitDrag, SplitLayout, SplitSide, StashDropStep, StickySection, coupling_notices,
+    remote_host_section, repository_tab_label, shell_entries, sidebar_sections, sidebar_stops,
     sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -881,6 +882,7 @@ impl Render for SidebarHost {
             toggle_section: Rc::new(move |kind: RefSectionKind, _: &mut App| {
                 toggled.borrow_mut().push(kind)
             }),
+            open_section: Rc::new(|_: RefSectionKind, _: &mut App| {}),
             toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
             row_action: Rc::new(|_: &str, _: &mut App| {}),
@@ -906,6 +908,7 @@ impl Render for SidebarHost {
                 confirming_stash: None,
                 can_fetch: false,
                 can_open_menu: false,
+                navigation: None,
             },
             &actions,
         ))
@@ -1052,4 +1055,35 @@ fn the_next_section_pushes_the_sticky_header_up() {
     assert_eq!(pushed, Some(StickySection { index: 0, offset_px: -8.0 }));
     let clear = sticky_section(&[0.0, 100.0], 60.0, theme::SECTION_HEADER_HEIGHT_PX);
     assert_eq!(clear, Some(StickySection { index: 0, offset_px: 0.0 }));
+}
+
+#[test]
+fn sidebar_focus_walks_stops_across_collapsed_sections_and_folds_with_left_right() {
+    let sections = sidebar_sections(&data(), "");
+    let kinds: Vec<RefSectionKind> = sections.iter().map(|section| section.kind).collect();
+    let collapsed: SectionStates = kinds.iter().skip(1).map(|kind| (*kind, false)).collect();
+    let stops = sidebar_stops(&sections, &collapsed, &HashSet::new());
+    let first_rows = sections[0].row_count();
+    assert_eq!(stops.len(), kinds.len() + first_rows);
+    let mut focus = SidebarFocus::default();
+    let down = SidebarKey::Move(CardMove::Next);
+    let section = SidebarTarget::Section;
+    assert!(matches!(focus.press(down, &stops), Some(SidebarStep::Moved(_))));
+    assert_eq!(focus.cursor(), Some(&section(kinds[0])));
+    assert_eq!(
+        focus.press(SidebarKey::Collapse, &stops),
+        Some(SidebarStep::Toggle(section(kinds[0])))
+    );
+    assert!(matches!(focus.press(SidebarKey::Expand, &stops), Some(SidebarStep::Moved(_))));
+    assert!(matches!(focus.cursor(), Some(SidebarTarget::Row(_) | SidebarTarget::Folder(_))));
+    assert!(matches!(focus.press(SidebarKey::Collapse, &stops), Some(SidebarStep::Moved(_))));
+    assert_eq!(focus.cursor(), Some(&section(kinds[0])));
+    let last = SidebarKey::Move(CardMove::Last);
+    assert!(matches!(focus.press(last, &stops), Some(SidebarStep::Moved(_))));
+    assert_eq!(focus.cursor(), Some(&section(kinds[kinds.len() - 1])));
+    assert!(matches!(focus.press(down, &stops), Some(SidebarStep::Moved(_))));
+    assert_eq!(focus.cursor(), Some(&section(kinds[kinds.len() - 1])));
+    let first = SidebarKey::Move(CardMove::First);
+    assert!(matches!(focus.press(first, &stops), Some(SidebarStep::Moved(_))));
+    assert_eq!(focus.cursor(), Some(&section(kinds[0])));
 }

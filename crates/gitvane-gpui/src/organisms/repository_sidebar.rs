@@ -2,7 +2,10 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, Pixels, Point, ScrollHandle, Stateful, Window, div, px, rgb};
+use gpui::{
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle,
+    Stateful, Window, div, px, rgb,
+};
 
 use crate::atoms::{IconName, SurfaceVariant, surface};
 use crate::copy;
@@ -12,8 +15,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     BranchDrag, HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowKind,
-    RefRowView, RefSection, RefSectionKind, SectionStates, SplitLayout, StashDropStep,
-    StashRowAction, fold_rows, folder_scope, stash_index, sticky_section,
+    RefRowView, RefSection, RefSectionKind, SectionStates, SidebarTarget, SplitLayout,
+    StashDropStep, StashRowAction, group_entries, stash_index, sticky_section,
 };
 use crate::molecules::{
     ContextRequest, HeaderButton, SectionAction, SidebarHeader, branch_drag_source,
@@ -32,10 +35,8 @@ pub type RowAction = Rc<dyn Fn(&str, &mut App)>;
 pub type StashDropHandler = Rc<dyn Fn(StashDropStep, &str, &mut App)>;
 pub type SectionActionHandler = Rc<dyn Fn(ManagementAction, &mut App)>;
 pub type OpenHeaderMenu = Rc<dyn Fn(Point<Pixels>, &mut App)>;
+pub type SidebarKeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut App)>;
 pub type BranchDropHandler = Rc<dyn Fn(&str, &str, Point<Pixels>, &mut App)>;
-
-const FOLDED_SECTIONS: [RefSectionKind; 3] =
-    [RefSectionKind::Branches, RefSectionKind::Remotes, RefSectionKind::Tags];
 
 fn leaf_row(
     row: &RefRowView,
@@ -125,23 +126,34 @@ fn group(
     let indented = group.heading.is_some();
     let heading =
         group.heading.as_ref().map(|heading| heading_row(kind, heading, frame.can_fetch, actions));
-    let rows = if FOLDED_SECTIONS.contains(&kind) {
-        let scope = folder_scope(kind.title(), group.heading.as_deref());
-        fold_rows(&scope, &group.rows, frame.collapsed_folders)
-    } else {
-        group.rows.iter().map(|row| RefEntry::Leaf { row: row.clone(), depth: 0 }).collect()
-    };
+    let rows = group_entries(kind, group, frame.collapsed_folders);
     div().flex().flex_col().children(heading).children(rows.iter().map(|entry| match entry {
         RefEntry::Folder(folder) => {
             let toggle = Rc::clone(&actions.toggle_folder);
             let key = folder.key.clone();
-            ref_folder_row(folder, move |_, _, cx| toggle(&key, cx)).into_any_element()
+            let focused = matches!(frame.cursor(), Some(SidebarTarget::Folder(at)) if *at == key);
+            focus_marked(ref_folder_row(folder, move |_, _, cx| toggle(&key, cx)), focused)
         }
         RefEntry::Leaf { row, depth } => {
             let confirming = frame.confirming_stash == Some(row.id.as_str());
-            leaf_row(row, *depth, frame.selected, indented, confirming, actions).into_any_element()
+            let focused = matches!(frame.cursor(), Some(SidebarTarget::Row(at)) if *at == row.id);
+            let leaf = leaf_row(row, *depth, frame.selected, indented, confirming, actions);
+            focus_marked(leaf, focused)
         }
     }))
+}
+
+fn focus_marked(element: impl IntoElement, focused: bool) -> AnyElement {
+    if !focused {
+        return element.into_any_element();
+    }
+    div()
+        .relative()
+        .child(element)
+        .child(
+            div().absolute().top_0().left_0().size_full().shadow(vec![theme::focus_ring_shadow()]),
+        )
+        .into_any_element()
 }
 
 fn header(
@@ -204,10 +216,14 @@ fn section(
     frame: &SidebarFrame,
     actions: &SidebarActions,
 ) -> Div {
+    let focused = matches!(frame.cursor(), Some(SidebarTarget::Section(at)) if *at == section.kind);
     div()
         .flex()
         .flex_col()
-        .child(header(SIDEBAR_SECTION_PREFIX, index, section, expanded, actions))
+        .child(focus_marked(
+            header(SIDEBAR_SECTION_PREFIX, index, section, expanded, actions),
+            focused,
+        ))
         .when(expanded, |body| {
             body.children(
                 section.groups.iter().map(|entry| group(section.kind, entry, frame, actions)),
@@ -243,6 +259,7 @@ pub struct SidebarActions {
     pub toggle: ToggleSidebar,
     pub new_branch: ToggleSidebar,
     pub toggle_section: ToggleSection,
+    pub open_section: ToggleSection,
     pub toggle_folder: ToggleFolder,
     pub fetch_remote: FetchRemote,
     pub row_action: RowAction,
@@ -251,6 +268,12 @@ pub struct SidebarActions {
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,
     pub drop_branch: BranchDropHandler,
+}
+
+pub struct SidebarNavigation<'a> {
+    pub handle: &'a FocusHandle,
+    pub cursor: Option<&'a SidebarTarget>,
+    pub on_key: SidebarKeyHandler,
 }
 
 pub struct SidebarFrame<'a> {
@@ -266,6 +289,13 @@ pub struct SidebarFrame<'a> {
     pub confirming_stash: Option<&'a str>,
     pub can_fetch: bool,
     pub can_open_menu: bool,
+    pub navigation: Option<SidebarNavigation<'a>>,
+}
+
+impl SidebarFrame<'_> {
+    fn cursor(&self) -> Option<&SidebarTarget> {
+        self.navigation.as_ref().and_then(|navigation| navigation.cursor)
+    }
 }
 
 pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarActions) -> Div {
@@ -299,6 +329,15 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
             .flex_1()
             .min_h_0()
             .overflow_hidden()
+            .when_some(frame.navigation.as_ref(), |body, navigation| {
+                let handle = navigation.handle.clone();
+                let on_key = Rc::clone(&navigation.on_key);
+                body.track_focus(navigation.handle)
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.focus(&handle, cx)
+                    })
+                    .on_key_down(move |event, _, cx| on_key(event, cx))
+            })
             .child(scroll_body(frame.scroll).pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)).children(
                 frame.sections.iter().enumerate().map(|(index, entry)| {
                     let expanded = entry.expanded(frame.section_states);
@@ -338,22 +377,8 @@ fn rail(frame: &SidebarFrame, actions: &SidebarActions) -> Div {
         None => HeaderButton { enabled: false, on_click: Box::new(|_, _, _| {}) },
     };
     let section_button = |kind: RefSectionKind| {
-        let expand = Rc::clone(&actions.toggle);
-        let toggle_section = Rc::clone(&actions.toggle_section);
-        let section_collapsed = frame
-            .sections
-            .iter()
-            .find(|entry| entry.kind == kind)
-            .is_some_and(|entry| !entry.expanded(frame.section_states));
-        HeaderButton {
-            enabled: true,
-            on_click: Box::new(move |_, _, cx| {
-                expand(cx);
-                if section_collapsed {
-                    toggle_section(kind, cx);
-                }
-            }),
-        }
+        let open = Rc::clone(&actions.open_section);
+        HeaderButton { enabled: true, on_click: Box::new(move |_, _, cx| open(kind, cx)) }
     };
     sidebar_rail(
         reveal_button,

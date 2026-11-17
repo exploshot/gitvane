@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
-use super::repository::RefRowView;
+use super::repository::{RefGroup, RefRowView, RefSectionKind};
 
+const FOLDED_SECTIONS: [RefSectionKind; 3] =
+    [RefSectionKind::Branches, RefSectionKind::Remotes, RefSectionKind::Tags];
 const FOLDER_SEPARATOR: char = '/';
 const SCOPE_SEPARATOR: &str = "\u{1f}";
 
@@ -24,6 +26,19 @@ pub fn folder_scope(section: &str, heading: Option<&str>) -> String {
     match heading {
         Some(heading) => format!("{section}{SCOPE_SEPARATOR}{heading}"),
         None => section.to_owned(),
+    }
+}
+
+pub fn group_entries(
+    kind: RefSectionKind,
+    group: &RefGroup,
+    collapsed: &HashSet<String>,
+) -> Vec<RefEntry> {
+    if FOLDED_SECTIONS.contains(&kind) {
+        let scope = folder_scope(kind.title(), group.heading.as_deref());
+        fold_rows(&scope, &group.rows, collapsed)
+    } else {
+        group.rows.iter().map(|row| RefEntry::Leaf { row: row.clone(), depth: 0 }).collect()
     }
 }
 

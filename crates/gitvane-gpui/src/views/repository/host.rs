@@ -100,6 +100,12 @@ impl RepositoryView {
                     entity.update(cx, |view, cx| view.toggle_section(kind, cx))
                 }
             }),
+            open_section: Rc::new({
+                let entity = entity.clone();
+                move |kind: RefSectionKind, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.open_section(kind, cx))
+                }
+            }),
         };
         let sections: Vec<_> = self.host.section().into_iter().collect();
         let name = self.path.file_name().map(|name| name.to_string_lossy());
@@ -118,6 +124,7 @@ impl RepositoryView {
                 confirming_stash: None,
                 can_fetch: false,
                 can_open_menu: false,
+                navigation: None,
             },
             &actions,
         );

@@ -47,6 +47,7 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
+use crate::model::SidebarFocus;
 use crate::model::preview_files;
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -85,12 +86,12 @@ use crate::organisms::{
     DiffViewer, FileAction, FileContext, FocusAction, GraphInsightsProps, HunkAction,
     InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler, PreviewDiff,
     RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
-    SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
-    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
-    modal_frame, repository_recovery, repository_sidebar, repository_toolbar_actions,
-    source_editor, submodule_inspector, working_tree,
+    SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
+    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
+    WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel, commit_composer,
+    commit_detail, commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation,
+    diff_viewer, inspector_panel, modal_frame, repository_recovery, repository_sidebar,
+    repository_toolbar_actions, source_editor, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -270,6 +271,8 @@ pub struct RepositoryView {
     host: RemoteHostState,
     sidebar: SplitLayout,
     sidebar_scroll: ScrollHandle,
+    sidebar_focus: SidebarFocus,
+    sidebar_focus_handle: FocusHandle,
     section_states: SectionStates,
     collapsed_folders: HashSet<String>,
     confirming_stash: Option<String>,
@@ -455,6 +458,8 @@ impl RepositoryView {
             host: RemoteHostState::NoSession,
             sidebar: SplitLayout::new(SplitSide::Sidebar),
             sidebar_scroll: ScrollHandle::new(),
+            sidebar_focus: SidebarFocus::default(),
+            sidebar_focus_handle: cx.focus_handle().tab_stop(true),
             section_states: SectionStates::new(),
             collapsed_folders: HashSet::new(),
             confirming_stash: None,
@@ -1399,6 +1404,20 @@ impl RepositoryView {
             if let Some(section) = sections.iter().find(|section| section.kind == kind) {
                 let expanded = section.expanded(&self.section_states);
                 self.section_states.insert(kind, !expanded);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {
+        self.section_states.insert(kind, true);
+        if self.sidebar.is_collapsed() {
+            self.sidebar.toggle();
+        }
+        if let RepositoryState::Ready(data) = &self.state {
+            let sections = sidebar_sections(data, &self.filter);
+            if let Some(index) = sections.iter().position(|section| section.kind == kind) {
+                self.sidebar_scroll.scroll_to_top_of_item(index);
             }
         }
         cx.notify();
@@ -4423,6 +4442,12 @@ impl RepositoryView {
             toggle_section: Rc::new(move |kind: RefSectionKind, cx: &mut App| {
                 section_entity.update(cx, |view, cx| view.toggle_section(kind, cx))
             }),
+            open_section: Rc::new({
+                let entity = entity.clone();
+                move |kind: RefSectionKind, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.open_section(kind, cx))
+                }
+            }),
             toggle_folder: handlers.toggle_folder,
             fetch_remote: handlers.fetch_remote,
             row_action: handlers.row_action,
@@ -4450,6 +4475,11 @@ impl RepositoryView {
                 confirming_stash: self.confirming_stash.as_deref(),
                 can_fetch: self.can_fetch_remotes(),
                 can_open_menu: true,
+                navigation: Some(SidebarNavigation {
+                    handle: &self.sidebar_focus_handle,
+                    cursor: self.sidebar_focus.cursor(),
+                    on_key: handlers.on_key,
+                }),
             },
             &actions,
         );

@@ -3,11 +3,13 @@ use std::rc::Rc;
 use gpui::{App, Context, Pixels, Point};
 
 use super::{RepositoryState, RepositoryView};
+use crate::copy;
 use crate::model::{
     ManagementAction, ManagementModel, ManagementRefusal, StashDropStep, stash_index,
 };
 use crate::organisms::{
-    FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, StashDropHandler, ToggleFolder,
+    BranchDropHandler, FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler,
+    StashDropHandler, ToggleFolder,
 };
 
 pub(super) struct SidebarHandlers {
@@ -18,6 +20,7 @@ pub(super) struct SidebarHandlers {
     pub fetch_all: Rc<dyn Fn(&mut App)>,
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,
+    pub drop_branch: BranchDropHandler,
 }
 
 impl RepositoryView {
@@ -58,9 +61,37 @@ impl RepositoryView {
                     entity.update(cx, |view, cx| view.open_header_menu(position, cx))
                 }
             }),
-            section_action: Rc::new(move |action: ManagementAction, cx: &mut App| {
-                entity.update(cx, |view, cx| view.management_action(action, cx))
+            section_action: Rc::new({
+                let entity = entity.clone();
+                move |action: ManagementAction, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.management_action(action, cx))
+                }
             }),
+            drop_branch: Rc::new(
+                move |source: &str, target: &str, position: Point<Pixels>, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.drop_branch(source, target, position, cx))
+                },
+            ),
+        }
+    }
+
+    fn drop_branch(
+        &mut self,
+        source: &str,
+        target: &str,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let resolved = match &self.state {
+            RepositoryState::Ready(data) => {
+                data.drop_menu_target(source, target, self.commands.running().is_some())
+            }
+            _ => Err(copy::REFUSAL_TARGET_CHANGED),
+        };
+        let opened = resolved.is_ok();
+        self.open_context_menu(resolved, position, cx);
+        if opened {
+            self.inspect_rebase_target(cx);
         }
     }
 

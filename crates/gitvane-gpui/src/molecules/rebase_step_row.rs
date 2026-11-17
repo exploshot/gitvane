@@ -37,11 +37,11 @@ pub struct RebaseStepHandlers {
     pub on_drop: DropHandler,
 }
 
-struct RebaseDragPreview {
-    label: SharedString,
+pub struct DragPreview {
+    pub label: SharedString,
 }
 
-impl Render for RebaseDragPreview {
+impl Render for DragPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         muted_text(self.label.clone())
     }
@@ -101,7 +101,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
         .when(row.selected, |element| element.bg(theme::palette().accent_bg.rgba()))
         .on_click(move |event, window, cx| on_select(event, window, cx))
         .on_drag(RebaseDrag { index: row.index }, move |_, _, _, cx| {
-            cx.new(|_| RebaseDragPreview { label: preview.clone() })
+            cx.new(|_| DragPreview { label: preview.clone() })
         })
         .on_drop::<RebaseDrag>(on_drop)
         .child(

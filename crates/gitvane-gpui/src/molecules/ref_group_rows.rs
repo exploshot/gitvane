@@ -8,7 +8,8 @@ use crate::element_ids::{
     stash_drop_decision_id, stash_drop_decision_selector, stash_row_button_id,
     stash_row_button_selector, subtree_pull_id, subtree_pull_selector,
 };
-use crate::model::{RefFolder, StashRowAction};
+use crate::model::{BranchDrag, RefFolder, StashRowAction};
+use crate::molecules::DragPreview;
 use crate::theme;
 
 pub fn ref_folder_row(
@@ -34,6 +35,21 @@ pub fn ref_folder_row(
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(folder.name.clone())))
         .child(count_badge(folder.count.to_string()));
     pressable(row, ref_folder_id(&folder.key), true, on_toggle)
+}
+
+pub fn branch_drag_source(row: Stateful<Div>, id: &str, label: &str) -> Stateful<Div> {
+    let label = SharedString::from(label.to_owned());
+    row.on_drag(BranchDrag { id: id.to_owned() }, move |_, _, _, cx| {
+        cx.new(|_| DragPreview { label: label.clone() })
+    })
+}
+
+pub fn branch_drop_target(
+    row: Stateful<Div>,
+    on_drop: impl Fn(&BranchDrag, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    row.drag_over::<BranchDrag>(|style, _, _, _| style.bg(theme::palette().accent_bg.rgba()))
+        .on_drop::<BranchDrag>(on_drop)
 }
 
 pub fn remote_fetch_button(

@@ -4430,6 +4430,7 @@ impl RepositoryView {
             fetch_all: handlers.fetch_all,
             open_menu: handlers.open_menu,
             section_action: handlers.section_action,
+            drop_branch: handlers.drop_branch,
         };
         let chip = HeadChip::of(data, self.working.change_count());
         let name = self.path.file_name().map(|name| name.to_string_lossy());

@@ -231,8 +231,8 @@ pub use remote_workers::{
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
 pub use repository::{
-    HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView,
-    RefSection, RefSectionKind, RepositoryData, RepositorySubview, RepositorySurface,
+    BranchDrag, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind,
+    RefRowView, RefSection, RefSectionKind, RepositoryData, RepositorySubview, RepositorySurface,
     RepositorySurfaces, SectionStates, StashDropStep, StashRowAction, StickySection,
     WatchStartEffect, mutation_unavailable_reason, sidebar_sections, stash_index, sticky_section,
     unavailable_line, unavailable_reason, watch_start_effect,

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, Pixels, Point, ScrollHandle, Stateful, div, px, rgb};
+use gpui::{App, Div, Pixels, Point, ScrollHandle, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, SurfaceVariant, surface};
 use crate::copy;
@@ -11,14 +11,15 @@ use crate::element_ids::{
     SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
 };
 use crate::model::{
-    HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowKind, RefRowView,
-    RefSection, RefSectionKind, SectionStates, SplitLayout, StashDropStep, StashRowAction,
-    fold_rows, folder_scope, stash_index, sticky_section,
+    BranchDrag, HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowKind,
+    RefRowView, RefSection, RefSectionKind, SectionStates, SplitLayout, StashDropStep,
+    StashRowAction, fold_rows, folder_scope, stash_index, sticky_section,
 };
 use crate::molecules::{
-    ContextRequest, HeaderButton, SectionAction, SidebarHeader, empty_state, group_heading,
-    head_chip, ref_folder_row, ref_row, remote_fetch_button, section_header, sidebar_header,
-    sidebar_rail, stash_drop_confirm, stash_row_button, subtree_pull_button,
+    ContextRequest, HeaderButton, SectionAction, SidebarHeader, branch_drag_source,
+    branch_drop_target, empty_state, group_heading, head_chip, ref_folder_row, ref_row,
+    remote_fetch_button, section_header, sidebar_header, sidebar_rail, stash_drop_confirm,
+    stash_row_button, subtree_pull_button,
 };
 use crate::theme;
 
@@ -31,6 +32,7 @@ pub type RowAction = Rc<dyn Fn(&str, &mut App)>;
 pub type StashDropHandler = Rc<dyn Fn(StashDropStep, &str, &mut App)>;
 pub type SectionActionHandler = Rc<dyn Fn(ManagementAction, &mut App)>;
 pub type OpenHeaderMenu = Rc<dyn Fn(Point<Pixels>, &mut App)>;
+pub type BranchDropHandler = Rc<dyn Fn(&str, &str, Point<Pixels>, &mut App)>;
 
 const FOLDED_SECTIONS: [RefSectionKind; 3] =
     [RefSectionKind::Branches, RefSectionKind::Remotes, RefSectionKind::Tags];
@@ -63,6 +65,14 @@ fn leaf_row(
         move |_, _, cx| handler(&id, cx),
         move |event, _, cx| request(&context_id, event.position, cx),
     );
+    let ref_row = match row.kind {
+        RefRowKind::LocalBranch => branch_drop_target(
+            branch_drag_source(ref_row, &row.id, &row.label),
+            drop_handler(row, actions),
+        ),
+        RefRowKind::RemoteBranch => branch_drop_target(ref_row, drop_handler(row, actions)),
+        _ => ref_row,
+    };
     let pull = (row.kind == RefRowKind::Subtree).then(|| {
         let act = Rc::clone(&actions.row_action);
         let target = row.id.clone();
@@ -81,6 +91,15 @@ fn leaf_row(
             })
         });
     container.child(div().flex_1().min_w_0().child(ref_row)).children(pull).children(stash_buttons)
+}
+
+fn drop_handler(
+    row: &RefRowView,
+    actions: &SidebarActions,
+) -> impl Fn(&BranchDrag, &mut Window, &mut App) + 'static {
+    let drop = Rc::clone(&actions.drop_branch);
+    let target = row.id.clone();
+    move |drag, window, cx| drop(&drag.id, &target, window.mouse_position(), cx)
 }
 
 fn heading_row(
@@ -231,6 +250,7 @@ pub struct SidebarActions {
     pub fetch_all: ToggleSidebar,
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,
+    pub drop_branch: BranchDropHandler,
 }
 
 pub struct SidebarFrame<'a> {

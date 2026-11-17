@@ -123,7 +123,7 @@ impl RepositoryView {
         );
     }
 
-    fn inspect_rebase_target(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn inspect_rebase_target(&mut self, cx: &mut Context<Self>) {
         let (Some(ContextTarget::Branch(branch, _)), Some(head)) =
             (self.context.target(), self.context_head())
         else {

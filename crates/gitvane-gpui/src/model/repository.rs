@@ -25,6 +25,11 @@ const WORKTREE_ID_PREFIX: &str = "worktree:";
 const SUBMODULE_ID_PREFIX: &str = "submodule:";
 const SUBTREE_ID_PREFIX: &str = "subtree:";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchDrag {
+    pub id: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefRowKind {
     LocalBranch,
@@ -404,6 +409,39 @@ impl RepositoryData {
             return Some(ContextTarget::Tag(name.to_owned()));
         }
         self.stash_entry(id).cloned().map(ContextTarget::Stash)
+    }
+
+    pub fn drop_menu_target(
+        &self,
+        source_id: &str,
+        target_id: &str,
+        busy: bool,
+    ) -> Result<ContextTarget, &'static str> {
+        if busy {
+            return Err(copy::REFUSAL_DROP_BUSY);
+        }
+        if source_id == target_id {
+            return Err(copy::REFUSAL_DROP_SAME_BRANCH);
+        }
+        if self.head_branch().is_none() {
+            return Err(copy::REFUSAL_DROP_DETACHED);
+        }
+        let source = self.context_target(source_id).ok_or(copy::REFUSAL_TARGET_CHANGED)?;
+        let target = self.context_target(target_id).ok_or(copy::REFUSAL_TARGET_CHANGED)?;
+        let source_leads = match (&source, &target) {
+            (ContextTarget::Branch(_, _), ContextTarget::Branch(onto, _)) if onto.is_head => true,
+            (ContextTarget::Branch(dragged, _), ContextTarget::Branch(_, _)) if dragged.is_head => {
+                false
+            }
+            (ContextTarget::Branch(_, _), ContextTarget::Branch(_, _)) => {
+                return Err(copy::REFUSAL_DROP_NEITHER_CURRENT);
+            }
+            (ContextTarget::Branch(dragged, _), ContextTarget::Remote(_)) if dragged.is_head => {
+                true
+            }
+            _ => return Err(copy::REFUSAL_DROP_REMOTE_NOT_CURRENT),
+        };
+        Ok(if source_leads { source } else { target })
     }
 
     pub fn names_stash(&self, id: &str) -> bool {

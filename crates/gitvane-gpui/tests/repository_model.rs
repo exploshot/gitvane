@@ -888,6 +888,7 @@ impl Render for SidebarHost {
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
+            drop_branch: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
         };
         let collapsed_folders = HashSet::new();
         div().size_full().child(repository_sidebar(

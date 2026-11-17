@@ -93,6 +93,7 @@ impl RepositoryView {
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
+            drop_branch: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
             toggle_section: Rc::new({
                 let entity = entity.clone();
                 move |kind: RefSectionKind, cx: &mut App| {

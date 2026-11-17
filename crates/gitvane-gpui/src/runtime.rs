@@ -24,7 +24,7 @@ use gitvane_core::repository_pull_requests::{
     repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::stack_journal::block_on;
-use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
+use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
@@ -1037,7 +1037,7 @@ impl RepositoryRuntime {
         )
     }
 
-    pub fn read_stack_imports(&self, path: PathBuf) -> RuntimeFuture<Vec<StackImportOffer>> {
+    pub fn read_stack_imports(&self, path: PathBuf) -> RuntimeFuture<StackImportReadout> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { stack_panel::read_import_offers(&session, path).await })
     }
@@ -1115,8 +1115,9 @@ impl RepositoryRuntime {
                 StackPlan::RefreshCheckout(operation_id) => {
                     stack_panel::refresh_checkouts(&session, path, operation_id).await?;
                 }
-                StackPlan::Adopt(candidate_id) => {
-                    stack_panel::adopt_candidate(&session, path, candidate_id).await?;
+                StackPlan::Adopt(candidate_id, into_stack_id) => {
+                    stack_panel::adopt_candidate(&session, path, candidate_id, into_stack_id)
+                        .await?;
                 }
                 StackPlan::Rename(stack, name) => {
                     stack_panel::rename_stack(&session, path, stack, name).await?;

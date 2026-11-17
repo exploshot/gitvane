@@ -249,10 +249,14 @@ fn seed_stacks(tokio: &Runtime, session: &DashboardSession, canonical: &Path) {
             .iter()
             .find(|candidate| candidate.stack.nodes.len() == CHAIN_BRANCHES)
             .expect("three-branch candidate");
-        let adopted =
-            adopt_candidate(session, canonical.to_path_buf(), chain.stack.id.as_str().to_owned())
-                .await
-                .expect("adopt");
+        let adopted = adopt_candidate(
+            session,
+            canonical.to_path_buf(),
+            chain.stack.id.as_str().to_owned(),
+            None,
+        )
+        .await
+        .expect("adopt");
         assert_eq!(adopted.nodes.len(), CHAIN_BRANCHES);
         create_named_stack(
             session,

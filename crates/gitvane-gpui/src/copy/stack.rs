@@ -68,7 +68,13 @@ pub const STACK_ACTION_RESTORE: &str = "Undo restack";
 pub const STACK_ACTION_REFRESH_CHECKOUT: &str = "Refresh the stale worktree";
 pub const STACK_CONFIRM_REFRESH_WARNING: &str = "Discard the files in that worktree and put it back on its branch? Uncommitted work there is lost.";
 pub const STACK_CONFIRM_REFRESH: &str = "Discard and refresh";
+pub const STACK_TRUNK_UNAVAILABLE: &str =
+    "Trunk branch unavailable. Restore the branch or refresh the repository.";
+pub const STACK_REPOSITORY_UNAVAILABLE: &str =
+    "Repository unavailable. Refresh or reopen it to see stacks.";
 pub const STACK_ACTION_ADOPT: &str = "Adopt stack";
+pub const STACK_ACTION_ADOPT_INTO: &str = "Update saved stack";
+pub const STACK_CANDIDATE_MAX_ADOPT_OVERLAPS: usize = 1;
 pub const STACK_ACTION_CHECKOUT: &str = "Check out";
 pub const STACK_ACTION_REVIEW_MERGE: &str = "Review upstream merge";
 pub const STACK_ACTION_ADOPT_TIP: &str = "Adopt tip";
@@ -98,6 +104,7 @@ pub const STACK_TOOL_GIT_BUTLER: &str = "GitButler";
 pub const JOB_IMPORTING_STACKS: &str = "Importing stacks";
 pub const JOB_DETECTING_STACK_IMPORTS: &str = "Detecting importable stacks";
 pub const STACK_IMPORT_FAILED: &str = "Could not import the stacks";
+pub const STACK_IMPORT_UNSUPPORTED: &str = "A stack tool version cannot be imported";
 pub const STACK_IMPORT_DETECT_FAILED: &str = "Could not look for importable stacks";
 pub const STACK_REJECTED: &str = "Rejected candidates";
 pub const STACK_MORE_COMMITS: &str = "Older commits are not listed";
@@ -334,6 +341,10 @@ fn stack_tool_name(tool: shared_types::ForeignStackTool) -> &'static str {
 
 pub fn stack_import_binding(branch: &str, number: u64) -> String {
     format!("{branch} → #{number}")
+}
+
+pub fn stack_import_unsupported(tool: shared_types::ForeignStackTool, found: &str) -> String {
+    format!("This {} version ({found}) cannot be imported.", stack_tool_name(tool))
 }
 
 pub fn stack_import_heading(tool: shared_types::ForeignStackTool) -> String {

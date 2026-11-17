@@ -168,7 +168,7 @@ pub enum StackPlan {
     Restore(String),
     RefreshCheckout(String),
     RecoverSubmission(String),
-    Adopt(String),
+    Adopt(String, Option<String>),
     Import(ForeignStackTool, Box<StackImportPreview>),
     Rename(Stack, String),
     Create { name: String, trunk_branch: String, initial_branch: String },
@@ -197,7 +197,7 @@ impl StackPlan {
             Self::Restore(_) => copy::JOB_RESTORING_STACK,
             Self::RefreshCheckout(_) => copy::JOB_REFRESHING_CHECKOUT,
             Self::RecoverSubmission(_) => copy::JOB_RECOVERING_SUBMISSION,
-            Self::Adopt(_) => copy::JOB_ADOPTING_STACK,
+            Self::Adopt(..) => copy::JOB_ADOPTING_STACK,
             Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
             Self::Create { .. } => copy::JOB_CREATING_STACK,
@@ -221,7 +221,7 @@ impl StackPlan {
             Self::Restore(_) => copy::STACK_RESTORE_FAILED,
             Self::RefreshCheckout(_) => copy::STACK_REFRESH_CHECKOUT_FAILED,
             Self::RecoverSubmission(_) => copy::STACK_RECOVER_FAILED,
-            Self::Adopt(_) => copy::STACK_ADOPT_FAILED,
+            Self::Adopt(..) => copy::STACK_ADOPT_FAILED,
             Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
             Self::Create { .. } => copy::STACK_CREATE_FAILED,
@@ -480,6 +480,7 @@ pub struct StackModel {
     focus: Option<String>,
     pause_choice: Option<(String, String)>,
     reported_failures: Vec<String>,
+    warned_trunks: Vec<String>,
     refreshed_at: Option<i64>,
     gate: LoadGate,
 }
@@ -564,7 +565,10 @@ fn candidate_entry(index: usize, candidate: &shared_types::StackDiscoveryCandida
         true => (String::new(), vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)]),
         false => (
             copy::stack_candidate_overlap(&overlaps.join(copy::STACK_BRANCH_SEPARATOR)),
-            Vec::new(),
+            match overlaps.len() <= copy::STACK_CANDIDATE_MAX_ADOPT_OVERLAPS {
+                true => vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT_INTO)],
+                false => Vec::new(),
+            },
         ),
     };
     StackEntry { label: chain.join(copy::STACK_CHAIN_SEPARATOR), detail, actions }
@@ -1414,6 +1418,19 @@ impl StackModel {
         if stale {
             self.close_form();
         }
+    }
+
+    pub fn unannounced_empty_trunk(&mut self, is_local: impl Fn(&str) -> bool) -> bool {
+        let Some(selected) = self.data.as_ref().and_then(|data| data.selected.as_ref()) else {
+            return false;
+        };
+        let key = format!("{}{}", selected.id.as_str(), selected.trunk_branch);
+        let missing = selected.nodes.is_empty() && !is_local(selected.trunk_branch.as_str());
+        let unannounced = !self.warned_trunks.contains(&key);
+        if missing && unannounced {
+            self.warned_trunks.push(key);
+        }
+        missing && unannounced
     }
 
     pub fn select_pause(&mut self, index: usize) -> Result<(), StackRefusal> {
@@ -2445,7 +2462,12 @@ impl StackModel {
             .as_ref()
             .and_then(|data| data.listing.candidates.get(index))
             .ok_or(StackRefusal::UnknownRow)?;
-        Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned()))
+        let into_stack_id = match candidate.overlapping_stack_ids.as_slice() {
+            [] => None,
+            [target] => Some(target.as_str().to_owned()),
+            _ => return Err(StackRefusal::UnknownRow),
+        };
+        Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned(), into_stack_id))
     }
 
     pub fn checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {

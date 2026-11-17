@@ -35,7 +35,6 @@ use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
     StackEmpty, StackEntry, StackFormKind, StackGrid, StackInspector, StackMode, StackModeTab,
     StackRestoreRow, StackSections, StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice,
-    unavailable_line,
 };
 use crate::molecules::{action_row, empty_state, inspector_field_row, name_column, stack_card};
 use crate::organisms::discard_confirmation;
@@ -783,9 +782,9 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
 fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
     match body {
         StackBody::Idle => div(),
-        StackBody::Unavailable(reason) => div().child(empty_state(
-            copy::REPOSITORY_UNAVAILABLE,
-            Some(unavailable_line(*reason)),
+        StackBody::Unavailable(_) => div().child(empty_state(
+            copy::STACK_EMPTY_TITLE,
+            Some(copy::STACK_REPOSITORY_UNAVAILABLE),
             STACK_UNAVAILABLE_SELECTOR,
         )),
         StackBody::Sections(sections) => div()

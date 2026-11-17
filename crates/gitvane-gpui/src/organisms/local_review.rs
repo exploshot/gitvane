@@ -284,8 +284,18 @@ fn agent_history(history: &[String]) -> Div {
         .children(history.iter().map(|row| muted_text(SharedString::from(row.clone()))))
 }
 
-fn actions(busy: bool, agent_running: bool, on_action: &LocalReviewHandler) -> Div {
-    let agent_button = if agent_running {
+type ActionButton = (&'static str, &'static str, LocalReviewAction);
+
+fn button_row(buttons: Vec<ActionButton>, busy: bool, on_action: &LocalReviewHandler) -> Div {
+    div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
+        let enabled = !busy || matches!(action, LocalReviewAction::CancelAgentRun);
+        action_button(id, label, enabled, action_click(on_action, action))
+            .debug_selector(|| id.to_owned())
+    }))
+}
+
+fn agent_button(agent_running: bool) -> ActionButton {
+    if agent_running {
         (
             LOCAL_REVIEW_CANCEL_AGENT_ID,
             copy::LOCAL_REVIEW_CANCEL_AGENT,
@@ -293,9 +303,15 @@ fn actions(busy: bool, agent_running: bool, on_action: &LocalReviewHandler) -> D
         )
     } else {
         (LOCAL_REVIEW_REVISE_ID, copy::LOCAL_REVIEW_REVISE, LocalReviewAction::ReviseWithAgent)
-    };
-    let buttons = [
-        (LOCAL_REVIEW_ADVANCE_ID, copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead),
+    }
+}
+
+fn advance_button() -> ActionButton {
+    (LOCAL_REVIEW_ADVANCE_ID, copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead)
+}
+
+fn check_buttons() -> Vec<ActionButton> {
+    vec![
         (LOCAL_REVIEW_RUN_CHECKS_ID, copy::LOCAL_REVIEW_RUN_CHECKS, LocalReviewAction::RunChecks),
         (
             LOCAL_REVIEW_MERGE_ID,
@@ -307,13 +323,7 @@ fn actions(busy: bool, agent_running: bool, on_action: &LocalReviewHandler) -> D
             copy::LOCAL_REVIEW_SQUASH,
             LocalReviewAction::Ask(MergeChoice::Squash),
         ),
-        agent_button,
-    ];
-    div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
-        let enabled = !busy || matches!(action, LocalReviewAction::CancelAgentRun);
-        action_button(id, label, enabled, action_click(on_action, action))
-            .debug_selector(|| id.to_owned())
-    }))
+    ]
 }
 
 fn meta_line(meta: &LocalReviewMeta) -> Div {
@@ -362,7 +372,7 @@ fn check_rows(checks: &[CheckRowView]) -> Div {
     }))
 }
 
-fn checks(view: &LocalReviewView<'_>) -> Div {
+fn checks(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
     div()
         .flex()
         .flex_col()
@@ -373,6 +383,7 @@ fn checks(view: &LocalReviewView<'_>) -> Div {
                 .child(muted_text(SharedString::from(view.check_line.clone()))),
         )
         .child(check_rows(&view.checks))
+        .child(button_row(check_buttons(), view.busy, on_action))
 }
 
 fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
@@ -433,9 +444,10 @@ fn tab_body(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
         LocalReviewTab::Agent => div()
             .flex()
             .flex_col()
+            .child(button_row(vec![agent_button(view.agent_running)], view.busy, on_action))
             .child(agent_review(view.agent, view.busy, on_action))
             .child(agent_history(view.history)),
-        LocalReviewTab::Checks => checks(view),
+        LocalReviewTab::Checks => checks(view, on_action),
     }
 }
 
@@ -460,7 +472,7 @@ pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHan
         .child(meta_line(&view.meta))
         .child(field(view, 0, LocalReviewField::Head, on_action))
         .child(field(view, 1, LocalReviewField::Target, on_action))
-        .child(actions(view.busy, view.agent_running, on_action))
+        .child(button_row(vec![advance_button()], view.busy, on_action))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
         .child(tabs(view, on_action))
         .child(tab_body(view, on_action))

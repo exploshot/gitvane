@@ -543,6 +543,8 @@ impl AppShell {
 
     fn show_tabs(&mut self, cx: &mut Context<Self>) {
         self.tab_drag = None;
+        let open = self.tabs.tabs().iter().map(|tab| tab.path.clone()).collect();
+        self.dashboard.update(cx, |dashboard, cx| dashboard.set_open_tabs(open, cx));
         self.report_host_lookups(cx);
         self.build_active_view(cx);
         self.refresh_settings_target(cx);

@@ -215,9 +215,9 @@ pub use operations::{
 pub use provider_review::{ProviderReviewModel, ReviewHeader, ReviewRow, ReviewTarget};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
-    PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
-    PullRequestRowDetail, PullRequestRowView, filter_label, has_truncated_notice, is_browsable,
-    notice_text, state_pill, sync_failure_detail, updated_ago,
+    PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestNotice,
+    PullRequestRowDetail, PullRequestRowView, filter_label, is_browsable, notice_text,
+    pull_request_notices, state_pill, sync_failure_detail, updated_ago,
 };
 pub use rebase::{
     BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebaseRow, StepMove,
@@ -336,7 +336,7 @@ impl DashboardModel {
     where
         Tz::Offset: Display,
     {
-        snapshot.rows.iter().map(|row| rows::row_view(row, snapshot, None, zone)).collect()
+        snapshot.rows.iter().map(|row| rows::row_view(row, snapshot, None, &[], zone)).collect()
     }
 
     pub fn from_snapshot<Tz: TimeZone>(
@@ -351,7 +351,7 @@ impl DashboardModel {
         let rows: Vec<RowView> = selection
             .rows
             .iter()
-            .map(|row| rows::row_view(row, snapshot, filter.current.as_deref(), zone))
+            .map(|row| rows::row_view(row, snapshot, filter.current.as_deref(), &filter.open, zone))
             .collect();
         let groups: Vec<AttentionGroupView> = attention::group_views(&filter.view.rows(snapshot));
         let attention = if !groups.is_empty() {

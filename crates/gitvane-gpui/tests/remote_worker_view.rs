@@ -502,7 +502,8 @@ fn recent_row(path: &str, title: &str) -> RowView {
             current: false,
         },
         failure: None,
-        last_opened: copy::UNKNOWN.to_owned(),
+        last_opened: None,
+        open_tab: false,
     }
 }
 

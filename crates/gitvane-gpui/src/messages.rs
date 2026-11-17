@@ -54,6 +54,7 @@ pub enum MessageKind {
     WorktreeStatusFailed,
     PullRequestPollFailed,
     PullRequestLoadFailed,
+    PullRequestNotice,
     PreviewUnavailable,
     FlowLibraryFailed,
     CompareRevisionTooLong,
@@ -76,6 +77,7 @@ impl MessageKind {
             | Self::WorktreeStatusFailed
             | Self::PullRequestPollFailed
             | Self::PullRequestLoadFailed
+            | Self::PullRequestNotice
             | Self::PreviewUnavailable
             | Self::FlowLibraryFailed
             | Self::CompareRevisionTooLong => copy::MESSAGE_SOURCE_OPERATION,

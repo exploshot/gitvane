@@ -22,6 +22,7 @@ pub struct RecentFilter {
     pub scope: RecentScope,
     pub view: ViewFilter,
     pub current: Option<PathBuf>,
+    pub open: Vec<PathBuf>,
     pub show_all: bool,
 }
 

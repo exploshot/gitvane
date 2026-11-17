@@ -63,6 +63,7 @@ pub struct DashboardView {
     reopening: HashSet<String>,
     status_job: Option<u64>,
     user_refresh: bool,
+    observed_generation: u64,
     opening: usize,
     menu_open: Option<String>,
     reported_failure: Option<String>,
@@ -106,6 +107,7 @@ impl DashboardView {
             reopening: HashSet::new(),
             status_job: None,
             user_refresh: true,
+            observed_generation: 0,
             opening: 0,
             menu_open: None,
             reported_failure: None,
@@ -218,7 +220,10 @@ impl DashboardView {
     }
 
     fn track_status_job(&mut self, cx: &mut Context<Self>) {
+        let cycle_completed = self.snapshot.generation != self.observed_generation;
+        self.observed_generation = self.snapshot.generation;
         match (self.snapshot.checking(), self.status_job) {
+            (false, None) if cycle_completed => self.user_refresh = false,
             (true, None) if self.user_refresh => {
                 self.user_refresh = false;
                 let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_CHECKING_STATUS, cx));
@@ -282,6 +287,13 @@ impl DashboardView {
     fn toggle_show_all(&mut self, cx: &mut Context<Self>) {
         self.filter.show_all = !self.filter.show_all;
         self.rebuild(cx);
+    }
+
+    pub fn set_open_tabs(&mut self, open: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.filter.open != open {
+            self.filter.open = open;
+            self.rebuild(cx);
+        }
     }
 
     pub fn toggle_scope(&mut self, scope: RecentScope, cx: &mut Context<Self>) {

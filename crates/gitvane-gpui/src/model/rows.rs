@@ -1,5 +1,5 @@
 use std::fmt::Display;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::TimeZone;
 use workspace_runtime::dashboard::{
@@ -60,7 +60,8 @@ pub struct RowView {
     pub body: RowBody,
     pub actions: RecentActions,
     pub failure: Option<RowFailureSource>,
-    pub last_opened: String,
+    pub last_opened: Option<String>,
+    pub open_tab: bool,
 }
 
 pub(crate) fn title_of(row: &DashboardRow) -> String {
@@ -149,6 +150,7 @@ pub(crate) fn row_view<Tz: TimeZone>(
     row: &DashboardRow,
     snapshot: &DashboardSnapshot,
     current: Option<&Path>,
+    open: &[PathBuf],
     zone: &Tz,
 ) -> RowView
 where
@@ -165,5 +167,6 @@ where
         actions: recent_actions(row, current),
         failure: snapshot.row_failure(row.path()).map(|failure| failure.source),
         last_opened: times::opened_label(row.entry.opened_at, zone),
+        open_tab: !row.is_remote() && open.iter().any(|tab| tab.as_path() == Path::new(row.path())),
     }
 }

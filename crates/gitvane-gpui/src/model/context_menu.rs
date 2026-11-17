@@ -18,7 +18,7 @@ use super::working_tree::WorkingGroup;
 use super::{IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RepositorySurface};
 use crate::copy;
 use crate::element_ids as ids;
-use crate::shortcuts::{STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
+use crate::shortcuts::{MOVE_COMMIT_DOWN_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
 use ContextCommand as C;
 
 const FIRST_MAINLINE_PARENT: u32 = 1;
@@ -305,6 +305,7 @@ impl ContextCommand {
         match self {
             Self::StageFile => Some(STAGE_SELECTED_ID),
             Self::UnstageFile => Some(UNSTAGE_SELECTED_ID),
+            Self::MoveDown => Some(MOVE_COMMIT_DOWN_ID),
             _ => None,
         }
     }

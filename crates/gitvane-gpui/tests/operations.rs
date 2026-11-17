@@ -4,8 +4,8 @@ use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HistoryPurgeModel,
     HistoryReorder, HunkState, IntegrationDialog, Listing, ManagementModel, ManagementTab,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, OperationsModel, PaneText, RebaseDraft, ReorderReason, RepositoryData,
-    RepositorySurfaces, StepMove, classify_results, finish_plan, integration_slug,
+    OperationRefusal, OperationsModel, PaneText, RebaseDraft, ReorderOutcome, ReorderReason,
+    RepositoryData, RepositorySurfaces, StepMove, classify_results, finish_plan, integration_slug,
     mutation_unavailable_reason, recovery_plan, recovery_rows, reorder_block, session_from_outcome,
     session_rows, submit_plan, unavailable_reason, undo_offer,
 };
@@ -1094,4 +1094,25 @@ fn a_rebase_draft_blocks_reordering() {
     assert_eq!(reorder_block(&operations), None);
     operations.rebase = Some(RebaseDraft::new(plan()).expect("draft"));
     assert_eq!(reorder_block(&operations), Some(ReorderReason::Draft));
+}
+
+#[test]
+fn a_history_change_between_drag_start_and_drop_is_refused() {
+    let mut reorder = HistoryReorder::default();
+    reorder.apply(reorderable());
+    let started = reorder.fingerprint();
+    assert!(started.is_some());
+    let mut moved_head = plan();
+    moved_head.head_oid = HEAD_OID.to_owned();
+    let row = |oid: &str| HistoryReorderRow { commit_oid: oid.to_owned(), refusal: None };
+    let changed = HistoryReorderPreflight::Reorderable {
+        plan: moved_head,
+        rows: vec![row(PUBLISHED_ROW), row(MOVABLE_FIRST), row(MOVABLE_LAST)],
+    };
+    let outcome = reorder.settle(started.clone(), changed, None, MOVABLE_FIRST, MOVABLE_LAST);
+    assert!(matches!(outcome, ReorderOutcome::Refused(ReorderReason::Changed)));
+    assert_ne!(reorder.fingerprint(), started);
+    let fresh_start = reorder.fingerprint();
+    let accepted = reorder.settle(fresh_start, reorderable(), None, MOVABLE_FIRST, MOVABLE_LAST);
+    assert!(matches!(accepted, ReorderOutcome::Plan(Ok(_))));
 }

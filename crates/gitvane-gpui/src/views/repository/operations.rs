@@ -6,7 +6,7 @@ use gpui::{
     Stateful, WeakEntity, Window,
 };
 use shared_errors::Error;
-use shared_types::{BranchIntegrationRequest, BranchIntegrationSession};
+use shared_types::{BranchIntegrationRequest, BranchIntegrationSession, CommitMoveDirection};
 
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, edited_text, text_input};
@@ -17,9 +17,9 @@ use crate::messages::MessageSeverity;
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
-    OperationRefusal, RebaseDraft, ReorderReason, ResultEditor, StepMove, UndoOffer,
-    classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows,
-    reorder_block, session_from_outcome, session_rows, submit_plan, undo_offer,
+    OperationRefusal, RebaseDraft, ReorderOutcome, ReorderReason, ResultEditor, StepMove,
+    UndoOffer, classify_results, finish_plan, mutation_unavailable_reason, recovery_plan,
+    recovery_rows, reorder_block, session_from_outcome, session_rows, submit_plan, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
@@ -278,13 +278,66 @@ impl RepositoryView {
     }
 
     pub(super) fn reorder_commits(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
-        let block = reorder_block(&self.operations);
-        let plan = self.history_reorder.gate(block).drop_plan(source, target);
-        if plan.is_some() {
-            self.reorder_loads.begin();
-            self.history_reorder.checking();
+        if source == target {
+            return;
         }
-        self.run_plan(plan, cx);
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let Some(branch) = data.current_branch().map(str::to_owned) else {
+            return;
+        };
+        let gate = self.history_reorder.gate(reorder_block(&self.operations));
+        if let Some(reason) = gate.refusal(source).or_else(|| gate.refusal(target)) {
+            self.warn(reason.line(), None, cx);
+            return;
+        }
+        let started = self.history_reorder.fingerprint();
+        let generation = self.reorder_loads.begin();
+        let checking = self.runtime.history_reorder_preflight(self.path.clone(), branch);
+        let (source, target) = (source.to_owned(), target.to_owned());
+        self.spawn_tracked(
+            copy::JOB_CHECKING_HISTORY_REORDER,
+            checking,
+            cx,
+            move |view, outcome, cx| {
+                if !view.reorder_loads.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(fresh) => {
+                        let block = reorder_block(&view.operations);
+                        match view.history_reorder.settle(started, fresh, block, &source, &target) {
+                            ReorderOutcome::Plan(plan) => {
+                                view.reorder_loads.begin();
+                                view.history_reorder.checking();
+                                view.run_plan(Some(plan), cx);
+                            }
+                            ReorderOutcome::Refused(reason) => view.warn(reason.line(), None, cx),
+                        }
+                    }
+                    Err(error) => {
+                        view.history_reorder.refuse(ReorderReason::Unavailable);
+                        view.report_operation_error(copy::HISTORY_REORDER_CHECK_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    pub(super) fn move_selected_commit(
+        &mut self,
+        direction: CommitMoveDirection,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self.graph_selected.clone() else {
+            return;
+        };
+        let gate = self.history_reorder.gate(reorder_block(&self.operations));
+        match gate.neighbor(&source, direction) {
+            Ok(target) => self.reorder_commits(&source, &target, cx),
+            Err(reason) => self.warn(reason.line(), None, cx),
+        }
     }
 
     fn run_plan(

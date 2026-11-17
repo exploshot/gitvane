@@ -2,9 +2,10 @@ use std::path::Path;
 
 use shared_errors::{Error, Result};
 use shared_types::{
-    FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest,
-    PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry, RepositoryCommandOptions,
-    RepositoryEndpoint, RepositoryUnavailableReason, parse_repository_endpoint,
+    CommitMoveDirection, FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason,
+    PullRequest, PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry,
+    RepositoryCommandOptions, RepositoryEndpoint, RepositoryUnavailableReason,
+    parse_repository_endpoint,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -298,6 +299,7 @@ pub enum RepositoryShortcut {
     Commit,
     Stage,
     Unstage,
+    MoveCommit(CommitMoveDirection),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

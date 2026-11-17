@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use shared_types::history_reorder::{
     HistoryReorderPreflight, HistoryReorderRefusal, HistoryReorderRowRefusal,
 };
-use shared_types::{RebasePlan, RebaseRecoveryEntry, RebaseRecoveryPhase};
+use shared_types::{CommitMoveDirection, RebasePlan, RebaseRecoveryEntry, RebaseRecoveryPhase};
 
 use super::operations::{OperationPlan, OperationRefusal, OperationsModel};
 use super::rebase::RebaseDraft;
@@ -26,6 +26,7 @@ pub enum ReorderReason {
     Boundary,
     Recovery,
     Draft,
+    Changed,
 }
 
 impl ReorderReason {
@@ -41,6 +42,7 @@ impl ReorderReason {
             Self::Boundary => copy::HISTORY_REORDER_BOUNDARY,
             Self::Recovery => copy::HISTORY_REORDER_RECOVERY,
             Self::Draft => copy::HISTORY_REORDER_DRAFT,
+            Self::Changed => copy::HISTORY_REORDER_CHANGED,
         }
     }
 }
@@ -85,6 +87,28 @@ pub fn reorder_block(operations: &OperationsModel) -> Option<ReorderReason> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryFingerprint {
+    upstream_oid: String,
+    head_oid: String,
+    steps: Vec<String>,
+}
+
+impl From<&RebasePlan> for HistoryFingerprint {
+    fn from(plan: &RebasePlan) -> Self {
+        Self {
+            upstream_oid: plan.upstream_oid.clone(),
+            head_oid: plan.head_oid.clone(),
+            steps: plan.steps.iter().map(|step| step.commit_oid.clone()).collect(),
+        }
+    }
+}
+
+pub enum ReorderOutcome {
+    Refused(ReorderReason),
+    Plan(Result<OperationPlan, OperationRefusal>),
+}
+
 #[derive(Debug, Default)]
 enum ReorderState {
     #[default]
@@ -125,6 +149,36 @@ impl HistoryReorder {
         };
     }
 
+    pub fn fingerprint(&self) -> Option<HistoryFingerprint> {
+        match &self.state {
+            ReorderState::Ready { plan, .. } => Some(HistoryFingerprint::from(plan)),
+            ReorderState::Checking | ReorderState::Refused(_) => None,
+        }
+    }
+
+    pub fn settle(
+        &mut self,
+        started: Option<HistoryFingerprint>,
+        fresh: HistoryReorderPreflight,
+        block: Option<ReorderReason>,
+        source: &str,
+        target: &str,
+    ) -> ReorderOutcome {
+        self.apply(fresh);
+        let current = self.fingerprint();
+        let gate = self.gate(block);
+        if block.is_none() && current.is_some() && current != started {
+            return ReorderOutcome::Refused(ReorderReason::Changed);
+        }
+        if let Some(reason) = gate.refusal(source).or_else(|| gate.refusal(target)) {
+            return ReorderOutcome::Refused(reason);
+        }
+        match gate.drop_plan(source, target) {
+            Some(plan) => ReorderOutcome::Plan(plan),
+            None => ReorderOutcome::Refused(ReorderReason::Boundary),
+        }
+    }
+
     pub fn gate(&self, block: Option<ReorderReason>) -> ReorderGate<'_> {
         ReorderGate { model: self, block }
     }
@@ -149,6 +203,32 @@ impl ReorderGate<'_> {
                 None => Some(ReorderReason::Boundary),
             },
         }
+    }
+
+    pub fn neighbor(
+        &self,
+        sha: &str,
+        direction: CommitMoveDirection,
+    ) -> Result<String, ReorderReason> {
+        if let Some(reason) = self.refusal(sha) {
+            return Err(reason);
+        }
+        let ReorderState::Ready { plan, .. } = &self.model.state else {
+            return Err(ReorderReason::Checking);
+        };
+        let index = plan
+            .steps
+            .iter()
+            .position(|step| step.commit_oid == sha)
+            .ok_or(ReorderReason::Boundary)?;
+        let neighbor = match direction {
+            CommitMoveDirection::Newer => index.checked_add(1),
+            CommitMoveDirection::Older => index.checked_sub(1),
+        };
+        neighbor
+            .and_then(|position| plan.steps.get(position))
+            .map(|step| step.commit_oid.clone())
+            .ok_or(ReorderReason::Boundary)
     }
 
     pub fn drop_plan(

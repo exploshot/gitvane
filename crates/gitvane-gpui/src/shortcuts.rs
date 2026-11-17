@@ -26,6 +26,8 @@ actions!(
         CloseTab,
         MoveTabLeft,
         MoveTabRight,
+        MoveCommitUp,
+        MoveCommitDown,
         FocusNext,
         FocusPrev
     ]
@@ -47,6 +49,8 @@ pub const NEW_TAB_ID: &str = "navigation-new-tab";
 pub const CLOSE_TAB_ID: &str = "navigation-close-tab";
 pub const MOVE_TAB_LEFT_ID: &str = "navigation-move-tab-left";
 pub const MOVE_TAB_RIGHT_ID: &str = "navigation-move-tab-right";
+pub const MOVE_COMMIT_UP_ID: &str = "repo-move-commit-up";
+pub const MOVE_COMMIT_DOWN_ID: &str = "repo-move-commit-down";
 
 pub const APP_SHELL_CONTEXT: &str = "AppShell";
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
@@ -227,7 +231,7 @@ static PALETTE_ALIASES: [Chord; 2] =
 static ZOOM_OUT_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "subtract")];
 static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 
-static SPECS: [ShortcutSpec; 16] = [
+static SPECS: [ShortcutSpec; 18] = [
     spec(
         OPEN_COMMAND_PALETTE_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
@@ -326,6 +330,24 @@ static SPECS: [ShortcutSpec; 16] = [
         &NO_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
         action_of::<UnstageSelected>,
+    ),
+    spec(
+        MOVE_COMMIT_UP_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_MOVE_COMMIT_UP_LABEL,
+        Chord::fixed(false, true, false, "up"),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<MoveCommitUp>,
+    ),
+    spec(
+        MOVE_COMMIT_DOWN_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_MOVE_COMMIT_DOWN_LABEL,
+        Chord::fixed(false, true, false, "down"),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<MoveCommitDown>,
     ),
     spec(
         COMMIT_STAGED_ID,

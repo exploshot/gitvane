@@ -197,6 +197,18 @@ pub struct IssueView {
     pub jira: bool,
 }
 
+impl IssueView {
+    pub fn previewed(issue: &TrackerIssuePreview) -> Self {
+        Self {
+            id: issue.issue_id.clone(),
+            summary: issue.summary.clone(),
+            description: issue.description_excerpt.clone(),
+            branches: Vec::new(),
+            jira: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct IssueRow {
     pub label: String,

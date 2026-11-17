@@ -31,7 +31,7 @@ use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
 };
 use gitvane_gpui::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, HashAction, centre_bar, centre_tab,
+    CentreTabView, ColumnDragStart, ContextRequest, HashAction, IssueOpen, centre_bar, centre_tab,
     ref_menu_title,
 };
 use gitvane_gpui::organisms::{
@@ -1104,6 +1104,7 @@ impl Render for GraphHost {
         let act: RefAct = Rc::new(move |entry, _| acts.borrow_mut().push(entry.id.clone()));
         let copied = Rc::clone(&self.acts);
         let on_copy: HashAction = Rc::new(move |text, _| copied.borrow_mut().push(text.to_owned()));
+        let on_issue: IssueOpen = Rc::new(|_, _, _| {});
         let host = cx.entity();
         let on_card: CardHover = Rc::new(move |target, hovered, _, app| {
             host.update(app, |host, cx| {
@@ -1130,6 +1131,7 @@ impl Render for GraphHost {
             card_anchor: Default::default(),
             card_pinned: self.pinned,
             card_copied: false,
+            issue_card: None,
             cursor: None,
             issue_prefixes: &[],
             insights: None,
@@ -1147,6 +1149,7 @@ impl Render for GraphHost {
                 on_hover: &hover,
                 on_card: &on_card,
                 on_copy: &on_copy,
+                on_issue: &on_issue,
                 on_act: &act,
                 on_focus: &focus,
                 on_reorder: &on_reorder,

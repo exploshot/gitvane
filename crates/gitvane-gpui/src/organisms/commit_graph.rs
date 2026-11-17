@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Deferred, Div, FocusHandle, Pixels, Point, ScrollHandle, Stateful, div, px,
 };
+use shared_types::TrackerIssuePreview;
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::ClickHandler;
@@ -15,13 +16,13 @@ use crate::element_ids::{
 };
 use crate::model::{
     CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
-    GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
+    GraphRefView, GraphRow, IssueView, ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
-    HashAction, InsightsToggle, UncommittedRowHandlers, UncommittedRowState, commit_hovercard,
-    commit_row, empty_state, graph_column_header, hovercard_host, ref_menu_row,
-    searched_empty_state, uncommitted_row,
+    HashAction, InsightsToggle, IssueOpen, UncommittedRowHandlers, UncommittedRowState,
+    commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host,
+    issue_hovercard, ref_menu_row, searched_empty_state, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -40,6 +41,12 @@ pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
 pub type UncommittedSelect = Rc<dyn Fn(&str, &mut App)>;
 pub type WorktreeOpen = Rc<dyn Fn(&str, &mut App)>;
 
+pub struct GraphIssueCard<'a> {
+    pub view: &'a IssueView,
+    pub issue: &'a TrackerIssuePreview,
+    pub anchor: Point<Pixels>,
+}
+
 pub struct CommitGraph<'a> {
     pub model: &'a GraphModel,
     pub query: &'a str,
@@ -55,6 +62,7 @@ pub struct CommitGraph<'a> {
     pub card_anchor: Point<Pixels>,
     pub card_pinned: bool,
     pub card_copied: bool,
+    pub issue_card: Option<GraphIssueCard<'a>>,
     pub cursor: Option<&'a str>,
     pub uncommitted_selected: Option<&'a str>,
     pub open_pending: bool,
@@ -73,6 +81,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_hover: &'a RefHover,
     pub on_card: &'a CardHover,
     pub on_copy: &'a HashAction,
+    pub on_issue: &'a IssueOpen,
     pub on_act: &'a RefAct,
     pub on_focus: &'a CommitFocus,
     pub on_reorder: &'a CommitReorder,
@@ -117,6 +126,7 @@ fn card_panel(
         copied: props.card_copied,
         issue_prefixes: props.issue_prefixes,
         on_copy: handlers.on_copy,
+        on_issue: handlers.on_issue,
         on_hover: Box::new(move |hovered, window, cx| {
             hover(&sha, *hovered, window.mouse_position(), cx)
         }),
@@ -172,11 +182,17 @@ fn commit_item(
             }),
             context: Box::new(move |event, _, cx| request(&context_sha, event.position, cx)),
             reorder: Box::new(move |drag, _, cx| reorder(&drag.sha, &target_sha, cx)),
+            issue: Rc::clone(handlers.on_issue),
         },
     )
     .relative()
     .children(card)
     .into_any_element()
+}
+
+fn issue_panel(card: &GraphIssueCard) -> Deferred {
+    let panel = issue_hovercard(card.view, card.issue, Box::new(|_, _, _| {}));
+    hovercard_host(panel.into_any_element(), theme::COMMIT_CARD_WIDTH_PX, card.anchor)
 }
 
 fn wip_item(
@@ -252,4 +268,5 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .child(graph_column_header(props.columns, handlers.on_column, toggle.as_ref()))
         .children(strip)
         .child(body)
+        .children(props.issue_card.as_ref().map(issue_panel))
 }

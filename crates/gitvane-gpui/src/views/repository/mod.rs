@@ -58,12 +58,12 @@ use crate::model::{
     DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection,
     FileLocation, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction,
     GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder,
-    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
-    LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
-    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
-    OperationAction, OperationsModel, PageEffect, PageRequest, PaletteStep, Preview, PurgeAction,
-    RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuePill,
+    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
+    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
+    MenuHighlight, OperationAction, OperationsModel, PageEffect, PageRequest, PaletteStep, Preview,
+    PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
+    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks, SelectionGesture,
     SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
@@ -76,8 +76,8 @@ use crate::model::{
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
-    InsightsToggleAction, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar,
-    centre_tab, choice_row, dropdown_host, file_selector, hunk_actions, menu_row,
+    InsightsToggleAction, IssueOpen, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel,
+    centre_bar, centre_tab, choice_row, dropdown_host, file_selector, hunk_actions, menu_row,
     segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
@@ -85,14 +85,15 @@ use crate::organisms::{
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, GraphInsightsProps,
-    HunkAction, InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler, PreviewDiff,
-    RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
-    SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
-    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel, commit_composer,
-    commit_detail, commit_graph, commit_rows_scope, compare_form_panel, consequence_confirmation,
-    diff_viewer, inspector_panel, modal_frame, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, submodule_inspector, working_tree,
+    GraphIssueCard, HunkAction, InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler,
+    PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions,
+    SidebarFrame, SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler,
+    ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction,
+    WorkingRowAction, WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel,
+    commit_composer, commit_detail, commit_graph, commit_rows_scope, compare_form_panel,
+    consequence_confirmation, diff_viewer, inspector_panel, modal_frame, repository_recovery,
+    repository_sidebar, repository_toolbar_actions, source_editor, submodule_inspector,
+    working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -122,6 +123,7 @@ mod history_purge;
 mod host;
 mod insights;
 mod integrations;
+mod issue_pill;
 mod issues;
 mod local_review;
 mod management;
@@ -212,6 +214,8 @@ pub struct RepositoryView {
     compare_new_focus: FocusHandle,
     card: CommitCard,
     issue_card: CommitCard,
+    pill_card: CommitCard,
+    issue_pill: IssuePill,
     dependency_card: CommitCard,
     rows_focus: FocusHandle,
     graph_menu: Option<String>,
@@ -402,6 +406,8 @@ impl RepositoryView {
             compare_new_focus: cx.focus_handle(),
             card: CommitCard::default(),
             issue_card: CommitCard::default(),
+            pill_card: CommitCard::default(),
+            issue_pill: IssuePill::default(),
             dependency_card: CommitCard::default(),
             rows_focus: cx.focus_handle(),
             graph_menu: None,
@@ -1454,6 +1460,7 @@ impl RepositoryView {
         gesture: SelectionGesture,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.dismiss_issue_card();
         let selected = self.select_commit(sha, parents, gesture, cx);
         if selected {
             self.open_diff(cx);
@@ -4236,6 +4243,13 @@ impl RepositoryView {
             })
         };
         let card = self.commit_card_view();
+        let pill = self.issue_pill_card();
+        let on_issue: IssueOpen = {
+            let entity = entity.clone();
+            Rc::new(move |key: &str, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_issue_card(key, pointer, cx));
+            })
+        };
         let on_card_hover: CardHover = {
             let entity = entity.clone();
             Rc::new(move |sha: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
@@ -4288,6 +4302,11 @@ impl RepositoryView {
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
+                issue_card: pill.as_ref().map(|(view, issue)| GraphIssueCard {
+                    view,
+                    issue,
+                    anchor: self.pill_card.anchor(),
+                }),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),
                 open_pending: self.ref_actions_pending(),
@@ -4305,6 +4324,7 @@ impl RepositoryView {
                 on_hover: &on_ref_hover,
                 on_card: &on_card_hover,
                 on_copy: &on_card_copy,
+                on_issue: &on_issue,
                 on_act: &on_ref_act,
                 on_focus: &on_commit_focus,
                 on_reorder: &on_commit_reorder,

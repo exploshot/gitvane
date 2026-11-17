@@ -164,7 +164,8 @@ pub use history_purge::{
     literal_path, purge_job_id, repository_name,
 };
 pub use history_reorder::{
-    CommitDrag, HistoryReorder, ReorderGate, ReorderReason, drag_line, reorder_block,
+    CommitDrag, HistoryFingerprint, HistoryReorder, ReorderGate, ReorderOutcome, ReorderReason,
+    drag_line, reorder_block,
 };
 pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,

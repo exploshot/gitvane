@@ -17,3 +17,5 @@ pub const HISTORY_REORDER_RECOVERY: &str =
 pub const HISTORY_REORDER_DRAFT: &str =
     "Finish or discard the open rebase plan before reordering commits.";
 pub const HISTORY_REORDER_DROP: &str = "Drop on a commit to move this commit there";
+pub const HISTORY_REORDER_CHANGED: &str =
+    "The history changed while you were reordering. Try the reorder again.";

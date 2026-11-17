@@ -39,10 +39,10 @@ use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
-    APP_SHELL_CONTEXT, CloseTab, CommitStaged, FetchRepository, MoveTabLeft, MoveTabRight, NewTab,
-    OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenShortcuts, Platform, PullRepository,
-    PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected, TEXT_FIELD_CONTEXT,
-    UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    APP_SHELL_CONTEXT, CloseTab, CommitStaged, FetchRepository, MoveCommitDown, MoveCommitUp,
+    MoveTabLeft, MoveTabRight, NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenShortcuts,
+    Platform, PullRepository, PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected,
+    TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -55,7 +55,9 @@ use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, SshConfigHost};
 use shared_types::settings_schema::SettingCategory;
-use shared_types::{RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab};
+use shared_types::{
+    CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
+};
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
 
@@ -1753,6 +1755,18 @@ impl Render for AppShell {
             }))
             .on_action(cx.listener(|this, _: &UnstageSelected, _, cx| {
                 this.repository_shortcut(RepositoryShortcut::Unstage, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveCommitUp, _, cx| {
+                this.repository_shortcut(
+                    RepositoryShortcut::MoveCommit(CommitMoveDirection::Newer),
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &MoveCommitDown, _, cx| {
+                this.repository_shortcut(
+                    RepositoryShortcut::MoveCommit(CommitMoveDirection::Older),
+                    cx,
+                )
             }))
             .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))

@@ -2933,6 +2933,7 @@ impl RepositoryView {
             RepositoryShortcut::Commit => self.submit_commit(cx),
             RepositoryShortcut::Stage => self.move_selected(WorkingGroup::Unstaged, cx),
             RepositoryShortcut::Unstage => self.move_selected(WorkingGroup::Staged, cx),
+            RepositoryShortcut::MoveCommit(direction) => self.move_selected_commit(direction, cx),
         }
     }
 

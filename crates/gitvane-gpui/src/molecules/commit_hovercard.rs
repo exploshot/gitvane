@@ -5,12 +5,14 @@ use crate::atoms::{BadgeTone, HoverHandler, IconName, avatar, badge, icon, press
 use crate::copy;
 use crate::element_ids::{
     COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_ISSUE_COPY_SELECTOR,
-    COMMIT_CARD_ISSUE_SELECTOR, COMMIT_CARD_PIN_SELECTOR, COMMIT_CARD_ROOT_SELECTOR,
-    COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
+    COMMIT_CARD_ISSUE_OPEN_ID, COMMIT_CARD_ISSUE_SELECTOR, COMMIT_CARD_PIN_SELECTOR,
+    COMMIT_CARD_ROOT_SELECTOR, COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector,
+    commit_card_ref_selector,
 };
 use crate::model::CommitCardView;
 use crate::molecules::{
-    HashAction, copy_button, hash_copy_button, hovercard_frame, hovercard_header, issue_ranges,
+    HashAction, IssueOpen, copy_button, hash_copy_button, hovercard_frame, hovercard_header,
+    issue_ranges,
 };
 use crate::theme;
 
@@ -20,6 +22,7 @@ pub struct CommitHovercard<'a> {
     pub copied: bool,
     pub issue_prefixes: &'a [String],
     pub on_copy: &'a HashAction,
+    pub on_issue: &'a IssueOpen,
     pub on_hover: HoverHandler,
 }
 
@@ -56,19 +59,24 @@ fn issue_key(card: &CommitCardView, prefixes: &[String]) -> Option<SharedString>
     card.summary.get(range).map(|key| SharedString::from(key.to_owned()))
 }
 
-fn issue_pill(key: SharedString, on_copy: &HashAction) -> Div {
+fn issue_pill(key: SharedString, on_copy: &HashAction, on_issue: &IssueOpen) -> Div {
     let action = std::rc::Rc::clone(on_copy);
+    let open = std::rc::Rc::clone(on_issue);
     let target = key.to_string();
+    let opened = key.clone();
     div()
         .flex()
         .items_center()
         .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
         .mt(px(theme::COMMIT_CARD_ISSUE_MARGIN_TOP_PX))
-        .child(
+        .child(pressable(
             div()
                 .debug_selector(|| COMMIT_CARD_ISSUE_SELECTOR.to_owned())
                 .child(badge(key, BadgeTone::Accent)),
-        )
+            COMMIT_CARD_ISSUE_OPEN_ID,
+            true,
+            move |_, window, cx| open(&opened, window.mouse_position(), cx),
+        ))
         .child(copy_button(
             SharedString::from(COMMIT_CARD_ISSUE_COPY_SELECTOR),
             copy::COMMIT_CARD_COPY_ISSUE.to_owned(),
@@ -131,7 +139,8 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
 }
 
 pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
-    let CommitHovercard { card, pinned, copied, issue_prefixes, on_copy, on_hover } = props;
+    let CommitHovercard { card, pinned, copied, issue_prefixes, on_copy, on_issue, on_hover } =
+        props;
     let palette = theme::palette();
     let header = hovercard_header()
         .flex()
@@ -143,7 +152,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
                 .debug_selector(|| COMMIT_CARD_PIN_SELECTOR.to_owned())
                 .child(icon(IconName::Pin, palette.accent))
         }))
-        .children(issue_key(card, issue_prefixes).map(|key| issue_pill(key, on_copy)));
+        .children(issue_key(card, issue_prefixes).map(|key| issue_pill(key, on_copy, on_issue)));
     let body = card.body.as_ref().map(|body| {
         div()
             .id(COMMIT_CARD_BODY_ID)

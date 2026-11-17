@@ -103,7 +103,7 @@ pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use inspector_field_row::inspector_field_row;
 pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use issue_row::{IssueMenu, issue_headings, issue_row};
-pub use issue_text::{issue_ranges, issue_text};
+pub use issue_text::{IssueOpen, issue_links, issue_ranges, issue_text};
 pub use managed_row::managed_row;
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,

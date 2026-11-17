@@ -13,8 +13,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    commit_overflow_id, commit_overflow_selector, commit_ref_chip_selector, commit_row_id,
-    commit_row_selector, commit_worktree_marker_id,
+    commit_issue_id, commit_overflow_id, commit_overflow_selector, commit_ref_chip_selector,
+    commit_row_id, commit_row_selector, commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
@@ -22,7 +22,7 @@ use crate::model::{
     drag_line,
 };
 use crate::molecules::{
-    DragPreview, DropHandler, graph_cell, graph_row_states, issue_text, popover_host,
+    DragPreview, DropHandler, IssueOpen, graph_cell, graph_row_states, issue_links, popover_host,
 };
 use crate::theme;
 
@@ -33,6 +33,7 @@ pub struct CommitRowHandlers {
     pub context: MouseDownHandler,
     pub focus: HoverHandler,
     pub reorder: DropHandler<CommitDrag>,
+    pub issue: IssueOpen,
 }
 
 fn chip(sha: &str, row: &GraphRefView) -> Div {
@@ -153,7 +154,12 @@ pub fn commit_row(
             ))
             .child(subject_text(
                 graph_cell(columns, GraphColumn::Message, true),
-                issue_text(SharedString::from(view.summary.clone()), issue_prefixes),
+                issue_links(
+                    commit_issue_id(&view.sha),
+                    SharedString::from(view.summary.clone()),
+                    issue_prefixes,
+                    handlers.issue,
+                ),
                 selected,
             ))
             .child(author_text(

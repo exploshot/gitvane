@@ -1,8 +1,6 @@
-use std::rc::Rc;
-
 use gpui::{AsyncApp, Context, WeakEntity, Window};
 
-use super::RepositoryView;
+use super::{RepositoryView, WriteQueue};
 use crate::copy;
 use crate::model::CentreTab;
 use crate::theme;
@@ -43,30 +41,16 @@ impl RepositoryView {
         self.diff_height_saved = self.diff_height;
         let write =
             DiffPaneWrite { height: self.diff_height.round() as u32, closed: self.diff_closed };
-        let Some(write) = self.diff_pane_save.borrow_mut().submit(write) else {
-            return;
-        };
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let messages = self.messages.clone();
-        let save = Rc::clone(&self.diff_pane_save);
-        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut write = write;
-            loop {
-                let outcome = runtime.set_diff_pane(path.clone(), write.height, write.closed).await;
-                if let Err(error) = outcome {
-                    messages.update(cx, |messages, cx| {
-                        messages.push(copy::PANE_LAYOUT_SAVE_FAILED, Some(error.to_string()), cx)
-                    });
-                }
-                let next = save.borrow_mut().next();
-                match next {
-                    Some(next) => write = next,
-                    None => return,
-                }
-            }
-        })
-        .detach();
+        WriteQueue::spawn(
+            &self.diff_pane_save,
+            write,
+            copy::PANE_LAYOUT_SAVE_FAILED,
+            self.messages.clone(),
+            move |write| runtime.set_diff_pane(path.clone(), write.height, write.closed),
+            cx,
+        );
     }
 
     pub(super) fn close_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {

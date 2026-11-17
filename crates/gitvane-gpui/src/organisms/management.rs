@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, FocusHandle, SharedString, Stateful, Window, div, px};
+use gpui::{
+    App, ClickEvent, Div, FocusHandle, MouseButton, MouseDownEvent, SharedString, Stateful, Window,
+    div, px,
+};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, action_button, action_click, badge, section_title,
@@ -18,7 +21,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     ConsequenceView, ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput,
-    ManagementRow, ManagementTab,
+    ManagementRow, ManagementTab, WorktreeRow,
 };
 use crate::molecules::{
     DropdownAlign, action_row, dropdown_host, empty_state, field_row, menu_row, option_row,
@@ -119,7 +122,7 @@ fn section_action(
 fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &ManagementHandler) -> Div {
     let scope = tab.slug();
     div().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
-        action_row(
+        let row = action_row(
             management_row_id(scope, index),
             &entry.label,
             &entry.detail,
@@ -127,7 +130,28 @@ fn action_rows(tab: ManagementTab, rows: &[ManagementRow], on_action: &Managemen
             |label| management_action_id(index, label),
             on_action,
             matches!(tab, ManagementTab::BranchHealth | ManagementTab::Subtrees),
-        )
+        );
+        match &entry.worktree {
+            Some(worktree) => worktree_row(row, index, worktree, on_action),
+            None => row,
+        }
+    }))
+}
+
+fn worktree_row(
+    row: Div,
+    position: usize,
+    worktree: &WorktreeRow,
+    on_action: &ManagementHandler,
+) -> Div {
+    let menu = Rc::clone(on_action);
+    let index = worktree.index;
+    row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+        menu(ManagementAction::WorktreeMenu(index, event.position), cx)
+    })
+    .children(worktree.refused.map(|(label, reason)| {
+        text_action(management_action_id(position, label), label, false, |_, _, _| {})
+            .tooltip(text_tooltip(reason))
     }))
 }
 

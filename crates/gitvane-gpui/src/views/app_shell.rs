@@ -1151,11 +1151,7 @@ impl AppShell {
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }
-            RepositoryEvent::RemoveRecent(path) => {
-                let path = path.clone();
-                this.dashboard.update(cx, |dashboard, cx| dashboard.remove_recent(path, cx));
-                this.close_view(view.entity_id(), cx);
-            }
+            RepositoryEvent::RemoveRecent(path) => this.remove_unavailable(PathBuf::from(path), cx),
         })
         .detach();
         view

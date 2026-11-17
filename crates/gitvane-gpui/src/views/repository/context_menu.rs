@@ -273,7 +273,7 @@ impl RepositoryView {
         }
     }
 
-    fn open_context_menu(
+    pub(super) fn open_context_menu(
         &mut self,
         target: Result<ContextTarget, &'static str>,
         position: Point<Pixels>,

@@ -186,6 +186,11 @@ impl RepositoryView {
                     None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING, cx),
                 }
             }
+            ManagementAction::WorktreeMenu(index, position) => {
+                let target =
+                    self.management.worktree_target(index).ok_or(copy::REFUSAL_TARGET_CHANGED);
+                self.open_context_menu(target, position, cx);
+            }
             ManagementAction::Cancel => self.management.cancel(),
         }
         cx.notify();

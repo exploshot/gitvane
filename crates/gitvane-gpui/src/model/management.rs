@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use gpui::{Pixels, Point};
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
@@ -16,6 +17,7 @@ use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::Listing;
 use super::consequence::{ConsequenceRead, ConsequenceView};
+use super::context_menu::ContextTarget;
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
 use crate::copy;
@@ -161,6 +163,7 @@ pub enum ManagementAction {
     RemoveWorktreeWithBranch(usize),
     SetWorktreeLock(usize, bool),
     OpenWorktree(usize),
+    WorktreeMenu(usize, Point<Pixels>),
     PruneWorktrees,
     BreakLease(usize),
     ApplyStash(usize),
@@ -198,6 +201,13 @@ pub struct ManagementRow {
     pub label: String,
     pub detail: String,
     pub actions: Vec<(ManagementAction, &'static str)>,
+    pub worktree: Option<WorktreeRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeRow {
+    pub index: usize,
+    pub refused: Option<(&'static str, &'static str)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1190,6 +1200,7 @@ impl ManagementModel {
             | ManagementAction::FocusField(_)
             | ManagementAction::ToggleSquash
             | ManagementAction::OpenWorktree(_)
+            | ManagementAction::WorktreeMenu(..)
             | ManagementAction::AddWorktree
             | ManagementAction::SaveStash
             | ManagementAction::CreateBranch
@@ -1369,6 +1380,17 @@ impl ManagementModel {
         worktrees.get(index).map(|worktree| worktree.path.as_str())
     }
 
+    pub fn worktree_target(&self, index: usize) -> Option<ContextTarget> {
+        let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
+        worktree.unavailable_reason.is_none().then(|| ContextTarget::Worktree {
+            index,
+            path: worktree.path.clone(),
+            has_branch: worktree.branch_name.is_some(),
+            locked: worktree.locked,
+            current: Path::new(&worktree.path) == self.current_worktree,
+        })
+    }
+
     pub fn submodule_workdir(&self, index: usize) -> Option<String> {
         let path = self.submodule_path(index)?;
         let inspection =
@@ -1397,11 +1419,13 @@ impl ManagementModel {
                     label: copy::SUBMODULE_ISSUE.to_owned(),
                     detail: issue.path.clone().into_iter().collect(),
                     actions: Vec::new(),
+                    worktree: None,
                 });
                 let truncated = listing.truncation.iter().map(|_| ManagementRow {
                     label: copy::SUBMODULE_TRUNCATED.to_owned(),
                     detail: String::new(),
                     actions: Vec::new(),
+                    worktree: None,
                 });
                 rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY)
             }
@@ -1445,6 +1469,7 @@ impl ManagementModel {
             .into_iter()
             .flatten()
             .collect(),
+            worktree: None,
         }
     }
 
@@ -1596,6 +1621,7 @@ fn remote_row((index, remote): (usize, &RemoteEntry)) -> ManagementRow {
             (ManagementAction::RenameRemote(index), copy::REMOTE_RENAME),
             (ManagementAction::RemoveRemote(index), copy::ACTION_REMOVE),
         ],
+        worktree: None,
     }
 }
 
@@ -1653,6 +1679,7 @@ fn prune_row(worktrees: &[Worktree], leases_confirmed: bool) -> Option<Managemen
             label: copy::WORKTREES_PRUNE_LABEL.to_owned(),
             detail: String::new(),
             actions: vec![(ManagementAction::PruneWorktrees, copy::WORKTREES_PRUNE)],
+            worktree: None,
         }
     })
 }
@@ -1703,12 +1730,15 @@ fn worktree_row(
         }
         actions
     };
+    let refused = (current && confirmed && lease.is_none() && !worktree.locked)
+        .then_some((remove_label, copy::MENU_REASON_WORKTREE_REMOVAL));
     let open = (!registration_only)
         .then_some((ManagementAction::OpenWorktree(index), copy::WORKTREE_OPEN));
     ManagementRow {
         label: worktree.path.clone(),
         detail: join(std::iter::once(branch).chain(flags.into_iter().flatten())),
         actions: actions.into_iter().chain(open).collect(),
+        worktree: Some(WorktreeRow { index, refused }),
     }
 }
 
@@ -1721,6 +1751,7 @@ fn stash_row((index, stash): (usize, &StashEntry)) -> ManagementRow {
             (ManagementAction::PopStash(index), copy::STASH_POP),
             (ManagementAction::DropStash(index), copy::STASH_DROP),
         ],
+        worktree: None,
     }
 }
 
@@ -1789,6 +1820,7 @@ fn submodule_row(index: usize, entry: &SubmoduleEntry) -> ManagementRow {
                 .chain(index_pin_line(&entry.index_pin)),
         ),
         actions: vec![(ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)],
+        worktree: None,
     }
 }
 
@@ -1984,6 +2016,7 @@ fn subtree_row((index, entry): (usize, &SubtreeEntry)) -> ManagementRow {
         .into_iter()
         .flatten()
         .collect(),
+        worktree: None,
     }
 }
 
@@ -2092,5 +2125,6 @@ fn health_row(
         .into_iter()
         .flatten()
         .collect(),
+        worktree: None,
     }
 }

@@ -10,12 +10,14 @@ use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
 use crate::model::times::relative_short;
 use crate::model::{
-    CommandsModel, ContextTarget, HistoryPurgeModel, Inspection, ManagementAction, ManagementModel,
-    OperationsModel, describe_worktree, worktree_tooltip, worktree_unavailable_line,
+    BranchContext, CommandsModel, ContextTarget, HistoryPurgeModel, ManagementAction,
+    ManagementModel, OperationsModel, describe_worktree, worktree_tooltip,
+    worktree_unavailable_line,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
 const REMOTE_ID_PREFIX: &str = "remote:";
+const REMOTE_REF_PREFIX: &str = "refs/remotes/";
 const TAG_ID_PREFIX: &str = "tag:";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const STASH_ID_PREFIX: &str = "stash:";
@@ -369,6 +371,16 @@ impl RepositoryData {
             .map(|branch| branch.full_name.clone())
     }
 
+    pub fn upstream_of(&self, branch: &BranchRef) -> Option<BranchRef> {
+        let full_name = format!("{REMOTE_REF_PREFIX}{}", branch.upstream.as_ref()?);
+        self.branches
+            .iter()
+            .find(|candidate| {
+                matches!(candidate.kind, RefKind::RemoteBranch) && candidate.full_name == full_name
+            })
+            .cloned()
+    }
+
     pub fn context_target(&self, id: &str) -> Option<ContextTarget> {
         let by_full_name = |prefix: &str, kind: fn(&BranchRef) -> bool| {
             let full_name = id.strip_prefix(prefix)?;
@@ -380,7 +392,8 @@ impl RepositoryData {
         if let Some(branch) =
             by_full_name(BRANCH_ID_PREFIX, |branch| matches!(branch.kind, RefKind::LocalBranch))
         {
-            return Some(ContextTarget::Branch(branch, Inspection::Inspecting));
+            let upstream = self.upstream_of(&branch);
+            return Some(ContextTarget::Branch(branch, BranchContext::inspecting(upstream)));
         }
         if let Some(branch) =
             by_full_name(REMOTE_ID_PREFIX, |branch| matches!(branch.kind, RefKind::RemoteBranch))

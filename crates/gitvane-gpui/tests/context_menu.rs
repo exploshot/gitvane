@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget, HighlightStep,
-    Inspection, Listing, MenuHighlight, OperationPlan, OperationRefusal, RepositoryData, effect,
-    items,
+    BranchContext, CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget,
+    HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan, OperationRefusal,
+    RepositoryData, effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -18,7 +18,7 @@ use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const EXPECTED_BRANCH_ITEMS: usize = 17;
+const EXPECTED_BRANCH_ITEMS: usize = 18;
 const EXPECTED_REMOTE_ITEMS: usize = 11;
 const EXPECTED_COMMIT_ITEMS: usize = 21;
 const MERGE_PARENTS: usize = 2;
@@ -95,7 +95,10 @@ fn data() -> RepositoryData {
 fn feature() -> ContextTarget {
     ContextTarget::Branch(
         branch("feature", false, FEATURE_OID),
-        Inspection::Ready(RebaseAvailability::Available),
+        BranchContext {
+            rebase: Inspection::Ready(RebaseAvailability::Available),
+            upstream: Some(remote_branch()),
+        },
     )
 }
 
@@ -180,7 +183,8 @@ fn branch_menu_offers_checkout_integration_and_housekeeping() {
     let disabled: Vec<ContextCommand> =
         rows.iter().filter(|item| !item.enabled).map(|item| item.command).collect();
     assert_eq!(disabled, vec![ContextCommand::Push, ContextCommand::Pull]);
-    let current = ContextTarget::Branch(branch("main", true, HEAD_OID), Inspection::Inspecting);
+    let current =
+        ContextTarget::Branch(branch("main", true, HEAD_OID), BranchContext::inspecting(None));
     assert!(!enabled(&current, head, ContextCommand::Checkout));
     assert!(!enabled(&current, head, ContextCommand::Delete));
     assert!(enabled(&current, head, ContextCommand::Push));
@@ -527,7 +531,12 @@ fn an_oversized_patch_file_is_refused_before_it_is_read() {
 fn branch_rebase_follows_the_engine_availability() {
     let data = data();
     let head = data.head_branch();
-    let with = |rebase| ContextTarget::Branch(branch("feature", false, FEATURE_OID), rebase);
+    let with = |rebase| {
+        ContextTarget::Branch(
+            branch("feature", false, FEATURE_OID),
+            BranchContext { rebase, upstream: None },
+        )
+    };
     let reason = |target: &ContextTarget| {
         items(target, head)
             .into_iter()

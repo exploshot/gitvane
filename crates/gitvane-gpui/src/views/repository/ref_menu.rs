@@ -7,7 +7,7 @@ use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_END, KEY_ENTER, KEY_HOME, KEY_UP};
 use crate::model::{
-    ContextCommand, ContextTarget, GraphRefAction, GraphRefView, HighlightStep, Inspection,
+    BranchContext, ContextCommand, ContextTarget, GraphRefAction, GraphRefView, HighlightStep,
     MenuHighlight, effect,
 };
 use crate::theme;
@@ -165,7 +165,7 @@ impl RepositoryView {
         match target {
             Some(branch) => {
                 match effect(
-                    &ContextTarget::Branch(branch, Inspection::Inspecting),
+                    &ContextTarget::Branch(branch, BranchContext::inspecting(None)),
                     ContextCommand::Checkout,
                     head.as_ref(),
                 ) {

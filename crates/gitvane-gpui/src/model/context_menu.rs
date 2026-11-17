@@ -55,8 +55,20 @@ impl<T> Inspection<T> {
 }
 
 #[derive(Debug, Clone)]
+pub struct BranchContext {
+    pub rebase: Inspection<RebaseAvailability>,
+    pub upstream: Option<BranchRef>,
+}
+
+impl BranchContext {
+    pub fn inspecting(upstream: Option<BranchRef>) -> Self {
+        Self { rebase: Inspection::Inspecting, upstream }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum ContextTarget {
-    Branch(BranchRef, Inspection<RebaseAvailability>),
+    Branch(BranchRef, BranchContext),
     Remote(BranchRef),
     Tag(String),
     Stash(StashEntry),
@@ -461,6 +473,7 @@ const BRANCH_GROUPS: &[Group] = &[
     &[C::Checkout, C::Merge, C::Rebase],
     &[C::Rename, C::Delete, C::SetUpstream],
     &[C::Push, C::Pull],
+    &[C::StartPullRequest],
 ];
 const REMOTE_GROUPS: &[Group] = &[&[C::Checkout, C::StartPullRequest]];
 const COMMIT_GROUPS: &[Group] = &[
@@ -536,8 +549,11 @@ fn blocked(
 ) -> Option<&'static str> {
     match (target, command) {
         (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => headed(head),
-        (ContextTarget::Branch(branch, rebase), C::Checkout | C::Delete | C::Merge | C::Rebase) => {
-            let replayable = rebase.check(|availability| match availability {
+        (
+            ContextTarget::Branch(branch, context),
+            C::Checkout | C::Delete | C::Merge | C::Rebase,
+        ) => {
+            let replayable = context.rebase.check(|availability| match availability {
                 RebaseAvailability::Available => None,
                 RebaseAvailability::BlockedByMergeCommit { .. } => {
                     Some(copy::MENU_REASON_MERGE_IN_RANGE)
@@ -552,6 +568,9 @@ fn blocked(
         }
         (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
             needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
+        }
+        (ContextTarget::Branch(_, context), C::StartPullRequest) => {
+            needs(context.upstream.is_some(), copy::MENU_REASON_NO_UPSTREAM)
         }
         (ContextTarget::Commit { remote_branch, .. }, C::StartPullRequest) => {
             needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH)
@@ -804,10 +823,14 @@ fn effect_on_mainline(
                 remote_branch.clone().ok_or(OperationRefusal::ActionUnsupported)?;
             Ok(ContextEffect::StartPullRequest { remote_ref_name, expected_oid: sha.clone() })
         }
-        (ContextTarget::Remote(branch), C::StartPullRequest) => {
+        (
+            ContextTarget::Branch(_, BranchContext { upstream: Some(remote), .. }),
+            C::StartPullRequest,
+        )
+        | (ContextTarget::Remote(remote), C::StartPullRequest) => {
             Ok(ContextEffect::StartPullRequest {
-                remote_ref_name: branch.full_name.clone(),
-                expected_oid: branch.target_sha.clone(),
+                remote_ref_name: remote.full_name.clone(),
+                expected_oid: remote.target_sha.clone(),
             })
         }
         (ContextTarget::Commit { sha, .. }, C::CreatePatch) => {
@@ -1041,8 +1064,8 @@ impl ContextMenu {
     }
 
     pub fn resolve_rebase(&mut self, generation: u64, resolved: Inspection<RebaseAvailability>) {
-        if let Some(ContextTarget::Branch(_, rebase)) = self.live_target(generation) {
-            *rebase = resolved;
+        if let Some(ContextTarget::Branch(_, context)) = self.live_target(generation) {
+            context.rebase = resolved;
         }
     }
 

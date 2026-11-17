@@ -61,6 +61,7 @@ pub const MENU_REASON_INSPECT_FAILED: &str = "Availability could not be checked"
 pub const MENU_REASON_NO_OLDER_NEIGHBOR: &str = "There is no older commit to move below";
 pub const CONTEXT_INSPECT_FAILED: &str = "Could not check the commit";
 pub const CONTEXT_REBASE_CHECK_FAILED: &str = "Could not check whether the rebase can run";
+pub const MENU_REASON_NO_UPSTREAM: &str = "Needs an upstream branch";
 pub const MENU_REASON_NO_REMOTE_BRANCH: &str = "Needs a remote branch on this commit";
 pub const MENU_REASON_MERGE_IN_RANGE: &str =
     "A merge commit lies between here and the current branch";

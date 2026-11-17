@@ -120,7 +120,7 @@ pub use popover::{DropdownAlign, dropdown_host, hovercard_host, open_on_arrows, 
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_detail::pull_request_detail;
 pub use pull_request_row::{author_chip, pull_request_row};
-pub use rebase_step_row::{DragPreview, RebaseStepHandlers, rebase_step_row};
+pub use rebase_step_row::{DragPreview, DropHandler, RebaseStepHandlers, rebase_step_row};
 pub use ref_group_rows::{
     STASH_ROW_GROUP, branch_drag_source, branch_drop_target, group_heading, ref_folder_row,
     remote_fetch_button, stash_drop_confirm, stash_row_actions, stash_row_button,

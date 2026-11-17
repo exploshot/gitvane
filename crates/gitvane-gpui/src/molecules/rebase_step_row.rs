@@ -24,7 +24,7 @@ use crate::molecules::{
 };
 use crate::theme;
 
-pub type DropHandler = Box<dyn Fn(&RebaseDrag, &mut Window, &mut App)>;
+pub type DropHandler<T = RebaseDrag> = Box<dyn Fn(&T, &mut Window, &mut App)>;
 
 pub struct RebaseStepHandlers {
     pub on_menu: ClickHandler,

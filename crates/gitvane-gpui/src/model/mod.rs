@@ -30,6 +30,7 @@ mod graph_insights;
 mod graph_refs;
 mod graph_worktrees;
 mod history_purge;
+mod history_reorder;
 mod insights;
 mod inspection;
 mod inspector;
@@ -161,6 +162,9 @@ pub use graph_worktrees::{
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
     literal_path, purge_job_id, repository_name,
+};
+pub use history_reorder::{
+    CommitDrag, HistoryReorder, ReorderGate, ReorderReason, drag_line, reorder_block,
 };
 pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,

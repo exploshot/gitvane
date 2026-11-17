@@ -108,3 +108,7 @@ pub const ISSUE_PILL_FAILURE: &str = "Could not load the issue";
 pub const ISSUE_PILL_NOT_FOUND: &str = "The issue was not found in the tracker";
 pub const ISSUE_PILL_SIGN_IN: &str = "Sign in to the issue tracker to preview this issue";
 pub const ISSUE_PILL_UNAVAILABLE: &str = "The issue tracker could not be reached";
+pub const PROVIDER_REFERENCE_JOB: &str = "Opening provider reference";
+pub const PROVIDER_REFERENCE_FAILURE: &str = "Could not open the provider reference";
+pub const PROVIDER_LINK_JOB: &str = "Resolving the repository provider";
+pub const PROVIDER_LINK_FAILURE: &str = "Could not resolve the repository provider";

@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::element_ids::{
     DETAIL_EMPTY_SELECTOR, DETAIL_HEADER_SELECTOR, DETAIL_MERGE_NOTE_SELECTOR,
@@ -522,7 +523,7 @@ impl Render for HeaderHost {
             copied: None,
             on_reveal: &action,
             on_copy: &action,
-            issue_prefixes: &[],
+            issue_binding: ReferenceBinding::default(),
         })
     }
 }
@@ -571,7 +572,7 @@ impl Render for DetailHost {
                 scroll: &self.scroll,
                 inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
-                issue_prefixes: &[],
+                issue_binding: ReferenceBinding::default(),
                 preview: None,
             },
             &actions,

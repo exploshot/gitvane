@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, Div, FontWeight, MouseButton, Pixels, SharedString, Stateful, div, px, rgb,
@@ -98,7 +99,7 @@ pub struct CommitRowState<'a> {
     pub member: bool,
     pub cursor: bool,
     pub now: i64,
-    pub issue_prefixes: &'a [String],
+    pub issue_binding: ReferenceBinding<'a>,
     pub reorder: Option<ReorderReason>,
 }
 
@@ -110,7 +111,7 @@ pub fn commit_row(
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { hover, selected, member, cursor, now, issue_prefixes, reorder } = state;
+    let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder } = state;
     let selector = commit_row_selector(&view.sha);
     let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
@@ -157,7 +158,7 @@ pub fn commit_row(
                 issue_links(
                     commit_issue_id(&view.sha),
                     SharedString::from(view.summary.clone()),
-                    issue_prefixes,
+                    issue_binding,
                     handlers.issue,
                 ),
                 selected,

@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, ScrollHandle, SharedString, div,
@@ -58,7 +59,7 @@ pub struct CommitDetail<'a> {
     pub scroll: &'a ScrollHandle,
     pub inspection_scroll: &'a ScrollHandle,
     pub layout: &'a SplitLayout,
-    pub issue_prefixes: &'a [String],
+    pub issue_binding: ReferenceBinding<'a>,
     pub preview: Option<PreviewDiff<'a>>,
 }
 
@@ -354,7 +355,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
                     copied: props.model.copied(),
                     on_reveal: &hash_action(&actions.on_intent, DetailIntent::Navigate),
                     on_copy: &hash_action(&actions.on_intent, DetailIntent::CopyHash),
-                    issue_prefixes: props.issue_prefixes,
+                    issue_binding: props.issue_binding,
                 })
             }))
             .child(files(props, actions))

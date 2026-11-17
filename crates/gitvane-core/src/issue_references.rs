@@ -24,12 +24,39 @@ pub struct IssueReference {
     pub range: Range<usize>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReferenceBinding<'a> {
+    pub prefixes: &'a [String],
+    pub provider_path: Option<&'a str>,
+}
+
 impl IssueReference {
-    pub fn is_bound_to(&self, prefixes: &[String]) -> bool {
-        self.kind == IssueReferenceKind::Tracker
-            && self.issue_id.split_once(char::from(TRACKER_JOINER)).is_some_and(|(prefix, _)| {
-                prefixes.iter().any(|bound| bound.eq_ignore_ascii_case(prefix))
-            })
+    pub fn is_bound(&self, binding: &ReferenceBinding) -> bool {
+        match self.kind {
+            IssueReferenceKind::Tracker => {
+                self.issue_id.split_once(char::from(TRACKER_JOINER)).is_some_and(|(prefix, _)| {
+                    binding.prefixes.iter().any(|bound| bound.eq_ignore_ascii_case(prefix))
+                })
+            }
+            IssueReferenceKind::Provider | IssueReferenceKind::MergeRequest => {
+                binding.provider_path.is_some_and(|path| {
+                    self.repository.as_deref().is_none_or(|named| named.eq_ignore_ascii_case(path))
+                })
+            }
+        }
+    }
+
+    pub fn provider_number(&self) -> Option<u64> {
+        match self.kind {
+            IssueReferenceKind::Tracker => None,
+            IssueReferenceKind::Provider | IssueReferenceKind::MergeRequest => {
+                self.issue_id.get(1..)?.parse().ok()
+            }
+        }
+    }
+
+    pub fn is_merge_request(&self) -> bool {
+        self.kind == IssueReferenceKind::MergeRequest
     }
 }
 

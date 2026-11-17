@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
@@ -31,8 +32,8 @@ use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
 };
 use gitvane_gpui::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, HashAction, IssueOpen, centre_bar, centre_tab,
-    ref_menu_title,
+    CentreTabView, ColumnDragStart, ContextRequest, HashAction, IssueHover, IssueOpen, centre_bar,
+    centre_tab, ref_menu_title,
 };
 use gitvane_gpui::organisms::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
@@ -1105,6 +1106,7 @@ impl Render for GraphHost {
         let copied = Rc::clone(&self.acts);
         let on_copy: HashAction = Rc::new(move |text, _| copied.borrow_mut().push(text.to_owned()));
         let on_issue: IssueOpen = Rc::new(|_, _, _| {});
+        let on_issue_hover: IssueHover = Rc::new(|_, _, _, _| {});
         let host = cx.entity();
         let on_card: CardHover = Rc::new(move |target, hovered, _, app| {
             host.update(app, |host, cx| {
@@ -1133,7 +1135,7 @@ impl Render for GraphHost {
             card_copied: false,
             issue_card: None,
             cursor: None,
-            issue_prefixes: &[],
+            issue_binding: ReferenceBinding::default(),
             insights: None,
             reorder: reorder_model.gate(None),
         };
@@ -1150,6 +1152,7 @@ impl Render for GraphHost {
                 on_card: &on_card,
                 on_copy: &on_copy,
                 on_issue: &on_issue,
+                on_issue_hover: &on_issue_hover,
                 on_act: &act,
                 on_focus: &focus,
                 on_reorder: &on_reorder,

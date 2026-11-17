@@ -8,9 +8,7 @@ use gpui::{
 use shared_types::{JiraTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
-use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, muted_text, section_title, text_action,
-};
+use crate::atoms::{ActionHandler, action_click, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
@@ -24,7 +22,7 @@ use crate::model::{
 };
 use crate::molecules::{
     IssueMenu, action_row, empty_state, hovercard_host, issue_fields, issue_headings,
-    issue_hovercard, issue_row, panel_frame,
+    issue_hovercard, issue_row, linked_field, list_field, panel_frame,
 };
 use crate::theme;
 
@@ -143,38 +141,6 @@ fn issue_table(
                 div().child(row).children(panel)
             })),
     )
-}
-
-fn list_field(label: &'static str, items: &[String], empty: &'static str) -> Div {
-    let body = if items.is_empty() {
-        muted_text(empty)
-    } else {
-        div().flex().flex_col().children(items.iter().map(|item| div().child(item.clone())))
-    };
-    div().flex().flex_col().child(muted_text(label)).child(body)
-}
-
-fn linked_field(issue: &TrackerIssuePreview) -> Div {
-    let body = if issue.linked_issues.is_empty() {
-        muted_text(copy::ISSUE_NO_LINKED_ISSUES)
-    } else {
-        div().flex().flex_col().gap_1().children(issue.linked_issues.iter().map(|linked| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .min_w_0()
-                .child(div().flex_none().child(muted_text(linked.link_type.clone())))
-                .child(div().flex_none().child(linked.issue_id.clone()))
-                .child(div().flex_1().min_w_0().truncate().child(linked.summary.clone()))
-                .children(linked.state.as_ref().map(|state| {
-                    div()
-                        .flex_none()
-                        .child(badge(SharedString::from(state.name.clone()), BadgeTone::Neutral))
-                }))
-        }))
-    };
-    div().flex().flex_col().child(muted_text(copy::ISSUE_LINKED_ISSUES)).child(body)
 }
 
 fn jira_section(

@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR, DETAIL_FILES_EYEBROW_SELECTOR,
@@ -100,7 +101,7 @@ impl Render for Host {
                 scroll: &self.scroll,
                 inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
-                issue_prefixes: &[],
+                issue_binding: ReferenceBinding::default(),
                 preview: None,
             },
             &actions,

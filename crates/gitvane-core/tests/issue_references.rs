@@ -61,3 +61,23 @@ fn bounds_the_scanned_prefix() {
     let long = format!("{} NGG-1", "x".repeat(20_000));
     assert!(parse_issue_references(&long).is_empty());
 }
+
+#[test]
+fn maps_provider_references_to_numbers_and_merge_requests() {
+    let parsed = parse_issue_references("NGG-1 #34 acme/widgets#56 !78 group/sub/repo!9");
+    assert_eq!(parsed.len(), 5);
+    let numbers: Vec<_> = parsed
+        .iter()
+        .map(|reference| (reference.provider_number(), reference.is_merge_request()))
+        .collect();
+    assert_eq!(
+        numbers,
+        vec![
+            (None, false),
+            (Some(34), false),
+            (Some(56), false),
+            (Some(78), true),
+            (Some(9), true)
+        ]
+    );
+}

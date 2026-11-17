@@ -148,18 +148,34 @@ fn outcome(hits: usize, truncated: bool) -> HistorySearchOutcome {
 #[test]
 fn a_blank_pattern_never_starts_a_code_search() {
     let mut search = CodeSearchModel::default();
-    assert!(!search.can_search());
-    assert!(search.begin().is_none());
+    assert!(!search.can_search(true));
+    assert!(search.begin(true).is_none());
     search.edit("   ".to_owned());
-    assert!(search.begin().is_none());
+    assert!(search.begin(true).is_none());
     assert_eq!(search.status(), CodeSearchStatus::Idle);
     search.edit(" needle ".to_owned());
     search.set_mode(HistorySearchMode::ChangedLines);
-    let (_, request) = search.begin().unwrap();
+    let (_, request) = search.begin(true).unwrap();
     assert_eq!(request.pattern, "needle");
     assert_eq!(request.mode, HistorySearchMode::ChangedLines);
     assert_eq!(search.status(), CodeSearchStatus::Searching);
-    assert!(search.begin().is_none());
+    assert!(search.begin(true).is_none());
+}
+
+#[test]
+fn code_search_requires_a_ready_history_and_sends_the_trimmed_path() {
+    let mut search = CodeSearchModel::default();
+    search.edit("needle".to_owned());
+    assert!(!search.can_search(false));
+    assert!(search.begin(false).is_none());
+    assert_eq!(search.status(), CodeSearchStatus::Idle);
+    let (_, request) = search.begin(true).unwrap();
+    assert_eq!(request.path, None);
+    let mut search = CodeSearchModel::default();
+    search.edit("needle".to_owned());
+    search.edit_path("  src/lib.rs ".to_owned());
+    let (_, request) = search.begin(true).unwrap();
+    assert_eq!(request.path.as_deref(), Some("src/lib.rs"));
 }
 
 #[test]
@@ -174,7 +190,7 @@ fn code_search_results_map_to_a_status_and_stale_runs_are_dropped() {
     for (found, status, hits) in cases {
         let mut search = CodeSearchModel::default();
         search.edit("needle".to_owned());
-        let (generation, _) = search.begin().unwrap();
+        let (generation, _) = search.begin(true).unwrap();
         assert_eq!(search.apply(generation, Ok(found)), CodeSearchEffect::Applied);
         assert_eq!((search.status(), search.hits().len()), (status, hits));
         mapped += 1;
@@ -183,9 +199,9 @@ fn code_search_results_map_to_a_status_and_stale_runs_are_dropped() {
     assert!(mapped >= 3);
     let mut search = CodeSearchModel::default();
     search.edit("needle".to_owned());
-    let (first, _) = search.begin().unwrap();
+    let (first, _) = search.begin(true).unwrap();
     search.apply(first, Ok(outcome(1, false)));
-    let (second, _) = search.begin().unwrap();
+    let (second, _) = search.begin(true).unwrap();
     assert_eq!(search.apply(first, Ok(outcome(5, false))), CodeSearchEffect::Stale);
     assert!(search.hits().is_empty());
     let failure = Error::Validation { reason: "broken".to_owned() };

@@ -4,11 +4,12 @@ use gpui::prelude::*;
 use gpui::{App, Div, div, px, rgb};
 use shared_types::HistorySearchMode;
 
-use crate::atoms::{action_button, muted_text};
+use crate::atoms::{IconButtonKind, IconName, action_button, icon_button, muted_text};
 use crate::copy;
 use crate::element_ids::{
-    CODE_SEARCH_HITS_ID, CODE_SEARCH_MODE_REGEX_ID, CODE_SEARCH_MODE_STRING_ID,
-    CODE_SEARCH_PANEL_SELECTOR, CODE_SEARCH_RUN_ID, CODE_SEARCH_STATUS_SELECTOR,
+    CODE_SEARCH_CLOSE_ID, CODE_SEARCH_HITS_ID, CODE_SEARCH_MODE_REGEX_ID,
+    CODE_SEARCH_MODE_STRING_ID, CODE_SEARCH_PANEL_SELECTOR, CODE_SEARCH_RUN_ID,
+    CODE_SEARCH_STATUS_SELECTOR,
 };
 use crate::model::CodeSearchModel;
 use crate::molecules::{code_search_hit, mode_pill};
@@ -16,20 +17,25 @@ use crate::theme;
 
 pub type CodeSearchMode = Rc<dyn Fn(HistorySearchMode, &mut App)>;
 pub type CodeSearchRun = Rc<dyn Fn(&mut App)>;
+pub type CodeSearchClose = Rc<dyn Fn(&mut App)>;
 pub type CodeSearchReveal = Rc<dyn Fn(&str, &mut App)>;
 
 pub struct CodeSearchHandlers {
     pub mode: CodeSearchMode,
     pub run: CodeSearchRun,
+    pub close: CodeSearchClose,
     pub reveal: CodeSearchReveal,
 }
 
 pub fn code_search_panel(
     input: Div,
+    path_input: Div,
+    history_ready: bool,
     model: &CodeSearchModel,
     handlers: &CodeSearchHandlers,
 ) -> Div {
     let run = Rc::clone(&handlers.run);
+    let close = Rc::clone(&handlers.close);
     let hits = model.hits().iter().map(|hit| {
         let reveal = Rc::clone(&handlers.reveal);
         let sha = hit.sha.clone();
@@ -50,6 +56,7 @@ pub fn code_search_panel(
                 .items_center()
                 .gap_2()
                 .child(div().flex_1().child(input))
+                .child(div().flex_1().child(path_input))
                 .child({
                     let on_mode = Rc::clone(&handlers.mode);
                     mode_pill(
@@ -71,8 +78,15 @@ pub fn code_search_panel(
                 .child(action_button(
                     CODE_SEARCH_RUN_ID,
                     copy::CODE_SEARCH_RUN,
-                    model.can_search(),
+                    model.can_search(history_ready),
                     move |_, _, cx| run(cx),
+                ))
+                .child(icon_button(
+                    CODE_SEARCH_CLOSE_ID,
+                    IconName::X,
+                    copy::CODE_SEARCH_CLOSE,
+                    IconButtonKind::Compact { enabled: true },
+                    move |_, _, cx| close(cx),
                 )),
         )
         .child(

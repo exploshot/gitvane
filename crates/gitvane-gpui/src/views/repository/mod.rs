@@ -29,20 +29,21 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID,
-    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
-    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID,
-    DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
-    HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
-    ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, KEY_UP,
-    MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
-    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_PATH_ID,
+    CODE_SEARCH_TOGGLE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
+    COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
+    COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
+    HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID,
+    INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE,
+    KEY_SPACE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR,
+    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID,
+    REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    STASH_PART_TRACKED_ID, STASH_PART_UNTRACKED_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID,
+    WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -195,6 +196,7 @@ pub struct RepositoryView {
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
+    code_search_path_focus: FocusHandle,
     compare_form: CompareForm,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
@@ -375,6 +377,7 @@ impl RepositoryView {
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
+            code_search_path_focus: cx.focus_handle(),
             compare_form: CompareForm::default(),
             compare_subject: None,
             compare_file: None,
@@ -889,6 +892,9 @@ impl RepositoryView {
             self.management_action(ManagementAction::Close, cx);
         } else if self.release.is_open() {
             self.release.close();
+            cx.notify();
+        } else if self.code_search.is_open() {
+            self.code_search.close();
             cx.notify();
         } else {
             return false;
@@ -3252,8 +3258,13 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn code_search_ready(&self) -> bool {
+        matches!(self.state, RepositoryState::Ready(_))
+            && self.graph.status() != GraphStatus::Failed
+    }
+
     fn run_code_search(&mut self, cx: &mut Context<Self>) {
-        let Some((generation, request)) = self.code_search.begin() else {
+        let Some((generation, request)) = self.code_search.begin(self.code_search_ready()) else {
             return;
         };
         let loading = self.runtime.history_search(self.path.clone(), request);
@@ -4050,7 +4061,37 @@ impl RepositoryView {
                 cx.notify();
             }
         }));
+        let path_input = search_field(
+            CODE_SEARCH_PATH_ID,
+            self.code_search.path(),
+            copy::CODE_SEARCH_PATH_PLACEHOLDER,
+            self.code_search_path_focus.is_focused(window),
+        )
+        .track_focus(&self.code_search_path_focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                window.focus(&this.code_search_path_focus, cx)
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ENTER {
+                this.run_code_search(cx);
+            } else if let Some(path) = edited_query(this.code_search.path(), &event.keystroke) {
+                this.code_search.edit_path(path);
+                cx.notify();
+            }
+        }));
         let code_handlers = CodeSearchHandlers {
+            close: {
+                let entity = entity.clone();
+                Rc::new(move |cx: &mut App| {
+                    entity.update(cx, |view, cx| {
+                        view.code_search.close();
+                        cx.notify();
+                    })
+                })
+            },
             mode: {
                 let entity = entity.clone();
                 Rc::new(move |mode: HistorySearchMode, cx: &mut App| {
@@ -4071,10 +4112,16 @@ impl RepositoryView {
                 })
             },
         };
-        let code_panel = self
-            .code_search
-            .is_open()
-            .then(|| code_search_panel(div().child(code_input), &self.code_search, &code_handlers));
+        let code_ready = self.code_search_ready();
+        let code_panel = self.code_search.is_open().then(|| {
+            code_search_panel(
+                div().child(code_input),
+                div().child(path_input),
+                code_ready,
+                &self.code_search,
+                &code_handlers,
+            )
+        });
         let compare_run: CompareRun = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.run_compare_form(cx)))

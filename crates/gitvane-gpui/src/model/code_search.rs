@@ -41,6 +41,7 @@ pub struct CodeSearchModel {
     open: bool,
     mode: HistorySearchMode,
     pattern: String,
+    path: String,
     status: CodeSearchStatus,
     hits: Vec<HistorySearchHit>,
     gate: LoadGate,
@@ -52,6 +53,7 @@ impl Default for CodeSearchModel {
             open: false,
             mode: HistorySearchMode::Occurrences,
             pattern: String::new(),
+            path: String::new(),
             status: CodeSearchStatus::Idle,
             hits: Vec::new(),
             gate: LoadGate::default(),
@@ -66,6 +68,10 @@ impl CodeSearchModel {
 
     pub fn toggle(&mut self) {
         self.open = !self.open;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
     }
 
     pub fn mode(&self) -> HistorySearchMode {
@@ -86,8 +92,20 @@ impl CodeSearchModel {
         }
     }
 
-    pub fn can_search(&self) -> bool {
-        !self.pattern.trim().is_empty() && self.status != CodeSearchStatus::Searching
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn edit_path(&mut self, path: String) {
+        if path.len() <= theme::CODE_SEARCH_MAX_PATH_BYTES {
+            self.path = path;
+        }
+    }
+
+    pub fn can_search(&self, history_ready: bool) -> bool {
+        history_ready
+            && !self.pattern.trim().is_empty()
+            && self.status != CodeSearchStatus::Searching
     }
 
     pub fn status(&self) -> CodeSearchStatus {
@@ -98,16 +116,17 @@ impl CodeSearchModel {
         &self.hits
     }
 
-    pub fn begin(&mut self) -> Option<(u64, HistorySearchRequest)> {
-        if !self.can_search() {
+    pub fn begin(&mut self, history_ready: bool) -> Option<(u64, HistorySearchRequest)> {
+        if !self.can_search(history_ready) {
             return None;
         }
         self.status = CodeSearchStatus::Searching;
         self.hits.clear();
+        let path = self.path.trim();
         let request = HistorySearchRequest {
             mode: self.mode,
             pattern: self.pattern.trim().to_owned(),
-            path: None,
+            path: (!path.is_empty()).then(|| path.to_owned()),
         };
         Some((self.gate.begin(), request))
     }

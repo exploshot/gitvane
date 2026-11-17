@@ -58,7 +58,7 @@ fn data_cells(body: &RowBody, path: &str) -> Div {
 fn checked_line(row: &RowView) -> String {
     match &row.body {
         RowBody::Ready(summary) | RowBody::Stale(summary) => copy::checked_at(&summary.checked_at),
-        _ if row.actions.current => copy::OPEN_TAB.to_owned(),
+        _ if row.open_tab => copy::OPEN_TAB.to_owned(),
         RowBody::Loading | RowBody::Unavailable(_) | RowBody::RemoteClosed => {
             copy::UNKNOWN.to_owned()
         }
@@ -202,7 +202,9 @@ pub fn repository_row(
         .debug_selector(move || selector)
         .cursor_pointer()
         .on_click(move |event: &ClickEvent, window, cx| open_row(event, window, cx))
-        .tooltip(text_tooltip(copy::last_opened(&row.last_opened)))
+        .when_some(row.last_opened.as_deref(), |card, date| {
+            card.tooltip(text_tooltip(copy::last_opened(date)))
+        })
         .flex()
         .items_center()
         .gap(px(theme::CELL_GAP_PX))

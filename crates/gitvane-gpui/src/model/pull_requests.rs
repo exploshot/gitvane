@@ -43,15 +43,37 @@ pub fn notice_text(notice: DashboardPullRequestNotice) -> &'static str {
     }
 }
 
-fn is_truncated(notice: DashboardPullRequestNotice) -> bool {
-    notice == DashboardPullRequestNotice::Truncated
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestNotice {
+    pub text: &'static str,
+    pub login: Option<String>,
 }
 
-pub fn has_truncated_notice(pull_requests: &DashboardPullRequests) -> bool {
-    pull_requests.groups.iter().any(|group| {
-        group.notice.is_some_and(is_truncated)
-            || group.account_notices.iter().any(|account| is_truncated(account.notice))
-    })
+impl PullRequestNotice {
+    pub fn identity(&self) -> String {
+        match &self.login {
+            Some(login) => format!("{login}: {}", self.text),
+            None => self.text.to_owned(),
+        }
+    }
+}
+
+pub fn pull_request_notices(pull_requests: &DashboardPullRequests) -> Vec<PullRequestNotice> {
+    let mut notices = Vec::new();
+    for group in &pull_requests.groups {
+        let group_notice =
+            group.notice.map(|notice| PullRequestNotice { text: notice_text(notice), login: None });
+        let account_notices = group.account_notices.iter().map(|account| PullRequestNotice {
+            text: notice_text(account.notice),
+            login: account.login.clone(),
+        });
+        for notice in group_notice.into_iter().chain(account_notices) {
+            if !notices.contains(&notice) {
+                notices.push(notice);
+            }
+        }
+    }
+    notices
 }
 
 pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
@@ -122,8 +144,6 @@ pub struct PullRequestGroupView {
     pub bucket: PrInboxBucket,
     pub heading: &'static str,
     pub rows: Vec<PullRequestRowView>,
-    pub notice: Option<&'static str>,
-    pub account_notices: Vec<String>,
     pub shows_empty_line: bool,
 }
 
@@ -222,16 +242,6 @@ fn group_view(
             .rows
             .iter()
             .map(|row| row_view(row, shows_account_login, now_seconds))
-            .collect(),
-        notice: group.notice.filter(|notice| !is_truncated(*notice)).map(notice_text),
-        account_notices: group
-            .account_notices
-            .iter()
-            .filter(|account| !is_truncated(account.notice))
-            .map(|account| match &account.login {
-                Some(login) => format!("{login}: {}", notice_text(account.notice)),
-                None => notice_text(account.notice).to_owned(),
-            })
             .collect(),
         shows_empty_line: group.shows_empty_line(),
     }

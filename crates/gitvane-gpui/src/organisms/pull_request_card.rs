@@ -2,10 +2,10 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestCounts, DashboardPullRequestFilter,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, MouseDownEvent, SharedString, Window, div, rgb};
+use gpui::{AnyElement, App, Div, MouseDownEvent, Window, div, rgb};
 
 use crate::atoms::ClickHandler;
-use crate::atoms::{BadgeTone, action_button, badge, count_badge, muted_text, section_title};
+use crate::atoms::{action_button, count_badge, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     PR_CARD_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
@@ -41,13 +41,6 @@ fn group(
         .flex_col()
         .gap_1()
         .child(section_title(group.heading))
-        .children(group.notice.map(|notice| badge(notice, BadgeTone::Warning)))
-        .children(
-            group
-                .account_notices
-                .iter()
-                .map(|notice| muted_text(SharedString::from(notice.clone()))),
-        )
         .children(group.shows_empty_line.then(|| muted_text(copy::PR_GROUP_EMPTY)))
         .children(group.rows.iter().map(|row| {
             let handler = on_row(row);

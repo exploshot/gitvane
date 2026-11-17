@@ -9,7 +9,7 @@ use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PullRequestCardState, PullRequestRowView, SavedField, SavedPullRequests, filter_label,
-    has_truncated_notice, is_browsable, notice_text, updated_ago,
+    is_browsable, notice_text, pull_request_notices, updated_ago,
 };
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderKind;
@@ -285,13 +285,13 @@ fn group_views_carry_notices_and_empty_lines() {
     let authored = &view.groups[1];
     assert_eq!(review.heading, copy::PR_GROUP_REVIEW);
     assert!(review.shows_empty_line);
-    assert_eq!(review.notice, None);
     assert_eq!(authored.heading, copy::PR_GROUP_AUTHORED);
     assert!(!authored.shows_empty_line);
-    assert_eq!(authored.notice, None);
-    assert!(has_truncated_notice(&pull_requests(true)));
-    assert_eq!(authored.account_notices.len(), 1);
-    assert_eq!(authored.account_notices[0], format!("{LOGIN}: {}", copy::PR_NOTICE_RECONNECT));
+    let notices = pull_request_notices(&pull_requests(true));
+    assert!(notices.iter().any(|notice| notice.text == copy::PR_NOTICE_TRUNCATED));
+    assert!(notices.iter().any(|notice| {
+        notice.text == copy::PR_NOTICE_RECONNECT && notice.login.as_deref() == Some(LOGIN)
+    }));
 }
 
 #[test]

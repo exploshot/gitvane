@@ -20,8 +20,8 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
-    FilterChipTarget, PullRequestCardState, PullRequestRowView, ReviewTarget, SavedAction,
-    SavedPullRequests, filter_chips, has_truncated_notice, sync_failure_detail,
+    FilterChipTarget, PullRequestCardState, PullRequestNotice, PullRequestRowView, ReviewTarget,
+    SavedAction, SavedPullRequests, filter_chips, pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
     PullRequestCardHandlers, SavedHandler, filter_popover, pull_request_card,
@@ -41,11 +41,11 @@ fn hidden_count_key() -> MessageKey {
     }
 }
 
-fn truncated_key() -> MessageKey {
+fn notice_key(notice: &PullRequestNotice) -> MessageKey {
     MessageKey {
-        group: copy::PR_TRUNCATED_GROUP.to_owned(),
-        kind: MessageKind::PullRequestPollFailed,
-        code: None,
+        group: copy::PR_NOTICE_GROUP.to_owned(),
+        kind: MessageKind::PullRequestNotice,
+        code: Some(notice.identity()),
     }
 }
 
@@ -71,6 +71,7 @@ pub struct PullRequestPanel {
     syncing: bool,
     generation: u64,
     sweep_pending: bool,
+    announced_notices: Vec<MessageKey>,
 }
 
 impl PullRequestPanel {
@@ -93,6 +94,7 @@ impl PullRequestPanel {
             syncing: false,
             generation: 0,
             sweep_pending: false,
+            announced_notices: Vec::new(),
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -275,19 +277,35 @@ impl PullRequestPanel {
             HiddenByFilter::Unavailable(error) => Some(error.to_string()),
             HiddenByFilter::NotFiltered | HiddenByFilter::Count(_) => None,
         };
-        let truncated = has_truncated_notice(&loaded);
+        let current: Vec<(MessageKey, PullRequestNotice)> = pull_request_notices(&loaded)
+            .into_iter()
+            .map(|notice| (notice_key(&notice), notice))
+            .collect();
+        let resolved: Vec<MessageKey> = self
+            .announced_notices
+            .iter()
+            .filter(|announced| !current.iter().any(|(key, _)| key == *announced))
+            .cloned()
+            .collect();
+        let fresh: Vec<(MessageKey, PullRequestNotice)> = current
+            .iter()
+            .filter(|(key, _)| !self.announced_notices.contains(key))
+            .cloned()
+            .collect();
+        self.announced_notices = current.into_iter().map(|(key, _)| key).collect();
         self.messages.update(cx, |messages, cx| {
             messages.dismiss_key(&load_key, cx);
-            if truncated {
+            for key in &resolved {
+                messages.dismiss_key(key, cx);
+            }
+            for (key, notice) in fresh {
                 messages.push_keyed_severity(
-                    truncated_key(),
-                    MessageSeverity::Info,
-                    copy::PR_NOTICE_TRUNCATED,
-                    None,
+                    key,
+                    MessageSeverity::Warning,
+                    notice.text,
+                    notice.login,
                     cx,
                 );
-            } else {
-                messages.dismiss_key(&truncated_key(), cx);
             }
             match hidden_failure {
                 Some(reason) => {

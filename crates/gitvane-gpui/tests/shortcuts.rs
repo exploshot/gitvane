@@ -304,7 +304,6 @@ fn navigation_review_and_issue_actions_carry_the_vue_default_chords() {
         (ISSUE_START_WORK_ID, "Issues", "S"),
         (ISSUE_OPEN_IN_PROVIDER_ID, "Issues", "O"),
     ];
-    assert!(!expected.is_empty());
     let registry = ShortcutRegistry::defaults(Platform::Mac);
     for (id, group, label) in expected {
         let entry = registry.entries().iter().find(|entry| entry.id == id);

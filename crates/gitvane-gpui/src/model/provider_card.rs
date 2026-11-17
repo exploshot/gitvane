@@ -27,16 +27,22 @@ pub struct CardValue {
     pub text: String,
     pub color: Option<u32>,
     pub avatar: Option<String>,
+    pub chip: bool,
+    pub tag: Option<String>,
 }
 
 impl From<String> for CardValue {
     fn from(text: String) -> Self {
-        Self { text, color: None, avatar: None }
+        Self { text, color: None, avatar: None, chip: false, tag: None }
     }
 }
 
 fn plain(lines: impl IntoIterator<Item = String>) -> Vec<CardValue> {
     lines.into_iter().map(CardValue::from).collect()
+}
+
+fn chips(labels: impl IntoIterator<Item = String>) -> Vec<CardValue> {
+    labels.into_iter().map(|label| CardValue { chip: true, ..CardValue::from(label) }).collect()
 }
 
 fn colour_code(color: TrackerColor) -> u32 {
@@ -73,9 +79,8 @@ impl CardView {
     pub fn tracker(view: &IssueView, issue: &TrackerIssuePreview) -> Self {
         let named = |label, field: &Option<TrackerField>| {
             let value = |field: &TrackerField| CardValue {
-                text: field.name.clone(),
                 color: field.color.map(colour_code),
-                avatar: None,
+                ..CardValue::from(field.name.clone())
             };
             (label, field.iter().map(value).collect::<Vec<_>>())
         };
@@ -83,9 +88,8 @@ impl CardView {
             users
                 .iter()
                 .map(|user| CardValue {
-                    text: user.login.clone(),
-                    color: None,
                     avatar: Some(user.login.clone()),
+                    ..CardValue::from(user.login.clone())
                 })
                 .collect::<Vec<_>>()
         };
@@ -100,17 +104,22 @@ impl CardView {
                 named(copy::ISSUES_COLUMN_PRIORITY, &issue.priority),
                 (copy::ISSUE_FIELD_REPORTER, people(issue.reporter.as_slice())),
                 (copy::ISSUE_FIELD_ASSIGNEES, people(&issue.assignees)),
-                (copy::ISSUE_LABELS, plain(issue.labels.clone())),
+                (copy::ISSUE_LABELS, chips(issue.labels.clone())),
                 (copy::ISSUE_BRANCHES, plain(view.branches.clone())),
                 (
                     copy::ISSUE_LINKED_ISSUES,
-                    plain(issue.linked_issues.iter().map(|linked| {
-                        copy::issue_linked_line(
-                            &linked.link_type,
-                            &linked.issue_id,
-                            &linked.summary,
-                        )
-                    })),
+                    issue
+                        .linked_issues
+                        .iter()
+                        .map(|linked| CardValue {
+                            tag: linked.state.as_ref().map(|state| state.name.clone()),
+                            ..CardValue::from(copy::issue_linked_line(
+                                &linked.link_type,
+                                &linked.issue_id,
+                                &linked.summary,
+                            ))
+                        })
+                        .collect(),
                 ),
             ],
             web_url: None,
@@ -192,7 +201,7 @@ impl CardView {
             ],
             sections: [
                 (copy::ISSUE_FIELD_ASSIGNEES, plain(issue.assignees.clone())),
-                (copy::ISSUE_LABELS, plain(issue.labels.clone())),
+                (copy::ISSUE_LABELS, chips(issue.labels.clone())),
                 (copy::ISSUE_LINKED_ISSUES, plain(linked)),
             ]
             .into(),

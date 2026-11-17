@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, div, px, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{HoverHandler, action_button, avatar, badge, muted_text, status_dot};
+use crate::atoms::{BadgeTone, HoverHandler, action_button, avatar, badge, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR};
 use crate::model::{CardValue, CardView, initials};
@@ -9,23 +9,33 @@ use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
 
 fn value_row(value: &CardValue) -> Div {
+    let palette = theme::palette();
+    let text = if value.chip {
+        badge(SharedString::from(value.text.clone()), BadgeTone::Neutral)
+            .text_color(rgb(palette.text_secondary))
+            .into_any_element()
+    } else {
+        div().flex_1().min_w_0().truncate().child(value.text.clone()).into_any_element()
+    };
     div()
         .flex()
         .items_center()
         .gap_1()
+        .min_w_0()
         .children(
             value.avatar.as_ref().map(|login| avatar(initials(login), theme::ISSUE_AVATAR_PX)),
         )
         .children(value.color.map(status_dot))
-        .child(value.text.clone())
+        .child(text)
+        .children(value.tag.as_ref().map(|tag| {
+            div().flex_none().child(badge(SharedString::from(tag.clone()), BadgeTone::Neutral))
+        }))
 }
 
 fn list_field(label: &'static str, items: &[CardValue]) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .child(muted_text(label))
-        .child(div().flex().flex_col().children(items.iter().map(value_row)))
+    let body = div().flex().gap_1().children(items.iter().map(value_row));
+    let body = if items.iter().all(|item| item.chip) { body.flex_wrap() } else { body.flex_col() };
+    div().flex().flex_col().child(muted_text(label)).child(body)
 }
 
 pub fn card_sections(card: &CardView) -> Div {

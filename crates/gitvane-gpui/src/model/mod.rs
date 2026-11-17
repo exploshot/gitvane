@@ -241,7 +241,8 @@ pub use repository_commands::{
 pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, PullRequestFilter, PullRequestSort,
     PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, SyncIndicator, SyncOutcome, needs_sync, sync_outcome,
+    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, SyncIndicator, SyncOutcome, needs_sync,
+    sync_outcome,
 };
 pub use repository_settings::{
     PendingChange, RepositoryAccessBody, RepositoryGrantRow, RepositoryHead,

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
-    LinkedPullRequests, NotLinkedReason, RepositoryPullRequests,
+    LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
 };
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
@@ -25,6 +25,12 @@ use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
+
+pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
+
+fn search_budget(query: &str) -> u32 {
+    if query.is_empty() { 0 } else { SEARCH_WALK_MAX_PAGES }
+}
 
 pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
     match reason {
@@ -161,12 +167,10 @@ impl PullRequestStateFilter {
         }
     }
 
-    pub fn empty_detail(self) -> &'static str {
+    pub fn empty_detail(self) -> String {
         match self {
-            Self::Open => copy::REPO_PR_EMPTY_OPEN,
-            Self::Closed => copy::REPO_PR_EMPTY_CLOSED,
-            Self::Merged => copy::REPO_PR_EMPTY_MERGED,
-            Self::All => copy::REPO_PR_EMPTY_ALL,
+            Self::All => copy::REPO_PR_EMPTY_ALL.to_owned(),
+            _ => copy::repo_pr_empty(self.label()),
         }
     }
 
@@ -315,20 +319,21 @@ pub enum RepositoryPullRequestsAction {
 pub struct SyncOutcome {
     pub notice: Option<&'static str>,
     pub reload: bool,
+    pub failed: bool,
 }
 
 pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
-    let (notice, reload) = match summary {
-        PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => (None, true),
+    let (notice, reload, failed) = match summary {
+        PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => (None, true, false),
         PrSyncSummary::Synced { status: PrSyncStatus::Partial, .. } => {
-            (Some(copy::REPO_PR_SYNC_PARTIAL), true)
+            (Some(copy::REPO_PR_SYNC_PARTIAL), true, false)
         }
         PrSyncSummary::Synced { status: PrSyncStatus::Failed, .. } => {
-            (Some(copy::REPO_PR_SYNC_FAILED_STATUS), true)
+            (Some(copy::REPO_PR_SYNC_FAILED_STATUS), true, true)
         }
-        PrSyncSummary::Unsupported => (Some(copy::REPO_PR_SYNC_UNSUPPORTED), false),
+        PrSyncSummary::Unsupported => (Some(copy::REPO_PR_SYNC_UNSUPPORTED), false, false),
     };
-    SyncOutcome { notice, reload }
+    SyncOutcome { notice, reload, failed }
 }
 
 pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
@@ -348,6 +353,8 @@ pub struct RepositoryPullRequestsModel {
     repository: Option<ProviderRepository>,
     syncing: bool,
     sync_wanted: bool,
+    sync_backoff: bool,
+    search_pages_left: u32,
     resync: bool,
     selected: Option<u64>,
     ci: Option<CiInsightsBody>,
@@ -380,6 +387,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn set_query(&mut self, query: String) {
         self.filter.needle = query.to_lowercase();
+        self.search_pages_left = search_budget(&query);
         self.filter.query = query;
         self.retain_selection();
     }
@@ -462,14 +470,17 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn begin_focus_reload(&mut self) -> Option<(u64, bool)> {
-        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
-            return None;
-        };
-        if self.selected.is_some() {
+        if !matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_)))
+            || self.selected.is_some()
+        {
             return None;
         }
-        let auto_sync = view.freshness.indicator != Some(SyncIndicator::Failed);
+        let auto_sync = !self.sync_backoff;
         Some((self.begin_reload(), auto_sync))
+    }
+
+    pub fn record_sync(&mut self, failed: bool) {
+        self.sync_backoff = failed;
     }
 
     pub fn begin_sync(&mut self) -> Option<ProviderRepository> {
@@ -497,6 +508,8 @@ impl RepositoryPullRequestsModel {
         self.body = None;
         self.repository = None;
         self.sync_wanted = false;
+        self.sync_backoff = false;
+        self.search_pages_left = 0;
         self.resync = false;
         self.deselect();
         self.filter = PullRequestFilter::default();
@@ -552,6 +565,7 @@ impl RepositoryPullRequestsModel {
             }
             RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
+        self.search_pages_left = search_budget(&self.filter.query);
         self.retain_selection();
         Ok(())
     }
@@ -603,6 +617,19 @@ impl RepositoryPullRequestsModel {
         }
         view.paging = true;
         Some((self.gate.current(), self.repository.clone()?, view.page + 1))
+    }
+
+    pub fn begin_search_walk(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        let matched = view.visible(&self.filter).len();
+        if self.search_pages_left == 0 || matched >= REPOSITORY_PULL_REQUEST_PAGE_SIZE as usize {
+            return None;
+        }
+        let next = self.begin_load_more()?;
+        self.search_pages_left -= 1;
+        Some(next)
     }
 
     pub fn fail_page(&mut self, generation: u64) {

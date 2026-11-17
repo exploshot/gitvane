@@ -155,14 +155,15 @@ impl RepositoryView {
                                 view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                             }
                         }
-                        Ok(()) if auto_sync => {
-                            if let Some(repository) =
-                                view.repository_pull_requests.begin_auto_sync()
+                        Ok(()) => {
+                            if auto_sync
+                                && let Some(repository) =
+                                    view.repository_pull_requests.begin_auto_sync()
                             {
                                 view.sync_repository_pull_requests(repository, cx);
                             }
+                            view.walk_repository_pull_request_search(cx);
                         }
-                        Ok(()) => {}
                     }
                     cx.notify();
                 });
@@ -182,10 +183,22 @@ impl RepositoryView {
     }
 
     fn load_more_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
-        let Some((generation, repository, page)) = self.repository_pull_requests.begin_load_more()
-        else {
-            return;
-        };
+        if let Some(next) = self.repository_pull_requests.begin_load_more() {
+            self.spawn_repository_pull_requests_page(next, cx);
+        }
+    }
+
+    fn walk_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(next) = self.repository_pull_requests.begin_search_walk() {
+            self.spawn_repository_pull_requests_page(next, cx);
+        }
+    }
+
+    fn spawn_repository_pull_requests_page(
+        &mut self,
+        (generation, repository, page): (u64, ProviderRepository, u32),
+        cx: &mut Context<Self>,
+    ) {
         let state = self.repository_pull_requests.filter().state.query_state();
         let loading = self.runtime.repository_pull_requests_page(repository, state, page);
         let messages = self.messages.clone();
@@ -204,9 +217,12 @@ impl RepositoryView {
                     let applied = outcome.and_then(|(loaded, now)| {
                         view.repository_pull_requests.apply_page(generation, &loaded, now)
                     });
-                    if let Err(error) = applied {
-                        view.repository_pull_requests.fail_page(generation);
-                        view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
+                    match applied {
+                        Ok(()) => view.walk_repository_pull_request_search(cx),
+                        Err(error) => {
+                            view.repository_pull_requests.fail_page(generation);
+                            view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
+                        }
                     }
                     cx.notify();
                 });
@@ -226,6 +242,7 @@ impl RepositoryView {
             match outcome {
                 Ok(summary) => {
                     let outcome = sync_outcome(&summary);
+                    view.repository_pull_requests.record_sync(outcome.failed);
                     if let Some(line) = outcome.notice {
                         view.messages.update(cx, |messages, cx| {
                             messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
@@ -235,7 +252,10 @@ impl RepositoryView {
                         view.load_repository_pull_requests(false, cx);
                     }
                 }
-                Err(error) => view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx),
+                Err(error) => {
+                    view.repository_pull_requests.record_sync(true);
+                    view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx)
+                }
             }
             if let Some(repository) = resync {
                 view.sync_repository_pull_requests(repository, cx);
@@ -281,6 +301,7 @@ impl RepositoryView {
                 _ => {
                     if let Some(edited) = edited_filter(query, &event.keystroke) {
                         self.repository_pull_requests.set_query(edited);
+                        self.walk_repository_pull_request_search(cx);
                     }
                 }
             }

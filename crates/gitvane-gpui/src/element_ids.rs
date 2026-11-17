@@ -1652,6 +1652,7 @@ pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_SORT_ID: &str = "repo-pr-sort";
 pub const REPO_PR_LOAD_MORE_ID: &str = "repo-pr-load-more";
+pub const REPO_PR_SHOW_ALL_ID: &str = "repo-pr-show-all";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";
 pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";

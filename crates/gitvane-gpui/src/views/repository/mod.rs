@@ -278,8 +278,7 @@ pub struct RepositoryView {
     operations: OperationsModel,
     management: ManagementModel,
     insights: InsightsModel,
-    dependencies: DependencyInsightsModel,
-    review_dependencies: DependencyInsightsModel,
+    dependencies: [DependencyInsightsModel; 2],
     insights_from_focus: FocusHandle,
     insights_through_focus: FocusHandle,
     history_purge: HistoryPurgeModel,
@@ -459,8 +458,7 @@ impl RepositoryView {
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
             insights: InsightsModel::default(),
-            dependencies: DependencyInsightsModel::default(),
-            review_dependencies: DependencyInsightsModel::default(),
+            dependencies: Default::default(),
             insights_from_focus: cx.focus_handle(),
             insights_through_focus: cx.focus_handle(),
             history_purge: HistoryPurgeModel::default(),
@@ -1295,7 +1293,7 @@ impl RepositoryView {
         self.graph_members.clear();
         self.detail.reset();
         self.diff.reset();
-        self.dependencies.clear();
+        self.dependencies_mut(DiffSlot::History).clear();
     }
 
     fn choose_commit(
@@ -1374,7 +1372,7 @@ impl RepositoryView {
     }
 
     fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
-        self.dependencies.set_commit(&new, std::slice::from_ref(&old));
+        self.dependencies_mut(DiffSlot::History).set_commit(&new, std::slice::from_ref(&old));
         self.compare_file = None;
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
@@ -1585,7 +1583,7 @@ impl RepositoryView {
 
     fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
         let short = short_oid(sha);
-        self.dependencies.set_commit(sha, &parents);
+        self.dependencies_mut(DiffSlot::History).set_commit(sha, &parents);
         self.dismiss_dependency_card();
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
         self.load_diff_with(&short, loading, DiffSlot::History, cx);
@@ -2022,7 +2020,7 @@ impl RepositoryView {
         self.working_side = Some(side);
         self.pending_discard = None;
         self.source.close_unless_dirty();
-        self.dependencies.clear();
+        self.dependencies_mut(DiffSlot::History).clear();
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
@@ -3668,7 +3666,7 @@ impl RepositoryView {
         }
         self.close_panels();
         self.close_subviews();
-        self.dependencies.dismiss_detail();
+        self.dependencies_mut(DiffSlot::History).dismiss_detail();
         self.subview = subview;
         match subview {
             RepositorySubview::History => {}
@@ -4292,8 +4290,8 @@ fn fill_overlay<E: Styled>(panel: E) -> E {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DiffSlot {
-    History,
-    Review,
+    History = 0,
+    Review = 1,
 }
 
 #[derive(Clone, Copy)]

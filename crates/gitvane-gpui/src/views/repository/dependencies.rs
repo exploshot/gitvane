@@ -25,17 +25,11 @@ impl RepositoryView {
     }
 
     pub(super) fn dependencies_in(&self, slot: DiffSlot) -> &DependencyInsightsModel {
-        match slot {
-            DiffSlot::History => &self.dependencies,
-            DiffSlot::Review => &self.review_dependencies,
-        }
+        &self.dependencies[slot as usize]
     }
 
     pub(super) fn dependencies_mut(&mut self, slot: DiffSlot) -> &mut DependencyInsightsModel {
-        match slot {
-            DiffSlot::History => &mut self.dependencies,
-            DiffSlot::Review => &mut self.review_dependencies,
-        }
+        &mut self.dependencies[slot as usize]
     }
 
     fn dependency_path(&self) -> Option<&str> {
@@ -155,8 +149,7 @@ impl RepositoryView {
 
     pub(super) fn dismiss_dependency_card(&mut self) {
         self.dependency_card.dismiss();
-        self.dependencies.clear_token_hover();
-        self.review_dependencies.clear_token_hover();
+        self.dependencies.iter_mut().for_each(DependencyInsightsModel::clear_token_hover);
     }
 
     pub(super) fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {

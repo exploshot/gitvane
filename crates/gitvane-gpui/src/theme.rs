@@ -586,6 +586,8 @@ pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_MIN_VISIBLE_ROWS: usize = 12;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
+pub const REPO_PR_ROW_HEIGHT_PX: f32 = 76.0;
+pub const REPO_PR_LIST_ROWS: usize = 10;
 
 pub const CENTRE_TAB_HEIGHT_PX: f32 = 24.0;
 

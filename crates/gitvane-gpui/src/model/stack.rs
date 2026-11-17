@@ -65,6 +65,8 @@ pub enum StackAction {
     DismissHandoff,
     OpenRename,
     OpenCreate,
+    SetSelectOpen(StackField, bool),
+    ChooseBranch(StackField, usize),
     CloseForm,
     Rename,
     Create,
@@ -112,7 +114,8 @@ pub enum StackField {
 
 const FIELD_COUNT: usize = 3;
 const RENAME_FIELDS: &[StackField] = &[StackField::Name];
-const CREATE_FIELDS: &[StackField] = &[StackField::Name, StackField::Trunk, StackField::Initial];
+const CREATE_FIELDS: &[StackField] = &[StackField::Name];
+const CREATE_SELECTS: &[StackField] = &[StackField::Trunk, StackField::Initial];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackFormKind {
@@ -125,6 +128,13 @@ impl StackFormKind {
         match self {
             Self::Create => CREATE_FIELDS,
             Self::Rename => RENAME_FIELDS,
+        }
+    }
+
+    pub fn selects(self) -> &'static [StackField] {
+        match self {
+            Self::Create => CREATE_SELECTS,
+            Self::Rename => &[],
         }
     }
 
@@ -478,6 +488,14 @@ enum Pending {
     Import(ForeignStackTool, Box<StackImportPreview>),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackSelect {
+    pub field: StackField,
+    pub value: String,
+    pub open: bool,
+    pub choices: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct StackModel {
     data: Option<StackPanelData>,
@@ -493,6 +511,8 @@ pub struct StackModel {
     pending_scan_rounds: usize,
     drafts: [String; FIELD_COUNT],
     form: Option<OpenForm>,
+    local_branches: Vec<String>,
+    open_select: Option<StackField>,
     pending: Option<Pending>,
     expanded: Vec<String>,
     expanded_restores: Vec<String>,
@@ -2000,9 +2020,85 @@ impl StackModel {
         Some(stack_title(stack))
     }
 
-    pub fn open_create(&mut self) {
+    pub fn open_create(&mut self, local_branches: Vec<String>) {
         self.drafts = Default::default();
+        self.local_branches = local_branches;
+        self.open_select = None;
+        let trunk = self
+            .data
+            .as_ref()
+            .and_then(|data| data.selected.as_ref())
+            .map(|selected| selected.trunk_branch.clone())
+            .or_else(|| self.local_branches.first().cloned());
+        if let Some(trunk) = trunk {
+            self.drafts[StackField::Trunk as usize] = trunk;
+        }
+        self.reset_initial();
         self.form = Some(OpenForm::Create);
+    }
+
+    pub fn create_selects(&self) -> Vec<StackSelect> {
+        StackFormKind::Create
+            .selects()
+            .iter()
+            .map(|field| StackSelect {
+                field: *field,
+                value: self.draft(*field).to_owned(),
+                open: self.open_select == Some(*field),
+                choices: self.create_choices(*field),
+            })
+            .collect()
+    }
+
+    fn create_choices(&self, field: StackField) -> Vec<String> {
+        match field {
+            StackField::Name => Vec::new(),
+            StackField::Trunk => self.local_branches.clone(),
+            StackField::Initial => {
+                let trunk = self.draft(StackField::Trunk);
+                let stacked: BTreeSet<&str> = self
+                    .data
+                    .iter()
+                    .flat_map(|data| data.listing.stacks.iter())
+                    .flat_map(|stack| stack.nodes.iter())
+                    .map(|node| node.branch_name.as_str())
+                    .collect();
+                self.local_branches
+                    .iter()
+                    .filter(|branch| branch.as_str() != trunk && !stacked.contains(branch.as_str()))
+                    .cloned()
+                    .collect()
+            }
+        }
+    }
+
+    fn reset_initial(&mut self) {
+        let first = self.create_choices(StackField::Initial).into_iter().next();
+        let draft = &mut self.drafts[StackField::Initial as usize];
+        draft.clear();
+        if let Some(first) = first {
+            *draft = first;
+        }
+    }
+
+    pub fn set_select_open(&mut self, field: StackField, open: bool) {
+        self.open_select = open.then_some(field);
+    }
+
+    pub fn choose_branch(&mut self, field: StackField, index: usize) -> Result<(), StackRefusal> {
+        let choice =
+            self.create_choices(field).into_iter().nth(index).ok_or(StackRefusal::UnknownRow)?;
+        self.drafts[field as usize] = choice;
+        self.open_select = None;
+        let initial = self.draft(StackField::Initial);
+        let still_valid = self
+            .create_choices(StackField::Initial)
+            .iter()
+            .any(|branch| branch.as_str() == initial);
+        if !still_valid {
+            self.reset_initial();
+        }
+        Ok(())
     }
 
     pub fn open_rename(&mut self) -> Result<(), StackRefusal> {
@@ -2017,6 +2113,7 @@ impl StackModel {
 
     pub fn close_form(&mut self) {
         self.drafts = Default::default();
+        self.open_select = None;
         self.form = None;
     }
 

@@ -110,8 +110,8 @@ pub const STACK_REJECTED: &str = "Rejected candidates";
 pub const STACK_MORE_COMMITS: &str = "Older commits are not listed";
 pub const STACK_BRANCH_SEPARATOR: &str = ", ";
 pub const STACK_NAME_PLACEHOLDER: &str = "Stack name";
-pub const STACK_TRUNK_PLACEHOLDER: &str = "Trunk branch";
-pub const STACK_INITIAL_PLACEHOLDER: &str = "Initial branch";
+pub const STACK_TRUNK_LABEL: &str = "Trunk branch";
+pub const STACK_INITIAL_LABEL: &str = "Initial branch";
 
 pub const STACK_OUTCOME_IN_SYNC: &str = "In sync";
 pub const STACK_OUTCOME_PARENT_MOVED: &str = "Needs restack";

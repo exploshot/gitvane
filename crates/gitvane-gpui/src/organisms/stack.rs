@@ -10,17 +10,17 @@ use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
     STACK_CONFIRMATION, STACK_CONTINUE_SCAN_ID, STACK_CREATE_ID, STACK_DISCARD_ID,
     STACK_DISMISS_UPSTREAM_ID, STACK_EMPTY_CREATE_ID, STACK_EMPTY_IMPORT_ID, STACK_EMPTY_SELECTOR,
-    STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_INSPECTOR_SELECTOR,
-    STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_SUMMARY_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR,
-    STACK_NEXT_STEPS_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_COLLAPSES_SELECTOR,
-    STACK_PREVIEW_GRAPH_SELECTOR, STACK_PREVIEW_GRID_SELECTOR, STACK_PREVIEW_ID,
-    STACK_PREVIEW_SUBMISSION_ID, STACK_PREVIEW_SUMMARY_SELECTOR, STACK_PROVENANCE_SELECTOR,
-    STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID,
-    STACK_REPARENT_ID, STACK_RESTACK_SUBTREE_ID, STACK_RESTORE_EMPTY_SELECTOR,
+    STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_INITIAL_SELECT_ID,
+    STACK_INSPECTOR_SELECTOR, STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_SUMMARY_SELECTOR,
+    STACK_MERGE_UNMATCHED_SELECTOR, STACK_NEXT_STEPS_SELECTOR, STACK_PANEL_SELECTOR,
+    STACK_PREVIEW_COLLAPSES_SELECTOR, STACK_PREVIEW_GRAPH_SELECTOR, STACK_PREVIEW_GRID_SELECTOR,
+    STACK_PREVIEW_ID, STACK_PREVIEW_SUBMISSION_ID, STACK_PREVIEW_SUMMARY_SELECTOR,
+    STACK_PROVENANCE_SELECTOR, STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR, STACK_REFRESH_ID,
+    STACK_RENAME_ID, STACK_REPARENT_ID, STACK_RESTACK_SUBTREE_ID, STACK_RESTORE_EMPTY_SELECTOR,
     STACK_RESTORE_OVERFLOW_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMISSION_ACTIONS_SELECTOR,
     STACK_SUBMISSION_GRID_SELECTOR, STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID,
     STACK_SUBMIT_SUBTREE_ID, STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR,
-    STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR,
+    STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, STACK_TRUNK_SELECT_ID,
     STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR,
     STACK_UPSTREAM_STACK_ID, STACK_WALK_NEXT_ID, STACK_WALK_POSITION_SELECTOR,
     STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id, stack_candidate_action_id,
@@ -35,17 +35,50 @@ use crate::element_ids::{
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
-    StackEmpty, StackEntry, StackFormKind, StackInspector, StackMode, StackModeTab,
-    StackPreviewGraph, StackRestoreRow, StackSections, StackTableRow, StackTitle, StackTrunkRow,
-    StackUpstreamNotice,
+    StackEmpty, StackEntry, StackField, StackFormKind, StackInspector, StackMode, StackModeTab,
+    StackPreviewGraph, StackRestoreRow, StackSections, StackSelect, StackTableRow, StackTitle,
+    StackTrunkRow, StackUpstreamNotice,
 };
 use crate::molecules::{
-    action_row, empty_state, grow_cell, inspector_field_row, name_column, stack_card, stack_grid,
+    SelectState, action_row, empty_state, grow_cell, inspector_field_row, name_column, select_row,
+    stack_card, stack_grid,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
 pub type StackHandler = ActionHandler<StackAction>;
+
+pub struct StackFormView {
+    pub kind: StackFormKind,
+    pub subject: Option<String>,
+    pub inputs: Vec<Stateful<Div>>,
+    pub selects: Vec<StackSelect>,
+}
+
+fn stack_select(select: StackSelect, on_action: &StackHandler) -> Div {
+    let field = select.field;
+    let (selector, label) = match field {
+        StackField::Trunk => (STACK_TRUNK_SELECT_ID, copy::STACK_TRUNK_LABEL),
+        StackField::Initial | StackField::Name => {
+            (STACK_INITIAL_SELECT_ID, copy::STACK_INITIAL_LABEL)
+        }
+    };
+    let enabled = !select.choices.is_empty();
+    select_row(
+        selector,
+        label,
+        select.value,
+        SelectState { open: select.open, enabled },
+        move |open| StackAction::SetSelectOpen(field, open),
+        select
+            .choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, branch)| (branch, StackAction::ChooseBranch(field, index)))
+            .collect(),
+        on_action,
+    )
+}
 
 fn section(
     title: &'static str,
@@ -808,12 +841,8 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
     }
 }
 
-fn stack_form(
-    form: StackFormKind,
-    subject: Option<String>,
-    inputs: Vec<Stateful<Div>>,
-    on_action: &StackHandler,
-) -> Div {
+fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
+    let StackFormView { kind: form, subject, inputs, selects } = view;
     let submit = form.submit();
     div()
         .debug_selector(|| STACK_FORM_SELECTOR.to_owned())
@@ -822,6 +851,7 @@ fn stack_form(
         .gap_2()
         .child(section_title(form.title()))
         .children(subject.map(muted_text))
+        .children(selects.into_iter().map(|select| stack_select(select, on_action)))
         .child(
             div()
                 .flex()
@@ -845,10 +875,8 @@ fn stack_form(
 
 pub fn stack_panel(
     body: &StackBody,
-    form: Option<StackFormKind>,
-    form_subject: Option<String>,
+    form: Option<StackFormView>,
     can_rename: bool,
-    inputs: Vec<Stateful<Div>>,
     confirmation: Option<ManagementConfirmation>,
     on_action: &StackHandler,
 ) -> Div {
@@ -896,7 +924,7 @@ pub fn stack_panel(
                         )),
                 ),
         )
-        .children(form.map(|kind| stack_form(kind, form_subject, inputs, on_action)))
+        .children(form.map(|view| stack_form(view, on_action)))
         .children(confirmation.map(|text| {
             discard_confirmation(
                 STACK_CONFIRMATION,

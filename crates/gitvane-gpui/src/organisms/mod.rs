@@ -132,7 +132,7 @@ pub use settings_tree::{settings_tree, settings_tree_frame, settings_tree_row};
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceEditor, source_editor};
-pub use stack::{StackHandler, stack_panel};
+pub use stack::{StackFormView, StackHandler, stack_panel};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use submodule_inspector::submodule_inspector;
 pub use summary_tabs::summary_tabs;

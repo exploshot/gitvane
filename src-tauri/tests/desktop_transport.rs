@@ -75,11 +75,11 @@ fn fetch() -> TransportOperation {
 fn pull() -> TransportOperation {
     TransportOperation::Pull { request: PullRequest { policy: PullPolicy::FastForwardOnly } }
 }
-fn push() -> TransportOperation {
+fn push(branch_name: &str) -> TransportOperation {
     TransportOperation::Push {
         request: PushRequest {
             remote_name: "origin".into(),
-            branch_name: "main".into(),
+            branch_name: branch_name.into(),
             force: false,
         },
     }
@@ -90,6 +90,7 @@ fn unchanged(local: &Path, remote: &Path, initial: &str, advanced: &str) {
     assert_eq!(git(remote, &["rev-parse", "refs/heads/main"]), advanced);
     assert_eq!(std::fs::read(local.join("file.txt")).unwrap(), b"initial\n");
     assert_eq!(git(local, &["status", "--porcelain"]), "");
+    assert_eq!(git(remote, &["for-each-ref", "refs/heads/feature"]), "");
 }
 
 #[tokio::test]
@@ -166,7 +167,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
         Arc::new(Repositories(credentials.clone()));
     let path = local.to_str().unwrap().to_owned();
     let mut missing = Vec::new();
-    for operation in [fetch(), pull(), push()] {
+    for operation in [fetch(), pull(), push("main")] {
         missing.push(
             run_repository_transport(None, path.clone(), operation, repositories.clone(), None)
                 .await
@@ -191,8 +192,24 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     let session = leases.open_session("transport-worker").unwrap();
     let worker = leases.acquire(&session, &worktree, "transport-task", TTL).unwrap();
     let permit = worker.begin_mutation().unwrap();
+    let feature_tip = git(
+        &local,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit-tree",
+            "-m",
+            "fixture",
+            "-p",
+            &initial,
+            &format!("{initial}^{{tree}}"),
+        ],
+    );
+    git(&local, &["branch", "feature", &feature_tip]);
     let mut failures = Vec::new();
-    for operation in [fetch(), pull(), push()] {
+    for operation in [fetch(), pull(), push("feature")] {
         failures.push(
             run_repository_transport(None, path.clone(), operation, repositories.clone(), None)
                 .await
@@ -202,7 +219,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     }
     leases.break_lease(worker.id()).unwrap();
     drop(worker);
-    for operation in [fetch(), pull(), push()] {
+    for operation in [fetch(), pull(), push("feature")] {
         failures.push(
             run_repository_transport(None, path.clone(), operation, repositories.clone(), None)
                 .await
@@ -239,7 +256,7 @@ async fn desktop_transports_require_owner_and_real_worker_permit_drain_before_ef
     assert_eq!(git(&local, &["rev-parse", "HEAD"]), advanced);
     assert_eq!(std::fs::read(local.join("file.txt")).unwrap(), b"advanced\n");
     let pushed = commit(&local, "pushed\n");
-    run_repository_transport(None, path, push(), repositories.clone(), None).await.unwrap();
+    run_repository_transport(None, path, push("main"), repositories.clone(), None).await.unwrap();
     assert_eq!(git(&remote, &["rev-parse", "refs/heads/main"]), pushed);
     assert_eq!(credentials.0.load(Ordering::SeqCst), 0);
 }

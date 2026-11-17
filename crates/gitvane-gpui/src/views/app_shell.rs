@@ -148,7 +148,7 @@ pub struct AppShell {
     foreign: Vec<(usize, WorkspaceTab)>,
     foreign_active: Option<String>,
     session_save_failed: bool,
-    window_observers: Option<(Subscription, Subscription)>,
+    window_observers: Option<(Subscription, Subscription, Subscription)>,
     drafts: Rc<RefCell<CommitDrafts>>,
     navigation: ShellNavigation,
     history: ShellHistory,
@@ -823,7 +823,10 @@ impl AppShell {
                 view.update(cx, |view, cx| view.refresh_pull_requests_on_focus(cx));
             }
         });
-        self.window_observers = Some((resized, deactivated));
+        let focus_lost = cx.on_focus_lost(window, |this, window, cx| {
+            window.focus(&this.root_focus, cx);
+        });
+        self.window_observers = Some((resized, deactivated, focus_lost));
     }
 
     fn tab_pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -1551,8 +1554,6 @@ impl Render for AppShell {
         };
         if self.focus_source && self.source_dialog.is_some() {
             window.focus(&self.source_focus, cx);
-        } else if self.source_dialog.is_none() && self.source_focus.is_focused(window) {
-            window.focus(&self.root_focus, cx);
         }
         self.focus_source = false;
         if self.focus_settings

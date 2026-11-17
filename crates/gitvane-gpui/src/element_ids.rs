@@ -584,6 +584,10 @@ pub fn commit_row_selector(sha: &str) -> String {
     format!("{COMMIT_ROW_PREFIX}{sha}")
 }
 
+pub fn commit_issue_id(sha: &str) -> SharedString {
+    SharedString::from(format!("{COMMIT_ISSUE_PREFIX}{sha}"))
+}
+
 pub fn commit_row_id(sha: &str) -> SharedString {
     SharedString::from(commit_row_selector(sha))
 }
@@ -1816,6 +1820,10 @@ pub const COMMIT_CARD_PIN_SELECTOR: &str = "commit-card-pin";
 pub const COMMIT_CARD_BODY_ID: &str = "commit-card-body";
 pub const COMMIT_CARD_STATUS_SELECTOR: &str = "commit-card-status";
 pub const COMMIT_CARD_ROOT_SELECTOR: &str = "commit-card-root";
+const COMMIT_ISSUE_PREFIX: &str = "commit-issue-";
+pub const COMMIT_CARD_ISSUE_OPEN_ID: &str = "commit-card-issue-open";
+pub const COMMIT_CARD_ISSUE_SELECTOR: &str = "commit-card-issue";
+pub const COMMIT_CARD_ISSUE_COPY_SELECTOR: &str = "commit-card-issue-copy";
 const COMMIT_CARD_COPY_PREFIX: &str = "commit-card-copy-";
 const COMMIT_CARD_REF_PREFIX: &str = "commit-card-ref-";
 

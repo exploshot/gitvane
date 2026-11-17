@@ -4,12 +4,13 @@ use std::sync::Arc;
 use shared_errors::{Error, Result};
 use shared_types::{
     JiraTransition, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
-    TrackerIssueListOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
+    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
 };
 
 use crate::issue_trackers::{
     JiraIssueAction, TrackerService, jira_action_admitted, list_assigned_admitted,
-    list_connections_impl, list_open_admitted, open_issue_admitted, put_binding_impl,
+    list_connections_impl, list_open_admitted, open_issue_admitted, preview_admitted,
+    put_binding_impl,
 };
 
 pub const WORK_BRANCH_PREFIX: &str = "issue/";
@@ -46,6 +47,20 @@ pub struct IssueListing {
 pub struct IssueIntake {
     store: Arc<store::SqlStore>,
     service: TrackerService,
+}
+
+struct AdmittedFailure(Error);
+
+impl From<Error> for AdmittedFailure {
+    fn from(error: Error) -> Self {
+        Self(error)
+    }
+}
+
+impl From<&Error> for AdmittedFailure {
+    fn from(error: &Error) -> Self {
+        Self(error.clone())
+    }
 }
 
 fn valid_key_prefix(prefix: &str) -> bool {
@@ -198,6 +213,24 @@ impl IssueIntake {
             },
         )
         .await
+    }
+
+    pub async fn preview(
+        &self,
+        repo_path: &str,
+        connection_id: &str,
+        issue_id: &str,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<TrackerIssueOutcome> {
+        preview_admitted(
+            &self.service,
+            repo_path.to_owned(),
+            connection_id.to_owned(),
+            issue_id.to_owned(),
+            move |_, _| async move { Ok::<_, AdmittedFailure>(configured) },
+        )
+        .await
+        .map_err(|AdmittedFailure(error)| error)
     }
 
     pub async fn jira(

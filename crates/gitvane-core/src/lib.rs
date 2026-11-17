@@ -15,6 +15,7 @@ pub mod feedback_log;
 pub mod inbox_filters;
 pub mod issue_intake;
 pub mod issue_previews;
+pub mod issue_references;
 pub mod issue_trackers;
 pub mod live_jobs;
 pub mod model_providers;

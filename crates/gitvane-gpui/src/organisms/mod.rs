@@ -65,7 +65,7 @@ pub use commit_detail::{
 };
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
-    CommitSelect, RefAct, RefHover, UncommittedSelect, WorktreeOpen, commit_graph,
+    CommitSelect, GraphIssueCard, RefAct, RefHover, UncommittedSelect, WorktreeOpen, commit_graph,
     commit_rows_scope,
 };
 pub use compare_form::{CompareRun, compare_form_panel};

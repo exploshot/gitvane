@@ -1,21 +1,28 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{HoverHandler, IconName, avatar, icon, pressable, ref_chip};
+use crate::atoms::{BadgeTone, HoverHandler, IconName, avatar, badge, icon, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{
-    COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_PIN_SELECTOR, COMMIT_CARD_ROOT_SELECTOR,
-    COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
+    COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_ISSUE_COPY_SELECTOR,
+    COMMIT_CARD_ISSUE_OPEN_ID, COMMIT_CARD_ISSUE_SELECTOR, COMMIT_CARD_PIN_SELECTOR,
+    COMMIT_CARD_ROOT_SELECTOR, COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector,
+    commit_card_ref_selector,
 };
 use crate::model::CommitCardView;
-use crate::molecules::{HashAction, hovercard_frame, hovercard_header};
+use crate::molecules::{
+    HashAction, IssueOpen, copy_button, hash_copy_button, hovercard_frame, hovercard_header,
+    issue_ranges,
+};
 use crate::theme;
 
 pub struct CommitHovercard<'a> {
     pub card: &'a CommitCardView,
     pub pinned: bool,
     pub copied: bool,
+    pub issue_prefixes: &'a [String],
     pub on_copy: &'a HashAction,
+    pub on_issue: &'a IssueOpen,
     pub on_hover: HoverHandler,
 }
 
@@ -37,20 +44,45 @@ fn person(name: &SharedString, email: &SharedString) -> Div {
 }
 
 fn copy_target(text: &str, on_copy: &HashAction) -> impl IntoElement {
-    let selector = commit_card_copy_selector(text);
     let action = std::rc::Rc::clone(on_copy);
     let target = text.to_owned();
-    pressable(
-        div()
-            .debug_selector({
-                let selector = selector.clone();
-                move || selector.clone()
-            })
-            .child(icon(IconName::Copy, theme::palette().text_muted)),
-        SharedString::from(selector),
-        true,
+    hash_copy_button(
+        SharedString::from(commit_card_copy_selector(text)),
+        text,
+        IconName::Copy,
         move |_, _, cx| action(&target, cx),
     )
+}
+
+fn issue_key(card: &CommitCardView, prefixes: &[String]) -> Option<SharedString> {
+    let range = issue_ranges(&card.summary, prefixes).next()?;
+    card.summary.get(range).map(|key| SharedString::from(key.to_owned()))
+}
+
+fn issue_pill(key: SharedString, on_copy: &HashAction, on_issue: &IssueOpen) -> Div {
+    let action = std::rc::Rc::clone(on_copy);
+    let open = std::rc::Rc::clone(on_issue);
+    let target = key.to_string();
+    let opened = key.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX))
+        .mt(px(theme::COMMIT_CARD_ISSUE_MARGIN_TOP_PX))
+        .child(pressable(
+            div()
+                .debug_selector(|| COMMIT_CARD_ISSUE_SELECTOR.to_owned())
+                .child(badge(key, BadgeTone::Accent)),
+            COMMIT_CARD_ISSUE_OPEN_ID,
+            true,
+            move |_, window, cx| open(&opened, window.mouse_position(), cx),
+        ))
+        .child(copy_button(
+            SharedString::from(COMMIT_CARD_ISSUE_COPY_SELECTOR),
+            copy::COMMIT_CARD_COPY_ISSUE.to_owned(),
+            IconName::Copy,
+            move |_, _, cx| action(&target, cx),
+        ))
 }
 
 fn oid_line(sha: &str, on_copy: &HashAction) -> Div {
@@ -71,6 +103,7 @@ fn parents(card: &CommitCardView, on_copy: &HashAction) -> Div {
         div()
             .flex()
             .flex_col()
+            .gap(px(theme::COMMIT_CARD_PARENT_LINE_GAP_PX))
             .children(card.parents.iter().map(|parent| oid_line(parent, on_copy)))
     };
     field(copy::COMMIT_CARD_PARENTS).child(lines)
@@ -106,7 +139,8 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
 }
 
 pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
-    let CommitHovercard { card, pinned, copied, on_copy, on_hover } = props;
+    let CommitHovercard { card, pinned, copied, issue_prefixes, on_copy, on_issue, on_hover } =
+        props;
     let palette = theme::palette();
     let header = hovercard_header()
         .flex()
@@ -117,7 +151,8 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
             div()
                 .debug_selector(|| COMMIT_CARD_PIN_SELECTOR.to_owned())
                 .child(icon(IconName::Pin, palette.accent))
-        }));
+        }))
+        .children(issue_key(card, issue_prefixes).map(|key| issue_pill(key, on_copy, on_issue)));
     let body = card.body.as_ref().map(|body| {
         div()
             .id(COMMIT_CARD_BODY_ID)
@@ -139,7 +174,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         field(copy::COMMIT_CARD_COMMITTER).child(person(&card.committer, &card.committer_email));
     let identities = div()
         .flex()
-        .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
+        .gap(px(theme::COMMIT_CARD_FIELDS_GAP_PX))
         .child(div().flex_1().min_w_0().child(author))
         .child(div().flex_1().min_w_0().child(committer));
     let status = copied.then(|| {
@@ -156,11 +191,17 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
         .text_size(px(theme::COMMIT_CARD_TEXT_PX))
         .children(body)
-        .child(identities)
-        .child(field(copy::COMMIT_CARD_DATE).child(div().child(card.when.clone())))
-        .child(field(copy::COMMIT_CARD_COMMIT).child(oid_line(&card.sha, on_copy)))
-        .child(parents(card, on_copy))
-        .children(refs(card, on_copy))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(theme::COMMIT_CARD_FIELDS_GAP_PX))
+                .child(identities)
+                .child(field(copy::COMMIT_CARD_DATE).child(div().child(card.when.clone())))
+                .child(field(copy::COMMIT_CARD_COMMIT).child(oid_line(&card.sha, on_copy)))
+                .child(parents(card, on_copy))
+                .children(refs(card, on_copy)),
+        )
         .children(status);
     hovercard_frame(COMMIT_CARD_ID, on_hover).child(
         div().debug_selector(|| COMMIT_CARD_ROOT_SELECTOR.to_owned()).child(header).child(content),

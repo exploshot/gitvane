@@ -62,6 +62,7 @@ use shared_types::{
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
+    TrackerIssueOutcome,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -885,6 +886,21 @@ impl RepositoryRuntime {
     pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         run_on(&self.handle, open_tracked_issue(issues, path, issue_id, None))
+    }
+
+    pub fn issue_preview(
+        &self,
+        path: PathBuf,
+        issue_id: String,
+    ) -> RuntimeFuture<TrackerIssueOutcome> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = repository_text(&path)?;
+            let configured = read_tracker_bindings(&issues, repository).await?;
+            let connection_id = key_connection(&configured, &issue_id)?;
+            issues.preview(repository, &connection_id, &issue_id, configured).await
+        })
     }
 
     pub fn read_patch_file(&self, source: PathBuf) -> RuntimeFuture<String> {

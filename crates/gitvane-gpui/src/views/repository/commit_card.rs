@@ -37,6 +37,9 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        if entered && self.pill_card.open().is_some() {
+            return;
+        }
         self.hover_card(|view| &mut view.card, sha, entered, pointer, cx);
     }
 
@@ -101,7 +104,8 @@ impl RepositoryView {
     }
 
     pub(super) fn dismiss_commit_card(&mut self, cx: &mut Context<Self>) {
-        if self.card.dismiss() {
+        let pill = self.dismiss_issue_card();
+        if self.card.dismiss() || pill {
             cx.notify();
         }
     }

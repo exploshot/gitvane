@@ -34,6 +34,7 @@ mod history_reorder;
 mod insights;
 mod inspection;
 mod inspector;
+mod issue_pill;
 mod issues;
 mod lane_geometry;
 mod layer_form;
@@ -178,6 +179,7 @@ pub use inspection::{
     InspectionRow, InspectionStatus, Preview, preview_files,
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
+pub use issue_pill::IssuePill;
 pub use issues::{
     IssueEntry, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssueView,
     IssuesAction, IssuesBody, IssuesModel, failure_detail, hover_key, source_name,

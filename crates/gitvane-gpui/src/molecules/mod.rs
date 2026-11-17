@@ -73,7 +73,7 @@ pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_table, ci_slow_table, ci_trend_table};
 pub use code_search_hit::code_search_hit;
-pub use commit_hash::{HashAction, hash_copy_button};
+pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_hovercard::{CommitHovercard, commit_hovercard};
 pub use commit_row::{
@@ -103,7 +103,7 @@ pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use inspector_field_row::inspector_field_row;
 pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use issue_row::{IssueMenu, issue_headings, issue_row};
-pub use issue_text::{issue_ranges, issue_text};
+pub use issue_text::{IssueOpen, issue_links, issue_ranges, issue_text};
 pub use managed_row::managed_row;
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,

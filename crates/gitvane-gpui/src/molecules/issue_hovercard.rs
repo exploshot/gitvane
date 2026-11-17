@@ -167,7 +167,7 @@ pub fn provider_hovercard(
             .children(
                 card.sections
                     .iter()
-                    .map(|(label, lines)| list_field(*label, lines, copy::ISSUE_CARD_NONE)),
+                    .map(|(label, lines)| list_field(label, lines, copy::ISSUE_CARD_NONE)),
             )
             .child(action_button(
                 ISSUE_CARD_OPEN_ID,

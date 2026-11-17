@@ -18,6 +18,7 @@ use gitvane_core::remote_reopen::{
     consent_target_for_recent, launch_session_worker, list_session_worker_profiles,
     session_worktree_blocked, start_session_clone,
 };
+use gitvane_core::remote_repository_events::RepositoryEvents;
 use gitvane_core::remote_workers::{
     RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerProfile,
     RemoteWorkerSubscription, SendOutput,
@@ -217,6 +218,10 @@ impl RemoteRuntime {
         });
         let subscription = self.session(endpoint)?.subscribe_worker_output(send)?;
         Ok(WorkerOutput { subscription, events })
+    }
+
+    pub fn subscribe_repository_events(&self) -> RepositoryEvents {
+        self.reopener.events().subscribe_channel()
     }
 
     pub fn acknowledge_worker_output(

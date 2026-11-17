@@ -8,7 +8,9 @@ use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
 };
-use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog, SSH_CONFIG_PORT};
+use shared_types::remote_connect::{
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, SSH_CONFIG_PORT,
+};
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
@@ -28,6 +30,7 @@ use crate::remote_connections::{
     connect_headless_staged, launch_worker_impl, list_worker_profiles_impl,
     start_remote_clone_impl,
 };
+use crate::remote_repository_events::RepositoryEventHub;
 use crate::remote_workers::{
     OutputOwner, RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile,
     RemoteWorkerSubscription, SendOutput, forward_worker_output,
@@ -351,6 +354,7 @@ pub struct HeadlessSession {
 impl HeadlessSession {
     pub fn new(
         mut connection: HeadlessRemoteConnection,
+        events: RepositoryEventHub,
     ) -> std::result::Result<Self, RemoteConnectError> {
         let frames = connection.take_worker_output()?;
         let clone_progress = connection.take_clone_progress()?;
@@ -366,6 +370,11 @@ impl HeadlessSession {
                 match outputs.lock() {
                     Ok(mut owner) => owner.end(ended.to_string()),
                     Err(poisoned) => poisoned.into_inner().end(ended.to_string()),
+                }
+                for event in catalog.disconnected(RemoteDisconnectReason::TransportLost, None) {
+                    if let Err(error) = events.publish(&event) {
+                        tracing::warn!(%error, "remote disconnect event delivery failed");
+                    }
                 }
             }
         });
@@ -461,11 +470,12 @@ impl RemoteSession for HeadlessSession {
 
 pub struct StagedConnector {
     config: Arc<RemoteTransportConfig>,
+    events: RepositoryEventHub,
 }
 
 impl StagedConnector {
-    pub fn new(config: Arc<RemoteTransportConfig>) -> Self {
-        Self { config }
+    pub fn new(config: Arc<RemoteTransportConfig>, events: RepositoryEventHub) -> Self {
+        Self { config, events }
     }
 }
 
@@ -473,7 +483,8 @@ impl RemoteSessionConnector for StagedConnector {
     fn connect(&self, intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>> {
         Box::pin(async move {
             let connection = connect_headless_staged(&self.config, intent).await?;
-            Ok(Arc::new(HeadlessSession::new(connection)?) as Arc<dyn RemoteSession>)
+            Ok(Arc::new(HeadlessSession::new(connection, self.events.clone())?)
+                as Arc<dyn RemoteSession>)
         })
     }
 }
@@ -505,6 +516,7 @@ enum Admission {
 pub struct SessionRemoteReopener {
     connector: Arc<dyn RemoteSessionConnector>,
     state: Mutex<ReopenState>,
+    events: RepositoryEventHub,
 }
 
 fn wire_port(port: Option<u16>) -> u16 {
@@ -557,11 +569,23 @@ async fn shutdown_after(
 
 impl SessionRemoteReopener {
     pub fn new(connector: Arc<dyn RemoteSessionConnector>) -> Self {
-        Self { connector, state: Mutex::new(ReopenState::default()) }
+        Self::with_events(connector, RepositoryEventHub::default())
+    }
+
+    pub fn with_events(
+        connector: Arc<dyn RemoteSessionConnector>,
+        events: RepositoryEventHub,
+    ) -> Self {
+        Self { connector, state: Mutex::new(ReopenState::default()), events }
     }
 
     pub fn staged(config: Arc<RemoteTransportConfig>) -> Self {
-        Self::new(Arc::new(StagedConnector::new(config)))
+        let events = RepositoryEventHub::default();
+        Self::with_events(Arc::new(StagedConnector::new(config, events.clone())), events)
+    }
+
+    pub fn events(&self) -> &RepositoryEventHub {
+        &self.events
     }
 
     fn state(&self) -> Result<MutexGuard<'_, ReopenState>> {

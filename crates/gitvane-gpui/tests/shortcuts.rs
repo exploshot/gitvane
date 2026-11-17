@@ -1,8 +1,11 @@
 use gitvane_gpui::shortcuts::{
-    CLOSE_TAB_ID, COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, MOVE_COMMIT_DOWN_ID,
-    MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID, MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_SHORTCUTS_ID,
-    PULL_REPOSITORY_ID, PUSH_REPOSITORY_ID, Platform, REFRESH_REPOSITORY_ID, STAGE_SELECTED_ID,
-    ShortcutRegistry, UNSTAGE_SELECTED_ID, ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID,
+    CLOSE_TAB_ID, COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, ISSUE_OPEN_IN_PROVIDER_ID,
+    ISSUE_START_WORK_ID, MOVE_COMMIT_DOWN_ID, MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID,
+    MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_SETTINGS_ID, OPEN_SHORTCUTS_ID, PULL_REPOSITORY_ID,
+    PUSH_REPOSITORY_ID, Platform, REFRESH_REPOSITORY_ID, REVIEW_NEXT_FILE_ID,
+    REVIEW_PREVIOUS_FILE_ID, SHOW_AGENTS_ID, SHOW_PULL_REQUESTS_ID, SHOW_REPOSITORY_ID,
+    STAGE_SELECTED_ID, ShortcutRegistry, UNSTAGE_SELECTED_ID, ZOOM_IN_ID, ZOOM_OUT_ID,
+    ZOOM_RESET_ID,
 };
 use shared_types::durable::KeyboardSettings;
 
@@ -177,6 +180,10 @@ fn plain_key_actions_are_scoped_outside_text_fields() {
         MOVE_COMMIT_DOWN_ID,
         MOVE_TAB_LEFT_ID,
         MOVE_TAB_RIGHT_ID,
+        REVIEW_NEXT_FILE_ID,
+        REVIEW_PREVIOUS_FILE_ID,
+        ISSUE_START_WORK_ID,
+        ISSUE_OPEN_IN_PROVIDER_ID,
     ];
     expected.sort_unstable();
     let mut scoped = scoped;
@@ -187,7 +194,8 @@ fn plain_key_actions_are_scoped_outside_text_fields() {
 
 #[test]
 fn zoom_actions_are_workspace_chords_without_a_context() {
-    let expected = [(ZOOM_IN_ID, "⌘="), (ZOOM_OUT_ID, "⌘-"), (ZOOM_RESET_ID, "⌘0")];
+    let expected =
+        [(ZOOM_IN_ID, "⌘="), (ZOOM_OUT_ID, "⌘-"), (ZOOM_RESET_ID, "⌘0"), (OPEN_SETTINGS_ID, "⌘,")];
     let registry = ShortcutRegistry::defaults(Platform::Mac);
     let workspace = registry
         .entries()
@@ -283,4 +291,32 @@ fn tab_actions_are_navigation_chords() {
             entry.and_then(|entry| entry.chord.as_ref()).map(|chord| chord.label(Platform::Mac));
         assert_eq!(shown.as_deref(), Some(label), "{id}");
     }
+}
+
+#[test]
+fn navigation_review_and_issue_actions_carry_the_vue_default_chords() {
+    let expected = [
+        (SHOW_REPOSITORY_ID, "Navigation", "⌥2"),
+        (SHOW_PULL_REQUESTS_ID, "Navigation", "⌥3"),
+        (SHOW_AGENTS_ID, "Navigation", "⌥4"),
+        (REVIEW_NEXT_FILE_ID, "Review", "]"),
+        (REVIEW_PREVIOUS_FILE_ID, "Review", "["),
+        (ISSUE_START_WORK_ID, "Issues", "S"),
+        (ISSUE_OPEN_IN_PROVIDER_ID, "Issues", "O"),
+    ];
+    assert!(!expected.is_empty());
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    for (id, group, label) in expected {
+        let entry = registry.entries().iter().find(|entry| entry.id == id);
+        assert!(entry.is_some_and(|entry| entry.group == group), "{id}");
+        let shown =
+            entry.and_then(|entry| entry.chord.as_ref()).map(|chord| chord.label(Platform::Mac));
+        assert_eq!(shown.as_deref(), Some(label), "{id}");
+    }
+    let listed = registry
+        .sections("")
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|row| row.id))
+        .collect::<Vec<_>>();
+    assert_eq!(listed.len(), registry.entries().len());
 }

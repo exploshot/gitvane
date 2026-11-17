@@ -29,7 +29,15 @@ actions!(
         MoveCommitUp,
         MoveCommitDown,
         FocusNext,
-        FocusPrev
+        FocusPrev,
+        OpenSettings,
+        ShowRepository,
+        ShowPullRequests,
+        ShowAgents,
+        ReviewNextFile,
+        ReviewPreviousFile,
+        IssueStartWork,
+        IssueOpenInProvider
     ]
 );
 
@@ -51,10 +59,20 @@ pub const MOVE_TAB_LEFT_ID: &str = "navigation-move-tab-left";
 pub const MOVE_TAB_RIGHT_ID: &str = "navigation-move-tab-right";
 pub const MOVE_COMMIT_UP_ID: &str = "repo-move-commit-up";
 pub const MOVE_COMMIT_DOWN_ID: &str = "repo-move-commit-down";
+pub const OPEN_SETTINGS_ID: &str = "workspace-open-settings";
+pub const SHOW_REPOSITORY_ID: &str = "navigation-show-repository";
+pub const SHOW_PULL_REQUESTS_ID: &str = "navigation-show-pull-requests";
+pub const SHOW_AGENTS_ID: &str = "navigation-show-agents";
+pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
+pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
+pub const ISSUE_START_WORK_ID: &str = "issues-start-work";
+pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 
 pub const APP_SHELL_CONTEXT: &str = "AppShell";
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
 pub const REPOSITORY_CONTEXT: &str = "RepositoryView";
+pub const ISSUES_LIST_CONTEXT: &str = "IssuesList";
+const ISSUES_LIST_SCOPE: &str = "IssuesList && !TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 const FOCUS_TRAVERSAL_CONTEXT: &str = "RepositoryView && !TextField";
 const FOCUS_NEXT_KEYSTROKE: &str = "tab";
@@ -231,7 +249,10 @@ static PALETTE_ALIASES: [Chord; 2] =
 static ZOOM_OUT_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "subtract")];
 static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 
-static SPECS: [ShortcutSpec; 18] = [
+static ISSUE_START_WORK_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "s")];
+static ISSUE_OPEN_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "o")];
+
+static SPECS: [ShortcutSpec; 26] = [
     spec(
         OPEN_COMMAND_PALETTE_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
@@ -276,6 +297,42 @@ static SPECS: [ShortcutSpec; 18] = [
         &NO_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
         action_of::<MoveTabRight>,
+    ),
+    spec(
+        SHOW_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_NAVIGATION,
+        copy::PALETTE_ACTION_REPOSITORY,
+        Chord::fixed(false, true, false, "2"),
+        &NO_ALIASES,
+        None,
+        action_of::<ShowRepository>,
+    ),
+    spec(
+        SHOW_PULL_REQUESTS_ID,
+        copy::SHORTCUT_GROUP_NAVIGATION,
+        copy::PALETTE_ACTION_PULL_REQUESTS,
+        Chord::fixed(false, true, false, "3"),
+        &NO_ALIASES,
+        None,
+        action_of::<ShowPullRequests>,
+    ),
+    spec(
+        SHOW_AGENTS_ID,
+        copy::SHORTCUT_GROUP_NAVIGATION,
+        copy::SHORTCUT_SHOW_AGENTS_LABEL,
+        Chord::fixed(false, true, false, "4"),
+        &NO_ALIASES,
+        None,
+        action_of::<ShowAgents>,
+    ),
+    spec(
+        OPEN_SETTINGS_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::PALETTE_ACTION_SETTINGS,
+        Chord::fixed(true, false, false, ","),
+        &NO_ALIASES,
+        None,
+        action_of::<OpenSettings>,
     ),
     spec(
         OPEN_SHORTCUTS_ID,
@@ -393,6 +450,42 @@ static SPECS: [ShortcutSpec; 18] = [
         &NO_ALIASES,
         None,
         action_of::<RefreshRepositories>,
+    ),
+    spec(
+        REVIEW_NEXT_FILE_ID,
+        copy::SHORTCUT_GROUP_REVIEW,
+        copy::SHORTCUT_REVIEW_NEXT_FILE_LABEL,
+        Chord::fixed(false, false, false, "]"),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<ReviewNextFile>,
+    ),
+    spec(
+        REVIEW_PREVIOUS_FILE_ID,
+        copy::SHORTCUT_GROUP_REVIEW,
+        copy::SHORTCUT_REVIEW_PREVIOUS_FILE_LABEL,
+        Chord::fixed(false, false, false, "["),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<ReviewPreviousFile>,
+    ),
+    spec(
+        ISSUE_START_WORK_ID,
+        copy::SHORTCUT_GROUP_ISSUES,
+        copy::SHORTCUT_ISSUE_START_WORK_LABEL,
+        Chord::fixed(false, false, false, "s"),
+        &ISSUE_START_WORK_ALIASES,
+        Some(ISSUES_LIST_SCOPE),
+        action_of::<IssueStartWork>,
+    ),
+    spec(
+        ISSUE_OPEN_IN_PROVIDER_ID,
+        copy::SHORTCUT_GROUP_ISSUES,
+        copy::SHORTCUT_ISSUE_OPEN_LABEL,
+        Chord::fixed(false, false, false, "o"),
+        &ISSUE_OPEN_ALIASES,
+        Some(ISSUES_LIST_SCOPE),
+        action_of::<IssueOpenInProvider>,
     ),
 ];
 

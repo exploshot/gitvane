@@ -23,16 +23,16 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
-    RemoteHealthBoard, RemoteStep, RepositoryShortcut, RepositoryTarget, ReviewTarget,
-    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceForm,
-    SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus, palette_entries,
-    repository_tab_label, shell_entries, unavailable_line, unavailable_reason,
+    RemoteHealthBoard, RemoteStep, RepositoryShortcut, RepositorySurface, RepositoryTarget,
+    ReviewTarget, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    SourceDialogAction, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus,
+    palette_entries, repository_tab_label, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
-    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, TabBoundsSink, TabPressHandler,
-    TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal, source_dialog,
-    tab_strip,
+    PickHandler, RecoveryHandlers, RecoveryNotice, RepositoryTab, ReviewAction, TabBoundsSink,
+    TabPressHandler, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
+    source_dialog, tab_strip,
 };
 use crate::picker::{directory_options, picked_directories};
 use crate::quit;
@@ -40,9 +40,10 @@ use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, FetchRepository, MoveCommitDown, MoveCommitUp,
-    MoveTabLeft, MoveTabRight, NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenShortcuts,
-    Platform, PullRepository, PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected,
-    TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    MoveTabLeft, MoveTabRight, NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings,
+    OpenShortcuts, Platform, PullRepository, PushRepository, RefreshRepositories, ReviewNextFile,
+    ReviewPreviousFile, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
+    StageSelected, TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -1315,6 +1316,15 @@ impl AppShell {
         }
     }
 
+    fn review_shortcut(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
+        if self.navigation.page() != ShellPage::Review {
+            return;
+        }
+        if let Some(view) = self.review.clone() {
+            view.update(cx, |view, cx| view.handle(action, cx));
+        }
+    }
+
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = !self.palette_open;
         self.palette.clear();
@@ -1767,6 +1777,24 @@ impl Render for AppShell {
                     RepositoryShortcut::MoveCommit(CommitMoveDirection::Older),
                     cx,
                 )
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                this.run_action(PaletteAction::Settings, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowRepository, _, cx| {
+                this.run_action(PaletteAction::Repository, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowPullRequests, _, cx| {
+                this.run_action(PaletteAction::Surface(RepositorySurface::PullRequests), cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &ShowAgents, _, cx| this.select_page(ShellPage::Agents, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ReviewNextFile, _, cx| {
+                this.review_shortcut(ReviewAction::NextFile, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReviewPreviousFile, _, cx| {
+                this.review_shortcut(ReviewAction::PreviousFile, cx)
             }))
             .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))

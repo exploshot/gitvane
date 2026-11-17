@@ -5,7 +5,6 @@ use gitvane_core::issue_intake::{
     IssueCursor, IssueListing, IssueScope, PROVIDER_ISSUE_PREFIX, WORK_BRANCH_PREFIX, key_prefix,
     work_branch_name,
 };
-use gpui::Keystroke;
 use shared_errors::Result;
 use shared_types::provider::{
     ProviderIssue, ProviderIssuePage, ProviderKind, ProviderRepository, ProviderRequestState,
@@ -22,20 +21,6 @@ use crate::copy;
 const BRANCH_START_POINT: &str = "HEAD";
 const HOVER_KEY_SEPARATOR: char = '\u{1f}';
 const PROVIDER_CONTINUATION_PAGE_CAP: usize = 5;
-const START_WORK_KEY: &str = "s";
-const OPEN_IN_PROVIDER_KEY: &str = "o";
-
-pub fn issue_shortcut(keystroke: &Keystroke, index: usize) -> Option<IssuesAction> {
-    let modifiers = &keystroke.modifiers;
-    if modifiers.control || modifiers.alt || modifiers.platform {
-        return None;
-    }
-    match keystroke.key.as_str() {
-        START_WORK_KEY => Some(IssuesAction::StartWork(index)),
-        OPEN_IN_PROVIDER_KEY => Some(IssuesAction::OpenIssue(index)),
-        _ => None,
-    }
-}
 
 pub fn hover_key(connection_id: &str, issue_id: &str) -> String {
     format!("{connection_id}{HOVER_KEY_SEPARATOR}{issue_id}")

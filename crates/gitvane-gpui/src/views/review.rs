@@ -131,7 +131,7 @@ impl ReviewView {
         }
     }
 
-    fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
+    pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
             ReviewAction::Refresh => self.load(cx),

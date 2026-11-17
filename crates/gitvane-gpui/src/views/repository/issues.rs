@@ -20,14 +20,13 @@ use crate::element_ids::{
 };
 use crate::jobs::retry_superseded;
 use crate::model::times::epoch_seconds;
-use crate::model::{
-    CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable, issue_shortcut,
-};
+use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable};
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
     issues_panel,
 };
 use crate::runtime::RuntimeFuture;
+use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
 
 type JiraWritten = (&'static str, fn(&mut IssuesModel));
 
@@ -424,6 +423,13 @@ impl RepositoryView {
         div()
             .id(ISSUES_LIST_ID)
             .track_focus(&self.issues_list_focus)
+            .key_context(ISSUES_LIST_CONTEXT)
+            .on_action(cx.listener(|this, _: &IssueStartWork, _, cx| {
+                this.cursor_issue_action(IssuesAction::StartWork, cx)
+            }))
+            .on_action(cx.listener(|this, _: &IssueOpenInProvider, _, cx| {
+                this.cursor_issue_action(IssuesAction::OpenIssue, cx)
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
@@ -431,6 +437,12 @@ impl RepositoryView {
             .on_key_down(
                 cx.listener(|this, event: &KeyDownEvent, _, cx| this.issues_key(event, cx)),
             )
+    }
+
+    fn cursor_issue_action(&mut self, action: fn(usize) -> IssuesAction, cx: &mut Context<Self>) {
+        if let Some(index) = self.issues.cursor_index() {
+            self.issues_action(action(index), cx);
+        }
     }
 
     fn issues_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -452,16 +464,7 @@ impl RepositoryView {
                 self.issue_card.dismiss();
                 self.issues_action(IssuesAction::CloseDetail, cx);
             }
-            Some(CardKey::Open) => {}
-            None => {
-                let shortcut = self
-                    .issues
-                    .cursor_index()
-                    .and_then(|index| issue_shortcut(&event.keystroke, index));
-                if let Some(action) = shortcut {
-                    self.issues_action(action, cx);
-                }
-            }
+            Some(CardKey::Open) | None => {}
         }
     }
 

@@ -205,9 +205,9 @@ fn enter_dispatches_the_active_entry_and_closes_the_palette() {
     mounted.cx.simulate_input(copy::PALETTE_ACTION_SETTINGS);
     mounted.redraw();
     let entries = mounted.entries();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].key, SETTINGS_ROW_KEY);
-    assert_eq!(entries[0].target, PaletteTarget::Action(PaletteAction::Settings));
+    let actions = entries.iter().filter(|entry| entry.key == SETTINGS_ROW_KEY).collect::<Vec<_>>();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].target, PaletteTarget::Action(PaletteAction::Settings));
     mounted.press("enter");
     assert!(!mounted.palette_open());
     assert_eq!(mounted.message_count(), 1);

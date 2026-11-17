@@ -627,7 +627,7 @@ impl RepositoryView {
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
-                self.mark_unavailable(reason);
+                self.mark_unavailable(reason, cx);
                 cx.notify();
                 return;
             }
@@ -977,13 +977,14 @@ impl RepositoryView {
         )
     }
 
-    fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
+    fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason, cx: &mut Context<Self>) {
         self.selection_checks.cancel();
         self.close_panels();
         self.close_subviews();
         self.subview = RepositorySubview::History;
         self.working.mark_unavailable(reason);
         self.state = RepositoryState::Unavailable(reason);
+        self.refresh_coupling(cx);
     }
 
     fn apply_watch_start_failure(
@@ -993,14 +994,14 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = self.loads.watch_unavailable(generation, effect) {
-            self.mark_unavailable(reason);
+            self.mark_unavailable(reason, cx);
             cx.notify();
         }
     }
 
     fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
         if let Some(reason) = event.unavailable_reason {
-            self.mark_unavailable(reason);
+            self.mark_unavailable(reason, cx);
             cx.notify();
         } else if let Some(detail) = event.error {
             self.messages.update(cx, |messages, cx| {
@@ -3844,6 +3845,7 @@ impl RepositoryView {
         }
         self.close_panels();
         self.close_subviews();
+        self.refresh_coupling(cx);
         self.dependencies_mut(DiffSlot::History).dismiss_detail();
         self.subview = subview;
         match subview {

@@ -139,7 +139,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = command_unavailable(error) {
-            self.mark_unavailable(reason);
+            self.mark_unavailable(reason, cx);
         }
         if !is_superseded(error) {
             let detail = match remote {

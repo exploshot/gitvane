@@ -285,7 +285,7 @@ pub struct RepositoryView {
     diff_height: f32,
     diff_height_saved: f32,
     diff_pane_touched: bool,
-    diff_pane_save: Rc<RefCell<WriteQueue<diff_pane::DiffPaneWrite>>>,
+    diff_pane_save: Rc<RefCell<WriteQueue<(u32, bool)>>>,
     pin_save: Rc<RefCell<WriteQueue<Option<String>>>>,
     diff_close_focus: FocusHandle,
     preview: DiffModel,

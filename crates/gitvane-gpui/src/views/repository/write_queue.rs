@@ -17,35 +17,23 @@ impl<T> Default for WriteQueue<T> {
     }
 }
 
-impl<T> WriteQueue<T> {
-    pub(super) fn submit(&mut self, write: T) -> Option<T> {
-        if self.running {
-            self.pending = Some(write);
-            return None;
-        }
-        self.running = true;
-        Some(write)
-    }
-
-    pub(super) fn next(&mut self) -> Option<T> {
-        let next = self.pending.take();
-        self.running = next.is_some();
-        next
-    }
-
+impl<T: 'static> WriteQueue<T> {
     pub(super) fn spawn<V: 'static>(
         queue: &Rc<RefCell<Self>>,
-        write: T,
+        mut write: T,
         failure: &'static str,
         messages: Entity<MessageCentre>,
         save: impl Fn(T) -> RuntimeFuture<()> + 'static,
         cx: &mut Context<V>,
-    ) where
-        T: 'static,
-    {
-        let Some(mut write) = queue.borrow_mut().submit(write) else {
-            return;
-        };
+    ) {
+        {
+            let mut state = queue.borrow_mut();
+            if state.running {
+                state.pending = Some(write);
+                return;
+            }
+            state.running = true;
+        }
         let queue = Rc::clone(queue);
         cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
             loop {
@@ -54,11 +42,12 @@ impl<T> WriteQueue<T> {
                         messages.push(failure, Some(error.to_string()), cx)
                     });
                 }
-                let next = queue.borrow_mut().next();
-                match next {
-                    Some(next) => write = next,
-                    None => return,
-                }
+                let mut state = queue.borrow_mut();
+                let Some(next) = state.pending.take() else {
+                    state.running = false;
+                    return;
+                };
+                write = next;
             }
         })
         .detach();

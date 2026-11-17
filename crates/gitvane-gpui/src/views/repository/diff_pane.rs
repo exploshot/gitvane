@@ -5,12 +5,6 @@ use crate::copy;
 use crate::model::CentreTab;
 use crate::theme;
 
-#[derive(Clone, Copy)]
-pub(super) struct DiffPaneWrite {
-    height: u32,
-    closed: bool,
-}
-
 impl RepositoryView {
     pub(super) fn restore_diff_pane(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.pane_layout(self.path.clone());
@@ -39,16 +33,14 @@ impl RepositoryView {
 
     pub(super) fn persist_diff_pane(&mut self, cx: &mut Context<Self>) {
         self.diff_height_saved = self.diff_height;
-        let write =
-            DiffPaneWrite { height: self.diff_height.round() as u32, closed: self.diff_closed };
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         WriteQueue::spawn(
             &self.diff_pane_save,
-            write,
+            (self.diff_height.round() as u32, self.diff_closed),
             copy::PANE_LAYOUT_SAVE_FAILED,
             self.messages.clone(),
-            move |write| runtime.set_diff_pane(path.clone(), write.height, write.closed),
+            move |(height, closed)| runtime.set_diff_pane(path.clone(), height, closed),
             cx,
         );
     }

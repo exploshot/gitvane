@@ -2,12 +2,12 @@ use gpui::{Keystroke, Pixels, Point, SharedString};
 use shared_types::CommitNode;
 
 use crate::copy;
+use crate::element_ids::KEY_SPACE;
 use crate::model::GraphRefView;
 use crate::model::detail::initials;
 use crate::model::times::relative_long;
 use crate::theme;
 
-const ROW_SELECT_SPACE_KEY: &str = "space";
 const ROW_FOCUS_REFS_KEY: &str = "right";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +45,7 @@ impl CardKey {
 
     pub fn of_row(keystroke: &Keystroke) -> Option<Self> {
         Self::of(keystroke)
-            .or_else(|| Self::unmodified(keystroke, ROW_SELECT_SPACE_KEY).then_some(Self::Select))
+            .or_else(|| Self::unmodified(keystroke, KEY_SPACE).then_some(Self::Select))
     }
 
     pub fn focuses_refs(keystroke: &Keystroke) -> bool {

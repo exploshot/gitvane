@@ -101,7 +101,7 @@ impl RepositoryView {
     }
 
     pub(super) fn ref_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let Some(sha) = self.graph_menu.clone().filter(|_| self.graph_menu_pinned) else {
+        let Some(sha) = self.graph_menu.as_ref().filter(|_| self.graph_menu_pinned).cloned() else {
             return false;
         };
         let step = match event.keystroke.key.as_str() {

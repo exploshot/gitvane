@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, Rgba, SharedString, div, px, rgb};
+use gpui::{Div, FontWeight, Rgba, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, icon_sized};
+use crate::atoms::{IconName, IconSize, icon_sized, status_dot, text_tooltip};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,4 +73,12 @@ pub fn icon_badge(name: IconName, label: impl Into<SharedString>, tone: BadgeTon
         .gap_1()
         .child(icon_sized(name, IconSize::Chip, tone.color()))
         .child(div().min_w_0().truncate().child(label.into()))
+}
+
+pub fn health_dot(tone: BadgeTone, label: &'static str, selector: String) -> Stateful<Div> {
+    status_dot(tone.color())
+        .flex_none()
+        .id(selector.clone())
+        .debug_selector(move || selector.clone())
+        .tooltip(text_tooltip(label))
 }

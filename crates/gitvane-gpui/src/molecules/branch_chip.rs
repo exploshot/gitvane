@@ -6,10 +6,15 @@ use crate::element_ids::FOOTER_BRANCH_SELECTOR;
 use crate::theme;
 
 pub fn branch_chip(name: impl Into<SharedString>) -> Stateful<gpui::Div> {
+    identified_branch_chip(FOOTER_BRANCH_SELECTOR.to_owned(), name)
+}
+
+pub fn identified_branch_chip(id: String, name: impl Into<SharedString>) -> Stateful<gpui::Div> {
     let name = name.into();
+    let selector = id.clone();
     div()
-        .id(FOOTER_BRANCH_SELECTOR)
-        .debug_selector(|| FOOTER_BRANCH_SELECTOR.to_owned())
+        .id(id)
+        .debug_selector(move || selector)
         .flex()
         .items_center()
         .min_w_0()

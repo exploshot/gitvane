@@ -1,9 +1,12 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb,
+};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, SurfaceVariant, action_button, action_click, badge, compact_tab,
-    lane_canvas, muted_text, pressable, section_title, surface, text_action,
+    ActionHandler, BadgeTone, IconName, IconSize, SurfaceVariant, action_button, action_click,
+    badge, compact_tab, icon_sized, lane_canvas, muted_text, pressable, section_title, surface,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,24 +27,24 @@ use crate::element_ids::{
     STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR,
     STACK_UPSTREAM_STACK_ID, STACK_WALK_NEXT_ID, STACK_WALK_POSITION_SELECTOR,
     STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id, stack_candidate_action_id,
-    stack_candidate_id, stack_chip_id, stack_clean_up_action_id, stack_clean_up_id,
-    stack_commit_action_id, stack_commit_id, stack_import_action_id, stack_import_id,
-    stack_import_review_action_id, stack_import_review_id, stack_inspector_field_id, stack_mode_id,
-    stack_operation_action_id, stack_operation_id, stack_pause_action_id,
-    stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id, stack_rejected_action_id,
-    stack_rejected_id, stack_restore_action_id, stack_restore_branches_action_id,
-    stack_restore_branches_id, stack_restore_id, stack_step_action_id, stack_step_id,
-    stack_table_cell_id, stack_table_row_id,
+    stack_candidate_chip_id, stack_candidate_id, stack_chip_id, stack_clean_up_action_id,
+    stack_clean_up_id, stack_commit_action_id, stack_commit_id, stack_import_action_id,
+    stack_import_id, stack_import_review_action_id, stack_import_review_id,
+    stack_inspector_field_id, stack_mode_id, stack_operation_action_id, stack_operation_id,
+    stack_pause_action_id, stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id,
+    stack_rejected_action_id, stack_rejected_id, stack_restore_action_id,
+    stack_restore_branches_action_id, stack_restore_branches_id, stack_restore_id,
+    stack_step_action_id, stack_step_id, stack_table_cell_id, stack_table_row_id,
 };
 use crate::model::{
-    ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
-    StackEmpty, StackEntry, StackField, StackFormKind, StackInspector, StackMode, StackModeTab,
-    StackPreviewGraph, StackRestoreRow, StackSections, StackSelect, StackTableRow, StackTitle,
-    StackTrunkRow, StackUpstreamNotice,
+    ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCandidateRow, StackCard,
+    StackChip, StackEmpty, StackEntry, StackField, StackFormKind, StackInspector, StackMode,
+    StackModeTab, StackPreviewGraph, StackRestoreRow, StackSections, StackSelect, StackTableRow,
+    StackTitle, StackTrunkRow, StackUpstreamNotice,
 };
 use crate::molecules::{
-    SelectState, action_row, empty_state, grow_cell, inspector_field_row, name_column, select_row,
-    stack_card, stack_grid,
+    SelectState, action_row, action_row_with_label, empty_state, grow_cell, identified_branch_chip,
+    inspector_field_row, name_column, select_row, stack_card, stack_grid,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -98,6 +101,44 @@ fn section(
                 &entry.detail,
                 &entry.actions,
                 |label| action_id(index, label),
+                on_action,
+                false,
+            )
+        }),
+    ))
+}
+
+fn candidate_chain(index: usize, branches: &[String]) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .gap_1()
+        .children(branches.iter().enumerate().flat_map(|(position, branch)| {
+            let separator = (position > 0).then(|| {
+                icon_sized(IconName::ChevronRight, IconSize::Tiny, theme::palette().text_muted)
+                    .into_any_element()
+            });
+            separator.into_iter().chain(std::iter::once(
+                identified_branch_chip(stack_candidate_chip_id(index, position), branch.clone())
+                    .into_any_element(),
+            ))
+        }))
+        .into_any_element()
+}
+
+fn candidate_section(rows: &[StackCandidateRow], on_action: &StackHandler) -> Option<Div> {
+    if rows.is_empty() {
+        return None;
+    }
+    Some(div().flex().flex_col().gap_1().child(section_title(copy::STACK_CANDIDATES)).children(
+        rows.iter().enumerate().map(|(index, row)| {
+            action_row_with_label(
+                stack_candidate_id(index),
+                candidate_chain(index, &row.branches),
+                &row.detail,
+                &row.actions,
+                |label| stack_candidate_action_id(index, label),
                 on_action,
                 false,
             )
@@ -678,13 +719,7 @@ fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stateful
             copy::STACK_PROVIDER_ACTIONS_TITLE,
             lines_block(STACK_SUBMISSION_ACTIONS_SELECTOR, &sections.submission_actions),
         ))
-        .children(section(
-            copy::STACK_CANDIDATES,
-            &sections.candidates,
-            stack_candidate_id,
-            stack_candidate_action_id,
-            on_action,
-        ))
+        .children(candidate_section(&sections.candidates, on_action))
         .children(section(
             copy::STACK_IMPORTS,
             &sections.imports,

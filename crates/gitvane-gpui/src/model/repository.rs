@@ -316,6 +316,10 @@ impl RepositoryData {
         id.strip_prefix(SUBMODULE_ID_PREFIX)
     }
 
+    pub fn subtree_id_prefix<'a>(&self, id: &'a str) -> Option<&'a str> {
+        id.strip_prefix(SUBTREE_ID_PREFIX)
+    }
+
     pub fn submodule_index(&self, id: &str) -> Option<usize> {
         let path = self.submodule_id_path(id)?;
         self.submodules.listed()?.entries.iter().position(|entry| entry.path == path)

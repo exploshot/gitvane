@@ -53,6 +53,7 @@ pub enum StackAction {
     Abort(usize),
     SelectPause(usize),
     OpenResolver,
+    ResolveBranch(usize),
     Restore(usize),
     Recover(usize),
     Adopt(usize),
@@ -303,6 +304,13 @@ pub struct StackEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackCandidateRow {
+    pub branches: Vec<String>,
+    pub detail: String,
+    pub actions: Vec<(StackAction, &'static str)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackRestoreRow {
     pub label: String,
     pub count: String,
@@ -460,7 +468,7 @@ pub struct StackSections {
     pub pause_detail: Vec<StackEntry>,
     pub steps: Vec<StackEntry>,
     pub clean_up: Vec<StackEntry>,
-    pub candidates: Vec<StackEntry>,
+    pub candidates: Vec<StackCandidateRow>,
     pub rejected: Vec<StackEntry>,
     pub imports: Vec<StackEntry>,
     pub import_review: Vec<StackEntry>,
@@ -597,9 +605,13 @@ fn notice_entry(label: String, action: (StackAction, &'static str)) -> StackEntr
     StackEntry { label, detail: String::new(), actions: vec![action] }
 }
 
-fn candidate_entry(index: usize, candidate: &shared_types::StackDiscoveryCandidate) -> StackEntry {
-    let chain: Vec<&str> = std::iter::once(candidate.stack.trunk_branch.as_str())
+fn candidate_row(
+    index: usize,
+    candidate: &shared_types::StackDiscoveryCandidate,
+) -> StackCandidateRow {
+    let branches: Vec<String> = std::iter::once(candidate.stack.trunk_branch.as_str())
         .chain(candidate.stack.nodes.iter().map(|node| node.branch_name.as_str()))
+        .map(str::to_owned)
         .collect();
     let overlaps: Vec<&str> =
         candidate.overlapping_stack_ids.iter().map(|id| id.as_str()).collect();
@@ -613,7 +625,7 @@ fn candidate_entry(index: usize, candidate: &shared_types::StackDiscoveryCandida
             },
         ),
     };
-    StackEntry { label: chain.join(copy::STACK_CHAIN_SEPARATOR), detail, actions }
+    StackCandidateRow { branches, detail, actions }
 }
 
 fn stack_title(stack: &Stack) -> String {
@@ -1656,6 +1668,11 @@ pub(super) fn paused_pauses(operation: &StackOperation) -> &[StackPause] {
     }
 }
 
+fn pause_worktree(pause: &StackPause) -> Result<PathBuf, StackRefusal> {
+    let path = PathBuf::from(&pause.worktree_path);
+    path.is_absolute().then_some(path).ok_or(StackRefusal::NoWorktree)
+}
+
 fn paused_branch(operation: &StackOperation, choice: Option<&(String, String)>) -> Option<String> {
     selected_pause(operation, choice).map(|pause| pause.branch_name.clone())
 }
@@ -1757,8 +1774,21 @@ impl StackModel {
         let operation = self.latest_paused(data).ok_or(StackRefusal::NoPause)?;
         let pause =
             selected_pause(operation, self.pause_choice.as_ref()).ok_or(StackRefusal::NoPause)?;
-        let path = PathBuf::from(&pause.worktree_path);
-        path.is_absolute().then_some(path).ok_or(StackRefusal::NoWorktree)
+        pause_worktree(pause)
+    }
+
+    pub fn resolve_branch(&mut self, index: usize) -> Result<PathBuf, StackRefusal> {
+        let branch = self.node(index)?.branch_name.clone();
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        let operation = self.latest_paused(data).ok_or(StackRefusal::NoPause)?;
+        let pause = paused_pauses(operation)
+            .iter()
+            .find(|pause| pause.branch_name == branch)
+            .ok_or(StackRefusal::NoPause)?;
+        let path = pause_worktree(pause)?;
+        let operation_id = operation.id.as_str().to_owned();
+        self.pause_choice = Some((operation_id, branch));
+        Ok(path)
     }
 
     pub fn take_failures(&mut self) -> Vec<String> {
@@ -2233,7 +2263,7 @@ impl StackModel {
                 .candidates
                 .iter()
                 .enumerate()
-                .map(|(index, candidate)| candidate_entry(index, candidate))
+                .map(|(index, candidate)| candidate_row(index, candidate))
                 .collect(),
             rejected: data
                 .listing
@@ -2482,6 +2512,15 @@ impl StackModel {
                 let mut actions = Vec::new();
                 if !checked_out {
                     actions.push((StackAction::Checkout(index), copy::STACK_ACTION_CHECKOUT));
+                }
+                let resolvable = matches!(outcome, Some(StackNodeOutcome::Conflicted))
+                    && self.latest_paused(data).is_some_and(|operation| {
+                        paused_pauses(operation)
+                            .iter()
+                            .any(|pause| pause.branch_name == node.branch_name)
+                    });
+                if resolvable {
+                    actions.push((StackAction::ResolveBranch(index), copy::STACK_ACTION_RESOLVE));
                 }
                 if matches!(outcome, Some(StackNodeOutcome::ParentMerged { .. })) {
                     actions.push((StackAction::CheckUpstream, copy::STACK_ACTION_REVIEW_MERGE));

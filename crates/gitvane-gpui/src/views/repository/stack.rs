@@ -161,6 +161,10 @@ impl RepositoryView {
                 Ok(path) => self.open_conflicts(ConflictScope::Worktree(path), cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
+            StackAction::ResolveBranch(index) => match self.stack.resolve_branch(index) {
+                Ok(path) => self.open_conflicts(ConflictScope::Worktree(path), cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             StackAction::Restore(index) => {
                 if let Err(refusal) = self.stack.request_restore(index) {
                     self.refuse_management(refusal.line(), cx);

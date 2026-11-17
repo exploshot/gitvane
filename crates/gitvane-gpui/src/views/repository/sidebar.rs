@@ -3,12 +3,15 @@ use std::rc::Rc;
 use gpui::{App, Context, Pixels, Point};
 
 use super::{RepositoryState, RepositoryView};
-use crate::model::ManagementAction;
-use crate::organisms::{FetchRemote, OpenHeaderMenu, SectionActionHandler, ToggleFolder};
+use crate::model::{ManagementAction, ManagementRefusal};
+use crate::organisms::{
+    FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, ToggleFolder,
+};
 
 pub(super) struct SidebarHandlers {
     pub toggle_folder: ToggleFolder,
     pub fetch_remote: FetchRemote,
+    pub row_action: RowAction,
     pub fetch_all: Rc<dyn Fn(&mut App)>,
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,
@@ -28,6 +31,12 @@ impl RepositoryView {
                 let entity = entity.clone();
                 move |remote: &str, cx: &mut App| {
                     entity.update(cx, |view, cx| view.fetch_remotes(vec![remote.to_owned()], cx))
+                }
+            }),
+            row_action: Rc::new({
+                let entity = entity.clone();
+                move |row: &str, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.pull_subtree_row(row, cx))
                 }
             }),
             fetch_all: Rc::new({
@@ -52,6 +61,20 @@ impl RepositoryView {
                 !data.remotes.is_empty() && self.commands.running().is_none()
             }
             _ => false,
+        }
+    }
+
+    fn pull_subtree_row(&mut self, row: &str, cx: &mut Context<Self>) {
+        let index = match &self.state {
+            RepositoryState::Ready(data) => data
+                .subtree_id_prefix(row)
+                .ok_or(ManagementRefusal::SubtreeIndex)
+                .and_then(|prefix| self.management.subtree_index(prefix)),
+            _ => Err(ManagementRefusal::SubtreeIndex),
+        };
+        match index {
+            Ok(index) => self.management_action(ManagementAction::PullSubtree(index), cx),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
     }
 

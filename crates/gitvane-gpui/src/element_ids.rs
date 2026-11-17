@@ -1625,6 +1625,9 @@ pub fn stack_row_id(index: usize) -> String {
 pub fn stack_chip_id(branch: usize, chip: usize) -> String {
     format!("{STACK_BRANCH_PREFIX}{branch}-chip-{chip}")
 }
+pub fn stack_candidate_chip_id(candidate: usize, chip: usize) -> String {
+    format!("{STACK_CANDIDATE_PREFIX}{candidate}-chip-{chip}")
+}
 pub fn stack_commit_id(branch: usize, commit: usize) -> String {
     format!("{STACK_COMMIT_PREFIX}{branch}-{commit}")
 }
@@ -1802,6 +1805,7 @@ pub fn commit_card_ref_selector(id: &str) -> String {
 }
 const REF_FOLDER_PREFIX: &str = "ref-folder-";
 const REMOTE_FETCH_PREFIX: &str = "remote-fetch-";
+const SUBTREE_PULL_PREFIX: &str = "subtree-pull-";
 pub const SIDEBAR_FETCH_ALL_ID: &str = "sidebar-fetch-all";
 pub const SIDEBAR_MORE_ID: &str = "sidebar-more";
 pub const SIDEBAR_NAME_ID: &str = "sidebar-name";
@@ -1817,6 +1821,12 @@ pub fn ref_folder_id(key: &str) -> SharedString {
 }
 pub fn remote_fetch_selector(remote: &str) -> String {
     format!("{REMOTE_FETCH_PREFIX}{remote}")
+}
+pub fn subtree_pull_selector(row: &str) -> String {
+    format!("{SUBTREE_PULL_PREFIX}{row}")
+}
+pub fn subtree_pull_id(row: &str) -> SharedString {
+    SharedString::from(subtree_pull_selector(row))
 }
 pub fn remote_fetch_id(remote: &str) -> SharedString {
     SharedString::from(remote_fetch_selector(remote))

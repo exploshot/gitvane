@@ -1384,7 +1384,7 @@ impl ManagementModel {
         }
     }
 
-    fn subtree_index(&self, prefix: &str) -> Result<usize, ManagementRefusal> {
+    pub fn subtree_index(&self, prefix: &str) -> Result<usize, ManagementRefusal> {
         self.subtrees
             .as_ref()
             .and_then(Listing::listed)

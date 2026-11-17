@@ -11,13 +11,14 @@ use crate::element_ids::{
     SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
 };
 use crate::model::{
-    HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowView, RefSection,
-    RefSectionKind, SectionStates, SplitLayout, fold_rows, folder_scope, sticky_section,
+    HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowKind, RefRowView,
+    RefSection, RefSectionKind, SectionStates, SplitLayout, fold_rows, folder_scope,
+    sticky_section,
 };
 use crate::molecules::{
     ContextRequest, HeaderButton, SectionAction, SidebarHeader, empty_state, group_heading,
     head_chip, ref_folder_row, ref_row, remote_fetch_button, section_header, sidebar_header,
-    sidebar_rail,
+    sidebar_rail, subtree_pull_button,
 };
 use crate::theme;
 
@@ -26,6 +27,7 @@ pub type ToggleSidebar = Rc<dyn Fn(&mut App)>;
 pub type ToggleSection = Rc<dyn Fn(RefSectionKind, &mut App)>;
 pub type ToggleFolder = Rc<dyn Fn(&str, &mut App)>;
 pub type FetchRemote = Rc<dyn Fn(&str, &mut App)>;
+pub type RowAction = Rc<dyn Fn(&str, &mut App)>;
 pub type SectionActionHandler = Rc<dyn Fn(ManagementAction, &mut App)>;
 pub type OpenHeaderMenu = Rc<dyn Fn(Point<Pixels>, &mut App)>;
 
@@ -42,13 +44,24 @@ fn leaf_row(
     let handler = Rc::clone(&actions.select);
     let request = Rc::clone(&actions.context);
     let (id, context_id) = (row.id.clone(), row.id.clone());
-    div().pl(px(theme::REF_ROW_INDENT_PX * depth as f32)).child(ref_row(
+    let ref_row = ref_row(
         row,
         selected == Some(row.id.as_str()),
         indented,
         move |_, _, cx| handler(&id, cx),
         move |event, _, cx| request(&context_id, event.position, cx),
-    ))
+    );
+    let pull = (row.kind == RefRowKind::Subtree).then(|| {
+        let act = Rc::clone(&actions.row_action);
+        let target = row.id.clone();
+        subtree_pull_button(&row.id, move |_, _, cx| act(&target, cx))
+    });
+    div()
+        .pl(px(theme::REF_ROW_INDENT_PX * depth as f32))
+        .flex()
+        .items_center()
+        .child(div().flex_1().min_w_0().child(ref_row))
+        .children(pull)
 }
 
 fn heading_row(
@@ -193,6 +206,7 @@ pub struct SidebarActions {
     pub toggle_section: ToggleSection,
     pub toggle_folder: ToggleFolder,
     pub fetch_remote: FetchRemote,
+    pub row_action: RowAction,
     pub fetch_all: ToggleSidebar,
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,

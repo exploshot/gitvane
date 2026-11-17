@@ -4,7 +4,8 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 use crate::atoms::{IconName, IconSize, count_badge, icon_sized, pressable, text_tooltip};
 use crate::copy;
 use crate::element_ids::{
-    ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector,
+    ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector, subtree_pull_id,
+    subtree_pull_selector,
 };
 use crate::model::RefFolder;
 use crate::theme;
@@ -55,6 +56,29 @@ pub fn remote_fetch_button(
     )
     .debug_selector(move || selector)
     .tooltip(text_tooltip(copy::sidebar_fetch_remote(remote)))
+    .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)))
+}
+
+pub fn subtree_pull_button(
+    row: &str,
+    on_pull: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let selector = subtree_pull_selector(row);
+    pressable(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(theme::SIDEBAR_ACTION_PX))
+            .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
+            .child(icon_sized(IconName::Download, IconSize::Nav, theme::palette().text_secondary)),
+        subtree_pull_id(row),
+        true,
+        on_pull,
+    )
+    .debug_selector(move || selector)
+    .tooltip(text_tooltip(copy::SUBTREE_PULL))
     .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)))
 }
 

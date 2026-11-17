@@ -64,11 +64,11 @@ mod window_controls;
 mod window_frame;
 mod workspace_tab;
 
-pub use action_row::action_row;
+pub use action_row::{action_row, action_row_with_label};
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;
-pub use branch_chip::branch_chip;
+pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_table, ci_slow_table, ci_trend_table};
@@ -119,7 +119,7 @@ pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_detail::pull_request_detail;
 pub use pull_request_row::{author_chip, pull_request_row};
 pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
-pub use ref_group_rows::{group_heading, ref_folder_row, remote_fetch_button};
+pub use ref_group_rows::{group_heading, ref_folder_row, remote_fetch_button, subtree_pull_button};
 pub use ref_menu_row::{ref_menu_row, ref_menu_title};
 pub use ref_row::{ref_row, ref_row_highlighted};
 pub use row_columns::{

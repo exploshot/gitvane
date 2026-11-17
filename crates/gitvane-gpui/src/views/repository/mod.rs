@@ -4166,6 +4166,7 @@ impl RepositoryView {
             }),
             toggle_folder: handlers.toggle_folder,
             fetch_remote: handlers.fetch_remote,
+            row_action: handlers.row_action,
             fetch_all: handlers.fetch_all,
             open_menu: handlers.open_menu,
             section_action: handlers.section_action,

@@ -436,3 +436,14 @@ fn toolbar_enablement_follows_readiness_and_the_running_command() {
     assert!(ToolbarAction::Commit.enabled(ready));
     assert!(ToolbarMenu::Network.enabled(ready));
 }
+
+#[test]
+fn toolbar_delete_branch_choice_starts_the_delete_flow_not_the_form() {
+    let items = ToolbarMenu::Branch.items();
+    let delete: Vec<_> =
+        items.iter().filter(|item| item.slug == element_ids::SLUG_MENU_DELETE_BRANCH).collect();
+    assert_eq!(delete.len(), 1);
+    assert_eq!(delete[0].choice, MenuChoice::DeleteBranch);
+    let forms = items.iter().filter(|item| item.choice == MenuChoice::BranchForm).count();
+    assert_eq!(forms, 1);
+}

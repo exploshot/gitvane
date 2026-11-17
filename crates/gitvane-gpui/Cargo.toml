@@ -243,6 +243,10 @@ name = "diff_close"
 path = "tests/diff_close.rs"
 
 [[test]]
+name = "diff_pane_expansion"
+path = "tests/diff_pane_expansion.rs"
+
+[[test]]
 name = "surface_exclusivity"
 path = "tests/surface_exclusivity.rs"
 

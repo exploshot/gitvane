@@ -54,19 +54,19 @@ use crate::model::{
     CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment,
     CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect,
-    DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection,
-    FileLocation, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel, GraphRefAction,
-    GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel, HistoryReorder,
-    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuePill,
-    IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel,
-    LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PageEffect, PageRequest,
-    PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
+    DetailModel, DiffEffect, DiffLayout, DiffModel, DiffPane, DiffStatus, DiscardTarget,
+    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel,
+    GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
+    HistoryReorder, HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode,
+    IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
+    LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
+    MenuChoice, MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PageEffect,
+    PageRequest, PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind,
+    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, SectionStates,
+    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
     WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
     WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
     commit_prefix, remote_host_label, reorder_block, row_scroll_offset_px, short_oid,
@@ -297,8 +297,7 @@ pub struct RepositoryView {
     preview: DiffModel,
     preview_scroll: ScrollHandle,
     preview_close_focus: FocusHandle,
-    diff_focused: bool,
-    diff_closed: bool,
+    diff_pane: DiffPane,
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
@@ -489,8 +488,7 @@ impl RepositoryView {
             preview: DiffModel::default(),
             preview_scroll: ScrollHandle::new(),
             preview_close_focus: cx.focus_handle().tab_stop(true),
-            diff_focused: false,
-            diff_closed: false,
+            diff_pane: DiffPane::default(),
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
@@ -934,6 +932,9 @@ impl RepositoryView {
             cx.notify();
         } else if self.code_search.is_open() {
             self.code_search.close();
+            cx.notify();
+        } else if self.diff_pane.collapse() {
+            self.drag = None;
             cx.notify();
         } else {
             return false;
@@ -2301,6 +2302,7 @@ impl RepositoryView {
                     MenuChoice::Operation(action) => self.operation_action(action, cx),
                     MenuChoice::Command(action) => self.command_action(action, cx),
                     MenuChoice::BranchForm => self.toggle_branch_form(cx),
+                    MenuChoice::DeleteBranch => self.delete_toolbar_branch(cx),
                     MenuChoice::CompareWithCurrent => self.compare_with_current(cx),
                 }
             }
@@ -3639,7 +3641,7 @@ impl RepositoryView {
                 scroll: &self.diff_scroll,
                 hunk_action: hunk_action.as_ref(),
                 line_action: line_action.as_ref(),
-                focused: self.diff_focused,
+                focused: self.diff_pane.is_expanded(),
                 on_focus: &on_focus,
                 on_close: &on_close,
                 close_focus: &self.diff_close_focus,
@@ -3710,7 +3712,7 @@ impl RepositoryView {
     }
 
     fn toggle_focus(&mut self, cx: &mut Context<Self>) {
-        self.diff_focused = !self.diff_focused;
+        self.diff_pane.toggle_expanded();
         self.drag = None;
         cx.notify();
     }
@@ -4448,9 +4450,10 @@ impl RepositoryView {
         );
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
-        let dock = if self.diff_closed {
+        let expanded = self.diff_pane.is_expanded();
+        let dock = if self.diff_pane.is_closed() {
             DiffDock::Closed
-        } else if self.diff_focused {
+        } else if expanded {
             DiffDock::Focused
         } else {
             DiffDock::Docked(self.diff_height)
@@ -4458,10 +4461,11 @@ impl RepositoryView {
         let centre = self.workbench(bar, body, dock, window, cx);
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
+        let layout = div().flex().flex_1().min_h_0();
+        if expanded {
+            return layout.child(centre);
+        }
+        layout
             .child(sidebar)
             .child(split_gutter(handle))
             .child(centre)

@@ -178,6 +178,7 @@ pub enum MenuChoice {
     Operation(OperationAction),
     Command(CommandAction),
     BranchForm,
+    DeleteBranch,
     CompareWithCurrent,
 }
 
@@ -255,7 +256,7 @@ impl ToolbarMenu {
                     ..MenuItem::new(
                         element_ids::SLUG_MENU_DELETE_BRANCH,
                         copy::MENU_DELETE_BRANCH,
-                        MenuChoice::BranchForm,
+                        MenuChoice::DeleteBranch,
                     )
                 },
             ],

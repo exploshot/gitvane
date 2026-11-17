@@ -17,6 +17,7 @@ mod dependency_tokens;
 mod detail;
 mod diff;
 mod diff_context;
+mod diff_pane;
 mod diff_syntax;
 mod engine;
 mod file_tree;
@@ -139,6 +140,7 @@ pub use diff::{
     flatten, image_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
+pub use diff_pane::DiffPane;
 pub use diff_syntax::{
     Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
     syntax_ranges, text_runs, word_emphasis,

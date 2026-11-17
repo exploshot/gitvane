@@ -6,7 +6,7 @@ use gitvane_core::repository_pull_requests::{
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CiInsightsBody, PullRequestStateFilter, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, ci_unavailable_line, sync_outcome,
+    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, ci_unavailable_line, sync_outcome,
 };
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderRepository;
@@ -37,6 +37,7 @@ const OBSERVED_HEADS: u32 = 4;
 const FLAKE_PERCENT: u32 = 25;
 const EXPECTED_ROWS: usize = 2;
 const FIRST_KEY: u64 = 7;
+const NEXT_PAGE_BASE: i32 = 100;
 const REJECTED_NUMBERS: [i32; 2] = [0, -3];
 
 fn next_not_linked(reason: NotLinkedReason) -> Option<NotLinkedReason> {
@@ -386,4 +387,32 @@ fn load_more_rejects_a_page_that_is_not_the_next_one() {
     };
     assert_eq!(view.rows.len(), EXPECTED_ROWS);
     assert!(!view.paging);
+}
+
+#[test]
+fn a_search_walks_further_pages_up_to_the_budget() {
+    let mut model = RepositoryPullRequestsModel::default();
+    let RepositoryPullRequests::Linked(mut full) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    full.page.limit = EXPECTED_ROWS as u32;
+    load(&mut model, &RepositoryPullRequests::Linked(full.clone()));
+    assert!(model.begin_search_walk().is_none());
+    model.set_query("change".to_owned());
+    let mut walked = 0_u32;
+    while let Some((generation, _, page)) = model.begin_search_walk() {
+        let mut next = full.page.clone();
+        next.page = page;
+        let base = NEXT_PAGE_BASE + i32::try_from(page).expect("page fits") * 10;
+        next.items =
+            (0..EXPECTED_ROWS as i32).map(|offset| pull_request(base + offset, false)).collect();
+        model.apply_page(generation, &next, NOW).expect("page applies");
+        walked += 1;
+    }
+    assert!(walked > 0);
+    assert_eq!(walked, SEARCH_WALK_MAX_PAGES);
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    assert_eq!(view.rows.len(), EXPECTED_ROWS * (walked as usize + 1));
 }

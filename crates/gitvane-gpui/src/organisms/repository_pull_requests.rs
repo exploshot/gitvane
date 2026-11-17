@@ -11,7 +11,8 @@ use crate::element_ids::{
     REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR,
     REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
     REPO_PR_OPEN_REVIEW_ID, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID,
-    REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
+    REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
+    repo_pr_state_id,
 };
 use crate::model::{
     CiInsightsBody, FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm,
@@ -308,11 +309,21 @@ fn linked(
         .child(if view.loading {
             div()
         } else if view.rows.is_empty() {
-            empty_state(
-                copy::REPO_PR_EMPTY,
-                Some(filter.state.empty_detail()),
-                REPO_PR_NOTICE_SELECTOR,
-            )
+            empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
+                .child(muted_text(SharedString::from(filter.state.empty_detail())))
+                .children((filter.state != PullRequestStateFilter::All).then(|| {
+                    text_action(
+                        REPO_PR_SHOW_ALL_ID,
+                        copy::REPO_PR_SHOW_ALL_STATES,
+                        true,
+                        action_click(
+                            on_action,
+                            RepositoryPullRequestsAction::SetStateFilter(
+                                PullRequestStateFilter::All,
+                            ),
+                        ),
+                    )
+                }))
         } else if visible.is_empty() {
             empty_state(
                 copy::REPO_PR_FILTERED_OUT,
@@ -323,12 +334,14 @@ fn linked(
             list(&visible, selected, on_action)
         })
         .children(view.truncated.then(|| muted_text(copy::PR_NOTICE_TRUNCATED)))
-        .children((view.has_more && !view.loading).then_some(text_action(
-            REPO_PR_LOAD_MORE_ID,
-            copy::INSIGHTS_LOAD_MORE,
-            !view.paging,
-            action_click(on_action, RepositoryPullRequestsAction::LoadMore),
-        )))
+        .children((view.has_more && !view.loading).then(|| {
+            text_action(
+                REPO_PR_LOAD_MORE_ID,
+                copy::INSIGHTS_LOAD_MORE,
+                !view.paging,
+                action_click(on_action, RepositoryPullRequestsAction::LoadMore),
+            )
+        }))
         .children(selected.and_then(|number| view.row(number)).map(|row| aside(row, on_action)))
 }
 

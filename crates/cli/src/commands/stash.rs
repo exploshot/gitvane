@@ -6,11 +6,12 @@ use git_engine::{MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot};
 use serde::Serialize;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
-    DiffFile, DiffFileStats, DiffTarget, StashApplyRequest, StashDropRequest, StashEntry,
-    StashPopRequest, StashSaveRequest, StatusEntry,
+    DiffFile, DiffFileStats, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
+    StashSaveRequest, StatusEntry,
 };
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use workspace_runtime::commit_diff::stash_diff_targets;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -162,13 +163,8 @@ async fn stash_paths(
     entry: &StashEntry,
     command: &'static str,
 ) -> Result<Vec<String>, Failure> {
-    let mut targets = vec![DiffTarget::TreeToTree {
-        old_sha: entry.parent_oid.clone(),
-        new_sha: entry.oid.clone(),
-    }];
-    if let Some(oid) = &entry.untracked_parent_oid {
-        targets.push(DiffTarget::EmptyTreeToTree { new_sha: oid.clone() });
-    }
+    let targets =
+        stash_diff_targets(&entry.parent_oid, &entry.oid, entry.untracked_parent_oid.as_deref());
     let mut paths = BTreeSet::new();
     for diff_target in targets {
         let result = target
@@ -207,13 +203,7 @@ async fn show(
     } else {
         None
     };
-    let mut targets = vec![DiffTarget::TreeToTree {
-        old_sha: entry.parent_oid.clone(),
-        new_sha: entry.oid.clone(),
-    }];
-    if let Some(oid) = &untracked_oid {
-        targets.push(DiffTarget::EmptyTreeToTree { new_sha: oid.clone() });
-    }
+    let targets = stash_diff_targets(&entry.parent_oid, &entry.oid, untracked_oid.as_deref());
     let mut stats = Vec::new();
     let mut files = Vec::new();
     let mut text = String::new();

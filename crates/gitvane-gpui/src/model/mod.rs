@@ -205,8 +205,8 @@ pub use management::{
     BRANCH_INPUT, BranchStart, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT,
     InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
-    ManagementTab, StashPart, SubmoduleInspectorView, SubtreeDraft, SubtreeMode, WorktreeRow,
-    remove_worktree_plan, stash_label, stash_part_target, worktree_unavailable_line,
+    ManagementTab, SubmoduleInspectorView, SubtreeDraft, SubtreeMode, WorktreeRow,
+    remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use message_rows::{MessageRow, group_messages, unread_rows};

@@ -77,8 +77,6 @@ pub fn stash_tooltip(message: &str, branch: &str) -> String {
 }
 
 pub const STASH_EMPTY: &str = "There are no stashes";
-pub const STASH_PREVIEW_TRACKED: &str = "Tracked files";
-pub const STASH_PREVIEW_UNTRACKED: &str = "Untracked files";
 
 pub const SUBMODULE_INSPECT: &str = "Inspect";
 pub const SUBMODULE_INIT: &str = "Init";

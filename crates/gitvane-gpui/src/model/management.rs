@@ -6,12 +6,12 @@ use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchDeleteRequest, BranchHealthReason, BranchHealthRow, BranchHygieneEntry,
     BranchHygieneReport, BranchHygieneVerdict, BranchRef, BranchRemovalRequest,
-    DestructiveOperation, DiffTarget, RefKind, RemoteEntry, StashApplyRequest, StashDropRequest,
-    StashEntry, StashPopRequest, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty,
-    SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing,
-    SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubmoduleUrlScheme, SubtreeAddRequest,
-    SubtreeEntry, SubtreeListing, SubtreePullRequest, SubtreePushRequest, Worktree,
-    WorktreeLockRequest, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
+    DestructiveOperation, RefKind, RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry,
+    StashPopRequest, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
+    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
+    SubmodulePin, SubmodulePresence, SubmoduleUrlScheme, SubtreeAddRequest, SubtreeEntry,
+    SubtreeListing, SubtreePullRequest, SubtreePushRequest, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -1615,25 +1615,6 @@ fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {
         return Err(ManagementRefusal::InvalidName);
     }
     Ok(name)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StashPart {
-    Tracked,
-    Untracked,
-}
-
-pub fn stash_part_target(stash: &StashEntry, part: StashPart) -> Option<DiffTarget> {
-    match part {
-        StashPart::Tracked => Some(DiffTarget::TreeToTree {
-            old_sha: stash.parent_oid.clone(),
-            new_sha: stash.oid.clone(),
-        }),
-        StashPart::Untracked => stash
-            .untracked_parent_oid
-            .clone()
-            .map(|new_sha| DiffTarget::EmptyTreeToTree { new_sha }),
-    }
 }
 
 pub fn stash_label(stash: &StashEntry) -> String {

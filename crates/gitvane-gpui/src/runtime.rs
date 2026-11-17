@@ -57,7 +57,7 @@ use shared_types::{
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
+    StashEntry, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
     WorkingFileSaveRequest,
 };
 use shared_types::{
@@ -71,7 +71,7 @@ use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
-use workspace_runtime::commit_diff::commit_diff_target;
+use workspace_runtime::commit_diff::{commit_diff_target, stash_diff_targets};
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
@@ -1605,6 +1605,27 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn stash_diff(&self, path: PathBuf, stash: &StashEntry) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        let targets = stash_diff_targets(
+            &stash.parent_oid,
+            &stash.oid,
+            stash.untracked_parent_oid.as_deref(),
+        );
+        run_on(&self.handle, async move {
+            let mut files = Vec::new();
+            for target in targets {
+                files.extend(
+                    session
+                        .read(path.clone(), ReadOperation::Diff { target })
+                        .await?
+                        .into_diff()?,
+                );
+            }
+            Ok(files)
         })
     }
 

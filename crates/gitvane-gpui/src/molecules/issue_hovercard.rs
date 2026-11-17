@@ -3,10 +3,10 @@ use gpui::{Div, SharedString, div, px, rgb};
 use shared_types::{TrackerAssignee, TrackerField, TrackerIssuePreview};
 
 use super::commit_hovercard::field;
-use crate::atoms::{BadgeTone, HoverHandler, avatar, badge, muted_text, status_dot};
+use crate::atoms::{BadgeTone, HoverHandler, action_button, avatar, badge, muted_text, status_dot};
 use crate::copy;
-use crate::element_ids::ISSUE_CARD_SELECTOR;
-use crate::model::{IssueView, initials};
+use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR};
+use crate::model::{IssueView, ProviderCardView, initials};
 use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
 
@@ -138,5 +138,42 @@ pub fn issue_hovercard(
                 }),
             )
             .children((!issue.linked_issues.is_empty()).then(|| linked_field(issue))),
+    )
+}
+
+pub fn provider_hovercard(
+    key: &str,
+    card: &ProviderCardView,
+    on_hover: HoverHandler,
+) -> impl IntoElement {
+    let url = card.web_url.clone();
+    let heading = match &card.title {
+        Some(title) => copy::provider_card_link(key, title),
+        None => key.to_owned(),
+    };
+    hovercard_frame(ISSUE_CARD_SELECTOR, on_hover).child(hovercard_header().child(heading)).child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
+            .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
+            .children((!card.badges.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(card.badges.iter().map(|(label, tone)| badge(*label, *tone)))
+            }))
+            .children(
+                card.sections
+                    .iter()
+                    .map(|(label, lines)| list_field(*label, lines, copy::ISSUE_CARD_NONE)),
+            )
+            .child(action_button(
+                ISSUE_CARD_OPEN_ID,
+                copy::PROVIDER_CARD_OPEN,
+                true,
+                move |_, _, cx| cx.open_url(&url),
+            )),
     )
 }

@@ -1134,6 +1134,7 @@ pub const ISSUES_HEADINGS_SELECTOR: &str = "issues-headings";
 pub const ISSUES_HINT_SELECTOR: &str = "issues-hint";
 pub const ISSUE_MENU_SLUG: &str = "menu";
 pub const ISSUE_CARD_SELECTOR: &str = "issue-card";
+pub const ISSUE_CARD_OPEN_ID: &str = "issue-card-open";
 pub const JIRA_COMMENT_INPUT_ID: &str = "jira-comment-input";
 pub const JIRA_PR_URL_INPUT_ID: &str = "jira-pr-url-input";
 pub const JIRA_PR_TITLE_INPUT_ID: &str = "jira-pr-title-input";

@@ -698,7 +698,7 @@ fn pull_request_label(state: &PrQueryState) -> &'static str {
     }
 }
 
-fn review_label(decision: PrReviewDecision) -> &'static str {
+pub(super) fn review_label(decision: PrReviewDecision) -> &'static str {
     match decision {
         PrReviewDecision::Approved => copy::STACK_REVIEW_APPROVED,
         PrReviewDecision::ChangesRequested => copy::STACK_REVIEW_CHANGES,
@@ -764,7 +764,7 @@ fn pull_request_tone(state: &PrQueryState) -> BadgeTone {
     }
 }
 
-fn review_tone(decision: PrReviewDecision) -> BadgeTone {
+pub(super) fn review_tone(decision: PrReviewDecision) -> BadgeTone {
     match decision {
         PrReviewDecision::Approved => BadgeTone::Success,
         PrReviewDecision::ChangesRequested => BadgeTone::Danger,

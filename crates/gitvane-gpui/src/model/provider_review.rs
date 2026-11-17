@@ -313,7 +313,7 @@ fn review_rows(
         .collect()
 }
 
-fn state_label(state: ProviderRequestState) -> &'static str {
+pub(super) fn state_label(state: ProviderRequestState) -> &'static str {
     match state {
         ProviderRequestState::Open => copy::REVIEW_STATE_OPEN,
         ProviderRequestState::Closed => copy::REVIEW_STATE_CLOSED,
@@ -322,7 +322,7 @@ fn state_label(state: ProviderRequestState) -> &'static str {
     }
 }
 
-fn state_tone(state: ProviderRequestState) -> BadgeTone {
+pub(super) fn state_tone(state: ProviderRequestState) -> BadgeTone {
     match state {
         ProviderRequestState::Open => BadgeTone::Success,
         ProviderRequestState::Closed => BadgeTone::Danger,

@@ -112,3 +112,13 @@ pub const PROVIDER_REFERENCE_JOB: &str = "Opening provider reference";
 pub const PROVIDER_REFERENCE_FAILURE: &str = "Could not open the provider reference";
 pub const PROVIDER_LINK_JOB: &str = "Resolving the repository provider";
 pub const PROVIDER_LINK_FAILURE: &str = "Could not resolve the repository provider";
+pub const ISSUE_CARD_NONE: &str = "None";
+pub const PROVIDER_CARD_OPEN: &str = "Open on provider";
+pub const PROVIDER_CARD_AUTHOR: &str = "Author";
+pub const PROVIDER_CARD_BRANCHES: &str = "Branches";
+pub const PROVIDER_CARD_CHECKS: &str = "Checks";
+pub const PROVIDER_CARD_NO_REVIEW: &str = "No review decision";
+
+pub fn provider_card_link(id: &str, title: &str) -> String {
+    format!("{id}{}{title}", super::DETAIL_SEPARATOR)
+}

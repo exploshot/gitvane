@@ -4305,8 +4305,8 @@ impl RepositoryView {
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
-                issue_card: self.pill_card.open().zip(pill.as_ref()).map(|(key, (view, issue))| {
-                    GraphIssueCard { view, issue, key, anchor: self.pill_card.anchor() }
+                issue_card: self.pill_card.open().zip(pill.as_ref()).map(|(key, body)| {
+                    GraphIssueCard { body, key, anchor: self.pill_card.anchor() }
                 }),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),

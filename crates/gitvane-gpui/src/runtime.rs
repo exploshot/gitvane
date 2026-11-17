@@ -40,8 +40,8 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderReferenceOutcome,
-    ProviderRepository, ProviderReviewDetail,
+    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderRepository,
+    ProviderReviewDetail,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -101,7 +101,7 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::retry_superseded;
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, LocalPullRequestDraft, PageRequest,
-    PreviewTarget, RepositoryData, StackOutcome, StackPlan,
+    PreviewTarget, ProviderReference, RepositoryData, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
@@ -689,29 +689,38 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn provider_reference_url(
+    pub fn provider_reference(
         &self,
         path: PathBuf,
         number: u64,
         merge_request: bool,
-    ) -> RuntimeFuture<String> {
+    ) -> RuntimeFuture<ProviderReference> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let repository = resolve_linked_repository(&environment, path)
                 .await?
                 .ok_or_else(|| Error::Validation { reason: REPOSITORY_NOT_LINKED.to_owned() })?;
-            let outcome = get_provider_reference_impl(
-                environment.provider().as_ref(),
-                repository,
+            let provider = environment.provider();
+            let lookup = get_provider_reference_impl(
+                provider.as_ref(),
+                repository.clone(),
                 number,
                 merge_request,
             )
-            .await?;
-            Ok(match outcome {
-                ProviderReferenceOutcome::Issue { issue } => issue.web_url,
-                ProviderReferenceOutcome::PullRequest { request, .. } => request.web_url,
-            })
+            .await;
+            match lookup {
+                Ok(outcome) => Ok(ProviderReference::Preview(Box::new(outcome))),
+                Err(error) if merge_request => Err(error),
+                Err(error) => {
+                    match provider_issue_browser_url_impl(provider.as_ref(), repository, number)
+                        .await
+                    {
+                        Ok(url) => Ok(ProviderReference::Link(url)),
+                        Err(_) => Err(error),
+                    }
+                }
+            }
         })
     }
 

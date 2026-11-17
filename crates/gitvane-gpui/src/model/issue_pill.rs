@@ -1,11 +1,9 @@
-use shared_types::TrackerIssuePreview;
-
-use super::IssueView;
+use super::PillCardBody;
 
 #[derive(Debug, Default)]
 pub struct IssuePill {
     generation: u64,
-    loaded: Option<(String, TrackerIssuePreview)>,
+    loaded: Option<(String, PillCardBody)>,
 }
 
 impl IssuePill {
@@ -23,16 +21,16 @@ impl IssuePill {
         self.generation == generation
     }
 
-    pub fn resolve(&mut self, generation: u64, key: String, issue: TrackerIssuePreview) -> bool {
+    pub fn resolve(&mut self, generation: u64, key: String, body: PillCardBody) -> bool {
         let current = self.is_current(generation);
         if current {
-            self.loaded = Some((key, issue));
+            self.loaded = Some((key, body));
         }
         current
     }
 
-    pub fn ready(&self, key: &str) -> Option<(IssueView, TrackerIssuePreview)> {
-        let (loaded, issue) = self.loaded.as_ref()?;
-        (loaded == key).then(|| (IssueView::previewed(issue), issue.clone()))
+    pub fn ready(&self, key: &str) -> Option<PillCardBody> {
+        let (loaded, body) = self.loaded.as_ref()?;
+        (loaded == key).then(|| body.clone())
     }
 }

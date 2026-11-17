@@ -6,7 +6,7 @@ use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::model::is_browsable;
+use crate::model::{PillCardBody, ProviderCardView};
 
 #[derive(Clone, Copy)]
 enum IssueCardOrigin {
@@ -33,31 +33,49 @@ impl RepositoryView {
     ) {
         self.card.dismiss();
         self.pill_card.dismiss();
-        let provider = provider_reference(key);
-        if let Some((number, merge_request)) = provider {
-            self.open_provider_reference(number, merge_request, cx);
-            return;
-        }
         self.pill_card.track_pointer(pointer);
         let hover_epoch = self.pill_card.epoch();
         let generation = self.issue_pill.begin();
         let key = key.to_owned();
+        if let Some((number, merge_request)) = provider_reference(&key) {
+            let resolving =
+                self.runtime.provider_reference(self.path.clone(), number, merge_request);
+            self.spawn_tracked(
+                copy::PROVIDER_REFERENCE_JOB,
+                resolving,
+                cx,
+                move |view, outcome, cx| match outcome {
+                    Ok(reference) => match ProviderCardView::of(&reference) {
+                        Some(card) => view.show_issue_card(
+                            generation,
+                            key,
+                            PillCardBody::Provider(card),
+                            origin,
+                            hover_epoch,
+                        ),
+                        None => view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx),
+                    },
+                    Err(error) => {
+                        view.report_operation_error(copy::PROVIDER_REFERENCE_FAILURE, &error, cx)
+                    }
+                },
+            );
+            cx.notify();
+            return;
+        }
         let working = self.runtime.issue_preview(self.path.clone(), key.clone());
         self.spawn_tracked(
             copy::ISSUE_PILL_JOB,
             working,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(TrackerIssueOutcome::Found { issue }) => {
-                    if view.issue_pill.resolve(generation, key.clone(), *issue) {
-                        match origin {
-                            IssueCardOrigin::Click => view.pill_card.open_pinned(key),
-                            IssueCardOrigin::Hover => {
-                                view.pill_card.open_hovered(key, hover_epoch);
-                            }
-                        }
-                    }
-                }
+                Ok(TrackerIssueOutcome::Found { issue }) => view.show_issue_card(
+                    generation,
+                    key,
+                    PillCardBody::tracker(issue),
+                    origin,
+                    hover_epoch,
+                ),
                 Ok(_) if matches!(origin, IssueCardOrigin::Hover) => {}
                 Ok(refused) => {
                     if view.issue_pill.is_current(generation) {
@@ -70,6 +88,24 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn show_issue_card(
+        &mut self,
+        generation: u64,
+        key: String,
+        body: PillCardBody,
+        origin: IssueCardOrigin,
+        hover_epoch: u64,
+    ) {
+        if self.issue_pill.resolve(generation, key.clone(), body) {
+            match origin {
+                IssueCardOrigin::Click => self.pill_card.open_pinned(key),
+                IssueCardOrigin::Hover => {
+                    self.pill_card.open_hovered(key, hover_epoch);
+                }
+            }
+        }
+    }
+
     pub(super) fn hover_issue_pill(
         &mut self,
         key: &str,
@@ -77,9 +113,6 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if is_provider_reference(key) {
-            return;
-        }
         let Some(timer) = self.pill_card.hover(key, entered) else {
             return;
         };
@@ -104,36 +137,17 @@ impl RepositoryView {
         .detach();
     }
 
-    fn open_provider_reference(
-        &mut self,
-        number: u64,
-        merge_request: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let resolving =
-            self.runtime.provider_reference_url(self.path.clone(), number, merge_request);
-        self.spawn_tracked(copy::PROVIDER_REFERENCE_JOB, resolving, cx, |view, outcome, cx| {
-            match outcome {
-                Ok(url) if is_browsable(&url) => cx.open_url(&url),
-                Ok(_) => view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx),
-                Err(error) => {
-                    view.report_operation_error(copy::PROVIDER_REFERENCE_FAILURE, &error, cx)
-                }
-            }
-        });
-    }
-
     pub(super) fn dismiss_issue_card(&mut self) -> bool {
         self.issue_pill.clear();
         self.pill_card.dismiss()
     }
 
-    pub(super) fn issue_pill_card(
-        &self,
-    ) -> Option<(crate::model::IssueView, shared_types::TrackerIssuePreview)> {
-        let (mut view, issue) = self.issue_pill.ready(self.pill_card.open()?)?;
-        view.branches = self.issues.branches_mentioning(&issue.issue_id);
-        Some((view, issue))
+    pub(super) fn issue_pill_card(&self) -> Option<PillCardBody> {
+        let mut body = self.issue_pill.ready(self.pill_card.open()?)?;
+        if let PillCardBody::Tracker { view, issue } = &mut body {
+            view.branches = self.issues.branches_mentioning(&issue.issue_id);
+        }
+        Some(body)
     }
 }
 
@@ -141,10 +155,6 @@ fn provider_reference(key: &str) -> Option<(u64, bool)> {
     parse_issue_references(key).into_iter().find_map(|reference| {
         reference.provider_number().map(|number| (number, reference.is_merge_request()))
     })
-}
-
-fn is_provider_reference(key: &str) -> bool {
-    provider_reference(key).is_some()
 }
 
 fn refusal_line(outcome: &TrackerIssueOutcome) -> &'static str {

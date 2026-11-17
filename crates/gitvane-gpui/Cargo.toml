@@ -313,3 +313,7 @@ path = "tests/tab_model.rs"
 [[test]]
 name = "tab_drag"
 path = "tests/tab_drag.rs"
+
+[[test]]
+name = "provider_card"
+path = "tests/provider_card.rs"

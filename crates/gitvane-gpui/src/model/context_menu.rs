@@ -503,9 +503,9 @@ impl CommitGating<'_> {
     }
 
     fn rewritable(&self) -> Option<&'static str> {
-        self.headed()
-            .or(self
-                .inspected(|state| needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD)))
+        self.headed().or(self
+            .inspection
+            .check(|state| needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD)))
     }
 
     fn linear(&self) -> Option<&'static str> {
@@ -529,7 +529,8 @@ impl CommitGating<'_> {
                 needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
             })),
             C::RebaseFromHere => self.headed().or(self
-                .inspected(|state| needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE))),
+                .inspection
+                .check(|state| needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE))),
             _ => None,
         }
     }

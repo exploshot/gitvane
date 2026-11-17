@@ -1139,34 +1139,29 @@ impl SettingsView {
         )
     }
 
-    fn retry_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = self.managed_page();
+    fn retry_button(page: ManagedPage, cx: &mut Context<Self>) -> impl IntoElement {
         action_button(
             SETTINGS_MANAGED_RETRY_ID,
             copy::MANAGED_RETRY,
-            page.is_some(),
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(page) = page {
-                    this.select_managed(page, cx);
-                }
-            }),
+            true,
+            cx.listener(move |this, _: &ClickEvent, _, cx| this.select_managed(page, cx)),
         )
     }
 
-    fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
+    fn managed_body(&self, page: ManagedPage, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let body = match state {
             ManagedState::Loading => div(),
-            ManagedState::Failed => div().child(self.retry_button(cx)),
+            ManagedState::Failed => div().child(Self::retry_button(page, cx)),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(rows) => {
                 Self::managed_list(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
             }
         };
-        let section = match self.managed_page() {
-            Some(ManagedPage::GitAccounts) => Some(self.accounts_section(cx)),
-            Some(ManagedPage::ModelProviders) => Some(self.model_providers_section(cx)),
-            Some(ManagedPage::UserLayers) => Some(self.layers_section(cx)),
-            Some(ManagedPage::EngineRemotes) => Some(self.engine_section(cx)),
+        let section = match page {
+            ManagedPage::GitAccounts => Some(self.accounts_section(cx)),
+            ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
+            ManagedPage::UserLayers => Some(self.layers_section(cx)),
+            ManagedPage::EngineRemotes => Some(self.engine_section(cx)),
             _ => None,
         };
         div()
@@ -1243,8 +1238,8 @@ impl SettingsView {
     }
 
     fn render_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(state) = self.managed_state() {
-            return self.section_page(page, self.managed_body(state, cx));
+        if let Some((managed, state)) = self.managed.as_ref() {
+            return self.section_page(page, self.managed_body(*managed, state, cx));
         }
         let scope = self.model.scope();
         let body =

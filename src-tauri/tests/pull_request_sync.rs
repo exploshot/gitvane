@@ -1947,3 +1947,91 @@ impl TeamMembershipSource for NoViewerTeams {
         Box::pin(async move { Ok(ViewerTeamsOutcome::Available(ViewerTeams::none())) })
     }
 }
+
+struct StoredCursorRejectingPageSource {
+    scope: AccountScope,
+    repo_id: RemoteRepositoryId,
+    rejects_first_page: bool,
+    requested_checkpoints: Mutex<Vec<Option<String>>>,
+}
+
+impl StoredCursorRejectingPageSource {
+    fn new(scope: AccountScope, repo_id: RemoteRepositoryId, rejects_first_page: bool) -> Self {
+        Self { scope, repo_id, rejects_first_page, requested_checkpoints: Mutex::new(Vec::new()) }
+    }
+}
+
+impl PullRequestPageSource for StoredCursorRejectingPageSource {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
+        self.requested_checkpoints.lock().unwrap().push(checkpoint.map(str::to_owned));
+        match checkpoint {
+            Some(_) => Err(Error::Validation { reason: "stored cursor rejected".to_owned() }),
+            None if self.rejects_first_page => {
+                Err(Error::Validation { reason: "first page rejected".to_owned() })
+            }
+            None => Ok(PullRequestSyncCursor::first(&self.scope, &self.repo_id)),
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        _cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
+        Box::pin(async move {
+            Ok(PullRequestSyncPage {
+                items: vec![make_test_item(101, 1, "Recovered")],
+                next: None,
+                rate_limit: RateLimit::default(),
+            })
+        })
+    }
+}
+
+async fn store_with_stored_cursor() -> (TempDir, Arc<SqlStore>, PullRequestSyncScope, TestClock) {
+    let (dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let seeding = EndlessPageSource::new(test_account_scope(), RemoteRepositoryId::from_number(42));
+    assert!(sync_pull_requests(&store, &scope, &seeding, &clock).await.is_err());
+    let seeded = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
+    assert!(seeded.next_cursor.is_some());
+    (dir, store, scope, clock)
+}
+
+#[tokio::test]
+async fn a_rejected_stored_cursor_restarts_once_from_the_first_page_and_completes() {
+    let (_dir, store, scope, clock) = store_with_stored_cursor().await;
+    let source = StoredCursorRejectingPageSource::new(
+        test_account_scope(),
+        RemoteRepositoryId::from_number(42),
+        false,
+    );
+
+    let state = sync_pull_requests(&store, &scope, &source, &clock).await.unwrap();
+
+    assert_eq!(state.status, PullRequestSyncStatus::Complete);
+    let requested = source.requested_checkpoints.lock().unwrap().clone();
+    assert_eq!(requested.len(), 2);
+    assert!(requested[0].is_some());
+    assert_eq!(requested[1], None);
+}
+
+#[tokio::test]
+async fn a_second_failure_after_the_cursor_restart_is_reported_without_a_third_attempt() {
+    let (_dir, store, scope, clock) = store_with_stored_cursor().await;
+    let source = StoredCursorRejectingPageSource::new(
+        test_account_scope(),
+        RemoteRepositoryId::from_number(42),
+        true,
+    );
+
+    let result = sync_pull_requests(&store, &scope, &source, &clock).await;
+
+    assert!(matches!(result, Err(Error::Validation { .. })));
+    let requested = source.requested_checkpoints.lock().unwrap().clone();
+    assert_eq!(requested.len(), 2);
+    assert!(requested[0].is_some());
+    assert_eq!(requested[1], None);
+    let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
+    assert_eq!(state.status, PullRequestSyncStatus::Failed);
+    assert_eq!(state.failure, Some(PullRequestSyncFailure::InvalidPage));
+}

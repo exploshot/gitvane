@@ -52,6 +52,7 @@ pub enum PaletteAction {
     Settings,
     Dashboard,
     Repository,
+    BranchForm,
     Surface(RepositorySurface),
 }
 
@@ -93,12 +94,7 @@ const ACTIONS: [ActionSpec; 11] = [
         copy::PALETTE_ACTION_STACK,
         true,
     ),
-    action(
-        PaletteAction::Surface(RepositorySurface::Branches),
-        "action-branch",
-        copy::PALETTE_ACTION_BRANCH,
-        true,
-    ),
+    action(PaletteAction::BranchForm, "action-branch", copy::PALETTE_ACTION_BRANCH, true),
     action(
         PaletteAction::Surface(RepositorySurface::Stashes),
         "action-stash",

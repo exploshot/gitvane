@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent, Window, div};
+use gpui::{AnyElement, App, ClipboardItem, Context, Div, KeyDownEvent, Window, div, px};
 use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
@@ -12,16 +12,17 @@ use crate::atoms::{FieldKey, field_key};
 use crate::copy;
 use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
-    BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
-    ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab,
-    RepositorySettingsTab, RepositorySubview, SubtreeMode,
+    BRANCH_INPUT, BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction,
+    ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
+    ManagementTab, RepositorySettingsTab, RepositorySubview, SubtreeMode,
 };
 use crate::organisms::{
-    ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
-    management_toolbar, submodule_inspector,
+    BranchDeleteForm, ManagementForm, ManagementHandler, branch_delete_form, health_base_picker,
+    management_form, management_panel, management_toolbar, submodule_inspector,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use crate::theme;
 
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
@@ -44,6 +45,21 @@ impl RepositoryView {
             }
             ManagementAction::CreateBranch => {
                 self.spawn_or_refuse(self.management.create_branch(self.branch_start()), cx)
+            }
+            ManagementAction::ChooseDeleteBranch(index) => {
+                if let Some(name) = self.deletable_branch_names().into_iter().nth(index) {
+                    self.management.choose_delete_target(name);
+                }
+            }
+            ManagementAction::ToggleDeleteConfirm => self.management.toggle_delete_confirmed(),
+            ManagementAction::DeleteBranch => {
+                let plan = match &self.state {
+                    RepositoryState::Ready(data) => {
+                        self.management.delete_branch(&data.deletable_branches())
+                    }
+                    _ => return self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
+                };
+                self.spawn_or_refuse(plan, cx)
             }
             ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
             ManagementAction::RenameRemote(index) => {
@@ -217,7 +233,6 @@ impl RepositoryView {
             ManagementTab::Stashes
             | ManagementTab::Submodules
             | ManagementTab::Subtrees
-            | ManagementTab::Branches
             | ManagementTab::Remotes => {}
             ManagementTab::BranchHealth => {
                 let base = match &self.state {
@@ -264,6 +279,51 @@ impl RepositoryView {
         {
             self.spawn_management_plan(plan, cx);
         }
+    }
+
+    pub(super) fn branch_form_start(&self) -> Option<String> {
+        self.graph_selected.clone().or_else(|| match &self.state {
+            RepositoryState::Ready(data) => {
+                data.head_branch().map(|branch| branch.target_sha.clone())
+            }
+            _ => None,
+        })
+    }
+
+    fn deletable_branch_names(&self) -> Vec<String> {
+        match &self.state {
+            RepositoryState::Ready(data) => {
+                data.deletable_branches().into_iter().map(|branch| branch.name.clone()).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn branch_popover(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let create = self.management_form(window, cx)?;
+        let choices = self.deletable_branch_names();
+        let delete = branch_delete_form(
+            BranchDeleteForm {
+                choices: &choices,
+                selected: self.management.delete_target(),
+                confirmed: self.management.delete_confirmed(),
+            },
+            &self.management_handler(cx),
+        );
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p(px(theme::MENU_PADDING_PX))
+                .child(create)
+                .child(delete)
+                .into_any_element(),
+        )
     }
 
     fn branch_start(&self) -> BranchStart {
@@ -466,10 +526,12 @@ impl RepositoryView {
     }
 
     fn form_spec(&self) -> Option<ManagementInput> {
+        if self.management.branch_form_open() {
+            return Some(BRANCH_INPUT);
+        }
         let tab = self.management.tab().or_else(|| {
             (self.settings.tab() == Some(RepositorySettingsTab::Submodules))
                 .then_some(ManagementTab::Subtrees)
-                .or_else(|| self.management.branch_form_open().then_some(ManagementTab::Branches))
         })?;
         match tab {
             ManagementTab::Subtrees => self.management.subtree_input(),

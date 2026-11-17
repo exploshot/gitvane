@@ -334,6 +334,24 @@ impl RepositoryData {
             .map(|branch| branch.target_sha.clone())
     }
 
+    pub fn deletable_branches(&self) -> Vec<&BranchRef> {
+        let in_worktrees: Vec<&str> = self
+            .worktrees
+            .listed()
+            .into_iter()
+            .flatten()
+            .filter_map(|worktree| worktree.branch_name.as_deref())
+            .collect();
+        self.branches
+            .iter()
+            .filter(|branch| {
+                matches!(branch.kind, RefKind::LocalBranch)
+                    && !branch.is_head
+                    && !in_worktrees.contains(&branch.name.as_str())
+            })
+            .collect()
+    }
+
     pub fn head_branch(&self) -> Option<&BranchRef> {
         self.branches
             .iter()
@@ -706,7 +724,6 @@ pub enum RepositorySurface {
     HistoryPurge,
     Releases,
     Settings,
-    Branches,
     Stashes,
     Worktrees,
 }

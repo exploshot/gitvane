@@ -8,7 +8,6 @@ use shared_types::{
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
-use super::management::{ManagementAction, ManagementTab};
 use super::operations::OperationAction;
 use crate::copy;
 use crate::element_ids;
@@ -176,9 +175,8 @@ pub enum SwitcherMenu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuChoice {
     Operation(OperationAction),
-    Management(ManagementAction),
     Command(CommandAction),
-    NewBranch,
+    BranchForm,
     CompareWithCurrent,
 }
 
@@ -219,13 +217,12 @@ impl ToolbarMenu {
     }
 
     pub fn items(self) -> Vec<MenuItem> {
-        let branches = MenuChoice::Management(ManagementAction::Open(ManagementTab::Branches));
         match self {
             Self::Branch => vec![
                 MenuItem::new(
                     element_ids::SLUG_MENU_NEW_BRANCH,
                     copy::MENU_NEW_BRANCH,
-                    MenuChoice::NewBranch,
+                    MenuChoice::BranchForm,
                 ),
                 MenuItem::new(
                     element_ids::OPERATION_INTEGRATE_SLUG,
@@ -257,7 +254,7 @@ impl ToolbarMenu {
                     ..MenuItem::new(
                         element_ids::SLUG_MENU_DELETE_BRANCH,
                         copy::MENU_DELETE_BRANCH,
-                        branches,
+                        MenuChoice::BranchForm,
                     )
                 },
             ],

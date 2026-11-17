@@ -342,7 +342,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = mutation_unavailable_reason(error) {
-            self.mark_unavailable(reason);
+            self.mark_unavailable(reason, cx);
         }
         self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
         cx.notify();

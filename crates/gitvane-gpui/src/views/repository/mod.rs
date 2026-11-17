@@ -102,6 +102,7 @@ use crate::shortcuts::{
 use crate::theme;
 use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
+const REVEAL_RETRY_LIMIT: u32 = 3;
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
 const LEASES_MESSAGE_GROUP: &str = "repository-leases";
@@ -194,6 +195,7 @@ pub struct RepositoryView {
     graph: GraphModel,
     graph_scroll: ScrollHandle,
     reveal_generation: u64,
+    reveal_retries: u32,
     revealing: Option<String>,
     history_job: Rc<Cell<Option<u64>>>,
     graph_query: String,
@@ -383,6 +385,7 @@ impl RepositoryView {
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
             reveal_generation: 0,
+            reveal_retries: 0,
             revealing: None,
             history_job: Rc::default(),
             scroll_anchor: None,
@@ -656,6 +659,7 @@ impl RepositoryView {
 
     fn restart_history(&mut self, cx: &mut Context<Self>) {
         self.reveal_generation += 1;
+        self.reveal_retries = 0;
         let target = self
             .revealing
             .take()
@@ -3330,6 +3334,7 @@ impl RepositoryView {
 
     fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
         self.supersede_reveal();
+        self.reveal_retries = 0;
         self.open_diff(cx);
         if self.show_revealed(revision, cx) {
             return;
@@ -3422,10 +3427,12 @@ impl RepositoryView {
                 });
                 self.load_page(cx);
             }
+            Err(error) if is_superseded(&error) && self.reveal_retries < REVEAL_RETRY_LIMIT => {
+                self.reveal_retries += 1;
+                self.reveal_window(revision, None, cx);
+            }
             Err(error) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_error(copy::HISTORY_LOAD_FAILED, &error, cx)
-                });
+                self.report_history_failure(error.to_string(), cx);
                 self.load_page(cx);
             }
         }
@@ -3446,6 +3453,21 @@ impl RepositoryView {
 
     pub fn selected_commit(&self) -> Option<&str> {
         self.graph_selected.as_deref()
+    }
+
+    pub fn reveal_diagnostic(&self) -> String {
+        format!(
+            "revealing={:?} selected={:?} generation={} retries={} origin={} rows={} reload_pending={} in_flight={} status={:?}",
+            self.revealing,
+            self.graph_selected,
+            self.reveal_generation,
+            self.reveal_retries,
+            self.graph.origin(),
+            self.graph.len(),
+            self.graph.reload_pending(),
+            self.graph.in_flight(),
+            self.graph.status(),
+        )
     }
 
     fn begin_column_drag(&mut self, column: GraphColumn, pointer_x: f32, cx: &mut Context<Self>) {

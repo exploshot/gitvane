@@ -300,6 +300,7 @@ pub fn sync_failure_detail(
     pull_requests: Option<&DashboardPullRequests>,
     provider_account_id: &str,
     code: Option<&str>,
+    cause: Option<&str>,
 ) -> String {
     let account =
         match pull_requests.and_then(|loaded| loaded.account_identities.get(provider_account_id)) {
@@ -307,7 +308,9 @@ pub fn sync_failure_detail(
             None => copy::PR_SYNC_ACCOUNT_UNKNOWN.to_owned(),
         };
     match code {
-        Some(code) => copy::pr_sync_failure_detail(&account, sync_failure_reason(code), code),
+        Some(code) => {
+            copy::pr_sync_failure_detail(&account, sync_failure_reason(code), code, cause)
+        }
         None => account,
     }
 }

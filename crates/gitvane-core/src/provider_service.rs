@@ -777,6 +777,7 @@ impl ProviderService {
                 if let Err(error) = emit(PrFactRefreshEvent {
                     provider_account_id,
                     outcome: PrFactRefreshOutcome::SyncFailed {
+                        reason: Some(PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned()),
                         error_code: Some(
                             Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }
                                 .code()

@@ -205,20 +205,25 @@ impl PullRequestPanel {
 
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
         let account = event.provider_account_id;
-        let (kind, code, summary) = match event.outcome {
+        let (kind, code, reason, summary) = match event.outcome {
             PrFactRefreshOutcome::Succeeded => {
                 self.messages.update(cx, |messages, cx| messages.dismiss_group(&account, cx));
                 self.reload(false, cx);
                 return;
             }
-            PrFactRefreshOutcome::SyncFailed { error_code } => {
-                (MessageKind::SyncFailed, error_code, copy::PR_SYNC_FAILED)
+            PrFactRefreshOutcome::SyncFailed { error_code, reason } => {
+                (MessageKind::SyncFailed, error_code, reason, copy::PR_SYNC_FAILED)
             }
             PrFactRefreshOutcome::TargetListingFailed => {
-                (MessageKind::TargetListingFailed, None, copy::PR_TARGET_LISTING_FAILED)
+                (MessageKind::TargetListingFailed, None, None, copy::PR_TARGET_LISTING_FAILED)
             }
         };
-        let detail = sync_failure_detail(self.pull_requests.as_ref(), &account, code.as_deref());
+        let detail = sync_failure_detail(
+            self.pull_requests.as_ref(),
+            &account,
+            code.as_deref(),
+            reason.as_deref(),
+        );
         let key = MessageKey { group: account, kind, code };
         self.messages
             .update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));

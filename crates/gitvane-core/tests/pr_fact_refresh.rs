@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::pr_fact_refresh::{
-    FactRefreshConnection, FactRefreshEmitter, FactRefreshQueue, PrFactRefreshOutcome,
-    TARGET_LISTING_RETRY_SECONDS,
+    FactRefreshConnection, FactRefreshEmitter, FactRefreshQueue, MAX_FAILURE_REASON_CHARS,
+    PrFactRefreshOutcome, TARGET_LISTING_RETRY_SECONDS, validation_reason,
 };
 use gitvane_core::provider_adapter::{
     Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter,
@@ -1554,12 +1554,12 @@ fn incomplete_or_unsupported_sync_is_not_reported_as_a_successful_fact_refresh()
     for status in [PrSyncStatus::Partial, PrSyncStatus::Failed] {
         assert_eq!(
             PrFactRefreshOutcome::from_sync_summary(&summary(status)),
-            PrFactRefreshOutcome::SyncFailed { error_code: None }
+            PrFactRefreshOutcome::SyncFailed { error_code: None, reason: None }
         );
     }
     assert_eq!(
         PrFactRefreshOutcome::from_sync_summary(&PrSyncSummary::Unsupported),
-        PrFactRefreshOutcome::SyncFailed { error_code: None }
+        PrFactRefreshOutcome::SyncFailed { error_code: None, reason: None }
     );
 }
 
@@ -1786,4 +1786,28 @@ async fn cancelling_fact_refresh_drops_an_in_flight_provider_sync() {
     assert_eq!(blocking_transport.requests.load(Ordering::SeqCst), 1);
     assert_eq!(blocking_transport.dropped.load(Ordering::SeqCst), 1);
     assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn a_validation_reason_reaches_the_failure_outcome_bounded_and_sanitised() {
+    let long = "x".repeat(MAX_FAILURE_REASON_CHARS * 3);
+    let cases = [
+        (
+            Error::Validation { reason: "stored cursor rejected".to_owned() },
+            Some("stored cursor rejected".to_owned()),
+        ),
+        (Error::Validation { reason: "bad\nlabel\u{7}".to_owned() }, Some("bad?label?".to_owned())),
+        (Error::Validation { reason: long }, Some("x".repeat(MAX_FAILURE_REASON_CHARS))),
+        (
+            Error::Validation { reason: "wrapped".to_owned() }
+                .with_dispatch_phase(shared_errors::DispatchPhase::PostSend),
+            Some("wrapped".to_owned()),
+        ),
+        (Error::Provider { provider: "github".to_owned(), detail: "down".to_owned() }, None),
+    ];
+    let population = cases.len();
+    assert!(population >= 5);
+    for (error, expected) in cases {
+        assert_eq!(validation_reason(&error), expected);
+    }
 }

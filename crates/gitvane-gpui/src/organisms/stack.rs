@@ -187,13 +187,7 @@ fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Option<D
                                 )
                                 .children(row.actions.iter().map(|(action, label)| {
                                     let id = stack_branch_action_id(index, label);
-                                    let selector = id.to_string();
-                                    div().debug_selector(move || selector).child(text_action(
-                                        id,
-                                        *label,
-                                        true,
-                                        action_click(on_action, *action),
-                                    ))
+                                    text_action(id, *label, true, action_click(on_action, *action))
                                 })),
                         ),
                 )
@@ -330,15 +324,6 @@ fn stack_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     action_button(id, label, enabled, on_click).debug_selector(move || id.to_owned())
-}
-
-fn stack_text_action(
-    id: &'static str,
-    label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    text_action(id, label, enabled, on_click).debug_selector(move || id.to_owned())
 }
 
 fn stack_rail(cards: &[StackCard], on_action: &StackHandler) -> Stateful<Div> {
@@ -547,7 +532,7 @@ fn inspector_panel(inspector: &StackInspector, on_action: &StackHandler) -> Div 
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(stack_text_action(
+                .child(text_action(
                     STACK_WALK_PREVIOUS_ID,
                     copy::STACK_WALK_PREVIOUS,
                     inspector.can_previous,
@@ -558,7 +543,7 @@ fn inspector_panel(inspector: &StackInspector, on_action: &StackHandler) -> Div 
                         .debug_selector(|| STACK_WALK_POSITION_SELECTOR.to_owned())
                         .child(muted_text(inspector.position.clone())),
                 )
-                .child(stack_text_action(
+                .child(text_action(
                     STACK_WALK_NEXT_ID,
                     copy::STACK_WALK_NEXT,
                     inspector.can_next,
@@ -624,7 +609,7 @@ fn upstream_banner(notice: &StackUpstreamNotice, on_action: &StackHandler) -> Di
                 .gap_2()
                 .child(badge(notice.line.clone(), notice.tone))
                 .children(notice.stack_name.as_ref().map(|name| {
-                    stack_text_action(
+                    text_action(
                         STACK_UPSTREAM_STACK_ID,
                         copy::stack_upstream_owner(name),
                         true,
@@ -647,7 +632,7 @@ fn upstream_banner(notice: &StackUpstreamNotice, on_action: &StackHandler) -> Di
                         action_click(on_action, StackAction::ContinueUpstreamScan),
                     )
                 }))
-                .child(stack_text_action(
+                .child(text_action(
                     STACK_DISMISS_UPSTREAM_ID,
                     copy::STACK_ACTION_DISMISS,
                     true,
@@ -945,7 +930,7 @@ pub fn stack_panel(
                         .items_center()
                         .gap_2()
                         .children(can_rename.then(|| {
-                            stack_text_action(
+                            text_action(
                                 STACK_RENAME_ID,
                                 copy::STACK_ACTION_RENAME,
                                 true,
@@ -958,7 +943,7 @@ pub fn stack_panel(
                             true,
                             action_click(on_action, StackAction::OpenCreate),
                         ))
-                        .child(stack_text_action(
+                        .child(text_action(
                             STACK_REFRESH_ID,
                             copy::STACK_REFRESH,
                             true,

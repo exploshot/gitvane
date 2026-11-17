@@ -10,12 +10,7 @@ use super::diff::DiffLayout;
 use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
 use super::repository::LoadGate;
-use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::element_ids::{
-    LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID, LOCAL_REVIEW_TAB_COMMENTS_ID,
-    LOCAL_REVIEW_TAB_FILES_ID,
-};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalReviewSnapshot {
@@ -94,15 +89,6 @@ impl LocalReviewTab {
             Self::Checks => copy::LOCAL_REVIEW_TAB_CHECKS,
         }
     }
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Files => LOCAL_REVIEW_TAB_FILES_ID,
-            Self::Comments => LOCAL_REVIEW_TAB_COMMENTS_ID,
-            Self::Agent => LOCAL_REVIEW_TAB_AGENT_ID,
-            Self::Checks => LOCAL_REVIEW_TAB_CHECKS_ID,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,11 +133,18 @@ pub struct LocalReviewMeta {
     pub state: &'static str,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckSeverity {
+    Passed,
+    Caution,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckRowView {
     pub name: String,
     pub status: String,
-    pub tone: BadgeTone,
+    pub severity: CheckSeverity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,28 +208,28 @@ fn check_line(check: Option<&LocalCheckRun>) -> String {
 }
 
 fn check_row(name: &str, status: &LocalCheckStatus) -> CheckRowView {
-    let (label, tone) = match status {
+    let (label, severity) = match status {
         LocalCheckStatus::Passed => {
-            (copy::LOCAL_REVIEW_CHECK_PASSED.to_owned(), BadgeTone::Success)
+            (copy::LOCAL_REVIEW_CHECK_PASSED.to_owned(), CheckSeverity::Passed)
         }
         LocalCheckStatus::Failed { exit_code } => (
             format!("{}{}", copy::LOCAL_REVIEW_CHECK_FAILED_EXIT_PREFIX, exit_code),
-            BadgeTone::Danger,
+            CheckSeverity::Failed,
         ),
         LocalCheckStatus::TeardownFailed { .. } => {
-            (copy::LOCAL_REVIEW_CHECK_TEARDOWN_FAILED.to_owned(), BadgeTone::Danger)
+            (copy::LOCAL_REVIEW_CHECK_TEARDOWN_FAILED.to_owned(), CheckSeverity::Failed)
         }
         LocalCheckStatus::TimedOut => {
-            (copy::LOCAL_REVIEW_CHECK_TIMED_OUT.to_owned(), BadgeTone::Warning)
+            (copy::LOCAL_REVIEW_CHECK_TIMED_OUT.to_owned(), CheckSeverity::Caution)
         }
         LocalCheckStatus::Unavailable { .. } => {
-            (copy::LOCAL_REVIEW_CHECK_UNAVAILABLE.to_owned(), BadgeTone::Warning)
+            (copy::LOCAL_REVIEW_CHECK_UNAVAILABLE.to_owned(), CheckSeverity::Caution)
         }
         LocalCheckStatus::LaunchFailed { .. } => {
-            (copy::LOCAL_REVIEW_CHECK_LAUNCH_FAILED.to_owned(), BadgeTone::Danger)
+            (copy::LOCAL_REVIEW_CHECK_LAUNCH_FAILED.to_owned(), CheckSeverity::Failed)
         }
     };
-    CheckRowView { name: name.to_owned(), status: label, tone }
+    CheckRowView { name: name.to_owned(), status: label, severity }
 }
 
 fn state_label(state: LocalPullRequestState) -> &'static str {

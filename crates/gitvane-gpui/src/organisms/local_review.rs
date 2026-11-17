@@ -11,13 +11,15 @@ use crate::element_ids::{
     LOCAL_REVIEW_CLOSE_ID, LOCAL_REVIEW_LAYOUT_ID, LOCAL_REVIEW_MERGE_CONFIRMATION,
     LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_META_SELECTOR, LOCAL_REVIEW_PANEL_SELECTOR,
     LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID,
-    LOCAL_REVIEW_SQUASH_ID, local_review_accept_id, local_review_check_row_id,
-    local_review_field_id, local_review_file_id, local_review_reject_id, local_review_resolve_id,
-    local_review_thread_id,
+    LOCAL_REVIEW_SQUASH_ID, LOCAL_REVIEW_TAB_AGENT_ID, LOCAL_REVIEW_TAB_CHECKS_ID,
+    LOCAL_REVIEW_TAB_COMMENTS_ID, LOCAL_REVIEW_TAB_FILES_ID, local_review_accept_id,
+    local_review_check_row_id, local_review_field_id, local_review_file_id, local_review_reject_id,
+    local_review_resolve_id, local_review_thread_id,
 };
 use crate::model::{
-    AgentReviewDigest, AgentSuggestionRow, CheckRowView, LocalReviewAction, LocalReviewField,
-    LocalReviewMeta, LocalReviewTab, LocalReviewView, MergeChoice, ThreadCommentView, ThreadView,
+    AgentReviewDigest, AgentSuggestionRow, CheckRowView, CheckSeverity, LocalReviewAction,
+    LocalReviewField, LocalReviewMeta, LocalReviewTab, LocalReviewView, MergeChoice,
+    ThreadCommentView, ThreadView,
 };
 use crate::molecules::{
     CentreTabView, FIELD_MIN_HEIGHT_PX, centre_tab, file_selector, labeled_input, panel_frame,
@@ -329,6 +331,23 @@ fn meta_line(meta: &LocalReviewMeta) -> Div {
         .child(badge(meta.state, BadgeTone::Neutral))
 }
 
+fn severity_tone(severity: CheckSeverity) -> BadgeTone {
+    match severity {
+        CheckSeverity::Passed => BadgeTone::Success,
+        CheckSeverity::Caution => BadgeTone::Warning,
+        CheckSeverity::Failed => BadgeTone::Danger,
+    }
+}
+
+fn tab_id(tab: LocalReviewTab) -> &'static str {
+    match tab {
+        LocalReviewTab::Files => LOCAL_REVIEW_TAB_FILES_ID,
+        LocalReviewTab::Comments => LOCAL_REVIEW_TAB_COMMENTS_ID,
+        LocalReviewTab::Agent => LOCAL_REVIEW_TAB_AGENT_ID,
+        LocalReviewTab::Checks => LOCAL_REVIEW_TAB_CHECKS_ID,
+    }
+}
+
 fn check_rows(checks: &[CheckRowView]) -> Div {
     div().flex().flex_col().gap_1().children(checks.iter().enumerate().map(|(index, check)| {
         let id = local_review_check_row_id(index);
@@ -339,7 +358,7 @@ fn check_rows(checks: &[CheckRowView]) -> Div {
             .justify_between()
             .gap_2()
             .child(div().min_w_0().child(SharedString::from(check.name.clone())))
-            .child(badge(check.status.clone(), check.tone))
+            .child(badge(check.status.clone(), severity_tone(check.severity)))
     }))
 }
 
@@ -394,7 +413,7 @@ fn tabs(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
             .map(|tab| {
                 centre_tab(
                     &CentreTabView {
-                        id: tab.id(),
+                        id: tab_id(tab),
                         label: tab.label(),
                         count: tab_count(view, tab),
                         selected: view.tab == tab,

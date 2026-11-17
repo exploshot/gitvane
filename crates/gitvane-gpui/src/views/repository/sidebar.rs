@@ -10,13 +10,14 @@ use crate::model::{
 };
 use crate::organisms::{
     BranchDropHandler, FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler,
-    SidebarKeyHandler, StashDropHandler, ToggleFolder,
+    SidebarCursorHandler, SidebarKeyHandler, StashDropHandler, ToggleFolder,
 };
 use crate::theme;
 
 pub(super) struct SidebarHandlers {
     pub toggle_folder: ToggleFolder,
     pub on_key: SidebarKeyHandler,
+    pub on_cursor: SidebarCursorHandler,
     pub fetch_remote: FetchRemote,
     pub row_action: RowAction,
     pub stash_drop: StashDropHandler,
@@ -34,6 +35,15 @@ impl RepositoryView {
                 let entity = entity.clone();
                 move |event: &KeyDownEvent, cx: &mut App| {
                     entity.update(cx, |view, cx| view.sidebar_key(event, cx))
+                }
+            }),
+            on_cursor: Rc::new({
+                let entity = entity.clone();
+                move |target: &SidebarTarget, cx: &mut App| {
+                    entity.update(cx, |view, cx| {
+                        view.sidebar_focus.place(target.clone());
+                        cx.notify();
+                    })
                 }
             }),
             toggle_folder: Rc::new({

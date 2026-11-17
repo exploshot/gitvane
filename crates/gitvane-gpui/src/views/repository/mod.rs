@@ -4499,6 +4499,7 @@ impl RepositoryView {
                     handle: &self.sidebar_focus_handle,
                     cursor: self.sidebar_focus.cursor(),
                     on_key: handlers.on_key,
+                    on_cursor: handlers.on_cursor,
                 }),
             },
             &actions,

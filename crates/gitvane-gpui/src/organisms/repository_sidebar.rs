@@ -36,6 +36,7 @@ pub type StashDropHandler = Rc<dyn Fn(StashDropStep, &str, &mut App)>;
 pub type SectionActionHandler = Rc<dyn Fn(ManagementAction, &mut App)>;
 pub type OpenHeaderMenu = Rc<dyn Fn(Point<Pixels>, &mut App)>;
 pub type SidebarKeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut App)>;
+pub type SidebarCursorHandler = Rc<dyn Fn(&SidebarTarget, &mut App)>;
 pub type BranchDropHandler = Rc<dyn Fn(&str, &str, Point<Pixels>, &mut App)>;
 
 fn leaf_row(
@@ -135,29 +136,36 @@ fn group(
         RefEntry::Folder(folder) => {
             let toggle = Rc::clone(&actions.toggle_folder);
             let key = folder.key.clone();
-            let focused = matches!(frame.cursor(), Some(SidebarTarget::Folder(at)) if *at == key);
-            focus_marked(ref_folder_row(folder, move |_, _, cx| toggle(&key, cx)), focused)
+            let target = SidebarTarget::Folder(key.clone());
+            focus_marked(ref_folder_row(folder, move |_, _, cx| toggle(&key, cx)), target, frame)
         }
         RefEntry::Leaf { row, depth } => {
             let confirming = frame.confirming_stash == Some(row.id.as_str());
-            let focused = matches!(frame.cursor(), Some(SidebarTarget::Row(at)) if *at == row.id);
             let leaf = leaf_row(row, *depth, frame.selected, indented, confirming, actions);
-            focus_marked(leaf, focused)
+            focus_marked(leaf, SidebarTarget::Row(row.id.clone()), frame)
         }
     }))
 }
 
-fn focus_marked(element: impl IntoElement, focused: bool) -> AnyElement {
-    if !focused {
-        return element.into_any_element();
-    }
+fn focus_marked(element: impl IntoElement, target: SidebarTarget, frame: &SidebarFrame) -> Div {
+    let focused = frame.cursor() == Some(&target);
+    let place = frame.navigation.as_ref().map(|navigation| Rc::clone(&navigation.on_cursor));
     div()
         .relative()
+        .when_some(place, |wrapper, place| {
+            wrapper.on_mouse_down(MouseButton::Left, move |_, _, cx| place(&target, cx))
+        })
         .child(element)
-        .child(
-            div().absolute().top_0().left_0().size_full().shadow(vec![theme::focus_ring_shadow()]),
-        )
-        .into_any_element()
+        .when(focused, |wrapper| {
+            wrapper.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .shadow(vec![theme::focus_ring_shadow()]),
+            )
+        })
 }
 
 fn header(
@@ -220,13 +228,13 @@ fn section(
     frame: &SidebarFrame,
     actions: &SidebarActions,
 ) -> Div {
-    let focused = matches!(frame.cursor(), Some(SidebarTarget::Section(at)) if *at == section.kind);
     div()
         .flex()
         .flex_col()
         .child(focus_marked(
             header(SIDEBAR_SECTION_PREFIX, index, section, expanded, actions),
-            focused,
+            SidebarTarget::Section(section.kind),
+            frame,
         ))
         .when(expanded, |body| {
             body.children(
@@ -278,6 +286,7 @@ pub struct SidebarNavigation<'a> {
     pub handle: &'a FocusHandle,
     pub cursor: Option<&'a SidebarTarget>,
     pub on_key: SidebarKeyHandler,
+    pub on_cursor: SidebarCursorHandler,
 }
 
 pub struct SidebarFrame<'a> {

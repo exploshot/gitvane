@@ -1087,3 +1087,17 @@ fn sidebar_focus_walks_stops_across_collapsed_sections_and_folds_with_left_right
     assert!(matches!(focus.press(first, &stops), Some(SidebarStep::Moved(_))));
     assert_eq!(focus.cursor(), Some(&section(kinds[0])));
 }
+
+#[test]
+fn sidebar_click_places_the_cursor_so_down_continues_from_it() {
+    let sections = sidebar_sections(&data(), "");
+    let stops = sidebar_stops(&sections, &SectionStates::new(), &HashSet::new());
+    assert!(stops.len() >= 3);
+    let down = SidebarKey::Move(CardMove::Next);
+    for (index, clicked) in stops.iter().enumerate().take(stops.len() - 1) {
+        let mut focus = SidebarFocus::default();
+        focus.place(clicked.target.clone());
+        assert!(matches!(focus.press(down, &stops), Some(SidebarStep::Moved(_))));
+        assert_eq!(focus.cursor(), Some(&stops[index + 1].target));
+    }
+}

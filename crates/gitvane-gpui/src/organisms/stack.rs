@@ -36,8 +36,8 @@ use crate::element_ids::{
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
     StackEmpty, StackEntry, StackFormKind, StackInspector, StackMode, StackModeTab,
-    StackPreviewGraph,
-    StackRestoreRow, StackSections, StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice,
+    StackPreviewGraph, StackRestoreRow, StackSections, StackTableRow, StackTitle, StackTrunkRow,
+    StackUpstreamNotice,
 };
 use crate::molecules::{
     action_row, empty_state, grow_cell, inspector_field_row, name_column, stack_card, stack_grid,

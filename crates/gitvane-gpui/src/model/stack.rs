@@ -2,25 +2,28 @@ use std::path::PathBuf;
 
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
+use shared_types::agent_runtime::AgentRunId;
 use shared_types::{
-    ForeignStackTool, PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack,
-    StackAffectedRef, StackBranchPullRequest, StackBranchSummary, StackBranchUnavailable,
-    StackEdge, StackId, StackImportOutcome, StackImportPreview, StackMembershipChoice,
-    StackMembershipKeep, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackNode,
-    StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict, StackOperation,
-    StackOperationKind, StackOperationState, StackPause, StackPauseReason, StackPreview,
-    StackPreviewEdge, StackProjectedChain, StackProvenance, StackProviderBinding,
-    StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus, StackStepAction,
-    StackStepState, StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview,
-    StackSubmissionReceipt, StackSubmissionRejection, StackSubmissionRemoteTip,
-    StackSyntheticAnchorVerdict,
+    ConflictAgentDraft, ConflictAgentLane, ConflictAgentProposal, ForeignStackTool, PrQueryState,
+    PrReviewDecision, RepositoryUnavailableReason, Stack, StackAffectedRef, StackBranchPullRequest,
+    StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportOutcome,
+    StackImportPreview, StackMembershipChoice, StackMembershipKeep, StackMergeDetection,
+    StackMergeKind, StackMergePatchPairing, StackNode, StackNodeOutcome, StackNodePreview,
+    StackNodePreviewVerdict, StackOperation, StackOperationKind, StackOperationState, StackPause,
+    StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedChain, StackProvenance,
+    StackProviderBinding, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
+    StackStepAction, StackStepState, StackSubmissionAction, StackSubmissionOutcome,
+    StackSubmissionPreview, StackSubmissionReceipt, StackSubmissionRejection,
+    StackSubmissionRemoteTip, StackSyntheticAnchorVerdict,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::model::stack_operation::{pause_detail, pause_entries, selected_pause, step_entries};
+use crate::model::stack_operation::{
+    AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause, step_entries,
+};
 use crate::model::times::relative_long;
 use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
@@ -54,6 +57,8 @@ pub enum StackAction {
     SelectPause(usize),
     OpenResolver,
     ResolveWithAgent,
+    AcceptAgentProposal,
+    RejectAgentProposal,
     ResolveBranch(usize),
     Restore(usize),
     Recover(usize),
@@ -179,6 +184,8 @@ pub enum StackPlan {
     Continue { operation_id: String, branch_name: String },
     Skip { operation_id: String, branch_name: String },
     ConflictAgent { operation_id: String, branch_name: String },
+    AcceptConflictAgent { operation_id: String, branch_name: String, run_id: AgentRunId },
+    RejectConflictAgent { operation_id: String, branch_name: String, run_id: AgentRunId },
     Abort(String),
     Restore(String),
     RefreshCheckout(String),
@@ -209,6 +216,8 @@ impl StackPlan {
             Self::Continue { .. } => copy::JOB_CONTINUING_RESTACK,
             Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
             Self::ConflictAgent { .. } => copy::JOB_STARTING_CONFLICT_AGENT,
+            Self::AcceptConflictAgent { .. } => copy::JOB_ACCEPTING_AGENT_PROPOSAL,
+            Self::RejectConflictAgent { .. } => copy::JOB_REJECTING_AGENT_PROPOSAL,
             Self::Abort(_) => copy::JOB_ABORTING_RESTACK,
             Self::Restore(_) => copy::JOB_RESTORING_STACK,
             Self::RefreshCheckout(_) => copy::JOB_REFRESHING_CHECKOUT,
@@ -234,6 +243,8 @@ impl StackPlan {
             Self::Continue { .. } => copy::STACK_CONTINUE_FAILED,
             Self::Skip { .. } => copy::STACK_SKIP_FAILED,
             Self::ConflictAgent { .. } => copy::STACK_CONFLICT_AGENT_FAILED,
+            Self::AcceptConflictAgent { .. } => copy::STACK_AGENT_ACCEPT_FAILED,
+            Self::RejectConflictAgent { .. } => copy::STACK_AGENT_REJECT_FAILED,
             Self::Abort(_) => copy::STACK_ABORT_FAILED,
             Self::Restore(_) => copy::STACK_RESTORE_FAILED,
             Self::RefreshCheckout(_) => copy::STACK_REFRESH_CHECKOUT_FAILED,
@@ -258,7 +269,8 @@ pub enum StackOutcome {
     Imported(Box<StackImportOutcome>),
     UpstreamChecked(Box<StackUpstreamMergeCheck>),
     PullRequestUrl(String),
-    ConflictAgentStarted,
+    ConflictAgentStarted(AgentRunId),
+    ConflictAgentSettled,
     Done,
 }
 
@@ -278,6 +290,7 @@ pub enum StackRefusal {
     NoPullRequest,
     NoAdoptableTip,
     NoImportable,
+    NoAgentProposal,
 }
 
 impl StackRefusal {
@@ -297,6 +310,7 @@ impl StackRefusal {
             Self::NoPullRequest => copy::STACK_REFUSAL_NO_PR,
             Self::NoAdoptableTip => copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,
             Self::NoImportable => copy::STACK_REFUSAL_NO_IMPORTABLE,
+            Self::NoAgentProposal => copy::STACK_REFUSAL_NO_AGENT_PROPOSAL,
         }
     }
 }
@@ -534,6 +548,8 @@ pub struct StackModel {
     mode: StackMode,
     focus: Option<String>,
     pause_choice: Option<(String, String)>,
+    agent_lane: AgentLane,
+    agent_track: Option<AgentTrack>,
     reported_failures: Vec<String>,
     warned_trunks: Vec<String>,
     warned_unsupported: Vec<String>,
@@ -1784,15 +1800,84 @@ impl StackModel {
         pause_worktree(pause)
     }
 
-    pub fn conflict_agent_plan(&self) -> Result<StackPlan, StackRefusal> {
+    pub fn conflict_agent_target(&self) -> Result<(String, String), StackRefusal> {
         let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
         let operation = self.latest_paused(data).ok_or(StackRefusal::NoPause)?;
         let pause =
             selected_pause(operation, self.pause_choice.as_ref()).ok_or(StackRefusal::NoPause)?;
-        Ok(StackPlan::ConflictAgent {
-            operation_id: operation.id.as_str().to_owned(),
-            branch_name: pause.branch_name.clone(),
-        })
+        Ok((operation.id.as_str().to_owned(), pause.branch_name.clone()))
+    }
+
+    pub fn conflict_agent_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let (operation_id, branch_name) = self.conflict_agent_target()?;
+        Ok(StackPlan::ConflictAgent { operation_id, branch_name })
+    }
+
+    fn proposed_run(&self) -> Result<(String, String, AgentRunId), StackRefusal> {
+        let (operation_id, branch_name) = self.conflict_agent_target()?;
+        self.agent_track
+            .as_ref()
+            .filter(|track| {
+                track.proposal.is_some()
+                    && track.operation_id == operation_id
+                    && track.branch_name == branch_name
+            })
+            .map(|track| (operation_id, branch_name, track.run_id))
+            .ok_or(StackRefusal::NoAgentProposal)
+    }
+
+    pub fn accept_agent_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let (operation_id, branch_name, run_id) = self.proposed_run()?;
+        Ok(StackPlan::AcceptConflictAgent { operation_id, branch_name, run_id })
+    }
+
+    pub fn reject_agent_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let (operation_id, branch_name, run_id) = self.proposed_run()?;
+        Ok(StackPlan::RejectConflictAgent { operation_id, branch_name, run_id })
+    }
+
+    pub fn set_conflict_agent(
+        &mut self,
+        lane: Option<ConflictAgentLane>,
+        draft: Option<ConflictAgentDraft>,
+    ) -> Option<AgentRunId> {
+        self.agent_lane = match lane {
+            Some(_) => AgentLane::Offered,
+            None => AgentLane::Withheld,
+        };
+        let (operation_id, branch_name) = self.conflict_agent_target().ok()?;
+        let draft = draft?;
+        if self.agent_track.as_ref().is_some_and(|track| track.run_id == draft.run_id) {
+            return None;
+        }
+        let pending = draft.proposal.is_none();
+        self.agent_track = Some(AgentTrack {
+            operation_id,
+            branch_name,
+            run_id: draft.run_id,
+            proposal: draft.proposal,
+        });
+        pending.then_some(draft.run_id)
+    }
+
+    pub fn track_agent_run(&mut self, run_id: AgentRunId) -> Result<(), StackRefusal> {
+        let (operation_id, branch_name) = self.conflict_agent_target()?;
+        self.agent_track = Some(AgentTrack { operation_id, branch_name, run_id, proposal: None });
+        Ok(())
+    }
+
+    pub fn set_agent_proposal(&mut self, run_id: AgentRunId, proposal: ConflictAgentProposal) {
+        if let Some(track) = self.agent_track.as_mut().filter(|track| track.run_id == run_id) {
+            track.proposal = Some(proposal);
+        }
+    }
+
+    pub fn forget_agent_run(&mut self) {
+        self.agent_track = None;
+    }
+
+    pub fn pending_agent_probe(&self) -> Option<(String, String)> {
+        self.conflict_agent_target().ok()
     }
 
     pub fn resolve_branch(&mut self, index: usize) -> Result<PathBuf, StackRefusal> {
@@ -2263,7 +2348,13 @@ impl StackModel {
             pause_detail: selected
                 .into_iter()
                 .flat_map(|(operation, pause)| {
+                    let track = self.agent_track.as_ref().filter(|track| {
+                        track.operation_id == operation.id.as_str()
+                            && track.branch_name == pause.branch_name
+                    });
                     pause_detail(operation, pause, self.reparent_offered(&pause.branch_name))
+                        .into_iter()
+                        .chain(agent_entries(self.agent_lane, track))
                 })
                 .collect(),
             steps: data.latest_operation.iter().flat_map(step_entries).collect(),

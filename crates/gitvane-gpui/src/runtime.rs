@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 use git_engine::GitEnvironmentPolicy;
-use gitvane_core::conflict_agent::{self, PausedNodeTarget};
+use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_corpus::AdvisoryCorpusSync;
 use gitvane_core::dependency_local::{
@@ -60,7 +60,9 @@ use shared_types::{
     SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
     WorkingFileSaveRequest,
 };
-use shared_types::{AgentWorktreeLease, CiInsights, RepositoryTrackerBinding};
+use shared_types::{
+    AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
+};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -467,6 +469,18 @@ impl DashboardRuntime {
     pub fn clear_row_failure(&self, path: &str) -> bool {
         self.service.clear_row_failure(path)
     }
+}
+
+fn conflict_agent_admission(
+    session: &DashboardSession,
+    path: &Path,
+) -> Result<ConflictAgentAdmission> {
+    let scope = session.repository_scope();
+    ConflictAgentAdmission::new(Arc::clone(&scope), scope.admit(path)?)
+}
+
+fn conflict_agent_profile_root() -> Result<PathBuf> {
+    Ok(model_providers::model_provider_profile_root(&workspace_runtime::app_data::app_data_dir()?))
 }
 
 fn resolve_run_services(
@@ -1102,6 +1116,56 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { stack_panel::read_import_offers(&session, path).await })
     }
 
+    pub fn read_conflict_agent(
+        &self,
+        path: PathBuf,
+        operation_id: String,
+        branch_name: String,
+    ) -> RuntimeFuture<ConflictAgentReadout> {
+        let session = Arc::clone(&self.session);
+        let run_services = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let repository = conflict_agent_admission(&session, &path)?;
+            conflict_agent::readout(
+                session.store(),
+                resolve_run_services(&run_services, &session)?.as_ref(),
+                &conflict_agent_profile_root()?,
+                PausedNodeTarget {
+                    repository: &repository,
+                    operation_id,
+                    branch_name: &branch_name,
+                },
+            )
+            .await
+        })
+    }
+
+    pub fn follow_conflict_agent(
+        &self,
+        path: PathBuf,
+        operation_id: String,
+        branch_name: String,
+        run_id: AgentRunId,
+    ) -> RuntimeFuture<ConflictAgentProposal> {
+        let session = Arc::clone(&self.session);
+        let run_services = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let repository = conflict_agent_admission(&session, &path)?;
+            conflict_agent::follow(
+                session.store(),
+                resolve_run_services(&run_services, &session)?.as_ref(),
+                &workspace_runtime::app_data::app_data_dir()?,
+                PausedNodeTarget {
+                    repository: &repository,
+                    operation_id,
+                    branch_name: &branch_name,
+                },
+                run_id,
+            )
+            .await
+        })
+    }
+
     pub fn run_stack_plan(
         &self,
         path: PathBuf,
@@ -1168,17 +1232,11 @@ impl RepositoryRuntime {
                         .await?;
                 }
                 StackPlan::ConflictAgent { operation_id, branch_name } => {
-                    let repository = ConflictAgentAdmission::new(
-                        session.repository_scope(),
-                        session.repository_scope().admit(&path)?,
-                    )?;
-                    let profile_root = model_providers::model_provider_profile_root(
-                        &workspace_runtime::app_data::app_data_dir()?,
-                    );
-                    conflict_agent::start(
+                    let repository = conflict_agent_admission(&session, &path)?;
+                    let run = conflict_agent::start(
                         session.store(),
                         resolve_run_services(&run_services, &session)?.as_ref(),
-                        &profile_root,
+                        &conflict_agent_profile_root()?,
                         PausedNodeTarget {
                             repository: &repository,
                             operation_id,
@@ -1187,7 +1245,30 @@ impl RepositoryRuntime {
                         || repository.validate(),
                     )
                     .await?;
-                    return Ok(StackOutcome::ConflictAgentStarted);
+                    return Ok(StackOutcome::ConflictAgentStarted(run.run_id));
+                }
+                StackPlan::AcceptConflictAgent { operation_id, branch_name, run_id } => {
+                    stack_panel::accept_conflict_agent(
+                        &session,
+                        path,
+                        operation_id,
+                        branch_name,
+                        run_id,
+                    )
+                    .await?;
+                    return Ok(StackOutcome::ConflictAgentSettled);
+                }
+                StackPlan::RejectConflictAgent { operation_id, branch_name, run_id } => {
+                    let repository = conflict_agent_admission(&session, &path)?;
+                    conflict_agent::discard_draft(
+                        session.store().as_ref(),
+                        &repository,
+                        &operation_id,
+                        &branch_name,
+                        run_id,
+                    )
+                    .await?;
+                    return Ok(StackOutcome::ConflictAgentSettled);
                 }
                 StackPlan::Abort(operation_id) => {
                     stack_panel::abort_restack(&session, path, operation_id).await?;

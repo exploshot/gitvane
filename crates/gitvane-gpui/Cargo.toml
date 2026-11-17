@@ -199,6 +199,10 @@ name = "management"
 path = "tests/management.rs"
 
 [[test]]
+name = "stack_agent_gating"
+path = "tests/stack_agent_gating.rs"
+
+[[test]]
 name = "stack_panel"
 path = "tests/stack_panel.rs"
 

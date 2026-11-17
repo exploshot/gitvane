@@ -1396,7 +1396,7 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
         let completed = local_completed(&fixture, &snapshot).await;
         assert_eq!(completed.indexed_count, commits as u64);
         let middle = revision_at(&fixture.path, &format!("HEAD~{}", commits / 2));
-        let (warm_sha, warm) = reveal_window(&read, Some(&snapshot), &middle).await.unwrap();
+        let (warm_sha, warm) = reveal_window(&read, Some(&snapshot), &middle, None).await.unwrap();
         assert_eq!(warm_sha, middle);
         assert!(matches!(warm, RevealOutcome::Window(_)));
         let reads = AtomicUsize::new(0);
@@ -1409,7 +1409,7 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
         let mut outcome = warm;
         for _ in 0..REVEAL_LATENCY_SAMPLES {
             let started = Instant::now();
-            (_, outcome) = reveal_window(&counted, Some(&snapshot), &middle).await.unwrap();
+            (_, outcome) = reveal_window(&counted, Some(&snapshot), &middle, None).await.unwrap();
             samples.push(started.elapsed());
         }
         assert_eq!(
@@ -1444,7 +1444,7 @@ async fn revealing_an_absent_commit_over_a_complete_index_is_revision_not_found(
     let read = |operation| fixture.read(operation);
     let snapshot = open_index(&read).await.unwrap();
     local_completed(&fixture, &snapshot).await;
-    let outcome = reveal_window(&read, Some(&snapshot), ABSENT_SHA).await;
+    let outcome = reveal_window(&read, Some(&snapshot), ABSENT_SHA, None).await;
     assert!(matches!(outcome, Err(Error::RevisionNotFound { .. })));
 }
 
@@ -1457,7 +1457,7 @@ async fn revealing_a_malformed_revision_returns_the_typed_error_without_retrying
         reads_ref.fetch_add(1, Ordering::SeqCst);
         fixture_ref.read(operation).await
     };
-    let outcome = reveal_window(&counted, None, "main..main").await;
+    let outcome = reveal_window(&counted, None, "main..main", None).await;
     assert!(matches!(outcome, Err(Error::RevisionInvalid { .. })));
     assert_eq!(reads.load(Ordering::SeqCst), 2);
 }

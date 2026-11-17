@@ -1277,6 +1277,20 @@ fn model_with_refs(refs: &[BranchRef]) -> GraphModel {
     model
 }
 #[test]
+fn a_refs_reload_without_the_pinned_branch_clears_the_pin() {
+    let kept = branch("kept", 9);
+    let doomed = branch("doomed", 30);
+    let mut model = model_with_refs(&[kept.clone(), doomed.clone()]);
+    assert!(model.pin(Some(doomed.full_name.clone()), &[kept.clone(), doomed.clone()]));
+    assert_eq!(model.pinned_ref(), Some(doomed.full_name.as_str()));
+    let reconciled = model.set_refs(&[kept.clone()]);
+    assert!(reconciled.cleared && reconciled.moved);
+    assert_eq!(model.pinned_ref(), None);
+    assert_eq!(model.pinned_sha(), None);
+    let held = model.set_refs(&[kept]);
+    assert!(!held.cleared && !held.moved);
+}
+#[test]
 fn ref_tones_follow_kind_head_and_upstream() {
     let cases = [
         (RefKind::Tag, false, false, RefTone::Tag),

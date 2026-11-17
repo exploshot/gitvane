@@ -166,7 +166,12 @@ impl Staged {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinReconcile {
+    pub moved: bool,
+    pub cleared: bool,
+}
+
 pub struct GraphModel {
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
@@ -294,7 +299,18 @@ impl GraphModel {
             self.refs.entry(branch.target_sha.clone()).or_default().push(GraphRefView::of(branch));
         }
         self.match_count.take();
-        self.resolve_pin(branches)
+        self.reconcile_pin(branches)
+    }
+
+    pub fn reconcile_pin(&mut self, branches: &[BranchRef]) -> PinReconcile {
+        let cleared = self
+            .pinned_ref
+            .as_ref()
+            .is_some_and(|pinned| !branches.iter().any(|branch| &branch.full_name == pinned));
+        if cleared {
+            self.pinned_ref = None;
+        }
+        PinReconcile { moved: self.resolve_pin(branches), cleared }
     }
 
     pub fn pin(&mut self, pinned_ref: Option<String>, branches: &[BranchRef]) -> bool {
@@ -304,6 +320,10 @@ impl GraphModel {
 
     pub fn pinned_ref(&self) -> Option<&str> {
         self.pinned_ref.as_deref()
+    }
+
+    pub fn pinned_sha(&self) -> Option<&str> {
+        self.pinned_sha.as_deref()
     }
 
     pub fn commit_pin(&self, sha: &str) -> CommitPin {

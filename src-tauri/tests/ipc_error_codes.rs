@@ -9,14 +9,12 @@ use shared_errors::{
 };
 
 #[test]
-fn missing_builder_pin_maps_to_typed_ipc_unavailable() {
+fn unpinned_guest_artifact_maps_to_typed_ipc_unavailable() {
     let architecture = workspace_runtime::guest_layers::host_architecture().expect("host");
-    let failure = workspace_runtime::guest_layers::pinned_artifact(
-        architecture,
-        workspace_runtime::user_layers::NIX_BUILDER_LAYER_NAME,
-    )
-    .err()
-    .expect("builder pin is absent");
+    let failure =
+        workspace_runtime::guest_layers::pinned_artifact(architecture, UNPINNED_GUEST_ARTIFACT)
+            .err()
+            .expect("artifact is not pinned");
     let ipc = IpcError::from(failure);
     assert_eq!(ipc.code, IpcErrorCode::MicroVmGuestLayerUnavailable);
 }
@@ -78,6 +76,8 @@ fn stale_multiplan_revision_keeps_a_typed_conflict_code() {
 
 const FILTERED_PATH_COUNT: usize = 1;
 const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 33;
+const UNPINNED_GUEST_ARTIFACT: &str = "unpinned-artifact";
+const AGENT_RUN_HOST_CODE_PREFIX: &str = "agent_run_host_";
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 const MERGE_CLEANUP_PATH: &str = "/fixture/merge-cleanup-journal.json";
@@ -376,8 +376,12 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
         ),
         (AgentRunError::SubscriptionRefreshFailed, IpcErrorCode::AgentRunSubscriptionRefreshFailed),
     ];
-    let mapped =
-        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
+    let mapped = shared_errors::ERROR_CODES
+        .iter()
+        .filter(|code| {
+            code.starts_with("agent_run_") && !code.starts_with(AGENT_RUN_HOST_CODE_PREFIX)
+        })
+        .count();
     assert!(mapped > 0);
     assert_eq!(cases.len(), EXPECTED_AGENT_RUN_ERROR_CODE_COUNT);
     assert_eq!(mapped, EXPECTED_AGENT_RUN_ERROR_CODE_COUNT);

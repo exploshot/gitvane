@@ -929,7 +929,9 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
             .unwrap();
         let prior_outcome = if bucket == PrInboxBucket::Authored {
             store::PullRequestInboxSweepOutcome::Failed(
-                store::PullRequestSyncFailure::RateLimited { reset_at: None },
+                store::PullRequestSyncFailure::RateLimited {
+                    reset_at: Some(INBOX_RATE_LIMIT_RESET_AT),
+                },
             )
         } else {
             store::PullRequestInboxSweepOutcome::Complete

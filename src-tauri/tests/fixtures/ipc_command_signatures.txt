@@ -5,13 +5,13 @@ async removeGuestLayer(name: string | null, job: JobId) : Promise<Result<number,
 async pruneGuestLayers(job: JobId) : Promise<Result<number, IpcError>> {
 async getProfileWriterState() : Promise<Result<ProfileWriterState, IpcError>> {
 async listFlows() : Promise<Result<FlowSummary[], IpcError>> {
-async listFlowExecutions(flowId: string) : Promise<Result<FlowExecution[], IpcError>> {
-async getFlowExecution(id: string) : Promise<Result<FlowExecution, IpcError>> {
-async getFlowExecutionForRun(runId: string) : Promise<Result<FlowExecution | null, IpcError>> {
+async listFlowExecutions(flowId: string, repoPath: string | null) : Promise<Result<FlowExecution[], IpcError>> {
+async getFlowExecution(id: string, repoPath: string | null) : Promise<Result<FlowExecution, IpcError>> {
+async getFlowExecutionForRun(runId: string, repoPath: string | null) : Promise<Result<FlowExecution | null, IpcError>> {
 async startFlowExecution(flowId: string, version: number, flowPackage: FlowPackage) : Promise<Result<FlowExecution, IpcError>> {
-async approveFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {
-async rejectFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {
-async stopFlowExecution(id: string, expectedRevision: number) : Promise<Result<FlowExecution, IpcError>> {
+async approveFlowExecution(id: string, expectedRevision: number, repoPath: string | null) : Promise<Result<FlowExecution, IpcError>> {
+async rejectFlowExecution(id: string, expectedRevision: number, repoPath: string | null) : Promise<Result<FlowExecution, IpcError>> {
+async stopFlowExecution(id: string, expectedRevision: number, repoPath: string | null) : Promise<Result<FlowExecution, IpcError>> {
 async getFlow(id: string) : Promise<Result<FlowRecord, IpcError>> {
 async createFlow(definition: FlowDefinition) : Promise<Result<FlowRecord, IpcError>> {
 async duplicateFlow(id: string, newId: string, name: string) : Promise<Result<FlowRecord, IpcError>> {
@@ -114,7 +114,7 @@ async setMcpServerActivation(repositoryPath: string, serverId: string, definitio
 async getToolingConfigurationStatus(repositoryPath: string, runId: AgentRunId | null) : Promise<Result<ToolingConfigurationStatus, IpcError>> {
 async getToolApprovalScope() : Promise<Result<ToolApprovalScope, IpcError>> {
 async setToolApprovalScope(scope: ToolApprovalScope) : Promise<Result<ToolApprovalScope, IpcError>> {
-async loadRecentRepositories(profile: RecentRepositoryProfile, legacyEntries: RecentRepositoryEntry[]) : Promise<Result<RecentRepositoryEntry[], IpcError>> {
+async loadRecentRepositories(profile: RecentRepositoryProfile) : Promise<Result<RecentRepositoryEntry[], IpcError>> {
 async replaceRecentRepositories(profile: RecentRepositoryProfile, entries: RecentRepositoryEntry[]) : Promise<Result<null, IpcError>> {
 async listIssueTrackerConnections() : Promise<Result<TrackerConnection[], IpcError>> {
 async connectIssueTracker(connection: TrackerConnection, accessToken: string) : Promise<Result<TrackerConnectOutcome, IpcError>> {

@@ -271,7 +271,8 @@ async fn loss_without_a_registered_intent_passes_through_unannounced() {
         Arc::default(),
         Arc::clone(&target) as Arc<dyn ReconnectTarget>,
     );
-    let unregistered = lost_event(&catalog("fixture-session-lost", "incarnation-lost", LOST_REPOSITORY));
+    let unregistered =
+        lost_event(&catalog("fixture-session-lost", "incarnation-lost", LOST_REPOSITORY));
     hub.publish(&unregistered).unwrap();
     let received = next_event(&mut observed).await;
     assert!(matches!(received.event(), RemoteRepositoryEventKind::Disconnected { .. }));

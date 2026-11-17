@@ -1812,6 +1812,8 @@ const SUBTREE_PULL_PREFIX: &str = "subtree-pull-";
 const STASH_APPLY_PREFIX: &str = "stash-apply-";
 const STASH_POP_PREFIX: &str = "stash-pop-";
 const STASH_DROP_PREFIX: &str = "stash-drop-";
+const STASH_DROP_YES_PREFIX: &str = "stash-drop-yes-";
+const STASH_DROP_CANCEL_PREFIX: &str = "stash-drop-cancel-";
 pub const SIDEBAR_FETCH_ALL_ID: &str = "sidebar-fetch-all";
 pub const SIDEBAR_MORE_ID: &str = "sidebar-more";
 pub const SIDEBAR_NAME_ID: &str = "sidebar-name";
@@ -1841,6 +1843,13 @@ pub fn stash_row_button_selector(action: StashRowAction, row: &str) -> String {
         StashRowAction::Drop => STASH_DROP_PREFIX,
     };
     format!("{prefix}{row}")
+}
+pub fn stash_drop_decision_selector(confirmed: bool, row: &str) -> String {
+    let prefix = if confirmed { STASH_DROP_YES_PREFIX } else { STASH_DROP_CANCEL_PREFIX };
+    format!("{prefix}{row}")
+}
+pub fn stash_drop_decision_id(confirmed: bool, row: &str) -> SharedString {
+    SharedString::from(stash_drop_decision_selector(confirmed, row))
 }
 pub fn stash_row_button_id(action: StashRowAction, row: &str) -> SharedString {
     SharedString::from(stash_row_button_selector(action, row))

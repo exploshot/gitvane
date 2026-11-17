@@ -12,13 +12,13 @@ use crate::element_ids::{
 };
 use crate::model::{
     HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowKind, RefRowView,
-    RefSection, RefSectionKind, SectionStates, SplitLayout, StashRowAction, fold_rows,
-    folder_scope, stash_index, sticky_section,
+    RefSection, RefSectionKind, SectionStates, SplitLayout, StashDropStep, StashRowAction,
+    fold_rows, folder_scope, stash_index, sticky_section,
 };
 use crate::molecules::{
     ContextRequest, HeaderButton, SectionAction, SidebarHeader, empty_state, group_heading,
     head_chip, ref_folder_row, ref_row, remote_fetch_button, section_header, sidebar_header,
-    sidebar_rail, stash_row_button, subtree_pull_button,
+    sidebar_rail, stash_drop_confirm, stash_row_button, subtree_pull_button,
 };
 use crate::theme;
 
@@ -28,6 +28,7 @@ pub type ToggleSection = Rc<dyn Fn(RefSectionKind, &mut App)>;
 pub type ToggleFolder = Rc<dyn Fn(&str, &mut App)>;
 pub type FetchRemote = Rc<dyn Fn(&str, &mut App)>;
 pub type RowAction = Rc<dyn Fn(&str, &mut App)>;
+pub type StashDropHandler = Rc<dyn Fn(StashDropStep, &str, &mut App)>;
 pub type SectionActionHandler = Rc<dyn Fn(ManagementAction, &mut App)>;
 pub type OpenHeaderMenu = Rc<dyn Fn(Point<Pixels>, &mut App)>;
 
@@ -39,8 +40,19 @@ fn leaf_row(
     depth: usize,
     selected: Option<&str>,
     indented: bool,
+    confirming: bool,
     actions: &SidebarActions,
 ) -> Div {
+    let stash = stash_index(&row.id).filter(|_| row.kind == RefRowKind::Stash);
+    let container = div().pl(px(theme::REF_ROW_INDENT_PX * depth as f32)).flex().items_center();
+    if confirming && stash.is_some() {
+        let decide = Rc::clone(&actions.stash_drop);
+        let target = row.id.clone();
+        return container.child(stash_drop_confirm(&row.id, move |confirmed, cx| {
+            let step = if confirmed { StashDropStep::Confirm } else { StashDropStep::Cancel };
+            decide(step, &target, cx)
+        }));
+    }
     let handler = Rc::clone(&actions.select);
     let request = Rc::clone(&actions.context);
     let (id, context_id) = (row.id.clone(), row.id.clone());
@@ -56,23 +68,19 @@ fn leaf_row(
         let target = row.id.clone();
         subtree_pull_button(&row.id, move |_, _, cx| act(&target, cx))
     });
-    let stash_buttons = stash_index(&row.id)
-        .filter(|_| row.kind == RefRowKind::Stash)
+    let stash_buttons = stash
         .into_iter()
         .flat_map(|index| StashRowAction::ALL.into_iter().map(move |action| (index, action)))
         .map(|(index, action)| {
             let section = Rc::clone(&actions.section_action);
-            stash_row_button(action, &row.id, move |_, _, cx| {
-                action.steps(index).into_iter().for_each(|step| section(step, cx))
+            let ask = Rc::clone(&actions.stash_drop);
+            let target = row.id.clone();
+            stash_row_button(action, &row.id, move |_, _, cx| match action.management(index) {
+                Some(step) => section(step, cx),
+                None => ask(StashDropStep::Ask, &target, cx),
             })
         });
-    div()
-        .pl(px(theme::REF_ROW_INDENT_PX * depth as f32))
-        .flex()
-        .items_center()
-        .child(div().flex_1().min_w_0().child(ref_row))
-        .children(pull)
-        .children(stash_buttons)
+    container.child(div().flex_1().min_w_0().child(ref_row)).children(pull).children(stash_buttons)
 }
 
 fn heading_row(
@@ -111,7 +119,8 @@ fn group(
             ref_folder_row(folder, move |_, _, cx| toggle(&key, cx)).into_any_element()
         }
         RefEntry::Leaf { row, depth } => {
-            leaf_row(row, *depth, frame.selected, indented, actions).into_any_element()
+            let confirming = frame.confirming_stash == Some(row.id.as_str());
+            leaf_row(row, *depth, frame.selected, indented, confirming, actions).into_any_element()
         }
     }))
 }
@@ -218,6 +227,7 @@ pub struct SidebarActions {
     pub toggle_folder: ToggleFolder,
     pub fetch_remote: FetchRemote,
     pub row_action: RowAction,
+    pub stash_drop: StashDropHandler,
     pub fetch_all: ToggleSidebar,
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,
@@ -233,6 +243,7 @@ pub struct SidebarFrame<'a> {
     pub scroll: &'a ScrollHandle,
     pub section_states: &'a SectionStates,
     pub collapsed_folders: &'a HashSet<String>,
+    pub confirming_stash: Option<&'a str>,
     pub can_fetch: bool,
     pub can_open_menu: bool,
 }

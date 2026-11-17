@@ -12,6 +12,7 @@ use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
 use crate::model::{
     Listing, ManagementAction, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide,
+    StashDropStep,
 };
 use crate::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
 use crate::remote::RemoteRuntime;
@@ -88,6 +89,7 @@ impl RepositoryView {
             toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
             row_action: Rc::new(|_: &str, _: &mut App| {}),
+            stash_drop: Rc::new(|_: StashDropStep, _: &str, _: &mut App| {}),
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
@@ -112,6 +114,7 @@ impl RepositoryView {
                 scroll: &self.sidebar_scroll,
                 section_states: &self.section_states,
                 collapsed_folders: &self.collapsed_folders,
+                confirming_stash: None,
                 can_fetch: false,
                 can_open_menu: false,
             },

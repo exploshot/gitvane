@@ -20,9 +20,9 @@ use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CouplingNotice, HeadChip, Listing, LoadEffect, LoadGate, ManagementAction, OperationKind,
     RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates,
-    ShellEntryKind, ShellHistory, ShellPage, SplitDrag, SplitLayout, SplitSide, StickySection,
-    coupling_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
-    sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
+    ShellEntryKind, ShellHistory, ShellPage, SplitDrag, SplitLayout, SplitSide, StashDropStep,
+    StickySection, coupling_notices, remote_host_section, repository_tab_label, shell_entries,
+    sidebar_sections, sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -884,6 +884,7 @@ impl Render for SidebarHost {
             toggle_folder: Rc::new(|_: &str, _: &mut App| {}),
             fetch_remote: Rc::new(|_: &str, _: &mut App| {}),
             row_action: Rc::new(|_: &str, _: &mut App| {}),
+            stash_drop: Rc::new(|_: StashDropStep, _: &str, _: &mut App| {}),
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
@@ -901,6 +902,7 @@ impl Render for SidebarHost {
                 scroll: &self.scroll,
                 section_states: &self.states,
                 collapsed_folders: &collapsed_folders,
+                confirming_stash: None,
                 can_fetch: false,
                 can_open_menu: false,
             },

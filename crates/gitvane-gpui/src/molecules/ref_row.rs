@@ -91,6 +91,13 @@ pub fn ref_row(
                 .text_color(rgb(label_color))
                 .child(SharedString::from(row.label.clone())),
         )
+        .children(row.meta.clone().map(|meta| {
+            div()
+                .flex_none()
+                .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
+                .text_color(rgb(palette.text_muted))
+                .child(SharedString::from(meta))
+        }))
         .child(counters(row));
     pressable(base, ref_row_id(&row.id), true, on_click)
         .hover(move |style| style.bg(hover_fill))

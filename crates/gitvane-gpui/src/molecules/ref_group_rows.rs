@@ -5,7 +5,8 @@ use crate::atoms::{IconName, IconSize, count_badge, icon_sized, pressable, text_
 use crate::copy;
 use crate::element_ids::{
     ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector,
-    stash_row_button_id, stash_row_button_selector, subtree_pull_id, subtree_pull_selector,
+    stash_drop_decision_id, stash_drop_decision_selector, stash_row_button_id,
+    stash_row_button_selector, subtree_pull_id, subtree_pull_selector,
 };
 use crate::model::{RefFolder, StashRowAction};
 use crate::theme;
@@ -126,4 +127,34 @@ pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
         .text_color(rgb(theme::palette().text_muted))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label.to_owned())))
         .children(action)
+}
+
+pub fn stash_drop_confirm(
+    row: &str,
+    on_decision: impl Fn(bool, &mut App) + Clone + 'static,
+) -> Div {
+    let palette = theme::palette();
+    let decision = |confirmed: bool, icon: IconName, tooltip: &'static str| {
+        let decide = on_decision.clone();
+        row_button(
+            stash_drop_decision_selector(confirmed, row),
+            stash_drop_decision_id(confirmed, row),
+            icon,
+            tooltip,
+            move |_, _, cx| decide(confirmed, cx),
+        )
+    };
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(theme::REF_ROW_GAP_PX))
+        .pl(px(theme::REF_ROW_PADDING_X_PX))
+        .h(px(theme::REF_ROW_HEIGHT_PX))
+        .text_size(px(theme::REF_ROW_TEXT_PX))
+        .text_color(rgb(palette.text_muted))
+        .child(div().flex_1().min_w_0().truncate().child(copy::DROP_STASH_TITLE))
+        .child(decision(true, IconName::Check, copy::STASH_DROP_CONFIRM_YES))
+        .child(decision(false, IconName::X, copy::STASH_DROP_CONFIRM_CANCEL))
 }

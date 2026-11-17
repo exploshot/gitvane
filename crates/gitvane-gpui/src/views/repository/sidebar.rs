@@ -3,15 +3,18 @@ use std::rc::Rc;
 use gpui::{App, Context, Pixels, Point};
 
 use super::{RepositoryState, RepositoryView};
-use crate::model::{ManagementAction, ManagementRefusal};
+use crate::model::{
+    ManagementAction, ManagementModel, ManagementRefusal, StashDropStep, stash_index,
+};
 use crate::organisms::{
-    FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, ToggleFolder,
+    FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, StashDropHandler, ToggleFolder,
 };
 
 pub(super) struct SidebarHandlers {
     pub toggle_folder: ToggleFolder,
     pub fetch_remote: FetchRemote,
     pub row_action: RowAction,
+    pub stash_drop: StashDropHandler,
     pub fetch_all: Rc<dyn Fn(&mut App)>,
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,
@@ -37,6 +40,12 @@ impl RepositoryView {
                 let entity = entity.clone();
                 move |row: &str, cx: &mut App| {
                     entity.update(cx, |view, cx| view.pull_subtree_row(row, cx))
+                }
+            }),
+            stash_drop: Rc::new({
+                let entity = entity.clone();
+                move |step: StashDropStep, row: &str, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.step_stash_drop(step, row, cx))
                 }
             }),
             fetch_all: Rc::new({
@@ -76,6 +85,17 @@ impl RepositoryView {
             Ok(index) => self.management_action(ManagementAction::PullSubtree(index), cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
+    }
+
+    fn step_stash_drop(&mut self, step: StashDropStep, row: &str, cx: &mut Context<Self>) {
+        self.confirming_stash = match step {
+            StashDropStep::Ask => Some(row.to_owned()),
+            StashDropStep::Confirm | StashDropStep::Cancel => None,
+        };
+        if let (StashDropStep::Confirm, Some(index)) = (step, stash_index(row)) {
+            self.plan_stash(index, ManagementModel::drop_stash, cx);
+        }
+        cx.notify();
     }
 
     fn fetch_all_remotes(&mut self, cx: &mut Context<Self>) {

@@ -277,6 +277,7 @@ fn ref_row(id: &str, label: &str) -> RefRowView {
         ahead: 0,
         behind: 0,
         tooltip: None,
+        meta: None,
     }
 }
 

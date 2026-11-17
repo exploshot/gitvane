@@ -8,9 +8,10 @@ use shared_types::{
 
 use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
+use crate::model::times::relative_short;
 use crate::model::{
     CommandsModel, ContextTarget, HistoryPurgeModel, Inspection, ManagementAction, ManagementModel,
-    ManagementTab, OperationsModel, describe_worktree, worktree_tooltip, worktree_unavailable_line,
+    OperationsModel, describe_worktree, worktree_tooltip, worktree_unavailable_line,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -43,6 +44,7 @@ pub struct RefRowView {
     pub ahead: u32,
     pub behind: u32,
     pub tooltip: Option<String>,
+    pub meta: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -465,6 +467,7 @@ fn branch_row(
         ahead,
         behind,
         tooltip: Some(tooltip),
+        meta: None,
     }
 }
 
@@ -564,19 +567,36 @@ impl StashRowAction {
         }
     }
 
-    pub fn steps(self, index: usize) -> Vec<ManagementAction> {
+    pub fn management(self, index: usize) -> Option<ManagementAction> {
         match self {
-            Self::Apply => vec![ManagementAction::ApplyStash(index)],
-            Self::Pop => vec![ManagementAction::PopStash(index)],
-            Self::Drop => vec![
-                ManagementAction::Open(ManagementTab::Stashes),
-                ManagementAction::DropStash(index),
-            ],
+            Self::Apply => Some(ManagementAction::ApplyStash(index)),
+            Self::Pop => Some(ManagementAction::PopStash(index)),
+            Self::Drop => None,
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StashDropStep {
+    Ask,
+    Confirm,
+    Cancel,
+}
+
+fn stash_row_label(stash: &StashEntry) -> String {
+    if stash.message.is_empty() { copy::STASH_NO_MESSAGE.to_owned() } else { stash.message.clone() }
+}
+
+fn stash_meta(stash: &StashEntry, now: i64) -> String {
+    match (stash.created_at, stash.branch_name.as_deref()) {
+        (Some(created), _) => relative_short(created, now),
+        (None, Some(branch)) => branch.to_owned(),
+        (None, None) => copy::STASH_NO_BRANCH.to_owned(),
+    }
+}
+
 fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
+    let now = chrono::Utc::now().timestamp();
     RefGroup {
         heading: None,
         rows: data
@@ -590,20 +610,15 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
                         .is_some_and(|branch| matches_query(branch, query))
             })
             .map(|stash| RefRowView {
-                id: stash_row_id(stash),
-                kind: RefRowKind::Stash,
-                label: stash.message.clone(),
-                current: false,
-                ahead: 0,
-                behind: 0,
-                tooltip: None,
+                meta: Some(stash_meta(stash, now)),
+                ..plain_row(stash_row_id(stash), RefRowKind::Stash, stash_row_label(stash))
             })
             .collect(),
     }
 }
 
 fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
-    RefRowView { id, kind, label, current: false, ahead: 0, behind: 0, tooltip: None }
+    RefRowView { id, kind, label, current: false, ahead: 0, behind: 0, tooltip: None, meta: None }
 }
 
 fn worktree_label(worktree: &Worktree) -> String {

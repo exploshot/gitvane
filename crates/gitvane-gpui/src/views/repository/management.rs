@@ -268,7 +268,7 @@ impl RepositoryView {
         }
     }
 
-    fn plan_stash(
+    pub(super) fn plan_stash(
         &mut self,
         index: usize,
         plan: fn(&[StashEntry], usize) -> Option<ManagementPlan>,

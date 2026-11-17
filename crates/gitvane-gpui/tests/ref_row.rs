@@ -25,6 +25,7 @@ fn rows() -> Vec<RefRowView> {
                 ahead: AHEAD,
                 behind: BEHIND,
                 tooltip: None,
+                meta: None,
             })
         })
         .collect()

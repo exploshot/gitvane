@@ -1212,6 +1212,10 @@ impl ManagementModel {
         stashes.get(index).map(apply_stash_plan)
     }
 
+    pub fn drop_stash(stashes: &[StashEntry], index: usize) -> Option<ManagementPlan> {
+        stashes.get(index).map(drop_stash_plan)
+    }
+
     pub fn pop_stash(stashes: &[StashEntry], index: usize) -> Option<ManagementPlan> {
         stashes.get(index).map(pop_stash_plan)
     }

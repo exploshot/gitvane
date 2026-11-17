@@ -120,7 +120,8 @@ pub use pull_request_detail::pull_request_detail;
 pub use pull_request_row::{author_chip, pull_request_row};
 pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
 pub use ref_group_rows::{
-    group_heading, ref_folder_row, remote_fetch_button, stash_row_button, subtree_pull_button,
+    group_heading, ref_folder_row, remote_fetch_button, stash_drop_confirm, stash_row_button,
+    subtree_pull_button,
 };
 pub use ref_menu_row::{ref_menu_row, ref_menu_title};
 pub use ref_row::{ref_row, ref_row_highlighted};

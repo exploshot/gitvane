@@ -4339,7 +4339,7 @@ impl RepositoryView {
         };
         let preview_noop: FocusAction = Rc::new(|_| {});
         let preview_context: GapAction = Rc::new(|_, _, _, _| {});
-        let preview = (self.preview.status() != DiffStatus::Idle).then(|| PreviewDiff {
+        let preview = (self.preview.status() != DiffStatus::Idle).then_some(PreviewDiff {
             viewer: DiffViewer {
                 model: &self.preview,
                 scroll: &self.preview_scroll,

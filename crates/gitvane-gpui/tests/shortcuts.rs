@@ -1,8 +1,8 @@
 use gitvane_gpui::shortcuts::{
-    CLOSE_TAB_ID, COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, MOVE_TAB_LEFT_ID,
-    MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_SHORTCUTS_ID, PULL_REPOSITORY_ID, PUSH_REPOSITORY_ID,
-    Platform, REFRESH_REPOSITORY_ID, STAGE_SELECTED_ID, ShortcutRegistry, UNSTAGE_SELECTED_ID,
-    ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID,
+    CLOSE_TAB_ID, COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, MOVE_COMMIT_DOWN_ID,
+    MOVE_COMMIT_UP_ID, MOVE_TAB_LEFT_ID, MOVE_TAB_RIGHT_ID, NEW_TAB_ID, OPEN_SHORTCUTS_ID,
+    PULL_REPOSITORY_ID, PUSH_REPOSITORY_ID, Platform, REFRESH_REPOSITORY_ID, STAGE_SELECTED_ID,
+    ShortcutRegistry, UNSTAGE_SELECTED_ID, ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID,
 };
 use shared_types::durable::KeyboardSettings;
 
@@ -145,6 +145,8 @@ fn repository_actions_carry_the_vue_default_chords() {
         (COMMIT_STAGED_ID, "⌘Enter"),
         (STAGE_SELECTED_ID, "+"),
         (UNSTAGE_SELECTED_ID, "-"),
+        (MOVE_COMMIT_UP_ID, "⌥↑"),
+        (MOVE_COMMIT_DOWN_ID, "⌥↓"),
         (REFRESH_REPOSITORY_ID, "⌘R"),
     ];
     let registry = ShortcutRegistry::defaults(Platform::Mac);
@@ -168,8 +170,14 @@ fn plain_key_actions_are_scoped_outside_text_fields() {
         .filter(|entry| entry.context.is_some())
         .map(|entry| entry.id)
         .collect();
-    let mut expected =
-        [STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID, MOVE_TAB_LEFT_ID, MOVE_TAB_RIGHT_ID];
+    let mut expected = [
+        STAGE_SELECTED_ID,
+        UNSTAGE_SELECTED_ID,
+        MOVE_COMMIT_UP_ID,
+        MOVE_COMMIT_DOWN_ID,
+        MOVE_TAB_LEFT_ID,
+        MOVE_TAB_RIGHT_ID,
+    ];
     expected.sort_unstable();
     let mut scoped = scoped;
     scoped.sort_unstable();

@@ -416,7 +416,7 @@ impl RepositoryData {
         source_id: &str,
         target_id: &str,
         busy: bool,
-    ) -> Result<ContextTarget, &'static str> {
+    ) -> std::result::Result<ContextTarget, &'static str> {
         if busy {
             return Err(copy::REFUSAL_DROP_BUSY);
         }

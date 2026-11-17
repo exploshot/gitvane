@@ -879,6 +879,13 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn close_open_dropdown(&mut self) -> bool {
+        let was_open = self.accounts.form.menu().is_some() || self.models.menu().is_some();
+        self.accounts.form.set_menu(None);
+        self.models.set_menu(None);
+        was_open
+    }
+
     fn clear_editing(&mut self, cx: &mut Context<Self>) {
         self.editing = None;
         self.revert_preview(cx);
@@ -1022,6 +1029,10 @@ impl SettingsView {
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         if let Some(id) = self.recording {
             self.record(id, event, cx);
+            return;
+        }
+        if event.keystroke.key == KEY_ESCAPE && self.close_open_dropdown() {
+            cx.notify();
             return;
         }
         if self.account_key(event, cx) || self.layer_key(event, cx) || self.model_key(event, cx) {

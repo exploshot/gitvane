@@ -1229,30 +1229,17 @@ fn dispatch_read(
             let index = history_index(services)?;
             let position =
                 index.position(&authority.history_admission(), &snapshot, &sha, checkpoint)?;
-            let range = match position {
-                Some(position) => {
-                    let start = crate::history_reveal::window_start(position);
-                    let count = crate::history_reveal::REVEAL_WINDOW_ROWS;
-                    let range_request = ReadOperation::CommitRange {
-                        snapshot: snapshot.clone(),
-                        start,
-                        count,
-                        pinned_sha: None,
-                    };
-                    let range = index.range(
+            let range = position
+                .map(|position| {
+                    index.range(
                         &authority.history_admission(),
                         &snapshot,
-                        start,
-                        count,
+                        crate::history_reveal::window_start(position),
+                        crate::history_reveal::REVEAL_WINDOW_ROWS,
                         None,
-                    )?;
-                    Some(
-                        validated(ReadResult::CommitRange(range), &range_request)?
-                            .into_commit_range()?,
                     )
-                }
-                None => None,
-            };
+                })
+                .transpose()?;
             validated(ReadResult::RevealCommit(RevealRead { sha, range }), &request)
         }
         ReadOperation::RepositoryActivity { snapshot, query } => {

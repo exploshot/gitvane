@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui::SharedString;
 use shared_errors::Result;
-use shared_types::{FileBlame, FileHistoryEntry};
+use shared_types::{DiffFile, FileBlame, FileHistoryEntry};
 
 use super::detail::Unavailable;
 use super::graph::timestamp_label;
@@ -51,6 +51,22 @@ pub struct Before {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preview {
+    pub sha: String,
+    pub parent: Option<String>,
+    pub path: String,
+}
+
+pub fn preview_files(files: Vec<DiffFile>, path: &str) -> Vec<DiffFile> {
+    files
+        .into_iter()
+        .filter(|file| {
+            file.new_path.as_deref() == Some(path) || file.old_path.as_deref() == Some(path)
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InspectionRow {
     pub sha: String,
     pub number: Option<SharedString>,
@@ -59,6 +75,7 @@ pub struct InspectionRow {
     pub summary: SharedString,
     pub content: Option<SharedString>,
     pub before: Option<Before>,
+    pub preview: Option<Preview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +126,11 @@ fn history_row(entry: &FileHistoryEntry) -> Result<InspectionRow> {
         summary: SharedString::from(entry.summary.clone()),
         content: None,
         before: None,
+        preview: Some(Preview {
+            sha: entry.sha.clone(),
+            parent: entry.parent_sha.clone(),
+            path: entry.path.clone(),
+        }),
     })
 }
 
@@ -131,6 +153,7 @@ fn rows_of(inspection: FileInspection) -> Result<Vec<InspectionRow>> {
                     summary: SharedString::from(line.summary),
                     content: Some(SharedString::from(line.content)),
                     before,
+                    preview: None,
                 })
             })
             .collect(),

@@ -3,13 +3,14 @@ use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{ClickHandler, muted_text, text_action};
 use crate::copy;
-use crate::element_ids::{inspection_before_id, inspection_sha_id};
+use crate::element_ids::{inspection_before_id, inspection_sha_id, inspection_summary_id};
 use crate::model::InspectionRow;
 use crate::theme;
 
 pub struct InspectionRowHandlers {
     pub navigate: ClickHandler,
     pub before: Option<ClickHandler>,
+    pub preview: Option<ClickHandler>,
 }
 
 pub fn inspection_row(index: usize, row: &InspectionRow, handlers: InspectionRowHandlers) -> Div {
@@ -39,7 +40,16 @@ pub fn inspection_row(index: usize, row: &InspectionRow, handlers: InspectionRow
                     summary.flex_none().w(px(theme::INSPECTION_SUMMARY_WIDTH_PX))
                 })
                 .when(row.content.is_none(), |summary| summary.flex_1().min_w_0())
-                .child(row.summary.clone()),
+                .child(match handlers.preview {
+                    Some(preview) => text_action(
+                        inspection_summary_id(index),
+                        row.summary.clone(),
+                        true,
+                        preview,
+                    )
+                    .into_any_element(),
+                    None => row.summary.clone().into_any_element(),
+                }),
         )
         .children(row.content.clone().map(|content| {
             div().flex_1().min_w_0().truncate().font_family(theme::MONO_FONT_FAMILY).child(content)

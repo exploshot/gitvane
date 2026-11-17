@@ -101,6 +101,7 @@ impl Render for Host {
                 inspection_scroll: &self.inspection_scroll,
                 layout: &self.layout,
                 issue_prefixes: &[],
+                preview: None,
             },
             &actions,
         )

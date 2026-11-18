@@ -98,6 +98,9 @@ mod repository_configuration;
 mod repository_endpoint;
 #[path = "../repository_identity.rs"]
 mod repository_identity;
+#[cfg(unix)]
+#[path = "../resource_trust.rs"]
+mod resource_trust;
 #[path = "../repository_insights.rs"]
 mod repository_insights;
 #[path = "../repository_provider_link.rs"]

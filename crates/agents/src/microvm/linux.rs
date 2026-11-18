@@ -22,6 +22,7 @@ use shared_errors::microvm::ResidueKind;
 use shared_errors::{
     Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
 };
+use shared_types::resource_trust::unwritable_by_others_directory;
 use shared_types::{
     microvm::{GuestArchitecture, GuestExit},
     sidecar_manifest::{
@@ -184,7 +185,7 @@ impl SidecarOwnerPolicy {
         metadata.is_dir()
             && (metadata.uid() == ROOT_UID
                 || (self.trusted_fixture_directories && metadata.uid() == self.manifest_owner))
-            && (self.trusted_fixture_directories || metadata.mode() & NON_ROOT_WRITE_BITS == 0)
+            && (self.trusted_fixture_directories || unwritable_by_others_directory(metadata))
     }
 
     fn accepts_file(self, metadata: &std::fs::Metadata, name: &str) -> bool {
@@ -404,7 +405,7 @@ fn open_sidecar(directory: &File, name: &str, owner_policy: SidecarOwnerPolicy) 
         .metadata()
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch))?;
     if !metadata.is_file()
-        || metadata.nlink() != SINGLE_LINK
+        || (metadata.nlink() != SINGLE_LINK && metadata.uid() != ROOT_UID)
         || !owner_policy.accepts_file(&metadata, name)
     {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::SidecarDigestMismatch));

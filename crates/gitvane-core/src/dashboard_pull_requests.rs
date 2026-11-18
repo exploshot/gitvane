@@ -58,6 +58,14 @@ pub enum DashboardPullRequestNotice {
     Incomplete,
     Truncated,
     TeamUnavailable,
+    TeamCurrent { teams: usize },
+    TeamRefreshed { teams: usize },
+}
+
+impl DashboardPullRequestNotice {
+    pub fn is_informational(self) -> bool {
+        matches!(self, Self::TeamCurrent { .. } | Self::TeamRefreshed { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,7 +226,7 @@ pub fn status_notice(
         }
         PrInboxAccountState::Truncated => Some(DashboardPullRequestNotice::Truncated),
         PrInboxAccountState::Complete | PrInboxAccountState::CredentialPending => {
-            team_notice(bucket, status)
+            team_notice(bucket, status).or_else(|| team_membership_notice(status))
         }
     }
 }
@@ -367,6 +375,18 @@ fn team_notice(
     );
     (bucket == PrInboxBucket::ReviewRequested && team_missing)
         .then_some(DashboardPullRequestNotice::TeamUnavailable)
+}
+
+fn team_membership_notice(status: &PrInboxAccountStatus) -> Option<DashboardPullRequestNotice> {
+    match status.team_membership {
+        Some(PrTeamMembershipStatus::Current { teams, .. }) => {
+            Some(DashboardPullRequestNotice::TeamCurrent { teams })
+        }
+        Some(PrTeamMembershipStatus::Refreshed { teams }) => {
+            Some(DashboardPullRequestNotice::TeamRefreshed { teams })
+        }
+        _ => None,
+    }
 }
 
 fn any_state(

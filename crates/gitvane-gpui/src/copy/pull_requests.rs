@@ -51,6 +51,8 @@ pub const PR_NOTICE_NEVER_SYNCED: &str = "Not synced yet.";
 pub const PR_NOTICE_INCOMPLETE: &str = "Some pull requests could not be loaded.";
 pub const PR_NOTICE_TRUNCATED: &str = "More pull requests exist than are shown.";
 pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be checked.";
+const PR_TEAM_SINGULAR: &str = "team";
+const PR_TEAM_PLURAL: &str = "teams";
 pub const AGO_NOW: &str = "just now";
 pub const AGO_MINUTES: &str = "m ago";
 pub const AGO_HOURS: &str = "h ago";
@@ -154,6 +156,19 @@ pub fn pr_sync_skipped(count: usize) -> String {
     } else {
         format!("{count} pull requests were skipped {PR_SYNC_SKIPPED_REASON}")
     }
+}
+
+fn pr_team_count(teams: usize) -> String {
+    let noun = if teams == 1 { PR_TEAM_SINGULAR } else { PR_TEAM_PLURAL };
+    format!("{teams} {noun}")
+}
+
+pub fn pr_notice_team_current(teams: usize) -> String {
+    format!("Team membership is current ({}).", pr_team_count(teams))
+}
+
+pub fn pr_notice_team_refreshed(teams: usize) -> String {
+    format!("Team membership refreshed ({}).", pr_team_count(teams))
 }
 
 pub fn pr_number(number: u64) -> String {

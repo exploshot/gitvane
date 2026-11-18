@@ -25,12 +25,14 @@ const PULL_REQUEST_NUMBER: u64 = 7;
 const UPDATED_SECONDS_AGO: i64 = 7_200;
 const CONNECTION: &str = "connection";
 const PULL_REQUEST_ID: &str = "pr-7";
-const ALL_NOTICES: [DashboardPullRequestNotice; 5] = [
+const ALL_NOTICES: [DashboardPullRequestNotice; 7] = [
     DashboardPullRequestNotice::Reconnect,
     DashboardPullRequestNotice::NeverSynced,
     DashboardPullRequestNotice::Incomplete,
     DashboardPullRequestNotice::Truncated,
     DashboardPullRequestNotice::TeamUnavailable,
+    DashboardPullRequestNotice::TeamCurrent { teams: 2 },
+    DashboardPullRequestNotice::TeamRefreshed { teams: 2 },
 ];
 
 fn group(
@@ -156,7 +158,7 @@ fn updated_ago_treats_a_future_timestamp_as_now() {
 
 #[test]
 fn every_notice_has_distinct_copy() {
-    let texts: std::collections::HashSet<&str> =
+    let texts: std::collections::HashSet<String> =
         ALL_NOTICES.iter().map(|notice| notice_text(*notice)).collect();
     assert_eq!(texts.len(), ALL_NOTICES.len());
     assert!(texts.iter().all(|text| !text.is_empty()));

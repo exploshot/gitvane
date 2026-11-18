@@ -307,13 +307,12 @@ impl PullRequestPanel {
                 messages.dismiss_key(key, cx);
             }
             for (key, notice) in fresh {
-                messages.push_keyed_severity(
-                    key,
-                    MessageSeverity::Warning,
-                    notice.text,
-                    notice.login,
-                    cx,
-                );
+                let severity = if notice.informational {
+                    MessageSeverity::Info
+                } else {
+                    MessageSeverity::Warning
+                };
+                messages.push_keyed_severity(key, severity, notice.text, notice.login, cx);
             }
             match hidden_failure {
                 Some(reason) => {

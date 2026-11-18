@@ -33,27 +33,32 @@ pub fn updated_ago(now_seconds: i64, updated_seconds: i64) -> String {
     }
 }
 
-pub fn notice_text(notice: DashboardPullRequestNotice) -> &'static str {
+pub fn notice_text(notice: DashboardPullRequestNotice) -> String {
     match notice {
-        DashboardPullRequestNotice::Reconnect => copy::PR_NOTICE_RECONNECT,
-        DashboardPullRequestNotice::NeverSynced => copy::PR_NOTICE_NEVER_SYNCED,
-        DashboardPullRequestNotice::Incomplete => copy::PR_NOTICE_INCOMPLETE,
-        DashboardPullRequestNotice::Truncated => copy::PR_NOTICE_TRUNCATED,
-        DashboardPullRequestNotice::TeamUnavailable => copy::PR_NOTICE_TEAM_UNAVAILABLE,
+        DashboardPullRequestNotice::Reconnect => copy::PR_NOTICE_RECONNECT.to_owned(),
+        DashboardPullRequestNotice::NeverSynced => copy::PR_NOTICE_NEVER_SYNCED.to_owned(),
+        DashboardPullRequestNotice::Incomplete => copy::PR_NOTICE_INCOMPLETE.to_owned(),
+        DashboardPullRequestNotice::Truncated => copy::PR_NOTICE_TRUNCATED.to_owned(),
+        DashboardPullRequestNotice::TeamUnavailable => copy::PR_NOTICE_TEAM_UNAVAILABLE.to_owned(),
+        DashboardPullRequestNotice::TeamCurrent { teams } => copy::pr_notice_team_current(teams),
+        DashboardPullRequestNotice::TeamRefreshed { teams } => {
+            copy::pr_notice_team_refreshed(teams)
+        }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestNotice {
-    pub text: &'static str,
+    pub text: String,
     pub login: Option<String>,
+    pub informational: bool,
 }
 
 impl PullRequestNotice {
     pub fn identity(&self) -> String {
         match &self.login {
             Some(login) => format!("{login}: {}", self.text),
-            None => self.text.to_owned(),
+            None => self.text.clone(),
         }
     }
 }
@@ -61,11 +66,15 @@ impl PullRequestNotice {
 pub fn pull_request_notices(pull_requests: &DashboardPullRequests) -> Vec<PullRequestNotice> {
     let mut notices = Vec::new();
     for group in &pull_requests.groups {
-        let group_notice =
-            group.notice.map(|notice| PullRequestNotice { text: notice_text(notice), login: None });
+        let group_notice = group.notice.map(|notice| PullRequestNotice {
+            text: notice_text(notice),
+            login: None,
+            informational: notice.is_informational(),
+        });
         let account_notices = group.account_notices.iter().map(|account| PullRequestNotice {
             text: notice_text(account.notice),
             login: account.login.clone(),
+            informational: account.notice.is_informational(),
         });
         for notice in group_notice.into_iter().chain(account_notices) {
             if !notices.contains(&notice) {

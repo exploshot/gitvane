@@ -154,7 +154,7 @@ impl RepositoryView {
         let on_hover: HoverHandler = Box::new(move |hovered, window, cx| {
             let pointer = window.mouse_position();
             entity.update(cx, |this, cx| {
-                this.hover_card(|view| &mut view.dependency_card, &key, *hovered, pointer, cx)
+                this.hover_card(|view| &mut view.dependency_card, &key, *hovered, pointer, None, cx)
             })
         });
         let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {

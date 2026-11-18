@@ -89,7 +89,7 @@ pub fn issue_hovercard(card: &CardView) -> impl IntoElement + use<> {
 
 pub fn issue_hovercard_loading() -> impl IntoElement + use<> {
     hovercard_frame(ISSUE_CARD_SELECTOR)
-        .child(hovercard_header().child(copy::ISSUE_CARD_LOADING))
+        .child(hovercard_header().child(copy::ISSUE_PILL_JOB))
         .child(
             div()
                 .flex()

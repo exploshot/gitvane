@@ -252,19 +252,10 @@ impl CommitCard {
         self.pinned = true;
     }
 
-    pub fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
-    pub fn open_hovered(&mut self, sha: String, epoch: u64) -> bool {
-        if epoch != self.epoch {
-            return false;
-        }
-        self.copied = false;
-        self.anchor = self.pointer;
-        self.open = Some(sha);
+    pub fn close(&mut self) {
+        self.open = None;
         self.pinned = false;
-        true
+        self.copied = false;
     }
 
     pub fn dismiss(&mut self) -> bool {

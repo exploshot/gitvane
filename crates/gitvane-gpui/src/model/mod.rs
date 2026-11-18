@@ -322,7 +322,7 @@ pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
-pub(crate) use repository::branch_card;
+pub(crate) use repository::branch_tracking;
 pub use repository::{
     BranchDrag, DropPlan, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup,
     RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData, RepositorySubview,

@@ -106,7 +106,6 @@ pub const ISSUES_SHORTCUT_HINT: &str = "\u{2191}/\u{2193} select \u{b7} Enter de
 pub const ISSUE_NO_PRIORITY: &str = "No priority";
 pub const ISSUE_MORE_ACTIONS: &str = "Issue actions";
 pub const ISSUE_PILL_JOB: &str = "Loading issue";
-pub const ISSUE_CARD_LOADING: &str = "Loading issue";
 pub const ISSUE_PILL_FAILURE: &str = "Could not load the issue";
 pub const ISSUE_PILL_NOT_FOUND: &str = "The issue was not found in the tracker";
 pub const ISSUE_PILL_SIGN_IN: &str = "Sign in to the issue tracker to preview this issue";

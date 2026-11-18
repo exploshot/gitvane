@@ -2573,7 +2573,7 @@ impl RepositoryView {
         local
             .into_iter()
             .map(|branch| {
-                let mut entry = GraphRefView::of(branch);
+                let mut entry = GraphRefView::of(branch, &data.branches);
                 entry.occupy(&self.path, worktrees);
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {

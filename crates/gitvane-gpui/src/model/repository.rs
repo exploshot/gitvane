@@ -537,12 +537,7 @@ pub(super) fn matches_query(label: &str, query: &str) -> bool {
     query.is_empty() || label.to_lowercase().contains(&query.to_lowercase())
 }
 
-pub(crate) fn branch_card(
-    full_name: &str,
-    link: BranchLink,
-    ahead: u32,
-    behind: u32,
-) -> TooltipCard {
+fn branch_card(full_name: &str, link: BranchLink, ahead: u32, behind: u32) -> TooltipCard {
     let card = TooltipCard::titled(full_name);
     let counts = |card: TooltipCard| {
         card.row(copy::BRANCH_TIP_AHEAD, copy::commit_count(ahead))
@@ -555,7 +550,10 @@ pub(crate) fn branch_card(
     }
 }
 
-fn branch_tracking(data: &RepositoryData, branch: &BranchRef) -> (u32, u32, TooltipCard) {
+pub(crate) fn branch_tracking(
+    branches: &[BranchRef],
+    branch: &BranchRef,
+) -> (u32, u32, TooltipCard) {
     let full_name = &branch.full_name;
     if matches!(branch.kind, RefKind::LocalBranch) {
         return match &branch.upstream {
@@ -567,7 +565,7 @@ fn branch_tracking(data: &RepositoryData, branch: &BranchRef) -> (u32, u32, Tool
             None => (0, 0, branch_card(full_name, BranchLink::Untracked, 0, 0)),
         };
     }
-    let tracker = data.branches.iter().find(|local| {
+    let tracker = branches.iter().find(|local| {
         matches!(local.kind, RefKind::LocalBranch)
             && local.upstream.as_deref() == Some(branch.name.as_str())
     });
@@ -588,7 +586,7 @@ fn branch_row(
     kind: RefRowKind,
     prefix: &str,
 ) -> RefRowView {
-    let (ahead, behind, tooltip) = branch_tracking(data, branch);
+    let (ahead, behind, tooltip) = branch_tracking(&data.branches, branch);
     RefRowView {
         id: format!("{prefix}{}", branch.full_name),
         kind,

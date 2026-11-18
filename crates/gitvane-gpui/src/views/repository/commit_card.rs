@@ -10,7 +10,7 @@ use crate::model::{
 };
 use crate::theme;
 
-type CardOpened = fn(&mut RepositoryView, &str, &mut Context<RepositoryView>);
+pub(super) type CardOpened = fn(&mut RepositoryView, &str, &mut Context<RepositoryView>);
 
 impl RepositoryView {
     pub(super) fn commit_card_view(&self) -> Option<CommitCardView> {
@@ -45,28 +45,7 @@ impl RepositoryView {
         if !entered {
             self.release_issue_card(pointer, cx);
         }
-        self.hover_card(|view| &mut view.card, sha, entered, pointer, cx);
-    }
-
-    pub(super) fn hover_pill_card(
-        &mut self,
-        key: &str,
-        entered: bool,
-        pointer: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        if entered {
-            self.pill_card.track_pointer(pointer);
-        }
-        let Some(timer) = self.pill_card.hover(key, entered) else {
-            return;
-        };
-        if entered {
-            self.card.dismiss();
-        }
-        let timer = self.pill_card.widen_close(timer, pointer);
-        let opened: CardOpened = Self::begin_issue_card;
-        self.spawn_card_timer(|view| &mut view.pill_card, timer, key.to_owned(), Some(opened), cx);
+        self.hover_card(|view| &mut view.card, sha, entered, pointer, None, cx);
     }
 
     pub(super) fn hover_issue_card(
@@ -76,7 +55,7 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.hover_card(|view| &mut view.issue_card, key, entered, pointer, cx);
+        self.hover_card(|view| &mut view.issue_card, key, entered, pointer, None, cx);
     }
 
     pub(super) fn hover_dependency_token(
@@ -88,7 +67,7 @@ impl RepositoryView {
         let Some((key, entered)) = self.dependencies_mut(self.shown_slot()).pointer(token) else {
             return;
         };
-        self.hover_card(|view| &mut view.dependency_card, &key, entered, pointer, cx);
+        self.hover_card(|view| &mut view.dependency_card, &key, entered, pointer, None, cx);
     }
 
     pub(super) fn hover_card(
@@ -97,6 +76,7 @@ impl RepositoryView {
         key: &str,
         entered: bool,
         pointer: Point<Pixels>,
+        opened: Option<CardOpened>,
         cx: &mut Context<Self>,
     ) {
         let card = slot(self);
@@ -107,7 +87,10 @@ impl RepositoryView {
             return;
         };
         let timer = card.widen_close(timer, pointer);
-        self.spawn_card_timer(slot, timer, key.to_owned(), None, cx);
+        if entered && opened.is_some() {
+            self.card.dismiss();
+        }
+        self.spawn_card_timer(slot, timer, key.to_owned(), opened, cx);
     }
 
     fn spawn_card_timer(

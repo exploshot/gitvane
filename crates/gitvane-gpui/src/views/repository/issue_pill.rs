@@ -3,6 +3,7 @@ use gpui::{Context, Pixels, Point};
 use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
+use super::commit_card::CardOpened;
 use crate::copy;
 use crate::model::{CardView, PillCardBody};
 
@@ -26,6 +27,17 @@ impl RepositoryView {
         self.load_issue_card(key, IssueCardOrigin::Click, cx);
     }
 
+    pub(super) fn hover_pill_card(
+        &mut self,
+        key: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let opened: CardOpened = Self::begin_issue_card;
+        self.hover_card(|view| &mut view.pill_card, key, entered, pointer, Some(opened), cx);
+    }
+
     pub(super) fn begin_issue_card(&mut self, key: &str, cx: &mut Context<Self>) {
         self.load_issue_card(key, IssueCardOrigin::Hover, cx);
     }
@@ -46,16 +58,23 @@ impl RepositoryView {
                 move |view, outcome, cx| match outcome {
                     Ok(reference) => match CardView::of(&reference, &key) {
                         Some(card) => {
-                            view.issue_pill.resolve(generation, key, PillCardBody::Provider(card));
+                            let body = PillCardBody::Provider(card);
+                            view.finish_issue_lookup(generation, key, Some(body), origin, cx);
                         }
                         None => {
-                            view.abandon_issue_card(&key);
-                            view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
+                            if view.finish_issue_lookup(generation, key, None, origin, cx) {
+                                view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
+                            }
                         }
                     },
                     Err(error) => {
-                        view.abandon_issue_card(&key);
-                        view.report_operation_error(copy::PROVIDER_REFERENCE_FAILURE, &error, cx)
+                        if view.finish_issue_lookup(generation, key, None, origin, cx) {
+                            view.report_operation_error(
+                                copy::PROVIDER_REFERENCE_FAILURE,
+                                &error,
+                                cx,
+                            );
+                        }
                     }
                 },
             );
@@ -69,29 +88,46 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| match outcome {
                 Ok(TrackerIssueOutcome::Found { issue }) => {
-                    view.issue_pill.resolve(generation, key, PillCardBody::Tracker(issue));
+                    let body = PillCardBody::Tracker(issue);
+                    view.finish_issue_lookup(generation, key, Some(body), origin, cx);
                 }
                 Ok(refused) => {
-                    view.abandon_issue_card(&key);
-                    if matches!(origin, IssueCardOrigin::Click)
-                        && view.issue_pill.is_current(generation)
+                    if view.finish_issue_lookup(generation, key, None, origin, cx)
+                        && matches!(origin, IssueCardOrigin::Click)
                     {
                         view.warn(refusal_line(&refused), None, cx);
                     }
                 }
                 Err(error) => {
-                    view.abandon_issue_card(&key);
-                    view.report_operation_error(copy::ISSUE_PILL_FAILURE, &error, cx)
+                    if view.finish_issue_lookup(generation, key, None, origin, cx) {
+                        view.report_operation_error(copy::ISSUE_PILL_FAILURE, &error, cx);
+                    }
                 }
             },
         );
         cx.notify();
     }
 
-    fn abandon_issue_card(&mut self, key: &str) {
-        if self.pill_card.open() == Some(key) {
-            self.pill_card.dismiss();
+    fn finish_issue_lookup(
+        &mut self,
+        generation: u64,
+        key: String,
+        body: Option<PillCardBody>,
+        origin: IssueCardOrigin,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let failed = body.is_none();
+        let settled = match body {
+            Some(body) => self.issue_pill.resolve(generation, key.clone(), body),
+            None => self.issue_pill.fail(generation, &key),
+        };
+        let open = self.pill_card.open() == Some(key.as_str());
+        match (settled, failed, open) {
+            (true, true, true) => self.pill_card.close(),
+            (false, _, true) => self.load_issue_card(&key, origin, cx),
+            _ => {}
         }
+        settled && failed
     }
 
     pub(super) fn release_issue_card(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {

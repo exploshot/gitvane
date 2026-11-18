@@ -3,9 +3,8 @@ use std::path::Path;
 use shared_types::{BranchRef, RefKind, Worktree};
 
 use crate::copy;
-use crate::copy::BranchLink;
 use crate::model::{
-    RefRowKind, TooltipCard, branch_card, local_branch_row_id, remote_branch_row_id,
+    RefRowKind, TooltipCard, branch_tracking, local_branch_row_id, remote_branch_row_id,
 };
 use crate::theme;
 
@@ -49,7 +48,7 @@ pub struct GraphRefView {
 }
 
 impl GraphRefView {
-    pub fn of(branch: &BranchRef) -> Self {
+    pub fn of(branch: &BranchRef, branches: &[BranchRef]) -> Self {
         let kind = match branch.kind {
             RefKind::LocalBranch => RefRowKind::LocalBranch,
             RefKind::RemoteBranch => RefRowKind::RemoteBranch,
@@ -60,18 +59,7 @@ impl GraphRefView {
             RefTone::Head | RefTone::Remote | RefTone::Tag => GraphRefAction::None,
             RefTone::Tracked | RefTone::Untracked => GraphRefAction::Switch,
         };
-        let tooltip = match (&branch.kind, &branch.upstream) {
-            (RefKind::LocalBranch, Some(upstream)) => branch_card(
-                &branch.full_name,
-                BranchLink::Upstream(upstream),
-                branch.ahead,
-                branch.behind,
-            ),
-            (RefKind::LocalBranch, None) => {
-                branch_card(&branch.full_name, BranchLink::Untracked, 0, 0)
-            }
-            _ => TooltipCard::titled(branch.full_name.clone()),
-        };
+        let (_, _, tooltip) = branch_tracking(branches, branch);
         Self {
             id: branch.full_name.clone(),
             name: branch.name.clone(),

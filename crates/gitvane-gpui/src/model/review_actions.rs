@@ -1,4 +1,5 @@
 use shared_types::provider::ProviderReviewAction;
+use shared_types::review_draft_ipc::ReviewDraftVerdictDto;
 
 use crate::copy;
 
@@ -19,6 +20,14 @@ impl ReviewVerdict {
             Self::Comment => ProviderReviewAction::Comment,
             Self::Approve => ProviderReviewAction::Approve,
             Self::RequestChanges => ProviderReviewAction::RequestChanges,
+        }
+    }
+
+    pub fn draft_verdict(self) -> ReviewDraftVerdictDto {
+        match self {
+            Self::Comment => ReviewDraftVerdictDto::Commented,
+            Self::Approve => ReviewDraftVerdictDto::Approved,
+            Self::RequestChanges => ReviewDraftVerdictDto::ChangesRequested,
         }
     }
 
@@ -75,6 +84,7 @@ pub struct ReviewForm {
     verdict: Option<ReviewVerdict>,
     body: String,
     submitting: bool,
+    summary_optional: bool,
 }
 
 impl ReviewForm {
@@ -108,8 +118,16 @@ impl ReviewForm {
         self.body = body;
     }
 
+    pub fn set_summary_optional(&mut self, optional: bool) {
+        self.summary_optional = optional;
+    }
+
     pub fn block(&self) -> Option<&'static str> {
-        body_block(self.verdict?, &self.body)
+        let verdict = self.verdict?;
+        match body_block(verdict, &self.body) {
+            Some(copy::REVIEW_COMMENT_BODY_REQUIRED) if self.summary_optional => None,
+            block => block,
+        }
     }
 
     pub fn begin_submit(&mut self) -> Option<String> {

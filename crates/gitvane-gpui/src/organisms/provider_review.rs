@@ -8,8 +8,8 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TooltipExt, action_click, back_action, badge,
-    control_button, heading, icon, markdown_text, muted_text, scrolled_rows, section_title,
-    skeleton_line, toggle, virtual_list,
+    control_button, count_badge, heading, icon, markdown_text, muted_text, scrolled_rows,
+    section_title, skeleton_line, toggle, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -54,6 +54,10 @@ pub enum ReviewAction {
     RevealThread(usize),
     OpenCheck(usize),
     SetMode(ReviewMode),
+    SaveDraftComment,
+    CancelDraftComment,
+    EditDraftComment(usize),
+    DeleteDraftComment(usize),
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;
@@ -222,6 +226,8 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             action_click(on_action, ReviewAction::OpenSubmit(control.verdict)),
         )
     });
+    let pending = (!props.side.pending.is_empty())
+        .then(|| count_badge(props.side.pending.len().to_string()).into_any_element());
     let (at_start, at_end) = step_bounds(props);
     let (previous_label, next_label) = step_labels(props.mode);
     let previous = gated_tooltip(props, previous_label, at_start.then_some(previous_label));
@@ -235,7 +241,7 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let refresh =
         if props.loading { (false, copy::REVIEW_LOADING) } else { (true, copy::REVIEW_REFRESH) };
     grouped_actions([
-        action_group(review),
+        action_group(review.chain(pending)),
         action_group([
             action_button(
                 REVIEW_PREVIOUS_FILE_ID,

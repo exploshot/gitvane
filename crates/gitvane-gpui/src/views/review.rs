@@ -14,18 +14,20 @@ use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use crate::model::LineAnchor;
 use crate::model::{
     AnalysisState, CanvasBounds, ConstellationSession, DiffLayout, ProviderReviewModel, Rect,
-    ReviewMode, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, is_browsable,
+    ReviewDrafts, ReviewMode, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
+    is_browsable,
 };
 use crate::molecules::{GapAction, VerdictControl};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
-    LayoutAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
+    LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
     ReviewSubmitDialog, ReviewWorkspace, diff_viewer, node_canvas, review_submit_dialog,
     review_workspace, step_hunk,
 };
-use crate::runtime::RepositoryRuntime;
+use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use review_analysis::WalkUnit;
 use shared_types::ReviewRepositoryProgress;
@@ -49,6 +51,7 @@ pub struct ReviewView {
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     model: ProviderReviewModel,
+    drafts: ReviewDrafts,
     scroll: ScrollHandle,
     tree_scroll: ScrollHandle,
     close_focus: FocusHandle,
@@ -84,6 +87,7 @@ impl ReviewView {
             messages,
             jobs,
             model: ProviderReviewModel::new(target),
+            drafts: ReviewDrafts::default(),
             scroll: ScrollHandle::new(),
             tree_scroll: ScrollHandle::new(),
             close_focus: cx.focus_handle(),
@@ -131,6 +135,7 @@ impl ReviewView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
+        self.load_drafts(cx);
         self.loading = true;
         let target = self.model.target();
         let loading = self.runtime.provider_review(target.repository(), target.number);
@@ -175,6 +180,99 @@ impl ReviewView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn load_drafts(&mut self, cx: &mut Context<Self>) {
+        let generation = self.drafts.begin_load();
+        let loading = self.runtime.load_review_drafts(self.model.target().workspace_review());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_DRAFTS, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(snapshot) => view.drafts.apply(generation, snapshot),
+                        Err(error) => {
+                            if view.drafts.fail(generation) {
+                                view.report(copy::REVIEW_DRAFTS_LOAD_FAILED, &error, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn comment_on(&mut self, anchor: LineAnchor, cx: &mut Context<Self>) {
+        if let Some(target) = self.model.diff().comment_target(anchor) {
+            self.drafts.compose(target);
+            self.model.form_mut().close();
+            self.submit_focus.focus(cx);
+        }
+        cx.notify();
+    }
+
+    fn save_draft_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(head) = self.current_head() else {
+            return;
+        };
+        let base = self.model.request().and_then(|request| request.base_oid.clone());
+        let Some(save) = self.drafts.begin_save(base, head) else {
+            return;
+        };
+        let saving = self.runtime.save_review_draft_comment(save);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_SAVING_REVIEW_DRAFT, saving, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if let Err(error) = view.drafts.finish_save(outcome) {
+                        view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn delete_draft_comment(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.drafts.begin_delete(index) else {
+            return;
+        };
+        let deleting = self.runtime.delete_review_draft_comment(id.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_DELETING_REVIEW_DRAFT, deleting, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if let Err(error) = view.drafts.finish_delete(&id, outcome) {
+                        view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn edit_draft_comment(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.drafts.edit(index);
+        self.model.form_mut().close();
+        self.submit_focus.focus(cx);
+    }
+
+    fn draft_summary_optional(&mut self) {
+        let optional = self.drafts.count() > 0;
+        self.model.form_mut().set_summary_optional(optional);
     }
 
     fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -413,21 +511,31 @@ impl ReviewView {
             && self.model.verdict_block(verdict).is_none()
         {
             self.model.form_mut().open(verdict);
+            self.draft_summary_optional();
         }
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
+        let Some(verdict) = self.model.form().verdict() else {
+            return;
+        };
         let Some(request) = self.model.begin_submit() else {
             return;
         };
-        let submitting = self.runtime.submit_provider_review(request);
+        let submitting: RuntimeFuture<bool> = match self.drafts.begin_submit(&request, verdict) {
+            Some(plan) => self.runtime.submit_review_draft(plan),
+            None => {
+                let plain = self.runtime.submit_provider_review(request);
+                Box::pin(async move { plain.await.map(|receipt| receipt.confirmed) })
+            }
+        };
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_SUBMITTING_REVIEW, submitting, cx)
                 .await
-                .and_then(|receipt| {
-                    if receipt.confirmed {
+                .and_then(|confirmed| {
+                    if confirmed {
                         Ok(())
                     } else {
                         Err(Error::Validation {
@@ -449,7 +557,25 @@ impl ReviewView {
         .detach();
     }
 
+    fn composer_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key == KEY_ESCAPE {
+            self.drafts.close_composer();
+        } else if let Some(composer) = self.drafts.composer_mut().filter(|c| !c.saving()) {
+            let body = composer.body();
+            let edited = pasted_text(body, &event.keystroke, true, cx)
+                .or_else(|| edited_text(body, &event.keystroke, true));
+            if let Some(edited) = edited {
+                composer.set_body(edited);
+            }
+        }
+        cx.notify();
+    }
+
     fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.drafts.composer().is_some() {
+            self.composer_key(event, cx);
+            return;
+        }
         let form = self.model.form_mut();
         if form.submitting() {
             return;
@@ -582,6 +708,7 @@ impl ReviewView {
             ReviewAction::OpenSubmit(verdict) => {
                 if self.model.verdict_block(verdict).is_none() {
                     self.model.form_mut().open(verdict);
+                    self.draft_summary_optional();
                 }
             }
             ReviewAction::SubmitReview => self.submit(cx),
@@ -589,6 +716,10 @@ impl ReviewView {
             ReviewAction::SelectSideTab(tab) => self.model.set_side_tab(tab),
             ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
             ReviewAction::OpenCheck(index) => self.open_check(index, cx),
+            ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
+            ReviewAction::CancelDraftComment => self.drafts.close_composer(),
+            ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index, cx),
+            ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
         }
         cx.notify();
     }
@@ -638,12 +769,18 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.step_hunk(forward, cx))
             })
         };
+        let on_line: LineAction = {
+            let entity = entity.clone();
+            Rc::new(move |anchor, cx: &mut App| {
+                entity.update(cx, |view, cx| view.comment_on(anchor, cx))
+            })
+        };
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.model.diff(),
                 scroll: &self.scroll,
                 hunk_action: None,
-                line_action: None,
+                line_action: self.drafts.can_comment().then_some(&on_line),
                 focused: self.diff_focused,
                 on_focus: &on_focus,
                 on_close: &on_close,
@@ -662,22 +799,43 @@ impl Render for ReviewView {
         let verdicts = ReviewVerdict::ALL
             .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
         let form = self.model.form();
-        let dialog = form.verdict().map(|verdict| {
+        let dialog_props = match (self.drafts.composer(), form.verdict()) {
+            (Some(composer), _) => Some(ReviewSubmitDialog {
+                title: composer.title(),
+                placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
+                confirm_label: copy::REVIEW_DRAFT_SAVE,
+                busy_label: copy::REVIEW_DRAFT_SAVING,
+                confirm: ReviewAction::SaveDraftComment,
+                cancel: ReviewAction::CancelDraftComment,
+                body: composer.body(),
+                submitting: composer.saving(),
+                blocked: composer.block(),
+            }),
+            (None, Some(verdict)) => Some(ReviewSubmitDialog {
+                title: verdict.dialog_title(),
+                placeholder: copy::REVIEW_BODY_PLACEHOLDER,
+                confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
+                busy_label: copy::REVIEW_SUBMITTING,
+                confirm: ReviewAction::SubmitReview,
+                cancel: ReviewAction::CancelSubmit,
+                body: form.body(),
+                submitting: form.submitting(),
+                blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
+            }),
+            (None, None) => None,
+        };
+        let dialog = dialog_props.map(|props| {
             if !self.submit_focus.is_focused(window) {
                 window.focus(&self.submit_focus, cx);
             }
             review_submit_dialog(
-                &ReviewSubmitDialog {
-                    verdict,
-                    body: form.body(),
-                    submitting: form.submitting(),
-                    blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
-                },
+                &props,
                 &self.submit_focus,
                 cx.listener(|this, event: &KeyDownEvent, _, cx| this.submit_key(event, cx)),
                 &on_action,
             )
         });
+        let pending_rows = self.drafts.rows();
         let canvas_size = self.canvas_bounds.get();
         self.constellation.settle((canvas_size.width, canvas_size.height));
         let on_canvas: CanvasHandler = {
@@ -751,6 +909,8 @@ impl Render for ReviewView {
                     comments_unavailable: self.model.comments_unavailable(),
                     checks: self.model.checks(),
                     checks_unavailable: self.model.checks_unavailable(),
+                    pending: &pending_rows,
+                    pending_phase: self.drafts.phase(),
                 },
             },
             diff,

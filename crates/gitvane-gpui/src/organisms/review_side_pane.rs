@@ -2,15 +2,20 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, IconName, action_click, count_badge, icon_badge, meta_text, pressable, section_title,
+    BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
+    meta_text, pressable, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
-    REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_THREADS_ID,
-    REVIEW_THREADS_EMPTY_SELECTOR, review_check_id, review_thread_id,
+    REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID,
+    REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
+    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_THREADS_EMPTY_SELECTOR,
+    review_check_id, review_pending_delete_id, review_pending_edit_id, review_thread_id,
 };
-use crate::model::{ReviewCheck, ReviewCheckState, ReviewSideTab, ReviewThread, ReviewThreadState};
+use crate::model::{
+    DraftPhase, PendingRow, ReviewCheck, ReviewCheckState, ReviewSideTab, ReviewThread,
+    ReviewThreadState,
+};
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
@@ -23,6 +28,8 @@ pub struct ReviewSide<'a> {
     pub comments_unavailable: bool,
     pub checks: &'a [ReviewCheck],
     pub checks_unavailable: bool,
+    pub pending: &'a [PendingRow],
+    pub pending_phase: DraftPhase,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
@@ -33,6 +40,9 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
         }
         ReviewSideTab::Checks => {
             (REVIEW_SIDE_TAB_CHECKS_ID, copy::REVIEW_SIDE_TAB_CHECKS, Some(props.checks.len()))
+        }
+        ReviewSideTab::Pending => {
+            (REVIEW_SIDE_TAB_PENDING_ID, copy::REVIEW_SIDE_TAB_PENDING, Some(props.pending.len()))
         }
     };
     CentreTabView { id, label, count, selected: props.tab == tab }
@@ -240,6 +250,67 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     })
 }
 
+fn pending_card(index: usize, row: &PendingRow, on_action: &ReviewHandler) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_2()
+        .border_1()
+        .border_color(rgb(theme::palette().border))
+        .rounded(px(theme::SURFACE_RADIUS_PX))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().truncate().child(row.location.clone()))
+                .children(row.stale.then(|| badge(copy::REVIEW_PENDING_STALE, BadgeTone::Warning))),
+        )
+        .child(div().text_sm().child(row.body.clone()))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(button(
+                    ButtonKind::Secondary,
+                    review_pending_edit_id(index),
+                    copy::REVIEW_PENDING_EDIT,
+                    true,
+                    action_click(on_action, ReviewAction::EditDraftComment(index)),
+                ))
+                .child(button(
+                    ButtonKind::Danger,
+                    review_pending_delete_id(index),
+                    copy::REVIEW_PENDING_DELETE,
+                    true,
+                    action_click(on_action, ReviewAction::DeleteDraftComment(index)),
+                )),
+        )
+}
+
+fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
+    let body = div().flex().flex_col().gap_3().p_3();
+    let line = match props.pending_phase {
+        DraftPhase::Loading => {
+            return super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES);
+        }
+        DraftPhase::Unlinked => copy::REVIEW_PENDING_UNLINKED,
+        DraftPhase::Failed => copy::REVIEW_PENDING_FAILED,
+        DraftPhase::Ready if props.pending.is_empty() => copy::REVIEW_PENDING_EMPTY,
+        DraftPhase::Ready => {
+            return body.children(
+                props
+                    .pending
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| pending_card(index, row, on_action)),
+            );
+        }
+    };
+    body.child(empty_state(line, None, REVIEW_PENDING_EMPTY_SELECTOR))
+}
+
 pub fn review_side_pane(
     width: f32,
     props: &ReviewSide<'_>,
@@ -250,6 +321,7 @@ pub fn review_side_pane(
         ReviewSideTab::Overview => overview,
         ReviewSideTab::Threads => threads_body(props, on_action),
         ReviewSideTab::Checks => checks_body(props, on_action),
+        ReviewSideTab::Pending => pending_body(props, on_action),
     };
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())

@@ -37,7 +37,7 @@ use crate::provider_commands::{
     self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
 };
 use crate::provider_restore::{ProviderRestoreGate, ProviderRestoreOutcome};
-use crate::review_drafts::ConnectedAccountIdentity;
+use crate::review_drafts::{ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture};
 use crate::stack_submission::SubmissionConnection;
 
 const MAX_CONNECTIONS: usize = 16;
@@ -1643,4 +1643,37 @@ fn remote_branch_review_unavailable(
     reason: RemoteBranchReviewUnavailableReason,
 ) -> ResolveRemoteBranchReviewResolution {
     ResolveRemoteBranchReviewResolution::Unavailable { reason }
+}
+
+impl ReviewDraftProvider for ProviderService {
+    fn connected_account_identity<'a>(
+        &'a self,
+        connection_id: &'a str,
+    ) -> ReviewProviderFuture<'a, ConnectedAccountIdentity> {
+        Box::pin(self.connected_account_identity_from_connection(connection_id))
+    }
+
+    fn submit_review(
+        &self,
+        repository: ProviderRepository,
+        submission: ReviewSubmission,
+    ) -> ReviewProviderFuture<'_, ProviderReviewReceipt> {
+        Box::pin(submit_review_to_provider(self, repository, submission))
+    }
+
+    fn server_clock_seconds(
+        &self,
+        repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>> {
+        Box::pin(server_clock_seconds_from_provider(self, repository))
+    }
+
+    fn reconcile_review(
+        &self,
+        repository: ProviderRepository,
+        submission: ReviewSubmission,
+        server_started_at: Option<i64>,
+    ) -> ReviewProviderFuture<'_, ReviewPresence> {
+        Box::pin(reconcile_review_with_provider(self, repository, submission, server_started_at))
+    }
 }

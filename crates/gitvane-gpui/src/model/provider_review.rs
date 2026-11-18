@@ -21,7 +21,7 @@ use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::{
-    DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PillView,
+    Anchoring, DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PillView,
     PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, StatusCode, state_pill,
 };
 
@@ -46,10 +46,11 @@ pub enum ReviewSideTab {
     Overview,
     Threads,
     Checks,
+    Pending,
 }
 
 impl ReviewSideTab {
-    pub const ORDERED: [Self; 3] = [Self::Overview, Self::Threads, Self::Checks];
+    pub const ORDERED: [Self; 4] = [Self::Overview, Self::Threads, Self::Checks, Self::Pending];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -220,6 +221,8 @@ pub struct ProviderReviewModel {
 
 impl ProviderReviewModel {
     pub fn new(target: ReviewTarget) -> Self {
+        let mut diff = DiffModel::default();
+        diff.set_anchoring(Anchoring::Commenting);
         Self {
             target,
             gate: LoadGate::default(),
@@ -235,7 +238,7 @@ impl ProviderReviewModel {
             collapsed: HashSet::new(),
             entries: Vec::new(),
             rows: Vec::new(),
-            diff: DiffModel::default(),
+            diff,
             side_tab: ReviewSideTab::default(),
             threads: Vec::new(),
             checks: Vec::new(),

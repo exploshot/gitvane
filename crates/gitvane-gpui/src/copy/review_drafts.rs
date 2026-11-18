@@ -1,0 +1,29 @@
+pub const JOB_LOADING_REVIEW_DRAFTS: &str = "Loading pending review comments";
+pub const JOB_SAVING_REVIEW_DRAFT: &str = "Saving pending review comment";
+pub const JOB_DELETING_REVIEW_DRAFT: &str = "Deleting pending review comment";
+pub const REVIEW_DRAFTS_LOAD_FAILED: &str = "Could not load the pending review comments";
+pub const REVIEW_DRAFT_SAVE_FAILED: &str = "Could not save the pending review comment";
+pub const REVIEW_DRAFT_DELETE_FAILED: &str = "Could not delete the pending review comment";
+pub const REVIEW_SIDE_TAB_PENDING: &str = "Pending";
+pub const REVIEW_PENDING_EMPTY: &str = "No pending comments. Click a diff line to add one";
+pub const REVIEW_PENDING_UNLINKED: &str =
+    "Link this repository to a local checkout to keep pending comments";
+pub const REVIEW_PENDING_FAILED: &str = "The pending comments could not be loaded";
+pub const REVIEW_PENDING_EDIT: &str = "Edit";
+pub const REVIEW_PENDING_DELETE: &str = "Delete";
+pub const REVIEW_PENDING_STALE: &str = "Stale";
+pub const REVIEW_DRAFT_SAVE: &str = "Save comment";
+pub const REVIEW_DRAFT_SAVING: &str = "Saving\u{2026}";
+pub const REVIEW_DRAFT_PLACEHOLDER: &str = "Write the comment";
+pub const REVIEW_DRAFT_BODY_REQUIRED: &str = "Write a comment before saving";
+pub const REVIEW_DRAFT_HEAD_MOVED: &str =
+    "The pull request head moved since the pending comments were written";
+pub const REVIEW_DRAFT_BASE_MISSING: &str = "The provider did not report the base commit";
+pub const REVIEW_DRAFT_LINE_INVALID: &str = "The commented line number is out of range";
+pub const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
+pub const REVIEW_DRAFT_COMPOSER_NEW: &str = "Add a pending comment";
+pub const REVIEW_DRAFT_COMPOSER_EDIT: &str = "Edit the pending comment";
+
+pub fn review_pending_location(path: &str, line: i32) -> String {
+    format!("{path}:{line}")
+}

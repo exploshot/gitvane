@@ -1812,6 +1812,10 @@ pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_SIDE_TAB_OVERVIEW_ID: &str = "review-side-tab-overview";
 pub const REVIEW_SIDE_TAB_THREADS_ID: &str = "review-side-tab-threads";
 pub const REVIEW_SIDE_TAB_CHECKS_ID: &str = "review-side-tab-checks";
+pub const REVIEW_SIDE_TAB_PENDING_ID: &str = "review-side-tab-pending";
+pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
+const REVIEW_PENDING_EDIT_PREFIX: &str = "review-pending-edit-";
+const REVIEW_PENDING_DELETE_PREFIX: &str = "review-pending-delete-";
 pub const REVIEW_THREADS_EMPTY_SELECTOR: &str = "review-threads-empty";
 pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
 const REVIEW_THREAD_PREFIX: &str = "review-thread-";
@@ -1819,6 +1823,14 @@ const REVIEW_CHECK_PREFIX: &str = "review-check-";
 
 pub fn review_thread_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_THREAD_PREFIX}{index}"))
+}
+
+pub fn review_pending_edit_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_EDIT_PREFIX}{index}"))
+}
+
+pub fn review_pending_delete_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_DELETE_PREFIX}{index}"))
 }
 
 pub fn review_check_id(index: usize) -> SharedString {

@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
@@ -18,7 +19,10 @@ use crate::element_ids::{AGENTS_TAB_FLOWS_ID, AGENTS_VIEW_SELECTOR};
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
-use crate::model::{FlowAction, FlowField, FlowLibraryModel, FlowListing, RepositoryChoice};
+use crate::model::times::epoch_seconds;
+use crate::model::{
+    FlowAction, FlowField, FlowLibraryModel, FlowListing, FlowTab, RepositoryChoice,
+};
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, tab_track, untitled_panel_header};
 use crate::organisms::{flow_header_actions, flow_library, flow_run_dialog};
 use crate::runtime::RuntimeFuture;
@@ -119,6 +123,44 @@ impl AgentsView {
         .detach();
     }
 
+    fn load_runs(&mut self, flow_id: String, cx: &mut Context<Self>) {
+        let work = self.backend.executions(flow_id.clone());
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_RUNS, work, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                match outcome {
+                    Ok(executions) => {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(copy::FLOW_RUNS_GROUP, cx)
+                        });
+                        view.model.apply_executions(&flow_id, executions);
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        copy::FLOW_RUNS_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        copy::FLOW_RUNS_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_runs(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.model.selected_id().map(str::to_owned) {
+            self.load_runs(id, cx);
+        }
+    }
+
     fn load_record(&mut self, id: String, cx: &mut Context<Self>) {
         let work = self.backend.record(id);
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
@@ -181,11 +223,14 @@ impl AgentsView {
             view.update(cx, |view, cx| {
                 view.model.set_pending(false);
                 match outcome {
-                    Ok(_) => {
+                    Ok(execution) => {
                         view.messages.update(cx, |messages, cx| {
                             messages.dismiss_group(copy::FLOWS_START_GROUP, cx)
                         });
                         view.model.close_run();
+                        let flow_id = execution.flow_id.clone();
+                        view.model.show_started(execution);
+                        view.load_runs(flow_id, cx);
                     }
                     Err(error) => report_to(
                         &view.messages,
@@ -308,6 +353,15 @@ impl AgentsView {
             FlowAction::TogglePlan => self.model.toggle_plan(),
             FlowAction::SelectRepository(index) => self.model.select_repository(index),
             FlowAction::StartRun => self.start_run(cx),
+            FlowAction::SelectTab(tab) => {
+                self.model.select_tab(tab);
+                if tab == FlowTab::Runs {
+                    self.refresh_runs(cx);
+                }
+            }
+            FlowAction::SelectExecution(id) => self.model.select_execution(&id),
+            FlowAction::SetRunFilter(filter) => self.model.set_run_filter(filter),
+            FlowAction::RefreshRuns => self.refresh_runs(cx),
             FlowAction::Duplicate(id) => {
                 let work = self.backend.duplicate(id);
                 self.run(
@@ -417,7 +471,7 @@ impl Render for AgentsView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
             .child(self.header(&on_action))
             .child(bar)
-            .child(flow_library(&self.model, &on_action))
+            .child(flow_library(&self.model, epoch_seconds(SystemTime::now()), &on_action))
             .children(flow_run_dialog(&self.model, &on_action))
     }
 }

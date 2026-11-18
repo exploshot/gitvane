@@ -37,6 +37,10 @@ name = "selection_check"
 path = "tests/selection_check.rs"
 
 [[test]]
+name = "flow_runs"
+path = "tests/flow_runs.rs"
+
+[[test]]
 name = "dashboard_flow"
 path = "tests/dashboard_flow.rs"
 

@@ -65,3 +65,78 @@ pub const FLOW_RUN_REPOSITORY_LABEL: &str = "Repository";
 pub const JOB_STARTING_FLOW: &str = "Starting flow";
 pub const FLOWS_START_GROUP: &str = "flows-start";
 pub const FLOWS_START_FAILED: &str = "Flow could not be started";
+pub const FLOW_TAB_RUNS: &str = "Runs";
+pub const FLOW_RUNS_REFRESH: &str = "Refresh";
+pub const FLOW_RUNS_FILTER_ALL: &str = "All";
+pub const FLOW_RUNS_FILTER_RUNNING: &str = "Running";
+pub const FLOW_RUNS_FILTER_COMPLETED: &str = "Completed";
+pub const FLOW_RUNS_FILTER_FAILED: &str = "Failed";
+pub const FLOW_RUNS_SELECT_PROMPT: &str = "Select an execution to inspect it.";
+pub const FLOW_RUNS_EMPTY: &str = "No execution has been recorded for this flow.";
+pub const FLOW_RUNS_EMPTY_FILTERED: &str = "No executions match this filter.";
+pub const FLOW_RUNS_EMPTY_HINT: &str = "Use Run flow above to start one.";
+pub const FLOW_RUNS_EMPTY_NEEDS_VERSION: &str =
+    "Save a version in Designer to enable Run flow above.";
+pub const FLOW_RUNS_GROUP: &str = "flows-runs";
+pub const FLOW_RUNS_FAILED: &str = "Flow executions unavailable";
+pub const JOB_LOADING_RUNS: &str = "Loading flow executions";
+pub const FLOW_RUN_DETAIL_PACKAGE: &str = "Package title";
+pub const FLOW_RUN_DETAIL_VERSION: &str = "Version details";
+pub const FLOW_RUN_DETAIL_BRANCH: &str = "Target branch";
+pub const FLOW_RUN_DETAIL_STARTED: &str = "Started";
+pub const FLOW_RUN_DETAIL_DURATION: &str = "Duration";
+pub const FLOW_RUN_EVENTS_TITLE: &str = "Event timeline";
+pub const FLOW_RUN_STATE_RUNNING: &str = "Running";
+pub const FLOW_RUN_STATE_INTERRUPTED: &str = "Interrupted";
+pub const FLOW_RUN_STATE_WAITING_REVIEW: &str = "Waiting for review";
+pub const FLOW_RUN_STATE_WAITING_DELIVERY: &str = "Waiting for delivery";
+pub const FLOW_RUN_STATE_WAITING_GATE_RETRY: &str = "Waiting for gate retry";
+pub const FLOW_RUN_STATE_COMPLETED: &str = "Completed";
+pub const FLOW_RUN_STATE_REJECTED: &str = "Rejected";
+pub const FLOW_RUN_STATE_STOPPED: &str = "Stopped";
+pub const FLOW_RUN_STATE_NEEDS_ATTENTION: &str = "Needs attention";
+pub const FLOW_RUN_STATE_UNAVAILABLE: &str = "Unavailable";
+pub const FLOW_NODE_STATE_QUEUED: &str = "Queued";
+pub const FLOW_NODE_STATE_RUNNING: &str = "Running";
+pub const FLOW_NODE_STATE_WAITING: &str = "Waiting for checkpoint";
+pub const FLOW_NODE_STATE_COMPLETED: &str = "Completed";
+pub const FLOW_NODE_STATE_FAILED: &str = "Failed";
+pub const FLOW_NODE_STATE_NEEDS_ATTENTION: &str = "Needs attention";
+pub const FLOW_RUN_TIME_JUST_NOW: &str = "Just now";
+pub const FLOW_RUN_DURATION_SECONDS: &str = "s";
+pub const FLOW_RUN_DURATION_MINUTES: &str = "m";
+pub const FLOW_RUN_HOURS_SUFFIX: &str = "h";
+pub const FLOW_RUN_DAYS_SUFFIX: &str = "d";
+pub const FLOW_RUN_SEPARATOR: &str = " · ";
+
+pub fn flow_version_saved(version: u32) -> String {
+    format!("Saved version {version}")
+}
+
+pub fn flow_event_attempt(attempt: u32) -> String {
+    format!("Attempt {attempt}")
+}
+
+pub fn flow_event_outcome(outcome: &str) -> String {
+    format!("Outcome {}", flow_outcome_label(outcome))
+}
+
+pub fn flow_outcome_label(outcome: &str) -> String {
+    match outcome {
+        "received" => "Received",
+        "completed" => "Completed",
+        "failed" => "Failed",
+        "accepted" => "Accepted",
+        "changes_needed" => "Changes needed",
+        "retry" => "Retry",
+        "exhausted" => "Attempts exhausted",
+        "passed" => "Passed",
+        "resumed" => "Resumed",
+        "interrupted" => "Interrupted",
+        "interrupted_before_start" => "Interrupted before start",
+        "task_completed" => "Task completed",
+        "approved" => "Approved",
+        other => other,
+    }
+    .to_owned()
+}

@@ -136,6 +136,8 @@ pub fn flow_run_dialog(
     on_action: &ActionHandler<FlowAction>,
 ) -> Option<AnyElement> {
     model.run().is_open().then(|| {
-        deferred(modal_frame(run_panel(model, on_action))).with_priority(1).into_any_element()
+        deferred(modal_frame(run_panel(model, on_action)).bg(theme::FLOW_DIALOG_SCRIM.rgba()))
+            .with_priority(1)
+            .into_any_element()
     })
 }

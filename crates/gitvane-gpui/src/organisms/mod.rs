@@ -16,6 +16,7 @@ mod diff_viewer;
 mod discard_confirmation;
 mod flow_library;
 mod flow_run_dialog;
+mod flow_runs;
 mod flow_workspace;
 mod graph_insights;
 mod history_purge;

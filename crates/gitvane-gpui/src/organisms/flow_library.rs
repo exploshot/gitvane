@@ -178,9 +178,15 @@ fn library_body(
     .collect()
 }
 
-pub fn flow_library(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+pub fn flow_library(
+    model: &FlowLibraryModel,
+    now_seconds: i64,
+    on_action: &ActionHandler<FlowAction>,
+) -> Div {
     let body = match model.selected() {
-        Some(summary) => vec![flow_workspace(model, summary, on_action).into_any_element()],
+        Some(summary) => {
+            vec![flow_workspace(model, summary, now_seconds, on_action).into_any_element()]
+        }
         None => library_body(model, on_action),
     };
     div()

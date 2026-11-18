@@ -59,11 +59,16 @@ pub struct Palette {
     pub is_dark: bool,
     pub background: u32,
     pub surface: u32,
+    pub surface_sunken: u32,
     pub surface_raised: u32,
+    pub wash_hover: u32,
+    pub control_border: u32,
     pub border: u32,
     pub text: u32,
     pub text_muted: u32,
     pub text_secondary: u32,
+    pub text_faint: u32,
+    pub on_accent: u32,
     pub panel_background: u32,
     pub panel_border: u32,
     pub island_background: Tint,
@@ -96,7 +101,6 @@ pub struct Palette {
     pub passed_bg: Tint,
     pub running_bg: Tint,
     pub failed_bg: Tint,
-    pub branch_current: Tint,
     pub accent: u32,
     pub accent_bg: Tint,
     pub row_divider: Tint,
@@ -116,10 +120,9 @@ const ISLAND_BACKGROUND_PERCENT: u32 = 94;
 const REF_ACCENT_PERCENT: u32 = 16;
 const REF_ACCENT_EDGE_PERCENT: u32 = 35;
 const PILL_TINT_PERCENT: u32 = 12;
-const LIGHT_FAILED_TINT_PERCENT: u32 = 10;
 const ROW_DIVIDER_PERCENT: u32 = 45;
-const DARK_ACCENT_BG_PERCENT: u32 = 8;
-const LIGHT_ACCENT_BG_PERCENT: u32 = 10;
+const DARK_ACCENT_BG_PERCENT: u32 = 16;
+const LIGHT_ACCENT_BG_PERCENT: u32 = 12;
 
 const DARK_VIOLET: AccentTone = accent_tone(AppearanceAccent::Violet, true);
 const LIGHT_VIOLET: AccentTone = accent_tone(AppearanceAccent::Violet, false);
@@ -127,20 +130,25 @@ const LIGHT_VIOLET: AccentTone = accent_tone(AppearanceAccent::Violet, false);
 const DARK: Palette = Palette {
     is_dark: true,
     background: 0x0b0d12,
-    surface: 0x171a22,
-    surface_raised: 0x1c2029,
+    surface: 0x1a1d26,
+    surface_sunken: 0x08090d,
+    surface_raised: 0x1a1d26,
+    wash_hover: 0x1d1f26,
+    control_border: 0x5b6272,
     border: 0x232733,
     text: 0xe6e8ee,
-    text_muted: 0x8b95a5,
+    text_muted: 0x98a1b1,
     text_secondary: 0x98a1b1,
+    text_faint: 0x828b9c,
+    on_accent: 0x0b0d12,
     panel_background: 0x12141b,
     panel_border: 0x1a1e27,
     island_background: tint(0x12141b, ISLAND_BACKGROUND_PERCENT),
     island_border: 0x232733,
-    success: 0x3fb950,
-    danger: 0xf85149,
+    success: 0x56d364,
+    danger: 0xff7b72,
     warning: 0xd6a032,
-    blue: 0x4c8dff,
+    blue: 0x79a8ff,
     teal: 0x2dd4bf,
     pink: 0xf472b6,
     diff_surface: 0x0c0e14,
@@ -162,10 +170,9 @@ const DARK: Palette = Palette {
     ref_amber_edge: tint(0xd6a032, 30),
     ref_accent: tint(DARK_VIOLET.color, REF_ACCENT_PERCENT),
     ref_accent_edge: tint(DARK_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
-    passed_bg: tint(0x3fb950, PILL_TINT_PERCENT),
+    passed_bg: tint(0x56d364, PILL_TINT_PERCENT),
     running_bg: tint(0xd6a032, PILL_TINT_PERCENT),
-    failed_bg: tint(0xf85149, PILL_TINT_PERCENT),
-    branch_current: tint(0x2dd4bf, 6),
+    failed_bg: tint(0xff7b72, PILL_TINT_PERCENT),
     accent: DARK_VIOLET.color,
     accent_bg: DARK_VIOLET.background,
     row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
@@ -178,20 +185,25 @@ const DARK: Palette = Palette {
 const LIGHT: Palette = Palette {
     is_dark: false,
     background: 0xf5f6f8,
-    surface: 0xf0f1f4,
-    surface_raised: 0xe8eaf0,
+    surface: 0xffffff,
+    surface_sunken: 0xf3f4f6,
+    surface_raised: 0xffffff,
+    wash_hover: 0xf4f4f4,
+    control_border: 0x858c99,
     border: 0xd6d9e0,
     text: 0x20232b,
-    text_muted: 0x515966,
+    text_muted: 0x555d6b,
     text_secondary: 0x555d6b,
+    text_faint: 0x667080,
+    on_accent: 0xffffff,
     panel_background: 0xffffff,
     panel_border: 0xe3e5ea,
     island_background: tint(0xffffff, ISLAND_BACKGROUND_PERCENT),
     island_border: 0xd6d9e0,
-    success: 0x218739,
-    danger: 0xc9362b,
-    warning: 0x9c6900,
-    blue: 0x2367c9,
+    success: 0x1a7030,
+    danger: 0xb3261e,
+    warning: 0x7d5600,
+    blue: 0x1f5fbf,
     teal: 0x087f73,
     pink: 0xc13e83,
     diff_surface: 0xffffff,
@@ -213,10 +225,9 @@ const LIGHT: Palette = Palette {
     ref_amber_edge: tint(0x9c6900, 28),
     ref_accent: tint(LIGHT_VIOLET.color, REF_ACCENT_PERCENT),
     ref_accent_edge: tint(LIGHT_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
-    passed_bg: tint(0x218739, PILL_TINT_PERCENT),
-    running_bg: tint(0x9c6900, PILL_TINT_PERCENT),
-    failed_bg: tint(0xc9362b, LIGHT_FAILED_TINT_PERCENT),
-    branch_current: tint(0x087f73, 6),
+    passed_bg: tint(0x1a7030, PILL_TINT_PERCENT),
+    running_bg: tint(0x7d5600, PILL_TINT_PERCENT),
+    failed_bg: tint(0xb3261e, PILL_TINT_PERCENT),
     accent: LIGHT_VIOLET.color,
     accent_bg: LIGHT_VIOLET.background,
     row_divider: tint(0xe3e5ea, ROW_DIVIDER_PERCENT),
@@ -231,7 +242,7 @@ const fn accent_tone(accent: AppearanceAccent, dark: bool) -> AccentTone {
         (AppearanceAccent::Teal, true) => (0x4dd8c7, 0x67d5bd),
         (AppearanceAccent::Rose, true) => (0xf38aaa, 0xffa3bc),
         (AppearanceAccent::Amber, true) => (0xe5b84c, 0xecc56d),
-        (AppearanceAccent::Violet, false) => (0x6554d9, 0x5942bd),
+        (AppearanceAccent::Violet, false) => (0x5544c8, 0x5544c8),
         (AppearanceAccent::Blue, false) => (0x2367c9, 0x1259ae),
         (AppearanceAccent::Teal, false) => (0x0b705c, 0x0b705c),
         (AppearanceAccent::Rose, false) => (0xa92f67, 0xaa355c),
@@ -337,26 +348,100 @@ pub fn preview(draft: AppearanceDraft, cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub const RAIL_WIDTH_PX: f32 = 56.0;
+pub const SPACE_0_5_PX: f32 = 2.0;
+pub const SPACE_1_PX: f32 = 4.0;
+pub const SPACE_1_5_PX: f32 = 6.0;
+pub const SPACE_2_PX: f32 = 8.0;
+pub const SPACE_3_PX: f32 = 12.0;
+pub const SPACE_4_PX: f32 = 16.0;
+pub const SPACE_6_PX: f32 = 24.0;
+pub const SPACE_8_PX: f32 = 32.0;
+pub const RADIUS_SM_PX: f32 = 4.0;
+pub const RADIUS_MD_PX: f32 = 6.0;
+pub const RADIUS_LG_PX: f32 = 10.0;
+pub const RADIUS_FULL_PX: f32 = 999.0;
+pub const CONTROL_H_SM_PX: f32 = 24.0;
+pub const CONTROL_H_PX: f32 = 28.0;
+pub const CONTROL_H_LG_PX: f32 = 32.0;
+pub const CONTROL_PAD_X_PX: f32 = SPACE_3_PX;
+pub const CONTROL_PAD_X_SM_PX: f32 = SPACE_2_PX;
+pub const ICON_SM_PX: f32 = 12.0;
+pub const ICON_MD_PX: f32 = 14.0;
+pub const ICON_LG_PX: f32 = 16.0;
+pub const ICON_XL_PX: f32 = 20.0;
+pub const ICON_EMPTY_PX: f32 = 32.0;
+pub const HIT_MIN_PX: f32 = 24.0;
+pub const TYPE_VIEW_TITLE_PX: f32 = 16.0;
+pub const TYPE_VIEW_TITLE_LINE: f32 = 1.25;
+pub const TYPE_TITLE_PX: f32 = 14.0;
+pub const TYPE_TITLE_LINE: f32 = 1.3;
+pub const TYPE_CAPTION_PX: f32 = 11.0;
+pub const TYPE_ROW_PRIMARY_PX: f32 = 13.0;
+pub const TYPE_ROW_PRIMARY_LINE: f32 = 1.35;
+pub const TYPE_ROW_SECONDARY_PX: f32 = 12.0;
+pub const TYPE_META_PX: f32 = 11.0;
+pub const TYPE_BADGE_PX: f32 = 11.0;
+pub const TYPE_BODY_PX: f32 = 13.0;
+pub const TYPE_BODY_LINE: f32 = 1.55;
+pub const TYPE_MONO_PX: f32 = 12.0;
+pub const TYPE_MONO_META_PX: f32 = 11.0;
+pub const TYPE_STAT_PX: f32 = 24.0;
+pub const ROW_H_DENSE_PX: f32 = 24.0;
+pub const ROW_H_PX: f32 = 28.0;
+pub const ROW_H_TWO_PX: f32 = 44.0;
+pub const ROW_H_THREE_PX: f32 = 56.0;
+pub const TABLE_HEADER_H_PX: f32 = 28.0;
+pub const CAPTION_H_PX: f32 = 24.0;
+pub const PANE_RAIL_PX: f32 = 56.0;
+pub const PANE_NAV_DEFAULT_PX: f32 = 220.0;
+pub const PANE_NAV_MIN_PX: f32 = 160.0;
+pub const PANE_NAV_MAX_PX: f32 = 420.0;
+pub const PANE_ASIDE_DEFAULT_PX: f32 = 320.0;
+pub const PANE_ASIDE_MIN_PX: f32 = 230.0;
+pub const PANE_ASIDE_MAX_PX: f32 = 520.0;
+pub const PANE_DETAIL_DEFAULT_PX: f32 = 440.0;
+pub const PANE_DETAIL_MIN_PX: f32 = 340.0;
+pub const PANE_DETAIL_MAX_PX: f32 = 680.0;
+pub const PANE_CENTRE_MIN_PX: f32 = 392.0;
+pub const SPLIT_HIT_PX: f32 = 8.0;
+pub const SPLIT_LINE_PX: f32 = 1.0;
+pub const SPLIT_LINE_ACTIVE_PX: f32 = 2.0;
+pub const PAGE_MAX_FORM_PX: f32 = 760.0;
+pub const PAGE_MAX_LIST_PX: f32 = 1200.0;
+pub const GRID_COLUMNS: f32 = 24.0;
+pub const GRID_ROW_UNIT_PX: f32 = 32.0;
+pub const PANEL_HEADER_H_PX: f32 = 28.0;
+pub const PANEL_PAD_PX: f32 = SPACE_2_PX;
+pub const MOTION_FAST_MS: u64 = 100;
+pub const MOTION_BASE_MS: u64 = 150;
+pub const MOTION_SLOW_MS: u64 = 220;
+pub const TOOLTIP_OPEN_MS: u64 = 300;
+pub const TOOLTIP_WARM_MS: u64 = 300;
+pub const HOVERCARD_OPEN_MS: u64 = 500;
+pub const HOVERCARD_CLOSE_MS: u64 = 300;
+pub const HOVERCARD_OFFSET_X_PX: f32 = 12.0;
+pub const HOVERCARD_OFFSET_Y_PX: f32 = 16.0;
+
+pub const RAIL_WIDTH_PX: f32 = PANE_RAIL_PX;
 pub const TITLEBAR_HEIGHT_PX: f32 = 52.0;
 pub const TITLEBAR_INSET_PX: f32 = if cfg!(target_os = "macos") { 72.0 } else { 12.0 };
 pub const TOPBAR_PADDING_X_PX: f32 = 16.0;
 pub const TOPBAR_GAP_PX: f32 = 10.0;
 pub const NAV_GAP_PX: f32 = 2.0;
-pub const CHROME_BUTTON_PX: f32 = 32.0;
-pub const CHROME_RADIUS_PX: f32 = 7.0;
+pub const CHROME_BUTTON_PX: f32 = CONTROL_H_LG_PX;
+pub const CHROME_RADIUS_PX: f32 = RADIUS_MD_PX;
 pub const TAB_GAP_PX: f32 = 8.0;
 pub const TAB_MIN_WIDTH_PX: f32 = 150.0;
 pub const TAB_MAX_WIDTH_PX: f32 = 238.0;
 pub const TAB_TEXT_PX: f32 = 12.0;
-pub const TAB_CLOSE_PX: f32 = 24.0;
+pub const TAB_CLOSE_PX: f32 = CONTROL_H_SM_PX;
 pub const TAB_STATUS_GAP_PX: f32 = 6.0;
 pub const SPLIT_CHEVRON_WIDTH_PX: f32 = 30.0;
 pub const TAB_MENU_WIDTH_PX: f32 = 238.0;
 pub const TAB_REMOTE_WIDTH_PX: f32 = 280.0;
 pub const TAB_REMOTE_STATUS_MAX_WIDTH_PX: f32 = 96.0;
 pub const WINDOW_CONTROL_WIDTH_PX: f32 = 36.0;
-pub const WINDOW_CONTROL_RADIUS_PX: f32 = 4.0;
+pub const WINDOW_CONTROL_RADIUS_PX: f32 = RADIUS_SM_PX;
 pub const WINDOW_CONTROL_OUTLINE_PX: f32 = 1.0;
 pub const WINDOW_RESIZE_EDGE_PX: f32 = 6.0;
 pub const WINDOW_RESIZE_CORNER_PX: f32 = 12.0;
@@ -378,9 +463,9 @@ pub const DASHBOARD_PADDING_PX: f32 = 16.0;
 pub const DASHBOARD_GAP_PX: f32 = 16.0;
 pub const GRID_GAP_PX: f32 = 20.0;
 pub const PANEL_PADDING_X_PX: f32 = 16.0;
-pub const DEPENDENCY_DETAIL_WIDTH_PX: f32 = 360.0;
+pub const DEPENDENCY_DETAIL_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;
 pub const MENU_WIDTH_PX: f32 = 200.0;
-pub const SETTINGS_ASIDE_WIDTH_PX: f32 = 280.0;
+pub const SETTINGS_ASIDE_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
 pub const TOAST_WIDTH_PX: f32 = 384.0;
 pub const TOAST_VIEWPORT_MARGIN_PX: f32 = 32.0;
 pub const TOAST_RIGHT_OFFSET_PX: f32 = 16.0;
@@ -389,8 +474,8 @@ pub const TOAST_HOST_MAX_HEIGHT_RATIO: f32 = 0.3;
 pub const TOAST_DETAILS_MAX_HEIGHT_RATIO: f32 = 0.4;
 pub const TOAST_GAP_PX: f32 = 8.0;
 pub const TOAST_PADDING_PX: f32 = 12.0;
-pub const TOAST_RADIUS_PX: f32 = 6.0;
-pub const TOAST_TEXT_PX: f32 = 13.0;
+pub const TOAST_RADIUS_PX: f32 = RADIUS_MD_PX;
+pub const TOAST_TEXT_PX: f32 = TYPE_ROW_PRIMARY_PX;
 pub const TOAST_DETAILS_TOGGLE_GAP_PX: f32 = 4.0;
 pub const TOAST_BOTTOM_OFFSET_PX: f32 = STATUS_BAR_HEIGHT_PX + TOAST_STATUS_BAR_GAP_PX;
 pub const TOAST_SUCCESS_DURATION: std::time::Duration = std::time::Duration::from_millis(5000);
@@ -405,85 +490,72 @@ pub const MESSAGE_VIEWPORT_MARGIN_PX: f32 = 12.0;
 pub const MESSAGE_HEADER_PADDING_X_PX: f32 = 4.0;
 pub const MESSAGE_HEADER_PADDING_BOTTOM_PX: f32 = 6.0;
 pub const MESSAGE_LIST_GAP_PX: f32 = 2.0;
-pub const MESSAGE_ROW_RADIUS_PX: f32 = 4.0;
+pub const MESSAGE_ROW_RADIUS_PX: f32 = RADIUS_SM_PX;
 pub const MESSAGE_ROW_PADDING_X_PX: f32 = 4.0;
 pub const MESSAGE_ROW_PADDING_Y_PX: f32 = 6.0;
 pub const MESSAGE_ROW_GAP_PX: f32 = 4.0;
 pub const MESSAGE_ROW_HEAD_GAP_PX: f32 = 6.0;
 pub const MESSAGE_TEXT_PX: f32 = 12.0;
 pub const MESSAGE_META_TEXT_PX: f32 = 11.0;
-pub const MESSAGE_DISMISS_PX: f32 = 24.0;
+pub const MESSAGE_DISMISS_PX: f32 = CONTROL_H_SM_PX;
 pub const SEARCH_CLEAR_PX: f32 = 24.0;
-pub const MESSAGE_DISMISS_RADIUS_PX: f32 = 4.0;
+pub const MESSAGE_DISMISS_RADIUS_PX: f32 = RADIUS_SM_PX;
 pub const MESSAGE_EMPTY_PADDING_Y_PX: f32 = 12.0;
 pub const MESSAGE_EMPTY_PADDING_X_PX: f32 = 14.0;
 pub const MESSAGE_EMPTY_GAP_PX: f32 = 12.0;
 pub const MESSAGE_EMPTY_TEXT_PX: f32 = 13.0;
-pub const COMPACT_BUTTON_MIN_HEIGHT_PX: f32 = 30.0;
-pub const COMPACT_BUTTON_PADDING_X_PX: f32 = 12.0;
+pub const COMPACT_BUTTON_MIN_HEIGHT_PX: f32 = CONTROL_H_PX;
+pub const COMPACT_BUTTON_PADDING_X_PX: f32 = CONTROL_PAD_X_PX;
 pub const COMPACT_BUTTON_PADDING_Y_PX: f32 = 4.0;
-pub const COMPACT_BUTTON_RADIUS_PX: f32 = 8.0;
+pub const COMPACT_BUTTON_RADIUS_PX: f32 = RADIUS_MD_PX;
 pub const COMPACT_BUTTON_TEXT_PX: f32 = 12.5;
 pub const STATUS_PILL_HEIGHT_PX: f32 = 19.0;
 pub const STATUS_PILL_PADDING_X_PX: f32 = 7.0;
-pub const STATUS_PILL_TEXT_PX: f32 = 10.5;
-pub const STATUS_PILL_RADIUS_PX: f32 = 20.0;
+pub const STATUS_PILL_TEXT_PX: f32 = TYPE_BADGE_PX;
+pub const STATUS_PILL_RADIUS_PX: f32 = RADIUS_FULL_PX;
 pub const DISABLED_OPACITY: f32 = 0.4;
-pub const COLUMN_MIN_WIDTH_PX: f32 = 392.0;
+pub const COLUMN_MIN_WIDTH_PX: f32 = PANE_CENTRE_MIN_PX;
 pub const STATUS_DOT_PX: f32 = 8.0;
-pub const ICON_CHIP_PX: f32 = 10.0;
-
-pub const ICON_TINY_PX: f32 = 11.0;
-
-pub const ICON_BRANCH_PX: f32 = 12.0;
-
-pub const ICON_STATUS_PX: f32 = 13.0;
-
-pub const ICON_NAV_PX: f32 = 14.0;
-
-pub const ICON_CONTROL_PX: f32 = 15.0;
-
-pub const ICON_DEFAULT_PX: f32 = 16.0;
-
-pub const ICON_ROW_PX: f32 = 17.0;
-
-pub const ICON_CARD_PX: f32 = 18.0;
-
-pub const ICON_UTILITY_PX: f32 = 19.0;
-
-pub const ICON_RAIL_PX: f32 = 20.0;
-
+pub const ICON_CHIP_PX: f32 = ICON_SM_PX;
+pub const ICON_TINY_PX: f32 = ICON_SM_PX;
+pub const ICON_BRANCH_PX: f32 = ICON_SM_PX;
+pub const ICON_STATUS_PX: f32 = ICON_MD_PX;
+pub const ICON_NAV_PX: f32 = ICON_MD_PX;
+pub const ICON_CONTROL_PX: f32 = ICON_MD_PX;
+pub const ICON_DEFAULT_PX: f32 = ICON_LG_PX;
+pub const ICON_ROW_PX: f32 = ICON_LG_PX;
+pub const ICON_CARD_PX: f32 = ICON_LG_PX;
+pub const ICON_UTILITY_PX: f32 = ICON_LG_PX;
+pub const ICON_RAIL_PX: f32 = ICON_XL_PX;
 pub const ICON_SIZE_PX: f32 = ICON_NAV_PX;
-pub const EMPTY_ICON_SIZE_PX: f32 = 32.0;
+pub const EMPTY_ICON_SIZE_PX: f32 = ICON_EMPTY_PX;
 pub const PANEL_BORDER_PX: f32 = 1.0;
 pub const ISLAND_GAP_PX: f32 = 10.0;
-pub const ISLAND_RADIUS_PX: f32 = 10.0;
-pub const TOOLBAR_HEIGHT_PX: f32 = 32.0;
+pub const ISLAND_RADIUS_PX: f32 = RADIUS_LG_PX;
+pub const TOOLBAR_HEIGHT_PX: f32 = CONTROL_H_LG_PX;
 pub const TOOLBAR_GAP_PX: f32 = 8.0;
-pub const TOOLBAR_TEXT_PX: f32 = 13.0;
+pub const TOOLBAR_TEXT_PX: f32 = TYPE_ROW_PRIMARY_PX;
 pub const TOOLBAR_PADDING_X_PX: f32 = 8.0;
 pub const TOOLBAR_DIVIDER_HEIGHT_PX: f32 = 18.0;
 pub const TOOLBAR_COMPACT_BELOW_PX: f32 = 1400.0;
-pub const CONTROL_BUTTON_PADDING_X_PX: f32 = 8.0;
+pub const CONTROL_BUTTON_PADDING_X_PX: f32 = CONTROL_PAD_X_SM_PX;
 pub const CONTROL_BUTTON_PADDING_Y_PX: f32 = 4.0;
 pub const CONTROL_BUTTON_GAP_PX: f32 = 4.0;
-pub const CONTROL_BUTTON_RADIUS_PX: f32 = 4.0;
+pub const CONTROL_BUTTON_RADIUS_PX: f32 = RADIUS_SM_PX;
 pub const FOCUS_RING_PX: f32 = 2.0;
 pub const SWITCHER_LABEL_MAX_WIDTH_PX: f32 = 180.0;
 pub const SPINNER_PERIOD_MS: u64 = 900;
 pub const COMMAND_PANEL_WIDTH_PX: f32 = 360.0;
 pub const TOOLBAR_MENU_WIDTH_PX: f32 = 220.0;
-pub const SURFACE_RADIUS_PX: f32 = 6.0;
+pub const SURFACE_RADIUS_PX: f32 = RADIUS_MD_PX;
 pub const MENU_PADDING_PX: f32 = 4.0;
-const ISLAND_SHADOW_OFFSET_Y_PX: f32 = 2.0;
-const ISLAND_SHADOW_BLUR_PX: f32 = 8.0;
-const ISLAND_SHADOW_COLOR: u32 = 0x0000_0018;
+const NO_SHADOW_COLOR: u32 = 0x0000_0000;
 
 pub fn island_shadow() -> BoxShadow {
     BoxShadow {
-        color: rgba(ISLAND_SHADOW_COLOR).into(),
-        offset: point(px(0.0), px(ISLAND_SHADOW_OFFSET_Y_PX)),
-        blur_radius: px(ISLAND_SHADOW_BLUR_PX),
+        color: rgba(NO_SHADOW_COLOR).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
         spread_radius: px(0.0),
         inset: false,
     }
@@ -541,84 +613,74 @@ pub const MODEL_MIN_CONCURRENCY: usize =
     shared_types::account_registry::DEFAULT_ACCOUNT_CONCURRENCY_CAP;
 pub const MODEL_ENDPOINT_PREFIX: &str = "https://";
 pub const PROFILE_WRITER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
-pub const SIDEBAR_DEFAULT_WIDTH_PX: f32 = 220.0;
-pub const SIDEBAR_MIN_WIDTH_PX: f32 = 160.0;
-pub const SIDEBAR_MAX_WIDTH_PX: f32 = 420.0;
+pub const SIDEBAR_DEFAULT_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
+pub const SIDEBAR_MIN_WIDTH_PX: f32 = PANE_NAV_MIN_PX;
+pub const SIDEBAR_MAX_WIDTH_PX: f32 = PANE_NAV_MAX_PX;
 pub const SIDEBAR_HEADER_HEIGHT_PX: f32 = 36.0;
 pub const SIDEBAR_HEADER_GAP_PX: f32 = 4.0;
 pub const SIDEBAR_HEADER_PADDING_X_PX: f32 = 5.0;
-pub const SIDEBAR_NAME_TEXT_PX: f32 = 12.0;
-pub const SIDEBAR_ACTION_PX: f32 = 24.0;
+pub const SIDEBAR_NAME_TEXT_PX: f32 = TYPE_ROW_SECONDARY_PX;
+pub const SIDEBAR_ACTION_PX: f32 = CONTROL_H_SM_PX;
 pub const STASH_ACTIONS_HIDDEN_OPACITY: f32 = 0.0;
 pub const STASH_ACTIONS_VISIBLE_OPACITY: f32 = 1.0;
-pub const SIDEBAR_ACTION_RADIUS_PX: f32 = 4.0;
+pub const SIDEBAR_ACTION_RADIUS_PX: f32 = RADIUS_SM_PX;
 pub const SIDEBAR_BLOCK_PADDING_PX: f32 = 8.0;
 pub const SIDEBAR_BLOCK_GAP_PX: f32 = 8.0;
 pub const SIDEBAR_BOTTOM_PADDING_PX: f32 = 24.0;
 pub const HEAD_CHIP_HEIGHT_PX: f32 = 28.0;
-pub const HEAD_CHIP_RADIUS_PX: f32 = 6.0;
+pub const HEAD_CHIP_RADIUS_PX: f32 = RADIUS_MD_PX;
 pub const HEAD_CHIP_TEXT_PX: f32 = 11.0;
 pub const HEAD_CHIP_GAP_PX: f32 = 8.0;
 pub const HEAD_CHIP_PADDING_X_PX: f32 = 8.0;
 pub const HEAD_CHIP_NAME_GAP_PX: f32 = 5.0;
 pub const HEAD_CHIP_STATUS_GAP_PX: f32 = 4.0;
 pub const HEAD_CHIP_TEAL_PERCENT: u32 = 4;
-pub const SECTION_HEADER_HEIGHT_PX: f32 = 28.0;
-pub const SECTION_HEADER_TEXT_PX: f32 = 10.5;
+pub const SECTION_HEADER_HEIGHT_PX: f32 = TABLE_HEADER_H_PX;
+pub const SECTION_HEADER_TEXT_PX: f32 = TYPE_CAPTION_PX;
 pub const SECTION_HEADER_GAP_PX: f32 = 6.0;
 pub const SECTION_HEADER_PADDING_LEFT_PX: f32 = 8.0;
 pub const SECTION_HEADER_PADDING_RIGHT_PX: f32 = 4.0;
-pub const COUNT_BADGE_TEXT_PX: f32 = 10.0;
-pub const COUNT_BADGE_RADIUS_PX: f32 = 4.0;
+pub const COUNT_BADGE_TEXT_PX: f32 = TYPE_META_PX;
+pub const COUNT_BADGE_RADIUS_PX: f32 = RADIUS_SM_PX;
 pub const COUNT_BADGE_PADDING_X_PX: f32 = 4.0;
-pub const SPLIT_HIT_WIDTH_PX: f32 = 11.0;
-pub const SPLIT_LINE_WIDTH_PX: f32 = 2.0;
+pub const SPLIT_HIT_WIDTH_PX: f32 = SPLIT_HIT_PX;
+pub const SPLIT_LINE_WIDTH_PX: f32 = SPLIT_LINE_PX;
 pub const DIFF_DEFAULT_HEIGHT_PX: f32 = 360.0;
 pub const DIFF_MIN_HEIGHT_PX: f32 = 140.0;
 pub const DIFF_MAX_HEIGHT_PX: f32 = 640.0;
-pub const REF_ROW_HEIGHT_PX: f32 = 28.0;
-pub const REBASE_STEP_ROW_HEIGHT_PX: f32 = 32.0;
+pub const REF_ROW_HEIGHT_PX: f32 = ROW_H_PX;
+pub const REBASE_STEP_ROW_HEIGHT_PX: f32 = ROW_H_PX;
 pub const REF_ROW_INDENT_PX: f32 = 14.0;
 pub const REF_ROW_INSET_PX: f32 = 4.0;
 pub const REF_ROW_PADDING_X_PX: f32 = 8.0;
 pub const REF_ROW_GAP_PX: f32 = 6.0;
-pub const REF_ROW_TEXT_PX: f32 = 11.5;
+pub const REF_ROW_TEXT_PX: f32 = TYPE_ROW_SECONDARY_PX;
 pub const REF_ROW_COUNTER_TEXT_PX: f32 = 11.0;
 pub const REF_ROW_COUNTER_GAP_PX: f32 = 6.0;
 pub const REF_ROW_HEAD_BAR_PX: f32 = 2.0;
 pub const OPERATION_BANNER_PADDING_Y_PX: f32 = 6.0;
-pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
+pub const COMMIT_ROW_HEIGHT_PX: f32 = ROW_H_PX;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_MIN_VISIBLE_ROWS: usize = 12;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
-pub const REPO_PR_ROW_HEIGHT_PX: f32 = 56.0;
+pub const REPO_PR_ROW_HEIGHT_PX: f32 = ROW_H_THREE_PX;
 pub const REPO_PR_LIST_ROWS: usize = 10;
-pub const PR_GROUP_CAPTION_HEIGHT_PX: f32 = 24.0;
-pub const PR_NAV_NODE_HEIGHT_PX: f32 = 28.0;
+pub const PR_GROUP_CAPTION_HEIGHT_PX: f32 = CAPTION_H_PX;
+pub const PR_NAV_NODE_HEIGHT_PX: f32 = ROW_H_PX;
 pub const PR_NAV_NODE_PADDING_X_PX: f32 = 8.0;
 pub const PR_SEARCH_WIDTH_PX: f32 = 240.0;
 
 pub const CENTRE_TAB_HEIGHT_PX: f32 = 24.0;
-
 pub const CENTRE_TAB_PADDING_X_PX: f32 = 8.0;
-
 pub const CENTRE_TAB_GAP_PX: f32 = 4.0;
-
 pub const CENTRE_TABS_PADDING_PX: f32 = 2.0;
-
-pub const CENTRE_TABS_RADIUS_PX: f32 = 8.0;
-
-pub const CENTRE_TAB_RADIUS_PX: f32 = 6.0;
-
+pub const CENTRE_TABS_RADIUS_PX: f32 = RADIUS_MD_PX;
+pub const CENTRE_TAB_RADIUS_PX: f32 = RADIUS_MD_PX;
 pub const CENTRE_TAB_TEXT_PX: f32 = 11.0;
-
 pub const CENTRE_BAR_GAP_PX: f32 = 8.0;
-
 pub const CENTRE_BAR_PADDING_PX: f32 = 8.0;
-
 pub const CENTRE_SEARCH_WIDTH_PX: f32 = 180.0;
-
 pub const HISTORY_MENU_WIDTH_PX: f32 = 210.0;
 
 pub const ICON_BUTTON_PADDING_PX: f32 = 4.0;
@@ -631,7 +693,7 @@ pub const GRAPH_RAIL_MIN_PX: f32 = 48.0;
 pub const GRAPH_OVERFLOW_DASH_PX: [f32; 2] = [3.0, 3.0];
 pub const GRAPH_CURVE_STEPS: usize = 12;
 pub const GRAPH_HOVER_DIM_OPACITY: f32 = 0.3;
-pub const GRAPH_HOVER_FADE_MS: u64 = 150;
+pub const GRAPH_HOVER_FADE_MS: u64 = MOTION_BASE_MS;
 pub const GRAPH_HOVER_DELAY_MS: u64 = 500;
 pub const GRAPH_HOVER_NODE_LIMIT: usize = 5000;
 pub const GRAPH_LANE_COLORS: [u32; 12] = [
@@ -646,7 +708,7 @@ pub const GRAPH_COLUMN_MIN_PX: [f32; GRAPH_COLUMN_COUNT] =
     [140.0, GRAPH_RAIL_MIN_PX, 180.0, 80.0, 48.0, 56.0];
 pub const GRAPH_COLUMN_MAX_PX: [f32; GRAPH_COLUMN_COUNT] =
     [600.0, GRAPH_RAIL_WIDTH_PX, 1600.0, 400.0, 200.0, 400.0];
-pub const GRAPH_HEADER_HEIGHT_PX: f32 = 28.0;
+pub const GRAPH_HEADER_HEIGHT_PX: f32 = TABLE_HEADER_H_PX;
 pub const GRAPH_INSIGHTS_HEIGHT_PX: f32 = 44.0;
 pub const GRAPH_INSIGHTS_BAR_GAP_PX: f32 = 1.0;
 pub const GRAPH_INSIGHTS_TOGGLE_INSET_PX: f32 = 4.0;
@@ -654,7 +716,7 @@ pub const GRAPH_CELL_PADDING_X_PX: f32 = 8.0;
 pub const GRAPH_HEADER_TEXT_PX: f32 = 11.0;
 pub const GRAPH_AUTHOR_TEXT_PX: f32 = 11.0;
 pub const GRAPH_WHEN_TEXT_PX: f32 = 11.0;
-pub const GRAPH_SHA_TEXT_PX: f32 = 10.5;
+pub const GRAPH_SHA_TEXT_PX: f32 = TYPE_META_PX;
 pub const GRAPH_ROW_ACCENT_BAR_PX: f32 = 2.0;
 pub const GRAPH_WIP_TEXT_PX: f32 = 10.0;
 pub const GRAPH_WIP_GAP_PX: f32 = 8.0;
@@ -662,7 +724,7 @@ pub const GRAPH_WIP_NAME_TEXT_PX: f32 = 10.5;
 pub const GRAPH_WIP_OPEN_GAP_PX: f32 = 4.0;
 pub const GRAPH_WIP_OPEN_HIDDEN_OPACITY: f32 = 0.0;
 pub const GRAPH_WIP_OPEN_VISIBLE_OPACITY: f32 = 1.0;
-pub const GRAPH_MESSAGE_TEXT_PX: f32 = 13.0;
+pub const GRAPH_MESSAGE_TEXT_PX: f32 = TYPE_ROW_PRIMARY_PX;
 pub const CODE_SEARCH_MAX_PATTERN_BYTES: usize = 4096;
 pub const CODE_SEARCH_MAX_PATH_BYTES: usize = 4096;
 pub const COMPARE_MAX_REVISION_BYTES: usize = 256;
@@ -671,28 +733,28 @@ pub const OWNERSHIP_LIST_MAX_HEIGHT_PX: f32 = 160.0;
 pub const OWNERSHIP_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(300);
 pub const REF_CHIP_LIMIT: usize = 1;
 pub const REF_CHIP_HEIGHT_PX: f32 = 19.0;
-pub const REF_CHIP_RADIUS_PX: f32 = 5.0;
+pub const REF_CHIP_RADIUS_PX: f32 = RADIUS_SM_PX;
 pub const REF_CHIP_PADDING_X_PX: f32 = 7.0;
 pub const REF_CHIP_GAP_PX: f32 = 5.0;
-pub const REF_CHIP_TEXT_PX: f32 = 11.0;
+pub const REF_CHIP_TEXT_PX: f32 = TYPE_BADGE_PX;
 pub const REF_LABEL_MAX_CHARS: usize = 18;
 pub const REF_LABEL_MIN_PREFIX_CHARS: usize = 3;
 pub const WORKTREE_PATH_MAX_CHARS: usize = 48;
-pub const GRAPH_MENU_ROW_HEIGHT_PX: f32 = 30.0;
+pub const GRAPH_MENU_ROW_HEIGHT_PX: f32 = ROW_H_PX;
 pub const GRAPH_MENU_ROW_GAP_PX: f32 = 6.0;
 pub const GRAPH_MENU_ROW_PADDING_X_PX: f32 = 8.0;
 pub const GRAPH_MENU_ROW_TEXT_PX: f32 = 11.0;
-pub const GRAPH_MENU_DETAIL_TEXT_PX: f32 = 9.0;
+pub const GRAPH_MENU_DETAIL_TEXT_PX: f32 = TYPE_META_PX;
 pub const GRAPH_MENU_READ_ONLY_TEXT_PX: f32 = 10.0;
-pub const GRAPH_MENU_BUTTON_HEIGHT_PX: f32 = 22.0;
+pub const GRAPH_MENU_BUTTON_HEIGHT_PX: f32 = CONTROL_H_SM_PX;
 pub const GRAPH_MENU_BUTTON_PADDING_X_PX: f32 = 8.0;
-pub const GRAPH_MENU_OPEN_DELAY_MS: u64 = 120;
-pub const GRAPH_MENU_CLOSE_DELAY_MS: u64 = 220;
+pub const GRAPH_MENU_OPEN_DELAY_MS: u64 = HOVERCARD_OPEN_MS;
+pub const GRAPH_MENU_CLOSE_DELAY_MS: u64 = HOVERCARD_CLOSE_MS;
 pub const GRAPH_MENU_MAX_HEIGHT_PX: f32 = 300.0;
 pub const SHORT_SHA_LEN: usize = 7;
 pub const GRAPH_MENU_WIDTH_PX: f32 = 360.0;
-pub const DIFF_ROW_HEIGHT_PX: f32 = 24.0;
-pub const DIFF_FONT_PX: f32 = 12.0;
+pub const DIFF_ROW_HEIGHT_PX: f32 = ROW_H_DENSE_PX;
+pub const DIFF_FONT_PX: f32 = TYPE_MONO_PX;
 pub const DIFF_GUTTER_WIDTH_PX: f32 = 56.0;
 pub const DIFF_GUTTER_PADDING_PX: f32 = 6.0;
 pub const DIFF_MARKER_WIDTH_PX: f32 = 20.0;
@@ -711,12 +773,12 @@ pub const IMAGE_SWIPE_MAX_PERCENT: f32 = 100.0;
 pub const SLIDER_TRACK_HEIGHT_PX: f32 = 4.0;
 pub const SLIDER_THUMB_PX: f32 = 12.0;
 pub const SLIDER_HIT_HEIGHT_PX: f32 = 16.0;
-pub const INSPECTOR_DEFAULT_WIDTH_PX: f32 = 320.0;
-pub const INSPECTOR_MIN_WIDTH_PX: f32 = 230.0;
-pub const INSPECTOR_MAX_WIDTH_PX: f32 = 520.0;
-pub const PR_DETAIL_DEFAULT_WIDTH_PX: f32 = 440.0;
-pub const PR_DETAIL_MIN_WIDTH_PX: f32 = 340.0;
-pub const PR_DETAIL_MAX_WIDTH_PX: f32 = 680.0;
+pub const INSPECTOR_DEFAULT_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;
+pub const INSPECTOR_MIN_WIDTH_PX: f32 = PANE_ASIDE_MIN_PX;
+pub const INSPECTOR_MAX_WIDTH_PX: f32 = PANE_ASIDE_MAX_PX;
+pub const PR_DETAIL_DEFAULT_WIDTH_PX: f32 = PANE_DETAIL_DEFAULT_PX;
+pub const PR_DETAIL_MIN_WIDTH_PX: f32 = PANE_DETAIL_MIN_PX;
+pub const PR_DETAIL_MAX_WIDTH_PX: f32 = PANE_DETAIL_MAX_PX;
 pub const PANE_RAIL_WIDTH_PX: f32 = 44.0;
 pub const DETAIL_TREE_INDENT_PX: f32 = 12.0;
 pub const REVIEW_HEADER_HEIGHT_PX: f32 = 76.0;
@@ -725,7 +787,7 @@ pub const REVIEW_HEADER_META_HEIGHT_PX: f32 = 24.0;
 pub const REVIEW_HEADER_PADDING_Y_PX: f32 =
     (REVIEW_HEADER_HEIGHT_PX - REVIEW_HEADER_TITLE_HEIGHT_PX - REVIEW_HEADER_META_HEIGHT_PX) / 2.0;
 pub const REVIEW_ACTION_GROUP_GAP_PX: f32 = 8.0;
-pub const REVIEW_ACTION_BUTTON_HEIGHT_PX: f32 = 30.0;
+pub const REVIEW_ACTION_BUTTON_HEIGHT_PX: f32 = CONTROL_H_PX;
 pub const REVIEW_ACTION_HAIRLINE_HEIGHT_PX: f32 = 18.0;
 pub const REVIEW_TREE_DEFAULT_WIDTH_PX: f32 = 320.0;
 pub const REVIEW_TREE_MIN_WIDTH_PX: f32 = 220.0;
@@ -733,7 +795,6 @@ pub const REVIEW_TREE_MAX_WIDTH_PX: f32 = 480.0;
 pub const REVIEW_SIDE_DEFAULT_WIDTH_PX: f32 = 380.0;
 pub const REVIEW_SIDE_MIN_WIDTH_PX: f32 = 300.0;
 pub const REVIEW_SIDE_MAX_WIDTH_PX: f32 = 560.0;
-pub const REVIEW_THREAD_MIN_HEIGHT_PX: f32 = 52.0;
 pub const REVIEW_PROGRESS_LINE_HEIGHT_PX: f32 = 2.0;
 pub const REVIEW_PROGRESS_LINE_FRACTION: f32 = 0.35;
 pub const COMPOSER_SUMMARY_MIN_HEIGHT_PX: f32 = 28.0;
@@ -741,28 +802,28 @@ pub const COMPOSER_DESCRIPTION_MIN_HEIGHT_PX: f32 = 56.0;
 pub const SOURCE_EDITOR_MIN_HEIGHT_PX: f32 = 120.0;
 pub const REVIEW_BODY_MIN_HEIGHT_PX: f32 = 120.0;
 pub const DETAIL_PADDING_PX: f32 = 16.0;
-pub const DETAIL_SUBJECT_TEXT_PX: f32 = 14.5;
+pub const DETAIL_SUBJECT_TEXT_PX: f32 = TYPE_TITLE_PX;
 pub const DETAIL_SUBJECT_LINE_HEIGHT: f32 = 1.35;
 pub const DETAIL_IDENTITY_LINE_HEIGHT: f32 = 1.3;
 pub const DETAIL_IDENTITY_NAME_TEXT_PX: f32 = 12.5;
 pub const DETAIL_IDENTITY_META_TEXT_PX: f32 = 11.5;
 pub const DETAIL_IDENTITY_GAP_PX: f32 = 9.0;
 pub const DETAIL_SECTION_GAP_PX: f32 = 12.0;
-pub const DETAIL_HASH_TEXT_PX: f32 = 11.5;
+pub const DETAIL_HASH_TEXT_PX: f32 = TYPE_MONO_META_PX;
 pub const DETAIL_HASH_ROW_GAP_PX: f32 = 4.0;
 pub const DETAIL_HASH_CELL_GAP_PX: f32 = 8.0;
 pub const DETAIL_HASH_LABEL_WIDTH_PX: f32 = 44.0;
 pub const DETAIL_NOTE_GAP_PX: f32 = 8.0;
-pub const DETAIL_BODY_TEXT_PX: f32 = 12.5;
-pub const DETAIL_BODY_LINE_HEIGHT: f32 = 1.55;
+pub const DETAIL_BODY_TEXT_PX: f32 = TYPE_ROW_SECONDARY_PX;
+pub const DETAIL_BODY_LINE_HEIGHT: f32 = TYPE_BODY_LINE;
 pub const AVATAR_DETAIL_PX: f32 = 26.0;
 pub const AVATAR_TEXT_PX: f32 = 10.0;
 pub const AVATAR_GRADIENT_ANGLE_DEG: f32 = 135.0;
 pub const ON_ACCENT_LIGHT: u32 = 0xffffff;
-pub const CONFLICT_ROW_HEIGHT_PX: f32 = 22.0;
+pub const CONFLICT_ROW_HEIGHT_PX: f32 = ROW_H_DENSE_PX;
 pub const CONFLICT_PANE_MAX_LINES: usize = 500;
 pub const CONFLICT_PANES_HEIGHT_PX: f32 = 260.0;
-pub const CONFLICT_FILES_WIDTH_PX: f32 = 200.0;
+pub const CONFLICT_FILES_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
 pub const CONFLICT_HUNKS_MAX_HEIGHT_PX: f32 = 120.0;
 pub const ISSUES_LIST_MAX_HEIGHT_PX: f32 = 360.0;
 pub const ISSUE_ID_WIDTH_PX: f32 = 84.0;
@@ -773,7 +834,7 @@ pub const ISSUE_SOURCE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;
 pub const ISSUE_ACTIONS_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_AVATAR_PX: f32 = 20.0;
-pub const ISSUE_DETAIL_WIDTH_PX: f32 = 380.0;
+pub const ISSUE_DETAIL_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;
 pub const REBASE_ACTION_WIDTH_PX: f32 = 80.0;
 pub const REBASE_WHEN_WIDTH_PX: f32 = 120.0;
 pub const REBASE_MESSAGE_MIN_HEIGHT_PX: f32 = 56.0;
@@ -785,17 +846,17 @@ pub const STAT_BAR_CELLS: usize = 5;
 pub const STAT_CELL_WIDTH_PX: f32 = 11.0;
 pub const STAT_CELL_HEIGHT_PX: f32 = 8.0;
 pub const STAT_CELL_GAP_PX: f32 = 2.0;
-pub const STAT_CELL_RADIUS_PX: f32 = 1.0;
+pub const STAT_CELL_RADIUS_PX: f32 = RADIUS_SM_PX;
 pub const STAT_SUMMARY_PADDING_X_PX: f32 = 16.0;
 pub const STAT_SUMMARY_PADDING_Y_PX: f32 = 12.0;
 pub const STAT_SUMMARY_PLAIN_PADDING_Y_PX: f32 = 8.0;
 pub const STAT_SUMMARY_GAP_PX: f32 = 9.0;
 pub const STAT_SUMMARY_TEXT_PX: f32 = 12.0;
-pub const FILES_EYEBROW_TEXT_PX: f32 = 10.5;
+pub const FILES_EYEBROW_TEXT_PX: f32 = TYPE_CAPTION_PX;
 pub const FILES_EYEBROW_PADDING_TOP_PX: f32 = 12.0;
 pub const FILES_TOOLBAR_GAP_PX: f32 = 8.0;
 pub const FILES_TOOLBAR_PADDING_Y_PX: f32 = 4.0;
-pub const FILE_ROW_TEXT_PX: f32 = 11.5;
+pub const FILE_ROW_TEXT_PX: f32 = TYPE_ROW_SECONDARY_PX;
 pub const FILE_STATUS_COLUMN_PX: f32 = 20.0;
 pub const WORKING_ACTION_COLUMN_PX: f32 = 120.0;
 pub const FILE_ROW_GAP_PX: f32 = 6.0;
@@ -810,15 +871,15 @@ pub const INSPECTION_PREVIEW_HEIGHT_PX: f32 = 320.0;
 pub const TOGGLE_WIDTH_PX: f32 = 36.0;
 pub const TOGGLE_HEIGHT_PX: f32 = 20.0;
 pub const TOGGLE_KNOB_PX: f32 = 16.0;
-pub const SETTINGS_TREE_WIDTH_PX: f32 = 280.0;
+pub const SETTINGS_TREE_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
 pub const SETTINGS_CONTROL_WIDTH_PX: f32 = 320.0;
-pub const SETTINGS_PAGE_MAX_WIDTH_PX: f32 = 760.0;
+pub const SETTINGS_PAGE_MAX_WIDTH_PX: f32 = PAGE_MAX_FORM_PX;
 pub const SETTINGS_GROUP_PADDING_X_PX: f32 = 16.0;
 pub const SETTINGS_GROUP_GAP_PX: f32 = 16.0;
 pub const SETTINGS_NUMBER_FIELD_WIDTH_PX: f32 = 96.0;
-pub const SETTINGS_TEXT_MIN_HEIGHT_PX: f32 = 28.0;
+pub const SETTINGS_TEXT_MIN_HEIGHT_PX: f32 = CONTROL_H_PX;
 pub const FLOW_IMPORT_TEXT_MIN_HEIGHT_PX: f32 = 160.0;
-pub const STACK_RAIL_WIDTH_PX: f32 = 200.0;
+pub const STACK_RAIL_WIDTH_PX: f32 = PANE_NAV_DEFAULT_PX;
 pub const STACK_GRAPH_INDENT_PX: f32 = 16.0;
 pub const STACK_NUMBER_COLUMN_PX: f32 = 28.0;
 pub const STACK_STATE_COLUMN_PX: f32 = 150.0;
@@ -836,8 +897,8 @@ pub const INSIGHTS_BAR_MAX_WIDTH_PX: f32 = 32.0;
 pub const INSIGHTS_HEAT_OPACITY: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 pub const INSIGHTS_FIELD_WIDTH_PX: f32 = 130.0;
 pub const INSIGHTS_GRID_GAP_PX: f32 = 12.0;
-pub const INSIGHTS_PANEL_PADDING_PX: f32 = 12.0;
-pub const INSIGHTS_PANEL_TITLE_HEIGHT_PX: f32 = 34.0;
+pub const INSIGHTS_PANEL_PADDING_PX: f32 = PANEL_PAD_PX;
+pub const INSIGHTS_PANEL_TITLE_HEIGHT_PX: f32 = PANEL_HEADER_H_PX;
 pub const INSIGHTS_BAR_HEIGHT_PX: f32 = 200.0;
 pub const INSIGHTS_AXIS_LABEL_HALF_PX: f32 = 7.0;
 pub const INSIGHTS_AXIS_GUTTER_PX: f32 = 44.0;
@@ -847,7 +908,7 @@ pub const INSIGHTS_STACK_BELOW_PX: f32 = 1100.0;
 pub const INSIGHTS_SPARK_HEIGHT_PX: f32 = 28.0;
 pub const INSIGHTS_SPARK_GAP_PX: f32 = 1.0;
 pub const INSIGHTS_SPARK_MIN_PX: f32 = 2.0;
-pub const INSIGHTS_STAT_VALUE_PX: f32 = 28.0;
+pub const INSIGHTS_STAT_VALUE_PX: f32 = TYPE_STAT_PX;
 pub const INSIGHTS_SKELETON_HEIGHT_PX: f32 = 96.0;
 pub const SKELETON_LINE_HEIGHT_PX: f32 = 12.0;
 pub const PR_SKELETON_ROWS: usize = 8;
@@ -873,15 +934,15 @@ pub const CI_NAME_WIDTH_PX: f32 = 220.0;
 pub const CI_COLUMN_WIDTH_PX: f32 = 120.0;
 
 pub const TOOLTIP_MAX_WIDTH_PX: f32 = 360.0;
-pub const TOOLTIP_PADDING_X_PX: f32 = 8.0;
-pub const TOOLTIP_PADDING_Y_PX: f32 = 6.0;
+pub const TOOLTIP_PADDING_X_PX: f32 = SPACE_2_PX;
+pub const TOOLTIP_PADDING_Y_PX: f32 = SPACE_1_PX;
 pub const TOOLTIP_ROW_GAP_PX: f32 = 8.0;
 pub const TOOLTIP_LABEL_WIDTH_PX: f32 = 56.0;
 pub const TOOLTIP_TEXT_PX: f32 = 11.0;
 pub const COMMIT_CARD_WIDTH_PX: f32 = 380.0;
 pub const COMMIT_CARD_GAP_PX: f32 = 8.0;
-pub const COMMIT_CARD_OPEN_DELAY_MS: u64 = 300;
-pub const COMMIT_CARD_CLOSE_DELAY_MS: u64 = 120;
+pub const COMMIT_CARD_OPEN_DELAY_MS: u64 = HOVERCARD_OPEN_MS;
+pub const COMMIT_CARD_CLOSE_DELAY_MS: u64 = HOVERCARD_CLOSE_MS;
 pub const COMMIT_CARD_BODY_MAX_HEIGHT_PX: f32 = 144.0;
 pub const COMMIT_CARD_HEADER_PADDING_X_PX: f32 = 14.0;
 pub const COMMIT_CARD_HEADER_PADDING_Y_PX: f32 = 10.0;
@@ -894,7 +955,7 @@ pub const COMMIT_CARD_CHIP_GAP_PX: f32 = 5.0;
 pub const COMMIT_CARD_FIELDS_GAP_PX: f32 = 8.0;
 pub const COMMIT_CARD_ISSUE_MARGIN_TOP_PX: f32 = 6.0;
 pub const COMMIT_CARD_PARENT_LINE_GAP_PX: f32 = 2.0;
-pub const COMMIT_CARD_SUMMARY_TEXT_PX: f32 = 14.0;
+pub const COMMIT_CARD_SUMMARY_TEXT_PX: f32 = TYPE_TITLE_PX;
 pub const COMMIT_CARD_TEXT_PX: f32 = 11.0;
 pub const COMMIT_CARD_LABEL_TEXT_PX: f32 = 10.0;
 pub const COMMIT_CARD_AVATAR_PX: f32 = 24.0;
@@ -903,13 +964,13 @@ pub const FLOW_RUN_PLAN_MIN_HEIGHT_PX: f32 = 120.0;
 pub const FLOW_STEP_BADGE_PX: f32 = 22.0;
 pub const FLOW_STEP_CARD_PADDING_PX: f32 = 10.0;
 pub const FLOW_STEP_CARD_MAX_WIDTH_PX: f32 = 560.0;
-pub const FLOW_STEP_CARD_RADIUS_PX: f32 = 8.0;
+pub const FLOW_STEP_CARD_RADIUS_PX: f32 = RADIUS_MD_PX;
 pub const FLOW_STEP_BRANCH_INDENT_PX: f32 = 28.0;
 pub const FLOW_STEP_CONNECTOR_WIDTH_PX: f32 = 2.0;
 pub const FLOW_STEP_CONNECTOR_HEIGHT_PX: f32 = 12.0;
 pub const FLOW_STEP_CONNECTOR_OFFSET_PX: f32 =
     FLOW_STEP_CARD_PADDING_PX + FLOW_STEP_BADGE_PX / 2.0 - FLOW_STEP_CONNECTOR_WIDTH_PX / 2.0;
-pub const FLOW_DETAILS_WIDTH_PX: f32 = 260.0;
+pub const FLOW_DETAILS_WIDTH_PX: f32 = PANE_ASIDE_DEFAULT_PX;
 pub const FLOW_DETAILS_GAP_PX: f32 = 16.0;
 pub const FLOW_HEADER_GAP_PX: f32 = 8.0;
 pub const FLOW_MORE_MENU_WIDTH_PX: f32 = 160.0;
@@ -918,7 +979,7 @@ pub const FLOW_RUN_COLUMN_STATUS_PX: f32 = 150.0;
 pub const FLOW_RUN_COLUMN_ID_PX: f32 = 84.0;
 pub const FLOW_RUN_COLUMN_TIME_PX: f32 = 84.0;
 pub const FLOW_RUN_COLUMN_FLEX_MIN_PX: f32 = 96.0;
-pub const FLOW_RUN_ROW_HEIGHT_PX: f32 = 32.0;
+pub const FLOW_RUN_ROW_HEIGHT_PX: f32 = ROW_H_PX;
 pub const FLOW_RUN_ROW_PADDING_X_PX: f32 = 12.0;
 pub const FLOW_RUN_ROW_GAP_PX: f32 = 8.0;
 pub const FLOW_TIMELINE_GAP_PX: f32 = 6.0;

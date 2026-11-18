@@ -358,7 +358,7 @@ impl RepositoryView {
         .detach();
     }
 
-    fn open_review_in_browser(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+    pub(super) fn open_review_in_browser(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

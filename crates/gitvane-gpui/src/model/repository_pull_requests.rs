@@ -316,6 +316,7 @@ pub enum RepositoryPullRequestsAction {
     PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
     OpenReview(ReviewTarget),
+    OpenInBrowser(ReviewTarget),
     Preview(PreviewAction),
 }
 

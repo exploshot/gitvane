@@ -160,6 +160,12 @@ pub struct PullRequestRowView {
     pub detail: PullRequestRowDetail,
 }
 
+impl PullRequestRowView {
+    pub fn is_open(&self) -> bool {
+        self.detail.state == Some(PrQueryState::Open)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestRowDetail {
     pub state: Option<PrQueryState>,

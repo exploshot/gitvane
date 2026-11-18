@@ -1,6 +1,6 @@
 use shared_types::ReviewRelationKind;
 
-pub const JOB_LOADING_CONSTELLATION: &str = "Loading review constellation";
+pub const JOB_LOADING_CONSTELLATION: &str = "Analysing the review";
 pub const CONSTELLATION_LOAD_FAILED: &str = "Could not load the review analysis";
 pub const REVIEW_MODE_FILES: &str = "Files";
 pub const REVIEW_MODE_CONSTELLATION: &str = "Constellation";
@@ -9,7 +9,8 @@ pub const CONSTELLATION_PREVIOUS: &str = "Previous node";
 pub const CONSTELLATION_NEXT: &str = "Next node";
 pub const CONSTELLATION_LOADING: &str = "Loading the review analysis";
 pub const CONSTELLATION_ABSENT: &str = "No review analysis is available for this pull request";
-pub const CONSTELLATION_FAILED: &str = "The review analysis could not be loaded";
+pub const CONSTELLATION_FAILED: &str = "The review analysis could not be prepared";
+pub const CONSTELLATION_FAILED_DETAIL: &str = "Refresh the review to try again";
 
 pub fn relation_label(kind: ReviewRelationKind) -> &'static str {
     match kind {

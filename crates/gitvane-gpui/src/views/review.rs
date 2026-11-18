@@ -12,8 +12,8 @@ use shared_errors::Error;
 use crate::atoms::{edited_text, pasted_text, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
-use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageSeverity};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
+use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     AnalysisState, CanvasBounds, ConstellationSession, DiffLayout, ProviderReviewModel, Rect,
     ReviewMode, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, is_browsable,
@@ -27,7 +27,8 @@ use crate::organisms::{
 };
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
-use shared_types::WorkspaceReview;
+use shared_types::{ReviewRepositoryProgress, WorkspaceReview};
+use tokio::sync::watch;
 
 pub enum ReviewEvent {
     Closed,
@@ -156,22 +157,31 @@ impl ReviewView {
         let generation = self.constellation_generation;
         self.constellation.begin_load();
         let target = self.model.target();
-        let loading = self.runtime.review_analysis_pages(WorkspaceReview {
-            connection_id: target.connection_id.clone(),
-            remote_id: target.remote_id.clone(),
-            full_path: target.full_path.clone(),
-            number: target.number,
-        });
+        let (progress, updates) = watch::channel(None);
+        let loading = self.runtime.review_analysis_pages(
+            WorkspaceReview {
+                connection_id: target.connection_id.clone(),
+                remote_id: target.remote_id.clone(),
+                full_path: target.full_path.clone(),
+                number: target.number,
+            },
+            progress,
+        );
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
+        let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_CONSTELLATION, cx));
+        let settled = Rc::new(Cell::new(false));
+        self.follow_analysis_progress(job, updates, Rc::clone(&settled), cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_CONSTELLATION, loading, cx).await;
+            let outcome = loading.await;
+            settled.set(true);
+            let finished = if outcome.is_ok() { JobOutcome::Finished } else { JobOutcome::Failed };
+            settle(&jobs, &messages, job, finished, cx);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.constellation_generation == generation {
                         match outcome {
-                            Ok(pages) => view.constellation.settle_load(pages),
+                            Ok(pages) => view.constellation.settle_load(Some(pages)),
                             Err(error) => {
                                 view.constellation.fail_load();
                                 view.report(copy::CONSTELLATION_LOAD_FAILED, &error, cx);
@@ -184,6 +194,38 @@ impl ReviewView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn follow_analysis_progress(
+        &mut self,
+        job: u64,
+        mut updates: watch::Receiver<Option<ReviewRepositoryProgress>>,
+        settled: Rc<Cell<bool>>,
+        cx: &mut Context<Self>,
+    ) {
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while updates.changed().await.is_ok() {
+                let latest = *updates.borrow_and_update();
+                let Some(update) = latest else { continue };
+                let (done, total) = match (update.files_done, update.files_total) {
+                    (Some(done), Some(total)) => (done, Some(total)),
+                    _ => (0, None),
+                };
+                let reported = jobs.update(cx, |jobs, cx| {
+                    if settled.get() {
+                        return Ok(());
+                    }
+                    jobs.report(job, done, total, cx)
+                });
+                if let Err(error) = reported {
+                    deliver_from_task(&messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {

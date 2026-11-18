@@ -32,6 +32,7 @@ use gitvane_core::repository_pull_requests::{
     repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
 use gitvane_core::review_analysis::{get_review_analysis_manifest, get_review_analysis_page};
+use gitvane_core::review_analysis_start::{ReviewProgressSink, start_review_analysis};
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
@@ -65,8 +66,8 @@ use shared_types::{
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    ReviewAnalysisPage, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    ReviewAnalysisPage, ReviewRepositoryProgress, SubmoduleInspection, SyncAdvisoryCorpusRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
@@ -813,16 +814,37 @@ impl RepositoryRuntime {
     pub fn review_analysis_pages(
         &self,
         review: WorkspaceReview,
-    ) -> RuntimeFuture<Option<Vec<ReviewAnalysisPage>>> {
+        progress: watch::Sender<Option<ReviewRepositoryProgress>>,
+    ) -> RuntimeFuture<Vec<ReviewAnalysisPage>> {
         let providers = self.providers();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let store = environment.store();
             let provider = environment.provider();
-            let manifest = match get_review_analysis_manifest(&review, store, provider).await {
-                Ok(manifest) => manifest,
-                Err(Error::RecordNotFound { .. }) => return Ok(None),
+            let stored = match get_review_analysis_manifest(&review, store, provider).await {
+                Ok(manifest) if manifest.complete => Some(manifest),
+                Ok(_) | Err(Error::RecordNotFound { .. }) => None,
                 Err(error) => return Err(error),
+            };
+            let manifest = match stored {
+                Some(manifest) => manifest,
+                None => {
+                    let sink: ReviewProgressSink = Arc::new(move |update| {
+                        progress.send_replace(Some(update));
+                        Ok(())
+                    });
+                    start_review_analysis(
+                        review.clone(),
+                        app_data_dir()?,
+                        store,
+                        provider,
+                        session.repository_scope(),
+                        sink,
+                        None,
+                    )
+                    .await?
+                }
             };
             let mut pages = Vec::with_capacity(manifest.stack_ids.len());
             let mut ordinal = Some(0);
@@ -831,7 +853,7 @@ impl RepositoryRuntime {
                 ordinal = page.next_ordinal;
                 pages.push(page);
             }
-            Ok(Some(pages))
+            Ok(pages)
         })
     }
 

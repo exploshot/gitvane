@@ -266,15 +266,19 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
         .child(fit_control(on_action))
 }
 
-fn placeholder(text: &'static str) -> Div {
-    div().absolute().size_full().p_3().child(empty_state(text, None, NODE_CANVAS_STATE_SELECTOR))
+fn placeholder((line, detail): StateLine) -> Div {
+    div().absolute().size_full().p_3().child(empty_state(line, detail, NODE_CANVAS_STATE_SELECTOR))
 }
 
-fn state_line(state: &AnalysisState) -> Option<&'static str> {
+type StateLine = (&'static str, Option<&'static str>);
+
+fn state_line(state: &AnalysisState) -> Option<StateLine> {
     match state {
-        AnalysisState::Idle | AnalysisState::Loading => Some(copy::CONSTELLATION_LOADING),
-        AnalysisState::Absent => Some(copy::CONSTELLATION_ABSENT),
-        AnalysisState::Failed => Some(copy::CONSTELLATION_FAILED),
+        AnalysisState::Idle | AnalysisState::Loading => Some((copy::CONSTELLATION_LOADING, None)),
+        AnalysisState::Absent => Some((copy::CONSTELLATION_ABSENT, None)),
+        AnalysisState::Failed => {
+            Some((copy::CONSTELLATION_FAILED, Some(copy::CONSTELLATION_FAILED_DETAIL)))
+        }
         AnalysisState::Ready(_) => None,
     }
 }
@@ -295,7 +299,7 @@ pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
     let body = match (props.session.scene(), state_line(props.session.state())) {
         (Some(scene), None) => content(props, &scene, on_action),
         (_, Some(line)) => placeholder(line),
-        (None, None) => placeholder(copy::CONSTELLATION_ABSENT),
+        (None, None) => placeholder((copy::CONSTELLATION_ABSENT, None)),
     };
     let bounds = props.bounds.clone();
     let focus = props.focus.clone();

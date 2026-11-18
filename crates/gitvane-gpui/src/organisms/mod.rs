@@ -1,4 +1,6 @@
 mod account_connect;
+mod agent_run_inspector;
+mod agent_run_list;
 mod attention_panel;
 mod background_jobs;
 mod ci_insights;
@@ -15,6 +17,7 @@ mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;
 mod feedback_dialog;
+mod flow_decision_confirmation;
 mod flow_designer;
 mod flow_forms;
 mod flow_header;
@@ -72,6 +75,8 @@ mod tab_strip;
 mod working_tree;
 
 pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
+pub use agent_run_inspector::{agent_run_confirmation, agent_run_inspector};
+pub use agent_run_list::{agent_mode_header, agent_run_list};
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use ci_insights::ci_insights_panel;
@@ -102,6 +107,7 @@ pub use discard_confirmation::{
     consequence_confirmation, danger_panel, discard_confirmation, modal_frame,
 };
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
+pub use flow_decision_confirmation::flow_decision_confirmation;
 pub use flow_designer::{FlowDesigner, flow_designer};
 pub use flow_inspector::{flow_limits_inspector, flow_step_inspector};
 pub use flow_palette::flow_palette;

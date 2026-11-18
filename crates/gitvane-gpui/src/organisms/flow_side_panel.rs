@@ -2,18 +2,19 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, action_click, badge, meta_text, muted_text, section_title, text_action,
+    ActionHandler, ButtonKind, action_click, badge, button, muted_text, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     FLOW_PANEL_SELECTOR, FLOW_PANEL_TOGGLE_ID, FLOW_RUNS_DETAILS_SELECTOR, FLOW_RUNS_REFRESH_ID,
+    flow_decision_id,
 };
 use crate::model::{
-    FlowAction, FlowDetailRow, FlowLibraryModel, FlowTab, execution_detail_rows,
-    execution_output_lines, execution_state_label, execution_step_rows, execution_tone,
-    flow_detail_rows,
+    FlowAction, FlowDetailRow, FlowLibraryModel, FlowTab, allowed_flow_decisions,
+    execution_detail_rows, execution_output_lines, execution_state_label, execution_step_rows,
+    execution_tone, flow_detail_rows,
 };
-use crate::molecules::inspector_field_row;
+use crate::molecules::{inspector_field_row, timeline_rows};
 use crate::organisms::{flow_limits_inspector, flow_step_inspector, side_panel};
 use crate::theme;
 use shared_types::flow::FlowExecution;
@@ -31,14 +32,14 @@ fn run_body(
     now_seconds: i64,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let timeline = execution_step_rows(execution, now_seconds).into_iter().map(|step| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::FLOW_TIMELINE_GAP_PX))
-            .child(badge(step.state, step.tone))
-            .child(div().flex_1().min_w_0().truncate().child(SharedString::from(step.label)))
-            .children(step.duration.map(meta_text))
+    let decisions = allowed_flow_decisions(execution.state).into_iter().map(|decision| {
+        button(
+            if decision.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
+            flow_decision_id(&execution.id, decision),
+            decision.label(),
+            true,
+            action_click(on_action, FlowAction::Decide(decision)),
+        )
     });
     div()
         .debug_selector(|| FLOW_RUNS_DETAILS_SELECTOR.to_owned())
@@ -63,14 +64,16 @@ fn run_body(
         )
         .child(field_rows(execution_detail_rows(execution, now_seconds)))
         .child(section_title(copy::FLOW_STEPS_TITLE))
-        .child(div().flex().flex_col().gap(px(theme::FLOW_TIMELINE_GAP_PX)).children(timeline))
+        .child(timeline_rows(&execution_step_rows(execution, now_seconds)))
         .child(section_title(copy::FLOW_RUN_EVENTS_TITLE))
         .children(execution_output_lines(execution, now_seconds).into_iter().map(muted_text))
-        .child(text_action(
-            FLOW_RUNS_REFRESH_ID,
-            copy::FLOW_RUNS_REFRESH,
-            true,
-            action_click(on_action, FlowAction::RefreshRuns),
+        .child(div().flex().items_center().flex_wrap().gap_2().children(decisions).child(
+            text_action(
+                FLOW_RUNS_REFRESH_ID,
+                copy::FLOW_RUNS_REFRESH,
+                true,
+                action_click(on_action, FlowAction::RefreshRuns),
+            ),
         ))
 }
 

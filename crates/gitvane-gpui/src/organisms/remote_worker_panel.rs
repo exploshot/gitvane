@@ -13,7 +13,7 @@ use crate::element_ids::{
     WORKER_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{WorkerRun, bundle_line, outcome_label};
-use crate::molecules::{SelectState, empty_state, muted_row, select_row};
+use crate::molecules::{LogLine, SelectState, empty_state, log_box, muted_row, select_row};
 use crate::theme;
 
 const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -44,25 +44,18 @@ pub struct WorkerPanel<'a> {
 }
 
 fn log_view(run: &WorkerRun) -> Stateful<Div> {
-    div()
-        .id(WORKER_LOGS_ID)
-        .debug_selector(|| WORKER_LOGS_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .max_h(px(LOGS_MAX_HEIGHT_PX))
-        .overflow_y_scroll()
-        .p_2()
-        .rounded_md()
-        .bg(rgb(theme::palette().surface))
-        .font_family(theme::MONO_FONT_FAMILY)
-        .text_xs()
-        .children(run.logs.iter().map(|log| {
-            let color = match log.stream {
+    log_box(
+        WORKER_LOGS_ID,
+        WORKER_LOGS_SELECTOR,
+        run.logs.iter().map(|log| LogLine {
+            text: SharedString::from(log.text.clone()),
+            color: match log.stream {
                 RemoteWorkerStream::Stdout => theme::palette().text_muted,
                 RemoteWorkerStream::Stderr => theme::palette().warning,
-            };
-            div().text_color(rgb(color)).child(SharedString::from(log.text.clone()))
-        }))
+            },
+        }),
+    )
+    .max_h(px(LOGS_MAX_HEIGHT_PX))
 }
 
 fn run_view(run: &WorkerRun, blocked: bool) -> Div {

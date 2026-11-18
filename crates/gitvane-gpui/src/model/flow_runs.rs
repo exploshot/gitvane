@@ -7,7 +7,7 @@ use super::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
-const MILLIS_PER_SECOND: i64 = 1_000;
+pub(super) const MILLIS_PER_SECOND: i64 = 1_000;
 const SHORT_RUN_ID_CHARS: usize = 8;
 const OUTPUT_EXCERPT_LINES: usize = 8;
 
@@ -16,6 +16,46 @@ pub enum FlowTab {
     #[default]
     Designer,
     Runs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowDecision {
+    Approve,
+    Reject,
+    Resume,
+    Stop,
+}
+
+impl FlowDecision {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Approve => copy::FLOW_DECISION_APPROVE,
+            Self::Reject => copy::FLOW_DECISION_REJECT,
+            Self::Resume => copy::FLOW_DECISION_RESUME,
+            Self::Stop => copy::FLOW_DECISION_STOP,
+        }
+    }
+
+    pub fn destructive(self) -> bool {
+        matches!(self, Self::Reject | Self::Stop)
+    }
+}
+
+pub fn allowed_flow_decisions(state: FlowExecutionState) -> Vec<FlowDecision> {
+    let mut decisions = Vec::new();
+    if state == FlowExecutionState::WaitingReview {
+        decisions.extend([FlowDecision::Approve, FlowDecision::Reject]);
+    }
+    if matches!(state, FlowExecutionState::Interrupted | FlowExecutionState::Unavailable) {
+        decisions.push(FlowDecision::Resume);
+    }
+    if !matches!(
+        state,
+        FlowExecutionState::Completed | FlowExecutionState::Rejected | FlowExecutionState::Stopped
+    ) {
+        decisions.push(FlowDecision::Stop);
+    }
+    decisions
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -123,7 +163,7 @@ pub fn run_started_label(created_at_ms: i64, now_seconds: i64) -> String {
     }
 }
 
-fn elapsed_label(seconds: i64) -> String {
+pub(super) fn elapsed_label(seconds: i64) -> String {
     if seconds >= SECONDS_PER_MINUTE {
         format!("{}{}", seconds / SECONDS_PER_MINUTE, copy::FLOW_RUN_DURATION_MINUTES)
     } else {
@@ -153,11 +193,12 @@ pub struct ExecutionRow {
     pub selected: bool,
 }
 
-pub struct StepTimelineRow {
+#[derive(Debug, Clone)]
+pub struct TimelineRow {
     pub label: String,
     pub state: &'static str,
     pub tone: BadgeTone,
-    pub duration: Option<String>,
+    pub timing: Option<String>,
 }
 
 fn step_duration(node: &FlowNodeExecution, now_seconds: i64) -> Option<String> {
@@ -166,16 +207,16 @@ fn step_duration(node: &FlowNodeExecution, now_seconds: i64) -> Option<String> {
     Some(elapsed_label(end.saturating_sub(started).max(0)))
 }
 
-pub fn execution_step_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<StepTimelineRow> {
+pub fn execution_step_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<TimelineRow> {
     execution
         .nodes
         .iter()
-        .map(|node| StepTimelineRow {
+        .map(|node| TimelineRow {
             label: node_label(&execution.definition, &node.node_id)
                 .map_or_else(|| node.node_id.clone(), str::to_owned),
             state: node_state_label(node.state),
             tone: node_state_tone(node.state),
-            duration: step_duration(node, now_seconds),
+            timing: step_duration(node, now_seconds),
         })
         .collect()
 }
@@ -252,6 +293,14 @@ pub struct FlowRunsModel {
     executions: Vec<FlowExecution>,
     selected: Option<String>,
     loaded: bool,
+    pending_decision: Option<(String, FlowDecision)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionRequest {
+    pub execution_id: String,
+    pub revision: u64,
+    pub decision: FlowDecision,
 }
 
 impl FlowRunsModel {
@@ -327,6 +376,46 @@ impl FlowRunsModel {
         if self.executions.iter().any(|execution| execution.id == id) {
             self.selected = Some(id.to_owned());
         }
+    }
+
+    pub fn apply_execution(&mut self, execution: FlowExecution) {
+        if let Some(known) = self.executions.iter_mut().find(|known| known.id == execution.id) {
+            *known = execution;
+        }
+    }
+
+    fn decision_request(&self, decision: FlowDecision) -> Option<DecisionRequest> {
+        let execution = self.selected()?;
+        allowed_flow_decisions(execution.state).contains(&decision).then(|| DecisionRequest {
+            execution_id: execution.id.clone(),
+            revision: execution.revision,
+            decision,
+        })
+    }
+
+    pub fn request_decision(&mut self, decision: FlowDecision) -> Option<DecisionRequest> {
+        let request = self.decision_request(decision)?;
+        if decision.destructive() {
+            self.pending_decision = Some((request.execution_id, decision));
+            return None;
+        }
+        Some(request)
+    }
+
+    pub fn confirm_decision(&mut self) -> Option<DecisionRequest> {
+        let (id, decision) = self.pending_decision.take()?;
+        self.decision_request(decision).filter(|request| request.execution_id == id)
+    }
+
+    pub fn cancel_decision(&mut self) {
+        self.pending_decision = None;
+    }
+
+    pub fn pending_decision(&self) -> Option<(&FlowExecution, FlowDecision)> {
+        let (id, decision) = self.pending_decision.as_ref()?;
+        self.selected()
+            .filter(|execution| &execution.id == id)
+            .map(|execution| (execution, *decision))
     }
 
     pub fn show_started(&mut self, execution: FlowExecution) {

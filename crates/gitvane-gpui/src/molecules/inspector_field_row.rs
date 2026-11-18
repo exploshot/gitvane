@@ -2,12 +2,9 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::muted_text;
+use crate::theme;
 
-pub fn inspector_field_row(
-    label: &'static str,
-    value: impl Into<SharedString>,
-    trailing: Option<Stateful<Div>>,
-) -> Div {
+fn field_row(label: &'static str, value: Div) -> Div {
     div()
         .flex()
         .items_center()
@@ -15,6 +12,20 @@ pub fn inspector_field_row(
         .gap_2()
         .text_sm()
         .child(muted_text(label))
-        .child(div().min_w_0().truncate().child(value.into()))
-        .children(trailing)
+        .child(value)
+}
+
+pub fn inspector_field_row(
+    label: &'static str,
+    value: impl Into<SharedString>,
+    trailing: Option<Stateful<Div>>,
+) -> Div {
+    field_row(label, div().min_w_0().truncate().child(value.into())).children(trailing)
+}
+
+pub fn inspector_mono_field_row(label: &'static str, value: impl Into<SharedString>) -> Div {
+    field_row(
+        label,
+        div().min_w_0().truncate().font_family(theme::MONO_FONT_FAMILY).child(value.into()),
+    )
 }

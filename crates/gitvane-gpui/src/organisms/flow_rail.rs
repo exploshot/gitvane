@@ -99,6 +99,7 @@ fn section(
 pub fn flow_rail(
     model: &FlowLibraryModel,
     now_seconds: i64,
+    header: Div,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let palette = theme::palette();
@@ -127,6 +128,7 @@ pub fn flow_rail(
         .flex_none()
         .h_full()
         .w(px(model.panes().rail().rendered_width()))
+        .child(header)
         .child(
             div()
                 .flex()

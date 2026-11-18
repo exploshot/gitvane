@@ -27,6 +27,7 @@ use tokio::runtime::Handle;
 use workspace_runtime::transport::TransportResult;
 use workspace_runtime::{guest_layers, user_layers};
 
+use crate::agent_run_backend::AgentRunBackend;
 use crate::copy;
 use crate::flow_backend::FlowBackend;
 use crate::model::{
@@ -224,6 +225,10 @@ impl ManagedBackend {
 
     pub fn flow_backend(&self) -> FlowBackend {
         FlowBackend::new(self.handle.clone(), Arc::clone(&self.store), self.engine.clone())
+    }
+
+    pub fn agent_run_backend(&self) -> AgentRunBackend {
+        AgentRunBackend::new(self.handle.clone(), self.engine.clone())
     }
 
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {

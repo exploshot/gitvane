@@ -98,6 +98,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, reveal_window, unreachable_commits,
@@ -117,9 +118,9 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::retry_superseded;
 use crate::model::{
-    FileInspection, InspectionMode, InspectionRequest, Listing, LocalPullRequestDraft, PageRequest,
-    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RepositoryData,
-    ReviewMarksSnapshot, StackOutcome, StackPlan,
+    FileInspection, FlowDecision, InspectionMode, InspectionRequest, Listing,
+    LocalPullRequestDraft, PageRequest, PreviewTarget, ProviderReference,
+    PullRequestCheckoutTarget, RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
@@ -710,6 +711,33 @@ impl RepositoryRuntime {
                 session.repository_scope(),
             );
             flow_start::start_flow(session.store(), runner, flow_id, version, package).await
+        })
+    }
+
+    pub fn decide_flow(
+        &self,
+        id: String,
+        revision: u64,
+        decision: FlowDecision,
+    ) -> RuntimeFuture<FlowExecution> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let services = resolve_run_services(&cell, &session)?;
+            let guest = flow_start::installed_check_guest()?;
+            let runner = flow_start::live_flow_runner(
+                services,
+                session.store(),
+                guest,
+                session.repository_scope(),
+            );
+            let service = FlowService::new(session.store(), runner);
+            match decision {
+                FlowDecision::Approve => service.approve_remote(id, revision).await,
+                FlowDecision::Reject => service.reject_remote(id, revision).await,
+                FlowDecision::Resume => service.resume_remote(id, revision).await,
+                FlowDecision::Stop => service.stop_remote(id, revision).await,
+            }
         })
     }
 

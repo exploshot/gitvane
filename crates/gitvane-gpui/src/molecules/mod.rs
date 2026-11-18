@@ -1,4 +1,5 @@
 mod action_row;
+mod agent_run_row;
 mod ahead_behind;
 mod appearance_preview;
 mod attention_row;
@@ -40,6 +41,7 @@ mod inspector_field_row;
 mod issue_hovercard;
 mod issue_row;
 mod issue_text;
+mod log_box;
 mod managed_row;
 mod menu_row;
 mod message_card;
@@ -71,6 +73,7 @@ mod stat_bar;
 mod stat_tile;
 mod summary_tab;
 mod switcher;
+mod timeline_row;
 mod toast_card;
 mod uncommitted_row;
 mod window_controls;
@@ -78,6 +81,7 @@ mod window_frame;
 mod workspace_tab;
 
 pub use action_row::{action_cells, action_row, action_row_with_label};
+pub use agent_run_row::{RunRowControl, agent_run_row};
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;
@@ -123,10 +127,11 @@ pub use insight_charts::{
     punch_grid,
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
-pub use inspector_field_row::inspector_field_row;
+pub use inspector_field_row::{inspector_field_row, inspector_mono_field_row};
 pub use issue_hovercard::{card_sections, issue_hovercard, issue_hovercard_loading};
 pub use issue_row::{IssueMenu, issue_headings, issue_row};
 pub use issue_text::{IssueHover, IssueOpen, issue_links, issue_ranges, issue_text};
+pub use log_box::{LogLine, log_box};
 pub use managed_row::managed_row;
 pub use menu_row::{
     ContextRequest, disabled_reason, icon_label, icon_menu_row, menu_highlight, menu_row,
@@ -171,12 +176,13 @@ pub use split_button::{ghost_split, split_button};
 pub use stack_card::stack_card;
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::stat_summary;
-pub use stat_tile::{stat_panel, stat_pending_panel, stat_tile};
+pub use stat_tile::{stat_card, stat_panel, stat_pending_panel, stat_tile};
 pub use summary_tab::summary_tab;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id,
 };
+pub use timeline_row::timeline_rows;
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{

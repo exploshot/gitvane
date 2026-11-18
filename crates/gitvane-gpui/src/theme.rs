@@ -989,3 +989,16 @@ pub const FLOW_RUN_ROW_PADDING_X_PX: f32 = 12.0;
 pub const FLOW_RUN_ROW_GAP_PX: f32 = 8.0;
 pub const FLOW_TIMELINE_GAP_PX: f32 = 6.0;
 pub const FLOW_DIALOG_SCRIM: Tint = tint(0x000000, 55);
+
+pub const CANVAS_EDGE_WIDTH_PX: f32 = 1.5;
+pub const CANVAS_EDGE_OPACITY: f32 = 0.6;
+pub const CANVAS_WHEEL_LINE_PX: f32 = 16.0;
+pub const CANVAS_CARD_PADDING_PX: f32 = 8.0;
+pub const CANVAS_CARD_GAP_PX: f32 = 4.0;
+pub const CANVAS_CARD_RADIUS_PX: f32 = RADIUS_MD_PX;
+pub const CANVAS_PROGRESS_HEIGHT_PX: f32 = 3.0;
+pub const CANVAS_LABEL_TEXT_PX: f32 = 10.0;
+pub const CANVAS_LABEL_PADDING_X_PX: f32 = 4.0;
+pub const CANVAS_FRAME_TITLE_TEXT_PX: f32 = 12.0;
+pub const CANVAS_CONTROL_MARGIN_PX: f32 = 16.0;
+pub const CANVAS_MINIMAP_NODE_OPACITY: f32 = 0.7;

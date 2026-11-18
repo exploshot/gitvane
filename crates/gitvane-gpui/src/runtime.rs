@@ -31,6 +31,7 @@ use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
     repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
+use gitvane_core::review_analysis::{get_review_analysis_manifest, get_review_analysis_page};
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
@@ -64,8 +65,8 @@ use shared_types::{
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest,
+    ReviewAnalysisPage, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
@@ -806,6 +807,31 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             get_provider_review_impl(providers?.environment.provider().as_ref(), repository, number)
                 .await
+        })
+    }
+
+    pub fn review_analysis_pages(
+        &self,
+        review: WorkspaceReview,
+    ) -> RuntimeFuture<Option<Vec<ReviewAnalysisPage>>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let store = environment.store();
+            let provider = environment.provider();
+            let manifest = match get_review_analysis_manifest(&review, store, provider).await {
+                Ok(manifest) => manifest,
+                Err(Error::RecordNotFound { .. }) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            let mut pages = Vec::with_capacity(manifest.stack_ids.len());
+            let mut ordinal = Some(0);
+            while let Some(current) = ordinal.filter(|_| pages.len() < manifest.stack_ids.len()) {
+                let page = get_review_analysis_page(&review, current, store, provider).await?;
+                ordinal = page.next_ordinal;
+                pages.push(page);
+            }
+            Ok(Some(pages))
         })
     }
 

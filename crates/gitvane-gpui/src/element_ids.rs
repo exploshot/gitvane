@@ -1772,6 +1772,18 @@ pub const REVIEW_OPEN_PROVIDER_ID: &str = "review-open-provider";
 pub const REVIEW_COPY_OID_ID: &str = "review-copy-oid";
 pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
 pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
+pub const REVIEW_MODE_FILES_ID: &str = "review-mode-files";
+pub const REVIEW_MODE_CONSTELLATION_ID: &str = "review-mode-constellation";
+pub const NODE_CANVAS_SELECTOR: &str = "node-canvas";
+pub const NODE_CANVAS_FIT_ID: &str = "node-canvas-fit";
+pub const NODE_CANVAS_MINIMAP_SELECTOR: &str = "node-canvas-minimap";
+pub const NODE_CANVAS_STATE_SELECTOR: &str = "node-canvas-state";
+pub const KEY_PLUS: &str = "+";
+pub const KEY_EQUALS: &str = "=";
+pub const KEY_MINUS: &str = "-";
+pub const KEY_ZERO: &str = "0";
+pub const KEY_LEFT: &str = "left";
+pub const KEY_RIGHT: &str = "right";
 const REVIEW_FILE_PREFIX: &str = "review-file-";
 const REVIEW_DIRECTORY_PREFIX: &str = "review-directory-";
 
@@ -2161,4 +2173,10 @@ const MULTIPLAN_QUESTION_PREFIX: &str = "multiplan-question-";
 
 pub fn multiplan_question_button_id(question: &str, action: &str) -> SharedString {
     SharedString::from(format!("{MULTIPLAN_QUESTION_PREFIX}{question}-{action}"))
+}
+
+pub const CONSTELLATION_CARD_PREFIX: &str = "constellation-card";
+
+pub fn constellation_card_id(index: usize) -> String {
+    format!("{CONSTELLATION_CARD_PREFIX}-{index}")
 }

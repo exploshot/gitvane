@@ -10,6 +10,7 @@ mod compare_form;
 mod composer;
 mod conflicts;
 mod consequence;
+mod constellation;
 mod context_menu;
 mod coupling;
 mod dependency_insights;
@@ -54,6 +55,7 @@ mod model_form;
 mod multiplan;
 mod multiplan_approval;
 mod multiplan_panel;
+mod node_canvas;
 mod operations;
 mod ownership_gaps;
 mod provider_card;
@@ -133,6 +135,10 @@ pub use conflicts::{
     PaneText, ResultEditor,
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
+pub use constellation::{
+    AnalysisState, Constellation, ConstellationNode, ConstellationSession, DetailLevel,
+    FRAME_HEADER_PX, NodeProgress, ReviewMode,
+};
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
     ContextMenu, ContextTarget, Inspection, Picker, PrimaryRef, RefView, TipCommit,
@@ -257,6 +263,10 @@ pub use multiplan_approval::{
 pub use multiplan_panel::{
     MultiplanOptionView, MultiplanPanelInput, MultiplanPanelView, MultiplanQuestionView,
     QuestionAction,
+};
+pub use node_canvas::{
+    Anchor, CULL_MARGIN_PX, CanvasBounds, Minimap, Point2, Rect, Scene, SceneEdge, SceneFrame,
+    Viewport, dashed, edge_endpoints, hit_test, minimap_frame, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

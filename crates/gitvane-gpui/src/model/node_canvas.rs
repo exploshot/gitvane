@@ -1,0 +1,366 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+pub const DRAG_THRESHOLD_PX: f32 = 4.0;
+pub const FIT_PADDING_PX: f32 = 48.0;
+pub const CLAMP_VISIBLE_PX: f32 = 96.0;
+pub const CULL_MARGIN_PX: f32 = 480.0;
+pub const WHEEL_ZOOM_STEP_PX: f32 = 80.0;
+pub const MINIMAP_WIDTH_PX: f32 = 200.0;
+pub const MINIMAP_HEIGHT_PX: f32 = 140.0;
+pub const MINIMAP_MARGIN_PX: f32 = 16.0;
+pub const MAX_DASH_SEGMENTS: f32 = 48.0;
+
+const HALF: f32 = 0.5;
+
+pub type Point2 = (f32, f32);
+pub type Dash = (f32, f32);
+pub type CanvasBounds = Rc<Cell<Rect>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self { x, y, width, height }
+    }
+
+    pub fn right(&self) -> f32 {
+        self.x + self.width
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.y + self.height
+    }
+
+    pub fn center(&self) -> Point2 {
+        (self.x + self.width * HALF, self.y + self.height * HALF)
+    }
+
+    pub fn contains(&self, (x, y): Point2) -> bool {
+        x >= self.x && x <= self.right() && y >= self.y && y <= self.bottom()
+    }
+
+    pub fn intersects(&self, other: &Rect) -> bool {
+        self.x < other.right()
+            && other.x < self.right()
+            && self.y < other.bottom()
+            && other.y < self.bottom()
+    }
+
+    pub fn union(&self, other: &Rect) -> Rect {
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        Rect::new(x, y, self.right().max(other.right()) - x, self.bottom().max(other.bottom()) - y)
+    }
+
+    pub fn inflated(&self, margin: f32) -> Rect {
+        Rect::new(
+            self.x - margin,
+            self.y - margin,
+            self.width + margin * 2.0,
+            self.height + margin * 2.0,
+        )
+    }
+
+    pub fn has_extent(&self) -> bool {
+        self.width > 0.0 && self.height > 0.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Viewport {
+    pub pan: Point2,
+    pub size: Point2,
+}
+
+impl Viewport {
+    pub const fn new(size: Point2) -> Self {
+        Self { pan: (0.0, 0.0), size }
+    }
+
+    pub fn to_screen(&self, (x, y): Point2) -> Point2 {
+        (x + self.pan.0, y + self.pan.1)
+    }
+
+    pub fn to_world(&self, (x, y): Point2) -> Point2 {
+        (x - self.pan.0, y - self.pan.1)
+    }
+
+    pub fn visible_world(&self, margin: f32) -> Rect {
+        let (x, y) = self.to_world((0.0, 0.0));
+        Rect::new(x, y, self.size.0, self.size.1).inflated(margin)
+    }
+
+    pub fn pan_by(&mut self, dx: f32, dy: f32) {
+        self.pan = (self.pan.0 + dx, self.pan.1 + dy);
+    }
+
+    pub fn keep_under(&mut self, screen: Point2, world: Point2) {
+        self.pan = (screen.0 - world.0, screen.1 - world.1);
+    }
+
+    pub fn clamp(&mut self, content: Rect) {
+        self.pan = (
+            clamp_axis(self.pan.0, content.x, content.width, self.size.0),
+            clamp_axis(self.pan.1, content.y, content.height, self.size.1),
+        );
+    }
+
+    pub fn fit(&mut self, content: Rect) {
+        self.pan = (
+            fit_axis(content.x, content.width, self.size.0),
+            fit_axis(content.y, content.height, self.size.1),
+        );
+    }
+
+    pub fn center_on(&mut self, target: Rect) {
+        let (x, y) = target.center();
+        self.keep_under((self.size.0 * HALF, self.size.1 * HALF), (x, y));
+    }
+}
+
+fn clamp_axis(pan: f32, origin: f32, extent: f32, viewport: f32) -> f32 {
+    let upper = viewport - CLAMP_VISIBLE_PX - origin;
+    let lower = CLAMP_VISIBLE_PX - (origin + extent);
+    pan.min(upper).max(lower)
+}
+
+fn fit_axis(origin: f32, extent: f32, viewport: f32) -> f32 {
+    if extent + FIT_PADDING_PX * 2.0 <= viewport {
+        (viewport - extent) * HALF - origin
+    } else {
+        FIT_PADDING_PX - origin
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    pub node: usize,
+    pub fraction: Point2,
+}
+
+impl Anchor {
+    pub fn at(rects: &[Rect], world: Point2) -> Option<Self> {
+        let node = hit_test(rects, world).or_else(|| nearest(rects, world))?;
+        let rect = rects.get(node)?;
+        Some(Self {
+            node,
+            fraction: (
+                ((world.0 - rect.x) / rect.width).clamp(0.0, 1.0),
+                ((world.1 - rect.y) / rect.height).clamp(0.0, 1.0),
+            ),
+        })
+    }
+
+    pub fn world_point(&self, rects: &[Rect]) -> Option<Point2> {
+        let rect = rects.get(self.node)?;
+        Some((rect.x + rect.width * self.fraction.0, rect.y + rect.height * self.fraction.1))
+    }
+}
+
+fn distance_squared((ax, ay): Point2, (bx, by): Point2) -> f32 {
+    (ax - bx).powi(2) + (ay - by).powi(2)
+}
+
+fn nearest(rects: &[Rect], world: Point2) -> Option<usize> {
+    rects
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            distance_squared(a.center(), world).total_cmp(&distance_squared(b.center(), world))
+        })
+        .map(|(index, _)| index)
+}
+
+pub fn hit_test(rects: &[Rect], world: Point2) -> Option<usize> {
+    rects.iter().rposition(|rect| rect.contains(world))
+}
+
+pub fn visible_indices(rects: &[Rect], viewport: &Viewport, margin: f32) -> Vec<usize> {
+    let window = viewport.visible_world(margin);
+    rects
+        .iter()
+        .enumerate()
+        .filter(|(_, rect)| rect.intersects(&window))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+pub fn step_target(order: &[usize], current: Option<usize>, delta: isize) -> Option<usize> {
+    let position = current.and_then(|node| order.iter().position(|&candidate| candidate == node));
+    let target = match position {
+        Some(position) => position.checked_add_signed(delta)?,
+        None if delta > 0 => 0,
+        None => order.len().checked_sub(1)?,
+    };
+    order.get(target).copied()
+}
+
+pub fn edge_endpoints(from: &Rect, to: &Rect) -> Option<(Point2, Point2)> {
+    let (ax, ay) = from.center();
+    let (bx, by) = to.center();
+    let (dx, dy) = (bx - ax, by - ay);
+    if dx == 0.0 && dy == 0.0 {
+        return None;
+    }
+    let exit = |rect: &Rect| {
+        let scale_x = if dx == 0.0 { f32::INFINITY } else { rect.width * HALF / dx.abs() };
+        let scale_y = if dy == 0.0 { f32::INFINITY } else { rect.height * HALF / dy.abs() };
+        scale_x.min(scale_y)
+    };
+    let start = exit(from);
+    let end = exit(to);
+    Some(((ax + dx * start, ay + dy * start), (bx - dx * end, by - dy * end)))
+}
+
+pub fn dashed(from: Point2, to: Point2, pattern: Option<Dash>) -> Vec<(Point2, Point2)> {
+    let Some((dash, gap)) = pattern else {
+        return vec![(from, to)];
+    };
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = dx.hypot(dy);
+    let period = (dash + gap).max(length / MAX_DASH_SEGMENTS);
+    if length <= 0.0 || period <= 0.0 {
+        return vec![(from, to)];
+    }
+    let dash_share = dash / (dash + gap);
+    let count = (length / period).ceil() as usize;
+    (0..count)
+        .map(|index| {
+            let start = index as f32 * period / length;
+            let end = (start + period * dash_share / length).min(1.0);
+            ((from.0 + dx * start, from.1 + dy * start), (from.0 + dx * end, from.1 + dy * end))
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneEdge {
+    pub from: usize,
+    pub to: usize,
+    pub dash: Option<Dash>,
+    pub label: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneFrame {
+    pub rect: Rect,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Scene {
+    pub nodes: Vec<Rect>,
+    pub edges: Vec<SceneEdge>,
+    pub frames: Vec<SceneFrame>,
+    pub bounds: Option<Rect>,
+}
+
+impl Scene {
+    pub fn new(nodes: Vec<Rect>, edges: Vec<SceneEdge>, frames: Vec<SceneFrame>) -> Self {
+        let bounds = nodes
+            .iter()
+            .chain(frames.iter().map(|frame| &frame.rect))
+            .copied()
+            .reduce(|a, b| a.union(&b));
+        Self { nodes, edges, frames, bounds }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Minimap {
+    scale: f32,
+    offset: Point2,
+}
+
+impl Minimap {
+    pub fn new(content: Rect, size: Point2) -> Option<Self> {
+        content.has_extent().then(|| {
+            let scale = (size.0 / content.width).min(size.1 / content.height);
+            Self {
+                scale,
+                offset: (
+                    (size.0 - content.width * scale) * HALF - content.x * scale,
+                    (size.1 - content.height * scale) * HALF - content.y * scale,
+                ),
+            }
+        })
+    }
+
+    pub fn rect(&self, world: &Rect) -> Rect {
+        Rect::new(
+            world.x * self.scale + self.offset.0,
+            world.y * self.scale + self.offset.1,
+            world.width * self.scale,
+            world.height * self.scale,
+        )
+    }
+
+    pub fn to_world(&self, (x, y): Point2) -> Point2 {
+        ((x - self.offset.0) / self.scale, (y - self.offset.1) / self.scale)
+    }
+}
+
+pub fn minimap_frame(canvas: Point2) -> Rect {
+    Rect::new(
+        canvas.0 - MINIMAP_WIDTH_PX - MINIMAP_MARGIN_PX,
+        canvas.1 - MINIMAP_HEIGHT_PX - MINIMAP_MARGIN_PX,
+        MINIMAP_WIDTH_PX,
+        MINIMAP_HEIGHT_PX,
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Drag {
+    start: Point2,
+    last: Point2,
+    moved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CanvasInteraction {
+    drag: Option<Drag>,
+    wheel: f32,
+}
+
+impl CanvasInteraction {
+    pub fn begin(&mut self, point: Point2) {
+        self.drag = Some(Drag { start: point, last: point, moved: false });
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some_and(|drag| drag.moved)
+    }
+
+    pub fn drag_to(&mut self, point: Point2) -> Option<Point2> {
+        let drag = self.drag.as_mut()?;
+        if !drag.moved && distance_squared(drag.start, point) < DRAG_THRESHOLD_PX.powi(2) {
+            return None;
+        }
+        drag.moved = true;
+        let delta = (point.0 - drag.last.0, point.1 - drag.last.1);
+        drag.last = point;
+        Some(delta)
+    }
+
+    pub fn end(&mut self) -> Option<Point2> {
+        let drag = self.drag.take()?;
+        (!drag.moved).then_some(drag.start)
+    }
+
+    pub fn wheel_zoom(&mut self, delta_y: f32) -> Option<isize> {
+        self.wheel += delta_y;
+        if self.wheel.abs() < WHEEL_ZOOM_STEP_PX {
+            return None;
+        }
+        let direction = if self.wheel < 0.0 { 1 } else { -1 };
+        self.wheel = 0.0;
+        Some(direction)
+    }
+}

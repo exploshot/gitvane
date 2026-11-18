@@ -332,6 +332,7 @@ pub struct IssuesModel {
     provider_loads: LoadGate,
     provider_busy: bool,
     provider_failed: bool,
+    provider_failure_reported: bool,
     cursor_repeated: bool,
     continuation_pages: usize,
     cursor: Option<IssueTarget>,
@@ -583,7 +584,7 @@ impl IssuesModel {
             self.provider_busy = false;
             self.provider_failed = true;
         }
-        admitted
+        admitted && !std::mem::replace(&mut self.provider_failure_reported, true)
     }
 
     pub fn apply_provider(
@@ -596,6 +597,7 @@ impl IssuesModel {
             return false;
         }
         self.provider_busy = false;
+        self.provider_failure_reported = false;
         let Some((repository, page)) = outcome else {
             self.provider = ProviderListing::Unlinked;
             return true;
@@ -726,6 +728,17 @@ impl IssuesModel {
         if self.provider_pending() { IssuesBody::Loading } else { IssuesBody::Withheld }
     }
 
+    fn unconnected(&self) -> IssuesBody {
+        if !self.wants_provider() {
+            return IssuesBody::Unconnected;
+        }
+        match &self.provider {
+            ProviderListing::Linked(_) => IssuesBody::Notice(copy::ISSUES_NO_RESULTS),
+            _ if self.provider_failed => IssuesBody::Notice(copy::ISSUES_PROVIDER_UNAVAILABLE),
+            _ => IssuesBody::Unconnected,
+        }
+    }
+
     pub fn body(&self) -> IssuesBody {
         if self.status == LoadStatus::Loading {
             return IssuesBody::Loading;
@@ -737,7 +750,7 @@ impl IssuesModel {
         match &self.listing {
             None if !provider_rows => return self.withheld(),
             Some(listing) if listing.connections.is_empty() && !provider_rows => {
-                return IssuesBody::Unconnected;
+                return self.unconnected();
             }
             Some(listing) if !listing.linked && !provider_rows => {
                 return IssuesBody::Unlinked(

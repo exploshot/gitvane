@@ -242,7 +242,7 @@ fn github_repository(instance: &ProviderInstance) -> Value {
 async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
     let github_scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let mut github_comment_page = response(json!([{"body":"First reply","user":{"login":"reviewer"},"created_at":"2026-10-07T09:30:00Z"}])).unwrap();
-    github_comment_page.headers.insert("link", HeaderValue::from_static("<https://api.github.com/repos/group/project/issues/973/comments?per_page=100&page=2>; rel=\"next\""));
+    github_comment_page.headers.insert("link", HeaderValue::from_static("<https://api.github.com/repositories/42/issues/973/comments?per_page=100&page=2>; rel=\"next\""));
     let github_transport = ScriptedTransport::new(vec![
         response(github_repository(github_scope.instance())),
         response(json!({"number": 973, "state": "closed", "title": "Closed GitHub issue",
@@ -268,15 +268,15 @@ async fn single_issue_endpoints_read_closed_issues_and_complete_details() {
     github_transport.assert_exhausted(5);
     assert_eq!(
         github_transport.requests.lock().unwrap()[1].url().path(),
-        "/repos/group/project/issues/973"
+        "/repositories/42/issues/973"
     );
     assert_eq!(
         github_transport.requests.lock().unwrap()[2].url().path(),
-        "/repos/group/project/issues/973/comments"
+        "/repositories/42/issues/973/comments"
     );
     assert_eq!(
         github_transport.requests.lock().unwrap()[4].url().path(),
-        "/repos/group/project/issues/973/timeline"
+        "/repositories/42/issues/973/timeline"
     );
     assert_eq!(
         github_transport.requests.lock().unwrap()[3]
@@ -361,7 +361,7 @@ async fn github_number_classifies_a_pull_request_before_reading_its_detail() {
         transport.assert_exhausted(4);
         let requests = transport.requests.lock().unwrap();
         assert_eq!(requests.len(), 4);
-        assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
+        assert_eq!(requests[1].url().path(), "/repositories/42/issues/7");
         assert_eq!(requests[3].url().path(), "/repositories/42/pulls/7");
         observed += 1;
     }
@@ -426,9 +426,9 @@ async fn github_number_reads_an_issue_with_complete_details() {
     transport.assert_exhausted(4);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
-    assert_eq!(requests[1].url().path(), "/repos/group/project/issues/7");
-    assert_eq!(requests[2].url().path(), "/repos/group/project/issues/7/comments");
-    assert_eq!(requests[3].url().path(), "/repos/group/project/issues/7/timeline");
+    assert_eq!(requests[1].url().path(), "/repositories/42/issues/7");
+    assert_eq!(requests[2].url().path(), "/repositories/42/issues/7/comments");
+    assert_eq!(requests[3].url().path(), "/repositories/42/issues/7/timeline");
 }
 
 #[tokio::test]
@@ -581,13 +581,77 @@ async fn github_single_issue_rejects_a_response_for_a_different_number() {
 }
 
 #[tokio::test]
+async fn github_cloud_issue_pages_follow_the_repository_id_next_link_and_reject_other_paths() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let issue = |number: u64| {
+        json!({
+            "number": number,
+            "title": "Issue",
+            "state": "open",
+            "user": {"login": "author"},
+            "html_url": format!("https://github.com/group/project/issues/{number}")
+        })
+    };
+    let next = format!(
+        "https://api.github.com/repositories/42/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&page=2"
+    );
+    let mut first_page = response(json!([issue(1)])).unwrap();
+    first_page
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        Ok(first_page),
+        response(github_repository(scope.instance())),
+        response(json!([issue(2)])),
+        response(github_repository(scope.instance())),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+
+    let first = adapter
+        .list_issues(&identity(&scope), PageCursor::First, ProviderIssueState::Open)
+        .await
+        .unwrap();
+    assert_eq!(first.items.len(), 1);
+    let cursor = first.next.as_ref().expect("the repository id next link must be accepted");
+    let second = adapter
+        .list_issues(
+            &identity(&scope),
+            PageCursor::from_next(cursor.as_str()).unwrap(),
+            ProviderIssueState::Open,
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.items[0].number, 2);
+
+    let foreign = format!(
+        "https://api.github.com/repositories/43/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&page=2"
+    );
+    let refused = adapter
+        .list_issues(
+            &identity(&scope),
+            PageCursor::from_next(&foreign).unwrap(),
+            ProviderIssueState::Open,
+        )
+        .await;
+    assert!(
+        matches!(&refused, Err(Error::Validation { reason }) if reason == "pagination cursor changed the provider endpoint"),
+        "{refused:?}"
+    );
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[1].url().path(), "/repositories/42/issues");
+    assert_eq!(requests[3].url().path(), "/repositories/42/issues");
+}
+
+#[tokio::test]
 async fn github_issue_scan_preserves_the_next_page_after_a_pull_request_only_budget() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let mut replies = vec![response(github_repository(scope.instance()))];
     let pull_requests = vec![json!({"pull_request": {}}); DEFAULT_PAGE_SIZE as usize];
     for page_number in 1..=MAX_GITHUB_ISSUE_SCAN_PAGES {
         let next = format!(
-            "https://api.github.com/repos/group/project/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&page={}",
+            "https://api.github.com/repositories/42/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&page={}",
             page_number + 1
         );
         let mut reply = response(json!(pull_requests)).unwrap();

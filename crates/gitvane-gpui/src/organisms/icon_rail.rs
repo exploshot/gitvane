@@ -5,8 +5,8 @@ use gpui::{Div, div, px, rgb};
 use shared_types::provider::ProviderKind;
 
 use crate::atoms::{
-    ActionHandler, IconName, action_click, avatar, control_chrome, pressable, provider_icon,
-    rail_item, text_tooltip,
+    ActionHandler, IconName, TooltipExt, action_click, avatar, control_chrome, pressable,
+    provider_icon, rail_item,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -39,7 +39,7 @@ fn account_menu(
         true,
     )
     .debug_selector(|| RAIL_ACCOUNT_ID.to_owned())
-    .tooltip(text_tooltip(copy::ACCOUNT_MENU));
+    .hint(copy::ACCOUNT_MENU);
     let panel = open.then(|| {
         div()
             .flex()
@@ -119,7 +119,7 @@ pub fn icon_rail(
             IconName::GitPullRequest,
             active == ShellPage::PullRequests,
         )
-        .tooltip(text_tooltip(copy::PR_RAIL_TOOLTIP)),
+        .hint(copy::PR_RAIL_TOOLTIP),
     )
     .child(item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents))
     .child(
@@ -127,7 +127,7 @@ pub fn icon_rail(
             .mt_auto()
             .cursor_pointer()
             .on_click(action_click(on_chrome, ChromeAction::OpenFeedback))
-            .tooltip(text_tooltip(copy::FEEDBACK_RAIL_TOOLTIP)),
+            .hint(copy::FEEDBACK_RAIL_TOOLTIP),
     )
     .child(item(
         ShellPage::Settings,

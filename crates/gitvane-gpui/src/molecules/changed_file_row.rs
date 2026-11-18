@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{pressable, status_code, text_tooltip};
+use crate::atoms::{TooltipExt, pressable, status_code};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
@@ -49,7 +49,7 @@ fn stats_cell(file: &FileEntry) -> Option<Stateful<gpui::Div>> {
         div()
             .id(STATS_TOOLTIP_ID)
             .debug_selector(|| CHANGED_FILE_STATS_SELECTOR.to_owned())
-            .when_some(stats_tooltip(file), |cell, reason| cell.tooltip(text_tooltip(reason)))
+            .when_some(stats_tooltip(file), |cell, reason| cell.hint(reason))
             .flex()
             .flex_none()
             .gap(px(theme::FILE_ROW_GAP_PX))

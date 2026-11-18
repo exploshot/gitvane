@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, IconName, IconSize, button, icon_sized, ref_glyph, text_tooltip,
+    ButtonKind, ClickHandler, IconName, IconSize, TooltipExt, button, icon_sized, ref_glyph,
     tone_colors,
 };
 use crate::copy;
@@ -63,7 +63,7 @@ pub fn ref_menu_row(
     let row = div()
         .id(graph_ref_row_id(&entry.id))
         .debug_selector(move || row_selector)
-        .tooltip(text_tooltip(title.clone()))
+        .hint(title.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -98,7 +98,7 @@ pub fn ref_menu_row(
                         on_act(event, window, cx)
                     },
                 )
-                .when(pending, |button| button.tooltip(text_tooltip(copy::GRAPH_REF_MENU_BUSY))),
+                .when(pending, |button| button.hint(copy::GRAPH_REF_MENU_BUSY)),
             )
         })
         .when(entry.action == GraphRefAction::None && !entry.current(), |row| {

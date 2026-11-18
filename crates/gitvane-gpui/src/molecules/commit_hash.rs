@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, icon, pressable, text_tooltip};
+use crate::atoms::{IconName, TooltipExt, icon, pressable};
 use crate::copy;
 use crate::element_ids::{
     DETAIL_HASH_COPIED_SELECTOR, detail_hash_copy_selector, detail_hash_reveal_selector,
@@ -47,7 +47,7 @@ pub fn copy_button(
         true,
         on_click,
     )
-    .tooltip(text_tooltip(tooltip))
+    .hint(tooltip)
 }
 
 pub fn commit_hash(props: &CommitHash) -> Div {
@@ -87,7 +87,7 @@ pub fn commit_hash(props: &CommitHash) -> Div {
                 true,
                 reveal,
             )
-            .tooltip(text_tooltip(copy::hash_reveal_tooltip(props.explanation, props.sha))),
+            .hint(copy::hash_reveal_tooltip(props.explanation, props.sha)),
         )
         .child(hash_copy_button(SharedString::from(copy_selector), props.sha, glyph, copy_hash))
         .children(props.copied.then(|| {

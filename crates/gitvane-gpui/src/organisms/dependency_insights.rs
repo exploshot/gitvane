@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, div, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button,
-    muted_text, section_title, text_tooltip,
+    ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, badge,
+    icon_button, muted_text, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -36,7 +36,7 @@ fn online_pill(view: &DependencyBannerView) -> impl IntoElement {
     div()
         .id(ElementId::from(DEPENDENCY_ONLINE_PILL_ID))
         .debug_selector(|| DEPENDENCY_ONLINE_PILL_ID.to_owned())
-        .tooltip(text_tooltip(tooltip))
+        .hint(tooltip)
         .child(badge(label, tone))
 }
 
@@ -74,7 +74,7 @@ pub fn dependency_banner(
                     div()
                         .id(ElementId::from(DEPENDENCY_HISTORY_TAG_ID))
                         .debug_selector(|| DEPENDENCY_HISTORY_TAG_ID.to_owned())
-                        .tooltip(text_tooltip(copy::DEPENDENCY_HISTORY_TOOLTIP))
+                        .hint(copy::DEPENDENCY_HISTORY_TOOLTIP)
                         .child(badge(copy::DEPENDENCY_HISTORY_TAG, BadgeTone::Neutral))
                 }))
                 .child(

@@ -6,7 +6,7 @@ use gpui::{
     Transformation, Window, div, percentage, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, control_chrome, icon_sized, pressable, text_tooltip};
+use crate::atoms::{IconName, IconSize, TooltipExt, control_chrome, icon_sized, pressable};
 use crate::theme;
 
 const SPINNER_ANIMATION: &str = "spinner";
@@ -129,7 +129,7 @@ pub fn control_button(
         ),
         enabled,
     )
-    .tooltip(text_tooltip(tooltip))
+    .hint(tooltip)
 }
 
 fn control_glyph(id: &ElementId, glyph: IconName) -> AnyElement {

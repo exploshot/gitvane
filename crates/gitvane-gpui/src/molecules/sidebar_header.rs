@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, px, rgb};
 
-use crate::atoms::{IconButtonKind, IconName, icon_button, text_tooltip};
+use crate::atoms::{IconButtonKind, IconName, TooltipExt, icon_button};
 use crate::copy;
 use crate::element_ids::{
     SIDEBAR_FETCH_ALL_ID, SIDEBAR_HEADER_SELECTOR, SIDEBAR_MORE_ID, SIDEBAR_NAME_ID,
@@ -64,7 +64,7 @@ pub fn sidebar_header(
                         .text_size(px(theme::SIDEBAR_NAME_TEXT_PX))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when_some(path, |name, path| {
-                            name.tooltip(text_tooltip(SharedString::from(path.to_owned())))
+                            name.hint(SharedString::from(path.to_owned()))
                         })
                         .children(name.map(|name| SharedString::from(name.to_owned()))),
                 )

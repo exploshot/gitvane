@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Rgba, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, icon, pressable, text_tooltip};
+use crate::atoms::{IconName, TooltipExt, icon, pressable};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,6 @@ pub fn icon_button(
         on_click,
     )
     .debug_selector(move || id.to_string())
-    .tooltip(text_tooltip(label))
+    .hint(label)
     .when(hoverable, |button| button.hover(|hover| hover.bg(rgb(palette.wash_hover))))
 }

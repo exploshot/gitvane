@@ -1,9 +1,30 @@
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
 use gpui::prelude::*;
 use gpui::{AnyView, App, FontWeight, SharedString, Window, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, opaque_surface};
 use crate::model::TooltipCard;
 use crate::theme;
+
+const NEVER_SHOWN: u64 = u64::MAX;
+const MS_PER_SECOND: u64 = 1000;
+
+static CLOCK_START: OnceLock<Instant> = OnceLock::new();
+static LAST_SHOWN_MS: AtomicU64 = AtomicU64::new(NEVER_SHOWN);
+
+fn now_ms() -> u64 {
+    let elapsed = CLOCK_START.get_or_init(Instant::now).elapsed();
+    elapsed.as_secs() * MS_PER_SECOND + u64::from(elapsed.subsec_millis())
+}
+
+fn open_delay() -> Duration {
+    let last = LAST_SHOWN_MS.load(Ordering::Relaxed);
+    let warm = last != NEVER_SHOWN && now_ms().saturating_sub(last) < theme::TOOLTIP_WARM_MS;
+    Duration::from_millis(if warm { 0 } else { theme::TOOLTIP_OPEN_MS })
+}
 
 struct CardTooltip(TooltipCard);
 
@@ -47,11 +68,22 @@ impl Render for CardTooltip {
     }
 }
 
-pub fn card_tooltip(card: TooltipCard) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |_, cx| cx.new(|_| CardTooltip(card.clone())).into()
+fn card_tooltip(card: TooltipCard) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |_, cx| {
+        LAST_SHOWN_MS.store(now_ms(), Ordering::Relaxed);
+        cx.new(|_| CardTooltip(card.clone())).into()
+    }
 }
 
-pub fn text_tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    let text: SharedString = text.into();
-    card_tooltip(TooltipCard::titled(text.to_string()))
+pub trait TooltipExt: StatefulInteractiveElement + Sized {
+    fn card_hint(self, card: TooltipCard) -> Self {
+        self.tooltip_show_delay(open_delay()).tooltip(card_tooltip(card))
+    }
+
+    fn hint(self, text: impl Into<SharedString>) -> Self {
+        let text: SharedString = text.into();
+        self.card_hint(TooltipCard::titled(text.to_string()))
+    }
 }
+
+impl<T: StatefulInteractiveElement> TooltipExt for T {}

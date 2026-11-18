@@ -3,7 +3,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString, Window, div, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, icon_sized, pressable, text_tooltip};
+use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, pressable};
 use crate::theme;
 
 pub struct MessageCardProps {
@@ -77,7 +77,7 @@ pub fn message_dismiss(
         on_dismiss,
     )
     .hover(|hover| hover.bg(rgb(palette.wash_hover)))
-    .tooltip(text_tooltip(tooltip))
+    .hint(tooltip)
     .child(icon_sized(IconName::X, IconSize::Tiny, palette.text_muted))
     .into_any_element()
 }

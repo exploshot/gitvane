@@ -9,8 +9,8 @@ use gpui::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler, icon_sized,
-    lane_canvas, pressable, ref_chip, ref_count_pill, text_tooltip,
+    ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler, TooltipExt,
+    icon_sized, lane_canvas, pressable, ref_chip, ref_count_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -67,7 +67,7 @@ fn worktree_marker(sha: &str, paths: &[String]) -> Stateful<Div> {
         .id(commit_worktree_marker_id(sha))
         .flex_none()
         .child(icon_sized(IconName::FolderTree, IconSize::Chip, theme::palette().text_muted))
-        .tooltip(text_tooltip(copy::graph_unlinked_worktrees(paths)))
+        .hint(copy::graph_unlinked_worktrees(paths))
 }
 
 fn menu_trigger(

@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, FocusHandle, KeyDownEvent, Window, deferred, div};
 
 use crate::atoms::{
-    ButtonKind, SurfaceVariant, action_click, button, section_title, surface, text_input,
-    text_tooltip,
+    ButtonKind, SurfaceVariant, TooltipExt, action_click, button, section_title, surface,
+    text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -41,9 +41,7 @@ pub fn review_submit_dialog(
         action_click(on_action, ReviewAction::SubmitReview),
     )
     .debug_selector(|| REVIEW_SUBMIT_CONFIRM_ID.to_owned())
-    .when_some(dialog.blocked.filter(|_| !dialog.submitting), |button, reason| {
-        button.tooltip(text_tooltip(reason))
-    });
+    .when_some(dialog.blocked.filter(|_| !dialog.submitting), |button, reason| button.hint(reason));
     deferred(
         modal_frame(
             surface(SurfaceVariant::Menu)

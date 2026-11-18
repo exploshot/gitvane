@@ -5,7 +5,6 @@ pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
 pub const INSIGHTS_OPEN: &str = "Insights";
 pub const INSIGHTS_REFRESH: &str = "Refresh";
 pub const INSIGHTS_HEADING: &str = "Repository insights";
-pub const INSIGHTS_ACTIVITY: &str = "Activity";
 pub const INSIGHTS_CUSTOM_RANGE: &str = "Custom range";
 pub const INSIGHTS_LESS: &str = "Less";
 pub const INSIGHTS_MORE_ACTIVITY: &str = "More";
@@ -48,7 +47,9 @@ pub const INSIGHTS_NOT_UPDATED: &str = "Not updated yet";
 pub const INSIGHTS_UNAVAILABLE_PANEL: &str = "Insights are unavailable.";
 pub const INSIGHTS_COUNTS_BUILDING: &str = "Counting commits";
 pub const INSIGHTS_LINES_BUILDING: &str = "Counting changed lines";
-pub const INSIGHTS_CI_SECTION: &str = "CI";
+pub const INSIGHTS_CI_CHECKS: &str = "CI checks";
+pub const INSIGHTS_CI_SLOWEST: &str = "Slowest CI jobs";
+pub const INSIGHTS_CI_LOADING: &str = "Loading CI results";
 pub const INSIGHTS_DEPENDENCIES_SECTION: &str = "Dependencies";
 pub const INSIGHTS_CI_EMPTY: &str = "No CI data loaded. Open pull requests to load CI trends.";
 pub const INSIGHTS_DEPENDENCIES_EMPTY: &str = "No dependency changes in the loaded history.";
@@ -98,6 +99,10 @@ pub fn insights_period_churn_tooltip(date: &str, added: &str, deleted: &str) -> 
 
 pub fn insights_slot_tooltip(weekday: &str, hour: u8, count: &str) -> String {
     format!("{weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}: {count} {INSIGHTS_COMMITS_UNIT}")
+}
+
+pub fn insights_more_rows(count: usize) -> String {
+    format!("+{count} more")
 }
 
 pub fn insights_updated(at: &str) -> String {

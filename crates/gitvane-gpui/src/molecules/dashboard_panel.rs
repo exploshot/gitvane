@@ -1,14 +1,77 @@
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, SharedString, Window, div, px,
-    relative, rgb,
-};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 
-use crate::atoms::{
-    IconName, IconSize, SurfaceVariant, icon_sized, muted_text, pressable, surface,
-};
-use crate::model::{StatTile, StatTone};
+use crate::atoms::{SurfaceVariant, meta_text, muted_text, status_dot, surface};
+use crate::element_ids::INSIGHTS_SKELETON_SELECTOR;
 use crate::theme;
+
+pub enum PanelState {
+    Ready(AnyElement),
+    Loading(&'static str),
+    Empty(&'static str),
+    Unavailable(&'static str),
+}
+
+pub struct PanelHeader {
+    pub title: &'static str,
+    pub range: Option<String>,
+    pub extras: Vec<AnyElement>,
+}
+
+impl PanelState {
+    fn dot(&self) -> u32 {
+        let palette = theme::palette();
+        match self {
+            Self::Ready(_) => palette.success,
+            Self::Loading(_) => palette.warning,
+            Self::Empty(_) | Self::Unavailable(_) => palette.text_muted,
+        }
+    }
+
+    fn body(self) -> AnyElement {
+        match self {
+            Self::Ready(body) => body,
+            Self::Loading(note) => div()
+                .debug_selector(|| INSIGHTS_SKELETON_SELECTOR.to_owned())
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(skeleton())
+                .child(meta_text(note))
+                .into_any_element(),
+            Self::Empty(line) | Self::Unavailable(line) => div()
+                .min_h(px(theme::INSIGHTS_STATE_HEIGHT_PX))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(muted_text(line))
+                .into_any_element(),
+        }
+    }
+}
+
+pub fn dashboard_panel(selector: &'static str, header: PanelHeader, state: PanelState) -> Div {
+    let dot = state.dot();
+    let range = header.range.map(|range| meta_text(SharedString::from(range)));
+    let title = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .w_full()
+        .child(status_dot(dot))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .child(SharedString::from(header.title)),
+        )
+        .child(
+            div().ml_auto().flex().items_center().gap_2().children(header.extras).children(range),
+        )
+        .into_any_element();
+    panel(selector, title, Some(state.body()))
+}
 
 pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
     div()
@@ -25,30 +88,6 @@ pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
         )
         .child(div().ml_auto().flex().items_center().gap_2().children(extras))
         .into_any_element()
-}
-
-pub fn collapsible_title(
-    id: impl Into<ElementId>,
-    title: &'static str,
-    expanded: bool,
-    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let chevron = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
-    pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .w_full()
-            .child(icon_sized(chevron, IconSize::Branch, theme::palette().text_muted))
-            .child(
-                div().text_sm().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(title)),
-            ),
-        id,
-        true,
-        on_toggle,
-    )
-    .into_any_element()
 }
 
 pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement>) -> Div {
@@ -80,10 +119,6 @@ pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement
         }))
 }
 
-pub fn quiet_line(text: &'static str) -> AnyElement {
-    muted_text(text).into_any_element()
-}
-
 pub fn skeleton() -> AnyElement {
     div()
         .w_full()
@@ -91,56 +126,6 @@ pub fn skeleton() -> AnyElement {
         .rounded_md()
         .bg(rgb(theme::palette().surface_raised))
         .into_any_element()
-}
-
-fn tone_color(tone: StatTone) -> u32 {
-    match tone {
-        StatTone::Neutral => theme::palette().accent,
-        StatTone::Positive => theme::palette().success,
-        StatTone::Negative => theme::palette().danger,
-    }
-}
-
-fn sparkline(values: &[f32], color: u32) -> Div {
-    div()
-        .flex()
-        .items_end()
-        .gap(px(theme::INSIGHTS_SPARK_GAP_PX))
-        .w_full()
-        .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
-        .children(values.iter().map(|value| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .h(relative(*value))
-                .min_h(px(theme::INSIGHTS_SPARK_MIN_PX))
-                .rounded_sm()
-                .bg(rgb(color))
-                .opacity(if *value > 0.0 { 1.0 } else { theme::INSIGHTS_SPARK_ZERO_OPACITY })
-        }))
-}
-
-pub fn stat_panel(selector: &'static str, tile: &StatTile) -> Div {
-    let color = tone_color(tile.tone);
-    panel(
-        selector,
-        panel_title(tile.label, Vec::new()),
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(theme::INSIGHTS_STAT_VALUE_PX))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme::palette().text))
-                        .child(SharedString::from(tile.value.clone())),
-                )
-                .child(sparkline(&tile.spark, color))
-                .into_any_element(),
-        ),
-    )
 }
 
 pub fn dashboard_row(stacked: bool, items: Vec<(f32, AnyElement)>) -> Div {

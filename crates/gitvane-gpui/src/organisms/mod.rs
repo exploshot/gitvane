@@ -107,7 +107,7 @@ pub use flow_workspace::flow_workspace;
 pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
-pub use insights::{InsightsDashboard, InsightsSections, insights_panel};
+pub use insights::{InsightsDashboard, insights_panel};
 pub use issues::{
     IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
 };

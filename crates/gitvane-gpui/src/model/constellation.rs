@@ -181,11 +181,11 @@ impl Constellation {
     }
 
     pub fn fold_of(&self, unit: usize) -> Option<FoldView> {
-        let stack = self.walk.stacks.get(self.stack_of(unit)?)?;
-        (stack.units.first() == Some(&unit) && stack.units.len() > 1).then(|| FoldView {
-            expanded: self.expanded.get(self.walk.units.get(unit)?.stack).is_some_and(|open| *open),
-            hidden: stack.units.len() - 1,
-        })
+        let index = self.stack_of(unit)?;
+        let stack = self.walk.stacks.get(index)?;
+        let expanded = *self.expanded.get(index)?;
+        let hidden = stack.units.len().checked_sub(1)?;
+        (stack.units.first() == Some(&unit) && hidden > 0).then_some(FoldView { expanded, hidden })
     }
 
     pub fn toggle_fold(&mut self, unit: usize) {

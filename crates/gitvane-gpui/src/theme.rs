@@ -94,8 +94,6 @@ pub struct Palette {
     pub ref_blue_edge: Tint,
     pub ref_pink: Tint,
     pub ref_pink_edge: Tint,
-    pub ref_amber: Tint,
-    pub ref_amber_edge: Tint,
     pub ref_accent: Tint,
     pub ref_accent_edge: Tint,
     pub passed_bg: Tint,
@@ -166,8 +164,6 @@ const DARK: Palette = Palette {
     ref_blue_edge: tint(0x4c8dff, 35),
     ref_pink: tint(0xf472b6, 14),
     ref_pink_edge: tint(0xf472b6, 35),
-    ref_amber: tint(0xd6a032, 13),
-    ref_amber_edge: tint(0xd6a032, 30),
     ref_accent: tint(DARK_VIOLET.color, REF_ACCENT_PERCENT),
     ref_accent_edge: tint(DARK_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
     passed_bg: tint(0x56d364, PILL_TINT_PERCENT),
@@ -221,8 +217,6 @@ const LIGHT: Palette = Palette {
     ref_blue_edge: tint(0x2367c9, 30),
     ref_pink: tint(0xc13e83, 10),
     ref_pink_edge: tint(0xc13e83, 30),
-    ref_amber: tint(0x9c6900, 10),
-    ref_amber_edge: tint(0x9c6900, 28),
     ref_accent: tint(LIGHT_VIOLET.color, REF_ACCENT_PERCENT),
     ref_accent_edge: tint(LIGHT_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
     passed_bg: tint(0x1a7030, PILL_TINT_PERCENT),
@@ -403,6 +397,8 @@ pub const PANE_DETAIL_DEFAULT_PX: f32 = 440.0;
 pub const PANE_DETAIL_MIN_PX: f32 = 340.0;
 pub const PANE_DETAIL_MAX_PX: f32 = 680.0;
 pub const PANE_CENTRE_MIN_PX: f32 = 392.0;
+pub const REF_NEUTRAL_FILL_PERCENT: u32 = 10;
+pub const REF_NEUTRAL_EDGE_PERCENT: u32 = 28;
 pub const SPLIT_HIT_PX: f32 = 8.0;
 pub const SPLIT_LINE_PX: f32 = 1.0;
 pub const SPLIT_LINE_ACTIVE_PX: f32 = 2.0;

@@ -43,9 +43,9 @@ pub fn tone_colors(tone: RefTone) -> ChipColors {
             edge: palette.ref_accent_edge,
         },
         RefTone::Tag => ChipColors {
-            text: palette.warning,
-            fill: palette.ref_amber,
-            edge: palette.ref_amber_edge,
+            text: palette.text_secondary,
+            fill: theme::tint(palette.text_secondary, theme::REF_NEUTRAL_FILL_PERCENT),
+            edge: theme::tint(palette.text_secondary, theme::REF_NEUTRAL_EDGE_PERCENT),
         },
     }
 }

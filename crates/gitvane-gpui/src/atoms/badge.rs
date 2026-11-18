@@ -38,7 +38,7 @@ impl BadgeTone {
             Self::Neutral => (rgb(palette.border), rgb(palette.surface_raised)),
             Self::Accent => (rgb(palette.accent), palette.accent_bg.rgba()),
             Self::Success => (rgb(palette.success), palette.passed_bg.rgba()),
-            Self::Warning => (rgb(palette.warning), palette.running_bg.rgba()),
+            Self::Warning => (rgb(palette.border), rgb(palette.surface_raised)),
             Self::Danger => (rgb(palette.danger), palette.failed_bg.rgba()),
             Self::Info => (palette.ref_blue_edge.rgba(), palette.ref_blue.rgba()),
         };

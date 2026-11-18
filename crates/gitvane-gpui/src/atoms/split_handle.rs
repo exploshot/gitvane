@@ -12,6 +12,7 @@ pub fn split_handle(id: impl Into<SharedString>, active: bool, axis: Axis) -> St
     let line_id = id.clone();
     let hit_id = id.clone();
     let line_color = if active { palette.accent } else { palette.border };
+    let line_width = if active { theme::SPLIT_LINE_ACTIVE_PX } else { theme::SPLIT_LINE_WIDTH_PX };
     let line = div()
         .debug_selector(move || split_line_selector(&line_id))
         .bg(rgb(line_color))
@@ -28,13 +29,13 @@ pub fn split_handle(id: impl Into<SharedString>, active: bool, axis: Axis) -> St
             .w(px(theme::SPLIT_HIT_WIDTH_PX))
             .justify_center()
             .cursor_col_resize()
-            .child(line.h_full().w(px(theme::SPLIT_LINE_WIDTH_PX))),
+            .child(line.h_full().w(px(line_width))),
         Axis::Vertical => hit
             .w_full()
             .h(px(theme::SPLIT_HIT_WIDTH_PX))
             .items_center()
             .cursor_row_resize()
-            .child(line.w_full().h(px(theme::SPLIT_LINE_WIDTH_PX))),
+            .child(line.w_full().h(px(line_width))),
     }
 }
 

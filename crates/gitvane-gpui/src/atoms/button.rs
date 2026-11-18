@@ -64,14 +64,15 @@ pub fn text_action(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    selectable(id, |id| {
-        pressable(
-            div().text_sm().text_color(rgb(theme::palette().accent)).child(label.into()),
-            id,
-            enabled,
-            on_click,
-        )
-    })
+    let id: ElementId = id.into();
+    let selector = id.clone();
+    pressable(
+        div().text_sm().text_color(rgb(theme::palette().accent)).child(label.into()),
+        id,
+        enabled,
+        on_click,
+    )
+    .debug_selector(move || selector.to_string())
 }
 
 pub fn back_action(

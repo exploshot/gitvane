@@ -1979,3 +1979,16 @@ pub fn flow_action_id(id: &str, action: &str) -> SharedString {
     SharedString::from(format!("{FLOW_ACTION_PREFIX}{action}-{id}"))
 }
 pub const SWITCHER_SEARCH_ID: &str = "switcher-search";
+
+pub const FLOW_RUN_ID: &str = "flow-run";
+pub const FLOW_TAB_OVERVIEW_ID: &str = "flow-tab-overview";
+pub const FLOW_WORKSPACE_SELECTOR: &str = "flow-workspace";
+pub const FLOW_OVERVIEW_SELECTOR: &str = "flow-overview";
+pub const FLOW_RUN_DIALOG_SELECTOR: &str = "flow-run-dialog";
+pub const FLOW_RUN_TITLE_ID: &str = "flow-run-title";
+pub const FLOW_RUN_BRIEF_ID: &str = "flow-run-brief";
+pub const FLOW_RUN_BRANCH_ID: &str = "flow-run-branch";
+pub const FLOW_RUN_PLAN_ID: &str = "flow-run-plan";
+pub const FLOW_RUN_PLAN_TOGGLE_ID: &str = "flow-run-plan-toggle";
+pub const FLOW_RUN_START_ID: &str = "flow-run-start";
+pub const FLOW_RUN_CANCEL_ID: &str = "flow-run-cancel";

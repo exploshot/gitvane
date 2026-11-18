@@ -1,16 +1,13 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div};
+use gpui::{AnyElement, Div, Stateful, div};
 
-use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, primary_button, search_field,
-    section_title,
-};
+use super::flow_workspace::flow_workspace;
+use crate::atoms::{ActionHandler, action_button, action_click, primary_button, search_field};
 use crate::copy;
 use crate::element_ids::{
-    FLOW_BACK_ID, FLOW_CREATE_ID, FLOW_DIALOG_CANCEL_ID, FLOW_DIALOG_SELECTOR, FLOW_EMPTY_SELECTOR,
+    FLOW_CREATE_ID, FLOW_DIALOG_CANCEL_ID, FLOW_DIALOG_SELECTOR, FLOW_EMPTY_SELECTOR,
     FLOW_IMPORT_FILE_ID, FLOW_IMPORT_ID, FLOW_IMPORT_SUBMIT_ID, FLOW_IMPORT_TEXT_ID, FLOW_LIST_ID,
-    FLOW_NAME_ID, FLOW_NEW_ID, FLOW_SEARCH_ID, FLOW_SELECTED_SELECTOR, flow_action_id,
-    flow_row_selector,
+    FLOW_NAME_ID, FLOW_NEW_ID, FLOW_SEARCH_ID, flow_action_id, flow_row_selector,
 };
 use crate::model::{FlowAction, FlowField, FlowLibraryModel, flow_state_label};
 use crate::molecules::{action_row, empty_state, labeled_input};
@@ -146,22 +143,6 @@ fn row(summary: &FlowSummary, on_action: &ActionHandler<FlowAction>) -> Div {
     ))
 }
 
-fn selected_header(summary: &FlowSummary, on_action: &ActionHandler<FlowAction>) -> Div {
-    div()
-        .debug_selector(|| FLOW_SELECTED_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().flex().child(action_button(
-            FLOW_BACK_ID,
-            copy::AGENTS_SURFACE_FLOWS,
-            true,
-            action_click(on_action, FlowAction::Back),
-        )))
-        .child(section_title(SharedString::from(summary.name.clone())))
-        .child(muted_text(flow_state_label(summary)))
-}
-
 fn library_body(
     model: &FlowLibraryModel,
     on_action: &ActionHandler<FlowAction>,
@@ -199,7 +180,7 @@ fn library_body(
 
 pub fn flow_library(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     let body = match model.selected() {
-        Some(summary) => vec![selected_header(summary, on_action).into_any_element()],
+        Some(summary) => vec![flow_workspace(model, summary, on_action).into_any_element()],
         None => library_body(model, on_action),
     };
     div()

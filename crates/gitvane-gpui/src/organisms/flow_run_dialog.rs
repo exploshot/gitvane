@@ -1,0 +1,119 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, deferred, div};
+
+use crate::atoms::{
+    ActionHandler, SurfaceVariant, action_button, action_click, muted_text, primary_button,
+    section_title, surface, text_action,
+};
+use crate::copy;
+use crate::element_ids::{
+    FLOW_RUN_BRANCH_ID, FLOW_RUN_BRIEF_ID, FLOW_RUN_CANCEL_ID, FLOW_RUN_DIALOG_SELECTOR,
+    FLOW_RUN_PLAN_ID, FLOW_RUN_PLAN_TOGGLE_ID, FLOW_RUN_START_ID, FLOW_RUN_TITLE_ID,
+};
+use crate::model::{FlowAction, FlowField, FlowLibraryModel, RunField};
+use crate::molecules::labeled_input;
+use crate::organisms::modal_frame;
+use crate::theme;
+
+struct RunFieldSpec {
+    id: &'static str,
+    label: &'static str,
+    placeholder: &'static str,
+    min_height_px: f32,
+    field: RunField,
+}
+
+const TITLE_FIELD: RunFieldSpec = RunFieldSpec {
+    id: FLOW_RUN_TITLE_ID,
+    label: copy::FLOW_RUN_TITLE_LABEL,
+    placeholder: copy::FLOW_RUN_TITLE_PLACEHOLDER,
+    min_height_px: theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
+    field: RunField::Title,
+};
+
+const BRIEF_FIELD: RunFieldSpec = RunFieldSpec {
+    id: FLOW_RUN_BRIEF_ID,
+    label: copy::FLOW_RUN_BRIEF_LABEL,
+    placeholder: copy::FLOW_RUN_BRIEF_PLACEHOLDER,
+    min_height_px: theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX,
+    field: RunField::Brief,
+};
+
+const BRANCH_FIELD: RunFieldSpec = RunFieldSpec {
+    id: FLOW_RUN_BRANCH_ID,
+    label: copy::FLOW_RUN_BRANCH_LABEL,
+    placeholder: copy::FLOW_RUN_BRANCH_LABEL,
+    min_height_px: theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
+    field: RunField::TargetBranch,
+};
+
+const PLAN_FIELD: RunFieldSpec = RunFieldSpec {
+    id: FLOW_RUN_PLAN_ID,
+    label: copy::FLOW_RUN_PLAN_LABEL,
+    placeholder: copy::FLOW_RUN_PLAN_PLACEHOLDER,
+    min_height_px: theme::FLOW_RUN_PLAN_MIN_HEIGHT_PX,
+    field: RunField::Plan,
+};
+
+fn run_field(
+    spec: &RunFieldSpec,
+    model: &FlowLibraryModel,
+    on_action: &ActionHandler<FlowAction>,
+) -> Div {
+    let field = FlowField::Run(spec.field);
+    labeled_input(
+        spec.id,
+        spec.label,
+        model.text(field),
+        spec.placeholder,
+        model.focused() == Some(field),
+        spec.min_height_px,
+        action_click(on_action, FlowAction::Focus(field)),
+    )
+}
+
+fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+    let plan_open = model.run().plan_open();
+    surface(SurfaceVariant::Menu)
+        .debug_selector(|| FLOW_RUN_DIALOG_SELECTOR.to_owned())
+        .gap_2()
+        .child(section_title(copy::FLOW_RUN))
+        .child(run_field(&TITLE_FIELD, model, on_action))
+        .child(run_field(&BRIEF_FIELD, model, on_action))
+        .child(run_field(&BRANCH_FIELD, model, on_action))
+        .child(text_action(
+            FLOW_RUN_PLAN_TOGGLE_ID,
+            copy::FLOW_RUN_ADD_PLAN,
+            true,
+            action_click(on_action, FlowAction::TogglePlan),
+        ))
+        .children(plan_open.then(|| run_field(&PLAN_FIELD, model, on_action)))
+        .child(muted_text(model.start_blocker()))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_3()
+                .child(action_button(
+                    FLOW_RUN_CANCEL_ID,
+                    copy::FLOW_DIALOG_CANCEL,
+                    true,
+                    action_click(on_action, FlowAction::CloseRun),
+                ))
+                .child(primary_button(
+                    FLOW_RUN_START_ID,
+                    copy::FLOW_RUN_START,
+                    false,
+                    action_click(on_action, FlowAction::CloseRun),
+                )),
+        )
+}
+
+pub fn flow_run_dialog(
+    model: &FlowLibraryModel,
+    on_action: &ActionHandler<FlowAction>,
+) -> Option<AnyElement> {
+    model.run().is_open().then(|| {
+        deferred(modal_frame(run_panel(model, on_action))).with_priority(1).into_any_element()
+    })
+}

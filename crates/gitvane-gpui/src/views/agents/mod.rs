@@ -19,7 +19,7 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
 use crate::model::{FlowAction, FlowField, FlowLibraryModel, FlowListing};
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, tab_track, untitled_panel_header};
-use crate::organisms::{flow_header_actions, flow_library};
+use crate::organisms::{flow_header_actions, flow_library, flow_run_dialog};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 
@@ -86,7 +86,11 @@ impl AgentsView {
                 match outcome {
                     Ok(listing) => {
                         view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
+                        let opened = listing.opened.clone();
                         view.model.apply(listing);
+                        if let Some(id) = opened {
+                            view.load_record(id, cx);
+                        }
                     }
                     Err(error) => report_to(
                         &view.messages,
@@ -94,6 +98,38 @@ impl AgentsView {
                         MessageKind::FlowLibraryFailed,
                         None,
                         failure,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_record(&mut self, id: String, cx: &mut Context<Self>) {
+        let work = self.backend.record(id);
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_OPENING_FLOW, work, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                match outcome {
+                    Ok(record) => {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(copy::FLOWS_OPEN_GROUP, cx)
+                        });
+                        view.model.set_record(record);
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        copy::FLOWS_OPEN_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        copy::FLOWS_OPEN_FAILED,
                         error.to_string(),
                         cx,
                     ),
@@ -199,8 +235,14 @@ impl AgentsView {
             FlowAction::CloseImport => self.model.close_import(),
             FlowAction::SubmitImport => self.submit_import(cx),
             FlowAction::PickImportFile => self.pick_import(cx),
-            FlowAction::Open(id) => self.model.select(id),
+            FlowAction::Open(id) => {
+                self.model.select(id.clone());
+                self.load_record(id, cx);
+            }
             FlowAction::Back => self.model.deselect(),
+            FlowAction::OpenRun => self.model.open_run(),
+            FlowAction::CloseRun => self.model.close_run(),
+            FlowAction::TogglePlan => self.model.toggle_plan(),
             FlowAction::Duplicate(id) => {
                 let work = self.backend.duplicate(id);
                 self.run(
@@ -228,9 +270,14 @@ impl AgentsView {
         let Some(field) = self.model.focused() else {
             return;
         };
-        let multiline = field == FlowField::ImportText;
+        let multiline = field.multiline();
         if let Some(text) = pasted_text(self.model.text(field), &event.keystroke, multiline, cx) {
-            match flows::ensure_yaml_within_limit(&text) {
+            let admitted = if field == FlowField::ImportText {
+                flows::ensure_yaml_within_limit(&text)
+            } else {
+                Ok(())
+            };
+            match admitted {
                 Ok(()) => self.model.set_text(field, text),
                 Err(error) => report_to(
                     &self.messages,
@@ -248,6 +295,7 @@ impl AgentsView {
         match field_key(self.model.text(field), &event.keystroke, multiline) {
             FieldKey::Edit(text) => self.model.set_text(field, text),
             FieldKey::Submit if field == FlowField::NewName => self.submit(cx),
+            FieldKey::Leave if self.model.run().is_open() => self.model.close_run(),
             FieldKey::Leave if self.model.creating() => self.model.close_new(),
             FieldKey::Leave if self.model.importing() => self.model.close_import(),
             FieldKey::Submit | FieldKey::Next | FieldKey::Leave | FieldKey::Idle => return,
@@ -305,5 +353,6 @@ impl Render for AgentsView {
             .child(self.header(&on_action))
             .child(bar)
             .child(flow_library(&self.model, &on_action))
+            .children(flow_run_dialog(&self.model, &on_action))
     }
 }

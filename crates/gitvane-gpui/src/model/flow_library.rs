@@ -1,5 +1,6 @@
-use shared_types::flow::FlowSummary;
+use shared_types::flow::{FlowRecord, FlowSummary};
 
+use super::flow_workspace::{FlowRunForm, RunField};
 use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,6 +8,13 @@ pub enum FlowField {
     Search,
     NewName,
     ImportText,
+    Run(RunField),
+}
+
+impl FlowField {
+    pub fn multiline(self) -> bool {
+        matches!(self, Self::ImportText | Self::Run(RunField::Brief | RunField::Plan))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +29,9 @@ pub enum FlowAction {
     PickImportFile,
     Open(String),
     Back,
+    OpenRun,
+    CloseRun,
+    TogglePlan,
     Duplicate(String),
     SetArchived { id: String, archived: bool },
 }
@@ -42,6 +53,8 @@ pub struct FlowLibraryModel {
     pending: bool,
     focus: Option<FlowField>,
     selected: Option<String>,
+    record: Option<FlowRecord>,
+    run: FlowRunForm,
 }
 
 impl FlowLibraryModel {
@@ -73,6 +86,7 @@ impl FlowLibraryModel {
 
     pub fn select(&mut self, id: String) {
         self.selected = Some(id);
+        self.run.close();
     }
 
     pub fn loaded(&self) -> bool {
@@ -93,6 +107,45 @@ impl FlowLibraryModel {
 
     pub fn deselect(&mut self) {
         self.selected = None;
+        self.record = None;
+        self.run.close();
+    }
+
+    pub fn selected_id(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    pub fn set_record(&mut self, record: FlowRecord) {
+        self.record = Some(record);
+    }
+
+    pub fn record(&self) -> Option<&FlowRecord> {
+        let id = self.selected.as_deref()?;
+        self.record.as_ref().filter(|record| record.summary.id == id)
+    }
+
+    pub fn run(&self) -> &FlowRunForm {
+        &self.run
+    }
+
+    pub fn open_run(&mut self) {
+        if self.record().is_some_and(|record| !record.versions.is_empty()) {
+            self.run.open();
+            self.focus = Some(FlowField::Run(RunField::Title));
+        }
+    }
+
+    pub fn close_run(&mut self) {
+        self.run.close();
+        self.focus = Some(FlowField::Search);
+    }
+
+    pub fn toggle_plan(&mut self) {
+        self.run.toggle_plan();
+    }
+
+    pub fn start_blocker(&self) -> &'static str {
+        self.run.start_blocker(self.record().is_some_and(|record| !record.versions.is_empty()))
     }
 
     pub fn query(&self) -> &str {
@@ -128,6 +181,7 @@ impl FlowLibraryModel {
             FlowField::Search => &self.query,
             FlowField::NewName => &self.new_name,
             FlowField::ImportText => &self.import_text,
+            FlowField::Run(field) => self.run.text(field),
         }
     }
 
@@ -136,6 +190,7 @@ impl FlowLibraryModel {
             FlowField::Search => self.query = text,
             FlowField::NewName => self.new_name = text,
             FlowField::ImportText => self.import_text = text,
+            FlowField::Run(field) => self.run.set_text(field, text),
         }
     }
 

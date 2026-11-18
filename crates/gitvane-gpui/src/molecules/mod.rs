@@ -20,6 +20,7 @@ mod directory_row;
 mod ecosystem_editor;
 mod empty_state;
 mod file_selector;
+mod flow_step_row;
 mod graph_column_header;
 mod head_chip;
 mod hovercard_frame;
@@ -87,6 +88,7 @@ pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{empty_state, icon_empty_state, searched_empty_state};
 pub use file_selector::{RowContext, file_selector};
+pub use flow_step_row::flow_step_row;
 pub use graph_column_header::{
     ColumnDragStart, InsightsToggle, InsightsToggleAction, graph_column_header,
 };

@@ -35,6 +35,11 @@ impl FlowBackend {
         run_on(&self.handle, async move { listing(&store, None).await })
     }
 
+    pub fn record(&self, id: String) -> RuntimeFuture<FlowRecord> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move { store.get_flow(id).await })
+    }
+
     pub fn create(&self, name: String) -> RuntimeFuture<FlowListing> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {

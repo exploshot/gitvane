@@ -1,6 +1,5 @@
 pub const LOCAL_REVIEW_PROJECTION_FAILED: &str =
     "The change was saved but the review index could not be updated";
-pub const LOCAL_REVIEW_CLOSE: &str = "Close";
 pub const LOCAL_REVIEW_HEAD_LABEL: &str = "Head branch";
 pub const LOCAL_REVIEW_HEAD_PLACEHOLDER: &str = "Branch to advance the head to";
 pub const LOCAL_REVIEW_TARGET_LABEL: &str = "Target branch";
@@ -99,7 +98,6 @@ pub const LOCAL_REVIEW_REVISE_FAILED: &str = "The agent review could not be run"
 pub const LOCAL_REVIEW_SETTLE_FAILED: &str = "The suggestion could not be settled";
 pub const JOB_REVISING_LOCAL_REVIEW: &str = "Running agent review";
 pub const JOB_SETTLING_LOCAL_REVIEW: &str = "Settling agent suggestion";
-pub const LOCAL_REVIEW_TAB_FILES: &str = "Files";
 pub const LOCAL_REVIEW_TAB_COMMENTS: &str = "Comments";
 pub const LOCAL_REVIEW_TAB_AGENT: &str = "Agent";
 pub const LOCAL_REVIEW_TAB_CHECKS: &str = "Checks";

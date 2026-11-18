@@ -6,8 +6,8 @@ use shared_types::{
 };
 use workspace_runtime::local_agent_review::ReviewCancel;
 
-use super::diff::DiffLayout;
 use super::form_focus::FieldFocus;
+use super::provider_review::ReviewAvailability;
 use super::rebase::short_oid;
 use super::repository::LoadGate;
 use crate::copy;
@@ -74,18 +74,16 @@ impl LocalReviewField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LocalReviewTab {
     #[default]
-    Files,
     Comments,
     Agent,
     Checks,
 }
 
 impl LocalReviewTab {
-    pub const ORDERED: [Self; 4] = [Self::Files, Self::Comments, Self::Agent, Self::Checks];
+    pub const ORDERED: [Self; 3] = [Self::Comments, Self::Agent, Self::Checks];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Files => copy::LOCAL_REVIEW_TAB_FILES,
             Self::Comments => copy::LOCAL_REVIEW_TAB_COMMENTS,
             Self::Agent => copy::LOCAL_REVIEW_TAB_AGENT,
             Self::Checks => copy::LOCAL_REVIEW_TAB_CHECKS,
@@ -96,7 +94,6 @@ impl LocalReviewTab {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalReviewAction {
     SelectTab(LocalReviewTab),
-    SetLayout(DiffLayout),
     Close,
     Focus(LocalReviewField),
     AdvanceHead,
@@ -154,7 +151,6 @@ pub struct LocalReviewView<'a> {
     pub header: String,
     pub meta: LocalReviewMeta,
     pub tab: LocalReviewTab,
-    pub layout: DiffLayout,
     pub check_line: String,
     pub checks: Vec<CheckRowView>,
     pub threads: Vec<ThreadView>,
@@ -183,6 +179,7 @@ pub struct LocalReviewModel {
     selected: Option<String>,
     file: Option<usize>,
     tab: LocalReviewTab,
+    failed: bool,
     pending: Option<MergeChoice>,
     busy: bool,
     agent_run: Option<ReviewCancel>,
@@ -303,6 +300,7 @@ impl LocalReviewModel {
 
     pub fn begin_reload(&mut self) -> Option<(u64, String)> {
         let id = self.id.clone()?;
+        self.failed = false;
         Some((self.gate.begin(), id))
     }
 
@@ -318,8 +316,18 @@ impl LocalReviewModel {
         true
     }
 
-    pub fn fail(&self, generation: u64) -> bool {
-        self.gate.admits(generation)
+    pub fn fail(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        self.failed = self.failed || admitted;
+        admitted
+    }
+
+    pub fn availability(&self) -> ReviewAvailability {
+        match (&self.snapshot, self.failed) {
+            (Some(_), _) => ReviewAvailability::Ready,
+            (None, true) => ReviewAvailability::Unavailable,
+            (None, false) => ReviewAvailability::Loading,
+        }
     }
 
     pub fn begin_busy(&mut self) -> bool {
@@ -479,11 +487,7 @@ impl LocalReviewModel {
             })
     }
 
-    pub fn view(
-        &self,
-        files: Option<Vec<SharedString>>,
-        layout: DiffLayout,
-    ) -> Option<LocalReviewView<'_>> {
+    pub fn view(&self, files: Option<Vec<SharedString>>) -> Option<LocalReviewView<'_>> {
         let snapshot = self.snapshot.as_ref()?;
         Some(LocalReviewView {
             header: format!(
@@ -498,7 +502,6 @@ impl LocalReviewModel {
                 state: state_label(snapshot.record.state),
             },
             tab: self.tab,
-            layout,
             check_line: check_line(snapshot.check.as_ref()),
             checks: snapshot
                 .check

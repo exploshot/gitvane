@@ -291,6 +291,8 @@ pub struct RepositoryView {
     confirming_stash: Option<String>,
     inspector: SplitLayout,
     pull_request_detail: SplitLayout,
+    review_tree: SplitLayout,
+    review_side: SplitLayout,
     diff_height: f32,
     diff_height_saved: f32,
     sidebar_width_saved: f32,
@@ -486,6 +488,8 @@ impl RepositoryView {
             confirming_stash: None,
             inspector: SplitLayout::new(SplitSide::Inspector),
             pull_request_detail: SplitLayout::new(SplitSide::PullRequest),
+            review_tree: SplitLayout::new(SplitSide::ReviewTree),
+            review_side: SplitLayout::new(SplitSide::ReviewSide),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
             sidebar_width_saved: theme::SIDEBAR_DEFAULT_WIDTH_PX,
@@ -3349,7 +3353,8 @@ impl RepositoryView {
             SplitSide::Inspector => self.inspector.width(),
             SplitSide::PullRequest => self.pull_request_detail.width(),
             SplitSide::Diff => self.diff_height,
-            SplitSide::ReviewTree | SplitSide::ReviewSide => return,
+            SplitSide::ReviewTree => self.review_tree.width(),
+            SplitSide::ReviewSide => self.review_side.width(),
         };
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), size));
         cx.notify();
@@ -3539,7 +3544,8 @@ impl RepositoryView {
                 SplitSide::Inspector => self.inspector.set_width(size),
                 SplitSide::PullRequest => self.pull_request_detail.set_width(size),
                 SplitSide::Diff => self.diff_height = size,
-                SplitSide::ReviewTree | SplitSide::ReviewSide => {}
+                SplitSide::ReviewTree => self.review_tree.set_width(size),
+                SplitSide::ReviewSide => self.review_side.set_width(size),
             }
             self.diff_pane_touched = true;
         } else {

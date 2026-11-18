@@ -242,7 +242,7 @@ fn last_segment(path: &str) -> Option<&str> {
     path.rsplit(URL_PATH_SEPARATORS).find(|segment| !segment.is_empty())
 }
 
-pub fn derived_label(path: &str) -> String {
+fn derived_label(path: &str) -> String {
     let trimmed = path.trim_end_matches(PATH_SEPARATOR);
     if trimmed == REMOTE_HOME_ALIAS {
         return String::new();

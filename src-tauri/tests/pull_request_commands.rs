@@ -232,7 +232,12 @@ async fn a_refresh_over_one_page_reports_the_inserted_count_and_a_complete_statu
     ];
     assert_eq!(items.len(), EXPECTED_COUNT);
 
-    let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
+    let page = PullRequestSyncPage {
+        items,
+        skipped: Vec::new(),
+        next: None,
+        rate_limit: RateLimit::default(),
+    };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
 
     let expected_account_id = scope.provider_account_id.as_str().to_string();
@@ -274,16 +279,19 @@ async fn a_refresh_reports_pages_walked_for_a_multi_page_source() {
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(101, 1, "Page 1 Item", PullRequestSyncState::Open)],
             next: Some(cursor1),
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(102, 2, "Page 2 Item", PullRequestSyncState::Open)],
             next: Some(cursor2),
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(103, 3, "Page 3 Item", PullRequestSyncState::Open)],
             next: None,
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
     ];
@@ -324,11 +332,13 @@ async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() 
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(101, 1, "Item 1", PullRequestSyncState::Open)],
             next: Some(cursor1),
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(102, 2, "Item 2", PullRequestSyncState::Open)],
             next: None,
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
     ];
@@ -358,11 +368,13 @@ async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() 
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(101, 1, "Item 1", PullRequestSyncState::Open)],
             next: Some(cursor2),
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(102, 2, "Item 2", PullRequestSyncState::Open)],
             next: None,
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
     ];
@@ -459,7 +471,12 @@ async fn a_listing_filters_by_state_and_reports_the_population() {
     ];
     assert_eq!(items.len(), TOTAL_POPULATION);
 
-    let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
+    let page = PullRequestSyncPage {
+        items,
+        skipped: Vec::new(),
+        next: None,
+        rate_limit: RateLimit::default(),
+    };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
     sync_pull_requests_with_source(&store, &scope, &source, &ScriptedTeamSource::none(), &clock)
         .await
@@ -528,7 +545,12 @@ async fn a_listing_page_window_is_stable_across_two_reads() {
         .collect::<Vec<_>>();
     assert_eq!(items.len(), SEED_COUNT);
 
-    let page = PullRequestSyncPage { items, next: None, rate_limit: RateLimit::default() };
+    let page = PullRequestSyncPage {
+        items,
+        skipped: Vec::new(),
+        next: None,
+        rate_limit: RateLimit::default(),
+    };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
     sync_pull_requests_with_source(&store, &scope, &source, &ScriptedTeamSource::none(), &clock)
         .await
@@ -981,11 +1003,13 @@ async fn a_concurrent_refresh_and_listing_both_complete() {
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(501, 1, "Concur PR 1", PullRequestSyncState::Open)],
             next: Some(cursor),
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
         Ok(PullRequestSyncPage {
             items: vec![make_test_item(502, 2, "Concur PR 2", PullRequestSyncState::Open)],
             next: None,
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         }),
     ];
@@ -1205,6 +1229,7 @@ async fn sync_empty_page(
         vec![Ok(PullRequestSyncPage {
             items: vec![],
             next: None,
+            skipped: Vec::new(),
             rate_limit: RateLimit::default(),
         })],
     );

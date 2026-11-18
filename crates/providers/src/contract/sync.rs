@@ -22,10 +22,10 @@ pub const MAX_SYNC_CURSOR_HISTORY: usize = 500;
 pub const MAX_SYNC_REVIEWERS: usize = 100;
 pub const MAX_REVIEWER_LOGIN_BYTES: usize = 256;
 const MAX_FULL_DATABASE_ID_DIGITS: usize = 19;
+const TITLE_CONTROL_REPLACEMENT: char = ' ';
 
 const INVALID_FULL_DATABASE_ID: &str = "pull request fullDatabaseId is invalid";
 const INVALID_PR_NUMBER: &str = "pull request number is invalid";
-const INVALID_TITLE: &str = "pull request title is invalid";
 const INVALID_LABEL: &str = "pull request label is invalid";
 const INVALID_LABELS: &str = "pull request labels are invalid";
 const INVALID_REVIEWER: &str = "pull request reviewer is invalid";
@@ -157,11 +157,54 @@ pub fn checked_pr_number(raw: u64) -> Result<u32> {
     Ok(raw as u32)
 }
 
-pub fn bounded_title(raw: &str) -> Result<String> {
-    if raw.is_empty() || raw.len() > MAX_TITLE_BYTES || raw.chars().any(char::is_control) {
-        return Err(invalid(INVALID_TITLE));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnusableTitle {
+    Empty,
+    Oversized,
+}
+
+pub fn bounded_title(raw: &str) -> std::result::Result<String, UnusableTitle> {
+    let normalised: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { TITLE_CONTROL_REPLACEMENT } else { ch })
+        .collect();
+    let trimmed = normalised.trim();
+    if trimmed.is_empty() {
+        return Err(UnusableTitle::Empty);
     }
-    Ok(raw.to_owned())
+    if trimmed.len() > MAX_TITLE_BYTES {
+        return Err(UnusableTitle::Oversized);
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkippedPullRequest {
+    pub number: u32,
+    pub reason: UnusableTitle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedPullRequest {
+    Synced(Box<PullRequestSyncItem>),
+    Skipped(SkippedPullRequest),
+}
+
+pub(crate) type ParsedSyncPage =
+    (Vec<PullRequestSyncItem>, Vec<SkippedPullRequest>, Option<PullRequestSyncCursor>);
+
+pub fn split_parsed(
+    parsed: Vec<ParsedPullRequest>,
+) -> (Vec<PullRequestSyncItem>, Vec<SkippedPullRequest>) {
+    let mut items = Vec::with_capacity(parsed.len());
+    let mut skipped = Vec::new();
+    for entry in parsed {
+        match entry {
+            ParsedPullRequest::Synced(item) => items.push(*item),
+            ParsedPullRequest::Skipped(entry) => skipped.push(entry),
+        }
+    }
+    (items, skipped)
 }
 
 pub fn checked_labels(labels: Vec<PullRequestLabel>) -> Result<Vec<PullRequestLabel>> {
@@ -331,6 +374,7 @@ impl PullRequestSyncCursor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSyncPage {
     pub items: Vec<PullRequestSyncItem>,
+    pub skipped: Vec<SkippedPullRequest>,
     pub next: Option<PullRequestSyncCursor>,
     pub rate_limit: RateLimit,
 }

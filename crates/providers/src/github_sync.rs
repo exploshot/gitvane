@@ -12,10 +12,11 @@ use crate::contract::{
     identity::{AccountScope, RemoteRepositoryId, RepositoryIdentity},
     sync::{
         FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
-        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
-        PullRequestSyncPage, PullRequestSyncState, bounded_title, checked_labels,
-        checked_pr_number, checked_reviewers,
+        ParsedPullRequest, ParsedSyncPage, PullRequestLabel, PullRequestReviewDecision,
+        PullRequestReviewer, PullRequestReviewerKind, PullRequestReviewerState,
+        PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem, PullRequestSyncPage,
+        PullRequestSyncState, SkippedPullRequest, bounded_title, checked_labels, checked_pr_number,
+        checked_reviewers, split_parsed,
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
@@ -83,9 +84,11 @@ impl GithubAdapter {
         let (owner, name) = repository.locator().require_flat()?;
         let request = GitHubSyncRequest::new(owner, name, cursor.end_cursor())?;
         let response = self.client().execute_github_sync(&request).await?;
-        let (items, next) = parse_sync_page(&response.value, self.scope(), repository, &cursor)?;
+        let (items, skipped, next) =
+            parse_sync_page(&response.value, self.scope(), repository, &cursor)?;
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
+            skipped,
             next,
             rate_limit: response.rate_limit,
         }))
@@ -291,13 +294,25 @@ fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDispla
         .collect())
 }
 pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
+    match parse_pull_request(value)? {
+        ParsedPullRequest::Synced(item) => Ok(*item),
+        ParsedPullRequest::Skipped(_) => Err(wire::rejected("title")),
+    }
+}
+
+fn parse_pull_request(value: &Value) -> Result<ParsedPullRequest> {
     if !value.is_object() {
         return Err(wire::rejected("pullRequests.nodes.item"));
     }
     let full_database_id = FullDatabaseId::parse(required(value, "fullDatabaseId")?)?;
     let number = checked_pr_number(wire::count(value, "number")?)?;
     let title_raw = required(value, "title")?.as_str().ok_or_else(|| wire::rejected("title"))?;
-    let title = bounded_title(title_raw)?;
+    let title = match bounded_title(title_raw) {
+        Ok(title) => title,
+        Err(reason) => {
+            return Ok(ParsedPullRequest::Skipped(SkippedPullRequest { number, reason }));
+        }
+    };
     let state = match required(value, "state")?.as_str().ok_or_else(|| wire::rejected("state"))? {
         "OPEN" => PullRequestSyncState::Open,
         "MERGED" => PullRequestSyncState::Merged,
@@ -422,7 +437,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updatedAt"));
     }
-    Ok(PullRequestSyncItem {
+    Ok(ParsedPullRequest::Synced(Box::new(PullRequestSyncItem {
         full_database_id,
         number,
         title,
@@ -466,7 +481,7 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
                 Some(_) => return Err(wire::rejected("stackEntry")),
             },
         },
-    })
+    })))
 }
 
 fn parse_sync_page(
@@ -474,7 +489,7 @@ fn parse_sync_page(
     scope: &AccountScope,
     repository: &RepositoryIdentity,
     cursor: &PullRequestSyncCursor,
-) -> Result<(Vec<PullRequestSyncItem>, Option<PullRequestSyncCursor>)> {
+) -> Result<ParsedSyncPage> {
     let data = required(value, "data")?;
     let repository_value =
         required_nullable(data, "repository")?.ok_or_else(|| wire::rejected("repository"))?;
@@ -489,7 +504,8 @@ fn parse_sync_page(
     if nodes.len() > MAX_PULL_REQUESTS_PER_PAGE {
         return Err(wire::rejected("pullRequests.nodes"));
     }
-    let items = nodes.iter().map(parse_item).collect::<Result<Vec<_>>>()?;
+    let (items, skipped) =
+        split_parsed(nodes.iter().map(parse_pull_request).collect::<Result<Vec<_>>>()?);
     let mut seen = BTreeSet::new();
     for item in &items {
         if !seen.insert(item.full_database_id.as_i64()) {
@@ -514,5 +530,5 @@ fn parse_sync_page(
     } else {
         None
     };
-    Ok((items, next))
+    Ok((items, skipped, next))
 }

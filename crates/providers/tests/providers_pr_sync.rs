@@ -13,8 +13,9 @@ use providers::contract::{
     },
     sync::{
         MAX_LABELS_SERIALIZED_BYTES, MAX_SYNC_CURSOR_BYTES, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
-        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncState, checked_labels,
+        MAX_TITLE_BYTES, PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer,
+        PullRequestReviewerKind, PullRequestReviewerState, PullRequestSyncCursor,
+        PullRequestSyncState, SkippedPullRequest, UnusableTitle, checked_labels,
     },
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
@@ -978,17 +979,6 @@ async fn test_table_malformed_items() {
             OID_B,
             "2026-09-12T12:00:00Z",
         ),
-        ("empty title", json!(100), 1, "", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
-        (
-            "control title",
-            json!(100),
-            1,
-            "title\0null",
-            "OPEN",
-            OID_A,
-            OID_B,
-            "2026-09-12T12:00:00Z",
-        ),
         ("invalid state", json!(100), 1, "title", "LOCKED", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         ("lowercase state", json!(100), 1, "title", "open", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         ("short headRefOid", json!(100), 1, "title", "OPEN", "aaaa", OID_B, "2026-09-12T12:00:00Z"),
@@ -1046,7 +1036,7 @@ async fn test_table_malformed_items() {
     ];
 
     let population = malformed_test_cases.len();
-    assert_eq!(population, 20);
+    assert_eq!(population, 18);
     assert!(population >= 15);
 
     let scope = test_cloud_scope("12345");
@@ -3658,4 +3648,65 @@ async fn a_gitlab_reviewers_field_over_the_cap_is_rejected() {
 
     let error = gitlab_reviewers_for(node, None).await.expect_err("an oversized reviewer set");
     assert!(error.to_string().contains("reviewers"), "{error}");
+}
+
+#[tokio::test]
+async fn an_unusable_title_skips_one_pull_request_and_normalises_control_characters() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let oversized = "x".repeat(MAX_TITLE_BYTES + 1);
+    let nodes = vec![
+        make_pr_node(1, 1, "tab\ttitle\u{0}", "OPEN", Some("octocat"), None, &[]),
+        make_pr_node(2, 2, " \t ", "OPEN", Some("octocat"), None, &[]),
+        make_pr_node(3, 3, "normal", "OPEN", Some("octocat"), None, &[]),
+        make_pr_node(4, 4, &oversized, "OPEN", Some("octocat"), None, &[]),
+    ];
+    let data = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": nodes,
+                "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(data, &[]),
+    ]);
+    let adapter = test_adapter(scope.clone(), transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].title, "tab title");
+    assert_eq!(page.items[1].title, "normal");
+    assert_eq!(
+        page.skipped,
+        vec![
+            SkippedPullRequest { number: 2, reason: UnusableTitle::Empty },
+            SkippedPullRequest { number: 4, reason: UnusableTitle::Oversized },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_gitlab_unusable_title_skips_one_merge_request() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([
+        make_gitlab_mr_node(900, 7, 42, "tab\ttitle", "opened", Some("author1"), &[]),
+        make_gitlab_mr_node(901, 8, 42, "", "opened", Some("author1"), &[]),
+    ]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let adapter =
+        test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), TestSleeper::new());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].title, "tab title");
+    assert_eq!(page.skipped, vec![SkippedPullRequest { number: 8, reason: UnusableTitle::Empty }]);
 }

@@ -14,10 +14,11 @@ use crate::contract::{
     identity::{ProviderInstance, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
     sync::{
         FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
-        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
-        PullRequestSyncPage, PullRequestSyncState, bounded_title, checked_labels,
-        checked_pr_number, checked_reviewers,
+        ParsedPullRequest, ParsedSyncPage, PullRequestLabel, PullRequestReviewDecision,
+        PullRequestReviewer, PullRequestReviewerKind, PullRequestReviewerState,
+        PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem, PullRequestSyncPage,
+        PullRequestSyncState, SkippedPullRequest, bounded_title, checked_labels, checked_pr_number,
+        checked_reviewers, split_parsed,
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
@@ -405,7 +406,7 @@ impl GitlabAdapter {
 
         let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_ALL);
         let page = self.client().page(&borrow_path(&path), &query, page_cursor).await?;
-        let (mut items, next) =
+        let (mut items, skipped, next) =
             parse_gitlab_sync_page(page.items, page.next, self.scope(), repository, current_page)?;
         let reviewer_iids: Vec<u32> = items
             .iter()
@@ -455,6 +456,7 @@ impl GitlabAdapter {
 
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
+            skipped,
             next,
             rate_limit: page.rate_limit,
         }))
@@ -548,14 +550,16 @@ fn parse_gitlab_sync_page(
     scope: &crate::contract::identity::AccountScope,
     repository: &RepositoryIdentity,
     current_page: u32,
-) -> Result<(Vec<PullRequestSyncItem>, Option<PullRequestSyncCursor>)> {
+) -> Result<ParsedSyncPage> {
     if nodes.len() > MAX_PULL_REQUESTS_PER_PAGE {
         return Err(wire::rejected("merge_requests.nodes"));
     }
-    let mut items = nodes
-        .iter()
-        .map(|node| parse_gitlab_item_for_project(node, repository.remote_id()))
-        .collect::<Result<Vec<_>>>()?;
+    let (mut items, skipped) = split_parsed(
+        nodes
+            .iter()
+            .map(|node| parse_gitlab_pull_request(node, repository.remote_id()))
+            .collect::<Result<Vec<_>>>()?,
+    );
     reject_duplicate_items(items.iter())?;
     items.sort_unstable_by_key(|item| item.full_database_id.as_i64());
 
@@ -572,7 +576,7 @@ fn parse_gitlab_sync_page(
         None => None,
     };
 
-    Ok((items, next))
+    Ok((items, skipped, next))
 }
 
 pub(crate) fn reject_duplicate_items<'a>(
@@ -591,6 +595,16 @@ pub(crate) fn parse_gitlab_item_for_project(
     value: &Value,
     repository_id: &RemoteRepositoryId,
 ) -> Result<PullRequestSyncItem> {
+    match parse_gitlab_pull_request(value, repository_id)? {
+        ParsedPullRequest::Synced(item) => Ok(*item),
+        ParsedPullRequest::Skipped(_) => Err(wire::rejected("title")),
+    }
+}
+
+fn parse_gitlab_pull_request(
+    value: &Value,
+    repository_id: &RemoteRepositoryId,
+) -> Result<ParsedPullRequest> {
     if !value.is_object() {
         return Err(wire::rejected("merge_requests.item"));
     }
@@ -603,7 +617,12 @@ pub(crate) fn parse_gitlab_item_for_project(
     let number = checked_pr_number(wire::count(value, "iid")?)?;
     let title_raw =
         wire::present(value, "title")?.as_str().ok_or_else(|| wire::rejected("title"))?;
-    let title = bounded_title(title_raw)?;
+    let title = match bounded_title(title_raw) {
+        Ok(title) => title,
+        Err(reason) => {
+            return Ok(ParsedPullRequest::Skipped(SkippedPullRequest { number, reason }));
+        }
+    };
     let state = match wire::text(value, "state")?.as_str() {
         "opened" => PullRequestSyncState::Open,
         "merged" => PullRequestSyncState::Merged,
@@ -761,7 +780,7 @@ pub(crate) fn parse_gitlab_item_for_project(
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updated_at"));
     }
-    Ok(PullRequestSyncItem {
+    Ok(ParsedPullRequest::Synced(Box::new(PullRequestSyncItem {
         full_database_id,
         number,
         title,
@@ -807,7 +826,7 @@ pub(crate) fn parse_gitlab_item_for_project(
             },
             stack_position: None,
         },
-    })
+    })))
 }
 
 // see NGG-339, NGG-387

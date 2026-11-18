@@ -64,6 +64,6 @@ async fn start_flow_persists_an_unavailable_execution_for_a_missing_repository()
 
     assert_eq!(execution.state, FlowExecutionState::Unavailable);
     let listed = store.list_flow_executions(BUILTIN_FLOW_ID.to_owned()).await.expect("list");
-    assert!(listed.len() >= 1);
+    assert!(!listed.is_empty());
     assert!(listed.iter().any(|entry| entry.id == execution.id));
 }

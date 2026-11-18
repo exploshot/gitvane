@@ -233,6 +233,7 @@ pub enum IssuesBody {
     Loading,
     Withheld,
     Notice(&'static str),
+    NoResults,
     Unconnected,
     Rows(Vec<IssueEntry>),
     Unlinked(Vec<IssueRow>),
@@ -733,7 +734,7 @@ impl IssuesModel {
             return IssuesBody::Unconnected;
         }
         match &self.provider {
-            ProviderListing::Linked(_) => IssuesBody::Notice(copy::ISSUES_NO_RESULTS),
+            ProviderListing::Linked(_) => IssuesBody::NoResults,
             _ if self.provider_failed => IssuesBody::Notice(copy::ISSUES_PROVIDER_UNAVAILABLE),
             _ => IssuesBody::Unconnected,
         }
@@ -770,11 +771,7 @@ impl IssuesModel {
         }
         let visible = self.tagged();
         if visible.is_empty() {
-            return if self.unsettled() {
-                self.withheld()
-            } else {
-                IssuesBody::Notice(copy::ISSUES_NO_RESULTS)
-            };
+            return if self.unsettled() { self.withheld() } else { IssuesBody::NoResults };
         }
         IssuesBody::Rows(
             visible

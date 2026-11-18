@@ -234,22 +234,22 @@ pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler
         ))
 }
 
+fn axis_gutter(axis: &Axis) -> f32 {
+    let widest = axis.ticks.iter().map(|tick| tick.label.chars().count()).fold(0, usize::max);
+    widest as f32 * theme::INSIGHTS_AXIS_CHAR_PX + theme::INSIGHTS_AXIS_GUTTER_PAD_PX
+}
+
 fn y_axis(axis: &Axis) -> Div {
-    div()
-        .w(px(theme::INSIGHTS_AXIS_GUTTER_PX))
-        .flex_none()
-        .flex()
-        .flex_col()
-        .justify_between()
-        .pr_1()
-        .children(axis.ticks.iter().rev().map(|tick| {
+    div().w(px(axis_gutter(axis))).flex_none().flex().flex_col().justify_between().pr_1().children(
+        axis.ticks.iter().rev().map(|tick| {
             div()
                 .h(px(theme::INSIGHTS_AXIS_LABEL_HALF_PX * 2.0))
                 .text_xs()
                 .text_right()
                 .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(tick.label.clone()))
-        }))
+        }),
+    )
 }
 
 fn gridlines(axis: &Axis) -> Div {
@@ -369,7 +369,7 @@ pub fn bar_chart(
                     .then(|| bars.get(index).map(|bar| SharedString::from(bar.axis_label.clone())))
                     .flatten()
             },
-            theme::INSIGHTS_AXIS_GUTTER_PX,
+            axis_gutter(axis),
             0.0,
         ))
 }

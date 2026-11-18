@@ -22,7 +22,7 @@ use crate::model::{
 use crate::molecules::{
     BarKind, InsightsHandler, PanelHeader, PanelState, bar_chart, churn_legend, ci_check_rows,
     ci_slow_rows, commit_lines, dashboard_panel, dashboard_row, heat_calendar, heat_legend,
-    punch_grid, stat_panel,
+    punch_grid, stat_panel, stat_pending_panel,
 };
 use crate::organisms::dependency_row;
 use crate::theme;
@@ -45,7 +45,7 @@ struct Frame<'a> {
     on_action: &'a InsightsHandler,
 }
 
-const LOADING_TILES: [&str; 4] = [
+const STAT_LABELS: [&str; 4] = [
     copy::INSIGHTS_TOTAL_COMMITS,
     copy::INSIGHTS_TOTAL_ADDITIONS,
     copy::INSIGHTS_TOTAL_DELETIONS,
@@ -157,31 +157,20 @@ fn cell(span: f32, panel: Div) -> (f32, AnyElement) {
 }
 
 fn tiles(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
-    let items = match counted(ready) {
-        Some(ready) => ready
-            .stats
-            .iter()
-            .map(|tile| {
-                cell(
-                    theme::INSIGHTS_SPAN_STAT,
-                    stat_panel(INSIGHTS_STATS_SELECTOR, tile, frame.range),
-                )
-            })
-            .collect(),
-        None => LOADING_TILES
-            .into_iter()
-            .map(|label| {
-                cell(
-                    theme::INSIGHTS_SPAN_STAT,
-                    dashboard_panel(
-                        INSIGHTS_STATS_SELECTOR,
-                        header(frame, label, Vec::new()),
-                        PanelState::Loading(copy::INSIGHTS_COUNTS_BUILDING),
-                    ),
-                )
-            })
-            .collect(),
-    };
+    let items = STAT_LABELS
+        .into_iter()
+        .map(|label| {
+            let loaded = counted(ready)
+                .and_then(|ready| ready.stats.iter().find(|tile| tile.label == label));
+            cell(
+                theme::INSIGHTS_SPAN_STAT,
+                match loaded {
+                    Some(tile) => stat_panel(INSIGHTS_STATS_SELECTOR, tile, frame.range),
+                    None => stat_pending_panel(INSIGHTS_STATS_SELECTOR, label, frame.range),
+                },
+            )
+        })
+        .collect();
     dashboard_row(frame.stacked, items)
 }
 

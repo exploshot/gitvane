@@ -77,6 +77,7 @@ mod repository_commands;
 mod repository_pull_requests;
 mod repository_settings;
 mod review_actions;
+mod review_drafts;
 mod review_marks;
 mod rows;
 mod saved_pull_requests;
@@ -160,9 +161,9 @@ pub use detail::{
     StatCells, StatsTruncation, StatusCode, Unavailable, initials,
 };
 pub use diff::{
-    ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus,
-    DiscardTarget, FileHeader, FileLocation, GapRow, ImageDimensions, ImageNotice, ImagePreview,
-    LineAnchor, ReadyImage, flatten, image_change_line, image_preview,
+    Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffModel,
+    DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, GapRow, ImageDimensions,
+    ImageNotice, ImagePreview, LineAnchor, ReadyImage, flatten, image_change_line, image_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
@@ -341,6 +342,11 @@ pub use repository_settings::{
     RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
+pub use review_drafts::{
+    DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery, DraftRecoveryAction,
+    DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit, PendingControls, PendingRow,
+    ReviewDrafts, SubmitRoute,
+};
 pub use review_marks::{ReviewMarks, ReviewMarksSnapshot};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{

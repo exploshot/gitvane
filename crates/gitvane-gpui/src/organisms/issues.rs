@@ -8,7 +8,8 @@ use gpui::{
 use shared_types::{JiraTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
-use crate::atoms::{ActionHandler, action_click, muted_text, section_title, text_action};
+use super::pull_request_states::skeleton_rows;
+use crate::atoms::{ActionHandler, IconName, action_click, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
@@ -22,8 +23,8 @@ use crate::model::{
     IssuesBody,
 };
 use crate::molecules::{
-    IssueMenu, action_row, card_sections, empty_state, hovercard_host, issue_headings,
-    issue_hovercard, issue_row, panel_frame,
+    IssueMenu, action_row, card_sections, centred_empty_state, empty_state, hovercard_host,
+    issue_headings, issue_hovercard, issue_row, panel_frame,
 };
 use crate::theme;
 
@@ -275,7 +276,15 @@ pub fn issues_panel(
         detail,
     } = props;
     let list = match body {
-        IssuesBody::Loading | IssuesBody::Withheld => div().into_any_element(),
+        IssuesBody::Loading => skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element(),
+        IssuesBody::Withheld => div().into_any_element(),
+        IssuesBody::NoResults => centred_empty_state(
+            IconName::Search,
+            copy::ISSUES_NO_RESULTS,
+            copy::ISSUES_NO_RESULTS_DETAIL,
+            ISSUES_NOTICE_SELECTOR,
+        )
+        .into_any_element(),
         IssuesBody::Notice(line) => {
             div().child(empty_state(line, None, ISSUES_NOTICE_SELECTOR)).into_any_element()
         }
@@ -349,11 +358,11 @@ pub fn issues_panel(
                 .child(div().flex_1().min_w_0().child(list_shell.child(list)))
                 .children(detail.map(|detail| issue_detail(detail, on_action))),
         )
-        .child(
+        .children(matches!(body, IssuesBody::Rows(_)).then(|| {
             div()
                 .debug_selector(|| ISSUES_HINT_SELECTOR.to_owned())
-                .child(muted_text(copy::ISSUES_SHORTCUT_HINT)),
-        )
+                .child(muted_text(copy::ISSUES_SHORTCUT_HINT))
+        }))
         .children(more.then(|| {
             text_action(
                 ISSUES_MORE_ID,

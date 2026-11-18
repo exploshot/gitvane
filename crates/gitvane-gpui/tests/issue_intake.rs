@@ -1,4 +1,4 @@
-use gitvane_core::issue_intake::{IssueCursor, IssueListing};
+use gitvane_core::issue_intake::{IssueCursor, IssueListing, SourceFailure, SourceFailureReason};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     IssueSort, IssueStateFilter, IssuesAction, IssuesBody, IssuesModel, failure_detail, hover_key,
@@ -126,7 +126,7 @@ fn state_filter_and_search_narrow_the_rows() {
     model.set_draft("gam".to_owned());
     assert_eq!(rows(&model), ["NGG-3"]);
     model.set_draft("nothing matches".to_owned());
-    assert_eq!(model.body(), IssuesBody::NoResults);
+    assert_eq!(model.body(), IssuesBody::Filtered(population(None)));
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn only_the_latest_load_is_applied() {
     let mut replacement = listing(true);
     replacement.issues.truncate(1);
     assert!(!model.apply(stale, listing(true), false));
-    assert!(!model.apply_failed(stale));
+    assert!(!model.apply_failed(stale, false));
     assert_eq!(model.body(), IssuesBody::Loading);
     assert!(model.apply(latest, replacement, false));
     assert_eq!(rows(&model).len(), 1);
@@ -243,7 +243,7 @@ fn a_failed_first_load_withholds_the_empty_notice() {
     let mut model = IssuesModel::default();
     let generation = model.begin_refresh();
     assert_eq!(model.body(), IssuesBody::Loading);
-    assert!(model.apply_failed(generation));
+    assert!(model.apply_failed(generation, false));
     assert_eq!(model.body(), IssuesBody::Withheld);
 }
 
@@ -254,13 +254,17 @@ fn failure_detail_is_user_facing_and_deduplicated() {
         TrackerIssueListFailure::Network,
         TrackerIssueListFailure::RateLimited { retry_after_seconds: 30 },
         TrackerIssueListFailure::InvalidResponseField { field_path: "issues[0]".to_owned() },
-    ];
-    let detail = failure_detail(&failures).unwrap_or_default();
+    ]
+    .map(|reason| SourceFailure {
+        connection_id: "jira".to_owned(),
+        reason: SourceFailureReason::Tracker(reason),
+    });
+    let detail = failure_detail(&failures, &[]).unwrap_or_default();
     assert_eq!(detail.matches(copy::ISSUES_FAILURE_NETWORK).count(), 1);
     assert!(detail.contains(&copy::issues_failure_rate_limited(30)));
     assert!(detail.contains(&copy::issues_failure_field("issues[0]")));
     assert!(!detail.contains("RateLimited"));
-    assert!(failure_detail(&[]).is_none());
+    assert!(failure_detail(&[], &[]).is_none());
 }
 
 #[test]

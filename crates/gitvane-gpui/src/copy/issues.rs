@@ -3,8 +3,12 @@ pub const ISSUES_HEADING: &str = "Repository issues";
 pub const ISSUES_NO_CONNECTION: &str = "No issue tracker connected";
 pub const ISSUES_CONNECT: &str = "Connect";
 pub const ISSUES_NO_RESULTS: &str = "No issues match the filters";
-pub const ISSUES_NO_RESULTS_DETAIL: &str =
-    "Change the state, scope or source filter, or clear the search text.";
+pub const ISSUES_NO_ISSUES: &str = "No issues in this repository";
+pub const ISSUES_NO_ISSUES_DETAIL: &str = "No issues were returned for this repository.";
+
+pub fn issues_filtered_detail(total: usize) -> String {
+    format!("{total} loaded issues are hidden by the state, scope or source filter or the search.")
+}
 pub const ISSUES_LINK_HINT: &str =
     "Not linked to a tracker: enter the issue key prefix, then link a connection";
 pub const ISSUES_PLACEHOLDER: &str = "Search issues";
@@ -46,12 +50,17 @@ pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";
 pub const ISSUES_LINKED: &str = "Issue tracker linked.";
 pub const ISSUES_LIST_FAILURE: &str = "Some issues could not be listed";
+pub const ISSUES_FAILURE_UNKNOWN_SOURCE: &str = "An unknown tracker connection";
 pub const ISSUES_FAILURE_SEPARATOR: &str = "; ";
 pub const ISSUES_FAILURE_SIGN_IN: &str = "Sign in to the tracker";
 pub const ISSUES_FAILURE_PERMISSION: &str = "The tracker denied access";
 pub const ISSUES_FAILURE_NETWORK: &str = "The tracker could not be reached";
 pub const ISSUES_FAILURE_INVALID_RESPONSE: &str = "The tracker sent an unreadable response";
 pub const ISSUES_FAILURE_CONNECTION: &str = "The tracker connection is unavailable";
+
+pub fn issues_failure_read(cause: &str) -> String {
+    format!("The tracker could not be read ({cause})")
+}
 
 pub fn issues_failure_rate_limited(seconds: u64) -> String {
     format!("The tracker rate limited the request; retry in {seconds} s")

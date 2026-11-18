@@ -39,9 +39,21 @@ pub struct IssueListing {
     pub issues: Vec<TrackerIssuePreview>,
     pub connections: Vec<TrackerConnection>,
     pub linked: bool,
-    pub failures: Vec<TrackerIssueListFailure>,
+    pub failures: Vec<SourceFailure>,
     pub stale: bool,
     pub cursor: IssueCursor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFailure {
+    pub connection_id: String,
+    pub reason: SourceFailureReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceFailureReason {
+    Tracker(TrackerIssueListFailure),
+    Read(String),
 }
 
 pub struct IssueIntake {
@@ -166,31 +178,57 @@ impl IssueIntake {
             cursor: IssueCursor::new(),
         };
         for ((connection_id, prefix), offset) in sources(&configured, cursor) {
-            let held = configured.clone();
-            let admitted =
-                move |_: Arc<store::SqlStore>, _: String| async move { Ok::<_, Error>(held) };
-            let (repository, connection, key) =
-                (repo_path.to_owned(), connection_id.clone(), prefix.clone());
-            let outcome = match scope {
-                IssueScope::Open => {
-                    list_open_admitted(&self.service, repository, connection, key, offset, admitted)
-                        .await?
-                }
-                IssueScope::Assigned => {
-                    list_assigned_admitted(
-                        &self.service,
-                        repository,
-                        connection,
-                        key,
-                        offset,
-                        admitted,
-                    )
-                    .await?
-                }
-            };
-            listing.absorb((connection_id, prefix), outcome);
+            let source = (connection_id.clone(), prefix.clone());
+            match self
+                .list_source(repo_path, scope, source.clone(), offset, configured.clone())
+                .await
+            {
+                Ok(outcome) => listing.absorb(source, outcome),
+                Err(error @ Error::JobCancelled { .. }) => return Err(error),
+                Err(error) => listing.failures.push(SourceFailure {
+                    connection_id,
+                    reason: SourceFailureReason::Read(error.to_string()),
+                }),
+            }
         }
         Ok(listing)
+    }
+
+    async fn list_source(
+        &self,
+        repo_path: &str,
+        scope: IssueScope,
+        (connection_id, prefix): IssueSource,
+        offset: u32,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<TrackerIssueListOutcome> {
+        let admitted =
+            move |_: Arc<store::SqlStore>, _: String| async move { Ok::<_, Error>(configured) };
+        let repository = repo_path.to_owned();
+        match scope {
+            IssueScope::Open => {
+                list_open_admitted(
+                    &self.service,
+                    repository,
+                    connection_id,
+                    prefix,
+                    offset,
+                    admitted,
+                )
+                .await
+            }
+            IssueScope::Assigned => {
+                list_assigned_admitted(
+                    &self.service,
+                    repository,
+                    connection_id,
+                    prefix,
+                    offset,
+                    admitted,
+                )
+                .await
+            }
+        }
     }
 
     pub async fn open(
@@ -279,7 +317,10 @@ impl IssueListing {
                 self.take_lookup_failures(lookup_failures);
             }
             TrackerIssueListOutcome::Unavailable { reason, lookup_failures } => {
-                self.failures.push(reason);
+                self.failures.push(SourceFailure {
+                    connection_id: source.0,
+                    reason: SourceFailureReason::Tracker(reason),
+                });
                 self.take_lookup_failures(lookup_failures);
             }
             TrackerIssueListOutcome::MissingMapping { lookup_failures } => {
@@ -289,7 +330,10 @@ impl IssueListing {
     }
 
     fn take_lookup_failures(&mut self, failures: Vec<TrackerProjectLookupFailure>) {
-        self.failures.extend(failures.into_iter().map(|failure| failure.reason));
+        self.failures.extend(failures.into_iter().map(|failure| SourceFailure {
+            connection_id: failure.connection_id,
+            reason: SourceFailureReason::Tracker(failure.reason),
+        }));
     }
 
     fn take_page(

@@ -279,8 +279,11 @@ async fn settle_work<T>(
 }
 
 pub fn is_cancelled(error: &Error) -> bool {
-    is_superseded(error)
-        || matches!(error, Error::JobCancelled { cause: JobCancellationCause::RequestedByUser, .. })
+    is_superseded(error) || is_user_cancelled(error)
+}
+
+pub fn is_user_cancelled(error: &Error) -> bool {
+    matches!(error, Error::JobCancelled { cause: JobCancellationCause::RequestedByUser, .. })
 }
 
 pub fn is_superseded(error: &Error) -> bool {

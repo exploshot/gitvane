@@ -6,6 +6,7 @@ use crate::theme;
 pub enum SplitSide {
     Sidebar,
     Inspector,
+    PullRequest,
     Diff,
 }
 
@@ -14,6 +15,7 @@ impl SplitSide {
         match self {
             Self::Sidebar => (theme::SIDEBAR_MIN_WIDTH_PX, theme::SIDEBAR_MAX_WIDTH_PX),
             Self::Inspector => (theme::INSPECTOR_MIN_WIDTH_PX, theme::INSPECTOR_MAX_WIDTH_PX),
+            Self::PullRequest => (theme::PR_DETAIL_MIN_WIDTH_PX, theme::PR_DETAIL_MAX_WIDTH_PX),
             Self::Diff => (theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX),
         }
     }
@@ -22,13 +24,14 @@ impl SplitSide {
         match self {
             Self::Sidebar => theme::SIDEBAR_DEFAULT_WIDTH_PX,
             Self::Inspector => theme::INSPECTOR_DEFAULT_WIDTH_PX,
+            Self::PullRequest => theme::PR_DETAIL_DEFAULT_WIDTH_PX,
             Self::Diff => theme::DIFF_DEFAULT_HEIGHT_PX,
         }
     }
 
     pub fn axis(self) -> Axis {
         match self {
-            Self::Sidebar | Self::Inspector => Axis::Horizontal,
+            Self::Sidebar | Self::Inspector | Self::PullRequest => Axis::Horizontal,
             Self::Diff => Axis::Vertical,
         }
     }
@@ -43,7 +46,7 @@ impl SplitSide {
     fn direction(self) -> f32 {
         match self {
             Self::Sidebar => 1.0,
-            Self::Inspector | Self::Diff => -1.0,
+            Self::Inspector | Self::PullRequest | Self::Diff => -1.0,
         }
     }
 }

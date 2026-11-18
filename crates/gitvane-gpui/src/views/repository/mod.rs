@@ -290,6 +290,7 @@ pub struct RepositoryView {
     collapsed_folders: HashSet<String>,
     confirming_stash: Option<String>,
     inspector: SplitLayout,
+    pull_request_detail: SplitLayout,
     diff_height: f32,
     diff_height_saved: f32,
     sidebar_width_saved: f32,
@@ -484,6 +485,7 @@ impl RepositoryView {
             collapsed_folders: HashSet::new(),
             confirming_stash: None,
             inspector: SplitLayout::new(SplitSide::Inspector),
+            pull_request_detail: SplitLayout::new(SplitSide::PullRequest),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
             sidebar_width_saved: theme::SIDEBAR_DEFAULT_WIDTH_PX,
@@ -3345,6 +3347,7 @@ impl RepositoryView {
         let size = match side {
             SplitSide::Sidebar => self.sidebar.width(),
             SplitSide::Inspector => self.inspector.width(),
+            SplitSide::PullRequest => self.pull_request_detail.width(),
             SplitSide::Diff => self.diff_height,
         };
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), size));
@@ -3533,6 +3536,7 @@ impl RepositoryView {
             match drag.side() {
                 SplitSide::Sidebar => self.sidebar.set_width(size),
                 SplitSide::Inspector => self.inspector.set_width(size),
+                SplitSide::PullRequest => self.pull_request_detail.set_width(size),
                 SplitSide::Diff => self.diff_height = size,
             }
             self.diff_pane_touched = true;

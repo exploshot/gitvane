@@ -18,8 +18,8 @@ use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, preview_targets};
 use super::pull_requests::{
-    PillView, PullRequestHead, PullRequestRowDetail, PullRequestRowView, author_text, ci_pill,
-    decision_pill, updated_ago,
+    PillView, PullRequestBarAction, PullRequestRowView, author_text, ci_pill, decision_pill,
+    row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -89,45 +89,9 @@ fn linked_row(
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url: None,
-        head: pull_request
-            .display
-            .head_branch
-            .clone()
-            .map(|branch| PullRequestHead { branch, oid: pull_request.head_oid.clone() }),
+        head: row_head(pull_request),
         detail: row_detail(pull_request),
     })
-}
-
-fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRowDetail {
-    let display = &pull_request.display;
-    let checks = display
-        .ci_success_count
-        .zip(display.ci_failure_count)
-        .zip(display.ci_pending_count)
-        .map(|((success, failure), pending)| copy::repo_pr_checks(success, failure, pending));
-    let branches = display
-        .head_branch
-        .as_ref()
-        .zip(display.base_branch.as_ref())
-        .map(|(head, base)| copy::repo_pr_branches(head, base));
-    let labels = display
-        .labels
-        .as_ref()
-        .map(|labels| labels.iter().map(|label| label.name.clone()).collect());
-    let reviewers = display
-        .reviewers
-        .as_ref()
-        .map(|reviewers| reviewers.iter().map(|reviewer| reviewer.login.clone()).collect());
-    PullRequestRowDetail {
-        state: Some(pull_request.state.clone()),
-        checks,
-        comments: display.comment_count.map(copy::repo_pr_comments),
-        branches,
-        labels,
-        reviewers,
-        decision: pull_request.review_decision.map(decision_pill),
-        description: display.description.clone().filter(|text| !text.trim().is_empty()),
-    }
 }
 
 fn local_row(record: &LocalPullRequest) -> LocalRowView {
@@ -311,12 +275,10 @@ pub enum RepositoryPullRequestsAction {
     CycleSort,
     CreateLocal,
     CancelLocal,
-    CloseDetail,
     SetLocalMenu(Option<LocalPullRequestField>),
     PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
-    OpenReview(ReviewTarget),
-    OpenInBrowser(ReviewTarget),
+    Bar(PullRequestBarAction),
     Preview(PreviewAction),
 }
 
@@ -369,6 +331,7 @@ pub struct RepositoryPullRequestsModel {
     resync: bool,
     selected: Option<u64>,
     ci: Option<CiInsightsBody>,
+    overflow_open: bool,
     local_form: LocalPullRequestForm,
     preview: PreviewModel,
     filter: PullRequestFilter,
@@ -425,6 +388,15 @@ impl RepositoryPullRequestsModel {
     pub fn deselect(&mut self) {
         self.selected = None;
         self.ci = None;
+        self.overflow_open = false;
+    }
+
+    pub fn overflow_open(&self) -> bool {
+        self.overflow_open
+    }
+
+    pub fn set_overflow(&mut self, open: bool) {
+        self.overflow_open = open;
     }
 
     pub fn preview(&self) -> &PreviewModel {
@@ -716,6 +688,7 @@ impl RepositoryPullRequestsModel {
     pub fn select(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {
         let repository = self.repository.clone()?;
         self.selected = Some(number);
+        self.overflow_open = false;
         self.ci = Some(CiInsightsBody::Loading);
         Some((repository, number))
     }

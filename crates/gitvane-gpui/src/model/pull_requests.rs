@@ -6,12 +6,12 @@ use gitvane_core::dashboard_pull_requests::{
 use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_inbox::PrInboxBucket;
-use shared_types::pull_request_ipc::PrReviewDecision;
+use shared_types::pull_request_ipc::{NormalizedPullRequest, PrReviewDecision};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::model::FilterChip;
 use crate::model::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
+use crate::model::{FilterChip, ReviewTarget};
 
 const CI_FAILURE_STATES: [&str; 3] = ["failure", "failed", "error"];
 const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
@@ -133,6 +133,14 @@ pub(super) fn author_text(author: Option<&str>) -> String {
 pub(super) fn ci_pill(label: String) -> PillView {
     let failed = CI_FAILURE_STATES.contains(&label.to_lowercase().as_str());
     PillView { label, tone: if failed { BadgeTone::Danger } else { BadgeTone::Neutral } }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestBarAction {
+    OpenReview(ReviewTarget),
+    OpenInBrowser(ReviewTarget),
+    SetOverflow(bool),
+    Copy(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,9 +274,49 @@ fn row_view(
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url,
-        head: None,
-        detail: PullRequestRowDetail::default(),
+        head: row_head(&inbox.pull_request),
+        detail: row_detail(&inbox.pull_request),
     }
+}
+
+pub(super) fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRowDetail {
+    let display = &pull_request.display;
+    let checks = display
+        .ci_success_count
+        .zip(display.ci_failure_count)
+        .zip(display.ci_pending_count)
+        .map(|((success, failure), pending)| copy::repo_pr_checks(success, failure, pending));
+    let branches = display
+        .head_branch
+        .as_ref()
+        .zip(display.base_branch.as_ref())
+        .map(|(head, base)| copy::repo_pr_branches(head, base));
+    let labels = display
+        .labels
+        .as_ref()
+        .map(|labels| labels.iter().map(|label| label.name.clone()).collect());
+    let reviewers = display
+        .reviewers
+        .as_ref()
+        .map(|reviewers| reviewers.iter().map(|reviewer| reviewer.login.clone()).collect());
+    PullRequestRowDetail {
+        state: Some(pull_request.state.clone()),
+        checks,
+        comments: display.comment_count.map(copy::repo_pr_comments),
+        branches,
+        labels,
+        reviewers,
+        decision: pull_request.review_decision.map(decision_pill),
+        description: display.description.clone().filter(|text| !text.trim().is_empty()),
+    }
+}
+
+pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullRequestHead> {
+    pull_request
+        .display
+        .head_branch
+        .clone()
+        .map(|branch| PullRequestHead { branch, oid: pull_request.head_oid.clone() })
 }
 
 fn group_view(

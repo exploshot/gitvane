@@ -1,0 +1,205 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
+
+use crate::atoms::{
+    BadgeTone, SurfaceVariant, avatar, badge, caps_title, meta_text, muted_text, surface,
+};
+use crate::copy;
+use crate::element_ids::{
+    REPO_PR_ASIDE_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID,
+    REPO_PR_DETAIL_SCROLL_ID,
+};
+use crate::model::{
+    CiInsightsBody, PreviewPanelView, PullRequestRowView, RepositoryPullRequestsAction, initials,
+    state_pill,
+};
+use crate::molecules::{empty_state, pull_request_action_bar};
+use crate::organisms::{RepositoryPullRequestsHandler, ci_insights_panel, pr_preview_panel};
+use crate::theme;
+
+pub struct PullRequestDetail<'a> {
+    pub row: &'a PullRequestRowView,
+    pub ci: Option<&'a CiInsightsBody>,
+    pub preview: Option<&'a PreviewPanelView>,
+    pub overflow_open: bool,
+}
+
+fn section(title: &'static str, body: impl IntoElement) -> Div {
+    div().flex().flex_col().gap_1().child(caps_title(title)).child(div().min_w_0().child(body))
+}
+
+fn body_text(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(theme::DETAIL_BODY_TEXT_PX))
+        .line_height(gpui::relative(theme::DETAIL_BODY_LINE_HEIGHT))
+        .text_color(rgb(theme::palette().text_secondary))
+        .child(text.into())
+}
+
+fn header(row: &PullRequestRowView) -> Div {
+    let state = row.detail.state.as_ref().map(state_pill);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(meta_text(copy::pr_number(row.number)))
+                .children(state.map(|pill| badge(pill.label, pill.tone)))
+                .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone))),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_size(px(theme::DETAIL_SUBJECT_TEXT_PX))
+                .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(SharedString::from(row.title.clone())),
+        )
+}
+
+fn person_row(row: &PullRequestRowView) -> Option<Div> {
+    let author = row.author.as_deref()?;
+    let meta = [row.updated.clone(), row.detail.comments.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(copy::REPO_PR_META_SEPARATOR);
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::DETAIL_IDENTITY_GAP_PX))
+            .child(avatar(initials(author), theme::AVATAR_DETAIL_PX))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(theme::DETAIL_IDENTITY_NAME_TEXT_PX))
+                            .child(SharedString::from(author.to_owned())),
+                    )
+                    .when(!meta.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .truncate()
+                                .text_size(px(theme::DETAIL_IDENTITY_META_TEXT_PX))
+                                .text_color(rgb(theme::palette().text_muted))
+                                .child(SharedString::from(meta)),
+                        )
+                    }),
+            ),
+    )
+}
+
+fn sections(row: &PullRequestRowView) -> Vec<Div> {
+    let detail = &row.detail;
+    let labels = detail.labels.as_ref().filter(|labels| !labels.is_empty());
+    let reviewers = detail.reviewers.as_ref().filter(|reviewers| !reviewers.is_empty());
+    [
+        detail
+            .branches
+            .clone()
+            .map(|branches| section(copy::REPO_PR_SECTION_BRANCHES, body_text(branches))),
+        detail
+            .checks
+            .clone()
+            .map(|checks| section(copy::REPO_PR_SECTION_CHECKS, body_text(checks))),
+        labels.map(|labels| {
+            section(
+                copy::REPO_PR_SECTION_LABELS,
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(labels.iter().map(|label| badge(label.clone(), BadgeTone::Info))),
+            )
+        }),
+        reviewers.map(|reviewers| {
+            section(
+                copy::REPO_PR_SECTION_REVIEWERS,
+                muted_text(reviewers.join(copy::REPO_PR_REVIEWERS_SEPARATOR)),
+            )
+        }),
+        detail
+            .description
+            .clone()
+            .map(|text| section(copy::REPO_PR_SECTION_DESCRIPTION, body_text(text))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub fn pull_request_detail(
+    detail: &PullRequestDetail<'_>,
+    on_action: &RepositoryPullRequestsHandler,
+) -> AnyElement {
+    let row = detail.row;
+    let palette = theme::palette();
+    div()
+        .id(REPO_PR_DETAIL_ID)
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap_3()
+                .p(px(theme::DETAIL_PADDING_PX))
+                .border_b_1()
+                .border_color(rgb(palette.border))
+                .child(header(row))
+                .children(person_row(row))
+                .child(pull_request_action_bar(
+                    row,
+                    detail.overflow_open,
+                    RepositoryPullRequestsAction::Bar,
+                    on_action,
+                )),
+        )
+        .child(
+            div()
+                .id(REPO_PR_DETAIL_SCROLL_ID)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(px(theme::DETAIL_SECTION_GAP_PX))
+                .p(px(theme::DETAIL_PADDING_PX))
+                .children(sections(row))
+                .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
+                .children(detail.preview.map(|preview| pr_preview_panel(preview, on_action))),
+        )
+        .into_any_element()
+}
+
+pub fn pull_request_detail_empty() -> AnyElement {
+    div()
+        .p(px(theme::DETAIL_PADDING_PX))
+        .child(empty_state(
+            copy::REPO_PR_SELECT_PROMPT,
+            Some(copy::REPO_PR_SELECT_DETAIL),
+            REPO_PR_DETAIL_EMPTY_SELECTOR,
+        ))
+        .into_any_element()
+}
+
+pub fn pull_request_detail_pane(width_px: f32, body: AnyElement) -> Div {
+    surface(SurfaceVariant::Island)
+        .flex_none()
+        .h_full()
+        .w(px(width_px))
+        .debug_selector(|| REPO_PR_ASIDE_SELECTOR.to_owned())
+        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+}

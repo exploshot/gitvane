@@ -33,6 +33,7 @@ pub struct SettingRowMeta {
     pub help: SharedString,
     pub tag: Option<&'static str>,
     pub modified: bool,
+    pub stacked: bool,
 }
 
 pub fn setting_row_frame(
@@ -47,25 +48,22 @@ pub fn setting_row_frame(
         .gap_2()
         .child(section_title(meta.label))
         .children(meta.tag.map(|tag| badge(tag, BadgeTone::Neutral)));
-    let column = div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_end()
-        .gap_2()
-        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
-        .child(control)
-        .children(reset);
+    let column = div().flex().items_center().gap_2().child(control).children(reset);
+    let column = if meta.stacked {
+        column.w_full().justify_start()
+    } else {
+        column.flex_shrink_0().justify_end().w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
+    };
     let bar: Hsla =
         if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };
-    settings_row_frame(
+    let frame = settings_row_frame(
         selector,
         [title.into_any_element(), muted_text(meta.help).into_any_element()],
         [column.into_any_element()],
-    )
-    .border_l_2()
-    .border_color(bar)
-    .pl_3()
+    );
+    let frame =
+        if meta.stacked { frame.flex_col().items_stretch().justify_start().gap_2() } else { frame };
+    frame.border_l_2().border_color(bar).pl_3()
 }
 
 pub fn label_actions_row(

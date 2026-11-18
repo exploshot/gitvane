@@ -122,3 +122,18 @@ fn only_canonical_digit_grouping_is_parsed() {
         assert_eq!(unit.parse(text), Ok(value), "{text}");
     }
 }
+
+#[test]
+fn bytes_use_binary_units_and_round_trip() {
+    let unit = NumberUnit::Bytes;
+    assert_eq!(unit.format(1_073_741_824), "1 GiB");
+    assert_eq!(unit.format(67_108_864), "64 MiB");
+    assert_eq!(unit.format(536_870_912), "512 MiB");
+    assert_eq!(unit.format(1_536), "1,536 B");
+    for value in [0_u64, 1, 1_536, 1_048_576, 67_108_864, 8_589_934_592] {
+        assert_eq!(unit.parse(&unit.format(value)), Ok(value), "{value}");
+    }
+    assert_eq!(unit.parse("2 gib"), Ok(2 * 1_073_741_824));
+    assert_eq!(unit.parse("100"), Ok(100));
+    assert_eq!(unit.parse("5 fortnights"), Err(SettingsEditRejection::NumberUnitMismatch));
+}

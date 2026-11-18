@@ -100,11 +100,14 @@ impl DurationUnit {
 pub enum NumberUnit {
     Count(&'static str),
     Duration(DurationUnit),
+    Bytes,
 }
 
 const GROUP_SIZE: usize = 3;
 const GROUP_SEPARATOR: char = ',';
 const MILLISECOND_SUFFIX: (&str, u64) = ("ms", 1);
+const BYTE_SUFFIXES: [(&str, u64); 3] = [("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)];
+const BYTE_SUFFIX: (&str, u64) = ("B", 1);
 const DURATION_SUFFIXES: [(&str, u64); 3] = [("h", 3_600_000), ("min", 60_000), ("s", 1_000)];
 
 fn is_number_character(character: char) -> bool {
@@ -127,6 +130,12 @@ impl NumberUnit {
     pub fn format(self, value: u64) -> String {
         match self {
             Self::Count(label) => format!("{} {label}", group_digits(value)).trim_end().to_owned(),
+            Self::Bytes => {
+                match BYTE_SUFFIXES.iter().find(|(_, size)| value >= *size && value % size == 0) {
+                    Some((label, size)) => format!("{} {label}", group_digits(value / size)),
+                    None => format!("{} {}", group_digits(value), BYTE_SUFFIX.0),
+                }
+            }
             Self::Duration(unit) => {
                 let millis = value.saturating_mul(unit.millis());
                 match DURATION_SUFFIXES.iter().find(|(_, size)| millis % size == 0) {
@@ -149,6 +158,19 @@ impl NumberUnit {
                 } else {
                     Err(SettingsEditRejection::NumberUnitMismatch)
                 }
+            }
+            Self::Bytes => {
+                let size = if suffix.is_empty() {
+                    BYTE_SUFFIX.1
+                } else {
+                    BYTE_SUFFIXES
+                        .iter()
+                        .chain([&BYTE_SUFFIX])
+                        .find(|(label, _)| label.eq_ignore_ascii_case(suffix))
+                        .ok_or(SettingsEditRejection::NumberUnitMismatch)?
+                        .1
+                };
+                number.checked_mul(size).ok_or(SettingsEditRejection::NumberOutOfRange)
             }
             Self::Duration(unit) => {
                 let size = if suffix.is_empty() {
@@ -313,7 +335,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("dependencyInsights.enabledEcosystems", Dependencies, "Scanning", "Ecosystems", "Package ecosystems to scan.", Ecosystems),
     SettingDescriptor::global("dependencyInsights.onlineScanEnabled", Dependencies, "Scanning", "Online scan", "Query advisory sources online.", Toggle),
     SettingDescriptor::global("dependencyInsights.syncCadenceHours", Dependencies, "Advisory data", "Sync cadence", "Hours between advisory syncs.", number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, HOURS)),
-    SettingDescriptor::global("dependencyInsights.corpusBudgetBytes", Dependencies, "Advisory data", "Corpus budget", "Disk budget of the advisory corpus.", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, count("bytes"))),
+    SettingDescriptor::global("dependencyInsights.corpusBudgetBytes", Dependencies, "Advisory data", "Corpus budget", "Disk budget of the advisory corpus.", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, NumberUnit::Bytes)),
     SettingDescriptor::global("branchIntegration.defaultOperation", Git, "Branch integration", "Default integration", "Operation used to integrate a branch.", choice(&[SettingOption { value: "fastForwardOrMerge", label: "Fast-forward or merge" }, SettingOption { value: "merge", label: "Merge commit" }, SettingOption { value: "rebase", label: "Rebase" }])),
     SettingDescriptor::global("branchIntegration.showChoiceMenu", Git, "Branch integration", "Show choice menu", "Offer the other integration operations.", Toggle),
     SettingDescriptor::global("performance.graphPageSize", Performance, "Graph", "Graph page size", "Commits loaded per graph page.", number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, GRAPH_PAGE_SIZE_STEP, count("commits"))),
@@ -330,9 +352,9 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("sandboxing.isolationBackend", Sandboxing, "Isolation", "Isolation backend", "Sandbox that isolates agent runs.", choice(&[SettingOption { value: "microVm", label: "Micro VM" }])),
     SettingDescriptor::global(NETWORK_POLICY_KEY, Sandboxing, "Isolation", "Network policy", "Network access of agent runs.", choice(&[SettingOption { value: "off", label: "Off" }, SettingOption { value: "allowlist", label: "Allowlist" }])),
     SettingDescriptor::global(CPU_COUNT_KEY, Sandboxing, "Resource limits", "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))).keywords("cores processors"),
-    SettingDescriptor::global(MEMORY_BYTES_KEY, Sandboxing, "Resource limits", "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, count("bytes"))).keywords("ram"),
+    SettingDescriptor::global(MEMORY_BYTES_KEY, Sandboxing, "Resource limits", "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, NumberUnit::Bytes)).keywords("ram"),
     SettingDescriptor::global("sandboxing.runtimeSeconds", Sandboxing, "Resource limits", "Runtime limit", "Wall-clock limit per agent run.", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),
-    SettingDescriptor::global(OUTPUT_BYTES_KEY, Sandboxing, "Resource limits", "Output limit", "Output kept per agent run.", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, count("bytes"))),
+    SettingDescriptor::global(OUTPUT_BYTES_KEY, Sandboxing, "Resource limits", "Output limit", "Output kept per agent run.", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, NumberUnit::Bytes)),
     SettingDescriptor::global("worktrees.defaultParentTemplate", Worktrees, "Creation", "Parent directory", "Where new worktrees are created.", Text).keywords("folder path directory"),
     SettingDescriptor::global("worktrees.branchPrefix", Worktrees, "Creation", "Branch prefix", "Prefix of new worktree branches.", Text),
     SettingDescriptor::global("worktrees.pruneStaleOnOpen", Worktrees, "Maintenance", "Prune on open", "Prune stale worktrees on open.", Toggle),

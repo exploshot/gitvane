@@ -130,13 +130,11 @@ fn number_control(
         .gap_3()
         .child(stepper(
             key,
-            div().w(px(theme::SETTINGS_NUMBER_FIELD_WIDTH_PX)).child(editable_field(
-                key,
-                &bounds.unit.format(value),
-                editing,
-                enabled,
-                handlers,
-            )),
+            div()
+                .w(px(theme::SETTINGS_NUMBER_FIELD_WIDTH_PX))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(editable_field(key, &bounds.unit.format(value), editing, enabled, handlers)),
             enabled && value > bounds.min,
             enabled && value < bounds.max,
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
@@ -213,6 +211,13 @@ fn origin_tag(row: &SettingRow, scope: SettingScope) -> Option<&'static str> {
     }
 }
 
+fn is_wide(display: &SettingDisplay) -> bool {
+    !matches!(
+        display,
+        SettingDisplay::Toggle(_) | SettingDisplay::UnsetToggle | SettingDisplay::Choice { .. }
+    )
+}
+
 pub fn setting_row(
     row: &SettingRow,
     scope: SettingScope,
@@ -237,6 +242,7 @@ pub fn setting_row(
             help: row.descriptor.description.into(),
             tag: origin_tag(row, scope),
             modified: row.modified,
+            stacked: is_wide(&row.display),
         },
         control(key, &row.display, state, handlers).into_any_element(),
         reset,
@@ -286,6 +292,7 @@ pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingR
             help: copy::signing_description(row.key).into(),
             tag: None,
             modified: false,
+            stacked: is_wide(&row.display),
         },
         control(key, &row.display, state, handlers).into_any_element(),
         None,

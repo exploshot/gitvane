@@ -1124,6 +1124,10 @@ impl SettingsView {
                     )
                     .flex_1()
                     .min_w_0()
+                    .px_2()
+                    .flex()
+                    .justify_center()
+                    .whitespace_nowrap()
                     .overflow_hidden()
                 }),
             )

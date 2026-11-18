@@ -24,6 +24,13 @@ const KIND_REMOVED: &str = "removed";
 const KIND_RENAMED: &str = "renamed";
 const KIND_COPIED: &str = "copied";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReviewSection {
+    #[default]
+    Changes,
+    Overview,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewTarget {
     pub connection_id: String,
@@ -31,6 +38,7 @@ pub struct ReviewTarget {
     pub full_path: String,
     pub number: u64,
     pub title: String,
+    pub section: ReviewSection,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,7 +57,12 @@ impl ReviewTarget {
             full_path: row.repository.clone(),
             number: row.number,
             title: row.title.clone(),
+            section: ReviewSection::Changes,
         }
+    }
+
+    pub fn in_section(self, section: ReviewSection) -> Self {
+        Self { section, ..self }
     }
 
     pub fn repository(&self) -> ProviderRepository {
@@ -95,6 +108,7 @@ pub struct ProviderReviewModel {
 impl ProviderReviewModel {
     pub fn new(target: ReviewTarget) -> Self {
         Self {
+            description_open: target.section == ReviewSection::Overview,
             target,
             gate: LoadGate::default(),
             files_unavailable: false,
@@ -103,7 +117,6 @@ impl ProviderReviewModel {
             truncated: false,
             selected: None,
             collapsed: HashSet::new(),
-            description_open: false,
             entries: Vec::new(),
             rows: Vec::new(),
             diff: DiffModel::default(),

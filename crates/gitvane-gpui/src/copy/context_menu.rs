@@ -15,6 +15,8 @@ pub const MENU_APPLY_PATCH: &str = "Apply patch";
 pub const MENU_PASTE_PATCH: &str = "Paste patch";
 pub const MENU_START_PULL_REQUEST: &str = "Start a pull request";
 pub const MENU_VIEW_PULL_REQUEST: &str = "View pull request";
+pub const MENU_VIEW_PULL_REQUEST_CHANGES: &str = "View pull request changes";
+pub const MENU_OPEN_PULL_REQUEST_IN_BROWSER: &str = "Open pull request in browser";
 pub const MENU_CREATE_PATCH: &str = "Create patch from commit (copy)";
 pub const MENU_CHECKOUT: &str = "Checkout";
 pub const MENU_CHECKOUT_COMMIT: &str = "Checkout this commit (detached HEAD)";
@@ -118,6 +120,7 @@ pub const JOB_CONTEXT_STASH: &str = "Popping stash";
 
 pub const JOB_APPLYING_PATCH: &str = "Applying patch";
 pub const JOB_STARTING_PULL_REQUEST: &str = "Starting pull request";
+pub const JOB_OPENING_PULL_REQUEST: &str = "Opening pull request";
 pub const JOB_CREATING_PATCH: &str = "Creating patch";
 pub const PATCH_APPLY_FAILED: &str = "Could not apply the patch";
 pub const PATCH_CREATE_FAILED: &str = "Could not create the patch";

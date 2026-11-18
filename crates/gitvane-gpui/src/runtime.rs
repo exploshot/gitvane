@@ -19,8 +19,8 @@ use gitvane_core::issue_intake::{
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::provider_commands::{
-    get_provider_reference_impl, get_provider_review_impl, list_provider_issues_impl,
-    provider_issue_browser_url_impl,
+    change_request_browser_url_impl, get_provider_reference_impl, get_provider_review_impl,
+    list_provider_issues_impl, provider_issue_browser_url_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_provider_links::{
@@ -779,6 +779,24 @@ impl RepositoryRuntime {
             provider_issue_browser_url_impl(
                 providers?.environment.provider().as_ref(),
                 repository,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn review_browser_url(
+        &self,
+        connection_id: String,
+        remote_id: String,
+        number: u64,
+    ) -> RuntimeFuture<String> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            change_request_browser_url_impl(
+                providers?.environment.provider().as_ref(),
+                connection_id,
+                remote_id,
                 number,
             )
             .await

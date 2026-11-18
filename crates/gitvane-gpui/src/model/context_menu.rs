@@ -12,7 +12,7 @@ use super::management::{
 };
 use super::menu_highlight::{HighlightStep, MenuHighlight};
 use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
-use super::provider_review::{ReviewLookup, ReviewTarget};
+use super::provider_review::{ReviewLookup, ReviewSection, ReviewTarget};
 use super::rebase::short_oid;
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
@@ -101,26 +101,24 @@ fn tip(target: &ContextTarget) -> Option<Tip<'_>> {
         ContextTarget::Commit { sha, parent_labels, summary, body, inspection, .. } => {
             Some(Tip { sha, parent_labels, summary, body: body.as_deref(), inspection })
         }
-        ContextTarget::Branch(branch, BranchContext { tip: Some(tip), .. })
-        | ContextTarget::Remote(branch, BranchContext { tip: Some(tip), .. }) => Some(Tip {
-            sha: &branch.target_sha,
-            parent_labels: &tip.parent_labels,
-            summary: &tip.summary,
-            body: tip.body.as_deref(),
-            inspection: &tip.inspection,
-        }),
-        _ => None,
+        _ => {
+            let (branch, context) = target.ref_context()?;
+            let tip = context.tip.as_ref()?;
+            Some(Tip {
+                sha: &branch.target_sha,
+                parent_labels: &tip.parent_labels,
+                summary: &tip.summary,
+                body: tip.body.as_deref(),
+                inspection: &tip.inspection,
+            })
+        }
     }
 }
 
 fn tip_inspection_mut(target: &mut ContextTarget) -> Option<&mut Inspection<ContextTargetState>> {
     match target {
         ContextTarget::Commit { inspection, .. } => Some(inspection),
-        ContextTarget::Branch(_, BranchContext { tip: Some(tip), .. })
-        | ContextTarget::Remote(_, BranchContext { tip: Some(tip), .. }) => {
-            Some(&mut tip.inspection)
-        }
-        _ => None,
+        _ => Some(&mut target.ref_context_mut()?.tip.as_mut()?.inspection),
     }
 }
 
@@ -155,6 +153,37 @@ impl BranchContext {
 
     pub fn with_tip(self, tip: Option<TipCommit>) -> Self {
         Self { tip, ..self }
+    }
+}
+
+impl ContextTarget {
+    fn ref_context(&self) -> Option<(&BranchRef, &BranchContext)> {
+        match self {
+            Self::Branch(branch, context) | Self::Remote(branch, context) => {
+                Some((branch, context))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn with_tip_from(mut self, tip_for: impl FnOnce(&str) -> Option<TipCommit>) -> Self {
+        let tip = self.ref_context().and_then(|(branch, _)| tip_for(&branch.target_sha));
+        if let Some(context) = self.ref_context_mut() {
+            context.tip = tip;
+        }
+        self
+    }
+
+    pub fn tipped_ref_oid(&self) -> Option<&str> {
+        let (branch, context) = self.ref_context()?;
+        context.tip.as_ref().map(|_| branch.target_sha.as_str())
+    }
+
+    fn ref_context_mut(&mut self) -> Option<&mut BranchContext> {
+        match self {
+            Self::Branch(_, context) | Self::Remote(_, context) => Some(context),
+            _ => None,
+        }
     }
 }
 
@@ -248,6 +277,8 @@ pub enum ContextCommand {
     PastePatch,
     StartPullRequest,
     ViewPullRequest,
+    ViewPullRequestChanges,
+    OpenPullRequestInBrowser,
     CreatePatch,
     InspectWorktree,
     OpenWorktreeTab,
@@ -266,6 +297,13 @@ pub enum ContextCommand {
 }
 
 impl ContextCommand {
+    fn is_review(self) -> bool {
+        matches!(
+            self,
+            Self::ViewPullRequest | Self::ViewPullRequestChanges | Self::OpenPullRequestInBrowser
+        )
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Checkout => copy::MENU_CHECKOUT,
@@ -317,6 +355,8 @@ impl ContextCommand {
             Self::PastePatch => copy::MENU_PASTE_PATCH,
             Self::StartPullRequest => copy::MENU_START_PULL_REQUEST,
             Self::ViewPullRequest => copy::MENU_VIEW_PULL_REQUEST,
+            Self::ViewPullRequestChanges => copy::MENU_VIEW_PULL_REQUEST_CHANGES,
+            Self::OpenPullRequestInBrowser => copy::MENU_OPEN_PULL_REQUEST_IN_BROWSER,
             Self::CreatePatch => copy::MENU_CREATE_PATCH,
             Self::InspectWorktree => copy::MENU_INSPECT_WORKTREE,
             Self::OpenWorktreeTab => copy::MENU_OPEN_WORKTREE_TAB,
@@ -386,6 +426,8 @@ impl ContextCommand {
             Self::PastePatch => ids::CONTEXT_SLUG_PASTE_PATCH,
             Self::StartPullRequest => ids::CONTEXT_SLUG_START_PULL_REQUEST,
             Self::ViewPullRequest => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST,
+            Self::ViewPullRequestChanges => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES,
+            Self::OpenPullRequestInBrowser => ids::CONTEXT_SLUG_OPEN_PULL_REQUEST_IN_BROWSER,
             Self::CreatePatch => ids::CONTEXT_SLUG_CREATE_PATCH,
             Self::InspectWorktree => ids::CONTEXT_SLUG_INSPECT_WORKTREE,
             Self::OpenWorktreeTab => ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB,
@@ -518,6 +560,7 @@ pub enum ContextEffect {
     ApplyPatch,
     StartPullRequest { remote_ref_name: String, expected_oid: String },
     OpenReview(ReviewTarget),
+    OpenReviewInBrowser(ReviewTarget),
     Pin(Option<String>),
     ToggleHiddenRef(String),
     ToggleSoloRef(String),
@@ -598,12 +641,27 @@ const BRANCH_GROUPS: &[Group] = &[
     &[C::Checkout, C::Merge, C::Rebase],
     &[C::Rename, C::Delete, C::SetUpstream],
     &[C::Push, C::Pull],
-    &[C::StartPullRequest, C::ViewPullRequest, C::SelectCommit],
+    &[
+        C::StartPullRequest,
+        C::ViewPullRequest,
+        C::ViewPullRequestChanges,
+        C::OpenPullRequestInBrowser,
+        C::SelectCommit,
+    ],
     LINKED_WORKTREE_GROUP,
     REF_VIEW_GROUP,
 ];
-const REMOTE_GROUPS: &[Group] =
-    &[&[C::Checkout, C::StartPullRequest, C::ViewPullRequest], &[C::DeleteRemote], REF_VIEW_GROUP];
+const REMOTE_GROUPS: &[Group] = &[
+    &[
+        C::Checkout,
+        C::StartPullRequest,
+        C::ViewPullRequest,
+        C::ViewPullRequestChanges,
+        C::OpenPullRequestInBrowser,
+    ],
+    &[C::DeleteRemote],
+    REF_VIEW_GROUP,
+];
 const COMMIT_GROUPS: &[Group] = &[
     &[C::SelectCommit, C::CopySha],
     &[
@@ -686,16 +744,12 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
             C::OpenWorktreeTab | C::RemoveWorktreeWithBranch,
         ) => worktree.is_none(),
         (ContextTarget::Branch(_, BranchContext { worktree, .. }), C::Delete) => worktree.is_some(),
-        (
-            ContextTarget::Branch(_, BranchContext { review, .. })
-            | ContextTarget::Remote(_, BranchContext { review, .. }),
-            C::ViewPullRequest,
-        ) => *review == ReviewLookup::Absent,
-        (
-            ContextTarget::Branch(_, BranchContext { tip: None, .. })
-            | ContextTarget::Remote(_, BranchContext { tip: None, .. }),
-            C::EditMessage | C::Revert | C::DropCommit | C::MoveDown | C::ApplyPatch,
-        ) => true,
+        _ if command.is_review() => {
+            target.ref_context().is_some_and(|(_, context)| context.review == ReviewLookup::Absent)
+        }
+        (_, C::EditMessage | C::Revert | C::DropCommit | C::MoveDown | C::ApplyPatch) => {
+            target.ref_context().is_some_and(|(_, context)| context.tip.is_none())
+        }
         (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
         (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
         _ => false,
@@ -747,12 +801,12 @@ fn blocked(
         (ContextTarget::Commit { remote_branch, .. }, C::StartPullRequest) => {
             needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH)
         }
-        (
-            ContextTarget::Branch(_, BranchContext { review, .. })
-            | ContextTarget::Remote(_, BranchContext { review, .. }),
-            C::ViewPullRequest,
-        ) => {
-            needs(*review != ReviewLookup::Unavailable, copy::MENU_REASON_PULL_REQUESTS_UNAVAILABLE)
+        _ if command.is_review() => {
+            let (_, context) = target.ref_context()?;
+            needs(
+                context.review != ReviewLookup::Unavailable,
+                copy::MENU_REASON_PULL_REQUESTS_UNAVAILABLE,
+            )
         }
         (
             _,
@@ -1128,11 +1182,19 @@ fn effect_on_mainline(
                 },
             )
         }
-        (
-            ContextTarget::Branch(_, BranchContext { review: ReviewLookup::Open(review), .. })
-            | ContextTarget::Remote(_, BranchContext { review: ReviewLookup::Open(review), .. }),
-            C::ViewPullRequest,
-        ) => Ok(ContextEffect::OpenReview(review.clone())),
+        _ if command.is_review() => {
+            let (_, context) = target.ref_context().ok_or(OperationRefusal::ActionUnsupported)?;
+            let ReviewLookup::Open(review) = &context.review else {
+                return Err(OperationRefusal::ActionUnsupported);
+            };
+            Ok(match command {
+                C::OpenPullRequestInBrowser => ContextEffect::OpenReviewInBrowser(review.clone()),
+                C::ViewPullRequestChanges => {
+                    ContextEffect::OpenReview(review.clone().in_section(ReviewSection::Changes))
+                }
+                _ => ContextEffect::OpenReview(review.clone().in_section(ReviewSection::Overview)),
+            })
+        }
         (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => {
             let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
             let mode = command.reset_mode().ok_or(OperationRefusal::ActionUnsupported)?;
@@ -1144,11 +1206,8 @@ fn effect_on_mainline(
 
 fn tip_oid(target: &ContextTarget) -> Option<&str> {
     match target {
-        ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => {
-            Some(&branch.target_sha)
-        }
         ContextTarget::Commit { sha, .. } => Some(sha),
-        _ => None,
+        _ => target.ref_context().map(|(branch, _)| branch.target_sha.as_str()),
     }
 }
 
@@ -1342,21 +1401,15 @@ impl ContextMenu {
     }
 
     pub fn review_query(&self) -> Option<(String, String)> {
-        match self.target()? {
-            ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => {
-                Some((review_head(branch)?.to_owned(), branch.target_sha.clone()))
-            }
-            _ => None,
-        }
+        let (branch, _) = self.target()?.ref_context()?;
+        Some((review_head(branch)?.to_owned(), branch.target_sha.clone()))
     }
 
     pub fn resolve_review(&mut self, lookup: ReviewLookup) {
         let Some(open) = self.open.as_mut() else {
             return;
         };
-        if let ContextTarget::Branch(_, context) | ContextTarget::Remote(_, context) =
-            &mut open.target
-        {
+        if let Some(context) = open.target.ref_context_mut() {
             context.review = lookup;
         }
     }

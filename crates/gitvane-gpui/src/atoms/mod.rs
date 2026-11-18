@@ -27,8 +27,8 @@ mod virtual_list;
 pub use avatar::avatar;
 pub use badge::{BadgeTone, badge, health_dot, icon_badge};
 pub use button::{
-    action_button, back_action, chevron_action, compact_button, control_button, primary_button,
-    text_action,
+    action_button, back_action, chevron_action, compact_button, control_button, danger_button,
+    primary_button, text_action,
 };
 pub use count_badge::count_badge;
 pub use diff_line::{

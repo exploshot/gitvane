@@ -47,6 +47,7 @@ use crate::model::{
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
+    settings_group, settings_groups,
 };
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_live_effect,
@@ -1145,12 +1146,18 @@ impl SettingsView {
         busy: &ModelBusy,
         open_menu: Option<&str>,
         cx: &mut Context<Self>,
+        title: &'static str,
     ) -> Div {
         let entity = cx.entity();
         let on_command: ActionHandler<ManagedCommand> =
             Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
-        div().flex().flex_col().children(
-            rows.iter().chain(extra).map(|row| managed_row(row, &on_command, busy, open_menu)),
+        settings_group(
+            title,
+            None,
+            None,
+            rows.iter()
+                .chain(extra)
+                .map(|row| managed_row(row, &on_command, busy, open_menu).into_any_element()),
         )
     }
 
@@ -1169,9 +1176,14 @@ impl SettingsView {
             ManagedState::Failed => div().child(Self::retry_button(page, cx)),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => div(),
-            ManagedState::Loaded(rows) => {
-                Self::managed_list(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
-            }
+            ManagedState::Loaded(rows) => Self::managed_list(
+                rows,
+                &self.outcome,
+                &self.models.busy,
+                self.models.menu(),
+                cx,
+                copy::SETTINGS_GROUP_CONFIGURED,
+            ),
         };
         let section = match page {
             ManagedPage::GitAccounts => Some(self.accounts_section(cx)),
@@ -1199,7 +1211,14 @@ impl SettingsView {
             return None;
         }
         self.agent_status.as_ref().map(|status| {
-            Self::managed_list(&agent_status_rows(status), &[], &ModelBusy::default(), None, cx)
+            Self::managed_list(
+                &agent_status_rows(status),
+                &[],
+                &ModelBusy::default(),
+                None,
+                cx,
+                copy::SETTINGS_GROUP_AGENT_STATUS,
+            )
         })
     }
 
@@ -1258,51 +1277,69 @@ impl SettingsView {
             return self.section_page(page, self.managed_body(*managed, state, cx));
         }
         let scope = self.model.scope();
-        let body =
-            match (scope, self.model.target(), self.model.state()) {
-                (_, _, SettingsState::Unavailable) => {
-                    div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
-                }
-                (SettingScope::Repository, RepositoryTarget::None, _) => {
-                    empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
-                }
-                (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
-                    div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
-                }
-                _ => {
-                    let handlers = Self::handlers(cx);
-                    let state = |key: &str| SettingRowState {
-                        editing: self
-                            .editing
-                            .as_ref()
-                            .filter(|(editing, _)| *editing == key)
-                            .map(|(_, buffer)| buffer.as_str()),
-                        recording: self.recording,
-                        shortcuts: &self.shortcuts,
-                        agent_status: self.agent_status.as_ref(),
-                    };
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(page.rows.iter().map(|row| {
+        let body = match (scope, self.model.target(), self.model.state()) {
+            (_, _, SettingsState::Unavailable) => {
+                div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
+            }
+            (SettingScope::Repository, RepositoryTarget::None, _) => {
+                empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
+            }
+            (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
+                div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
+            }
+            _ => {
+                let handlers = Self::handlers(cx);
+                let state = |key: &str| SettingRowState {
+                    editing: self
+                        .editing
+                        .as_ref()
+                        .filter(|(editing, _)| *editing == key)
+                        .map(|(_, buffer)| buffer.as_str()),
+                    recording: self.recording,
+                    shortcuts: &self.shortcuts,
+                    agent_status: self.agent_status.as_ref(),
+                };
+                let options = (!page.rows.is_empty()).then(|| {
+                    settings_group(
+                        copy::SETTINGS_GROUP_OPTIONS,
+                        None,
+                        None,
+                        page.rows.iter().map(|row| {
                             setting_row(row, scope, state(row.descriptor.key), &handlers)
-                        }))
-                        .children(
-                            page.signing.iter().map(|row| {
-                                signing_row(row, state(row.key.config_key()), &handlers)
-                            }),
-                        )
-                        .children((!page.signing.is_empty()).then(|| {
-                            signing_effective_group(&page.signing, self.repository.is_some())
-                        }))
-                        .children(self.agent_status_group(cx))
-                        .children(self.danger_zone(cx))
-                        .children(
-                            (self.model.page().selected == Some(SettingCategory::Appearance))
-                                .then(appearance_preview),
-                        )
-                }
-            };
+                                .into_any_element()
+                        }),
+                    )
+                    .into_any_element()
+                });
+                let signing = (!page.signing.is_empty()).then(|| {
+                    settings_group(
+                        copy::SETTINGS_GROUP_SIGNING,
+                        None,
+                        None,
+                        page.signing.iter().map(|row| {
+                            signing_row(row, state(row.key.config_key()), &handlers)
+                                .into_any_element()
+                        }),
+                    )
+                    .into_any_element()
+                });
+                let effective = (!page.signing.is_empty()).then(|| {
+                    signing_effective_group(&page.signing, self.repository.is_some())
+                        .into_any_element()
+                });
+                let preview = (self.model.page().selected == Some(SettingCategory::Appearance))
+                    .then(|| appearance_preview().into_any_element());
+                settings_groups(
+                    options
+                        .into_iter()
+                        .chain(signing)
+                        .chain(effective)
+                        .chain(self.agent_status_group(cx).map(IntoElement::into_any_element))
+                        .chain(preview)
+                        .chain(self.danger_zone(cx)),
+                )
+            }
+        };
         self.section_page(page, body)
     }
 }

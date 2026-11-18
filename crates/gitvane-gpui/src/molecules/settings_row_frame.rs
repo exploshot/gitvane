@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, rgb};
+use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px, rgb};
 
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_click, chevron_action, section_title, text_action,
-    text_input, text_input_flagged,
+    ActionHandler, BadgeTone, IconName, IconSize, action_click, badge, chevron_action, muted_text,
+    section_title, status_dot, text_action, text_input, text_input_flagged,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -26,10 +26,44 @@ pub fn settings_row_frame(
         .justify_between()
         .gap_4()
         .py_3()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
         .child(div().flex().flex_col().gap_1().min_w_0().children(details))
         .child(div().flex().items_center().gap_3().children(controls))
+}
+
+pub struct SettingRowMeta {
+    pub label: SharedString,
+    pub help: SharedString,
+    pub tag: Option<&'static str>,
+    pub modified: bool,
+}
+
+pub fn setting_row_frame(
+    selector: String,
+    meta: SettingRowMeta,
+    control: AnyElement,
+    reset: Option<AnyElement>,
+) -> Div {
+    let title = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(section_title(meta.label))
+        .children(meta.modified.then(|| status_dot(theme::palette().accent)))
+        .children(meta.tag.map(|tag| badge(tag, BadgeTone::Neutral)));
+    let column = div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
+        .child(control)
+        .children(reset);
+    settings_row_frame(
+        selector,
+        [title.into_any_element(), muted_text(meta.help).into_any_element()],
+        [column.into_any_element()],
+    )
 }
 
 pub fn label_actions_row(

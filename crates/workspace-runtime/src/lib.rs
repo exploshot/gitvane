@@ -33,6 +33,7 @@ pub mod database_compatibility;
 pub mod dispatch_backoff;
 pub mod file_hotspots;
 pub mod file_inspection;
+pub mod flow_edit;
 pub mod flow_execution;
 pub mod flow_library;
 pub mod flow_live;

@@ -428,7 +428,7 @@ async fn close_flow_store(sql: &store::SqlStore, directory: &std::path::Path) {
 
 #[test]
 fn flow_subcommands_parse_without_a_repository() {
-    let cases: [&[&str]; 14] = [
+    let cases: [&[&str]; 22] = [
         &["gv", "flow", "list"],
         &["gv", "flow", "show", "flow-example"],
         &["gv", "flow", "create", "flow.yaml"],
@@ -443,6 +443,14 @@ fn flow_subcommands_parse_without_a_repository() {
         &["gv", "flow", "simulate", "flow-example"],
         &["gv", "flow", "import", "flow.yaml"],
         &["gv", "flow", "export", "flow-example"],
+        &["gv", "flow", "edit", "flow-example", "add-node", "agents.run", "Run", "10", "20"],
+        &["gv", "flow", "edit", "flow-example", "remove-node", "plan"],
+        &["gv", "flow", "edit", "flow-example", "move-node", "plan", "10", "20"],
+        &["gv", "flow", "edit", "flow-example", "connect", "plan", "completed", "review"],
+        &["gv", "flow", "edit", "flow-example", "disconnect", "plan", "completed"],
+        &["gv", "flow", "edit", "flow-example", "label", "plan", "Plan"],
+        &["gv", "flow", "edit", "flow-example", "settings", "repair", "--max-attempts", "3"],
+        &["gv", "flow", "edit", "flow-example", "limits", "2", "50"],
     ];
     let mut parsed = 0;
     for case in cases {
@@ -530,6 +538,22 @@ fn flow_mutations_match_gui_flow_actions() {
     let version = run(&["flow", "save-version", "cli-flow"]);
     assert_eq!(version["result"]["number"], 1);
     assert_eq!(version["result"]["definition"]["name"], "Edited draft");
+
+    let moved = run(&["flow", "edit", "cli-flow", "move-node", "plan", "12", "34"]);
+    let nodes = moved["result"]["draft"]["nodes"].as_array().expect("draft nodes");
+    let plan = nodes.iter().find(|node| node["id"] == "plan").expect("plan node");
+    assert_eq!(plan["position"]["x"], 12);
+    assert_eq!(plan["position"]["y"], 34);
+    let added =
+        run(&["flow", "edit", "cli-flow", "add-node", "agents.plan", "Plan again", "1", "2"]);
+    let count = added["result"]["draft"]["nodes"].as_array().expect("draft nodes").len();
+    assert_eq!(count, nodes.len() + 1);
+    let refused = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["flow", "edit", "cli-flow", "connect", "review", "missing", "cleanup", "--json"])
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory.path())
+        .output()
+        .expect("reject unknown outcome");
+    assert!(!refused.status.success());
 }
 
 #[test]

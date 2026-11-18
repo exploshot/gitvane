@@ -344,8 +344,7 @@ pub async fn get_flow(
     store: State<'_, Arc<store::SqlStore>>,
     id: String,
 ) -> Result<FlowRecord, IpcError> {
-    flows::ensure_builtin(&store).await?;
-    store.get_flow(id).await.map_err(IpcError::from)
+    flow_library::get(&store, id).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -394,9 +393,7 @@ pub async fn save_flow_draft(
     store: State<'_, Arc<store::SqlStore>>,
     definition: FlowDefinition,
 ) -> Result<FlowRecord, IpcError> {
-    flows::validate_draft(&definition)?;
-    flows::ensure_builtin(&store).await?;
-    store.save_flow_draft(definition).await.map_err(IpcError::from)
+    flow_library::save_draft(&store, definition).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -405,8 +402,7 @@ pub async fn save_flow_version(
     store: State<'_, Arc<store::SqlStore>>,
     id: String,
 ) -> Result<FlowVersion, IpcError> {
-    flows::ensure_builtin(&store).await?;
-    store.save_flow_version(id, flows::validate).await.map_err(IpcError::from)
+    flow_library::save_version(&store, id).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

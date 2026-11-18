@@ -9,8 +9,10 @@ use clap::Subcommand;
 use shared_errors::{Error, FlowRejection};
 use shared_types::agent_runtime::validate_agent_run_repository_path;
 use shared_types::flow::{
-    FlowDefinition, FlowExecution, FlowExecutionState, FlowNode, FlowNodeState, FlowPackage,
+    FlowDefinition, FlowEdge, FlowExecution, FlowExecutionState, FlowLimits, FlowNode,
+    FlowNodeSettings, FlowNodeState, FlowNodeType, FlowPackage, FlowPosition,
 };
+use workspace_runtime::flow_edit;
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_library;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
@@ -34,6 +36,7 @@ const FLOW_ARCHIVE: &str = "flow.archive";
 const FLOW_RESTORE: &str = "flow.restore";
 const FLOW_SAVE_DRAFT: &str = "flow.save-draft";
 const FLOW_SAVE_VERSION: &str = "flow.save-version";
+const FLOW_EDIT: &str = "flow.edit";
 const FLOW_PARSE: &str = "flow.parse";
 const FLOW_RENDER: &str = "flow.render";
 const FLOW_RUN_START: &str = "flow.run.start";
@@ -94,6 +97,13 @@ pub enum FlowCommand {
     SaveVersion {
         #[arg(help = "Flow identifier")]
         id: String,
+    },
+    #[command(about = "Edit a saved flow draft")]
+    Edit {
+        #[arg(help = "Flow identifier")]
+        id: String,
+        #[command(subcommand)]
+        command: FlowEditCommand,
     },
     #[command(about = "Parse flow YAML")]
     Parse {
@@ -168,6 +178,80 @@ pub enum FlowCommand {
         id: String,
         #[arg(long, help = "Expected execution revision")]
         revision: u64,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum FlowEditCommand {
+    #[command(about = "Add a node to the draft")]
+    AddNode {
+        #[arg(help = "Node type, for example agents.run")]
+        kind: String,
+        #[arg(help = "Node label")]
+        label: String,
+        #[arg(help = "Canvas x position")]
+        x: i32,
+        #[arg(help = "Canvas y position")]
+        y: i32,
+    },
+    #[command(about = "Remove a node and its edges")]
+    RemoveNode {
+        #[arg(help = "Node identifier")]
+        node: String,
+    },
+    #[command(about = "Move a node")]
+    MoveNode {
+        #[arg(help = "Node identifier")]
+        node: String,
+        #[arg(help = "Canvas x position")]
+        x: i32,
+        #[arg(help = "Canvas y position")]
+        y: i32,
+    },
+    #[command(about = "Connect a node outcome to a node")]
+    Connect {
+        #[arg(help = "Source node identifier")]
+        from: String,
+        #[arg(help = "Source outcome")]
+        outcome: String,
+        #[arg(help = "Target node identifier")]
+        to: String,
+    },
+    #[command(about = "Disconnect a node outcome")]
+    Disconnect {
+        #[arg(help = "Source node identifier")]
+        from: String,
+        #[arg(help = "Source outcome")]
+        outcome: String,
+    },
+    #[command(about = "Rename a node")]
+    Label {
+        #[arg(help = "Node identifier")]
+        node: String,
+        #[arg(help = "Node label")]
+        label: String,
+    },
+    #[command(about = "Replace node settings")]
+    Settings {
+        #[arg(help = "Node identifier")]
+        node: String,
+        #[arg(long, help = "Agent role")]
+        role: Option<String>,
+        #[arg(long, help = "Agent provider")]
+        provider: Option<String>,
+        #[arg(long, help = "Parallel agents")]
+        concurrency: Option<u32>,
+        #[arg(long, help = "Agent workspace")]
+        workspace: Option<String>,
+        #[arg(long, help = "Retry attempts")]
+        max_attempts: Option<u32>,
+    },
+    #[command(about = "Set flow limits")]
+    Limits {
+        #[arg(help = "Maximum parallel agents")]
+        max_parallel_agents: u32,
+        #[arg(help = "Maximum execution steps")]
+        max_steps: u32,
     },
 }
 
@@ -306,6 +390,46 @@ impl FlowNodeRunner for UnavailableRunner {
             }
             Err(flow_error(FlowRejection::ExecutionUnavailable))
         })
+    }
+}
+
+fn parse_node_type(kind: String) -> Result<FlowNodeType, Error> {
+    serde_json::from_value(serde_json::Value::String(kind))
+        .map_err(|_| flow_error(FlowRejection::NodeShape))
+}
+
+fn apply_edit(definition: &mut FlowDefinition, command: FlowEditCommand) -> Result<(), Error> {
+    match command {
+        FlowEditCommand::AddNode { kind, label, x, y } => {
+            flow_edit::add_node(definition, parse_node_type(kind)?, &label, FlowPosition { x, y })
+                .map(drop)
+        }
+        FlowEditCommand::RemoveNode { node } => flow_edit::remove_node(definition, &node),
+        FlowEditCommand::MoveNode { node, x, y } => {
+            flow_edit::move_node(definition, &node, FlowPosition { x, y })
+        }
+        FlowEditCommand::Connect { from, outcome, to } => {
+            flow_edit::connect(definition, FlowEdge { from, outcome, to })
+        }
+        FlowEditCommand::Disconnect { from, outcome } => {
+            flow_edit::disconnect(definition, &from, &outcome)
+        }
+        FlowEditCommand::Label { node, label } => flow_edit::set_label(definition, &node, &label),
+        FlowEditCommand::Settings {
+            node,
+            role,
+            provider,
+            concurrency,
+            workspace,
+            max_attempts,
+        } => flow_edit::set_settings(
+            definition,
+            &node,
+            FlowNodeSettings { role, provider, concurrency, workspace, max_attempts },
+        ),
+        FlowEditCommand::Limits { max_parallel_agents, max_steps } => {
+            flow_edit::set_limits(definition, FlowLimits { max_parallel_agents, max_steps })
+        }
     }
 }
 
@@ -667,12 +791,7 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
             Output::new(FLOW_CREATE, &record, format!("Created {}\n", record.summary.id))
         }
         FlowCommand::Duplicate { id, new_id, name } => {
-            let source = sql.get_flow(id).await?;
-            let mut definition = source.draft;
-            definition.id = new_id;
-            definition.name = name;
-            flows::validate(&definition)?;
-            let record = sql.create_flow(definition).await?;
+            let record = flow_library::duplicate(&sql, id, new_id, name).await?;
             Output::new(FLOW_DUPLICATE, &record, format!("Duplicated {}\n", record.summary.id))
         }
         FlowCommand::Archive { id } => {
@@ -685,12 +804,18 @@ pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Fa
         }
         FlowCommand::SaveDraft { path } => {
             let definition = flows::parse_draft_yaml(&flow_library::read_flow_file(&path)?)?;
-            let record = sql.save_flow_draft(definition).await?;
+            let record = flow_library::save_draft(&sql, definition).await?;
             Output::new(FLOW_SAVE_DRAFT, &record, format!("Saved draft {}\n", record.summary.id))
         }
         FlowCommand::SaveVersion { id } => {
-            let version = sql.save_flow_version(id, flows::validate).await?;
+            let version = flow_library::save_version(&sql, id).await?;
             Output::new(FLOW_SAVE_VERSION, &version, format!("Saved version {}\n", version.number))
+        }
+        FlowCommand::Edit { id, command } => {
+            let mut definition = sql.get_flow(id).await?.draft;
+            apply_edit(&mut definition, command)?;
+            let record = flow_library::save_draft(&sql, definition).await?;
+            Output::new(FLOW_EDIT, &record, format!("Saved draft {}\n", record.summary.id))
         }
         FlowCommand::Validate { .. } | FlowCommand::Parse { .. } | FlowCommand::Render { .. } => {
             Err(flow_error(FlowRejection::Yaml).into())

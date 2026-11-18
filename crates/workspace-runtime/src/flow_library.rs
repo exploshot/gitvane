@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::flow::{FlowRecord, FlowSummary};
+use shared_types::flow::{FlowDefinition, FlowRecord, FlowSummary, FlowVersion};
 use store::SqlStore;
 
 use crate::flows::{self, MAX_FLOW_YAML_BYTES};
@@ -86,6 +86,22 @@ pub async fn import_yaml(store: &SqlStore, yaml: &str) -> Result<FlowRecord> {
     let definition = flows::import_yaml(yaml)?;
     flows::ensure_builtin(store).await?;
     store.create_flow(definition).await
+}
+
+pub async fn get(store: &SqlStore, id: String) -> Result<FlowRecord> {
+    flows::ensure_builtin(store).await?;
+    store.get_flow(id).await
+}
+
+pub async fn save_draft(store: &SqlStore, definition: FlowDefinition) -> Result<FlowRecord> {
+    flows::validate_draft(&definition)?;
+    flows::ensure_builtin(store).await?;
+    store.save_flow_draft(definition).await
+}
+
+pub async fn save_version(store: &SqlStore, id: String) -> Result<FlowVersion> {
+    flows::ensure_builtin(store).await?;
+    store.save_flow_version(id, flows::validate).await
 }
 
 pub async fn set_archived(store: &SqlStore, id: String, archived: bool) -> Result<FlowSummary> {

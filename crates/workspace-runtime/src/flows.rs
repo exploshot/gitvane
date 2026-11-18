@@ -28,7 +28,7 @@ const ISOLATED_WORKSPACE: &str = "isolated";
 const BUILTIN_MAX_PARALLEL_AGENTS: u32 = 3;
 const BUILTIN_MAX_STEPS: u32 = 100;
 const BUILTIN_MAX_ATTEMPTS: u32 = 2;
-const SUPPORTED_PROVIDERS: [&str; 5] = ["auto", "codex", "antigravity", "openrouter", "dsh"];
+pub const SUPPORTED_PROVIDERS: [&str; 5] = ["auto", "codex", "antigravity", "openrouter", "dsh"];
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
@@ -46,7 +46,7 @@ pub fn outcomes(kind: FlowNodeType) -> &'static [&'static str] {
     }
 }
 
-fn valid_text(value: &str) -> bool {
+pub(crate) fn valid_text(value: &str) -> bool {
     !value.trim().is_empty()
         && value.chars().count() <= MAX_FLOW_TEXT_CHARS
         && value.chars().all(|character| !character.is_control())
@@ -57,7 +57,7 @@ fn valid_id(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-fn validate_settings(node: &FlowNode, max_parallel_agents: u32) -> Result<()> {
+pub(crate) fn validate_settings(node: &FlowNode, max_parallel_agents: u32) -> Result<()> {
     let settings = &node.settings;
     let valid = match node.kind {
         FlowNodeType::AgentsRun => {
@@ -320,6 +320,23 @@ pub fn simulate(
     Err(rejected(FlowRejection::SimulationLimit))
 }
 
+pub fn default_settings(kind: FlowNodeType, concurrency: u32) -> FlowNodeSettings {
+    match kind {
+        FlowNodeType::AgentsRun => FlowNodeSettings {
+            role: Some(DEFAULT_ROLE.to_owned()),
+            provider: Some(DEFAULT_PROVIDER.to_owned()),
+            concurrency: Some(concurrency),
+            workspace: Some(ISOLATED_WORKSPACE.to_owned()),
+            ..FlowNodeSettings::default()
+        },
+        FlowNodeType::ControlRetry => FlowNodeSettings {
+            max_attempts: Some(BUILTIN_MAX_ATTEMPTS),
+            ..FlowNodeSettings::default()
+        },
+        _ => FlowNodeSettings::default(),
+    }
+}
+
 pub fn built_in_definition() -> FlowDefinition {
     let nodes = [
         ("package", FlowNodeType::PackageReceived, "Package received", 40, 80),
@@ -338,20 +355,7 @@ pub fn built_in_definition() -> FlowDefinition {
         kind,
         label: label.to_owned(),
         position: FlowPosition { x, y },
-        settings: match kind {
-            FlowNodeType::AgentsRun => FlowNodeSettings {
-                role: Some(DEFAULT_ROLE.to_owned()),
-                provider: Some(DEFAULT_PROVIDER.to_owned()),
-                concurrency: Some(BUILTIN_MAX_PARALLEL_AGENTS),
-                workspace: Some(ISOLATED_WORKSPACE.to_owned()),
-                ..FlowNodeSettings::default()
-            },
-            FlowNodeType::ControlRetry => FlowNodeSettings {
-                max_attempts: Some(BUILTIN_MAX_ATTEMPTS),
-                ..FlowNodeSettings::default()
-            },
-            _ => FlowNodeSettings::default(),
-        },
+        settings: default_settings(kind, BUILTIN_MAX_PARALLEL_AGENTS),
     })
     .collect();
     let edges = [

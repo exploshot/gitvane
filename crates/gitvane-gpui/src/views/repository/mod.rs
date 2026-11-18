@@ -1684,9 +1684,11 @@ impl RepositoryView {
         for oid in self.preview.pending_images() {
             let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
             self.spawn_tracked(copy::JOB_LOADING_IMAGE, loading, cx, move |view, outcome, cx| {
-                if let DiffEffect::Failed(detail) =
-                    view.preview.apply_image(generation, &oid, outcome)
-                {
+                let renderer = cx.svg_renderer();
+                let effect = view.preview.apply_image(generation, &oid, outcome, |image| {
+                    ImageDimensions::measure(image, renderer)
+                });
+                if let DiffEffect::Failed(detail) = effect {
                     view.messages.update(cx, |messages, cx| {
                         messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
                     });
@@ -1903,16 +1905,11 @@ impl RepositoryView {
         outcome: Result<ImageBlobRead>,
         cx: &mut Context<Self>,
     ) {
-        if let DiffEffect::Failed(detail) =
-            self.slot_diff_mut(slot).apply_image(generation, oid, outcome, |image| {
-                let decoded = image.to_image_data(cx.svg_renderer()).ok()?;
-                let extent = decoded.size(0);
-                Some(ImageDimensions {
-                    width: u32::from(extent.width),
-                    height: u32::from(extent.height),
-                })
-            })
-        {
+        let renderer = cx.svg_renderer();
+        let effect = self.slot_diff_mut(slot).apply_image(generation, oid, outcome, |image| {
+            ImageDimensions::measure(image, renderer)
+        });
+        if let DiffEffect::Failed(detail) = effect {
             self.messages.update(cx, |messages, cx| {
                 messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
             });

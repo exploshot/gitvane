@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui::{Image, ImageFormat, SharedString};
+use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
 use shared_errors::Result;
 use shared_types::{
     DiffBlob, DiffContextRequest, DiffFile, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection,
@@ -142,6 +142,13 @@ impl ImageNotice {
 pub struct ImageDimensions {
     pub width: u32,
     pub height: u32,
+}
+
+impl ImageDimensions {
+    pub fn measure(image: &Arc<Image>, renderer: SvgRenderer) -> Option<Self> {
+        let extent = image.to_image_data(renderer).ok()?.size(0);
+        Some(Self { width: u32::from(extent.width), height: u32::from(extent.height) })
+    }
 }
 
 #[derive(Clone)]

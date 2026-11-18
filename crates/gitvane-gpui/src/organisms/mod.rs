@@ -79,7 +79,7 @@ pub use context_menu::{
     ContextHandler, ContextMenuView, confirmation_modal, context_menu, reword_modal,
 };
 pub use dependency_detail::dependency_detail_pane;
-pub use dependency_insights::dependency_banner;
+pub use dependency_insights::{dependency_banner, dependency_row};
 pub use diff_viewer::{
     AgentMarkers, CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction,
     LayoutAction, LineAction, diff_viewer, step_hunk,
@@ -92,7 +92,7 @@ pub use flow_run_dialog::flow_run_dialog;
 pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
-pub use insights::insights_panel;
+pub use insights::{InsightsDashboard, InsightsSections, insights_panel};
 pub use issues::{
     IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
 };

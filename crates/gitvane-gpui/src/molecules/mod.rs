@@ -14,6 +14,7 @@ mod commit_identity;
 mod commit_row;
 mod conflict_pane;
 mod context_gap;
+mod dashboard_panel;
 mod dependency_hovercard;
 mod derivation_editor;
 mod directory_row;
@@ -76,7 +77,9 @@ pub use attention_row::attention_row;
 pub use branch_chip::{branch_chip, identified_branch_chip};
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{changed_file_row, file_row_fill, file_stat_cells};
-pub use ci_tables::{ci_check_table, ci_slow_table, ci_trend_table};
+pub use ci_tables::{
+    ci_check_rows, ci_check_table, ci_slow_rows, ci_slow_table, ci_trend_rows, ci_trend_table,
+};
 pub use code_search_hit::code_search_hit;
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
@@ -86,6 +89,9 @@ pub use commit_row::{
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use context_gap::{GapAction, context_gap};
+pub use dashboard_panel::{
+    collapsible_title, dashboard_row, panel, panel_title, quiet_line, skeleton, stat_panel,
+};
 pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependency_status_icon};
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
@@ -104,8 +110,8 @@ pub use hunk_header::{hunk_band, hunk_header};
 pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
 pub use image_compare::image_compare;
 pub use insight_charts::{
-    InsightsHandler, bar_chart, churn_legend, churn_segments, commit_lines, heat_calendar,
-    heat_legend, punch_grid, stat_tile, volume_segments,
+    BarKind, InsightsHandler, bar_chart, churn_legend, commit_lines, heat_calendar, heat_legend,
+    punch_grid,
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use inspector_field_row::inspector_field_row;

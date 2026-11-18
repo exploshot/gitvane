@@ -535,6 +535,10 @@ impl DependencyInsightsModel {
         Some(lines)
     }
 
+    pub fn changed_rows(&self) -> Vec<DependencyRowView> {
+        self.summary.iter().flat_map(|summary| summary.files.iter().map(row_view)).collect()
+    }
+
     pub fn view(&self, selected: &str) -> Option<DependencyBannerView> {
         let summary = self.summary.as_ref()?;
         let rows: Vec<_> =

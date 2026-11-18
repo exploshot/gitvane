@@ -41,6 +41,20 @@ pub const INSIGHTS_LOAD_MORE: &str = "Load more";
 pub const INSIGHTS_CLEAR_SELECTION: &str = "Clear selection";
 pub const INSIGHTS_NO_MATCHES: &str = "No matching commits.";
 pub const INSIGHTS_WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub const INSIGHTS_MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub const INSIGHTS_UPDATED_LABEL: &str = "Updated";
+pub const INSIGHTS_NOT_UPDATED: &str = "Not updated yet";
+pub const INSIGHTS_UNAVAILABLE_PANEL: &str = "Insights are unavailable.";
+pub const INSIGHTS_COUNTS_BUILDING: &str = "Counting commits";
+pub const INSIGHTS_LINES_BUILDING: &str = "Counting changed lines";
+pub const INSIGHTS_CI_SECTION: &str = "CI";
+pub const INSIGHTS_DEPENDENCIES_SECTION: &str = "Dependencies";
+pub const INSIGHTS_CI_EMPTY: &str = "No CI data loaded. Open pull requests to load CI trends.";
+pub const INSIGHTS_DEPENDENCIES_EMPTY: &str = "No dependency changes in the loaded history.";
+pub const INSIGHTS_LINES_UNIT: &str = "lines";
+pub const INSIGHTS_COMMITS_UNIT: &str = "commits";
+pub const INSIGHTS_PUNCH_HINT: &str = "weekday by hour";
 pub const INSIGHTS_SELECTED_DAYS_MID: &str = " to ";
 pub const INSIGHTS_SELECTED_WEEKDAY_LEAD: &str = " \u{b7} ";
 pub const INSIGHTS_SELECTED_HOUR_SUFFIX: &str = ":00";
@@ -72,4 +86,20 @@ pub fn insights_byline(author: &str, date: Option<&str>) -> String {
         Some(date) => format!("{author}{DETAIL_SEPARATOR}{date}"),
         None => author.to_owned(),
     }
+}
+
+pub fn insights_period_commits_tooltip(date: &str, count: &str) -> String {
+    format!("{date}: {count} {INSIGHTS_COMMITS_UNIT}")
+}
+
+pub fn insights_period_churn_tooltip(date: &str, added: &str, deleted: &str) -> String {
+    format!("{date}: {INSIGHTS_LINES_ADDED_SIGN}{added} {INSIGHTS_LINES_DELETED_SIGN}{deleted}")
+}
+
+pub fn insights_slot_tooltip(weekday: &str, hour: u8, count: &str) -> String {
+    format!("{weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}: {count} {INSIGHTS_COMMITS_UNIT}")
+}
+
+pub fn insights_updated(at: &str) -> String {
+    format!("{INSIGHTS_UPDATED_LABEL} {at}")
 }

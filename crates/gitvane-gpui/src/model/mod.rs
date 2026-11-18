@@ -35,6 +35,7 @@ mod graph_worktrees;
 mod history_purge;
 mod history_reorder;
 mod insights;
+mod insights_axis;
 mod inspection;
 mod inspector;
 mod issue_pill;
@@ -187,10 +188,11 @@ pub use history_reorder::{
 };
 pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
-    InsightsModel, InsightsPick, InsightsPreset, InsightsReady, POLL_INTERVAL, PUNCH_HOURS,
-    PunchCell, StatTile, StatTone, day_label, epoch_day, group_thousands, grouping_label,
-    grouping_slug, heat_level, parse_day, period_through, weekday_row,
+    InsightsModel, InsightsPick, InsightsPreset, InsightsReady, InsightsSection, POLL_INTERVAL,
+    PUNCH_HOURS, PunchCell, StatTile, StatTone, day_label, epoch_day, group_thousands,
+    grouping_label, grouping_slug, heat_level, parse_day, period_through, weekday_row,
 };
+pub use insights_axis::{Axis, AxisTick, SPARK_BUCKETS, axis_fraction, nice_axis, sparkline};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus, Preview, preview_files,

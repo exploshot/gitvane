@@ -15,7 +15,7 @@ use crate::model::{DependencyAction, DependencyBannerView, DependencyRowView};
 use crate::molecules::dependency_status_icon;
 use crate::theme;
 
-fn row(row: &DependencyRowView) -> Div {
+pub fn dependency_row(row: &DependencyRowView) -> Div {
     let selector = dependency_row_selector(&row.path);
     div()
         .debug_selector(move || selector)
@@ -94,5 +94,5 @@ pub fn dependency_banner(
                         )),
                 ),
         )
-        .children(view.rows.iter().map(row))
+        .children(view.rows.iter().map(dependency_row))
 }

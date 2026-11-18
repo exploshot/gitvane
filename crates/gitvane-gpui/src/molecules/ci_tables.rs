@@ -26,12 +26,11 @@ fn header(labels: &[&'static str]) -> Div {
     }))
 }
 
-pub fn ci_check_table(rows: &[CiCheckRow]) -> Div {
+pub fn ci_check_rows(rows: &[CiCheckRow]) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(section_title(copy::CI_FLAKY_CHECKS))
         .child(header(&[copy::CI_CHECK, copy::CI_FLAKE_RATE, copy::CI_OBSERVED_HEADS]))
         .children(rows.iter().map(|row| {
             div()
@@ -45,35 +44,32 @@ pub fn ci_check_table(rows: &[CiCheckRow]) -> Div {
         }))
 }
 
-pub fn ci_trend_table(rows: &[CiCheckRow]) -> Div {
-    div().flex().flex_col().gap_1().child(section_title(copy::CI_DURATION_TREND)).children(
-        rows.iter().map(|row| {
-            div()
-                .debug_selector(|| CI_TREND_SELECTOR.to_owned())
-                .flex()
-                .gap_2()
-                .child(name_cell(row.name.clone()))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(
-                            row.trend
-                                .iter()
-                                .map(|point| muted_text(SharedString::from(ci_trend_line(point)))),
-                        )
-                        .children(row.trend.is_empty().then(|| muted_text(copy::CI_NO_DURATIONS))),
-                )
-        }),
-    )
+pub fn ci_trend_rows(rows: &[CiCheckRow]) -> Div {
+    div().flex().flex_col().gap_1().children(rows.iter().map(|row| {
+        div()
+            .debug_selector(|| CI_TREND_SELECTOR.to_owned())
+            .flex()
+            .gap_2()
+            .child(name_cell(row.name.clone()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(
+                        row.trend
+                            .iter()
+                            .map(|point| muted_text(SharedString::from(ci_trend_line(point)))),
+                    )
+                    .children(row.trend.is_empty().then(|| muted_text(copy::CI_NO_DURATIONS))),
+            )
+    }))
 }
 
-pub fn ci_slow_table(rows: &[CiSlowRow]) -> Div {
+pub fn ci_slow_rows(rows: &[CiSlowRow]) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(section_title(copy::CI_SLOWEST_JOBS))
         .child(header(&[copy::CI_CHECK, copy::CI_DURATION]))
         .children(rows.iter().map(|row| {
             div()
@@ -84,4 +80,20 @@ pub fn ci_slow_table(rows: &[CiSlowRow]) -> Div {
                 .child(cell(row.duration.clone()))
         }))
         .children(rows.is_empty().then(|| muted_text(copy::CI_NO_DURATIONS)))
+}
+
+fn titled(title: &'static str, rows: Div) -> Div {
+    div().flex().flex_col().gap_1().child(section_title(title)).child(rows)
+}
+
+pub fn ci_check_table(rows: &[CiCheckRow]) -> Div {
+    titled(copy::CI_FLAKY_CHECKS, ci_check_rows(rows))
+}
+
+pub fn ci_trend_table(rows: &[CiCheckRow]) -> Div {
+    titled(copy::CI_DURATION_TREND, ci_trend_rows(rows))
+}
+
+pub fn ci_slow_table(rows: &[CiSlowRow]) -> Div {
+    titled(copy::CI_SLOWEST_JOBS, ci_slow_rows(rows))
 }

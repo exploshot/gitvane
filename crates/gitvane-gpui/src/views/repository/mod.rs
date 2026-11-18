@@ -4608,6 +4608,17 @@ impl RepositoryView {
             .child(panel.flex_1())
     }
 
+    fn fixed_subview_body(subview: RepositorySubview, panel: Div) -> Stateful<Div> {
+        div()
+            .id((REPOSITORY_SUBVIEW_ID, subview as usize))
+            .debug_selector(|| REPOSITORY_SUBVIEW_ID.to_owned())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(panel)
+    }
+
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
         let content = match self.overlay_stack(window, cx) {
             Some(overlay) => overlay.into_any_element(),
@@ -4627,7 +4638,7 @@ impl RepositoryView {
                         .into_any_element()
                 }
                 RepositorySubview::Insights => {
-                    Self::subview_body(self.subview, self.insights_panel(window, cx))
+                    Self::fixed_subview_body(self.subview, self.insights_panel(window, cx))
                         .into_any_element()
                 }
             },

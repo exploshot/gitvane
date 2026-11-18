@@ -15,6 +15,8 @@ use crate::element_ids::{
     INSIGHTS_PRESET_ALL_SLUG,
 };
 use crate::model::short_oid;
+use crate::model::times::fetched_label;
+use crate::model::{Axis, axis_fraction, nice_axis, sparkline};
 use crate::theme;
 use workspace_runtime::repository_insights::{MAX_RANGE_DAYS, period_start};
 
@@ -30,6 +32,8 @@ const WEEKDAYS: usize = 7;
 const HEAT_LEVELS: usize = 4;
 const WEEK_LAST_OFFSET: i64 = 6;
 const UNIX_EPOCH_DAYS_FROM_CE: i64 = 719_163;
+const AXIS_DAY_FORMAT: &str = "%b %-d";
+const AXIS_MONTH_FORMAT: &str = "%b %y";
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const QUIET_DAY_COMMITS: u64 = 0;
 const QUIET_PERIOD: (u64, u64, u64) = (0, 0, 0);
@@ -120,6 +124,13 @@ pub enum InsightsAction {
     ShowMoreLargest,
     LoadMoreMatches,
     OpenCommit(String),
+    ToggleSection(InsightsSection),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsightsSection {
+    Ci,
+    Dependencies,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +169,9 @@ pub struct InsightsModel {
     generation: u64,
     job: Rc<Cell<Option<u64>>>,
     reported_unavailable: Option<&'static str>,
+    updated_millis: Option<i64>,
+    ci_open: bool,
+    dependencies_open: bool,
 }
 
 impl Default for InsightsModel {
@@ -177,6 +191,9 @@ impl Default for InsightsModel {
             generation: 0,
             job: Rc::default(),
             reported_unavailable: None,
+            updated_millis: None,
+            ci_open: false,
+            dependencies_open: false,
         }
     }
 }
@@ -249,6 +266,7 @@ pub struct StatTile {
     pub label: &'static str,
     pub value: String,
     pub tone: StatTone,
+    pub spark: Vec<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -264,7 +282,6 @@ pub struct PunchCell {
     pub weekday: u8,
     pub hour: u8,
     pub commits: u64,
-    pub radius_px: f32,
     pub opacity: f32,
     pub selected: bool,
 }
@@ -272,6 +289,11 @@ pub struct PunchCell {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BarCell {
     pub start_day: i64,
+    pub date: String,
+    pub axis_label: String,
+    pub commits: u64,
+    pub additions: u64,
+    pub deletions: u64,
     pub commits_fraction: f32,
     pub additions_fraction: f32,
     pub deletions_fraction: f32,
@@ -296,6 +318,9 @@ pub struct InsightsReady {
     pub churn_summary: String,
     pub stats: Vec<StatTile>,
     pub calendar: Vec<Vec<Option<CalendarCell>>>,
+    pub calendar_months: Vec<Option<&'static str>>,
+    pub volume_axis: Axis,
+    pub churn_axis: Axis,
     pub punch: Vec<PunchCell>,
     pub volume: Vec<BarCell>,
     pub largest: Vec<CommitLine>,
@@ -334,8 +359,35 @@ fn unavailable_line(reason: ActivityUnavailableReason) -> &'static str {
     }
 }
 
-fn fraction(value: u64, peak: u64) -> f32 {
-    if peak == 0 { 0.0 } else { value as f32 / peak as f32 }
+fn axis_label(day: i64, grouping: ActivityGrouping) -> Option<String> {
+    let format = match grouping {
+        ActivityGrouping::Month => AXIS_MONTH_FORMAT,
+        ActivityGrouping::Day | ActivityGrouping::Week => AXIS_DAY_FORMAT,
+    };
+    date_from_day(day).map(|date| date.format(format).to_string())
+}
+
+fn month_labels(columns: &[Vec<Option<CalendarCell>>]) -> Vec<Option<&'static str>> {
+    let mut previous = None;
+    columns
+        .iter()
+        .map(|column| {
+            let month = column
+                .iter()
+                .flatten()
+                .next()
+                .and_then(|cell| date_from_day(cell.day))
+                .map(|date| date.month0() as usize);
+            let label = match (month, previous) {
+                (Some(month), last) if last != Some(month) => {
+                    copy::INSIGHTS_MONTHS.get(month).copied()
+                }
+                _ => None,
+            };
+            previous = month.or(previous);
+            label
+        })
+        .collect()
 }
 
 impl InsightsModel {
@@ -497,6 +549,7 @@ impl InsightsModel {
             return false;
         }
         self.loaded = self.pending.map(|window| Loaded { window, activity });
+        self.updated_millis = Some(DateTime::<Utc>::from(SystemTime::now()).timestamp_millis());
         self.failed = false;
         true
     }
@@ -516,6 +569,24 @@ impl InsightsModel {
             Some(RepositoryActivity::Building)
                 | Some(RepositoryActivity::Ready { is_complete: false, .. })
         )
+    }
+
+    pub fn updated_label(&self) -> Option<String> {
+        self.updated_millis.map(|millis| fetched_label(Some(millis)))
+    }
+
+    pub fn toggle_section(&mut self, section: InsightsSection) {
+        match section {
+            InsightsSection::Ci => self.ci_open = !self.ci_open,
+            InsightsSection::Dependencies => self.dependencies_open = !self.dependencies_open,
+        }
+    }
+
+    pub fn section_open(&self, section: InsightsSection) -> bool {
+        match section {
+            InsightsSection::Ci => self.ci_open,
+            InsightsSection::Dependencies => self.dependencies_open,
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -579,6 +650,14 @@ impl InsightsModel {
                 }
                 let additions: u64 = calendar.iter().map(|day| day.additions).sum();
                 let deletions: u64 = calendar.iter().map(|day| day.deletions).sum();
+                let peak_commits = volume.iter().map(|period| period.commits).fold(0, u64::max);
+                let peak_lines = volume
+                    .iter()
+                    .map(|period| period.additions + period.deletions)
+                    .fold(0, u64::max);
+                let volume_axis = nice_axis(peak_commits);
+                let churn_axis = nice_axis(peak_lines);
+                let calendar_cells = self.calendar_grid(calendar, window);
                 InsightsBody::Ready(Box::new(InsightsReady {
                     counts_complete: *counts_complete,
                     lines_complete: *lines_complete,
@@ -588,9 +667,12 @@ impl InsightsModel {
                         &group_thousands(deletions),
                     ),
                     stats: stat_tiles(calendar, (commits, additions, deletions), *lines_complete),
-                    calendar: self.calendar_grid(calendar, window),
+                    calendar_months: month_labels(&calendar_cells),
+                    calendar: calendar_cells,
                     punch: self.punch_cells(punch_card),
-                    volume: self.volume_bars(volume, window),
+                    volume: self.volume_bars(volume, window, &volume_axis, &churn_axis),
+                    volume_axis,
+                    churn_axis,
                     largest: largest.iter().take(self.largest_limit).map(commit_line).collect(),
                     largest_more: largest.len() > self.largest_limit,
                     selection: self.selection_label(today),
@@ -644,25 +726,23 @@ impl InsightsModel {
         };
         punch_card
             .iter()
-            .map(|cell| {
-                let scale = fraction(cell.commits, peak_punch);
-                PunchCell {
-                    weekday: cell.weekday,
-                    hour: cell.hour,
-                    commits: cell.commits,
-                    radius_px: theme::INSIGHTS_PUNCH_MIN_RADIUS_PX
-                        + (theme::INSIGHTS_PUNCH_MAX_RADIUS_PX
-                            - theme::INSIGHTS_PUNCH_MIN_RADIUS_PX)
-                            * scale,
-                    opacity: theme::INSIGHTS_PUNCH_MIN_OPACITY
-                        + (1.0 - theme::INSIGHTS_PUNCH_MIN_OPACITY) * scale,
-                    selected: picked_punch == Some((cell.weekday, cell.hour)),
-                }
+            .map(|cell| PunchCell {
+                weekday: cell.weekday,
+                hour: cell.hour,
+                commits: cell.commits,
+                opacity: theme::INSIGHTS_HEAT_OPACITY[heat_level(cell.commits, peak_punch)],
+                selected: picked_punch == Some((cell.weekday, cell.hour)),
             })
             .collect()
     }
 
-    fn volume_bars(&self, volume: &[ActivityVolume], window: &LoadedWindow) -> Vec<BarCell> {
+    fn volume_bars(
+        &self,
+        volume: &[ActivityVolume],
+        window: &LoadedWindow,
+        volume_axis: &Axis,
+        churn_axis: &Axis,
+    ) -> Vec<BarCell> {
         let LoadedWindow { from, through, grouping, full_history } = *window;
         let first_day = if full_history {
             volume.iter().map(|period| period.start_day).min()
@@ -675,25 +755,29 @@ impl InsightsModel {
             Some(InsightsPick::Period(start)) => Some(start),
             _ => None,
         };
-        let peak_commits = volume.iter().map(|period| period.commits).fold(0, u64::max);
-        let peak_lines =
-            volume.iter().map(|period| period.additions + period.deletions).fold(0, u64::max);
         std::iter::successors(first_day.map(|day| period_start(day, grouping)), |&start| {
             period_through(start, grouping).map(|last| last + 1)
         })
         .take_while(|&start| start <= through)
-        .map(|start| {
+        .filter_map(|start| {
+            let date = day_label(start)?;
+            let axis_label = axis_label(start, grouping)?;
             let (commits, additions, deletions) = match by_start.get(&start) {
                 Some(period) => (period.commits, period.additions, period.deletions),
                 None => QUIET_PERIOD,
             };
-            BarCell {
+            Some(BarCell {
                 start_day: start,
-                commits_fraction: fraction(commits, peak_commits),
-                additions_fraction: fraction(additions, peak_lines),
-                deletions_fraction: fraction(deletions, peak_lines),
+                date,
+                axis_label,
+                commits,
+                additions,
+                deletions,
+                commits_fraction: axis_fraction(commits, volume_axis),
+                additions_fraction: axis_fraction(additions, churn_axis),
+                deletions_fraction: axis_fraction(deletions, churn_axis),
                 selected: picked_period == Some(start),
-            }
+            })
         })
         .collect()
     }
@@ -716,6 +800,11 @@ impl InsightsModel {
     }
 }
 
+fn spark_of(calendar: &[ActivityDay], value: fn(&ActivityDay) -> u64) -> Vec<f32> {
+    let points: Vec<(i64, u64)> = calendar.iter().map(|day| (day.day, value(day))).collect();
+    sparkline(&points)
+}
+
 fn stat_tiles(
     calendar: &[ActivityDay],
     (commits, additions, deletions): (u64, u64, u64),
@@ -725,23 +814,27 @@ fn stat_tiles(
         label: copy::INSIGHTS_TOTAL_COMMITS,
         value: group_thousands(commits),
         tone: StatTone::Neutral,
+        spark: spark_of(calendar, |day| day.commits),
     }];
     if lines_complete {
         stats.push(StatTile {
             label: copy::INSIGHTS_TOTAL_ADDITIONS,
             value: group_thousands(additions),
             tone: StatTone::Positive,
+            spark: spark_of(calendar, |day| day.additions),
         });
         stats.push(StatTile {
             label: copy::INSIGHTS_TOTAL_DELETIONS,
             value: group_thousands(deletions),
             tone: StatTone::Negative,
+            spark: spark_of(calendar, |day| day.deletions),
         });
     }
     stats.push(StatTile {
         label: copy::INSIGHTS_ACTIVE_DAYS,
         value: group_thousands(calendar.iter().filter(|day| day.commits > 0).count() as u64),
         tone: StatTone::Neutral,
+        spark: spark_of(calendar, |day| u64::from(day.commits > 0)),
     });
     stats
 }

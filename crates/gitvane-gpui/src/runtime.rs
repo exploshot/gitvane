@@ -20,7 +20,8 @@ use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_reference_impl, get_provider_review_impl,
-    list_provider_issues_impl, provider_issue_browser_url_impl, submit_provider_review_impl,
+    list_provider_issues_impl, provider_issue_browser_url_impl,
+    run_provider_pull_request_action_impl, submit_provider_review_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_provider_links::{
@@ -42,8 +43,9 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderRepository,
-    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSubmit,
+    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderPullRequestActionReceipt,
+    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewDetail,
+    ProviderReviewReceipt, ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -103,12 +105,14 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::retry_superseded;
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, LocalPullRequestDraft, PageRequest,
-    PreviewTarget, ProviderReference, RepositoryData, StackOutcome, StackPlan,
+    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RepositoryData, StackOutcome,
+    StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
 
 mod local_review;
+mod pull_request_checkout;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
@@ -812,6 +816,31 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             submit_provider_review_impl(providers?.environment.provider().as_ref(), request).await
+        })
+    }
+
+    pub fn pull_request_action(
+        &self,
+        request: ProviderPullRequestActionRequest,
+    ) -> RuntimeFuture<ProviderPullRequestActionReceipt> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            run_provider_pull_request_action_impl(
+                providers?.environment.provider().as_ref(),
+                request,
+            )
+            .await
+        })
+    }
+
+    pub fn checkout_pull_request(
+        &self,
+        path: PathBuf,
+        target: PullRequestCheckoutTarget,
+    ) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            pull_request_checkout::check_out_pull_request(session, path, target).await
         })
     }
 

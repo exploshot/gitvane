@@ -87,6 +87,12 @@ impl PullRequestRuntime {
         self
     }
 
+    pub fn repositories(&self) -> Result<&RepositoryRuntime> {
+        self.repositories
+            .as_ref()
+            .ok_or_else(|| Error::Validation { reason: copy::PR_ACTION_NO_REPOSITORY.to_owned() })
+    }
+
     pub fn emitter(&self) -> FactRefreshEmitter {
         Arc::clone(&self.emitter)
     }

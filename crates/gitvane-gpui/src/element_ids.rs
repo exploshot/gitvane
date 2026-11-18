@@ -1823,6 +1823,16 @@ pub const REPO_PR_LOCAL_CANCEL_ID: &str = "repo-pr-local-cancel";
 pub const REPO_PR_LOCAL_BASE_ID: &str = "repo-pr-local-base";
 pub const REPO_PR_LOCAL_HEAD_ID: &str = "repo-pr-local-head";
 pub const REPO_PR_MORE_ID: &str = "repo-pr-more";
+pub const REPO_PR_ACTION_PREFIX: &str = "repo-pr-action-";
+pub const REPO_PR_MERGE_METHODS_ID: &str = "repo-pr-merge-methods";
+pub const PR_ACTION_CONFIRM_ID: &str = "repo-pr-action-confirm";
+pub const PR_ACTION_CANCEL_ID: &str = "repo-pr-action-cancel";
+pub const PR_ACTION_CONFIRM_SELECTOR: &str = "repo-pr-action-confirmation";
+pub const PR_ACTION_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: PR_ACTION_CONFIRM_ID,
+    cancel_id: PR_ACTION_CANCEL_ID,
+    selector: PR_ACTION_CONFIRM_SELECTOR,
+};
 pub const REPO_PR_DETAIL_EMPTY_SELECTOR: &str = "repo-pr-detail-empty";
 pub const REPO_PR_DETAIL_SPLIT_HANDLE_ID: &str = "repo-pr-detail-split-handle";
 pub const REPO_PR_OPEN_REVIEW_ID: &str = "repo-pr-open-review";

@@ -5,6 +5,7 @@ use gitvane_core::dashboard_pull_requests::{
 };
 use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pr_query::PrQueryState;
+use shared_types::provider::ProviderMergeMethod;
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrReviewDecision};
 
@@ -141,6 +142,15 @@ pub enum PullRequestBarAction {
     OpenInBrowser(ReviewTarget),
     SetOverflow(bool),
     Copy(String),
+    Merge(ProviderMergeMethod),
+    Close,
+    Reopen,
+    MarkReady,
+    Checkout,
+    RerunChecks,
+    SetMergeMenu(bool),
+    Confirm,
+    Cancel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,6 +202,8 @@ pub struct PullRequestRowDetail {
     pub reviewers: Option<Vec<String>>,
     pub decision: Option<PillView>,
     pub description: Option<String>,
+    pub draft: bool,
+    pub failed_checks: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,6 +328,8 @@ pub(super) fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRow
         reviewers,
         decision: pull_request.review_decision.map(decision_pill),
         description: display.description.clone().filter(|text| !text.trim().is_empty()),
+        draft: display.draft == Some(true),
+        failed_checks: display.ci_failure_count,
     }
 }
 

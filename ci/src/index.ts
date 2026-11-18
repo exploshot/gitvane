@@ -279,6 +279,10 @@ const RESOURCE_OBSERVATION_PATH = 'tools/ci/resource_observation.py'
 const MILLISECONDS_PER_SECOND = 1000
 const LANE_TIMING_DECIMAL_PLACES = 3
 
+function withMacosReleaseProfile(container: Container): Container {
+  return TAURI_MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), container)
+}
+
 function laneTiming(name: string, started: number): string {
   return `ci_lane_time lane=${name} elapsed_s=${((Date.now() - started) / MILLISECONDS_PER_SECOND).toFixed(LANE_TIMING_DECIMAL_PLACES)}`
 }
@@ -2254,7 +2258,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const container = this.macosCrossToolchain(source, macosSdk, cargoJobs, target)
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .with(current => qaMcp ? current : TAURI_MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), current))
+      .with(current => qaMcp ? current : withMacosReleaseProfile(current))
     const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-${qaMcp ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE}`)
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
@@ -2391,6 +2395,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const container = this.macosCrossToolchain(source, macosSdk, cargoJobs, target)
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .with(withMacosReleaseProfile)
     const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`)
       .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', GPUI_PACKAGE, '--target', target, '--features', features])
       .withExec(['sh', '-ec', `file target/${target}/release/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])

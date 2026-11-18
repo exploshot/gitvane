@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
-use shared_types::provider::{ProviderIssue, ProviderIssueState};
+use shared_types::provider::{
+    ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
+};
 use shared_types::{
     IssueDetails, MAX_VIEWER_TEAMS, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
     ViewerTeamsOutcome,
@@ -41,6 +43,17 @@ const GITHUB_ISSUE_WEB_SEGMENT: &str = "issues";
 const GITHUB_COMMENTS_SEGMENT: &str = "comments";
 const GITHUB_TIMELINE_SEGMENT: &str = "timeline";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
+const GITHUB_READY_UNSUPPORTED: &str =
+    "GitHub cannot mark a pull request ready for review through the REST API";
+const GITHUB_NO_FAILED_RUNS: &str = "no failed workflow run exists for the pull request head";
+const MAX_RERUN_WORKFLOW_RUNS: usize = 20;
+const MAX_REQUESTED_REVIEWERS: usize = 15;
+const MAX_PULL_REQUEST_LABELS: usize = 100;
+const MAX_GITHUB_LOGIN_BYTES: usize = 39;
+const MAX_GITHUB_LABEL_BYTES: usize = 50;
+const MERGE_STATE_CLOSED: &str = "closed";
+const MERGE_STATE_OPEN: &str = "open";
+const WORKFLOW_RUN_STATUS_FAILURE: &str = "failure";
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
 const ACTIONS_RUN_MISSING_STATUS: u16 = 404;
@@ -845,6 +858,96 @@ impl GithubAdapter {
         }
     }
 
+    pub async fn pull_request_action(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        action: &ProviderPullRequestAction,
+    ) -> Result<WriteOutcome<()>> {
+        let expected_head = pre_send(wire::commit_oid(expected_head, "expected_head"))?;
+        let number_path = pre_send(positive_number(number))?;
+        let payload = pre_send(action_payload(action, &expected_head))?;
+        let current = pre_send(self.change_request(repository, number).await)?;
+        if current.head_oid != expected_head {
+            return pre_send(Err(wire::rejected("review head changed")));
+        }
+        let mut path = pre_send(self.repository_path(repository).await)?;
+        match action {
+            ProviderPullRequestAction::Merge { .. } => {
+                path.extend(["pulls".into(), number_path, "merge".into()]);
+                let outcome = self.client.put(&borrow_path(&path), payload).await?;
+                map_write(outcome, parse_merge_receipt)
+            }
+            ProviderPullRequestAction::Close | ProviderPullRequestAction::Reopen => {
+                let wanted = if matches!(action, ProviderPullRequestAction::Close) {
+                    MERGE_STATE_CLOSED
+                } else {
+                    MERGE_STATE_OPEN
+                };
+                path.extend(["pulls".into(), number_path]);
+                let outcome = self.client.patch(&borrow_path(&path), payload).await?;
+                map_write(outcome, |value| parse_pull_state(value, wanted))
+            }
+            ProviderPullRequestAction::RequestReviewers { .. } => {
+                path.extend(["pulls".into(), number_path, "requested_reviewers".into()]);
+                let outcome = self.client.post(&borrow_path(&path), payload).await?;
+                map_write(outcome, |_| Ok(()))
+            }
+            ProviderPullRequestAction::SetLabels { .. } => {
+                path.extend(["issues".into(), number_path, "labels".into()]);
+                let outcome = self.client.put(&borrow_path(&path), payload).await?;
+                map_write(outcome, |_| Ok(()))
+            }
+            ProviderPullRequestAction::RerunFailedChecks => {
+                self.rerun_failed_workflow_runs(path, &expected_head).await
+            }
+            ProviderPullRequestAction::MarkReady => {
+                pre_send(Err(wire::rejected("pull request action")))
+            }
+        }
+    }
+
+    async fn rerun_failed_workflow_runs(
+        &self,
+        repository_path: Vec<String>,
+        expected_head: &str,
+    ) -> Result<WriteOutcome<()>> {
+        let mut runs_path = repository_path.clone();
+        runs_path.extend(["actions".into(), "runs".into()]);
+        let response = pre_send(
+            self.client
+                .get_with_query(
+                    &borrow_path(&runs_path),
+                    &[
+                        ("head_sha", expected_head.to_owned()),
+                        ("status", WORKFLOW_RUN_STATUS_FAILURE.to_owned()),
+                        ("per_page", MAX_RERUN_WORKFLOW_RUNS.to_string()),
+                    ],
+                )
+                .await,
+        )?;
+        let run_ids = pre_send(parse_failed_run_ids(&response, expected_head))?;
+        let mut fault = None;
+        for run_id in run_ids {
+            let mut path = repository_path.clone();
+            path.extend([
+                "actions".into(),
+                "runs".into(),
+                run_id.to_string(),
+                "rerun-failed-jobs".into(),
+            ]);
+            match self.client.post_empty(&borrow_path(&path)).await?.into_parts() {
+                Ok((_, run_fault)) => fault = fault.or(run_fault),
+                Err(uncertain) => return Ok(uncertain),
+            }
+        }
+        Ok(match fault {
+            Some(fault) => WriteOutcome::ConfirmedWithFault { value: (), fault },
+            None => WriteOutcome::Confirmed(()),
+        })
+    }
+
     pub async fn create_change_request(
         &self,
         repository: &RepositoryIdentity,
@@ -1135,6 +1238,94 @@ impl GithubAdapter {
         }
         Ok(())
     }
+}
+
+fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Result<Value> {
+    match action {
+        ProviderPullRequestAction::Merge { method } => {
+            let merge_method = match method {
+                ProviderMergeMethod::Merge => "merge",
+                ProviderMergeMethod::Squash => "squash",
+                ProviderMergeMethod::Rebase => "rebase",
+            };
+            Ok(json!({ "merge_method": merge_method, "sha": expected_head }))
+        }
+        ProviderPullRequestAction::Close => Ok(json!({ "state": MERGE_STATE_CLOSED })),
+        ProviderPullRequestAction::Reopen => Ok(json!({ "state": MERGE_STATE_OPEN })),
+        ProviderPullRequestAction::RequestReviewers { reviewers } => {
+            if reviewers.is_empty() || reviewers.len() > MAX_REQUESTED_REVIEWERS {
+                return Err(wire::rejected("reviewers"));
+            }
+            let reviewers =
+                reviewers.iter().map(|login| github_login(login)).collect::<Result<Vec<_>>>()?;
+            Ok(json!({ "reviewers": reviewers }))
+        }
+        ProviderPullRequestAction::SetLabels { labels } => {
+            if labels.len() > MAX_PULL_REQUEST_LABELS {
+                return Err(wire::rejected("labels"));
+            }
+            let labels =
+                labels.iter().map(|label| github_label(label)).collect::<Result<Vec<_>>>()?;
+            Ok(json!({ "labels": labels }))
+        }
+        ProviderPullRequestAction::RerunFailedChecks => Ok(Value::Null),
+        ProviderPullRequestAction::MarkReady => {
+            Err(Error::Validation { reason: GITHUB_READY_UNSUPPORTED.to_owned() })
+        }
+    }
+}
+
+fn github_login(raw: &str) -> Result<String> {
+    let charset = raw.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    if raw.is_empty() || raw.len() > MAX_GITHUB_LOGIN_BYTES || !charset {
+        return Err(wire::rejected("reviewer login"));
+    }
+    Ok(raw.to_owned())
+}
+
+fn github_label(raw: &str) -> Result<String> {
+    if raw.len() > MAX_GITHUB_LABEL_BYTES {
+        return Err(wire::rejected("label"));
+    }
+    wire::bounded_text(raw, "label")
+}
+
+fn parse_merge_receipt(value: &Value) -> Result<()> {
+    if !wire::flag(value, "merged")? {
+        return Err(wire::rejected("merged"));
+    }
+    wire::commit_oid_field(value, "sha")?;
+    Ok(())
+}
+
+fn parse_pull_state(value: &Value, wanted: &str) -> Result<()> {
+    if wire::text(value, "state")? != wanted {
+        return Err(wire::rejected("state"));
+    }
+    Ok(())
+}
+
+fn parse_failed_run_ids(value: &Value, expected_head: &str) -> Result<Vec<u64>> {
+    let runs = wire::list(value, "workflow_runs")?;
+    if runs.len() > MAX_RERUN_WORKFLOW_RUNS {
+        return Err(wire::rejected("workflow_runs"));
+    }
+    let run_ids = runs
+        .iter()
+        .map(|run| {
+            if wire::commit_oid_field(run, "head_sha")? != expected_head {
+                return Err(wire::rejected("workflow run head"));
+            }
+            match wire::count(run, "id")? {
+                0 => Err(wire::rejected("workflow run id")),
+                id => Ok(id),
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if run_ids.is_empty() {
+        return Err(Error::Validation { reason: GITHUB_NO_FAILED_RUNS.to_owned() });
+    }
+    Ok(run_ids)
 }
 
 fn pre_send<T>(result: Result<T>) -> Result<T> {

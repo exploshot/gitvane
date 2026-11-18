@@ -25,7 +25,8 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
     CardMove, EscapeStep, FilterChipTarget, MultiplanSection, MultiplanTab, PullRequestBarAction,
-    PullRequestCardState, PullRequestKey, PullRequestNotice, PullRequestRowView, QuestionAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
+    PullRequestKey, PullRequestNotice, PullRequestRowView, QuestionAction,
     RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SplitDrag,
     SplitLayout, SplitSide, cursor_target, escape_step, filter_chips, is_browsable,
     pull_request_notices, sync_failure_detail,
@@ -39,6 +40,7 @@ use crate::organisms::{
     pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
+use crate::views::{pull_request_command_work, spawn_pull_request_command};
 
 mod multiplan;
 mod saved;
@@ -93,7 +95,7 @@ pub struct PullRequestPanel {
     detail: SplitLayout,
     nav: SplitLayout,
     drag: Option<SplitDrag>,
-    overflow_open: bool,
+    bar: PullRequestBarState,
 }
 
 impl PullRequestPanel {
@@ -126,7 +128,7 @@ impl PullRequestPanel {
             detail: SplitLayout::new(SplitSide::PullRequest),
             nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
-            overflow_open: false,
+            bar: PullRequestBarState::default(),
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -428,7 +430,7 @@ impl PullRequestPanel {
 
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
-        self.overflow_open = false;
+        self.bar.reset();
         self.search_focused = false;
         cx.notify();
     }
@@ -439,16 +441,53 @@ impl PullRequestPanel {
     }
 
     fn bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
-        match action {
-            PullRequestBarAction::OpenReview(target) => cx.emit(ReviewRequested(target)),
-            PullRequestBarAction::OpenInBrowser(_) => self.open_selected_in_browser(cx),
-            PullRequestBarAction::SetOverflow(open) => self.overflow_open = open,
-            PullRequestBarAction::Copy(text) => {
-                self.overflow_open = false;
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let Some(row) = self.selected_row() else {
+            return;
+        };
+        match self.bar.apply(action, &row, false) {
+            PullRequestBarEffect::None => {}
+            PullRequestBarEffect::OpenReview(target) => cx.emit(ReviewRequested(target)),
+            PullRequestBarEffect::OpenInBrowser(_) => self.open_selected_in_browser(cx),
+            PullRequestBarEffect::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
+            PullRequestBarEffect::Run(command) => self.run_command(command, cx),
+            PullRequestBarEffect::Refused(reason) => self.messages.update(cx, |messages, cx| {
+                messages.push_severity(MessageSeverity::Warning, reason, None, None, cx)
+            }),
+            PullRequestBarEffect::Failed(error) => self.messages.update(cx, |messages, cx| {
+                messages.push_error(copy::PR_ACTION_FAILED_TO_START, &error, cx)
+            }),
         }
         cx.notify();
+    }
+
+    fn run_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
+        let work = self
+            .runtime
+            .repositories()
+            .and_then(|runtime| pull_request_command_work(runtime, None, command.clone()));
+        match work {
+            Ok(work) => spawn_pull_request_command(
+                &command,
+                work,
+                self.jobs.clone(),
+                self.messages.clone(),
+                |panel: &mut Self, succeeded, cx| {
+                    panel.bar.finish();
+                    if succeeded {
+                        panel.sweep(cx);
+                    }
+                },
+                cx,
+            ),
+            Err(error) => {
+                self.bar.finish();
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_error(command.failure_summary(), &error, cx)
+                });
+            }
+        }
     }
 
     fn open_selected_in_browser(&mut self, cx: &mut Context<Self>) {
@@ -739,7 +778,8 @@ impl Render for PullRequestPanel {
                     row,
                     ci: None,
                     preview: None,
-                    overflow_open: self.overflow_open,
+                    bar: self.bar.view(false),
+                    confirmation: self.bar.confirmation(row),
                 },
                 &on_bar,
             ),

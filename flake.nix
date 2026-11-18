@@ -119,9 +119,15 @@
         {
           packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
             gitvane-daemon = import ./nix/gitvane-daemon.nix { inherit pkgs; };
+            gitvane-resources = import ./nix/gitvane-resources.nix {
+              inherit pkgs;
+              daemonBundle = self.packages.${system}.gitvane-daemon;
+              cloudHypervisor = self.packages.${system}.cloud-hypervisor-sidecar;
+              virtiofsd = self.packages.${system}.virtiofsd-sidecar;
+            };
             gitvane-gpui = import ./nix/gitvane-gpui.nix {
               inherit pkgs rustToolchain;
-              daemonBundle = self.packages.${system}.gitvane-daemon;
+              resources = self.packages.${system}.gitvane-resources;
               runtimeLibraries = linuxGpuiDeps;
             };
             agent-guest-image = import ./nix/agent-guest-image.nix {

@@ -29,7 +29,8 @@ use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderAccount, ProviderCheckPage, ProviderCommentPage, ProviderDeployment, ProviderFilePage,
-    ProviderIssue, ProviderKind as SharedProviderKind, ProviderRepository, ProviderReviewAction,
+    ProviderIssue, ProviderKind as SharedProviderKind, ProviderPullRequestAction,
+    ProviderPullRequestActionReceipt, ProviderRepository, ProviderReviewAction,
     ProviderReviewReceipt, ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -280,6 +281,15 @@ impl ProviderCommandSource for RenamedSource {
             self.submitted.lock().unwrap().push(repository);
             Ok(ProviderReviewReceipt { confirmed: true, receipt_id: None, detail: String::new() })
         })
+    }
+    fn pull_request_action(
+        &self,
+        _repository: ProviderRepository,
+        _number: u64,
+        _expected_head: String,
+        _action: ProviderPullRequestAction,
+    ) -> ProviderFuture<'_, ProviderPullRequestActionReceipt> {
+        unavailable()
     }
 }
 

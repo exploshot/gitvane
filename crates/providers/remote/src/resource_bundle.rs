@@ -6,10 +6,10 @@ use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::guest_manifest::decode_guest_manifest;
 use shared_types::microvm::GuestArchitecture;
 use shared_types::remote_consent::{RemoteConsentResource, ResourceBundleStatus};
+use shared_types::resource_trust::unwritable_by_others_file;
 use shared_types::sidecar_manifest::{SidecarArchitecture, decode_sidecar_manifest};
 use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 #[cfg(feature = "test-support")]
 use std::{
@@ -30,7 +30,6 @@ const MAX_KERNEL: u64 = 1024 * 1024 * 1024;
 const MAX_ROOTFS: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_SIDECAR: u64 = 1024 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
-const SINGLE_LINK: u64 = 1;
 const BASE_ARTIFACT: &str = "base";
 
 #[cfg(feature = "test-support")]
@@ -241,10 +240,9 @@ fn verified_file(
         .map_err(|_| unavailable())?,
     );
     let metadata = file.metadata().map_err(|_| unavailable())?;
-    if !metadata.is_file()
+    if !unwritable_by_others_file(&metadata, rustix::process::geteuid().as_raw())
         || metadata.len() == 0
         || metadata.len() > maximum
-        || metadata.nlink() != SINGLE_LINK
     {
         return Err(unavailable());
     }

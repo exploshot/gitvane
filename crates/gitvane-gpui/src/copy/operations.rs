@@ -186,8 +186,12 @@ pub fn conflict_progress(resolved: usize, total: usize) -> String {
     format!("{resolved} of {total} resolved")
 }
 
+pub const REBASE_STEP_SINGULAR: &str = "step";
+pub const REBASE_STEP_PLURAL: &str = "steps";
+
 pub fn rebase_summary(steps: usize, onto: &str) -> String {
-    format!("{steps} steps onto {onto}")
+    let noun = if steps == 1 { REBASE_STEP_SINGULAR } else { REBASE_STEP_PLURAL };
+    format!("{steps} {noun} onto {onto}")
 }
 
 pub fn integration_commits(source: u32, target: u32) -> String {

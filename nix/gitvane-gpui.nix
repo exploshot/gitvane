@@ -1,4 +1,4 @@
-{ pkgs, rustToolchain, runtimeLibraries, daemonBundle }:
+{ pkgs, rustToolchain, runtimeLibraries, resources }:
 
 let
   rustPlatform = pkgs.makeRustPlatform {
@@ -7,7 +7,9 @@ let
   };
   package = "gitvane-gpui";
   features = "runtime-shaders";
-  resourceDirectoryVariable = "GITVANE_RESOURCE_DIR";
+  binaries = [ "gitvane-gpui" "gv" "gitvane-structural-helper" ];
+  packages = [ package "gitvane-cli" "git-engine" ];
+  runtimeTools = [ pkgs.git pkgs.openssh pkgs.xdg-utils ];
   driverRoot = "/run/opengl-driver";
   libraries = runtimeLibraries ++ [ pkgs.libglvnd ];
   mesa = pkgs.mesa;
@@ -17,15 +19,18 @@ rustPlatform.buildRustPackage {
   version = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
   src = pkgs.lib.cleanSource ../.;
   cargoLock.lockFile = ../Cargo.lock;
-  buildFeatures = [ features ];
-  cargoBuildFlags = [ "--package" package ];
+  buildFeatures = [ "${package}/${features}" ];
+  cargoBuildFlags =
+    pkgs.lib.concatMap (name: [ "--package" name ]) packages
+    ++ pkgs.lib.concatMap (name: [ "--bin" name ]) binaries;
   doCheck = false;
   nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.patchelf pkgs.addDriverRunpath ];
   buildInputs = runtimeLibraries ++ [ pkgs.openssl pkgs.zlib ];
   postFixup = ''
     patchelf --add-rpath ${pkgs.lib.makeLibraryPath libraries} $out/bin/${package}
     addDriverRunpath $out/bin/${package}
-    wrapProgram $out/bin/${package} --set-default ${resourceDirectoryVariable} ${daemonBundle} --run '
+    cp -r --no-preserve=mode,ownership ${resources}/lib $out/lib
+    wrapProgram $out/bin/${package} --suffix PATH : ${pkgs.lib.makeBinPath runtimeTools} --run '
       if [ ! -d ${driverRoot} ]; then
         export VK_DRIVER_FILES="''${VK_DRIVER_FILES:-${mesa}/share/vulkan/icd.d}"
         export __EGL_VENDOR_LIBRARY_FILENAMES="''${__EGL_VENDOR_LIBRARY_FILENAMES:-${mesa}/share/glvnd/egl_vendor.d/50_mesa.json}"

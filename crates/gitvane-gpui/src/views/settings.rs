@@ -42,8 +42,8 @@ use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
-    ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsGroup, SettingsModel,
-    SettingsPage, SettingsState, agent_status_rows, live_effect,
+    ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
+    SettingsState, agent_status_rows, live_effect, page_group,
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
@@ -1268,12 +1268,12 @@ impl SettingsView {
     fn section_page(&self, page: &SettingsPage, body: impl IntoElement) -> AnyElement {
         let header = match (self.managed_page(), page.selected) {
             (Some(managed), _) => Some((
-                SettingsGroup::of_page(managed),
+                page_group(managed),
                 copy::page_label(managed),
                 copy::page_description(managed),
             )),
             (None, Some(category)) => Some((
-                SettingsGroup::of_category(category),
+                category.group(),
                 copy::category_label(category),
                 copy::category_description(category),
             )),
@@ -1317,12 +1317,8 @@ impl SettingsView {
                     shortcuts: &self.shortcuts,
                     agent_status: self.agent_status.as_ref(),
                 };
-                let options = (!page.rows.is_empty()).then(|| {
-                    settings_rows(page.rows.iter().map(|row| {
-                        setting_row(row, scope, state(row.descriptor.key), &handlers)
-                            .into_any_element()
-                    }))
-                    .into_any_element()
+                let sections = setting_sections(&page.rows, page.searching, |row| {
+                    setting_row(row, scope, state(row.descriptor.key), &handlers).into_any_element()
                 });
                 let signing = (!page.signing.is_empty()).then(|| {
                     settings_group(
@@ -1343,7 +1339,7 @@ impl SettingsView {
                 let preview = (self.model.page().selected == Some(SettingCategory::Appearance))
                     .then(|| appearance_preview().into_any_element());
                 settings_groups(
-                    options
+                    sections
                         .into_iter()
                         .chain(signing)
                         .chain(effective)

@@ -346,7 +346,7 @@ pub use saved_pull_requests::{
 pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};
 pub use settings::{
     ACCENT_KEY, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY, SettingsDestination,
-    SettingsGroup, SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage,
+    SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage, page_group,
     setting_enabled,
 };
 pub use shell_chrome::{

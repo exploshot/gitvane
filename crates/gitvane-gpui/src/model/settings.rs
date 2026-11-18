@@ -9,7 +9,8 @@ use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_schema::{
-    MICRO_VM_ONLY_KEYS, SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
+    MICRO_VM_ONLY_KEYS, SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingGroup,
+    SettingScope,
 };
 use workspace_runtime::settings_document::{Origin, SettingDisplay, SettingRow, SettingsDocument};
 use workspace_runtime::signing_rows::SigningRow;
@@ -110,43 +111,14 @@ pub enum SettingsState {
     Unavailable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsGroup {
-    Application,
-    Git,
-    Connections,
-    Orchestration,
-    System,
-}
-
-impl SettingsGroup {
-    pub const ALL: [Self; 5] =
-        [Self::Application, Self::Git, Self::Connections, Self::Orchestration, Self::System];
-
-    pub const fn of_category(category: SettingCategory) -> Self {
-        match category {
-            SettingCategory::General | SettingCategory::Appearance | SettingCategory::Keyboard => {
-                Self::Application
-            }
-            SettingCategory::Git
-            | SettingCategory::PullRequests
-            | SettingCategory::Review
-            | SettingCategory::Dependencies
-            | SettingCategory::Worktrees => Self::Git,
-            SettingCategory::Agents | SettingCategory::Sandboxing => Self::Orchestration,
-            SettingCategory::Performance => Self::System,
+pub const fn page_group(page: ManagedPage) -> SettingGroup {
+    match page {
+        ManagedPage::EngineRemotes => SettingGroup::Git,
+        ManagedPage::GitAccounts => SettingGroup::Connections,
+        ManagedPage::ModelProviders | ManagedPage::GuestImage | ManagedPage::UserLayers => {
+            SettingGroup::Orchestration
         }
-    }
-
-    pub const fn of_page(page: ManagedPage) -> Self {
-        match page {
-            ManagedPage::EngineRemotes => Self::Git,
-            ManagedPage::GitAccounts => Self::Connections,
-            ManagedPage::ModelProviders | ManagedPage::GuestImage | ManagedPage::UserLayers => {
-                Self::Orchestration
-            }
-            ManagedPage::About => Self::System,
-        }
+        ManagedPage::About => SettingGroup::System,
     }
 }
 
@@ -155,6 +127,7 @@ pub struct SettingsPage<'a> {
     pub categories: Vec<SettingCategory>,
     pub pages: Vec<ManagedPage>,
     pub selected: Option<SettingCategory>,
+    pub searching: bool,
     pub rows: Vec<&'a SettingRow>,
     pub signing: Vec<&'a SigningRow>,
 }
@@ -181,6 +154,8 @@ fn search_text() -> &'static [String] {
                     descriptor.label,
                     descriptor.key,
                     descriptor.description,
+                    descriptor.keywords,
+                    descriptor.section,
                     copy::category_label(descriptor.category),
                 ]
                 .join(SEARCH_FIELD_SEPARATOR)
@@ -374,11 +349,12 @@ impl SettingsModel {
             .find(|category| Some(**category) == self.category)
             .or_else(|| categories.first())
             .copied();
+        let searching = !needle.is_empty();
         let rows = match &self.state {
             SettingsState::Loaded(document) => document
                 .rows(self.scope)
                 .filter(|row| {
-                    Some(row.descriptor.category) == selected
+                    (searching || Some(row.descriptor.category) == selected)
                         && matching.iter().any(|descriptor| descriptor.key == row.descriptor.key)
                 })
                 .collect(),
@@ -387,8 +363,13 @@ impl SettingsModel {
         let signing = if selected == Some(SettingCategory::Git) { signing } else { Vec::new() };
         let pages = ManagedPage::ALL
             .into_iter()
-            .filter(|page| copy::page_label(*page).to_lowercase().contains(&needle))
+            .filter(|page| {
+                [copy::page_label(*page), copy::page_description(*page)]
+                    .join(SEARCH_FIELD_SEPARATOR)
+                    .to_lowercase()
+                    .contains(&needle)
+            })
             .collect();
-        SettingsPage { categories, pages, selected, rows, signing }
+        SettingsPage { categories, pages, selected, searching, rows, signing }
     }
 }

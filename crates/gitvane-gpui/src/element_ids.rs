@@ -1,6 +1,7 @@
 use crate::messages::MessageSeverity;
 use crate::model::{
-    ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, RunControl, StashRowAction,
+    ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, RunControl,
+    StashRowAction,
 };
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;

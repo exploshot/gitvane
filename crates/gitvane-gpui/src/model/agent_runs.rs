@@ -72,7 +72,6 @@ impl RunGroup {
             Self::Finished => copy::AGENT_RUN_GROUP_FINISHED,
         }
     }
-
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

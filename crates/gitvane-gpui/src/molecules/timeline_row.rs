@@ -49,14 +49,14 @@ fn timeline_row(row: &TimelineRow, last: bool) -> Div {
                         .flex()
                         .flex_col()
                         .min_w_0()
-                        .child(div().text_sm().truncate().child(SharedString::from(row.label.clone())))
+                        .child(
+                            div().text_sm().truncate().child(SharedString::from(row.label.clone())),
+                        )
                         .child(meta_text(row.state)),
                 )
-                .children(
-                    row.timing.clone().map(|timing| {
-                        meta_text(timing).flex_none().font_family(theme::MONO_FONT_FAMILY)
-                    }),
-                ),
+                .children(row.timing.clone().map(|timing| {
+                    meta_text(timing).flex_none().font_family(theme::MONO_FONT_FAMILY)
+                })),
         )
 }
 

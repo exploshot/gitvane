@@ -16,8 +16,8 @@ use crate::model::{
     AgentRunAction, AgentRunsModel, ArtifactRow, ConsoleTab, RunControl, RunRow, Selection,
 };
 use crate::molecules::{
-    LogLine, icon_empty_state, inspector_field_row, inspector_mono_field_row, log_box, stat_card,
-    selectable_tab, timeline_rows,
+    LogLine, icon_empty_state, inspector_field_row, inspector_mono_field_row, log_box,
+    selectable_tab, stat_card, timeline_rows,
 };
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
@@ -63,11 +63,7 @@ fn overview(model: &AgentRunsModel) -> Div {
                 .flex()
                 .flex_wrap()
                 .gap_3()
-                .child(stat_card(
-                    copy::AGENT_RUNS_METRIC_TOKENS,
-                    model.tokens_text(),
-                    palette.text,
-                ))
+                .child(stat_card(copy::AGENT_RUNS_METRIC_TOKENS, model.tokens_text(), palette.text))
                 .child(stat_card(copy::AGENT_RUNS_METRIC_COST, model.cost_text(), palette.text)),
         )
         .child(muted_text(copy::AGENT_RUNS_SELECT_PROMPT))

@@ -2,8 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, badge, button, muted_text, section_title,
-    text_action,
+    ActionHandler, ButtonKind, action_click, badge, button, muted_text, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{

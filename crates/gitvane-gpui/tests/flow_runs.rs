@@ -45,6 +45,7 @@ fn execution(id: &str, flow_id: &str, state: FlowExecutionState) -> FlowExecutio
     )
     .expect("execution");
     execution.id = id.to_owned();
+    execution.flow_id = flow_id.to_owned();
     execution.state = state;
     execution.updated_at_ms = TWO_MINUTES_MS;
     execution

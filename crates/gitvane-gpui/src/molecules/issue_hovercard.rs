@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, HoverHandler, action_button, avatar, badge, muted_text, status_dot};
+use crate::atoms::{BadgeTone, action_button, avatar, badge, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR};
 use crate::model::{CardValue, CardView, initials};
@@ -47,10 +47,10 @@ pub fn card_sections(card: &CardView) -> Div {
     )
 }
 
-pub fn issue_hovercard(card: &CardView, on_hover: HoverHandler) -> impl IntoElement + use<> {
+pub fn issue_hovercard(card: &CardView) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let web_url = card.web_url.clone();
-    hovercard_frame(ISSUE_CARD_SELECTOR, on_hover)
+    hovercard_frame(ISSUE_CARD_SELECTOR)
         .child(hovercard_header().child(card.heading.clone()))
         .child(
             div()

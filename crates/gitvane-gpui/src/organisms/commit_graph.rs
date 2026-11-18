@@ -130,11 +130,15 @@ fn card_panel(
         on_copy: handlers.on_copy,
         on_issue: handlers.on_issue,
         on_issue_hover: handlers.on_issue_hover,
-        on_hover: Box::new(move |hovered, window, cx| {
-            hover(&sha, *hovered, window.mouse_position(), cx)
-        }),
     });
-    Some(hovercard_host(panel.into_any_element(), theme::COMMIT_CARD_WIDTH_PX, props.card_anchor))
+    let on_hover: HoverHandler =
+        Box::new(move |hovered, window, cx| hover(&sha, *hovered, window.mouse_position(), cx));
+    Some(hovercard_host(
+        panel.into_any_element(),
+        theme::COMMIT_CARD_WIDTH_PX,
+        props.card_anchor,
+        on_hover,
+    ))
 }
 
 fn commit_item(
@@ -151,6 +155,8 @@ fn commit_item(
     let focus = Rc::clone(handlers.on_focus);
     let card = card_panel(props, &view, handlers);
     let card_hover = Rc::clone(handlers.on_card);
+    let card_move = Rc::clone(handlers.on_card);
+    let move_sha = view.sha.clone();
     let (select_sha, overflow_sha, context_sha, hover_sha, focus_sha) =
         (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
     let select_parents = view.parents.clone();
@@ -183,6 +189,7 @@ fn commit_item(
                 focus(&focus_sha, *hovered, cx);
                 card_hover(&focus_sha, *hovered, window.mouse_position(), cx)
             }),
+            moved: Box::new(move |event, _, cx| card_move(&move_sha, true, event.position, cx)),
             context: Box::new(move |event, _, cx| request(&context_sha, event.position, cx)),
             reorder: Box::new(move |drag, _, cx| reorder(&drag.sha, &target_sha, cx)),
             branch_drop: handlers.branch_drop.clone(),
@@ -200,8 +207,8 @@ fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferre
     let key = card.key.to_owned();
     let on_hover: HoverHandler =
         Box::new(move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx));
-    let panel = issue_hovercard(card.body, on_hover).into_any_element();
-    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor)
+    let panel = issue_hovercard(card.body).into_any_element();
+    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor, on_hover)
 }
 
 fn wip_item(

@@ -166,15 +166,14 @@ impl RepositoryView {
         let on_details = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
             opener.update(cx, |this, cx| this.open_dependency_detail(&name, cx))
         };
-        let panel = dependency_hovercard(
-            card,
-            self.dependency_card.pinned(),
+        let panel = dependency_hovercard(card, self.dependency_card.pinned(), on_close, on_details)
+            .into_any_element();
+        Some(hovercard_host(
+            panel,
+            theme::COMMIT_CARD_WIDTH_PX,
+            self.dependency_card.anchor(),
             on_hover,
-            on_close,
-            on_details,
-        )
-        .into_any_element();
-        Some(hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, self.dependency_card.anchor()))
+        ))
     }
 
     fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {

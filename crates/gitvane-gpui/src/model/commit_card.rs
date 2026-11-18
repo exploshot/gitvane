@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use gpui::{Keystroke, Pixels, Point, SharedString};
 use shared_types::CommitNode;
 
@@ -141,6 +143,7 @@ pub struct CommitCard {
     hovering: Option<String>,
     copied: bool,
     pointer: Point<Pixels>,
+    moved_at: Option<Instant>,
     anchor: Point<Pixels>,
 }
 
@@ -171,6 +174,15 @@ impl CommitCard {
 
     pub fn track_pointer(&mut self, pointer: Point<Pixels>) {
         self.pointer = pointer;
+        self.moved_at = Some(Instant::now());
+    }
+
+    pub fn rest_remaining(&self, timer: CardTimer) -> Option<Duration> {
+        if !timer.show {
+            return None;
+        }
+        let rested = self.moved_at?.elapsed();
+        Duration::from_millis(timer.delay_ms).checked_sub(rested).filter(|left| !left.is_zero())
     }
 
     pub fn mark_copied(&mut self) {

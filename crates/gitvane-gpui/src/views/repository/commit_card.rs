@@ -94,14 +94,29 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(Duration::from_millis(timer.delay_ms)).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                slot(view).settle(timer, sha);
-                cx.notify();
-            });
+            let mut wait = Duration::from_millis(timer.delay_ms);
+            loop {
+                cx.background_executor().timer(wait).await;
+                let Some(view) = this.upgrade() else {
+                    return;
+                };
+                let rest = view.update(cx, |view, cx| {
+                    let card = slot(view);
+                    if !card.confirms(timer) {
+                        return None;
+                    }
+                    let rest = card.rest_remaining(timer);
+                    if rest.is_none() {
+                        card.settle(timer, sha.clone());
+                        cx.notify();
+                    }
+                    rest
+                });
+                match rest {
+                    Some(left) => wait = left,
+                    None => return,
+                }
+            }
         })
         .detach();
     }

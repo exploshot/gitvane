@@ -9,8 +9,8 @@ use gpui::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, icon_sized, lane_canvas,
-    pressable, ref_chip, ref_count_pill, text_tooltip,
+    ClickHandler, HoverHandler, IconName, IconSize, MouseDownHandler, MoveHandler, icon_sized,
+    lane_canvas, pressable, ref_chip, ref_count_pill, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -34,6 +34,7 @@ pub struct CommitRowHandlers {
     pub hover: HoverHandler,
     pub context: MouseDownHandler,
     pub focus: HoverHandler,
+    pub moved: MoveHandler,
     pub reorder: DropHandler<CommitDrag>,
     pub branch_drop: BranchDropWiring,
     pub issue: IssueOpen,
@@ -196,6 +197,7 @@ pub fn commit_row(
             ));
     let select = handlers.select;
     let focus = handlers.focus;
+    let moved = handlers.moved;
     let drag_label = SharedString::from(drag_line(reorder));
     graph_row_states(
         pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
@@ -207,6 +209,7 @@ pub fn commit_row(
     )
     .h_full()
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
+    .on_mouse_move(move |event, window, cx| moved(event, window, cx))
     .on_drag(CommitDrag { sha: view.sha.clone() }, move |_, _, _, cx| {
         cx.new(|_| DragPreview { label: drag_label.clone() })
     })

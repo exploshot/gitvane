@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, HoverHandler, IconButtonKind, IconName, badge, compact_button, icon, icon_button,
-    muted_text, text_tooltip,
+    BadgeTone, IconButtonKind, IconName, badge, compact_button, icon, icon_button, muted_text,
+    text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -67,7 +67,6 @@ pub fn dependency_entry(row: &DependencyDetailRowView) -> Div {
 pub fn dependency_hovercard(
     view: &DependencyCardView,
     pinned: bool,
-    on_hover: HoverHandler,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_details: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -92,7 +91,7 @@ pub fn dependency_hovercard(
                 on_close,
             ),
         );
-    hovercard_frame(DEPENDENCY_CARD_SELECTOR, on_hover).child(header).child(
+    hovercard_frame(DEPENDENCY_CARD_SELECTOR).child(header).child(
         div()
             .flex()
             .flex_col()

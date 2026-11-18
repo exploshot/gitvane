@@ -7,8 +7,8 @@ use gpui::{
     Window, anchored, canvas, deferred, div, point, px,
 };
 
-use crate::atoms::{SurfaceVariant, opaque_surface};
-use crate::element_ids::{KEY_DOWN, KEY_ESCAPE, KEY_UP};
+use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
+use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ESCAPE, KEY_UP};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,19 +78,28 @@ pub fn open_on_arrows(
     })
 }
 
-pub fn hovercard_host(panel: AnyElement, width_px: f32, pointer: Point<Pixels>) -> Deferred {
-    floating(
-        panel,
-        Placement {
-            anchor: Anchor::TopLeft,
-            position: Some(pointer),
-            offset_y_px: 0.0,
-            inset_px: theme::COMMIT_CARD_GAP_PX,
-            fit: Fit::Switch,
-        },
-        width_px,
-        SurfaceVariant::Island,
+pub fn hovercard_host(
+    panel: AnyElement,
+    width_px: f32,
+    pointer: Point<Pixels>,
+    on_hover: HoverHandler,
+) -> Deferred {
+    deferred(
+        anchored().anchor(Anchor::TopLeft).position(pointer).child(
+            div()
+                .id(HOVERCARD_BRIDGE_ID)
+                .occlude()
+                .pt(px(theme::HOVERCARD_OFFSET_Y_PX))
+                .pl(px(theme::HOVERCARD_OFFSET_X_PX))
+                .pr(px(theme::COMMIT_CARD_GAP_PX))
+                .pb(px(theme::COMMIT_CARD_GAP_PX))
+                .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
+                .child(
+                    opaque_surface(SurfaceVariant::Island).occlude().w(px(width_px)).child(panel),
+                ),
+        ),
     )
+    .with_priority(1)
 }
 
 pub fn dropdown_host(

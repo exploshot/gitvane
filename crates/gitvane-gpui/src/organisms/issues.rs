@@ -126,16 +126,14 @@ fn issue_table(
                 let panel = card.filter(|card| card.index == index).map(|card| {
                     let hover = Rc::clone(on_hover);
                     let key = entry.hover_key.clone();
-                    let content = issue_hovercard(
-                        &CardView::tracker(card.view, card.issue),
-                        Box::new(move |hovered, window, cx| {
-                            hover(&key, *hovered, window.mouse_position(), cx)
-                        }),
-                    );
+                    let content = issue_hovercard(&CardView::tracker(card.view, card.issue));
                     hovercard_host(
                         content.into_any_element(),
                         theme::COMMIT_CARD_WIDTH_PX,
                         card.anchor,
+                        Box::new(move |hovered, window, cx| {
+                            hover(&key, *hovered, window.mouse_position(), cx)
+                        }),
                     )
                 });
                 div().child(row).children(panel)

@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, MouseDownEvent, SharedString, Stateful, Window,
-    rgb,
+    App, ClickEvent, Div, ElementId, FocusHandle, MouseDownEvent, MouseMoveEvent, SharedString,
+    Stateful, Window, rgb,
 };
 
 use crate::theme;
@@ -13,6 +13,7 @@ use crate::theme;
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+pub type MoveHandler = Box<dyn Fn(&MouseMoveEvent, &mut Window, &mut App)>;
 pub type ActionHandler<A> = Rc<dyn Fn(A, &mut App)>;
 
 pub fn pressable(

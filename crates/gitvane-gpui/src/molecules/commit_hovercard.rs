@@ -2,7 +2,7 @@ use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, HoverHandler, IconName, avatar, badge, icon, pressable, ref_chip};
+use crate::atoms::{BadgeTone, IconName, avatar, badge, icon, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{
     COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_ISSUE_COPY_SELECTOR,
@@ -25,7 +25,6 @@ pub struct CommitHovercard<'a> {
     pub on_copy: &'a HashAction,
     pub on_issue: &'a IssueOpen,
     pub on_issue_hover: &'a IssueHover,
-    pub on_hover: HoverHandler,
 }
 
 fn field(label: &'static str) -> Div {
@@ -153,16 +152,8 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
 }
 
 pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
-    let CommitHovercard {
-        card,
-        pinned,
-        copied,
-        issue_binding,
-        on_copy,
-        on_issue,
-        on_issue_hover,
-        on_hover,
-    } = props;
+    let CommitHovercard { card, pinned, copied, issue_binding, on_copy, on_issue, on_issue_hover } =
+        props;
     let palette = theme::palette();
     let header = hovercard_header()
         .flex()
@@ -228,7 +219,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
                 .children(refs(card, on_copy)),
         )
         .children(status);
-    hovercard_frame(COMMIT_CARD_ID, on_hover).child(
+    hovercard_frame(COMMIT_CARD_ID).child(
         div().debug_selector(|| COMMIT_CARD_ROOT_SELECTOR.to_owned()).child(header).child(content),
     )
 }

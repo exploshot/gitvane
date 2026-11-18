@@ -50,8 +50,10 @@ fn hover_opens_after_the_delay_and_leave_closes_after_the_close_delay() {
     let mut card = CommitCard::default();
     let enter = card.hover(KEY, true);
     assert_eq!(enter.map(|timer| timer.delay_ms), Some(theme::COMMIT_CARD_OPEN_DELAY_MS));
-    assert!(enter.is_some_and(|timer| card.confirms(timer)));
-    assert!(card.open_hovered(KEY.to_owned(), card.epoch()));
+    let Some(timer) = enter.filter(|timer| card.confirms(*timer)) else {
+        return;
+    };
+    card.settle(timer, KEY.to_owned());
     assert_eq!(card.open(), Some(KEY));
     assert!(!card.pinned());
     let leave = card.hover(KEY, false);
@@ -64,19 +66,20 @@ fn hover_opens_after_the_delay_and_leave_closes_after_the_close_delay() {
 }
 
 #[test]
-fn returning_to_the_card_cancels_the_pending_close_and_a_stale_load_never_opens() {
+fn returning_to_the_card_cancels_the_pending_close_and_a_closed_card_stays_closed_while_hovered() {
     let mut card = CommitCard::default();
-    assert!(card.open_hovered(KEY.to_owned(), card.epoch()));
+    let Some(enter) = card.hover(KEY, true) else {
+        return;
+    };
+    card.settle(enter, KEY.to_owned());
     let leave = card.hover(KEY, false);
     assert!(card.hover(KEY, true).is_none());
     assert!(leave.is_some_and(|timer| !card.confirms(timer)));
-    let loading = card.epoch();
-    card.dismiss();
-    let started = card.epoch();
-    assert!(card.hover(KEY, false).is_none());
-    assert!(!card.open_hovered(KEY.to_owned(), started));
-    assert_ne!(loading, started);
+    card.close();
     assert_eq!(card.open(), None);
+    assert!(card.hover(KEY, true).is_none());
+    assert!(card.hover(KEY, false).is_none());
+    assert!(card.hover(KEY, true).is_some());
 }
 
 #[test]

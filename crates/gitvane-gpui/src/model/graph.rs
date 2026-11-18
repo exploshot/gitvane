@@ -302,7 +302,10 @@ impl GraphModel {
     pub fn set_refs(&mut self, branches: &[BranchRef]) -> ViewReconcile {
         self.refs.clear();
         for branch in branches {
-            self.refs.entry(branch.target_sha.clone()).or_default().push(GraphRefView::of(branch));
+            self.refs
+                .entry(branch.target_sha.clone())
+                .or_default()
+                .push(GraphRefView::of(branch, branches));
         }
         self.match_count.take();
         self.reconcile(branches)

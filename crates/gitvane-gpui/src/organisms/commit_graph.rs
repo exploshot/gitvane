@@ -22,7 +22,8 @@ use crate::molecules::{
     BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
     ContextRequest, HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers,
     UncommittedRowState, commit_hovercard, commit_row, empty_state, graph_column_header,
-    hovercard_host, issue_hovercard, issue_hovercard_loading, ref_menu_row, searched_empty_state, uncommitted_row,
+    hovercard_host, issue_hovercard, issue_hovercard_loading, ref_menu_row, searched_empty_state,
+    uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;

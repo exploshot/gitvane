@@ -8,7 +8,8 @@ use chrono::{DateTime, FixedOffset};
 use shared_errors::{Error, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
 use shared_types::{
-    BranchRef, CommitNode, CommitRange, GraphCursor, GraphPage, Signature, Worktree,
+    BranchRef, CommitNode, CommitRange, GraphCursor, GraphPage, GraphSeedFilter, Signature,
+    Worktree,
 };
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 use workspace_runtime::history_reveal::page_from_range;
@@ -16,8 +17,8 @@ use workspace_runtime::history_reveal::page_from_range;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
-    CommitPin, GraphHover, GraphRefView, LoadGate, WorktreeReadout, WorktreeRowView, pass_through,
-    short_oid,
+    GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout, WorktreeRowView,
+    pass_through, short_oid,
 };
 use crate::theme;
 
@@ -142,6 +143,7 @@ pub struct PageRequest {
     pub cursor: Option<GraphCursor>,
     pub limit: u32,
     pub pinned_sha: Option<String>,
+    pub seed_filter: Option<GraphSeedFilter>,
 }
 
 #[derive(Debug)]
@@ -167,9 +169,10 @@ impl Staged {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PinReconcile {
+pub struct ViewReconcile {
     pub moved: bool,
     pub cleared: bool,
+    pub filter_dropped: bool,
 }
 
 #[derive(Debug, Default)]
@@ -182,6 +185,8 @@ pub struct GraphModel {
     refs: HashMap<String, Vec<GraphRefView>>,
     pinned_ref: Option<String>,
     pinned_sha: Option<String>,
+    hidden_refs: Vec<String>,
+    solo_ref: Option<String>,
     wip: Vec<WorktreeRowView>,
     worktree_heads: HashMap<String, Vec<String>>,
     gate: LoadGate,
@@ -294,16 +299,16 @@ impl GraphModel {
         self.len() + self.slots("").len()
     }
 
-    pub fn set_refs(&mut self, branches: &[BranchRef]) -> PinReconcile {
+    pub fn set_refs(&mut self, branches: &[BranchRef]) -> ViewReconcile {
         self.refs.clear();
         for branch in branches {
             self.refs.entry(branch.target_sha.clone()).or_default().push(GraphRefView::of(branch));
         }
         self.match_count.take();
-        self.reconcile_pin(branches)
+        self.reconcile(branches)
     }
 
-    pub fn reconcile_pin(&mut self, branches: &[BranchRef]) -> PinReconcile {
+    pub fn reconcile(&mut self, branches: &[BranchRef]) -> ViewReconcile {
         let cleared = self
             .pinned_ref
             .as_ref()
@@ -311,7 +316,8 @@ impl GraphModel {
         if cleared {
             self.pinned_ref = None;
         }
-        PinReconcile { moved: self.resolve_pin(branches), cleared }
+        let filter_dropped = self.reconcile_filter(branches);
+        ViewReconcile { moved: self.resolve_pin(branches), cleared, filter_dropped }
     }
 
     pub fn pin(&mut self, pinned_ref: Option<String>, branches: &[BranchRef]) -> bool {
@@ -327,12 +333,66 @@ impl GraphModel {
         self.pinned_sha.as_deref()
     }
 
-    pub fn commit_pin(&self, sha: &str) -> CommitPin {
-        match self.refs.get(sha).and_then(|refs| refs.first()) {
-            None => CommitPin::Unavailable,
-            Some(primary) if self.pinned_ref() == Some(primary.id.as_str()) => CommitPin::Held,
-            Some(primary) => CommitPin::Offered(primary.id.clone()),
+    pub fn primary_ref(&self, sha: &str) -> Option<PrimaryRef> {
+        self.refs
+            .get(sha)
+            .and_then(|refs| refs.first())
+            .map(|primary| PrimaryRef { view: self.ref_view(&primary.id), id: primary.id.clone() })
+    }
+
+    pub fn ref_view(&self, name: &str) -> RefView {
+        RefView {
+            pinned: self.pinned_ref() == Some(name),
+            hidden: self.hidden_refs.iter().any(|hidden| hidden == name),
+            solo: self.solo_ref.as_deref() == Some(name),
         }
+    }
+
+    pub fn seed_filter(&self) -> Option<GraphSeedFilter> {
+        (!self.hidden_refs.is_empty() || self.solo_ref.is_some()).then(|| GraphSeedFilter {
+            hidden_refs: self.hidden_refs.clone(),
+            solo_ref: self.solo_ref.clone(),
+        })
+    }
+
+    pub fn set_seed_filter(&mut self, filter: Option<GraphSeedFilter>) -> bool {
+        let before = self.seed_filter();
+        self.hidden_refs.clear();
+        self.solo_ref = None;
+        if let Some(filter) = filter {
+            self.hidden_refs = filter.hidden_refs;
+            self.hidden_refs.sort();
+            self.hidden_refs.dedup();
+            self.solo_ref = filter.solo_ref;
+        }
+        before != self.seed_filter()
+    }
+
+    pub fn toggle_hidden(&mut self, name: &str) {
+        match self.hidden_refs.iter().position(|hidden| hidden == name) {
+            Some(index) => {
+                self.hidden_refs.remove(index);
+            }
+            None => {
+                self.hidden_refs.push(name.to_owned());
+                self.hidden_refs.sort();
+            }
+        }
+        self.solo_ref = None;
+    }
+
+    pub fn toggle_solo(&mut self, name: &str) {
+        self.solo_ref = (self.solo_ref.as_deref() != Some(name)).then(|| name.to_owned());
+    }
+
+    fn reconcile_filter(&mut self, branches: &[BranchRef]) -> bool {
+        let before = self.seed_filter();
+        let exists = |name: &str| branches.iter().any(|branch| branch.full_name == name);
+        self.hidden_refs.retain(|hidden| exists(hidden));
+        if self.solo_ref.as_deref().is_some_and(|solo| !exists(solo)) {
+            self.solo_ref = None;
+        }
+        before != self.seed_filter()
     }
 
     fn resolve_pin(&mut self, branches: &[BranchRef]) -> bool {
@@ -428,6 +488,7 @@ impl GraphModel {
             cursor,
             limit: remaining.min(DEFAULT_GRAPH_PAGE_SIZE),
             pinned_sha: self.pinned_sha.clone(),
+            seed_filter: self.seed_filter(),
         }))
     }
 
@@ -463,6 +524,7 @@ impl GraphModel {
             cursor: Some(cursor),
             limit,
             pinned_sha: self.pinned_sha.clone(),
+            seed_filter: self.seed_filter(),
         }))
     }
 

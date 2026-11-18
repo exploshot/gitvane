@@ -696,6 +696,27 @@ impl DiffModel {
         None
     }
 
+    fn hunk_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row, DiffRow::Hunk { .. }))
+            .map(|(index, _)| index)
+    }
+
+    pub fn hunk_step(&self, top: usize, forward: bool) -> Option<usize> {
+        let mut rows = self.hunk_rows();
+        if forward { rows.find(|row| *row > top) } else { rows.take_while(|row| *row < top).last() }
+    }
+
+    pub fn hunk_position(&self, top: usize) -> Option<(usize, usize)> {
+        let total = self.hunk_rows().count();
+        if total == 0 {
+            return None;
+        }
+        Some((self.hunk_rows().take_while(|row| *row <= top).count().max(1), total))
+    }
+
     pub fn locate_file(&self, title: &str) -> FileLocation {
         let row = self
             .rows

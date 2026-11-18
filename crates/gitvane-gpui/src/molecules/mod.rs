@@ -27,6 +27,7 @@ mod head_chip;
 mod hovercard_frame;
 mod hunk_actions;
 mod hunk_header;
+mod hunk_stepper;
 mod image_compare;
 mod insight_charts;
 mod inspection_row;
@@ -99,6 +100,7 @@ pub use head_chip::head_chip;
 pub use hovercard_frame::{hovercard_frame, hovercard_header};
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::{hunk_band, hunk_header};
+pub use hunk_stepper::{HunkStep, HunkStepper, hunk_stepper};
 pub use image_compare::image_compare;
 pub use insight_charts::{
     InsightsHandler, bar_chart, churn_legend, churn_segments, commit_lines, heat_calendar,

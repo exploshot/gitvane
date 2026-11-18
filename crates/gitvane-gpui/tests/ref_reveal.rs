@@ -327,7 +327,7 @@ fn index_position(
 ) -> u64 {
     let read = |operation| session.read(repository.to_path_buf(), operation);
     tokio.block_on(async {
-        let snapshot = open_index(&read).await.expect("index snapshot");
+        let snapshot = open_index(&read, None).await.expect("index snapshot");
         for _ in 0..READY_POLLS {
             let position = read(ReadOperation::CommitPosition {
                 snapshot: snapshot.clone(),
@@ -564,7 +564,7 @@ fn a_reveal_against_a_cold_or_stale_index_answers_without_a_store_error() {
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
     for known in [None, Some(STALE_SNAPSHOT.to_owned())] {
         let (sha, outcome) = tokio
-            .block_on(runtime.reveal_commit(canonical.clone(), target.clone(), known, None))
+            .block_on(runtime.reveal_commit(canonical.clone(), target.clone(), known, None, None))
             .expect("a cold or stale index is not an error");
         assert_eq!(sha, target);
         assert!(matches!(outcome, RevealOutcome::Window(_)));

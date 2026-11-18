@@ -78,7 +78,9 @@ impl RepositoryView {
         let query = self.insights.query(today);
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let reading = retry_superseded(move || runtime.activity(path.clone(), query.clone()));
+        let filter = self.graph.seed_filter();
+        let reading =
+            retry_superseded(move || runtime.activity(path.clone(), query.clone(), filter.clone()));
         self.start_insights_job(cx);
         let job = self.insights.job_cell();
         let messages = self.messages.clone();

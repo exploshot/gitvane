@@ -10,6 +10,12 @@ pub const DIFF_LAYOUT_UNIFIED: &str = "Unified";
 pub const DIFF_LAYOUT_SPLIT: &str = "Split";
 pub const DIFF_FOCUS: &str = "Expand diff";
 pub const DIFF_CLOSE: &str = "Close diff";
+pub const HUNK_PREVIOUS: &str = "Prev hunk";
+pub const HUNK_NEXT: &str = "Next hunk";
+
+pub fn hunk_position(position: usize, total: usize) -> String {
+    format!("Hunk {position} of {total}")
+}
 pub const PANE_LAYOUT_LOAD_FAILED: &str = "Could not restore the saved diff pane layout";
 pub const PANE_LAYOUT_SAVE_FAILED: &str = "Could not save the diff pane layout";
 pub const DIFF_RESTORE: &str = "Restore graph";

@@ -247,6 +247,10 @@ name = "dependency_insights"
 path = "tests/dependency_insights.rs"
 
 [[test]]
+name = "diff_hunk_step"
+path = "tests/diff_hunk_step.rs"
+
+[[test]]
 name = "diff_close"
 path = "tests/diff_close.rs"
 
@@ -325,3 +329,7 @@ path = "tests/issue_pill.rs"
 [[test]]
 name = "provider_card"
 path = "tests/provider_card.rs"
+
+[[test]]
+name = "graph_seed_filter"
+path = "tests/graph_seed_filter.rs"

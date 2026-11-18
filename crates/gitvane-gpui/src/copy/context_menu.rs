@@ -1,4 +1,14 @@
 pub const MENU_SELECT_COMMIT: &str = "Select commit";
+pub const MENU_DELETE_REMOTE_BRANCH: &str = "Delete remote branch";
+pub const MENU_REASON_REMOTE_DELETE: &str =
+    "This remote branch cannot be deleted: its remote, name or tip is unknown.";
+pub const JOB_DELETING_REMOTE_BRANCH: &str = "Deleting remote branch";
+pub const REMOTE_DELETE_FAILED: &str = "Could not delete the remote branch";
+pub const CONFIRM_WARNING_DELETE_REMOTE_BRANCH: &str = "The branch is deleted on the remote for everyone; commits only it holds can become unreachable.";
+
+pub fn remote_branch_deleted(remote: &str, branch: &str) -> String {
+    format!("Deleted {branch} on {remote}")
+}
 pub const MENU_REBASE_FROM_HERE: &str = "Rebase interactively from here\u{2026}";
 pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory";
 pub const MENU_APPLY_PATCH: &str = "Apply patch";
@@ -63,8 +73,13 @@ pub const CONTEXT_INSPECT_FAILED: &str = "Could not check the commit";
 pub const CONTEXT_REBASE_CHECK_FAILED: &str = "Could not check whether the rebase can run";
 pub const MENU_PIN_TO_LEFT: &str = "Pin to left";
 pub const MENU_UNPIN_FROM_LEFT: &str = "Unpin from left";
+pub const MENU_HIDE_REF: &str = "Hide";
+pub const MENU_SHOW_REF: &str = "Show in graph";
+pub const MENU_SOLO_REF: &str = "Solo";
+pub const MENU_UNSOLO_REF: &str = "Stop showing only this branch";
 pub const MENU_REASON_NO_REF: &str = "Needs a branch or tag on this commit";
-pub const PINNED_REF_LOAD_FAILED: &str = "Could not restore the pinned graph reference";
+pub const GRAPH_VIEW_LOAD_FAILED: &str = "Could not restore the graph pin and filter";
+pub const GRAPH_FILTER_SAVE_FAILED: &str = "Could not save the graph filter";
 pub const PINNED_REF_SAVE_FAILED: &str = "Could not save the pinned graph reference";
 pub const MENU_REASON_NO_UPSTREAM: &str = "Needs an upstream branch";
 pub const MENU_REASON_SUBMODULES_LOADING: &str = "The repository is still loading";

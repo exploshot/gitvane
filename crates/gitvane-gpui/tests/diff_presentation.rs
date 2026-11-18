@@ -12,7 +12,7 @@ use gitvane_gpui::model::{
 };
 use gitvane_gpui::molecules::GapAction;
 use gitvane_gpui::organisms::{
-    CloseAction, DiffViewer, FocusAction, LayoutAction, LineAction, diff_viewer,
+    CloseAction, DiffViewer, FocusAction, HunkStepAction, LayoutAction, LineAction, diff_viewer,
 };
 use gitvane_gpui::theme;
 use gpui::{
@@ -271,6 +271,7 @@ struct DiffHost {
 
 impl Render for DiffHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let hunk_step: HunkStepAction = Rc::new(|_, _| {});
         let props = DiffViewer {
             model: &self.model,
             scroll: &self.scroll,
@@ -283,6 +284,7 @@ impl Render for DiffHost {
             on_edit: None,
             on_context: &self.context,
             on_less_all: &self.focus,
+            on_hunk_step: &hunk_step,
             dependencies: None,
             agent_markers: None,
         };

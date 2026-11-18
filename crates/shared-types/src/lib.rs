@@ -1341,6 +1341,7 @@ pub struct WorktreeViewPatch {
 
 const LAYOUT_PATCH_FIELD: &str = "layout";
 const PINNED_REF_PATCH_FIELD: &str = "pinnedRef";
+const GRAPH_SEED_FILTER_PATCH_FIELD: &str = "graphSeedFilter";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1380,6 +1381,21 @@ impl WorktreeViewPatch {
                 serde_json::Value::from(pinned_ref),
             )]),
         }
+    }
+
+    pub fn graph_seed_filter(
+        worktree_path: String,
+        filter: Option<&GraphSeedFilter>,
+    ) -> Result<Self, shared_errors::Error> {
+        let value = serde_json::to_value(filter)
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+        Ok(Self {
+            worktree_path,
+            changes: std::collections::BTreeMap::from([(
+                GRAPH_SEED_FILTER_PATCH_FIELD.to_owned(),
+                value,
+            )]),
+        })
     }
 }
 

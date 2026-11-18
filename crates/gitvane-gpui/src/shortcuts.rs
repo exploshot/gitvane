@@ -36,6 +36,8 @@ actions!(
         ShowAgents,
         ReviewNextFile,
         ReviewPreviousFile,
+        DiffPreviousHunk,
+        DiffNextHunk,
         IssueStartWork,
         IssueOpenInProvider
     ]
@@ -65,6 +67,8 @@ pub const SHOW_PULL_REQUESTS_ID: &str = "navigation-show-pull-requests";
 pub const SHOW_AGENTS_ID: &str = "navigation-show-agents";
 pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
 pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
+pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
+pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const ISSUE_START_WORK_ID: &str = "issues-start-work";
 pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 
@@ -252,7 +256,7 @@ static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 static ISSUE_START_WORK_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "s")];
 static ISSUE_OPEN_ALIASES: [Chord; 1] = [Chord::fixed(false, false, true, "o")];
 
-static SPECS: [ShortcutSpec; 26] = [
+static SPECS: [ShortcutSpec; 28] = [
     spec(
         OPEN_COMMAND_PALETTE_ID,
         copy::SHORTCUT_GROUP_NAVIGATION,
@@ -468,6 +472,24 @@ static SPECS: [ShortcutSpec; 26] = [
         &NO_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
         action_of::<ReviewPreviousFile>,
+    ),
+    spec(
+        DIFF_PREVIOUS_HUNK_ID,
+        copy::SHORTCUT_GROUP_DIFF,
+        copy::SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL,
+        Chord::fixed(false, true, false, "["),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<DiffPreviousHunk>,
+    ),
+    spec(
+        DIFF_NEXT_HUNK_ID,
+        copy::SHORTCUT_GROUP_DIFF,
+        copy::SHORTCUT_DIFF_NEXT_HUNK_LABEL,
+        Chord::fixed(false, true, false, "]"),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<DiffNextHunk>,
     ),
     spec(
         ISSUE_START_WORK_ID,

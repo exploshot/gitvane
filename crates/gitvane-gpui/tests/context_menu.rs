@@ -4,7 +4,8 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     BranchContext, BranchWorktree, CommandKind, ContextCommand, ContextEffect, ContextMenu,
     ContextTarget, HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan,
-    OperationRefusal, PrimaryRef, RefView, RepositoryData, effect, items,
+    OperationRefusal, PrimaryRef, RefView, RepositoryData, ReviewLookup, ReviewTarget, TipCommit,
+    effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -18,8 +19,8 @@ use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const EXPECTED_BRANCH_ITEMS: usize = 23;
-const EXPECTED_REMOTE_ITEMS: usize = 16;
+const EXPECTED_BRANCH_ITEMS: usize = 29;
+const EXPECTED_REMOTE_ITEMS: usize = 22;
 const EXPECTED_COMMIT_ITEMS: usize = 24;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
@@ -98,10 +99,38 @@ fn feature() -> ContextTarget {
         BranchContext {
             rebase: Inspection::Ready(RebaseAvailability::Available),
             upstream: Some(remote_branch()),
-            view: RefView::default(),
-            worktree: None,
+            ..tipped_context()
         },
     )
+}
+
+fn tipped_context() -> BranchContext {
+    let context = BranchContext::inspecting(None, RefView::default());
+    BranchContext {
+        review: ReviewLookup::Open(ReviewTarget {
+            connection_id: "connection".to_owned(),
+            remote_id: "remote".to_owned(),
+            full_path: "owner/repo".to_owned(),
+            number: 7,
+            title: "Feature".to_owned(),
+        }),
+        ..context
+    }
+    .with_tip(Some(TipCommit {
+            parent_labels: vec!["parent-0".to_owned()],
+            summary: String::new(),
+            body: None,
+            inspection: Inspection::Ready(ContextTargetState {
+                rewrite_reachable: true,
+                interactive_rebase_range: false,
+                replay_blocked: false,
+                has_parent: true,
+                has_older_neighbor: true,
+                branch_merged: None,
+                branch_merge_target: None,
+                branch_checked_out: None,
+            }),
+    }))
 }
 
 fn commit(parents: usize) -> ContextTarget {
@@ -204,7 +233,7 @@ fn checkout_targets_branch_and_remote_names() {
         plan_operation(local),
         MutationOperation::Checkout { request } if request.target == "feature"
     ));
-    let remote = ContextTarget::Remote(remote_branch(), RefView::default());
+    let remote = ContextTarget::Remote(remote_branch(), tipped_context());
     assert_eq!(items(&remote, head).len(), EXPECTED_REMOTE_ITEMS);
     let checkout = effect(&remote, ContextCommand::Checkout, head).expect("remote checkout");
     assert!(matches!(
@@ -306,7 +335,7 @@ fn deleting_a_remote_branch_is_gated_and_confirmed() {
                 target_sha: oid.to_owned(),
                 ..remote_branch()
             },
-            RefView::default(),
+            BranchContext::inspecting(None, RefView::default()),
         )
     };
     let cases = [
@@ -612,7 +641,7 @@ fn branch_rebase_follows_the_engine_availability() {
     let with = |rebase| {
         ContextTarget::Branch(
             branch("feature", false, FEATURE_OID),
-            BranchContext { rebase, upstream: None, view: RefView::default(), worktree: None },
+            BranchContext { rebase, ..BranchContext::inspecting(None, RefView::default()) },
         )
     };
     let reason = |target: &ContextTarget| {

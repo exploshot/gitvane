@@ -117,7 +117,7 @@ impl RepositoryView {
         let opened = resolved.is_ok();
         self.open_context_menu(resolved, position, cx);
         if opened {
-            self.inspect_rebase_target(cx);
+            self.inspect_ref_target(cx);
         }
     }
 

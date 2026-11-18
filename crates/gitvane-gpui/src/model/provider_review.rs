@@ -33,6 +33,14 @@ pub struct ReviewTarget {
     pub title: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ReviewLookup {
+    #[default]
+    Absent,
+    Unavailable,
+    Open(ReviewTarget),
+}
+
 impl ReviewTarget {
     pub fn from_row(row: &PullRequestRowView) -> Self {
         Self {

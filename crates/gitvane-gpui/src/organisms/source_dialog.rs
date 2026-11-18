@@ -3,7 +3,7 @@ use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
 
 use shared_types::remote_connect::RemoteDirectoryEntry;
 
-use crate::atoms::{ActionHandler, FocusRing, action_button, action_click, section_title};
+use crate::atoms::{ActionHandler, ButtonKind, FocusRing, action_click, section_title};
 use crate::copy;
 use crate::element_ids::{
     SOURCE_BACK_ID, SOURCE_BROWSE_ID, SOURCE_CONNECT_ID, SOURCE_DIALOG_CANCEL_ID,
@@ -39,7 +39,7 @@ fn button(
     action: SourceDialogAction,
     on_action: &Handler,
 ) -> Stateful<Div> {
-    action_button(id, label, true, action_click(on_action, action))
+    crate::atoms::button(ButtonKind::Secondary, id, label, true, action_click(on_action, action))
 }
 
 fn list_row(

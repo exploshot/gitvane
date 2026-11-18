@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ClickHandler, action_button, action_click, badge, section_title,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, action_click, badge, button, section_title,
     text_action, text_tooltip, toggle,
 };
 use crate::copy;
@@ -49,7 +49,8 @@ pub fn management_toolbar(
             } else {
                 tab.label().to_owned()
             };
-            action_button(
+            button(
+                ButtonKind::Secondary,
                 management_tab_id(tab.slug()),
                 label,
                 enabled,
@@ -280,7 +281,8 @@ pub fn health_base_picker(
     on_action: &ManagementHandler,
 ) -> Div {
     let open = choices.is_some();
-    let trigger = action_button(
+    let trigger = button(
+        ButtonKind::Secondary,
         MANAGEMENT_HEALTH_BASE_ID,
         label,
         true,
@@ -354,7 +356,8 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
         .children(spec.hint.map(muted_row))
         .child(
             div().flex().justify_end().child(
-                action_button(
+                button(
+                    ButtonKind::Secondary,
                     MANAGEMENT_SUBMIT_ID,
                     spec.submit_label,
                     true,
@@ -416,7 +419,8 @@ pub fn branch_delete_form(form: BranchDeleteForm, on_action: &ManagementHandler)
         ))
         .child(
             div().flex().justify_end().child(
-                action_button(
+                button(
+                    ButtonKind::Secondary,
                     MANAGEMENT_DELETE_SUBMIT_ID,
                     copy::BRANCH_DELETE,
                     true,

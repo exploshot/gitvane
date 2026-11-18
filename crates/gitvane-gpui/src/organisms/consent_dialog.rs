@@ -3,7 +3,7 @@ use gpui::{App, ClipboardItem, Div, SharedString, div, rgb};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::atoms::ClickHandler;
-use crate::atoms::{action_button, muted_text, section_title, text_action};
+use crate::atoms::{ButtonKind, button, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
     CONSENT_APPROVE_ID, CONSENT_ARTIFACT_DIGEST_ID, CONSENT_DECLINE_ID, CONSENT_DIALOG_SELECTOR,
@@ -105,13 +105,15 @@ pub fn consent_dialog(
             div()
                 .flex()
                 .gap_2()
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     CONSENT_APPROVE_ID,
                     copy::CONSENT_APPROVE,
                     approvable,
                     move |event, window, cx| on_approve(event, window, cx),
                 ))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     CONSENT_DECLINE_ID,
                     copy::CONSENT_DECLINE,
                     declinable,

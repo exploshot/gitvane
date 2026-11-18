@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, compact_button, icon_button, muted_text,
-    section_title,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
+    muted_text, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -43,19 +43,22 @@ pub fn dependency_detail_pane(
         .flex()
         .items_center()
         .gap_2()
-        .child(compact_button(
+        .child(button(
+            ButtonKind::Secondary,
             DEPENDENCY_REFRESH_ID,
             copy::DEPENDENCY_REFRESH,
             true,
             action_click(on_action, DependencyAction::Refresh),
         ))
-        .child(compact_button(
+        .child(button(
+            ButtonKind::Secondary,
             DEPENDENCY_SCAN_ID,
             copy::DEPENDENCY_SCAN,
             view.online,
             action_click(on_action, DependencyAction::Scan),
         ))
-        .child(compact_button(
+        .child(button(
+            ButtonKind::Secondary,
             DEPENDENCY_SYNC_ID,
             copy::DEPENDENCY_SYNC,
             view.online,

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Window, div, px, rgb};
 
-use crate::atoms::{BadgeTone, action_button, badge, search_field, section_title};
+use crate::atoms::{BadgeTone, ButtonKind, badge, button, search_field, section_title};
 use crate::copy;
 use crate::element_ids::{
     SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_FILTER_ID,
@@ -76,8 +76,14 @@ pub fn shortcuts_modal(
                 .justify_between()
                 .child(div().child(copy::SHORTCUTS_TITLE))
                 .child(
-                    action_button(SHORTCUTS_CLOSE_ID, copy::SHORTCUTS_CLOSE, true, close)
-                        .debug_selector(|| SHORTCUTS_CLOSE_SELECTOR.to_owned()),
+                    button(
+                        ButtonKind::Secondary,
+                        SHORTCUTS_CLOSE_ID,
+                        copy::SHORTCUTS_CLOSE,
+                        true,
+                        close,
+                    )
+                    .debug_selector(|| SHORTCUTS_CLOSE_SELECTOR.to_owned()),
                 ),
         )
         .child(div().debug_selector(|| SHORTCUTS_FILTER_SELECTOR.to_owned()).child(search_field(

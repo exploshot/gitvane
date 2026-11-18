@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, action_button, avatar, badge, muted_text, status_dot};
+use crate::atoms::{BadgeTone, ButtonKind, avatar, badge, button, muted_text, status_dot};
 use crate::copy;
 use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR};
 use crate::model::{CardValue, CardView, initials};
@@ -74,7 +74,8 @@ pub fn issue_hovercard(card: &CardView) -> impl IntoElement + use<> {
                 }))
                 .child(card_sections(card))
                 .children(web_url.map(|url| {
-                    action_button(
+                    button(
+                        ButtonKind::Secondary,
                         ISSUE_CARD_OPEN_ID,
                         copy::PROVIDER_CARD_OPEN,
                         true,

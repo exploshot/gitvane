@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, rgb};
 
-use crate::atoms::{ActionHandler, action_button, action_click, muted_text, section_title};
+use crate::atoms::{ActionHandler, ButtonKind, action_click, button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{CI_PANEL_SELECTOR, CI_REFRESH_ID};
 use crate::model::{CiInsightsBody, CiReadyView, RepositoryPullRequestsAction};
@@ -41,7 +41,8 @@ pub fn ci_insights_panel(
                 .items_center()
                 .justify_between()
                 .child(section_title(copy::CI_TITLE))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     CI_REFRESH_ID,
                     copy::CI_REFRESH,
                     !matches!(body, CiInsightsBody::Loading),

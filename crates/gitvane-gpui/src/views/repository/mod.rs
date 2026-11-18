@@ -22,8 +22,8 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, FilterTrailer, FocusRing, IconButtonKind, IconName,
-    SurfaceVariant, action_button, counted_search_field, edited_filter, edited_query, edited_text,
+    ActionHandler, ButtonKind, ClickHandler, FilterTrailer, FocusRing, IconButtonKind, IconName,
+    SurfaceVariant, button, counted_search_field, edited_filter, edited_query, edited_text,
     icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter,
     split_pane_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
@@ -3304,7 +3304,8 @@ impl RepositoryView {
             cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_history_menu(cx)),
         );
         let compare = self.compare_order().map(|_| {
-            action_button(
+            button(
+                ButtonKind::Secondary,
                 HISTORY_COMPARE_ID,
                 copy::COMPARE_ACTION,
                 true,

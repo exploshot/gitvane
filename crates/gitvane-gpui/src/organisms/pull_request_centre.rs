@@ -2,7 +2,7 @@ use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, MouseDownEvent, ScrollHandle, Window, div, px, rgb};
 
-use crate::atoms::{ClickHandler, action_button, count_badge, muted_text, search_field};
+use crate::atoms::{ButtonKind, ClickHandler, button, count_badge, muted_text, search_field};
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID,
@@ -49,7 +49,8 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
         .gap_2()
         .children(view.chips.iter().enumerate().map(|(index, chip)| {
             let handler = on_chip(chip.target);
-            action_button(
+            button(
+                ButtonKind::Secondary,
                 pull_request_filter_chip_id(index),
                 copy::pr_filter_chip(&chip.label),
                 true,
@@ -86,7 +87,8 @@ fn list(
         return empty_state(copy::PR_SEARCH_EMPTY, None, PR_EMPTY_SELECTOR).into_any_element();
     }
     if view.filter != DashboardPullRequestFilter::All {
-        return action_button(
+        return button(
+            ButtonKind::Secondary,
             PR_SHOW_ALL_ID,
             copy::PR_SHOW_ALL,
             true,
@@ -126,9 +128,13 @@ fn filters_control(
         .flex()
         .items_center()
         .gap_1()
-        .child(action_button(PR_FILTERS_ID, copy::PR_FILTERS, true, move |event, window, cx| {
-            on_filters(event, window, cx)
-        }))
+        .child(button(
+            ButtonKind::Secondary,
+            PR_FILTERS_ID,
+            copy::PR_FILTERS,
+            true,
+            move |event, window, cx| on_filters(event, window, cx),
+        ))
         .children((active > 0).then(|| count_badge(active.to_string())));
     dropdown_host(trigger, panel, FILTER_POPOVER_WIDTH_PX, DropdownAlign::End, on_dismiss)
 }
@@ -155,7 +161,8 @@ fn toolbar(inputs: Toolbar<'_>) -> Div {
                 .on_click(on_search),
         )
         .child(filters)
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             PR_SYNC_ACTION_ID,
             if syncing { copy::PR_SYNCING } else { copy::PR_REFRESH },
             !syncing,

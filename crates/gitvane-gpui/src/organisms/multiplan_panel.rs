@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, div};
 
 use crate::atoms::{
-    ClickHandler, action_button, badge, meta_text, muted_text, section_title, text_input,
+    ButtonKind, ClickHandler, badge, meta_text, muted_text, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,7 +25,8 @@ fn button(
     enabled: bool,
     handler: ClickHandler,
 ) -> gpui::Stateful<Div> {
-    action_button(
+    crate::atoms::button(
+        ButtonKind::Secondary,
         multiplan_question_button_id(&question.id, action),
         label,
         enabled,
@@ -60,7 +61,8 @@ fn question(
                     question: view.id.clone(),
                     option: option.id.clone(),
                 });
-                action_button(
+                crate::atoms::button(
+                    ButtonKind::Secondary,
                     multiplan_question_button_id(&view.id, &option.id),
                     option.label.clone(),
                     !option.chosen,
@@ -167,7 +169,8 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
             &view.suggested,
             on_action,
         ))
-        .child(action_button(
+        .child(crate::atoms::button(
+            ButtonKind::Secondary,
             MULTIPLAN_MARK_READ_ID,
             copy::MULTIPLAN_MARK_READ_ACTION,
             view.can_mark_read,

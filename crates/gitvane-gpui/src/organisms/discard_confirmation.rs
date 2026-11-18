@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{ClickHandler, action_button, muted_text, section_title};
+use crate::atoms::{ButtonKind, ClickHandler, button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::ConfirmationIds;
 use crate::model::{ConsequenceView, ManagementConfirmation};
@@ -79,13 +79,15 @@ pub fn consequence_confirmation(
             div()
                 .flex()
                 .gap_2()
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     ids.confirm_id,
                     text.confirm,
                     consequence.confirmable,
                     move |event, window, cx| on_confirm(event, window, cx),
                 ))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     ids.cancel_id,
                     copy::ACTION_CANCEL,
                     true,

@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
 use crate::atoms::{
-    ClickHandler, SurfaceVariant, action_button, muted_text, surface, text_action, toggle,
+    ButtonKind, ClickHandler, SurfaceVariant, button, muted_text, surface, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -133,7 +133,8 @@ pub fn commit_composer(
                                 .child(muted_text(copy::COMPOSER_AMEND)),
                         )
                         .child(
-                            action_button(
+                            button(
+                                ButtonKind::Secondary,
                                 COMPOSER_COMMIT_ID,
                                 commit_label,
                                 !props.commit_blocked,

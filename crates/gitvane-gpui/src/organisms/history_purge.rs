@@ -4,7 +4,7 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport};
 use shared_types::repository_insights::HistorySizeReport;
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, edited_text, muted_text, section_title,
+    ActionHandler, ButtonKind, action_click, button, edited_text, muted_text, section_title,
     text_action, text_input, toggle,
 };
 use crate::copy;
@@ -91,7 +91,8 @@ fn size_audit(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             PURGE_AUDIT_ID,
             copy::HISTORY_PURGE_SIZE_AUDIT,
             !busy,
@@ -141,7 +142,8 @@ fn size_report(
                 ),
             )
         }))
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             PURGE_APPLY_ID,
             copy::HISTORY_PURGE_SIZE_APPLY,
             model.selected_blob_count() > 0,
@@ -204,7 +206,8 @@ fn select_step(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
             PurgeAction::ToggleGitignore,
             on_action,
         ))
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             PURGE_PREVIEW_ID,
             copy::HISTORY_PURGE_PREVIEW,
             !model.busy(),
@@ -294,13 +297,15 @@ fn preview_step(
             div()
                 .flex()
                 .gap_2()
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     PURGE_BACK_ID,
                     copy::HISTORY_PURGE_BACK,
                     !model.busy(),
                     action_click(on_action, PurgeAction::Back),
                 ))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     PURGE_RUN_ID,
                     copy::HISTORY_PURGE_RUN,
                     can_run,
@@ -318,13 +323,15 @@ fn housekeeping_buttons(
     div()
         .flex()
         .gap_2()
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             purge_undo_id(&slug),
             copy::HISTORY_PURGE_UNDO,
             !model.busy(),
             action_click(on_action, PurgeAction::Undo(target)),
         ))
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             purge_finalize_id(&slug),
             copy::HISTORY_PURGE_FINALIZE,
             !model.busy() && model.finalize_confirmed(),
@@ -379,7 +386,8 @@ fn previous_row(
 
 fn previous_section(model: &HistoryPurgeModel, on_action: &PurgeHandler) -> Div {
     let body = match model.previous() {
-        None => div().child(action_button(
+        None => div().child(button(
+            ButtonKind::Secondary,
             PURGE_LOAD_PREVIOUS_ID,
             copy::HISTORY_PURGE_LOAD_PREVIOUS,
             !model.busy(),

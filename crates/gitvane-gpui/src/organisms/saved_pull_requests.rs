@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, text_action, text_input, toggle,
+    ActionHandler, ButtonKind, action_click, muted_text, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -49,7 +49,7 @@ fn button(
     on_action: &SavedHandler,
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
-    action_button(id, label, enabled, action_click(on_action, action))
+    crate::atoms::button(ButtonKind::Secondary, id, label, enabled, action_click(on_action, action))
 }
 
 fn link(

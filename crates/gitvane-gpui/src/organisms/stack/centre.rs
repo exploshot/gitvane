@@ -6,7 +6,7 @@ use super::banner::{import_banner, upstream_banner};
 use super::common::{entry_section, pill, scroll_column, stack_button};
 use super::sections::{branch_section, candidate_section, lines_block, preview_section, titled};
 use super::table::branch_table;
-use crate::atoms::{action_button, action_click, compact_tab, muted_text, pressable};
+use crate::atoms::{ButtonKind, action_click, button, compact_tab, muted_text, pressable};
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
@@ -125,7 +125,8 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
             )
         }))
         .children((sections.can_apply || sections.can_submit).then(|| {
-            action_button(
+            button(
+                ButtonKind::Secondary,
                 STACK_DISCARD_ID,
                 copy::STACK_ACTION_DISCARD,
                 true,

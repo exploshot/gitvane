@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Window, div, rgb};
 
-use crate::atoms::{BadgeTone, IconName, action_button, badge, icon};
+use crate::atoms::{BadgeTone, ButtonKind, IconName, badge, button, icon};
 use crate::copy;
 use crate::element_ids::{attention_action_id, attention_row_selector};
 use crate::model::AttentionView;
@@ -44,5 +44,5 @@ pub fn attention_row(
                 ),
         )
         .children(item.stale.then(|| badge(copy::ATTENTION_STALE, BadgeTone::Warning)))
-        .child(action_button(action_id, item.button, true, on_click))
+        .child(button(ButtonKind::Secondary, action_id, item.button, true, on_click))
 }

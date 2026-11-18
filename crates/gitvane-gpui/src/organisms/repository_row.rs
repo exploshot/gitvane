@@ -5,8 +5,8 @@ use gpui::{ClickEvent, Div, MouseButton, SharedString, Stateful, deferred, div, 
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, IconName, MouseDownHandler, action_button, badge, icon, muted_text,
-    status_dot, text_tooltip,
+    BadgeTone, ButtonKind, ClickHandler, IconName, MouseDownHandler, badge, button, icon,
+    muted_text, status_dot, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -81,7 +81,8 @@ fn primary_button(
     handler: Rc<ClickHandler>,
 ) -> Stateful<Div> {
     let enabled = !(reopening && action == RecentAction::ReopenRemote);
-    action_button(
+    button(
+        ButtonKind::Secondary,
         repository_action_id(path, action),
         primary_label(action),
         enabled,

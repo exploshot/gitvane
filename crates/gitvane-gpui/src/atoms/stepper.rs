@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Window, div};
 
-use crate::atoms::action_button;
+use crate::atoms::{ButtonKind, button};
 use crate::copy;
 use crate::element_ids::setting_control_id;
 
@@ -17,14 +17,16 @@ pub fn stepper(
         .flex()
         .items_center()
         .gap_2()
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             setting_control_id(key, copy::STEPPER_DECREASE),
             copy::STEPPER_DECREASE,
             can_decrease,
             on_decrease,
         ))
         .child(field)
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             setting_control_id(key, copy::STEPPER_INCREASE),
             copy::STEPPER_INCREASE,
             can_increase,

@@ -6,7 +6,7 @@ use super::provider_review::{
     pane, review_frame, review_header, skeleton_column, unavailable_body,
 };
 use crate::atoms::{
-    ActionHandler, BadgeTone, ClickHandler, IconName, action_button, action_click, badge,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, action_click, badge, button,
     muted_text, pressable, section_title, text_action,
 };
 use crate::copy;
@@ -247,7 +247,7 @@ fn button_row(buttons: Vec<ActionButton>, busy: bool, on_action: &LocalReviewHan
     div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
         let enabled = !busy || matches!(action, LocalReviewAction::CancelAgentRun);
         let selector = id.clone();
-        action_button(id, label, enabled, action_click(on_action, action))
+        button(ButtonKind::Secondary, id, label, enabled, action_click(on_action, action))
             .debug_selector(move || selector.to_string())
     }))
 }

@@ -5,7 +5,7 @@ use workspace_runtime::settings_document::{SettingChange, SettingEdit};
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::SettingsView;
-use crate::atoms::{danger_button, muted_text, section_title};
+use crate::atoms::{ButtonKind, button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
 use crate::molecules::{danger_group, settings_row_frame};
@@ -55,7 +55,8 @@ impl SettingsView {
                 section_title(copy::SETTINGS_DANGER_ROW_LABEL).into_any_element(),
                 muted_text(copy::SETTINGS_DANGER_DESCRIPTION).into_any_element(),
             ],
-            [danger_button(
+            [button(
+                ButtonKind::Danger,
                 DANGER_RESET_ID,
                 copy::SETTINGS_DANGER_ACTION,
                 true,

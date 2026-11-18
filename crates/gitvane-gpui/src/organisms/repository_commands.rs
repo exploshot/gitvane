@@ -5,8 +5,8 @@ use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div
 use shared_types::{PullPolicy, RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ClickHandler, FocusRing, IconName, action_button, action_click,
-    badge, control_button, text_action, toggle, toolbar_divider,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, FocusRing, IconName, action_click, badge,
+    button, control_button, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -392,7 +392,8 @@ fn command_panel(
                 .flex()
                 .gap_3()
                 .child(state.focusable(
-                    action_button(
+                    button(
+                        ButtonKind::Secondary,
                         COMMAND_SUBMIT_ID,
                         kind.run_label(),
                         true,

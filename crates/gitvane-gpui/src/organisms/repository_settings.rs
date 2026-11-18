@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, back_action, badge, muted_text, pressable,
-    primary_button, section_title, text_action, toggle,
+    ActionHandler, BadgeTone, ButtonKind, action_click, back_action, badge, button, muted_text,
+    pressable, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -132,7 +132,8 @@ fn access(body: &RepositoryAccessBody, on_action: &RepositorySettingsHandler) ->
     } else {
         copy::REPO_SETTINGS_AUTHORIZE
     };
-    let authorize = primary_button(
+    let authorize = button(
+        ButtonKind::Primary,
         AUTHORIZE_GRANT_ID,
         label,
         !body.authorizing,

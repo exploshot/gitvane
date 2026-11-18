@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use shared_types::remote_consent::ResourceBundleStatus;
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, section_title, text_input,
+    ActionHandler, ButtonKind, action_click, button, muted_text, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -130,7 +130,8 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                 ),
             )
             .children(panel.blocked.then(|| muted_row(copy::WORKER_BUSY)))
-            .child(action_button(
+            .child(button(
+                ButtonKind::Secondary,
                 WORKER_LAUNCH_ID,
                 copy::WORKER_LAUNCH,
                 panel.launchable && editable,

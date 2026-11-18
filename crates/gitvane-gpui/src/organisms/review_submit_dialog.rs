@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, FocusHandle, KeyDownEvent, Window, deferred, div};
 
 use crate::atoms::{
-    SurfaceVariant, action_button, action_click, primary_button, section_title, surface,
-    text_input, text_tooltip,
+    ButtonKind, SurfaceVariant, action_click, button, section_title, surface, text_input,
+    text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,7 +33,8 @@ pub fn review_submit_dialog(
     let submit_enabled = dialog.blocked.is_none() && !dialog.submitting;
     let submit_label =
         if dialog.submitting { copy::REVIEW_SUBMITTING } else { copy::REVIEW_SUBMIT_CONFIRM };
-    let submit = primary_button(
+    let submit = button(
+        ButtonKind::Primary,
         REVIEW_SUBMIT_CONFIRM_ID,
         submit_label,
         submit_enabled,
@@ -55,7 +56,8 @@ pub fn review_submit_dialog(
                     true,
                     theme::REVIEW_BODY_MIN_HEIGHT_PX,
                 ))
-                .child(div().flex().gap_2().child(submit).child(action_button(
+                .child(div().flex().gap_2().child(submit).child(button(
+                    ButtonKind::Secondary,
                     REVIEW_SUBMIT_CANCEL_ID,
                     copy::REVIEW_SUBMIT_CANCEL,
                     !dialog.submitting,

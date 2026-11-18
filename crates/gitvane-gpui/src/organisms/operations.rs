@@ -5,8 +5,8 @@ use shared_types::RebaseAction;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_button, action_click, badge, compact_button, muted_text,
-    primary_button, section_title, text_action,
+    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, muted_text, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -52,7 +52,8 @@ pub fn operations_toolbar(on_action: &ActionHandler<OperationAction>) -> Div {
         .items_center()
         .gap_1()
         .children(ACTIVE_BUTTONS.map(|(slug, label, action)| {
-            div().debug_selector(|| operation_button_id(slug).to_string()).child(action_button(
+            div().debug_selector(|| operation_button_id(slug).to_string()).child(button(
+                ButtonKind::Secondary,
                 operation_button_id(slug),
                 label,
                 true,
@@ -95,7 +96,8 @@ pub fn integration_dialog(
             div()
                 .flex()
                 .gap_3()
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     INTEGRATION_CONFIRM_ID,
                     copy::OPS_CONFIRM,
                     dialog.chosen().is_some(),
@@ -370,7 +372,8 @@ pub fn conflicts_panel(
     let footer = div()
         .flex()
         .gap_3()
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             CONFLICTS_SUBMIT_ID,
             copy::CONFLICT_SUBMIT,
             !model.files().is_empty(),
@@ -468,13 +471,15 @@ pub fn conflicts_panel(
             div()
                 .flex()
                 .gap_3()
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     CONFLICT_OURS_ID,
                     copy::CONFLICT_TAKE_OURS,
                     true,
                     action_click(on_action, OperationAction::ChooseSide(ConflictSide::Ours)),
                 ))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     CONFLICT_THEIRS_ID,
                     copy::CONFLICT_TAKE_THEIRS,
                     true,
@@ -537,7 +542,8 @@ fn replacement_bar(on_action: &ActionHandler<OperationAction>) -> Div {
             true,
             action_click(on_action, OperationAction::KeepDraft),
         ))
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             REBASE_REPLACE_ID,
             copy::REBASE_REPLACE_DRAFT,
             true,
@@ -600,7 +606,8 @@ pub fn rebase_panel(
                     on_action,
                 ))
                 .child(
-                    compact_button(
+                    button(
+                        ButtonKind::Secondary,
                         REBASE_BUILD_ID,
                         copy::REBASE_BUILD,
                         true,
@@ -653,7 +660,8 @@ pub fn rebase_panel(
                 .flex()
                 .gap_3()
                 .child(
-                    primary_button(
+                    button(
+                        ButtonKind::Primary,
                         REBASE_APPLY_ID,
                         copy::REBASE_APPLY,
                         true,
@@ -662,7 +670,8 @@ pub fn rebase_panel(
                     .debug_selector(|| REBASE_APPLY_ID.to_owned()),
                 )
                 .child(
-                    action_button(
+                    button(
+                        ButtonKind::Secondary,
                         REBASE_CANCEL_ID,
                         copy::OPS_CANCEL,
                         true,

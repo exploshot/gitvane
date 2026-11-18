@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, action_button, action_click, muted_text, pressable, search_field,
-    section_title, status_dot, tab_pill, text_action, text_tooltip,
+    ActionHandler, ButtonKind, ClickHandler, action_click, button, muted_text, pressable,
+    search_field, section_title, status_dot, tab_pill, text_action, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -239,7 +239,8 @@ fn filter_toolbar(filter: &PullRequestFilter, on_action: &RepositoryPullRequests
                         )
                     },
                 ))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     REPO_PR_SORT_ID,
                     filter.sort.label(),
                     true,
@@ -345,7 +346,8 @@ fn sync_control(
         None => copy::REPO_PR_NEVER_SYNCED.to_owned(),
     };
     div().flex().items_center().gap_1().children(dot).child(
-        action_button(
+        button(
+            ButtonKind::Secondary,
             REPO_PR_SYNC_ID,
             label,
             !syncing,
@@ -376,7 +378,8 @@ pub fn repository_pull_requests_panel(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(action_button(
+                        .child(button(
+                            ButtonKind::Secondary,
                             REPO_PR_REFRESH_ID,
                             copy::REPO_PR_REFRESH,
                             true,

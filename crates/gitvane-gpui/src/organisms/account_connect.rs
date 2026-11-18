@@ -3,8 +3,8 @@ use gpui::{AnyElement, Div, div};
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
 use crate::atoms::{
-    ActionHandler, action_click, muted_text, primary_button, provider_descriptor, section_title,
-    text_action,
+    ActionHandler, ButtonKind, action_click, button, muted_text, provider_descriptor,
+    section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -270,7 +270,8 @@ pub fn account_connect(
             .then(|| form_row(sign_in_panel(form, status, choices, on_action)))
     });
     let body = visible.then(|| form_row(connection_form(form, on_action)));
-    let add = primary_button(
+    let add = button(
+        ButtonKind::Primary,
         ACCOUNT_TOGGLE_ID,
         if visible { copy::ACCOUNT_CLOSE_FORM } else { copy::ACCOUNT_ADD },
         true,
@@ -293,7 +294,8 @@ pub fn tracker_connect(
     rows: impl IntoIterator<Item = AnyElement>,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let add = primary_button(
+    let add = button(
+        ButtonKind::Primary,
         ACCOUNT_CONNECT_TRACKER_ID,
         copy::ACCOUNT_CONNECT_TRACKER,
         true,

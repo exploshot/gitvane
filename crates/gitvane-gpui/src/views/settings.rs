@@ -28,8 +28,8 @@ use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 use workspace_runtime::signing_rows::{self, SigningKey};
 
 use crate::atoms::{
-    ActionHandler, action_button, back_action, edited_query, edited_text, pressable, search_field,
-    section_title, tab_pill, text_action,
+    ActionHandler, ButtonKind, back_action, button, edited_query, edited_text, pressable,
+    search_field, section_title, tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -1170,7 +1170,8 @@ impl SettingsView {
     }
 
     fn retry_button(page: ManagedPage, cx: &mut Context<Self>) -> impl IntoElement {
-        action_button(
+        button(
+            ButtonKind::Secondary,
             SETTINGS_MANAGED_RETRY_ID,
             copy::MANAGED_RETRY,
             true,

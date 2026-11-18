@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div};
 
 use super::StackHandler;
-use crate::atoms::{action_button, badge, section_title};
+use crate::atoms::{ButtonKind, badge, button, section_title};
 use crate::model::{StackChip, StackEntry};
 use crate::molecules::action_row;
 
@@ -28,7 +28,8 @@ pub fn stack_button(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    action_button(id, label, enabled, on_click).debug_selector(move || id.to_owned())
+    button(ButtonKind::Secondary, id, label, enabled, on_click)
+        .debug_selector(move || id.to_owned())
 }
 
 pub fn entry_section(

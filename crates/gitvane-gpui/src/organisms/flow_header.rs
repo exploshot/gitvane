@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, badge, heading, icon_button,
-    muted_text, primary_button,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, action_click, badge, button,
+    heading, icon_button, muted_text,
 };
 use crate::copy;
 use crate::element_ids::{FLOW_MORE_ID, FLOW_RUN_ID, FLOW_SELECTED_SELECTOR, flow_action_id};
@@ -102,7 +102,8 @@ pub fn flow_header(
                 .flex_none()
                 .items_center()
                 .gap(px(theme::FLOW_HEADER_GAP_PX))
-                .child(primary_button(
+                .child(button(
+                    ButtonKind::Primary,
                     FLOW_RUN_ID,
                     copy::FLOW_RUN,
                     run_enabled,

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div};
 
-use crate::atoms::{ActionHandler, action_button, action_click, primary_button};
+use crate::atoms::{ActionHandler, ButtonKind, action_click, button};
 use crate::copy;
 use crate::element_ids::{
     FLOW_CREATE_ID, FLOW_DIALOG_CANCEL_ID, FLOW_DIALOG_SELECTOR, FLOW_IMPORT_FILE_ID,
@@ -12,7 +12,8 @@ use crate::molecules::labeled_input;
 use crate::theme;
 
 fn cancel_button(action: FlowAction, on_action: &ActionHandler<FlowAction>) -> Stateful<Div> {
-    action_button(
+    button(
+        ButtonKind::Secondary,
         FLOW_DIALOG_CANCEL_ID,
         copy::FLOW_DIALOG_CANCEL,
         true,
@@ -44,7 +45,8 @@ fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>
         ),
         [
             cancel_button(FlowAction::CloseNew, on_action),
-            primary_button(
+            button(
+                ButtonKind::Primary,
                 FLOW_CREATE_ID,
                 copy::FLOW_CREATE,
                 model.can_create(),
@@ -66,14 +68,16 @@ fn import_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) 
             action_click(on_action, FlowAction::Focus(FlowField::ImportText)),
         ),
         [
-            action_button(
+            button(
+                ButtonKind::Secondary,
                 FLOW_IMPORT_FILE_ID,
                 copy::FLOWS_IMPORT_FILE,
                 !model.pending(),
                 action_click(on_action, FlowAction::PickImportFile),
             ),
             cancel_button(FlowAction::CloseImport, on_action),
-            primary_button(
+            button(
+                ButtonKind::Primary,
                 FLOW_IMPORT_SUBMIT_ID,
                 copy::FLOWS_IMPORT,
                 model.can_import(),

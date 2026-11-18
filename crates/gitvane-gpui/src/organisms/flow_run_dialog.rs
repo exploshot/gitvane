@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, deferred, div};
 
 use crate::atoms::{
-    ActionHandler, SurfaceVariant, action_button, action_click, muted_text, primary_button,
-    section_title, surface, text_action,
+    ActionHandler, ButtonKind, SurfaceVariant, action_click, button, muted_text, section_title,
+    surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -78,11 +78,23 @@ fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAc
     let buttons = model.repositories().iter().enumerate().map(|(index, choice)| {
         let on_click = action_click(on_action, FlowAction::SelectRepository(index));
         if selected == Some(choice.path.as_path()) {
-            primary_button((FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), true, on_click)
-                .into_any_element()
+            button(
+                ButtonKind::Primary,
+                (FLOW_RUN_REPOSITORY_ID, index),
+                choice.label.clone(),
+                true,
+                on_click,
+            )
+            .into_any_element()
         } else {
-            action_button((FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), true, on_click)
-                .into_any_element()
+            button(
+                ButtonKind::Secondary,
+                (FLOW_RUN_REPOSITORY_ID, index),
+                choice.label.clone(),
+                true,
+                on_click,
+            )
+            .into_any_element()
         }
     });
     div()
@@ -116,13 +128,15 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
                 .flex()
                 .justify_end()
                 .gap_3()
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     FLOW_RUN_CANCEL_ID,
                     copy::FLOW_DIALOG_CANCEL,
                     true,
                     action_click(on_action, FlowAction::CloseRun),
                 ))
-                .child(primary_button(
+                .child(button(
+                    ButtonKind::Primary,
                     FLOW_RUN_START_ID,
                     copy::FLOW_RUN_START,
                     model.can_start(),

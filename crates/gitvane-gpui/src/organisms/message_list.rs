@@ -2,7 +2,7 @@ use chrono::Local;
 use gpui::prelude::*;
 use gpui::{Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{BadgeTone, IconName, compact_button};
+use crate::atoms::{BadgeTone, ButtonKind, IconName, button};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID,
@@ -78,23 +78,21 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                 .items_center()
                 .gap(px(theme::MESSAGE_ROW_HEAD_GAP_PX))
                 .children(row.head.action.clone().map(|action| {
-                    div().debug_selector(move || message_action_selector(id)).child(compact_button(
+                    div().debug_selector(move || message_action_selector(id)).child(button(
+                        ButtonKind::Secondary,
                         (MESSAGE_ACTION_ID, id as usize),
                         action.label(),
                         true,
                         move |_, window, cx| action.run(window, cx),
                     ))
                 }))
-                .child(div().debug_selector(move || message_copy_selector(id)).child(
-                    compact_button(
-                        (MESSAGE_COPY_ID, id as usize),
-                        copy::COPY_DETAIL,
-                        true,
-                        move |_, _, cx| {
-                            copy_source.update(cx, |centre, cx| centre.copy_detail(id, cx))
-                        },
-                    ),
-                )),
+                .child(div().debug_selector(move || message_copy_selector(id)).child(button(
+                    ButtonKind::Secondary,
+                    (MESSAGE_COPY_ID, id as usize),
+                    copy::COPY_DETAIL,
+                    true,
+                    move |_, _, cx| copy_source.update(cx, |centre, cx| centre.copy_detail(id, cx)),
+                ))),
         )
         .into_any_element();
     message_card(MessageCardProps {
@@ -152,17 +150,16 @@ pub fn message_list(
                         .child(SharedString::from(copy::MESSAGES_TITLE.to_uppercase())),
                 )
                 .children((!rows.is_empty()).then(|| {
-                    div().debug_selector(|| MESSAGE_CLEAR_SELECTOR.to_owned()).child(
-                        compact_button(
-                            MESSAGE_CLEAR_ID,
-                            copy::CLEAR_ALL,
-                            true,
-                            move |_, window, cx| {
-                                clear.update(cx, |centre, cx| centre.clear(cx));
-                                window.focus(&refocus, cx);
-                            },
-                        ),
-                    )
+                    div().debug_selector(|| MESSAGE_CLEAR_SELECTOR.to_owned()).child(button(
+                        ButtonKind::Secondary,
+                        MESSAGE_CLEAR_ID,
+                        copy::CLEAR_ALL,
+                        true,
+                        move |_, window, cx| {
+                            clear.update(cx, |centre, cx| centre.clear(cx));
+                            window.focus(&refocus, cx);
+                        },
+                    ))
                 })),
         )
         .children(rows.is_empty().then(|| {

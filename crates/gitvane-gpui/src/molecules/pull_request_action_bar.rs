@@ -6,8 +6,8 @@ use gpui::{Div, div};
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host};
 use crate::atoms::{
-    ActionHandler, ClickHandler, IconName, IconSize, action_click, chevron_action, compact_button,
-    primary_button, text_tooltip,
+    ActionHandler, ButtonKind, ClickHandler, IconName, IconSize, action_click, button,
+    chevron_action, text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -34,7 +34,8 @@ pub fn review_actions(
     div().flex().flex_wrap().gap_2().children(controls.iter().map(|control| {
         let id = verdict_id(prefix, control.verdict.slug());
         let selector = id.to_string();
-        compact_button(
+        button(
+            ButtonKind::Secondary,
             id,
             control.verdict.label(),
             control.blocked.is_none(),
@@ -133,7 +134,8 @@ fn control_button<A: Clone + 'static>(
 ) -> impl IntoElement {
     let id = verdict_id(REPO_PR_ACTION_PREFIX, control.slug());
     let selector = id.to_string();
-    compact_button(
+    button(
+        ButtonKind::Secondary,
         id,
         control.label(),
         blocked.is_none(),
@@ -159,9 +161,21 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
     let open_review_click =
         action_click(on_action, wrap(PullRequestBarAction::OpenReview(target.clone())));
     let open_review = (if mergeable {
-        compact_button(REPO_PR_OPEN_REVIEW_ID, copy::REPO_PR_OPEN_REVIEW, true, open_review_click)
+        button(
+            ButtonKind::Secondary,
+            REPO_PR_OPEN_REVIEW_ID,
+            copy::REPO_PR_OPEN_REVIEW,
+            true,
+            open_review_click,
+        )
     } else {
-        primary_button(REPO_PR_OPEN_REVIEW_ID, copy::REPO_PR_OPEN_REVIEW, true, open_review_click)
+        button(
+            ButtonKind::Primary,
+            REPO_PR_OPEN_REVIEW_ID,
+            copy::REPO_PR_OPEN_REVIEW,
+            true,
+            open_review_click,
+        )
     })
     .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned());
     let merge = mergeable.then(|| {
@@ -172,7 +186,8 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
             .items_center()
             .gap_1()
             .child(
-                primary_button(
+                button(
+                    ButtonKind::Primary,
                     id,
                     PullRequestControl::Merge.label(),
                     true,
@@ -199,7 +214,8 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
                 }),
         )
         .child(
-            compact_button(
+            button(
+                ButtonKind::Secondary,
                 REPO_PR_OPEN_BROWSER_ID,
                 copy::REPO_PR_OPEN_BROWSER,
                 true,

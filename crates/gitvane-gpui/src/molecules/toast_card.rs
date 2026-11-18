@@ -3,7 +3,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, action_button, icon_sized, pressable};
+use crate::atoms::{ButtonKind, IconName, IconSize, button, icon_sized, pressable};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, toast_card_id, toast_details_id,
@@ -133,7 +133,7 @@ pub fn toast_overflow(
     hidden: usize,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    action_button(TOAST_MORE_ID, copy::toast_more(hidden), true, on_click)
+    button(ButtonKind::Secondary, TOAST_MORE_ID, copy::toast_more(hidden), true, on_click)
         .debug_selector(|| TOAST_MORE_ID.to_owned())
         .flex()
         .flex_none()

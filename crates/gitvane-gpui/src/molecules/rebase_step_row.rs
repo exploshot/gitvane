@@ -7,8 +7,8 @@ use gpui::{
 use shared_types::RebaseAction;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ClickHandler, IconButtonKind, IconName, MouseDownHandler, badge,
-    compact_button, icon_button, muted_text, text_input,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
+    badge, button, icon_button, muted_text, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -81,11 +81,16 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
         on_drop,
     } = handlers;
     let columns = GraphColumns::default();
-    let trigger =
-        compact_button(rebase_step_id(row.index), row.label, true, move |event, window, cx| {
+    let trigger = button(
+        ButtonKind::Secondary,
+        rebase_step_id(row.index),
+        row.label,
+        true,
+        move |event, window, cx| {
             cx.stop_propagation();
             on_menu(event, window, cx)
-        });
+        },
+    );
     let menu = row.menu_open.then(|| action_menu(row.index, &on_pick));
     let note = if row.dropped {
         Some(copy::REBASE_DROPPED_NOTE)

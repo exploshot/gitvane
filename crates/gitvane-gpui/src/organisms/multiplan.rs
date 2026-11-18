@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
 use crate::atoms::{
-    ClickHandler, action_button, badge, meta_text, muted_text, section_title, text_input, toggle,
+    ButtonKind, ClickHandler, badge, button, meta_text, muted_text, section_title, text_input,
+    toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -147,9 +148,13 @@ fn section_tabs(tab: &MultiplanTab, on_section: &dyn Fn(MultiplanSection) -> Cli
     ];
     div().flex().gap_2().children(sections.into_iter().map(|(section, id, label)| {
         let handler = on_section(section);
-        action_button(id, label, tab.section != section, move |event, window, cx| {
-            handler(event, window, cx)
-        })
+        button(
+            ButtonKind::Secondary,
+            id,
+            label,
+            tab.section != section,
+            move |event, window, cx| handler(event, window, cx),
+        )
     }))
 }
 
@@ -201,7 +206,8 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers<'_>) -> Div
         .child(muted_text(copy::MULTIPLAN_APPROVAL_SELECT_PR))
         .child(div().flex().flex_wrap().gap_2().children(view.choices.iter().map(|choice| {
             let handler = on_pick(&choice.id);
-            action_button(
+            button(
+                ButtonKind::Secondary,
                 multiplan_pr_id(&choice.id),
                 choice.title.clone(),
                 !choice.active,
@@ -227,19 +233,22 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers<'_>) -> Div
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     MULTIPLAN_APPROVE_ID,
                     copy::MULTIPLAN_APPROVE_ACTION,
                     view.can_approve,
                     move |event, window, cx| on_approve(event, window, cx),
                 ))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     MULTIPLAN_START_ID,
                     copy::MULTIPLAN_START_ACTION,
                     view.can_start,
                     move |event, window, cx| on_start(event, window, cx),
                 ))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     MULTIPLAN_REFRESH_ID,
                     copy::MULTIPLAN_REFRESH_ACTION,
                     view.can_refresh,
@@ -269,7 +278,8 @@ fn create_form(tab: &MultiplanTab, on_title: ClickHandler, on_create: ClickHandl
                 .on_click(move |event, window, cx| on_title(event, window, cx)),
             ),
         )
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             MULTIPLAN_CREATE_ID,
             copy::MULTIPLAN_CREATE_ACTION,
             !tab.title().trim().is_empty(),
@@ -298,7 +308,8 @@ fn nearby_row(
         .child(meta_text(view.key.clone()))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(view.title.clone())))
         .child(meta_text(view.repository.clone()))
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             multiplan_add_id(&view.id),
             copy::MULTIPLAN_ADD_ACTION,
             enabled,
@@ -345,14 +356,16 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     .gap_2()
                     .children(tab.choices().into_iter().map(|choice| {
                         let handler = (handlers.on_select)(&choice.id);
-                        action_button(
+                        button(
+                            ButtonKind::Secondary,
                             multiplan_switch_id(&choice.id),
                             choice.title,
                             !choice.active,
                             move |event, window, cx| handler(event, window, cx),
                         )
                     }))
-                    .child(action_button(
+                    .child(button(
+                        ButtonKind::Secondary,
                         MULTIPLAN_GUIDE_ID,
                         if tab.guide_visible {
                             copy::MULTIPLAN_GUIDE_HIDE

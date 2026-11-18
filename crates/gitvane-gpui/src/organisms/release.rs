@@ -3,8 +3,8 @@ use gpui::{Div, Stateful, div};
 use shared_types::{ChangelogEntry, ChangelogReport};
 
 use crate::atoms::{
-    ActionHandler, IconName, action_button, action_click, muted_text, section_title, text_action,
-    toggle,
+    ActionHandler, ButtonKind, IconName, action_click, button, muted_text, section_title,
+    text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -95,13 +95,15 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
             div()
                 .flex()
                 .gap_2()
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     RELEASE_COPY_ID,
                     copy::RELEASE_COPY,
                     true,
                     action_click(on_action, ReleaseAction::Copy),
                 ))
-                .child(action_button(
+                .child(button(
+                    ButtonKind::Secondary,
                     RELEASE_EXPORT_ID,
                     copy::RELEASE_EXPORT,
                     true,
@@ -142,7 +144,8 @@ pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Statef
         .children(
             range.map(|tags| tag_picker(model, ReleaseEnd::To, copy::RELEASE_TO, tags, on_action)),
         )
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             RELEASE_BUILD_ID,
             copy::RELEASE_BUILD,
             range.is_some() && !model.building(),

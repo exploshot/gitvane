@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div, px, rgb};
 
 use crate::atoms::{
-    ClickHandler, action_button, progress_bar_indeterminate, section_title, skeleton_line,
+    ButtonKind, ClickHandler, button, progress_bar_indeterminate, section_title, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -59,7 +59,8 @@ pub fn pull_request_no_account(on_open: ClickHandler) -> Div {
             Some(copy::PR_NO_ACCOUNT_DETAIL),
             PR_NO_ACCOUNT_SELECTOR,
         ))
-        .child(div().flex().child(action_button(
+        .child(div().flex().child(button(
+            ButtonKind::Secondary,
             PR_OPEN_ACCOUNTS_ID,
             copy::PR_OPEN_ACCOUNTS,
             true,

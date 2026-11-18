@@ -4,7 +4,7 @@ use gitvane_core::dashboard_pull_requests::{
 use gpui::prelude::*;
 use gpui::{Div, div};
 
-use crate::atoms::{ClickHandler, action_button, count_badge, muted_text};
+use crate::atoms::{ButtonKind, ClickHandler, button, count_badge, muted_text};
 use crate::copy;
 use crate::element_ids::{PR_SUMMARY_OPEN_ID, PR_SUMMARY_SELECTOR};
 use crate::model::filter_label;
@@ -38,7 +38,8 @@ pub fn pull_request_summary(state: PullRequestSummaryState, on_open: ClickHandle
         .flex_col()
         .gap_2()
         .children(lines)
-        .child(action_button(
+        .child(button(
+            ButtonKind::Secondary,
             PR_SUMMARY_OPEN_ID,
             copy::PR_SUMMARY_OPEN,
             true,

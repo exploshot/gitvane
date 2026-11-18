@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Render, ScrollHandle,
-    WeakEntity, Window, point, px,
+    SharedString, WeakEntity, Window, point, px,
 };
 use shared_errors::Error;
 
@@ -95,7 +95,7 @@ impl ReviewView {
                             }
                         }
                         Err(error) => {
-                            if view.model.admits(generation) {
+                            if view.model.fail(generation) {
                                 view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
                             }
                         }
@@ -225,9 +225,13 @@ impl Render for ReviewView {
             &on_layout,
         );
         let header = self.model.header();
+        let target = self.model.target();
         review_workspace(
             &ReviewWorkspace {
                 header: header.as_ref(),
+                title: SharedString::from(target.tab_title()),
+                state: target.state.as_ref(),
+                availability: self.model.availability(),
                 description_open: self.model.description_open(),
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),

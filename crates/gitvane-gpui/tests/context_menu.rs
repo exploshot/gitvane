@@ -113,6 +113,7 @@ fn tipped_context() -> BranchContext {
             full_path: "owner/repo".to_owned(),
             number: 7,
             title: "Feature".to_owned(),
+            state: None,
             section: ReviewSection::Changes,
         }),
         ..context

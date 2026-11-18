@@ -3,16 +3,17 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, action_click, back_action, badge, compact_button, heading,
-    muted_text, text_action,
+    muted_text, progress_bar_indeterminate, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     REVIEW_BACK_ID, REVIEW_COPY_OID_ID, REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR,
-    REVIEW_HEADER_SELECTOR, REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID,
-    REVIEW_PREVIOUS_FILE_ID, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_TREE_SELECTOR, review_directory_id, review_file_id,
+    REVIEW_FRAME_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_NEXT_FILE_ID,
+    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_REFRESH_ID,
+    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_TREE_SELECTOR,
+    REVIEW_UNAVAILABLE_SELECTOR, review_directory_id, review_file_id,
 };
-use crate::model::{ReviewHeader, ReviewRow};
+use crate::model::{PillView, ReviewAvailability, ReviewHeader, ReviewRow};
 use crate::molecules::{changed_file_row, directory_row, empty_state};
 use crate::theme;
 
@@ -34,6 +35,9 @@ pub type ReviewHandler = ActionHandler<ReviewAction>;
 
 pub struct ReviewWorkspace<'a> {
     pub header: Option<&'a ReviewHeader>,
+    pub title: SharedString,
+    pub state: Option<&'a PillView>,
+    pub availability: ReviewAvailability,
     pub description_open: bool,
     pub rows: &'a [ReviewRow],
     pub file_count: usize,
@@ -230,6 +234,44 @@ fn files_tab(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) 
         .child(body)
 }
 
+fn frame(props: &ReviewWorkspace<'_>) -> Div {
+    div()
+        .debug_selector(|| REVIEW_FRAME_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .py_3()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(heading(props.title.clone()).min_w_0())
+        .children(
+            props.state.map(|pill| {
+                div().flex().items_center().child(badge(pill.label.clone(), pill.tone))
+            }),
+        )
+}
+
+fn pending_body(availability: ReviewAvailability) -> Div {
+    let (line, selector, busy) = match availability {
+        ReviewAvailability::Unavailable => {
+            (copy::REVIEW_UNAVAILABLE, REVIEW_UNAVAILABLE_SELECTOR, false)
+        }
+        ReviewAvailability::Loading | ReviewAvailability::Ready => {
+            (copy::REVIEW_LOADING, REVIEW_LOADING_SELECTOR, true)
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .gap_2()
+        .p_3()
+        .child(empty_state(line, None, selector))
+        .children(busy.then(progress_bar_indeterminate))
+}
+
 pub fn review_workspace(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
     let root = div()
         .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
@@ -243,6 +285,10 @@ pub fn review_workspace(props: &ReviewWorkspace<'_>, diff: Div, on_action: &Revi
             true,
             action_click(on_action, ReviewAction::Back),
         )));
-    root.children(props.header.map(|shown| header(props, shown, on_action)))
-        .children(props.header.map(|_| files_tab(props, diff, on_action)))
+    match props.header {
+        Some(shown) => {
+            root.child(header(props, shown, on_action)).child(files_tab(props, diff, on_action))
+        }
+        None => root.child(frame(props)).child(pending_body(props.availability)),
+    }
 }

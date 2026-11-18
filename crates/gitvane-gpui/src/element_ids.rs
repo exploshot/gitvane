@@ -1733,6 +1733,9 @@ pub fn stack_commit_action_id(branch: usize, commit: usize) -> SharedString {
 pub const REVIEW_ROOT_SELECTOR: &str = "review-root";
 pub const REVIEW_HEADER_SELECTOR: &str = "review-header";
 pub const REVIEW_TREE_SELECTOR: &str = "review-tree";
+pub const REVIEW_LOADING_SELECTOR: &str = "review-loading";
+pub const REVIEW_UNAVAILABLE_SELECTOR: &str = "review-unavailable";
+pub const REVIEW_FRAME_SELECTOR: &str = "review-frame";
 pub const REVIEW_FILES_EMPTY_SELECTOR: &str = "review-files-empty";
 pub const REVIEW_SELECT_FILE_SELECTOR: &str = "review-select-file";
 pub const REVIEW_NOTICE_SELECTOR: &str = "review-notice";

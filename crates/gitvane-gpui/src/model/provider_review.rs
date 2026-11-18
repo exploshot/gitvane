@@ -13,8 +13,8 @@ use crate::copy;
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::rebase::short_oid;
 use crate::model::{
-    DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PullRequestRowView,
-    StatusCode,
+    DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PillView,
+    PullRequestRowView, StatusCode, state_pill,
 };
 
 const KIND_ADDED: &str = "added";
@@ -38,7 +38,15 @@ pub struct ReviewTarget {
     pub full_path: String,
     pub number: u64,
     pub title: String,
+    pub state: Option<PillView>,
     pub section: ReviewSection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewAvailability {
+    Loading,
+    Ready,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,6 +65,7 @@ impl ReviewTarget {
             full_path: row.repository.clone(),
             number: row.number,
             title: row.title.clone(),
+            state: row.detail.state.as_ref().map(state_pill),
             section: ReviewSection::Changes,
         }
     }
@@ -93,6 +102,7 @@ pub enum ReviewRow {
 pub struct ProviderReviewModel {
     target: ReviewTarget,
     gate: LoadGate,
+    failed: bool,
     files_unavailable: bool,
     request: Option<ProviderChangeRequest>,
     files: Vec<ProviderChangedFile>,
@@ -111,6 +121,7 @@ impl ProviderReviewModel {
             description_open: target.section == ReviewSection::Overview,
             target,
             gate: LoadGate::default(),
+            failed: false,
             files_unavailable: false,
             request: None,
             files: Vec::new(),
@@ -164,7 +175,22 @@ impl ProviderReviewModel {
     }
 
     pub fn begin(&mut self) -> u64 {
+        self.failed = false;
         self.gate.begin()
+    }
+
+    pub fn fail(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        self.failed = self.failed || admitted;
+        admitted
+    }
+
+    pub fn availability(&self) -> ReviewAvailability {
+        match (&self.request, self.failed) {
+            (Some(_), _) => ReviewAvailability::Ready,
+            (None, true) => ReviewAvailability::Unavailable,
+            (None, false) => ReviewAvailability::Loading,
+        }
     }
 
     pub fn admits(&self, generation: u64) -> bool {

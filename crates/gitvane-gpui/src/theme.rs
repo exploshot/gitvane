@@ -447,6 +447,10 @@ pub const ACCOUNT_AVATAR_PX: f32 = 28.0;
 pub const SEARCH_TRIGGER_WIDTH_PX: f32 = 220.0;
 
 pub const SOURCE_DIALOG_WIDTH_PX: f32 = 392.0;
+pub const FEEDBACK_DIALOG_WIDTH_PX: f32 = 520.0;
+pub const FEEDBACK_DESCRIPTION_MIN_HEIGHT_PX: f32 = 96.0;
+pub const FEEDBACK_LOG_ROW_PX: f32 = 16.0;
+pub const FEEDBACK_LOG_VIEWPORT_PX: f32 = 128.0;
 pub const SOURCE_LIST_MAX_HEIGHT_PX: f32 = 220.0;
 pub const SOURCE_LIST_MAX_ROWS: usize = 200;
 pub const REMOTE_COMPLETION_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);

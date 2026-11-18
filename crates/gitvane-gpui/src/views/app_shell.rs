@@ -35,7 +35,7 @@ use crate::organisms::{
     TabPressHandler, TabStrip, command_palette, icon_rail, repository_recovery, shortcuts_modal,
     source_dialog, tab_strip,
 };
-use crate::picker::{directory_options, picked_directories};
+use crate::picker::{directory_options, picked_paths};
 use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
@@ -50,8 +50,9 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
-    ProviderAccountsChanged, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
-    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    FeedbackView, ProviderAccountsChanged, RepositoryEvent, RepositoryHeader, RepositoryView,
+    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
+    StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
@@ -158,6 +159,7 @@ pub struct AppShell {
     source_menu_open: bool,
     account_menu_open: bool,
     source_dialog: Option<SourceForm>,
+    feedback: Entity<FeedbackView>,
     clone_target_focus: FocusRing,
     source_focus: FocusHandle,
     focus_source: bool,
@@ -198,6 +200,12 @@ impl AppShell {
         cx.set_global(registry);
         let footer = cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, cx));
         cx.observe(&footer, |_, _, cx| cx.notify()).detach();
+        let (feedback_messages, feedback_jobs, feedback_handle) = {
+            let dashboard = dashboard.read(cx);
+            (messages.clone(), dashboard.jobs().clone(), dashboard.runtime_handle())
+        };
+        let feedback =
+            cx.new(|cx| FeedbackView::new(feedback_messages, feedback_jobs, feedback_handle, cx));
         Self {
             dashboard,
             messages,
@@ -220,6 +228,7 @@ impl AppShell {
             source_menu_open: false,
             account_menu_open: false,
             source_dialog: None,
+            feedback,
             clone_target_focus: FocusRing::default(),
             source_focus: cx.focus_handle(),
             focus_source: false,
@@ -921,6 +930,9 @@ impl AppShell {
             ChromeAction::ToggleSourceMenu => self.source_menu_open = !source_was_open,
             ChromeAction::OpenRemoteConnect => self.open_source_dialog(SourceKind::Remote, cx),
             ChromeAction::OpenClone => self.open_source_dialog(SourceKind::Clone, cx),
+            ChromeAction::OpenFeedback => {
+                self.feedback.update(cx, |feedback, cx| feedback.show(cx))
+            }
         }
         cx.notify();
     }
@@ -1223,7 +1235,7 @@ impl AppShell {
         let picked = cx.prompt_for_paths(directory_options(copy::CLONE_BROWSE_PROMPT));
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let paths = picked_directories(picked, &messages, cx).await;
+            let paths = picked_paths(picked, &messages, cx).await;
             if let Some(shell) = this.upgrade() {
                 shell.update(cx, |shell, cx| shell.browsed(paths, cx));
             }
@@ -1952,6 +1964,7 @@ impl Render for AppShell {
             .children(modal)
             .children(palette_overlay)
             .children(source_overlay)
+            .child(self.feedback.clone())
             .children(window_resize_edges(window))
     }
 }

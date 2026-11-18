@@ -30,7 +30,7 @@ use crate::model::{
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
 };
-use crate::picker::picked_directories;
+use crate::picker::picked_paths;
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -286,8 +286,7 @@ impl RepositoryView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Some(source) = picked_directories(picked, &messages, cx).await.into_iter().next()
-            else {
+            let Some(source) = picked_paths(picked, &messages, cx).await.into_iter().next() else {
                 return;
             };
             let outcome = track(

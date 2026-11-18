@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 use shared_errors::Error;
-use shared_types::{FeedbackAttachmentKind, FeedbackDraft};
+use shared_types::FeedbackDraft;
 
 use crate::reply::{Failure, Output};
 
@@ -16,8 +16,6 @@ const LOG_CONFIRMATION_DECLINED: &str = "feedback logs were not confirmed";
 const LOG_CONFIRMATION_PROMPT: &str = "\nSend these logs? [y/N] ";
 const LOG_PREVIEW_OPERATION: &str = "feedback_log_preview";
 const SCREENSHOT_UNSUPPORTED: &str = "view screenshot requires the GUI";
-const FILE_NAME_INVALID: &str = "attachment file name is invalid";
-const FILE_READ_FAILED: &str = "attachment file could not be read";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FeedbackCommand {
@@ -89,8 +87,7 @@ pub async fn run(command: FeedbackCommand) -> Result<Output, Failure> {
             Output::new(KINDS_COMMAND, &kinds, text)
         }
         FeedbackCommand::Logs => {
-            gitvane_core::feedback_log::prepare_preview()?;
-            let preview = gitvane_core::feedback_log::preview()?;
+            let preview = gitvane_core::feedback::log_preview()?;
             Output::new(LOGS_COMMAND, &preview.text, preview.text.clone())
         }
         FeedbackCommand::Submit { draft, attach, screenshot, logs, yes } => {
@@ -105,26 +102,10 @@ pub async fn run(command: FeedbackCommand) -> Result<Output, Failure> {
                 return Err(Error::FeedbackAttachmentLimit { reason: "file count" }.into());
             }
             for path in attach {
-                let metadata = std::fs::metadata(&path)
-                    .map_err(|_| Error::FeedbackAttachmentInvalid { reason: FILE_READ_FAILED })?;
-                if metadata.len() > providers::feedback::FEEDBACK_MAX_FILE_BYTES as u64 {
-                    return Err(Error::FeedbackAttachmentLimit { reason: "file size" }.into());
-                }
-                let file_name = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or(Error::FeedbackAttachmentInvalid { reason: FILE_NAME_INVALID })?;
-                let bytes = std::fs::read(&path)
-                    .map_err(|_| Error::FeedbackAttachmentInvalid { reason: FILE_READ_FAILED })?;
-                draft.attachments.push(providers::feedback::image_attachment(
-                    FeedbackAttachmentKind::UserImage,
-                    file_name.to_owned(),
-                    &bytes,
-                )?);
+                draft.attachments.push(gitvane_core::feedback::image_from_file(&path)?);
             }
             if logs {
-                gitvane_core::feedback_log::prepare_preview()?;
-                let preview = gitvane_core::feedback_log::preview()?;
+                let preview = gitvane_core::feedback::log_preview()?;
                 confirm_logs(&preview.text, yes)?;
                 draft.attachments.push(preview.attachment);
             }

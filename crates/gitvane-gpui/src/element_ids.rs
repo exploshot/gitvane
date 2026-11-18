@@ -1103,6 +1103,20 @@ pub const APPEARANCE_PREVIEW_SELECTOR: &str = "settings-appearance-preview";
 pub const SETTINGS_EMPTY_SELECTOR: &str = "settings-empty";
 pub const SETTINGS_UNAVAILABLE_SELECTOR: &str = "settings-unavailable";
 pub const RAIL_SETTINGS_ID: &str = "rail-settings";
+pub const RAIL_FEEDBACK_ID: &str = "rail-feedback";
+pub const FEEDBACK_DIALOG_SELECTOR: &str = "feedback-dialog";
+pub const FEEDBACK_ANONYMOUS_ID: &str = "feedback-anonymous";
+pub const FEEDBACK_EMAIL_ID: &str = "feedback-email";
+pub const FEEDBACK_SUMMARY_ID: &str = "feedback-summary";
+pub const FEEDBACK_DESCRIPTION_ID: &str = "feedback-description";
+pub const FEEDBACK_KIND_ID_PREFIX: &str = "feedback-kind";
+pub const FEEDBACK_RELOAD_ID: &str = "feedback-reload";
+pub const FEEDBACK_IMAGES_ID: &str = "feedback-images";
+pub const FEEDBACK_LOGS_ID: &str = "feedback-logs";
+pub const FEEDBACK_LOG_LIST_ID: &str = "feedback-log-list";
+pub const FEEDBACK_REMOVE_ID_PREFIX: &str = "feedback-remove";
+pub const FEEDBACK_SEND_ID: &str = "feedback-send";
+pub const FEEDBACK_CLOSE_ID: &str = "feedback-close";
 pub const MANAGED_PAGE_SELECTOR: &str = "managed-page";
 pub const ACCOUNT_CONNECT_SELECTOR: &str = "account-connect";
 pub const ACCOUNT_SIGN_IN_SELECTOR: &str = "account-sign-in";
@@ -2179,4 +2193,12 @@ pub const CONSTELLATION_CARD_PREFIX: &str = "constellation-card";
 
 pub fn constellation_card_id(index: usize) -> String {
     format!("{CONSTELLATION_CARD_PREFIX}-{index}")
+}
+
+pub fn feedback_kind_id(index: usize) -> SharedString {
+    SharedString::from(format!("{FEEDBACK_KIND_ID_PREFIX}-{index}"))
+}
+
+pub fn feedback_remove_id(index: usize) -> SharedString {
+    SharedString::from(format!("{FEEDBACK_REMOVE_ID_PREFIX}-{index}"))
 }

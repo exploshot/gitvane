@@ -14,6 +14,7 @@ mod dependency_detail;
 mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;
+mod feedback_dialog;
 mod flow_forms;
 mod flow_header;
 mod flow_overview;
@@ -98,6 +99,7 @@ pub use diff_viewer::{
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, discard_confirmation, modal_frame,
 };
+pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_rail::flow_rail;
 pub use flow_run_dialog::flow_run_dialog;
 pub use flow_side_panel::flow_side_panel;

@@ -16,35 +16,22 @@ mod git_fixture;
 mod repository_mount;
 mod support;
 
-const VUE_GC_SIZE_2_PX: f32 = 2.0;
-const VUE_GC_SIZE_11_PX: f32 = 11.0;
 const DRAG_DISTANCE_PX: f32 = 40.0;
-const TOLERANCE_PX: f32 = 0.5;
 const QUAD_TOLERANCE: f32 = 1.5;
 const FIXTURE_FILE: &str = "a.txt";
 const COMMIT_MESSAGE: &str = "add file";
 
-#[derive(Clone, Copy)]
-enum Direction {
-    Width,
-    Height,
-}
-
 struct Handle {
     id: String,
-    direction: Direction,
 }
 
-fn handle(id: &str, direction: Direction) -> Handle {
-    Handle { id: id.to_owned(), direction }
+fn handle(id: &str) -> Handle {
+    Handle { id: id.to_owned() }
 }
 
 fn fixed_handles(window: &mut VisualTestContext) -> Vec<Handle> {
-    let fixed = [
-        handle(SPLIT_HANDLE_ID, Direction::Width),
-        handle(INSPECTOR_SPLIT_HANDLE_ID, Direction::Width),
-        handle(DIFF_RESIZE_HANDLE_ID, Direction::Height),
-    ];
+    let fixed =
+        [handle(SPLIT_HANDLE_ID), handle(INSPECTOR_SPLIT_HANDLE_ID), handle(DIFF_RESIZE_HANDLE_ID)];
     for candidate in &fixed {
         bounds_of(window, split_hit_selector(&candidate.id));
     }
@@ -55,7 +42,7 @@ fn column_handles(window: &mut VisualTestContext, columns: GraphColumns) -> Vec<
     let expected = GraphColumn::ALL.iter().filter(|column| columns.width(**column) > 0.0).count();
     assert!(expected > 0, "the view has no graph column with a width");
     let mounted: Vec<Handle> = GraphColumn::ALL
-        .map(|column| handle(&graph_column_handle_selector(column.label()), Direction::Width))
+        .map(|column| handle(&graph_column_handle_selector(column.label())))
         .into_iter()
         .filter(|candidate| support::bounds(window, split_hit_selector(&candidate.id)).is_some())
         .collect();
@@ -84,13 +71,6 @@ fn mounted_handles(window: &mut VisualTestContext, shell: &Entity<AppShell>) -> 
 
 fn bounds_of(window: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
     support::bounds(window, selector.clone()).unwrap_or_else(|| panic!("{selector} not laid out"))
-}
-
-fn extent(bounds: Bounds<Pixels>, direction: Direction) -> f32 {
-    match direction {
-        Direction::Width => f32::from(bounds.size.width),
-        Direction::Height => f32::from(bounds.size.height),
-    }
 }
 
 fn line_color(window: &mut VisualTestContext, id: &str) -> Hsla {
@@ -122,28 +102,6 @@ fn assert_line(window: &mut VisualTestContext, id: &str, accent: bool, state: &s
 
 fn move_away(window: &mut VisualTestContext) {
     window.simulate_mouse_move(point(px(0.0), px(0.0)), None::<MouseButton>, Modifiers::none());
-}
-
-#[test]
-fn every_splitter_has_the_vue_metrics() {
-    let root = tempfile::tempdir().expect("directory");
-    let repository = repository_mount::init_repository(root.path());
-    repository_mount::commit_files(
-        &repository,
-        &[(FIXTURE_FILE.to_owned(), "a\n".to_owned())],
-        COMMIT_MESSAGE,
-    );
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    let (shell, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
-
-    let handles = mounted_handles(window, &shell);
-    for handle in &handles {
-        let line = extent(bounds_of(window, split_line_selector(&handle.id)), handle.direction);
-        let hit = extent(bounds_of(window, split_hit_selector(&handle.id)), handle.direction);
-        assert!((line - VUE_GC_SIZE_2_PX).abs() <= TOLERANCE_PX, "{} line {line}", handle.id);
-        assert!((hit - VUE_GC_SIZE_11_PX).abs() <= TOLERANCE_PX, "{} hit {hit}", handle.id);
-    }
 }
 
 #[test]

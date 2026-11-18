@@ -41,7 +41,7 @@ use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
 use crate::model::{DashboardModel, FooterBranch, RowView, cloned_remote_uri};
-use crate::picker::{directory_options, picked_directories};
+use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RuntimeFuture};
 use crate::theme;
@@ -352,7 +352,7 @@ impl DashboardView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            for path in picked_directories(picked, &messages, cx).await {
+            for path in picked_paths(picked, &messages, cx).await {
                 open_and_report(&this, &runtime, &messages, &jobs, path, cx).await;
             }
         })

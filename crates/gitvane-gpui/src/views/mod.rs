@@ -1,6 +1,7 @@
 mod agents;
 mod app_shell;
 mod dashboard;
+mod feedback;
 mod pull_request_commands;
 mod pull_requests;
 mod repository;
@@ -11,6 +12,7 @@ mod status_footer;
 pub use agents::AgentsView;
 pub use app_shell::AppShell;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
+pub use feedback::FeedbackView;
 pub use pull_request_commands::{
     PullRequestCommandSettled, pull_request_command_work, spawn_pull_request_command,
 };

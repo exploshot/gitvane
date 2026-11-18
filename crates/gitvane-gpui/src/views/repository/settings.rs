@@ -12,7 +12,7 @@ use crate::model::{
     RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab, repository_name,
 };
 use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
-use crate::picker::{directory_options, picked_directories};
+use crate::picker::{directory_options, picked_paths};
 use crate::runtime::RuntimeFuture;
 
 pub(super) fn stored<T>(
@@ -223,7 +223,7 @@ impl RepositoryView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let chosen = picked_directories(picked, &messages, cx).await.into_iter().next();
+            let chosen = picked_paths(picked, &messages, cx).await.into_iter().next();
             let outcome = match chosen {
                 Some(path) => {
                     let granting = runtime.authorize_repository(path);

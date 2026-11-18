@@ -16,6 +16,15 @@ pub fn directory_options(prompt: &'static str) -> PathPromptOptions {
     }
 }
 
+pub fn file_options(prompt: &'static str) -> PathPromptOptions {
+    PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: true,
+        prompt: Some(prompt.into()),
+    }
+}
+
 async fn settled<Value, Inner: Display, Outer: Display>(
     picked: impl Future<Output = Result<Result<Value, Inner>, Outer>>,
     messages: &Entity<MessageCentre>,
@@ -30,7 +39,7 @@ async fn settled<Value, Inner: Display, Outer: Display>(
     None
 }
 
-pub async fn picked_directories<Inner: Display, Outer: Display>(
+pub async fn picked_paths<Inner: Display, Outer: Display>(
     picked: impl Future<Output = Result<Result<Option<Vec<PathBuf>>, Inner>, Outer>>,
     messages: &Entity<MessageCentre>,
     cx: &mut AsyncApp,

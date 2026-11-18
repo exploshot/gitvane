@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px, relative, rgb};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px, relative, rgb,
+};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, action_click, back_action, badge, control_button, heading,
@@ -13,17 +15,17 @@ use crate::element_ids::{
     REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MORE_ID,
     REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_SIDE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_SELECTOR,
-    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
-    verdict_id,
+    REVIEW_STATUS_SELECTOR, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
+    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewRow, ReviewVerdict,
+    LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, VerdictControl, changed_file_row, directory_row, dropdown_host, empty_state,
     menu_row,
 };
+use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,9 @@ pub enum ReviewAction {
     OpenSubmit(ReviewVerdict),
     SubmitReview,
     CancelSubmit,
+    SelectSideTab(ReviewSideTab),
+    RevealThread(usize),
+    OpenCheck(usize),
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;
@@ -70,6 +75,7 @@ pub struct ReviewWorkspace<'a> {
     pub diff_focused: bool,
     pub totals: LineCounts,
     pub verdicts: &'a [VerdictControl],
+    pub side: ReviewSide<'a>,
 }
 
 fn ready(props: &ReviewWorkspace<'_>) -> bool {
@@ -90,7 +96,7 @@ fn gated_tooltip(
     }
 }
 
-fn action_button(
+pub(super) fn action_button(
     id: impl Into<gpui::ElementId> + ToString,
     glyph: IconName,
     label: &'static str,
@@ -112,7 +118,7 @@ fn verdict_glyph(verdict: ReviewVerdict) -> IconName {
     }
 }
 
-fn action_group(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
+pub(super) fn action_group(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
     div().flex().items_center().gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX)).children(buttons)
 }
 
@@ -122,6 +128,14 @@ fn hairline() -> Div {
         .w(px(theme::PANEL_BORDER_PX))
         .h(px(theme::REVIEW_ACTION_HAIRLINE_HEIGHT_PX))
         .bg(rgb(theme::palette().border))
+}
+
+pub(super) fn grouped_actions(groups: impl IntoIterator<Item = Div>) -> Div {
+    let row = div().flex().flex_none().items_center().gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX));
+    groups
+        .into_iter()
+        .enumerate()
+        .fold(row, |row, (index, group)| row.children((index > 0).then(hairline)).child(group))
 }
 
 fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
@@ -194,14 +208,9 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     );
     let refresh =
         if props.loading { (false, copy::REVIEW_LOADING) } else { (true, copy::REVIEW_REFRESH) };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX))
-        .child(action_group(review))
-        .child(hairline())
-        .child(action_group([
+    grouped_actions([
+        action_group(review),
+        action_group([
             action_button(
                 REVIEW_PREVIOUS_FILE_ID,
                 IconName::ChevronUp,
@@ -216,9 +225,8 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 next,
                 action_click(on_action, ReviewAction::NextFile),
             ),
-        ]))
-        .child(hairline())
-        .child(action_group([
+        ]),
+        action_group([
             action_button(
                 REVIEW_OPEN_PROVIDER_ID,
                 IconName::ExternalLink,
@@ -234,7 +242,8 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 action_click(on_action, ReviewAction::Refresh),
             ),
             overflow_menu(props, on_action).into_any_element(),
-        ]))
+        ]),
+    ])
 }
 
 fn pills(props: &ReviewWorkspace<'_>) -> Div {
@@ -278,6 +287,22 @@ fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
 }
 
 fn header(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
+    review_header(
+        props.title.clone(),
+        action_click(on_action, ReviewAction::Back),
+        pills(props),
+        actions(props, on_action),
+        meta_row(props, on_action),
+    )
+}
+
+pub(super) fn review_header(
+    title: SharedString,
+    on_back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    pills: Div,
+    actions: Div,
+    meta: Div,
+) -> Div {
     div()
         .debug_selector(|| REVIEW_HEADER_SELECTOR.to_owned())
         .flex()
@@ -294,21 +319,15 @@ fn header(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 .items_center()
                 .gap_3()
                 .h(px(theme::REVIEW_HEADER_TITLE_HEIGHT_PX))
-                .child(back_action(
-                    REVIEW_BACK_ID,
-                    copy::REVIEW_BACK,
-                    true,
-                    action_click(on_action, ReviewAction::Back),
-                ))
-                .child(heading(props.title.clone()).text_base().flex_1().min_w_0().truncate())
-                .child(pills(props))
-                .child(actions(props, on_action)),
+                .child(back_action(REVIEW_BACK_ID, copy::REVIEW_BACK, true, on_back))
+                .child(heading(title).text_base().flex_1().min_w_0().truncate())
+                .child(pills)
+                .child(actions),
         )
-        .child(meta_row(props, on_action))
+        .child(meta)
 }
 
-fn progress_line(props: &ReviewWorkspace<'_>) -> Div {
-    let active = props.loading || props.availability == ReviewAvailability::Loading;
+fn progress_line(active: bool) -> Div {
     div()
         .debug_selector(|| REVIEW_PROGRESS_SELECTOR.to_owned())
         .flex_none()
@@ -347,7 +366,7 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
     div().h(height).flex_none().child(content).into_any_element()
 }
 
-fn pane(width: f32) -> Div {
+pub(super) fn pane(width: f32) -> Div {
     div().flex().flex_col().flex_none().w(px(width)).min_h_0()
 }
 
@@ -376,7 +395,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         )
 }
 
-fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Stateful<Div> {
+fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Div {
     let section = |title: &'static str, body: Div| {
         div().flex().flex_col().gap_1().child(section_title(title)).child(body)
     };
@@ -384,10 +403,9 @@ fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Stateful<Div>
         Some(text) => div().text_sm().child(SharedString::from(text.clone())),
         None => muted_text(copy::REVIEW_NO_DESCRIPTION),
     };
-    pane(props.side_width)
-        .id(REVIEW_SIDE_SELECTOR)
-        .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
-        .overflow_y_scroll()
+    div()
+        .flex()
+        .flex_col()
         .gap_3()
         .p_3()
         .child(section_title(copy::REVIEW_SIDE_OVERVIEW))
@@ -409,7 +427,7 @@ fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Stateful<Div>
         ))
 }
 
-fn skeleton_column(lines: usize) -> Div {
+pub(super) fn skeleton_column(lines: usize) -> Div {
     (0..lines).fold(div().flex().flex_col().gap_2().p_3(), |column, index| {
         column.child(skeleton_line(
             theme::REVIEW_SKELETON_WIDTHS[index % theme::REVIEW_SKELETON_WIDTHS.len()],
@@ -447,7 +465,7 @@ fn status_text(props: &ReviewWorkspace<'_>) -> SharedString {
     }
 }
 
-fn status_bar(props: &ReviewWorkspace<'_>) -> Div {
+fn status_bar(text: SharedString) -> Div {
     div()
         .debug_selector(|| REVIEW_STATUS_SELECTOR.to_owned())
         .flex()
@@ -459,7 +477,7 @@ fn status_bar(props: &ReviewWorkspace<'_>) -> Div {
         .border_color(rgb(theme::palette().border))
         .text_size(px(theme::STATUS_BAR_TEXT_PX))
         .text_color(rgb(theme::palette().text_muted))
-        .child(status_text(props))
+        .child(text)
 }
 
 fn panes(
@@ -478,22 +496,53 @@ fn panes(
             .child(gutters.tree)
             .child(centre(props, diff))
             .child(gutters.side)
-            .child(overview(props, header)),
-        None => body
-            .debug_selector(|| REVIEW_LOADING_SELECTOR.to_owned())
-            .child(pane(props.tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))
-            .child(gutters.tree)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
-                    .child(skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES)),
-            )
-            .child(gutters.side)
-            .child(
-                pane(props.side_width).child(skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)),
-            ),
+            .child(review_side_pane(
+                props.side_width,
+                &props.side,
+                overview(props, header),
+                on_action,
+            )),
+        None => loading_panes(props.tree_width, props.side_width, gutters),
     }
+}
+
+pub(super) fn loading_panes(tree_width: f32, side_width: f32, gutters: ReviewGutters) -> Div {
+    div()
+        .debug_selector(|| REVIEW_LOADING_SELECTOR.to_owned())
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .child(pane(tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))
+        .child(gutters.tree)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
+                .child(skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES)),
+        )
+        .child(gutters.side)
+        .child(pane(side_width).child(skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)))
+}
+
+pub(super) fn unavailable_body() -> Div {
+    div().flex().flex_1().min_h_0().p_3().child(empty_state(
+        copy::REVIEW_UNAVAILABLE,
+        None,
+        REVIEW_UNAVAILABLE_SELECTOR,
+    ))
+}
+
+pub(super) fn review_frame(header: Div, active: bool, body: Div, status: SharedString) -> Div {
+    div()
+        .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .size_full()
+        .min_h_0()
+        .child(header)
+        .child(progress_line(active))
+        .child(body)
+        .child(status_bar(status))
 }
 
 pub fn review_workspace(
@@ -503,22 +552,14 @@ pub fn review_workspace(
     on_action: &ReviewHandler,
 ) -> Div {
     let body = if props.availability == ReviewAvailability::Unavailable {
-        div().flex().flex_1().min_h_0().p_3().child(empty_state(
-            copy::REVIEW_UNAVAILABLE,
-            None,
-            REVIEW_UNAVAILABLE_SELECTOR,
-        ))
+        unavailable_body()
     } else {
         panes(props, diff, gutters, on_action)
     };
-    div()
-        .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .size_full()
-        .min_h_0()
-        .child(header(props, on_action))
-        .child(progress_line(props))
-        .child(body)
-        .child(status_bar(props))
+    review_frame(
+        header(props, on_action),
+        props.loading || props.availability == ReviewAvailability::Loading,
+        body,
+        status_text(props),
+    )
 }

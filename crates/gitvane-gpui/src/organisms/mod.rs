@@ -50,6 +50,7 @@ mod repository_recovery;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
+mod review_side_pane;
 mod review_submit_dialog;
 mod saved_pull_requests;
 mod setting_row;
@@ -108,7 +109,7 @@ pub use issues::{
     IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
 };
 pub use layer_build::layer_build;
-pub use local_review::{LocalReviewHandler, local_review_panel};
+pub use local_review::{LocalReviewHandler, LocalReviewWorkspace, local_review_workspace};
 pub use management::{
     BranchDeleteForm, ManagementForm, ManagementHandler, branch_delete_form, confirmation_card,
     health_base_picker, management_form, management_page, management_panel, management_toolbar,
@@ -153,6 +154,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
+pub use review_side_pane::ReviewSide;
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
 pub use setting_row::{

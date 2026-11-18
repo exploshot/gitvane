@@ -15,14 +15,17 @@ use crate::copy;
 use crate::element_ids::{
     DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR,
     DIFF_HUNK_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR,
-    DIFF_PINNED_SELECTOR, DIFF_READ_ONLY_ID, diff_agent_marker_id, diff_line_id,
-    diff_line_selector,
+    DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_READ_ONLY_ID,
+    diff_agent_marker_id, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     AgentSuggestionRow, DependencyInsightsModel, DiffLayout, DiffLineView, DiffModel, DiffRow,
     DiffStatus, Emphasis, FileHeader, ImagePreview, LineAnchor, LineToken,
 };
-use crate::molecules::{GapAction, context_gap, empty_state, hunk_header, image_compare};
+use crate::molecules::{
+    GapAction, HunkStep, HunkStepper, context_gap, empty_state, hunk_header, hunk_stepper,
+    image_compare,
+};
 use crate::theme;
 
 pub type LayoutAction = Rc<dyn Fn(DiffLayout, &mut App)>;
@@ -30,6 +33,14 @@ pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
+pub type HunkStepAction = Rc<dyn Fn(bool, &mut App)>;
+
+pub fn step_hunk(model: &DiffModel, scroll: &ScrollHandle, forward: bool) {
+    let top = scrolled_top(scroll, theme::DIFF_ROW_HEIGHT_PX);
+    if let Some(row) = model.hunk_step(top, forward) {
+        scroll.set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::DIFF_ROW_HEIGHT_PX)));
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct AgentMarkers<'a> {
@@ -55,6 +66,7 @@ pub struct DiffViewer<'a> {
     pub on_edit: Option<&'a FocusAction>,
     pub on_context: &'a GapAction,
     pub on_less_all: &'a FocusAction,
+    pub on_hunk_step: &'a HunkStepAction,
     pub dependencies: Option<DependencyLens<'a>>,
     pub agent_markers: Option<AgentMarkers<'a>>,
 }
@@ -206,6 +218,30 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
     }
 }
 
+fn hunk_navigation(props: &DiffViewer) -> Option<Div> {
+    let top = scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX);
+    let (current, total) = props.model.hunk_position(top)?;
+    let previous = Rc::clone(props.on_hunk_step);
+    let next = Rc::clone(props.on_hunk_step);
+    Some(hunk_stepper(
+        HunkStepper {
+            previous: HunkStep {
+                id: DIFF_PREVIOUS_HUNK_ID,
+                label: copy::HUNK_PREVIOUS,
+                enabled: props.model.hunk_step(top, false).is_some(),
+            },
+            next: HunkStep {
+                id: DIFF_NEXT_HUNK_ID,
+                label: copy::HUNK_NEXT,
+                enabled: props.model.hunk_step(top, true).is_some(),
+            },
+            position: SharedString::from(copy::hunk_position(current, total)),
+        },
+        move |_, _, cx| previous(false, cx),
+        move |_, _, cx| next(true, cx),
+    ))
+}
+
 fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let model = props.model;
     let target = model.layout().other();
@@ -213,6 +249,7 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let focus = Rc::clone(props.on_focus);
     let close = Rc::clone(props.on_close);
     let focus_label = if props.focused { copy::DIFF_RESTORE } else { copy::DIFF_FOCUS };
+    let navigation = hunk_navigation(props);
     div()
         .when(model.subject().is_some(), |header| {
             header.debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
@@ -258,6 +295,7 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                         .tooltip(text_tooltip(copy::SOURCE_READ_ONLY_REASON))
                         .into_any_element(),
                 })
+                .children(navigation)
                 .children(model.has_expanded_context().then(|| {
                     let less = Rc::clone(props.on_less_all);
                     text_action(DIFF_LESS_ALL_ID, copy::DIFF_CONTEXT_LESS, true, move |_, _, cx| {

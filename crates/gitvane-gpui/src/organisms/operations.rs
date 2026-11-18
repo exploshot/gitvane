@@ -32,9 +32,9 @@ use crate::model::{
     short_oid,
 };
 use crate::molecules::{
-    RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, file_row_fill,
-    labeled_input, muted_row, panel_frame, panel_header, rebase_preview_row, rebase_step_row,
-    recovery_row,
+    HunkStep, HunkStepper, RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state,
+    file_row_fill, hunk_stepper, labeled_input, muted_row, panel_frame, panel_header,
+    rebase_preview_row, rebase_step_row, recovery_row,
 };
 use crate::theme;
 
@@ -203,28 +203,26 @@ fn case_notice(file: &ConflictFile) -> Div {
 fn hunk_navigation(file: &ConflictFile, on_action: &ActionHandler<OperationAction>) -> Div {
     let position = file.hunk_position();
     let position_label = match position {
-        Some((current, total)) => copy::conflict_hunk_position(current, total),
+        Some((current, total)) => copy::hunk_position(current, total),
         None => copy::CONFLICT_WHOLE_FILE.to_owned(),
     };
-    let has_previous = position.is_some_and(|(current, _)| current > 1);
-    let has_next = position.is_some_and(|(current, total)| current < total);
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(text_action(
-            CONFLICT_PREVIOUS_HUNK_ID,
-            copy::CONFLICT_PREVIOUS_HUNK,
-            has_previous,
-            action_click(on_action, OperationAction::PreviousHunk),
-        ))
-        .child(text_action(
-            CONFLICT_NEXT_HUNK_ID,
-            copy::CONFLICT_NEXT_HUNK,
-            has_next,
-            action_click(on_action, OperationAction::NextHunk),
-        ))
-        .child(muted_text(SharedString::from(position_label)))
+    hunk_stepper(
+        HunkStepper {
+            previous: HunkStep {
+                id: CONFLICT_PREVIOUS_HUNK_ID,
+                label: copy::HUNK_PREVIOUS,
+                enabled: position.is_some_and(|(current, _)| current > 1),
+            },
+            next: HunkStep {
+                id: CONFLICT_NEXT_HUNK_ID,
+                label: copy::HUNK_NEXT,
+                enabled: position.is_some_and(|(current, total)| current < total),
+            },
+            position: SharedString::from(position_label),
+        },
+        action_click(on_action, OperationAction::PreviousHunk),
+        action_click(on_action, OperationAction::NextHunk),
+    )
 }
 
 fn hunk_state_label(state: HunkState) -> &'static str {

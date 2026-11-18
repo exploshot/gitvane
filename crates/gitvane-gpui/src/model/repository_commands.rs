@@ -301,6 +301,7 @@ pub enum RepositoryShortcut {
     Stage,
     Unstage,
     MoveCommit(CommitMoveDirection),
+    DiffHunk { forward: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

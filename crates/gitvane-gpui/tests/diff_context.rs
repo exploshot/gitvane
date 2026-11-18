@@ -6,7 +6,9 @@ use gitvane_gpui::model::{
     ContextDirection, ContextIntent, DiffEffect, DiffLayout, DiffModel, DiffRow, initial_gaps,
 };
 use gitvane_gpui::molecules::GapAction;
-use gitvane_gpui::organisms::{CloseAction, DiffViewer, FocusAction, LayoutAction, diff_viewer};
+use gitvane_gpui::organisms::{
+    CloseAction, DiffViewer, FocusAction, HunkStepAction, LayoutAction, diff_viewer,
+};
 use gitvane_gpui::theme;
 use gpui::{
     Context, FocusHandle, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
@@ -233,6 +235,7 @@ struct GapHost {
 
 impl Render for GapHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let hunk_step: HunkStepAction = Rc::new(|_, _| {});
         let props = DiffViewer {
             model: &self.model,
             scroll: &self.scroll,
@@ -245,6 +248,7 @@ impl Render for GapHost {
             on_edit: None,
             on_context: &self.context,
             on_less_all: &self.focus,
+            on_hunk_step: &hunk_step,
             dependencies: None,
             agent_markers: None,
         };

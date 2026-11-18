@@ -84,15 +84,15 @@ use crate::organisms::{
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, GraphInsightsProps,
-    GraphIssueCard, HunkAction, InsightsClear, IntentAction, LayoutAction, LineAction, MenuHandler,
-    PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct, RefHover, SelectRef, SidebarActions,
-    SidebarFrame, SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler,
-    ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction,
-    WorkingRowAction, WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel,
-    commit_composer, commit_detail, commit_graph, commit_rows_scope, compare_form_panel,
-    consequence_confirmation, diff_viewer, inspector_panel, modal_frame, repository_recovery,
-    repository_sidebar, repository_toolbar_actions, source_editor, submodule_inspector,
-    working_tree,
+    GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, IntentAction, LayoutAction,
+    LineAction, MenuHandler, PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct, RefHover,
+    SelectRef, SidebarActions, SidebarFrame, SidebarNavigation, SourceAction, SourceEditor,
+    ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
+    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
+    modal_frame, repository_recovery, repository_sidebar, repository_toolbar_actions,
+    source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -2860,7 +2860,13 @@ impl RepositoryView {
             RepositoryShortcut::Stage => self.move_selected(WorkingGroup::Unstaged, cx),
             RepositoryShortcut::Unstage => self.move_selected(WorkingGroup::Staged, cx),
             RepositoryShortcut::MoveCommit(direction) => self.move_selected_commit(direction, cx),
+            RepositoryShortcut::DiffHunk { forward } => self.step_diff_hunk(forward, cx),
         }
+    }
+
+    fn step_diff_hunk(&mut self, forward: bool, cx: &mut Context<Self>) {
+        step_hunk(self.shown_diff(), &self.diff_scroll, forward);
+        cx.notify();
     }
 
     pub fn open_surface(&mut self, surface: RepositorySurface, cx: &mut Context<Self>) {
@@ -3680,6 +3686,12 @@ impl RepositoryView {
             })
         };
         let dependency_card = self.dependency_card_host(cx);
+        let on_hunk_step: HunkStepAction = {
+            let entity = entity.clone();
+            Rc::new(move |forward: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| view.step_diff_hunk(forward, cx))
+            })
+        };
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.shown_diff(),
@@ -3693,6 +3705,7 @@ impl RepositoryView {
                 on_edit: on_edit.as_ref(),
                 on_context: &on_context,
                 on_less_all: &on_less_all,
+                on_hunk_step: &on_hunk_step,
                 dependencies: Some(DependencyLens {
                     model: self.dependencies_in(self.shown_slot()),
                     on_token: &on_token,
@@ -4393,6 +4406,15 @@ impl RepositoryView {
         };
         let preview_noop: FocusAction = Rc::new(|_| {});
         let preview_context: GapAction = Rc::new(|_, _, _, _| {});
+        let preview_hunk_step: HunkStepAction = {
+            let entity = entity.clone();
+            Rc::new(move |forward: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    step_hunk(&view.preview, &view.preview_scroll, forward);
+                    cx.notify();
+                })
+            })
+        };
         let preview = (self.preview.status() != DiffStatus::Idle).then_some(PreviewDiff {
             viewer: DiffViewer {
                 model: &self.preview,
@@ -4406,6 +4428,7 @@ impl RepositoryView {
                 on_edit: None,
                 on_context: &preview_context,
                 on_less_all: &preview_noop,
+                on_hunk_step: &preview_hunk_step,
                 dependencies: None,
                 agent_markers: None,
             },

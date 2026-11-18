@@ -27,6 +27,7 @@ pub enum ReviewAction {
     ToggleDirectory(String),
     PreviousFile,
     NextFile,
+    DiffHunk { forward: bool },
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;

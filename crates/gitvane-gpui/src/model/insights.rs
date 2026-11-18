@@ -124,13 +124,6 @@ pub enum InsightsAction {
     ShowMoreLargest,
     LoadMoreMatches,
     OpenCommit(String),
-    ToggleSection(InsightsSection),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InsightsSection {
-    Ci,
-    Dependencies,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,8 +163,6 @@ pub struct InsightsModel {
     job: Rc<Cell<Option<u64>>>,
     reported_unavailable: Option<&'static str>,
     updated_millis: Option<i64>,
-    ci_open: bool,
-    dependencies_open: bool,
 }
 
 impl Default for InsightsModel {
@@ -192,8 +183,6 @@ impl Default for InsightsModel {
             job: Rc::default(),
             reported_unavailable: None,
             updated_millis: None,
-            ci_open: false,
-            dependencies_open: false,
         }
     }
 }
@@ -575,17 +564,12 @@ impl InsightsModel {
         self.updated_millis.map(|millis| fetched_label(Some(millis)))
     }
 
-    pub fn toggle_section(&mut self, section: InsightsSection) {
-        match section {
-            InsightsSection::Ci => self.ci_open = !self.ci_open,
-            InsightsSection::Dependencies => self.dependencies_open = !self.dependencies_open,
-        }
-    }
-
-    pub fn section_open(&self, section: InsightsSection) -> bool {
-        match section {
-            InsightsSection::Ci => self.ci_open,
-            InsightsSection::Dependencies => self.dependencies_open,
+    pub fn range_label(&self) -> String {
+        match self.range {
+            Range::Preset(preset) => preset.label().to_owned(),
+            Range::Custom { .. } => {
+                copy::insights_selected_days(&self.from_draft, &self.through_draft)
+            }
         }
     }
 

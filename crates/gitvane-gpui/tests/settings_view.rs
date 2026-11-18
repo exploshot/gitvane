@@ -31,7 +31,7 @@ use gpui::{Context, TestAppContext, VisualTestContext, Window};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_schema::{
-    SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingScope,
+    SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingOption, SettingScope, option_label,
 };
 use shared_types::{
     AppSettings, EffectiveSigningValues, RepositorySettings, SigningFormat, SigningSettings,
@@ -39,7 +39,7 @@ use shared_types::{
 };
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
-    SettingsDocument,
+    SettingsDocument, SettingsWrite,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
 
@@ -151,6 +151,8 @@ fn search_narrows_categories_and_rows_over_label_key_and_description() {
                 descriptor.label,
                 descriptor.key,
                 descriptor.description,
+                descriptor.keywords,
+                descriptor.section,
                 copy::category_label(descriptor.category),
             ]
             .iter()
@@ -197,16 +199,21 @@ fn unavailable_state_renders_no_rows() {
 }
 
 #[test]
-fn document_refuses_reset_of_a_global_setting() {
+fn global_reset_restores_the_default_and_clears_modified() {
     let document = document(None);
-    assert!(
-        document
-            .change(
-                SettingScope::Global,
-                SettingEdit { key: DENSITY_KEY, change: SettingChange::Reset },
-            )
-            .is_err()
-    );
+    let write = document
+        .change(
+            SettingScope::Global,
+            SettingEdit { key: DENSITY_KEY, change: SettingChange::Reset },
+        )
+        .expect("global reset");
+    let SettingsWrite::App(app) = write else { panic!("global write") };
+    assert_eq!(app.appearance.density, AppSettings::default().appearance.density);
+    let row = document
+        .rows(SettingScope::Global)
+        .find(|row| row.descriptor.key == DENSITY_KEY)
+        .expect("density row");
+    assert!(!row.modified);
 }
 
 struct RowHost {
@@ -459,6 +466,8 @@ fn cached_matches_follow_scope_and_query_changes() {
                         descriptor.label,
                         descriptor.key,
                         descriptor.description,
+                        descriptor.keywords,
+                        descriptor.section,
                         copy::category_label(descriptor.category),
                     ]
                     .iter()
@@ -853,10 +862,11 @@ fn live_effect_names_the_current_density() {
     let cards = live_effect(&effect_inputs(&model, Some(SettingCategory::Appearance), None, None))
         .expect("cards");
     let density = model.row(DENSITY_KEY).expect("density row");
-    let SettingDisplay::Choice { current, .. } = &density.display else {
+    let SettingDisplay::Choice { options, current } = &density.display else {
         panic!("density is a choice")
     };
-    assert!(cards[0].lines.contains(&copy::effect_line(density.descriptor.label, current)));
+    let label = option_label(options, current).expect("density label");
+    assert!(cards[0].lines.contains(&copy::effect_line(density.descriptor.label, label)));
 }
 
 #[test]
@@ -1039,7 +1049,7 @@ fn number_bounds(model: &SettingsModel, key: &str) -> NumberBounds {
     }
 }
 
-fn accent_options() -> &'static [&'static str] {
+fn accent_options() -> &'static [SettingOption] {
     SETTING_DESCRIPTORS
         .iter()
         .find_map(|descriptor| match (descriptor.key == ACCENT_KEY, &descriptor.kind) {
@@ -1081,7 +1091,7 @@ fn every_accent_option_has_a_distinct_swatch() {
     let options = accent_options();
     assert!(options.len() > 1);
     let swatches: Vec<u32> =
-        options.iter().map(|option| theme::accent_swatch(option).expect("swatch")).collect();
+        options.iter().map(|option| theme::accent_swatch(option.value).expect("swatch")).collect();
     assert_eq!(swatches.len(), options.len());
     let mut distinct = swatches.clone();
     distinct.sort_unstable();

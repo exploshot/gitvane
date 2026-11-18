@@ -1156,7 +1156,6 @@ const SETTINGS_SCOPE_REPOSITORY_SLUG: &str = "repository";
 const SETTING_ROW_PREFIX: &str = "setting-row-";
 const SETTING_CONTROL_PREFIX: &str = "setting-control-";
 const SETTING_RESET_PREFIX: &str = "setting-reset-";
-const SETTING_DEFAULT_PREFIX: &str = "setting-default-";
 
 pub fn settings_category_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SETTINGS_CATEGORY_PREFIX}{slug}"))
@@ -1180,10 +1179,6 @@ pub fn setting_row_selector(key: &str) -> String {
 
 pub fn setting_control_id(key: &str, option: &str) -> SharedString {
     SharedString::from(format!("{SETTING_CONTROL_PREFIX}{key}-{option}"))
-}
-
-pub fn setting_default_id(key: &str) -> SharedString {
-    SharedString::from(format!("{SETTING_DEFAULT_PREFIX}{key}"))
 }
 
 pub fn setting_reset_id(key: &str) -> SharedString {
@@ -1557,9 +1552,8 @@ pub const INSIGHTS_LOAD_MORE_ID: &str = "insights-load-more";
 pub const INSIGHTS_SCROLL_ID: &str = "insights-scroll";
 pub const INSIGHTS_BAR_SELECTOR: &str = "insights-dashboard-bar";
 pub const INSIGHTS_CI_SELECTOR: &str = "insights-ci";
-pub const INSIGHTS_CI_TOGGLE_ID: &str = "insights-ci-toggle";
+pub const INSIGHTS_CI_SLOW_SELECTOR: &str = "insights-ci-slow";
 pub const INSIGHTS_DEPENDENCIES_SELECTOR: &str = "insights-dependencies";
-pub const INSIGHTS_DEPENDENCIES_TOGGLE_ID: &str = "insights-dependencies-toggle";
 pub const INSIGHTS_STATE_SELECTOR: &str = "insights-state";
 pub const INSIGHTS_SKELETON_SELECTOR: &str = "insights-skeleton";
 const INSIGHTS_RANGE_PREFIX: &str = "insights-range-";
@@ -1917,7 +1911,6 @@ pub const PR_PREVIEW_CLOSE_ID: &str = "pr-preview-close";
 pub const CI_PANEL_SELECTOR: &str = "ci-insights";
 pub const CI_REFRESH_ID: &str = "ci-insights-refresh";
 pub const CI_CHECK_SELECTOR: &str = "ci-insights-check";
-pub const CI_TREND_SELECTOR: &str = "ci-insights-trend";
 pub const CI_SLOW_SELECTOR: &str = "ci-insights-slow";
 pub const RELEASE_PANEL_SELECTOR: &str = "release-panel";
 pub const RELEASE_CLOSE_ID: &str = "release-close";

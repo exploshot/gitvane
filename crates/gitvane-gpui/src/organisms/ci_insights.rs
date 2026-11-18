@@ -5,7 +5,7 @@ use crate::atoms::{ActionHandler, ButtonKind, action_click, button, muted_text, 
 use crate::copy;
 use crate::element_ids::{CI_PANEL_SELECTOR, CI_REFRESH_ID};
 use crate::model::{CiInsightsBody, CiReadyView, RepositoryPullRequestsAction};
-use crate::molecules::{ci_check_table, ci_slow_table, ci_trend_table};
+use crate::molecules::{ci_check_table, ci_slow_table};
 use crate::theme;
 
 fn report(view: &CiReadyView) -> Div {
@@ -15,7 +15,6 @@ fn report(view: &CiReadyView) -> Div {
         .gap_3()
         .child(muted_text(SharedString::from(view.sample.clone())))
         .child(ci_check_table(&view.checks))
-        .child(ci_trend_table(&view.checks))
         .child(ci_slow_table(&view.slowest))
 }
 

@@ -1,9 +1,9 @@
 use shared_types::SourcedSigningValue;
-use shared_types::settings_schema::{SettingCategory, SettingScope};
+use shared_types::settings_schema::{SettingCategory, SettingGroup, SettingScope};
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::VALUE_UNSET;
-use crate::model::{ManagedPage, SavedSession, SettingsGroup};
+use crate::model::{ManagedPage, SavedSession};
 
 pub const SETTINGS_TITLE: &str = "Settings";
 pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
@@ -11,7 +11,8 @@ pub const SETTINGS_SCOPE_GLOBAL: &str = "Application";
 pub const SETTINGS_SCOPE_REPOSITORY: &str = "This repository";
 pub const SETTINGS_CLOSE: &str = "Close";
 pub const SETTINGS_OPEN_AS_FILE: &str = "Open as file";
-pub const SETTINGS_RESET: &str = "Reset to inherited";
+pub const SETTINGS_RESET_INHERITED: &str = "Reset to inherited";
+pub const SETTINGS_RESET_DEFAULT: &str = "Reset to default";
 pub const SETTINGS_OVERRIDDEN: &str = "Overridden";
 pub const SETTINGS_INHERITED: &str = "Inherited";
 pub const SETTINGS_SHORTCUT_RECORD: &str = "Record";
@@ -28,11 +29,14 @@ pub const SETTINGS_SHORTCUT_RECORDING_CANCELLED: &str =
     "Recording stopped because the settings lost focus";
 pub const SETTINGS_RULE_UP: &str = "Up";
 pub const SETTINGS_RULE_DOWN: &str = "Down";
-pub const SETTINGS_RULE_PLACEHOLDER: &str = "Add: kind source => derived";
+pub const SETTINGS_RULE_ADD: &str = "Add rule";
+pub const SETTINGS_RULE_KIND: &str = "Kind";
+pub const SETTINGS_RULE_SOURCE: &str = "Source pattern";
+pub const SETTINGS_RULE_DERIVED: &str = "Derived pattern";
+pub const SETTINGS_RULE_EXAMPLE: &str =
+    "Example: testSubject src/*.rs => tests/*.rs pairs each source file with its test.";
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
-pub const SETTINGS_RULE_ARROW: &str = "=>";
-pub const SETTINGS_RULE_NONE: &str = "No rules";
-pub const SETTINGS_NUMBER_DEFAULT: &str = "Reset to default";
+pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
 
 pub fn number_rejection(reason: &str, text: &str, range: &str) -> String {
@@ -100,13 +104,13 @@ pub fn category_label(category: SettingCategory) -> &'static str {
     }
 }
 
-pub fn group_label(group: SettingsGroup) -> &'static str {
+pub fn group_label(group: SettingGroup) -> &'static str {
     match group {
-        SettingsGroup::Application => "Application",
-        SettingsGroup::Git => "Git",
-        SettingsGroup::Connections => "Connections",
-        SettingsGroup::Orchestration => "Orchestration",
-        SettingsGroup::System => "System",
+        SettingGroup::Application => "Application",
+        SettingGroup::Git => "Git",
+        SettingGroup::Connections => "Connections",
+        SettingGroup::Orchestration => "Orchestration",
+        SettingGroup::System => "System",
     }
 }
 
@@ -240,4 +244,15 @@ pub fn overridden_settings(count: usize) -> String {
 
 pub fn breadcrumb(root: &str, group: &str, page: &str) -> String {
     [root, group, page].join(SETTINGS_BREADCRUMB_SEPARATOR)
+}
+
+pub fn search_caption(category: SettingCategory, section: &str) -> String {
+    [category_label(category), section].join(SETTINGS_BREADCRUMB_SEPARATOR)
+}
+
+pub const fn reset_label(scope: SettingScope) -> &'static str {
+    match scope {
+        SettingScope::Global => SETTINGS_RESET_DEFAULT,
+        SettingScope::Repository => SETTINGS_RESET_INHERITED,
+    }
 }

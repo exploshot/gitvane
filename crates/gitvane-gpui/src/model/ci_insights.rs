@@ -11,6 +11,7 @@ const MILLIS_PER_SECOND: i64 = 1_000;
 pub struct CiTrendPoint {
     pub completed_at: String,
     pub duration: String,
+    pub seconds: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub struct CiCheckRow {
 pub struct CiSlowRow {
     pub name: String,
     pub duration: String,
+    pub seconds: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,13 +81,18 @@ fn check_row(check: &CiCheckTrend) -> CiCheckRow {
                     point.completed_at_seconds.checked_mul(MILLIS_PER_SECOND),
                 ),
                 duration: ci_seconds(point.duration_seconds),
+                seconds: point.duration_seconds,
             })
             .collect(),
     }
 }
 
 fn slow_row(job: &CiSlowJob) -> CiSlowRow {
-    CiSlowRow { name: job.name.clone(), duration: ci_seconds(job.duration_seconds) }
+    CiSlowRow {
+        name: job.name.clone(),
+        duration: ci_seconds(job.duration_seconds),
+        seconds: job.duration_seconds,
+    }
 }
 
 fn ready_view(report: &CiInsightsReport) -> CiReadyView {

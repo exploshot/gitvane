@@ -108,7 +108,7 @@ pub use flow_workspace::flow_workspace;
 pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
-pub use insights::{InsightsDashboard, InsightsSections, insights_panel};
+pub use insights::{InsightsDashboard, insights_panel};
 pub use issues::{
     IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
 };
@@ -165,8 +165,8 @@ pub use review_side_pane::ReviewSide;
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
 pub use setting_row::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_effective_group,
-    signing_row,
+    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, setting_sections,
+    signing_effective_group, signing_row,
 };
 pub use settings_live_effect::settings_live_effect;
 pub use settings_shell::{SettingsPageHeader, settings_page, settings_shell};

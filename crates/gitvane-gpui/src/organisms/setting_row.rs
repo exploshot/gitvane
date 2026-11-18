@@ -3,20 +3,18 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, Window, div, px};
 use shared_types::AgentSettingsStatus;
-use shared_types::settings_schema::SettingScope;
+use shared_types::settings_schema::{SettingOption, SettingScope};
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
 };
 use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, icon_button, meta_text, muted_text,
-    pressable, status_dot, stepper, tab_pill, text_action, text_input, toggle,
+    ActionHandler, IconButtonKind, IconName, TooltipExt, action_click, color_swatch, icon_button,
+    meta_text, muted_text, pressable, stepper, tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
-use crate::element_ids::{
-    setting_control_id, setting_default_id, setting_reset_id, setting_row_selector,
-};
+use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
 use crate::model::{ACCENT_KEY, cli_gate, setting_enabled};
 use crate::molecules::{
     SettingRowMeta, ShortcutHandler, derivation_editor, ecosystem_editor, setting_row_frame,
@@ -50,37 +48,38 @@ fn set_click(
     action_click(handler, SettingEdit { key, change: SettingChange::Set(value) })
 }
 
-fn accent_swatch(key: &'static str, option: &str) -> Option<AnyElement> {
-    (key == ACCENT_KEY)
-        .then(|| theme::accent_swatch(option))
-        .flatten()
-        .map(|color| status_dot(color).into_any_element())
+fn accent_color(key: &'static str, option: &SettingOption) -> Option<u32> {
+    (key == ACCENT_KEY).then(|| theme::accent_swatch(option.value)).flatten()
 }
 
 fn choice_control(
     key: &'static str,
-    options: &'static [&'static str],
+    options: &'static [SettingOption],
     current: &str,
     status: Option<&AgentSettingsStatus>,
     enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
     div().flex().flex_wrap().gap_2().children(options.iter().map(|option| {
-        let gate = cli_gate(key, option, status);
-        pressable(
-            tab_pill(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(accent_swatch(key, option))
-                    .child(div().text_sm().child(copy::agent_cli_option(option, gate.status))),
-                *option == current,
-            ),
-            setting_control_id(key, option),
-            gate.enabled && enabled,
-            set_click(&handlers.edit, key, SettingValue::Choice((*option).to_owned())),
-        )
+        let gate = cli_gate(key, option.value, status);
+        let selected = option.value == current;
+        let id = setting_control_id(key, option.value);
+        let click = set_click(&handlers.edit, key, SettingValue::Choice(option.value.to_owned()));
+        match accent_color(key, option) {
+            Some(color) => pressable(color_swatch(color, selected), id, enabled, click)
+                .hint(option.label)
+                .into_any_element(),
+            None => pressable(
+                tab_pill(
+                    div().text_sm().child(copy::agent_cli_option(option.label, gate.status)),
+                    selected,
+                ),
+                id,
+                gate.enabled && enabled,
+                click,
+            )
+            .into_any_element(),
+        }
     }))
 }
 
@@ -144,15 +143,6 @@ fn number_control(
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
         ))
         .child(meta_text(bounds.range_label()))
-        .children((value != bounds.default).then(|| {
-            icon_button(
-                setting_default_id(key),
-                IconName::Undo2,
-                copy::SETTINGS_NUMBER_DEFAULT,
-                IconButtonKind::Compact { enabled },
-                set_click(&handlers.edit, key, SettingValue::Number(bounds.default)),
-            )
-        }))
 }
 
 fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
@@ -162,6 +152,17 @@ fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div
         true,
         set_click(&handlers.edit, key, SettingValue::Toggle(true)),
     ))
+}
+
+fn add_rule_button(key: &'static str, handlers: &SettingRowHandlers) -> AnyElement {
+    let begin = Rc::clone(&handlers.begin);
+    text_action(
+        setting_control_id(key, copy::SETTINGS_RULE_ADD),
+        copy::SETTINGS_RULE_ADD,
+        true,
+        move |_, _, cx| begin(key, cx),
+    )
+    .into_any_element()
 }
 
 fn control(
@@ -197,8 +198,8 @@ fn control(
         SettingDisplay::Derivations(rules) => derivation_editor(
             key,
             rules,
-            editable_field(key, "", editing, true, handlers)
-                .child(muted_text(copy::SETTINGS_RULE_PLACEHOLDER)),
+            editable_field(key, "", editing, true, handlers),
+            add_rule_button(key, handlers),
             &handlers.edit,
         ),
     }
@@ -212,14 +213,6 @@ fn origin_tag(row: &SettingRow, scope: SettingScope) -> Option<&'static str> {
     }
 }
 
-fn is_modified(row: &SettingRow, scope: SettingScope) -> bool {
-    let off_default = match &row.display {
-        SettingDisplay::Number { value, bounds } => *value != bounds.default,
-        _ => false,
-    };
-    off_default || (scope == SettingScope::Repository && row.origin == Origin::Overridden)
-}
-
 pub fn setting_row(
     row: &SettingRow,
     scope: SettingScope,
@@ -227,27 +220,61 @@ pub fn setting_row(
     handlers: &SettingRowHandlers,
 ) -> Div {
     let key = row.descriptor.key;
-    let reset =
-        (scope == SettingScope::Repository && row.origin == Origin::Overridden).then(|| {
-            text_action(
-                setting_reset_id(key),
-                copy::SETTINGS_RESET,
-                true,
-                action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset }),
-            )
-            .into_any_element()
-        });
+    let reset = row.modified.then(|| {
+        icon_button(
+            setting_reset_id(key),
+            IconName::Undo2,
+            copy::reset_label(scope),
+            IconButtonKind::Compact { enabled: true },
+            action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset }),
+        )
+        .into_any_element()
+    });
     setting_row_frame(
         setting_row_selector(key),
         SettingRowMeta {
             label: row.descriptor.label.into(),
             help: row.descriptor.description.into(),
             tag: origin_tag(row, scope),
-            modified: is_modified(row, scope),
+            modified: row.modified,
         },
         control(key, &row.display, state, handlers).into_any_element(),
         reset,
     )
+}
+
+pub fn setting_sections(
+    rows: &[&SettingRow],
+    searching: bool,
+    render: impl Fn(&SettingRow) -> AnyElement,
+) -> Vec<AnyElement> {
+    let caption = |row: &SettingRow| {
+        let descriptor = row.descriptor;
+        if searching {
+            copy::search_caption(descriptor.category, descriptor.section)
+        } else {
+            descriptor.section.to_owned()
+        }
+    };
+    let mut captions: Vec<String> = Vec::new();
+    for row in rows {
+        let caption = caption(row);
+        if !captions.contains(&caption) {
+            captions.push(caption);
+        }
+    }
+    captions
+        .into_iter()
+        .map(|title| {
+            settings_group(
+                title.clone(),
+                None,
+                None,
+                rows.iter().filter(|row| caption(row) == title).map(|row| render(row)),
+            )
+            .into_any_element()
+        })
+        .collect()
 }
 
 pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {

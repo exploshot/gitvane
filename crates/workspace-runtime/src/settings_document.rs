@@ -7,7 +7,7 @@ use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::check_keyboard_bindings;
 use shared_types::settings_schema::{
     NumberUnit, OS_SANDBOX_AGENTS_KEY, SETTING_DESCRIPTORS, STRUCTURAL_MERGE_KEY,
-    SettingDescriptor, SettingKind, SettingScope,
+    SettingDescriptor, SettingKind, SettingOption, SettingScope,
 };
 use shared_types::{
     AppSettings, Ecosystem, REVIEW_RELATION_KINDS, RepositorySettings, ReviewDerivationRule,
@@ -124,7 +124,7 @@ impl NumberBounds {
 pub enum SettingDisplay {
     Toggle(bool),
     UnsetToggle,
-    Choice { options: &'static [&'static str], current: String },
+    Choice { options: &'static [SettingOption], current: String },
     Number { value: u64, bounds: NumberBounds },
     Text(String),
     UnsetText,
@@ -145,6 +145,7 @@ pub struct SettingRow {
     pub descriptor: &'static SettingDescriptor,
     pub display: SettingDisplay,
     pub origin: Origin,
+    pub modified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -324,7 +325,11 @@ fn build_row(
         (SettingScope::Repository, Some(value)) => (Some(value), Origin::Overridden),
         (SettingScope::Repository, None) => (inherited.as_ref(), Origin::Inherited),
     };
-    Ok(SettingRow { descriptor, display: display(descriptor, value, seed)?, origin })
+    let modified = match descriptor.scope {
+        SettingScope::Global => value != lookup(seed, key),
+        SettingScope::Repository => origin == Origin::Overridden,
+    };
+    Ok(SettingRow { descriptor, display: display(descriptor, value, seed)?, origin, modified })
 }
 
 impl SettingsDocument {
@@ -403,7 +408,10 @@ impl SettingsDocument {
             }
             (SettingChange::Reset, SettingScope::Repository) => Value::Null,
             (SettingChange::Reset, SettingScope::Global) => {
-                return Err(refusal(key, SettingsEditRejection::WrongScope));
+                let seed = json(&AppSettings::default())?;
+                lookup(&seed, key)
+                    .cloned()
+                    .ok_or_else(|| refusal(key, SettingsEditRejection::MissingSlot))?
             }
         };
         match scope {

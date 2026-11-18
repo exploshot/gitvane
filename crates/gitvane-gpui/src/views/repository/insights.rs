@@ -14,11 +14,9 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::{JobOutcome, retry_superseded};
-use crate::model::{
-    InsightsAction, InsightsModel, InsightsSection, POLL_INTERVAL, RepositorySubview, epoch_day,
-};
+use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
 use crate::molecules::InsightsHandler;
-use crate::organisms::{InsightsDashboard, InsightsSections, insights_panel};
+use crate::organisms::{InsightsDashboard, insights_panel};
 use crate::theme;
 
 struct FieldSpec {
@@ -62,7 +60,6 @@ impl RepositoryView {
                 self.insights.clear_pick();
                 self.load_insights(cx);
             }
-            InsightsAction::ToggleSection(section) => self.insights.toggle_section(section),
             InsightsAction::ShowMoreLargest => self.insights.show_more_largest(),
             InsightsAction::OpenCommit(oid) => {
                 self.show_subview(RepositorySubview::History, cx);
@@ -198,13 +195,10 @@ impl RepositoryView {
             body: &body,
             fields,
             stacked: window.viewport_size().width < px(theme::INSIGHTS_STACK_BELOW_PX),
+            range: self.insights.range_label(),
             updated: self.insights.updated_label(),
-            sections: InsightsSections {
-                ci_open: self.insights.section_open(InsightsSection::Ci),
-                ci: self.repository_pull_requests.ci(),
-                dependencies_open: self.insights.section_open(InsightsSection::Dependencies),
-                dependencies: &dependencies,
-            },
+            ci: self.repository_pull_requests.ci(),
+            dependencies: &dependencies,
         };
         insights_panel(props, &handler)
     }

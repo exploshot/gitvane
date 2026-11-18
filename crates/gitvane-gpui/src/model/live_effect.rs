@@ -3,7 +3,7 @@ use std::path::Path;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::settings_schema::SettingCategory;
+use shared_types::settings_schema::{SettingCategory, option_label};
 use workspace_runtime::settings_document::SettingDisplay;
 use workspace_runtime::signing_rows::SigningKey;
 
@@ -80,7 +80,9 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
     match display {
         SettingDisplay::Toggle(true) => Ok(copy::EFFECT_ENABLED.to_owned()),
         SettingDisplay::Toggle(false) => Ok(copy::EFFECT_DISABLED.to_owned()),
-        SettingDisplay::Choice { current, .. } => Ok(current.clone()),
+        SettingDisplay::Choice { options, current } => {
+            option_label(options, current).map(str::to_owned).ok_or(mismatch(key))
+        }
         SettingDisplay::Number { value, bounds } => Ok(bounds.unit.format(*value)),
         SettingDisplay::Text(text) => Ok(text.clone()),
         SettingDisplay::UnsetText => Ok(copy::VALUE_UNSET.to_owned()),

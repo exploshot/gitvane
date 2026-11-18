@@ -4,9 +4,10 @@ use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit, derive_hunk_walk}
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
 use crate::copy;
+use crate::model::edge_router::route_edges;
 use crate::model::node_canvas::{
-    Anchor, CanvasInteraction, Dash, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport,
-    hit_test, step_target,
+    Anchor, CanvasInteraction, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test,
+    step_target,
 };
 use crate::theme;
 
@@ -25,17 +26,12 @@ pub const FRAME_HEADER_PX: f32 = 28.0;
 pub const FRAME_PAD_PX: f32 = 10.0;
 pub const SHELF_WIDTH_PX: f32 = 1280.0;
 pub const OPEN_UNFOLDED_MAX_UNITS: usize = 40;
-pub const NEAR_DIFF_LINES: usize = 8;
+pub const NEAR_DIFF_LINES: usize = 16;
+pub const STACK_PAGE_SIZE: usize = 40;
 pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
 pub const NEAR_HEADER_PX: f32 = 112.0;
-
-const DASH_IMPORT: Dash = (8.0, 4.0);
-const DASH_TEST: Dash = (3.0, 3.0);
-const DASH_GENERATED: Dash = (12.0, 4.0);
-const DASH_CONFIG: Dash = (2.0, 4.0);
-const DASH_SIBLING: Dash = (2.0, 2.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DetailLevel {
@@ -60,14 +56,6 @@ impl DetailLevel {
             Self::Far => ZOOM_FAR,
             Self::Mid => ZOOM_MID,
             Self::Near => ZOOM_NEAR,
-        }
-    }
-
-    pub fn card_width(self) -> f32 {
-        match self {
-            Self::Far => CARD_FAR.0,
-            Self::Mid => CARD_MID.0,
-            Self::Near => CARD_NEAR_WIDTH_PX,
         }
     }
 
@@ -110,23 +98,13 @@ pub struct Constellation {
     progress: Vec<NodeProgress>,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
+    visible_stacks: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FoldView {
     pub expanded: bool,
     pub hunks: usize,
-}
-
-fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
-    match kind {
-        ReviewRelationKind::SymbolDefUse => None,
-        ReviewRelationKind::ModuleImport => Some(DASH_IMPORT),
-        ReviewRelationKind::TestSubject => Some(DASH_TEST),
-        ReviewRelationKind::GeneratedFrom => Some(DASH_GENERATED),
-        ReviewRelationKind::ConfigConsumer => Some(DASH_CONFIG),
-        ReviewRelationKind::SiblingPath => Some(DASH_SIBLING),
-    }
 }
 
 struct StackLayout {
@@ -146,7 +124,13 @@ impl Constellation {
             .map(|unit| NodeProgress { reviewed: 0, total: unit.sections.max(1) })
             .collect();
         let expanded = vec![walk.units.len() <= OPEN_UNFOLDED_MAX_UNITS; walk.stacks.len()];
-        Some(Self { walk, progress, expanded, open_hunks: HashSet::new() })
+        Some(Self {
+            walk,
+            progress,
+            expanded,
+            open_hunks: HashSet::new(),
+            visible_stacks: STACK_PAGE_SIZE,
+        })
     }
 
     pub fn nodes(&self) -> &[WalkUnit] {
@@ -197,6 +181,22 @@ impl Constellation {
         }
     }
 
+    pub fn hidden_stacks(&self) -> usize {
+        self.walk.stacks.len().saturating_sub(self.visible_stacks)
+    }
+
+    pub fn shown_stacks(&self) -> usize {
+        self.walk.stacks.len().min(self.visible_stacks)
+    }
+
+    pub fn show_more_stacks(&mut self) {
+        self.visible_stacks += STACK_PAGE_SIZE;
+    }
+
+    pub fn detailed(&self, unit: usize, level: DetailLevel, selected: Option<usize>) -> bool {
+        level == DetailLevel::Near || selected == Some(unit) || self.hunk_open(unit)
+    }
+
     pub fn hunk_open(&self, unit: usize) -> bool {
         self.open_hunks.contains(&unit)
     }
@@ -215,62 +215,64 @@ impl Constellation {
         (changed as usize).max(1)
     }
 
-    fn card_height(&self, unit: usize, level: DetailLevel) -> f32 {
-        match level {
-            DetailLevel::Far => CARD_FAR.1,
-            DetailLevel::Mid => CARD_MID.1,
-            DetailLevel::Near => {
-                let total = self.walk.units.get(unit).map_or(1, Self::hunk_rows);
-                let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
-                let control = usize::from(total > NEAR_DIFF_LINES);
-                NEAR_HEADER_PX + (shown + control) as f32 * theme::DIFF_ROW_HEIGHT_PX
-            }
+    fn card_size(&self, unit: usize, level: DetailLevel, detailed: bool) -> (f32, f32) {
+        if !detailed {
+            return match level {
+                DetailLevel::Mid => CARD_MID,
+                _ => CARD_FAR,
+            };
         }
+        let total = self.walk.units.get(unit).map_or(1, Self::hunk_rows);
+        let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
+        let control = usize::from(total > NEAR_DIFF_LINES);
+        (CARD_NEAR_WIDTH_PX, NEAR_HEADER_PX + (shown + control) as f32 * theme::DIFF_ROW_HEIGHT_PX)
     }
 
     pub fn reveal(&mut self, unit: usize) {
-        if let Some(open) = self.stack_of(unit).and_then(|stack| self.expanded.get_mut(stack)) {
+        let Some(stack) = self.stack_of(unit) else {
+            return;
+        };
+        if let Some(open) = self.expanded.get_mut(stack) {
             *open = true;
         }
+        self.visible_stacks = self.visible_stacks.max(stack + 1);
     }
 
-    fn stack_layout(&self, index: usize, level: DetailLevel) -> StackLayout {
-        let width = level.card_width();
+    fn stack_layout(
+        &self,
+        index: usize,
+        level: DetailLevel,
+        selected: Option<usize>,
+    ) -> StackLayout {
         let Some(stack) = self.walk.stacks.get(index) else {
             return StackLayout { shown: Vec::new(), size: (0.0, 0.0) };
         };
         let open = self.expanded.get(index).is_some_and(|open| *open);
         let count = if open { stack.units.len() } else { stack.units.len().min(1) };
         let mut shown = Vec::with_capacity(count);
-        let (mut deepest, mut top) = (0, 0.0f32);
+        let (mut right, mut top) = (0.0f32, 0.0f32);
         for unit in stack.units.iter().take(count) {
             let Some(node) = self.walk.units.get(*unit) else {
                 continue;
             };
-            let height = self.card_height(*unit, level);
-            deepest = deepest.max(node.depth);
-            shown.push((*unit, (node.depth as f32 * INDENT_PX, top), height));
+            let (width, height) =
+                self.card_size(*unit, level, self.detailed(*unit, level, selected));
+            let left = node.depth as f32 * INDENT_PX;
+            right = right.max(left + width);
+            shown.push((*unit, (left, top), (width, height)));
             top += height + ROW_GAP_PX;
         }
-        StackLayout {
-            size: (deepest as f32 * INDENT_PX + width, (top - ROW_GAP_PX).max(0.0)),
-            shown,
-        }
-    }
-
-    fn is_tree_edge(&self, edge: &WalkEdge) -> bool {
-        edge.kind == ReviewRelationKind::SymbolDefUse
-            && self.walk.units.get(edge.to).is_some_and(|node| node.parent == Some(edge.from))
+        StackLayout { size: (right, (top - ROW_GAP_PX).max(0.0)), shown }
     }
 
     pub fn scene(&self, level: DetailLevel, selected: Option<usize>) -> Scene {
-        let width = level.card_width();
         let mut ids = Vec::new();
         let mut nodes = Vec::new();
-        let mut frames = Vec::with_capacity(self.walk.stacks.len());
+        let mut spans = Vec::new();
+        let mut frames = Vec::with_capacity(self.shown_stacks());
         let (mut x, mut y, mut shelf_height) = (PADDING_PX, PADDING_PX, 0.0f32);
-        for (index, stack) in self.walk.stacks.iter().enumerate() {
-            let layout = self.stack_layout(index, level);
+        for (index, stack) in self.walk.stacks.iter().enumerate().take(self.visible_stacks) {
+            let layout = self.stack_layout(index, level, selected);
             if layout.shown.is_empty() {
                 continue;
             }
@@ -281,15 +283,17 @@ impl Constellation {
                 y += shelf_height + STACK_GAP_PX;
                 shelf_height = 0.0;
             }
-            for (unit, offset, height) in &layout.shown {
+            let first = ids.len();
+            for (unit, offset, (width, height)) in &layout.shown {
                 ids.push(*unit);
                 nodes.push(Rect::new(
                     x + FRAME_PAD_PX + offset.0,
                     y + FRAME_HEADER_PX + offset.1,
-                    width,
+                    *width,
                     *height,
                 ));
             }
+            spans.push(first..ids.len());
             frames.push(SceneFrame {
                 rect: Rect::new(x, y, frame_width, frame_height),
                 title: copy::constellation_stack_caption(stack.units.len()),
@@ -297,34 +301,30 @@ impl Constellation {
             x += frame_width + STACK_GAP_PX;
             shelf_height = shelf_height.max(frame_height);
         }
-        let shown: HashSet<usize> = ids.iter().copied().collect();
-        let tree = ids.iter().filter_map(|unit| {
-            let parent = self.walk.units.get(*unit)?.parent?;
-            shown.contains(&parent).then(|| SceneEdge {
-                from: parent,
-                to: *unit,
-                dash: dash_for(ReviewRelationKind::SymbolDefUse),
-                label: Some(copy::relation_label(ReviewRelationKind::SymbolDefUse)),
-                elbow: true,
-            })
-        });
-        let cross = selected
-            .into_iter()
-            .flat_map(|chosen| {
-                self.walk.edges.iter().filter(move |edge| edge.from == chosen || edge.to == chosen)
-            })
-            .filter(|edge| {
-                shown.contains(&edge.from) && shown.contains(&edge.to) && !self.is_tree_edge(edge)
-            })
-            .map(|edge| SceneEdge {
-                from: edge.from,
-                to: edge.to,
-                dash: dash_for(edge.kind),
-                label: Some(copy::relation_label(edge.kind)),
-                elbow: false,
-            });
-        let edges = tree.chain(cross).collect();
-        Scene::new(ids, nodes, edges, frames)
+        let mut edges = Vec::new();
+        let mut routes = Vec::new();
+        for span in spans {
+            let members = &ids[span.clone()];
+            let pairs: Vec<(usize, usize)> = members
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, unit)| {
+                    let parent = self.walk.units.get(*unit)?.parent?;
+                    Some((members.iter().position(|member| *member == parent)?, slot))
+                })
+                .collect();
+            routes.extend(route_edges(&nodes[span], &pairs));
+            edges.extend(pairs.iter().filter_map(|(from, to)| {
+                Some(SceneEdge {
+                    from: *members.get(*from)?,
+                    to: *members.get(*to)?,
+                    dash: None,
+                    label: Some(copy::relation_label(ReviewRelationKind::SymbolDefUse)),
+                    elbow: false,
+                })
+            }));
+        }
+        Scene::new(ids, nodes, edges, frames).with_routes(routes)
     }
 
     pub fn fit_level(&self, viewport: Point2) -> DetailLevel {
@@ -533,6 +533,12 @@ impl ConstellationSession {
         self.clamp();
     }
 
+    pub fn show_more_stacks(&mut self) {
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            constellation.show_more_stacks();
+        }
+    }
+
     pub fn jump_to(&mut self, world: Point2) {
         let half = (self.viewport.size.0 * 0.5, self.viewport.size.1 * 0.5);
         self.viewport.keep_under(half, world);
@@ -546,6 +552,7 @@ impl ConstellationSession {
         let Some(target) = step_target(constellation.order(), self.selected, delta) else {
             return;
         };
+        self.zoom = self.zoom.max(ZOOM_MID);
         self.select(target);
         if let Some(rect) = self.scene().and_then(|scene| scene.rect_of(target).copied()) {
             self.viewport.center_on(rect);

@@ -953,6 +953,7 @@ pub const CI_COLUMN_WIDTH_PX: f32 = 96.0;
 pub const CI_TREND_WIDTH_PX: f32 = 96.0;
 pub const CI_BAR_HEIGHT_PX: f32 = 10.0;
 
+pub const TOOLTIP_MIN_WIDTH_PX: f32 = 96.0;
 pub const TOOLTIP_MAX_WIDTH_PX: f32 = 360.0;
 pub const TOOLTIP_PADDING_X_PX: f32 = SPACE_2_PX;
 pub const TOOLTIP_PADDING_Y_PX: f32 = SPACE_1_PX;

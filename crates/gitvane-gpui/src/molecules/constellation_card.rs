@@ -22,6 +22,7 @@ pub struct ConstellationCard<'a> {
     pub index: usize,
     pub node: &'a WalkUnit,
     pub level: DetailLevel,
+    pub detailed: bool,
     pub progress: Option<NodeProgress>,
     pub selected: bool,
     pub rect: Rect,
@@ -54,8 +55,8 @@ fn diff_skeleton() -> Div {
         })
 }
 
-fn inner_width(level: DetailLevel) -> f32 {
-    level.card_width() - theme::CANVAS_CARD_PADDING_PX * 2.0
+fn inner_width(props: &ConstellationCard<'_>) -> f32 {
+    props.rect.width - theme::CANVAS_CARD_PADDING_PX * 2.0
 }
 
 fn line_width(line: &DiffLine) -> f32 {
@@ -87,7 +88,7 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
     };
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
-    let width = lines.iter().take(shown).map(line_width).fold(inner_width(props.level), f32::max);
+    let width = lines.iter().take(shown).map(line_width).fold(inner_width(props), f32::max);
     let rows = lines.iter().take(shown).map(|line| {
         div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
             &[line.new_lineno.or(line.old_lineno)],
@@ -143,7 +144,7 @@ fn fold_chip(fold: &CardFold) -> Div {
 fn body(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
     let node = props.node;
-    let far = props.level == DetailLevel::Far;
+    let far = props.level == DetailLevel::Far && !props.detailed;
     let title = div()
         .min_w_0()
         .line_clamp(theme::CANVAS_TITLE_MAX_LINES)
@@ -182,7 +183,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .child(title)
         .child(location)
         .child(footer)
-        .children((props.level == DetailLevel::Near).then(|| diff_block(props)))
+        .children(props.detailed.then(|| diff_block(props)))
 }
 
 pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {

@@ -161,6 +161,9 @@ impl Viewport {
     pub fn center_on(&mut self, target: Rect) {
         let (x, y) = target.center();
         self.keep_under((self.size.0 * HALF, self.size.1 * HALF), (x, y));
+        if target.height * self.scale > self.size.1 {
+            self.pan.1 = FIT_PADDING_PX - target.y * self.scale;
+        }
     }
 }
 

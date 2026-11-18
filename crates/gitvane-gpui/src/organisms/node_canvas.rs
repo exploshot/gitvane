@@ -13,8 +13,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO, NODE_CANVAS_ANALYSE_ID,
-    NODE_CANVAS_FIT_ID, NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR,
-    NODE_CANVAS_STATE_SELECTOR,
+    NODE_CANVAS_FIT_ID, NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_MORE_STACKS_ID,
+    NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
@@ -44,6 +44,7 @@ pub enum CanvasAction {
     Step(isize),
     ToggleFold(usize),
     ToggleHunk(usize),
+    ShowMoreStacks,
 }
 
 pub type CanvasHandler = ActionHandler<CanvasAction>;
@@ -250,6 +251,21 @@ fn fit_control(on_action: &CanvasHandler) -> Div {
         )
 }
 
+fn more_stacks_control(hidden: usize, on_action: &CanvasHandler) -> Div {
+    div()
+        .absolute()
+        .left(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .bottom(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(button(
+            ButtonKind::Secondary,
+            NODE_CANVAS_MORE_STACKS_ID,
+            copy::constellation_show_more_stacks(hidden),
+            true,
+            action_click(on_action, CanvasAction::ShowMoreStacks),
+        ))
+}
+
 fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> Div {
     let session = props.session;
     let viewport = session.viewport();
@@ -273,12 +289,14 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                 let handler = on_action.clone();
                 Rc::new(move |cx| handler(CanvasAction::ToggleHunk(unit), cx))
             };
-            let lines = (level == DetailLevel::Near).then(|| (props.hunks)(node)).flatten();
+            let detailed = constellation?.detailed(unit, level, session.selected());
+            let lines = detailed.then(|| (props.hunks)(node)).flatten();
             Some(
                 constellation_card(&ConstellationCard {
                     index: unit,
                     node,
                     level,
+                    detailed,
                     progress: constellation?.progress(unit),
                     selected: session.selected() == Some(unit),
                     rect,
@@ -291,7 +309,9 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
             )
         })
         .collect();
+    let hidden = constellation.map_or(0, |constellation| constellation.hidden_stacks());
     canvas_layers(viewport, scene, level != DetailLevel::Far, cards, props.bounds, on_action)
+        .children((hidden > 0).then(|| more_stacks_control(hidden, on_action)))
 }
 
 pub fn canvas_layers(

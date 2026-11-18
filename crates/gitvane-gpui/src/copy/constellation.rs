@@ -46,8 +46,16 @@ pub fn relation_label(kind: ReviewRelationKind) -> &'static str {
     }
 }
 
-pub fn constellation_status(reviewed: usize, total: usize, stacks: usize) -> String {
-    format!("{reviewed} of {total} reviewed \u{b7} {stacks} stacks")
+pub fn constellation_status(reviewed: usize, total: usize, shown: usize, stacks: usize) -> String {
+    if shown < stacks {
+        format!("{reviewed} of {total} reviewed \u{b7} showing {shown} of {stacks} stacks")
+    } else {
+        format!("{reviewed} of {total} reviewed \u{b7} {stacks} stacks")
+    }
+}
+
+pub fn constellation_show_more_stacks(hidden: usize) -> String {
+    format!("Show more stacks ({hidden} hidden)")
 }
 
 pub fn constellation_step_title(step: usize, title: &str) -> String {

@@ -415,6 +415,8 @@ pub const TOOLTIP_OPEN_MS: u64 = 300;
 pub const TOOLTIP_WARM_MS: u64 = 300;
 pub const HOVERCARD_OPEN_MS: u64 = 500;
 pub const HOVERCARD_CLOSE_MS: u64 = 300;
+pub const HOVERCARD_SAFE_CLOSE_MS: u64 = 700;
+pub const HOVERCARD_SAFE_HEIGHT_PX: f32 = 320.0;
 pub const HOVERCARD_OFFSET_X_PX: f32 = 12.0;
 pub const HOVERCARD_OFFSET_Y_PX: f32 = 16.0;
 

@@ -83,6 +83,7 @@ impl RepositoryView {
         let Some(timer) = card.hover(key, entered) else {
             return;
         };
+        let timer = card.widen_close(timer, pointer);
         self.spawn_card_timer(slot, timer, key.to_owned(), cx);
     }
 

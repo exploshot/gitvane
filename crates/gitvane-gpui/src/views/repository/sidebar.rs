@@ -125,7 +125,7 @@ impl RepositoryView {
             }
             Ok(DropPlan::Menu(target)) => {
                 self.open_context_menu(Ok(target), position, cx);
-                self.inspect_rebase_target(cx);
+                self.inspect_ref_target(cx);
             }
             Err(reason) => self.open_context_menu(Err(reason), position, cx),
         }

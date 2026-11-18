@@ -15,11 +15,11 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
-use super::provider_review::ReviewTarget;
+use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, preview_targets};
 use super::pull_requests::{
-    PillView, PullRequestRowDetail, PullRequestRowView, author_text, ci_pill, decision_pill,
-    updated_ago,
+    PillView, PullRequestHead, PullRequestRowDetail, PullRequestRowView, author_text, ci_pill,
+    decision_pill, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -89,6 +89,11 @@ fn linked_row(
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url: None,
+        head: pull_request
+            .display
+            .head_branch
+            .clone()
+            .map(|branch| PullRequestHead { branch, oid: pull_request.head_oid.clone() }),
         detail: row_detail(pull_request),
     })
 }
@@ -438,6 +443,26 @@ impl RepositoryPullRequestsModel {
 
     pub fn ci(&self) -> Option<&CiInsightsBody> {
         self.ci.as_ref()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn review_for(&self, head_branch: &str, head_oid: &str) -> ReviewLookup {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return ReviewLookup::Unavailable;
+        };
+        view.rows
+            .iter()
+            .find(|row| {
+                row.detail.state == Some(PrQueryState::Open)
+                    && row
+                        .head
+                        .as_ref()
+                        .is_some_and(|head| head.branch == head_branch && head.oid == head_oid)
+            })
+            .map_or(ReviewLookup::Absent, |row| ReviewLookup::Open(ReviewTarget::from_row(row)))
     }
 
     pub fn selected(&self) -> Option<u64> {

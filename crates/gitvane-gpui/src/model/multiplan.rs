@@ -270,7 +270,7 @@ impl MultiplanGraphView {
             .as_ref()
             .map(|path| {
                 let keys = path.pr_ids.iter().map(|id| key_of(id)).collect::<Result<Vec<_>>>()?;
-                Ok(copy::multiplan_critical_path(
+                Ok::<_, Error>(copy::multiplan_critical_path(
                     &keys.join(copy::MULTIPLAN_GRAPH_ARROW),
                     path.minutes,
                 ))
@@ -297,7 +297,7 @@ impl MultiplanGraphView {
                         ))
                     })
                     .collect::<Result<Vec<_>>>()?;
-                Ok(copy::multiplan_cycle(&edges.join(", ")))
+                Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
             })
             .transpose()?;
         Ok(Self {

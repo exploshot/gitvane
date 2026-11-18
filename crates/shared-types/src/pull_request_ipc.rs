@@ -95,6 +95,22 @@ pub struct PullRequestDisplay {
     pub labels: Option<Vec<PullRequestLabelDisplay>>,
     pub description: Option<String>,
     pub stack_position: Option<i64>,
+    pub created_at: Option<i64>,
+    pub mergeability: Option<PullRequestMergeability>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum PullRequestMergeability {
+    Mergeable,
+    Conflicting,
+}
+
+impl PullRequestMergeability {
+    pub fn from_conflict(has_conflict: Option<bool>) -> Option<Self> {
+        has_conflict
+            .map(|conflicting| if conflicting { Self::Conflicting } else { Self::Mergeable })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -103,6 +119,18 @@ pub struct PullRequestReviewerDisplay {
     pub kind: Option<PullRequestReviewerDisplayKind>,
     pub login: String,
     pub avatar_url: Option<String>,
+    pub state: Option<PullRequestReviewerDisplayState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum PullRequestReviewerDisplayState {
+    Requested,
+    Pending,
+    Commented,
+    Approved,
+    ChangesRequested,
+    Dismissed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

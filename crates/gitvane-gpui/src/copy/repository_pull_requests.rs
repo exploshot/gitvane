@@ -99,7 +99,21 @@ pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
 pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
 pub const REPO_PR_OPEN_REVIEW: &str = "Open review";
 pub const REPO_PR_REVIEWERS_PREFIX: &str = "Reviewers: ";
-pub const REPO_PR_REVIEWERS_SEPARATOR: &str = ", ";
+pub const REPO_PR_MERGEABLE: &str = "Mergeable";
+pub const REPO_PR_CONFLICTING: &str = "Has conflicts";
+pub const REPO_PR_MERGEABILITY_UNKNOWN: &str = "Merge status unknown";
+pub const REPO_PR_REVIEWER_REQUESTED: &str = "Requested";
+pub const REPO_PR_REVIEWER_PENDING: &str = "Pending";
+pub const REPO_PR_REVIEWER_COMMENTED: &str = "Commented";
+pub const REPO_PR_REVIEWER_APPROVED: &str = "Approved";
+pub const REPO_PR_REVIEWER_CHANGES_REQUESTED: &str = "Changes requested";
+pub const REPO_PR_REVIEWER_DISMISSED: &str = "Dismissed";
+pub fn repo_pr_created(ago: &str) -> String {
+    format!("Created {ago}")
+}
+pub fn repo_pr_updated(ago: &str) -> String {
+    format!("Updated {ago}")
+}
 
 pub const REPO_PR_NO_LOCAL_BRANCHES: &str = "No local branches";
 

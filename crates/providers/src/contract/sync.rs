@@ -107,6 +107,19 @@ pub enum PullRequestReviewerState {
     Dismissed,
 }
 
+impl From<PullRequestReviewerState> for shared_types::PullRequestReviewerDisplayState {
+    fn from(state: PullRequestReviewerState) -> Self {
+        match state {
+            PullRequestReviewerState::Requested => Self::Requested,
+            PullRequestReviewerState::Pending => Self::Pending,
+            PullRequestReviewerState::Commented => Self::Commented,
+            PullRequestReviewerState::Approved => Self::Approved,
+            PullRequestReviewerState::ChangesRequested => Self::ChangesRequested,
+            PullRequestReviewerState::Dismissed => Self::Dismissed,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PullRequestReviewer {
     pub kind: PullRequestReviewerKind,

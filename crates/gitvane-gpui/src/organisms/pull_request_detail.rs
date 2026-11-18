@@ -70,11 +70,15 @@ fn header(row: &PullRequestRowView) -> Div {
 
 fn person_row(row: &PullRequestRowView) -> Option<Div> {
     let author = row.author.as_deref()?;
-    let meta = [row.updated.clone(), row.detail.comments.clone()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(copy::REPO_PR_META_SEPARATOR);
+    let meta = [
+        row.detail.created.as_deref().map(copy::repo_pr_created),
+        row.updated.as_deref().map(copy::repo_pr_updated),
+        row.detail.comments.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(copy::REPO_PR_META_SEPARATOR);
     Some(
         div()
             .flex()
@@ -131,7 +135,20 @@ fn sections(row: &PullRequestRowView) -> Vec<Div> {
         reviewers.map(|reviewers| {
             section(
                 copy::REPO_PR_SECTION_REVIEWERS,
-                muted_text(reviewers.join(copy::REPO_PR_REVIEWERS_SEPARATOR)),
+                div().flex().flex_col().gap_1().children(reviewers.iter().map(|reviewer| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(muted_text(reviewer.login.clone()))
+                        .children(
+                            reviewer
+                                .state
+                                .as_ref()
+                                .map(|pill| badge(pill.label.clone(), pill.tone)),
+                        )
+                })),
             )
         }),
         detail.stack_position.map(|position| {
@@ -174,7 +191,13 @@ pub fn pull_request_detail(
                     &detail.bar,
                     RepositoryPullRequestsAction::Bar,
                     on_action,
-                )),
+                ))
+                .children(
+                    row.detail
+                        .mergeability
+                        .as_ref()
+                        .map(|pill| badge(pill.label.clone(), pill.tone)),
+                ),
         )
         .child(
             div()

@@ -49,7 +49,7 @@ const MACOS_RESOURCE_DIRECTORY: &str = "Resources";
 #[cfg(target_os = "linux")]
 const LINUX_RESOURCE_DIRECTORY: &str = "GitVane";
 #[cfg(target_os = "linux")]
-const LINUX_LIB_DIRECTORY: &str = "lib";
+const LINUX_LIB_DIRECTORY: &str = "../lib";
 #[cfg(target_os = "linux")]
 pub const PACKAGED_LINUX_PROBE_ARGUMENT: &str = "--gitvane-packaged-linux-probe";
 
@@ -156,12 +156,27 @@ pub fn packaged_gui_resource_directory(executable: &Path) -> Result<Option<PathB
     let Some(directory) = executable
         .parent()
         .filter(|directory| directory.is_absolute())
-        .and_then(Path::parent)
-        .map(|prefix| prefix.join(LINUX_LIB_DIRECTORY).join(LINUX_RESOURCE_DIRECTORY))
+        .map(|directory| directory.join(LINUX_LIB_DIRECTORY).join(LINUX_RESOURCE_DIRECTORY))
+        .map(|directory| lexical_normalize(&directory))
     else {
         return Ok(None);
     };
     if resource_directory_available(&directory)? { Ok(Some(directory)) } else { Ok(None) }
+}
+
+#[cfg(target_os = "linux")]
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }
 
 pub fn packaged_cli_resource_directory(executable: &Path) -> Result<Option<PathBuf>> {

@@ -1,7 +1,6 @@
 mod attention;
 mod consent;
 mod header;
-mod pull_request_panel;
 mod recents;
 mod summary;
 
@@ -46,9 +45,9 @@ use crate::picker::{directory_options, picked_directories};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RuntimeFuture};
 use crate::theme;
+use crate::views::PullRequestPanel;
 
 pub use consent::{ConsentDialog, ConsentOutcome};
-pub use pull_request_panel::{AccountsRestored, PullRequestPanel, ReviewRequested};
 
 pub struct DashboardView {
     runtime: DashboardRuntime,
@@ -886,6 +885,7 @@ fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> 
 
 pub enum DashboardEvent {
     Opened(PathBuf),
+    ShowPullRequests,
 }
 
 impl EventEmitter<DashboardEvent> for DashboardView {}
@@ -931,7 +931,7 @@ impl Render for DashboardView {
                             .gap(px(theme::GRID_GAP_PX))
                             .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
                             .child(self.render_attention(cx))
-                            .children(self.pull_requests.clone()),
+                            .children(self.render_pull_request_summary(cx)),
                     ),
             )
     }

@@ -240,6 +240,7 @@ impl AppShell {
     pub fn with_repository(mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) -> Self {
         cx.subscribe(&self.dashboard, |this, _, event: &DashboardEvent, cx| match event {
             DashboardEvent::Opened(path) => this.open_repository(path.clone(), cx),
+            DashboardEvent::ShowPullRequests => this.select_page(ShellPage::PullRequests, cx),
         })
         .detach();
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
@@ -631,7 +632,10 @@ impl AppShell {
                 .review
                 .as_ref()
                 .map(|review| SharedString::from(review.read(cx).target().footer_label())),
-            ShellPage::Dashboard | ShellPage::Agents | ShellPage::Settings => None,
+            ShellPage::Dashboard
+            | ShellPage::PullRequests
+            | ShellPage::Agents
+            | ShellPage::Settings => None,
         };
         self.footer.update(cx, |footer, cx| footer.set_review_label(label, cx));
     }
@@ -1570,6 +1574,12 @@ impl Render for AppShell {
                         settings.clone().into_any_element()
                     }
                     (ShellPage::Agents, _, Some(agents), _) => agents.clone().into_any_element(),
+                    (ShellPage::PullRequests, _, _, _) => {
+                        match self.dashboard.read(cx).pull_request_panel() {
+                            Some(panel) => panel.clone().into_any_element(),
+                            None => self.dashboard.clone().into_any_element(),
+                        }
+                    }
                     (ShellPage::Workspace, _, _, Some(open)) => match open.view() {
                         Some(view) => view.clone().into_any_element(),
                         None if matches!(open.content, TabContent::Restoring) => div()

@@ -36,6 +36,7 @@ mod multiplan;
 mod multiplan_panel;
 mod operations;
 mod provider_review;
+mod pull_request_browser;
 mod pull_request_card;
 mod pull_request_detail;
 mod pull_request_preview_panel;
@@ -119,6 +120,7 @@ pub use operations::{
     rebase_panel, recovered_sessions,
 };
 pub use provider_review::{ReviewAction, ReviewHandler, ReviewWorkspace, review_workspace};
+pub use pull_request_browser::{BrowserGroup, pull_request_browser};
 pub use pull_request_card::{
     DismissHandler, MultiplanSlot, PullRequestCardHandlers, pull_request_card,
 };

@@ -395,7 +395,7 @@ impl RepositoryView {
             &RepositoryPullRequestsView {
                 body: model.body(),
                 syncing: model.syncing(),
-                selected: model.selected(),
+                selected: model.selected_row().map(|row| row.key.as_str()),
                 local_form: model.local_form(),
                 filter: model.filter(),
                 scroll: &self.pull_requests_scroll,

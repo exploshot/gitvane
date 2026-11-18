@@ -49,6 +49,7 @@ mod popover;
 mod profile_writer_badge;
 mod pull_request_action_bar;
 mod pull_request_row;
+mod pull_request_summary;
 mod rebase_step_row;
 mod ref_group_rows;
 mod ref_menu_row;
@@ -138,6 +139,7 @@ pub use popover::{DropdownAlign, dropdown_host, hovercard_host, open_on_arrows, 
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_action_bar::{VerdictControl, pull_request_action_bar, review_actions};
 pub use pull_request_row::{author_chip, pull_request_row};
+pub use pull_request_summary::pull_request_summary;
 pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,
 };

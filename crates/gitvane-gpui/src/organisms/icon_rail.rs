@@ -10,8 +10,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID, RAIL_REPOSITORY_ID,
-    RAIL_SETTINGS_ID, account_line_selector,
+    ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID, RAIL_PULL_REQUESTS_ID,
+    RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID, account_line_selector,
 };
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
@@ -105,6 +105,15 @@ pub fn icon_rail(
         IconName::House,
         selected(ShellEntryKind::Dashboard),
     ))
+    .child(
+        item(
+            ShellPage::PullRequests,
+            RAIL_PULL_REQUESTS_ID,
+            IconName::GitPullRequest,
+            active == ShellPage::PullRequests,
+        )
+        .tooltip(text_tooltip(copy::PR_RAIL_TOOLTIP)),
+    )
     .when(repository_open, |rail| {
         rail.child(item(
             ShellPage::Workspace,

@@ -2,21 +2,22 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestCounts, DashboardPullRequestFilter,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, MouseDownEvent, Window, div, rgb};
+use gpui::{AnyElement, App, Div, MouseDownEvent, ScrollHandle, Window, div, px, rgb};
 
-use crate::atoms::ClickHandler;
-use crate::atoms::{action_button, count_badge, muted_text, section_title};
+use crate::atoms::{
+    ClickHandler, action_button, count_badge, muted_text, search_field, section_title,
+};
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_TAB_ID, PR_CARD_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_SHOW_ALL_ID,
-    PR_SYNC_ACTION_ID, pull_request_filter_chip_id, pull_request_filter_id,
-    pull_request_filter_selector,
+    MULTIPLAN_TAB_ID, PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR,
+    PR_MULTIPLAN_SCROLL_ID, PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
+    pull_request_filter_chip_id, pull_request_filter_id, pull_request_filter_selector,
 };
 use crate::model::{
-    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
-    PullRequestRowView, filter_label,
+    FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestRowView, filter_label,
 };
-use crate::molecules::{DropdownAlign, dropdown_host, pull_request_row};
+use crate::molecules::{DropdownAlign, dropdown_host, empty_state};
+use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
 
 const FILTER_POPOVER_WIDTH_PX: f32 = 520.0;
@@ -37,25 +38,18 @@ pub struct PullRequestCardHandlers<'a> {
     pub on_chip: &'a dyn Fn(FilterChipTarget) -> ClickHandler,
     pub filters_panel: Option<AnyElement>,
     pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
+    pub on_search: ClickHandler,
+    pub query: &'a str,
+    pub search_focused: bool,
+    pub selected: Option<&'a str>,
+    pub scroll: &'a ScrollHandle,
     pub multiplan: MultiplanSlot,
 }
 
-fn group(
-    group: &PullRequestGroupView,
-    on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(section_title(group.heading))
-        .children(group.shows_empty_line.then(|| muted_text(copy::PR_GROUP_EMPTY)))
-        .children(group.rows.iter().map(|row| {
-            let handler = on_row(row);
-            pull_request_row(row, true, row.web_url.is_some(), false, move |event, window, cx| {
-                handler(event, window, cx)
-            })
-        }))
+struct ListInputs<'a> {
+    query: &'a str,
+    selected: Option<&'a str>,
+    scroll: &'a ScrollHandle,
 }
 
 fn filter_tabs(
@@ -114,15 +108,49 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
         }))
 }
 
+fn list(
+    view: &PullRequestCardView,
+    inputs: &ListInputs<'_>,
+    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+    on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
+) -> AnyElement {
+    let groups: Vec<BrowserGroup<'_>> = view
+        .groups
+        .iter()
+        .map(|group| BrowserGroup {
+            caption: Some(group.heading),
+            rows: group.rows.iter().filter(|row| row.matches(inputs.query)).collect(),
+        })
+        .filter(|group| !group.rows.is_empty())
+        .collect();
+    if !groups.is_empty() {
+        return pull_request_browser(&groups, inputs.selected, true, inputs.scroll, on_row)
+            .into_any_element();
+    }
+    if !inputs.query.is_empty() {
+        return empty_state(copy::PR_SEARCH_EMPTY, None, PR_EMPTY_SELECTOR).into_any_element();
+    }
+    if view.filter != DashboardPullRequestFilter::All {
+        return action_button(
+            PR_SHOW_ALL_ID,
+            copy::PR_SHOW_ALL,
+            true,
+            on_filter(DashboardPullRequestFilter::All),
+        )
+        .into_any_element();
+    }
+    empty_state(copy::PR_VIEW_EMPTY, Some(copy::PR_VIEW_EMPTY_DETAIL), PR_EMPTY_SELECTOR)
+        .into_any_element()
+}
+
 fn ready(
     view: &PullRequestCardView,
+    inputs: &ListInputs<'_>,
     on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
     on_chip: &dyn Fn(FilterChipTarget) -> ClickHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
     slot: MultiplanSlot,
 ) -> Div {
-    let filtered_empty = view.filter != DashboardPullRequestFilter::All
-        && view.groups.iter().all(|group| group.rows.is_empty());
     let tabs = filter_tabs(
         (!slot.selected).then_some(view.filter),
         view.counts,
@@ -130,22 +158,16 @@ fn ready(
         slot.on_select,
         slot.selected,
     );
-    let frame = div().flex().flex_col().gap_3().child(tabs);
+    let frame = div().flex().flex_col().flex_1().min_h_0().gap_3().child(tabs);
     if let Some(body) = slot.body {
-        return frame.child(body);
+        return frame.child(
+            div().id(PR_MULTIPLAN_SCROLL_ID).flex_1().min_h_0().overflow_y_scroll().child(body),
+        );
     }
     frame
         .children((!view.chips.is_empty()).then(|| chips(view, on_chip)))
         .children(view.team_lines.iter().map(muted_text))
-        .children(view.groups.iter().map(|view| group(view, on_row)))
-        .children(filtered_empty.then(|| {
-            action_button(
-                PR_SHOW_ALL_ID,
-                copy::PR_SHOW_ALL,
-                true,
-                on_filter(DashboardPullRequestFilter::All),
-            )
-        }))
+        .child(list(view, inputs, on_filter, on_row))
 }
 
 fn filters_control(
@@ -175,7 +197,12 @@ pub fn pull_request_card(
         PullRequestCardState::Hidden => return None,
         PullRequestCardState::Loading | PullRequestCardState::Unavailable => div(),
         PullRequestCardState::Ready(view) => {
-            ready(view, handlers.on_filter, handlers.on_chip, handlers.on_row, slot)
+            let inputs = ListInputs {
+                query: handlers.query,
+                selected: handlers.selected,
+                scroll: handlers.scroll,
+            };
+            ready(view, &inputs, handlers.on_filter, handlers.on_chip, handlers.on_row, slot)
         }
     };
     let active = match state {
@@ -185,9 +212,10 @@ pub fn pull_request_card(
     let on_sync = handlers.on_sync;
     Some(
         div()
-            .debug_selector(|| PR_CARD_SELECTOR.to_owned())
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap_2()
             .p_4()
             .rounded_md()
@@ -205,6 +233,16 @@ pub fn pull_request_card(
                             .flex()
                             .items_center()
                             .gap_2()
+                            .child(
+                                search_field(
+                                    PR_SEARCH_ID,
+                                    handlers.query,
+                                    copy::PR_SEARCH_PLACEHOLDER,
+                                    handlers.search_focused,
+                                )
+                                .w(px(theme::PR_SEARCH_WIDTH_PX))
+                                .on_click(handlers.on_search),
+                            )
                             .child(filters_control(
                                 active,
                                 handlers.on_filters,

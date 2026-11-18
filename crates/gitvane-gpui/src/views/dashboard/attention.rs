@@ -2,8 +2,9 @@ use gpui::{ClickEvent, Context, Div};
 use workspace_runtime::dashboard_filter::RecentScope;
 
 use crate::atoms::ClickHandler;
+use crate::molecules::pull_request_summary;
 use crate::organisms::attention_panel;
-use crate::views::DashboardView;
+use crate::views::{DashboardEvent, DashboardView};
 
 impl DashboardView {
     pub(super) fn render_attention(&self, cx: &Context<Self>) -> Div {
@@ -24,5 +25,13 @@ impl DashboardView {
                 }))
             },
         )
+    }
+
+    pub(super) fn render_pull_request_summary(&self, cx: &Context<Self>) -> Option<Div> {
+        let counts = self.pull_requests.as_ref()?.read(cx).summary_counts()?;
+        let on_open: ClickHandler = Box::new(
+            cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(DashboardEvent::ShowPullRequests)),
+        );
+        Some(pull_request_summary(counts, on_open))
     }
 }

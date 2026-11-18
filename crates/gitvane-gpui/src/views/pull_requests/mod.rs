@@ -2,31 +2,37 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
+    DashboardPullRequestCounts, DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter,
+    dashboard_default_filter,
 };
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, WeakEntity, Window, div,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render,
+    ScrollHandle, WeakEntity, Window, div,
 };
 use shared_errors::Result;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::atoms::ClickHandler;
+use crate::atoms::{ClickHandler, edited_filter, split_gutter, split_handle};
 use crate::copy;
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
-    FilterChipTarget, MultiplanSection, MultiplanTab, PullRequestCardState, PullRequestNotice,
-    PullRequestRowView, QuestionAction, ReviewTarget, SavedAction, SavedPullRequests, filter_chips,
-    pull_request_notices, sync_failure_detail,
+    FilterChipTarget, MultiplanSection, MultiplanTab, PullRequestBarAction, PullRequestCardState,
+    PullRequestNotice, PullRequestRowView, QuestionAction, RepositoryPullRequestsAction,
+    ReviewTarget, SavedAction, SavedPullRequests, SplitDrag, SplitLayout, SplitSide, filter_chips,
+    is_browsable, pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
-    MultiplanHandlers, MultiplanSlot, PullRequestCardHandlers, SavedHandler, filter_popover,
-    multiplan_view, pull_request_card, saved_pull_requests_panel,
+    MultiplanHandlers, MultiplanSlot, PullRequestCardHandlers, PullRequestDetail,
+    RepositoryPullRequestsHandler, SavedHandler, filter_popover, multiplan_view, pull_request_card,
+    pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
+    saved_pull_requests_panel,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 
@@ -76,6 +82,13 @@ pub struct PullRequestPanel {
     announced_notices: Vec<MessageKey>,
     multiplan: MultiplanTab,
     multiplan_generation: u64,
+    query: String,
+    search_focused: bool,
+    selected: Option<String>,
+    scroll: ScrollHandle,
+    detail: SplitLayout,
+    drag: Option<SplitDrag>,
+    overflow_open: bool,
 }
 
 impl PullRequestPanel {
@@ -101,6 +114,13 @@ impl PullRequestPanel {
             announced_notices: Vec::new(),
             multiplan: MultiplanTab::default(),
             multiplan_generation: 0,
+            query: String::new(),
+            search_focused: false,
+            selected: None,
+            scroll: ScrollHandle::new(),
+            detail: SplitLayout::new(SplitSide::PullRequest),
+            drag: None,
+            overflow_open: false,
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -378,6 +398,13 @@ impl PullRequestPanel {
         lines
     }
 
+    pub fn summary_counts(&self) -> Option<DashboardPullRequestCounts> {
+        match &self.state {
+            PullRequestCardState::Ready(card) => Some(card.counts),
+            _ => None,
+        }
+    }
+
     pub fn rows(&self) -> Vec<PullRequestRowView> {
         match &self.state {
             PullRequestCardState::Ready(card) => {
@@ -389,6 +416,82 @@ impl PullRequestPanel {
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
         cx.emit(ReviewRequested(ReviewTarget::from_row(row)));
+    }
+
+    fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.selected = Some(key.to_owned());
+        self.overflow_open = false;
+        self.search_focused = false;
+        cx.notify();
+    }
+
+    fn selected_row(&self) -> Option<PullRequestRowView> {
+        let key = self.selected.as_deref()?;
+        self.rows().into_iter().find(|row| row.key == key)
+    }
+
+    fn bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
+        match action {
+            PullRequestBarAction::OpenReview(target) => cx.emit(ReviewRequested(target)),
+            PullRequestBarAction::OpenInBrowser(_) => self.open_selected_in_browser(cx),
+            PullRequestBarAction::SetOverflow(open) => self.overflow_open = open,
+            PullRequestBarAction::Copy(text) => {
+                self.overflow_open = false;
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        }
+        cx.notify();
+    }
+
+    fn open_selected_in_browser(&mut self, cx: &mut Context<Self>) {
+        let url = self.selected_row().and_then(|row| row.web_url).filter(|url| is_browsable(url));
+        match url {
+            Some(url) => cx.open_url(&url),
+            None => self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::REVIEW_OPEN_FAILED,
+                    None,
+                    None,
+                    cx,
+                )
+            }),
+        }
+    }
+
+    fn search_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if !self.search_focused {
+            return false;
+        }
+        match event.keystroke.key.as_str() {
+            KEY_ENTER | KEY_TAB => self.search_focused = false,
+            KEY_ESCAPE if self.query.is_empty() => self.search_focused = false,
+            _ => {
+                if let Some(edited) = edited_filter(&self.query, &event.keystroke) {
+                    self.query = edited;
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn begin_drag(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let side = SplitSide::PullRequest;
+        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), self.detail.width()));
+        cx.notify();
+    }
+
+    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        if event.pressed_button == Some(MouseButton::Left) {
+            self.detail.set_width(drag.size_at(drag.side().pointer(event.position)));
+        } else {
+            self.drag = None;
+        }
+        cx.notify();
     }
 }
 
@@ -405,7 +508,7 @@ impl Render for PullRequestPanel {
         };
         let on_row = |row: &PullRequestRowView| -> ClickHandler {
             let row = row.clone();
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_row(&row, cx)))
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.select_row(&row.key, cx)))
         };
         let on_chip = |target: FilterChipTarget| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -502,6 +605,14 @@ impl Render for PullRequestPanel {
                 &on_action,
             ),
             on_row: &on_row,
+            on_search: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.search_focused = true;
+                cx.notify()
+            })),
+            query: &self.query,
+            search_focused: self.search_focused,
+            selected: self.selected.as_deref(),
+            scroll: &self.scroll,
             multiplan: MultiplanSlot {
                 on_select: Box::new(
                     cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan(cx)),
@@ -512,21 +623,69 @@ impl Render for PullRequestPanel {
         };
         let card = pull_request_card(&self.state, self.syncing, handlers);
         let saved = card.is_some().then(|| saved_pull_requests_panel(&self.saved, &on_action));
-        div()
+        let entity = cx.entity();
+        let on_bar: RepositoryPullRequestsHandler =
+            Rc::new(move |action: RepositoryPullRequestsAction, cx: &mut App| {
+                if let RepositoryPullRequestsAction::Bar(action) = action {
+                    entity.update(cx, |panel, cx| panel.bar_action(action, cx))
+                }
+            });
+        let selected = self.selected_row();
+        let detail_body = match &selected {
+            Some(row) => pull_request_detail(
+                &PullRequestDetail {
+                    row,
+                    ci: None,
+                    preview: None,
+                    overflow_open: self.overflow_open,
+                },
+                &on_bar,
+            ),
+            None => pull_request_detail_empty(),
+        };
+        let handle = split_handle(
+            PR_DETAIL_SPLIT_HANDLE_ID,
+            self.drag.is_some(),
+            SplitSide::PullRequest.axis(),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _, cx| this.begin_drag(event, cx)),
+        );
+        let list = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
             .gap_3()
+            .children(card)
+            .children(saved);
+        div()
+            .flex()
+            .size_full()
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
             )
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.drag = None;
+                    cx.notify()
+                }),
+            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if !this.multiplan_key(event, cx) {
+                if !this.search_key(event, cx) && !this.multiplan_key(event, cx) {
                     this.saved_key(event, cx)
                 }
             }))
-            .children(card)
-            .children(saved)
+            .child(list)
+            .child(split_gutter(Some(handle)))
+            .child(pull_request_detail_pane(self.detail.width(), detail_body))
     }
 }

@@ -443,10 +443,6 @@ impl RepositoryPullRequestsModel {
             .map_or(ReviewLookup::Absent, |row| ReviewLookup::Open(ReviewTarget::from_row(row)))
     }
 
-    pub fn selected(&self) -> Option<u64> {
-        self.selected
-    }
-
     pub fn selected_row(&self) -> Option<&PullRequestRowView> {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;

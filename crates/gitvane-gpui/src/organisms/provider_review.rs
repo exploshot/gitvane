@@ -402,7 +402,7 @@ fn progress_line(active: bool) -> Div {
 
 fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {
     match row {
-        ReviewRow::File { index, depth, label, entry, reviewed } => changed_file_row(
+        ReviewRow::File { index, depth, label, entry, reviewed, hotspot } => changed_file_row(
             review_file_id(*index),
             label.clone(),
             *depth,
@@ -410,6 +410,7 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
             props.selected == Some(*index),
             action_click(on_action, ReviewAction::SelectFile(*index)),
         )
+        .children(hotspot.map(|count| badge(copy::review_hotspot_badge(count), BadgeTone::Warning)))
         .children(props.marks_available.then(|| reviewed_check(*reviewed)))
         .into_any_element(),
         ReviewRow::Directory { path, label, depth, files, reviewed, collapsed } => directory_row(

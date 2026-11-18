@@ -161,6 +161,7 @@ impl ReviewView {
                                     view.reconcile_constellation_head(cx);
                                     view.load_remaining_files(generation, cx);
                                     view.load_review_marks(cx);
+                                    view.load_review_hotspots(cx);
                                     view.report_diagnostics(&diagnostics, cx);
                                     view.open_pending_verdict();
                                 }
@@ -298,6 +299,29 @@ impl ReviewView {
                         Ok(true) => view.report_unreadable_hunks(cx),
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_review_hotspots(&mut self, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let loading = self.runtime.load_review_hotspots(self.model.target().workspace_review());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_HOTSPOTS, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.model.admits(generation)
+                        && let Err(error) =
+                            outcome.and_then(|hotspots| view.model.apply_hotspots(hotspots))
+                    {
+                        view.report(copy::REVIEW_HOTSPOTS_LOAD_FAILED, &error, cx);
                     }
                     cx.notify();
                 });

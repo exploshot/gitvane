@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
@@ -10,6 +10,7 @@ use shared_types::provider::{
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
+use workspace_runtime::file_hotspots::FileHotspot;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -185,6 +186,7 @@ pub enum ReviewRow {
         label: SharedString,
         entry: FileEntry,
         reviewed: bool,
+        hotspot: Option<u32>,
     },
     Directory {
         path: String,
@@ -207,6 +209,7 @@ pub struct ProviderReviewModel {
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
     marks: ReviewMarks,
+    hotspots: HashMap<String, u32>,
     selected: Option<usize>,
     collapsed: HashSet<String>,
     entries: Vec<FileEntry>,
@@ -234,6 +237,7 @@ impl ProviderReviewModel {
             files: Vec::new(),
             files_cursor: None,
             marks: ReviewMarks::default(),
+            hotspots: HashMap::new(),
             selected: None,
             collapsed: HashSet::new(),
             entries: Vec::new(),
@@ -371,6 +375,11 @@ impl ProviderReviewModel {
         self.rebuild_rows()
     }
 
+    pub fn apply_hotspots(&mut self, hotspots: Vec<FileHotspot>) -> Result<()> {
+        self.hotspots = hotspots.into_iter().map(|file| (file.path, file.commit_count)).collect();
+        self.rebuild_rows()
+    }
+
     pub fn apply_mark_set(&mut self, marks: &ReviewMarkSet) -> Result<()> {
         self.marks.apply_set(marks);
         self.rebuild_rows()
@@ -473,7 +482,13 @@ impl ProviderReviewModel {
         }
         let collapsed = HashSet::new();
         let entries = build_entries(&detail.files.items)?;
-        let rows = review_rows(&detail.files.items, &entries, &collapsed, &ReviewMarks::default())?;
+        let rows = review_rows(
+            &detail.files.items,
+            &entries,
+            &collapsed,
+            &ReviewMarks::default(),
+            &HashMap::new(),
+        )?;
         let threads = thread_rows(&detail.comments.items, &detail.request.head_oid);
         let checks = check_rows(detail.checks.items.iter().chain(&detail.statuses.items));
         let reported = |kinds: &[ProviderReviewDiagnosticKind]| {
@@ -496,6 +511,7 @@ impl ProviderReviewModel {
         self.request = Some(detail.request);
         self.collapsed = collapsed;
         self.marks.clear();
+        self.hotspots.clear();
         self.entries = entries;
         self.rows = rows;
         self.selected = None;
@@ -551,7 +567,8 @@ impl ProviderReviewModel {
     }
 
     fn rebuild_rows(&mut self) -> Result<()> {
-        self.rows = review_rows(&self.files, &self.entries, &self.collapsed, &self.marks)?;
+        self.rows =
+            review_rows(&self.files, &self.entries, &self.collapsed, &self.marks, &self.hotspots)?;
         Ok(())
     }
 
@@ -726,6 +743,7 @@ fn review_rows(
     entries: &[FileEntry],
     collapsed: &HashSet<String>,
     marks: &ReviewMarks,
+    hotspots: &HashMap<String, u32>,
 ) -> Result<Vec<ReviewRow>> {
     let paths = files.iter().map(|file| TreePath::parse(&file.path)).collect::<Result<Vec<_>>>()?;
     tree_rows(&paths, collapsed)
@@ -735,8 +753,10 @@ fn review_rows(
                 let entry = entries.get(index).cloned().ok_or_else(|| Error::Validation {
                     reason: copy::REVIEW_FILE_INDEX_INVALID.to_owned(),
                 })?;
-                let reviewed = files.get(index).is_some_and(|file| marks.is_reviewed(&file.path));
-                Ok(ReviewRow::File { index, depth, label, entry, reviewed })
+                let file = files.get(index);
+                let reviewed = file.is_some_and(|file| marks.is_reviewed(&file.path));
+                let hotspot = file.and_then(|file| hotspots.get(&file.path)).copied();
+                Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot })
             }
             DetailRow::Directory { path, label, depth, files: total, collapsed } => {
                 let reviewed = reviewed_in_directory(files, marks, &path);

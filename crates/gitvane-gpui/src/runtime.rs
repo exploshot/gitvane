@@ -125,6 +125,7 @@ use crate::remote::RemoteRuntime;
 mod local_review;
 mod pull_request_checkout;
 mod review_drafts;
+mod review_hotspots;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";

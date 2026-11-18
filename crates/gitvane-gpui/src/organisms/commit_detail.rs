@@ -155,6 +155,7 @@ fn detail_row(
                     label,
                     depth,
                     files,
+                    None,
                     collapsed,
                     handler,
                 ))

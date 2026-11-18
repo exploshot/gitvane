@@ -1,4 +1,19 @@
 pub const JOB_LOADING_REVIEW: &str = "Loading pull request review";
+pub const REVIEW_MARK_LABEL: &str = "Reviewed";
+pub const REVIEW_MARK_UNAVAILABLE: &str =
+    "Marking needs the review analysis. Open the Constellation to run it.";
+pub const JOB_SAVING_REVIEW_MARK: &str = "Saving review mark";
+pub const REVIEW_MARK_FAILED: &str = "Could not save the review mark";
+pub const REVIEW_MARKS_LOAD_FAILED: &str = "Could not load review marks";
+
+pub fn review_folder_progress(reviewed: usize, total: usize) -> String {
+    format!("{reviewed}/{total}")
+}
+
+pub fn review_status_with_progress(counts: &str, reviewed: usize, total: usize) -> String {
+    format!("{counts} \u{b7} {reviewed} of {total} files reviewed")
+}
+
 pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";

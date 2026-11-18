@@ -8,7 +8,8 @@ use shared_types::provider::{
     ProviderRequestState, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
     ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
-use shared_types::{DiffFile, DiffFileStatus};
+use shared_types::review_marks::ReviewMarkSet;
+use shared_types::{DiffFile, DiffFileStatus, ReviewAnalysisScope, WorkspaceReview};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -21,9 +22,10 @@ use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::{
     DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PillView,
-    PullRequestRowView, StatusCode, state_pill,
+    PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, StatusCode, state_pill,
 };
 
+const DIRECTORY_SEPARATOR: char = '/';
 const KIND_ADDED: &str = "added";
 const KIND_MODIFIED: &str = "modified";
 const KIND_TYPE_CHANGED: &str = "typechanged";
@@ -160,6 +162,15 @@ impl ReviewTarget {
         copy::review_footer_label(&self.full_path, self.number)
     }
 
+    pub fn workspace_review(&self) -> WorkspaceReview {
+        WorkspaceReview {
+            connection_id: self.connection_id.clone(),
+            remote_id: self.remote_id.clone(),
+            full_path: self.full_path.clone(),
+            number: self.number,
+        }
+    }
+
     pub fn tab_title(&self) -> String {
         copy::review_heading(self.number, &self.title)
     }
@@ -167,8 +178,21 @@ impl ReviewTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewRow {
-    File { index: usize, depth: usize, label: SharedString, entry: FileEntry },
-    Directory { path: String, label: SharedString, depth: usize, files: usize, collapsed: bool },
+    File {
+        index: usize,
+        depth: usize,
+        label: SharedString,
+        entry: FileEntry,
+        reviewed: bool,
+    },
+    Directory {
+        path: String,
+        label: SharedString,
+        depth: usize,
+        files: usize,
+        reviewed: usize,
+        collapsed: bool,
+    },
 }
 
 pub struct ProviderReviewModel {
@@ -181,6 +205,7 @@ pub struct ProviderReviewModel {
     form: ReviewForm,
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
+    marks: ReviewMarks,
     selected: Option<usize>,
     collapsed: HashSet<String>,
     entries: Vec<FileEntry>,
@@ -205,6 +230,7 @@ impl ProviderReviewModel {
             form: ReviewForm::default(),
             files: Vec::new(),
             files_cursor: None,
+            marks: ReviewMarks::default(),
             selected: None,
             collapsed: HashSet::new(),
             entries: Vec::new(),
@@ -313,6 +339,40 @@ impl ProviderReviewModel {
         })
     }
 
+    pub fn marks_available(&self) -> bool {
+        self.marks.available()
+    }
+
+    pub fn reviewed_count(&self) -> usize {
+        self.files.iter().filter(|file| self.marks.is_reviewed(&file.path)).count()
+    }
+
+    pub fn selected_reviewed(&self) -> Option<bool> {
+        let file = self.selected_file()?;
+        self.marks.file_id(&file.path)?;
+        Some(self.marks.is_reviewed(&file.path))
+    }
+
+    pub fn selected_mark_request(&self) -> Option<(ReviewAnalysisScope, String, bool)> {
+        let file = self.selected_file()?;
+        let file_id = self.marks.file_id(&file.path)?.to_owned();
+        let scope = self.marks.scope()?.clone();
+        Some((scope, file_id, !self.marks.is_reviewed(&file.path)))
+    }
+
+    pub fn apply_marks_snapshot(&mut self, snapshot: Option<ReviewMarksSnapshot>) -> Result<()> {
+        match snapshot {
+            Some(snapshot) => self.marks.apply_snapshot(snapshot),
+            None => self.marks.clear(),
+        }
+        self.rebuild_rows()
+    }
+
+    pub fn apply_mark_set(&mut self, marks: &ReviewMarkSet) -> Result<()> {
+        self.marks.apply_set(marks);
+        self.rebuild_rows()
+    }
+
     pub fn pending_files_cursor(&self) -> Option<String> {
         self.files_cursor.clone()
     }
@@ -383,6 +443,10 @@ impl ProviderReviewModel {
         }
     }
 
+    pub fn generation(&self) -> u64 {
+        self.gate.current()
+    }
+
     pub fn admits(&self, generation: u64) -> bool {
         self.gate.admits(generation)
     }
@@ -397,7 +461,7 @@ impl ProviderReviewModel {
         }
         let collapsed = HashSet::new();
         let entries = build_entries(&detail.files.items)?;
-        let rows = review_rows(&detail.files.items, &entries, &collapsed)?;
+        let rows = review_rows(&detail.files.items, &entries, &collapsed, &ReviewMarks::default())?;
         let threads = thread_rows(&detail.comments.items, &detail.request.head_oid);
         let checks = check_rows(detail.checks.items.iter().chain(&detail.statuses.items));
         let reported = |kinds: &[ProviderReviewDiagnosticKind]| {
@@ -419,6 +483,7 @@ impl ProviderReviewModel {
         self.offered = detail.actions;
         self.request = Some(detail.request);
         self.collapsed = collapsed;
+        self.marks.clear();
         self.entries = entries;
         self.rows = rows;
         self.selected = None;
@@ -474,7 +539,7 @@ impl ProviderReviewModel {
     }
 
     fn rebuild_rows(&mut self) -> Result<()> {
-        self.rows = review_rows(&self.files, &self.entries, &self.collapsed)?;
+        self.rows = review_rows(&self.files, &self.entries, &self.collapsed, &self.marks)?;
         Ok(())
     }
 
@@ -648,6 +713,7 @@ fn review_rows(
     files: &[ProviderChangedFile],
     entries: &[FileEntry],
     collapsed: &HashSet<String>,
+    marks: &ReviewMarks,
 ) -> Result<Vec<ReviewRow>> {
     let paths = files.iter().map(|file| TreePath::parse(&file.path)).collect::<Result<Vec<_>>>()?;
     tree_rows(&paths, collapsed)
@@ -657,13 +723,31 @@ fn review_rows(
                 let entry = entries.get(index).cloned().ok_or_else(|| Error::Validation {
                     reason: copy::REVIEW_FILE_INDEX_INVALID.to_owned(),
                 })?;
-                Ok(ReviewRow::File { index, depth, label, entry })
+                let reviewed = files.get(index).is_some_and(|file| marks.is_reviewed(&file.path));
+                Ok(ReviewRow::File { index, depth, label, entry, reviewed })
             }
             DetailRow::Directory { path, label, depth, files, collapsed } => {
-                Ok(ReviewRow::Directory { path, label, depth, files, collapsed })
+                let reviewed = reviewed_in_directory(files, marks, &path);
+                Ok(ReviewRow::Directory { path, label, depth, files, reviewed, collapsed })
             }
         })
         .collect()
+}
+
+fn reviewed_in_directory(
+    files: &[ProviderChangedFile],
+    marks: &ReviewMarks,
+    directory: &str,
+) -> usize {
+    files
+        .iter()
+        .filter(|file| {
+            file.path
+                .strip_prefix(directory)
+                .is_some_and(|rest| rest.starts_with(DIRECTORY_SEPARATOR))
+                && marks.is_reviewed(&file.path)
+        })
+        .count()
 }
 
 pub(super) fn state_label(state: ProviderRequestState) -> &'static str {

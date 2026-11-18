@@ -7,15 +7,17 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, action_click, back_action, badge, control_button, heading,
-    markdown_text, muted_text, scrolled_rows, section_title, skeleton_line, virtual_list,
+    ActionHandler, BadgeTone, IconName, IconSize, TooltipExt, action_click, back_action, badge,
+    control_button, heading, icon, markdown_text, muted_text, scrolled_rows, section_title,
+    skeleton_line, toggle, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID, REVIEW_COPY_OID_MENU_ID,
     REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR,
-    REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
-    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
+    REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR, REVIEW_MARK_TOGGLE_ID,
+    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
+    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
     REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
@@ -40,6 +42,7 @@ pub enum ReviewAction {
     CopyLink,
     SetOverflow(bool),
     SelectFile(usize),
+    ToggleReviewed,
     ToggleDirectory(String),
     PreviousFile,
     NextFile,
@@ -79,6 +82,9 @@ pub struct ReviewWorkspace<'a> {
     pub step_count: usize,
     pub mode_status: Option<SharedString>,
     pub tree_scroll: &'a ScrollHandle,
+    pub marks_available: bool,
+    pub selected_reviewed: Option<bool>,
+    pub reviewed_count: usize,
     pub notice: Option<&'static str>,
     pub diff_focused: bool,
     pub totals: LineCounts,
@@ -390,7 +396,7 @@ fn progress_line(active: bool) -> Div {
 
 fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {
     match row {
-        ReviewRow::File { index, depth, label, entry } => changed_file_row(
+        ReviewRow::File { index, depth, label, entry, reviewed } => changed_file_row(
             review_file_id(*index),
             label.clone(),
             *depth,
@@ -398,17 +404,54 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
             props.selected == Some(*index),
             action_click(on_action, ReviewAction::SelectFile(*index)),
         )
+        .children(props.marks_available.then(|| reviewed_check(*reviewed)))
         .into_any_element(),
-        ReviewRow::Directory { path, label, depth, files, collapsed } => directory_row(
+        ReviewRow::Directory { path, label, depth, files, reviewed, collapsed } => directory_row(
             review_directory_id(path),
             label.clone(),
             *depth,
             *files,
+            props.marks_available.then_some(*reviewed),
             *collapsed,
             action_click(on_action, ReviewAction::ToggleDirectory(path.clone())),
         )
         .into_any_element(),
     }
+}
+
+fn reviewed_check(reviewed: bool) -> Div {
+    div()
+        .flex_none()
+        .w(px(IconSize::Nav.px()))
+        .children(reviewed.then(|| icon(IconName::Check, theme::palette().success)))
+}
+
+fn reviewed_bar(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Option<Div> {
+    props.selected?;
+    let (enabled, on) = match props.selected_reviewed {
+        Some(reviewed) => (true, reviewed),
+        None => (false, false),
+    };
+    let bar = div()
+        .debug_selector(|| REVIEW_MARK_BAR_SELECTOR.to_owned())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .h(px(theme::ROW_H_PX))
+        .child(muted_text(copy::REVIEW_MARK_LABEL))
+        .child(
+            toggle(
+                REVIEW_MARK_TOGGLE_ID,
+                on,
+                enabled,
+                action_click(on_action, ReviewAction::ToggleReviewed),
+            )
+            .when(!enabled, |toggle| toggle.hint(copy::REVIEW_MARK_UNAVAILABLE)),
+        );
+    Some(bar)
 }
 
 fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
@@ -485,7 +528,7 @@ pub(super) fn skeleton_column(lines: usize) -> Div {
     })
 }
 
-fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
+fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
     let column = div().flex().flex_col().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
     if props.file_count == 0 {
         return column.children(props.files_empty.then(|| {
@@ -495,10 +538,24 @@ fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
     match (props.selected, props.notice) {
         (None, _) => column
             .child(empty_state(copy::REVIEW_SELECT_FILE, None, REVIEW_SELECT_FILE_SELECTOR).p_3()),
-        (Some(_), Some(line)) => {
-            column.child(empty_state(line, None, REVIEW_NOTICE_SELECTOR).p_3()).child(diff)
-        }
-        (Some(_), None) => column.child(diff),
+        (Some(_), Some(line)) => column
+            .children(reviewed_bar(props, on_action))
+            .child(empty_state(line, None, REVIEW_NOTICE_SELECTOR).p_3())
+            .child(diff),
+        (Some(_), None) => column.children(reviewed_bar(props, on_action)).child(diff),
+    }
+}
+
+fn status_counts(props: &ReviewWorkspace<'_>) -> String {
+    let counts = copy::review_status_counts(
+        props.file_count,
+        props.totals.additions,
+        props.totals.deletions,
+    );
+    if props.marks_available {
+        copy::review_status_with_progress(&counts, props.reviewed_count, props.file_count)
+    } else {
+        counts
     }
 }
 
@@ -510,11 +567,7 @@ fn status_text(props: &ReviewWorkspace<'_>) -> SharedString {
         (ReviewAvailability::Loading, _) => SharedString::from(copy::REVIEW_LOADING),
         (ReviewAvailability::Unavailable, _) => SharedString::from(copy::REVIEW_STATUS_UNAVAILABLE),
         (ReviewAvailability::Ready, true) => SharedString::from(copy::REVIEW_STATUS_REFRESHING),
-        (ReviewAvailability::Ready, false) => SharedString::from(copy::review_status_counts(
-            props.file_count,
-            props.totals.additions,
-            props.totals.deletions,
-        )),
+        (ReviewAvailability::Ready, false) => SharedString::from(status_counts(props)),
     }
 }
 
@@ -541,13 +594,13 @@ fn panes(
 ) -> Div {
     let body = div().flex().flex_1().min_h_0();
     if props.diff_focused {
-        return body.child(centre(props, diff));
+        return body.child(centre(props, diff, on_action));
     }
     match props.header {
         Some(header) => body
             .child(tree(props, on_action))
             .child(gutters.tree)
-            .child(centre(props, diff))
+            .child(centre(props, diff, on_action))
             .child(gutters.side)
             .child(review_side_pane(
                 props.side_width,

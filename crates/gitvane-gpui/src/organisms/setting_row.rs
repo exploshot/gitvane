@@ -127,11 +127,10 @@ fn number_control(
     let widest = [bounds.min, bounds.max, value]
         .into_iter()
         .map(|candidate| bounds.unit.format(candidate).chars().count())
-        .chain(editing.map(|buffer| buffer.chars().count()))
         .fold(0, usize::max);
     let field_width = (widest as f32 * theme::SETTINGS_NUMBER_CHAR_PX
         + theme::SETTINGS_NUMBER_FIELD_PADDING_PX)
-        .max(theme::SETTINGS_NUMBER_FIELD_MIN_WIDTH_PX);
+        .clamp(theme::SETTINGS_NUMBER_FIELD_MIN_WIDTH_PX, theme::SETTINGS_CONTROL_WIDTH_PX);
     div()
         .flex()
         .items_center()

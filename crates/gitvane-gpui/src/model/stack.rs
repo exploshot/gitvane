@@ -922,7 +922,7 @@ fn restore_entry(
     expanded: bool,
 ) -> StackRestoreRow {
     let mut actions = Vec::new();
-    if latest_completed_restack(data).is_some_and(|operation| operation.id == point.operation_id) {
+    if latest_restore_index(data) == Some(index) {
         actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
         if matches!(
             point.status,
@@ -1033,6 +1033,14 @@ fn latest_completed_restack(data: &StackPanelData) -> Option<&StackOperation> {
         operation.kind == StackOperationKind::Restack
             && matches!(operation.state, StackOperationState::Completed)
     })
+}
+
+fn latest_restore_index(data: &StackPanelData) -> Option<usize> {
+    data.restore_points
+        .iter()
+        .enumerate()
+        .max_by_key(|(index, point)| (point.written_at_unix_ms, std::cmp::Reverse(*index)))
+        .map(|(index, _)| index)
 }
 
 fn completed_restack(data: &StackPanelData) -> Option<StackEntry> {
@@ -1906,6 +1914,9 @@ impl StackModel {
             self.clear_restack_preview();
         }
         self.trim_disclosures(&data);
+        if data.operations.is_empty() && data.recoverable_operations.is_empty() {
+            self.show_recoveries = false;
+        }
         self.data = Some(data);
         let stale = matches!(
             &self.form,
@@ -2476,12 +2487,14 @@ impl StackModel {
     pub fn step_focus(&mut self, forward: bool) -> Result<(), StackRefusal> {
         let stack = self.selected()?;
         let hidden = hidden_branches(stack, &self.collapsed);
-        let order: Vec<usize> = walk_order(stack)
-            .into_iter()
-            .filter(|index| !hidden.contains(&stack.nodes[*index].branch_name))
-            .collect();
+        let full = walk_order(stack);
         let current = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
-        let position = order.iter().position(|index| *index == current);
+        let anchor =
+            full.iter().position(|index| *index == current).ok_or(StackRefusal::UnknownRow)?;
+        let is_visible = |index: &usize| !hidden.contains(&stack.nodes[*index].branch_name);
+        let order: Vec<usize> = full.iter().copied().filter(is_visible).collect();
+        let position =
+            full[..=anchor].iter().filter(|index| is_visible(index)).count().checked_sub(1);
         let target = match (position, forward) {
             (Some(position), true) => position.checked_add(1),
             (Some(position), false) => position.checked_sub(1),
@@ -2927,7 +2940,15 @@ impl StackModel {
     pub fn toggle_lane(&mut self, index: usize) -> Result<(), StackRefusal> {
         let name =
             self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
-        toggle_member(&mut self.collapsed, name);
+        toggle_member(&mut self.collapsed, name.clone());
+        let stack = self.selected()?;
+        let focus_hidden = self
+            .focus
+            .as_ref()
+            .is_some_and(|focus| hidden_branches(stack, &self.collapsed).contains(focus));
+        if focus_hidden {
+            self.focus = Some(name);
+        }
         Ok(())
     }
 

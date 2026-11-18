@@ -34,6 +34,13 @@ pub struct RebaseDrag {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebasePreviewRow {
+    pub label: &'static str,
+    pub short: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RebaseRow {
     pub index: usize,
     pub short: String,
@@ -184,8 +191,8 @@ impl RebaseDraft {
         Ok((upstream.to_owned(), head.to_owned()))
     }
 
-    pub fn preview(&self) -> Vec<String> {
-        let mut lines: Vec<String> = self
+    pub fn preview(&self) -> Vec<RebasePreviewRow> {
+        let mut rows: Vec<RebasePreviewRow> = self
             .plan
             .steps
             .iter()
@@ -195,13 +202,21 @@ impl RebaseDraft {
                     RebaseAction::Drop | RebaseAction::Squash | RebaseAction::Fixup
                 )
             })
-            .map(|step| match &step.message {
-                Some(message) => message.clone(),
-                None => short_oid(&step.commit_oid),
+            .map(|step| {
+                let short = short_oid(&step.commit_oid);
+                let reworded = step.message.clone().filter(|_| step.action == RebaseAction::Reword);
+                let subject = reworded.or_else(|| {
+                    self.labels.get(&step.commit_oid).and_then(|label| label.subject.clone())
+                });
+                let message = match subject {
+                    Some(subject) => subject,
+                    None => short.clone(),
+                };
+                RebasePreviewRow { label: action_label(step.action), short, message }
             })
             .collect();
-        lines.reverse();
-        lines
+        rows.reverse();
+        rows
     }
 
     pub fn rows(&self) -> Vec<RebaseRow> {

@@ -7,8 +7,8 @@ use gpui::{
 use shared_types::RebaseAction;
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, IconButtonKind, IconName, MouseDownHandler, compact_button,
-    icon_button, muted_text, text_input,
+    ActionHandler, BadgeTone, ClickHandler, IconButtonKind, IconName, MouseDownHandler, badge,
+    compact_button, icon_button, muted_text, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,7 +16,8 @@ use crate::element_ids::{
     rebase_up_id,
 };
 use crate::model::{
-    GraphColumn, GraphColumns, REBASE_ACTIONS, RebaseDrag, RebaseRow, action_label,
+    GraphColumn, GraphColumns, REBASE_ACTIONS, RebaseDrag, RebasePreviewRow, RebaseRow,
+    action_label,
 };
 use crate::molecules::{
     DropdownAlign, author_text, dropdown_host, graph_cell, menu_row, sha_text, subject_text,
@@ -177,4 +178,24 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 on_edit(event, window, cx)
             })
         }))
+}
+
+pub fn rebase_preview_row(row: &RebasePreviewRow) -> Div {
+    let columns = GraphColumns::default();
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .w(px(theme::REBASE_ACTION_WIDTH_PX))
+                .flex_shrink_0()
+                .child(badge(row.label, BadgeTone::Neutral)),
+        )
+        .child(sha_text(graph_cell(&columns, GraphColumn::Sha, true), row.short.clone(), false))
+        .child(subject_text(
+            graph_cell(&columns, GraphColumn::Message, true),
+            SharedString::from(row.message.clone()),
+            false,
+        ))
 }

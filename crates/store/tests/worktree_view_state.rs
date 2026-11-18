@@ -981,10 +981,10 @@ fn the_typed_diff_pane_patch_round_trips_through_the_saved_layout() {
     let layout = RepositoryPaneLayout {
         diff_height: expected_height,
         diff_closed: expected_closed,
-        ..Default::default()
+        ..initial.layout
     };
     let patch =
-        WorktreeViewPatch::diff_pane(worktree.to_string_lossy().into_owned(), &layout).unwrap();
+        WorktreeViewPatch::pane_layout(worktree.to_string_lossy().into_owned(), &layout).unwrap();
     assert_eq!(patch.changes.len(), 1);
     store::patch_worktree_view_state(&sql, &patch).unwrap();
     let saved = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();

@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, ScrollHandle, SharedString, div,
-    px, rgb,
+    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
+    Stateful, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -375,15 +375,21 @@ pub fn inspector_panel(layout: &SplitLayout, on_intent: &IntentAction, body: Any
         true,
         intent_handler(on_intent, DetailIntent::ToggleInspector),
     );
-    let panel = surface(SurfaceVariant::Island)
+    side_panel(layout, copy::DETAIL_TITLE, toggle, body)
         .debug_selector(|| INSPECTOR_SELECTOR.to_owned())
-        .flex_none()
-        .h_full()
-        .w(px(layout.rendered_width()));
+}
+
+pub fn side_panel(
+    layout: &SplitLayout,
+    title: impl Into<SharedString>,
+    toggle: Stateful<Div>,
+    body: AnyElement,
+) -> Div {
+    let panel = surface(SurfaceVariant::Island).flex_none().h_full().w(px(layout.rendered_width()));
     if layout.is_collapsed() {
         return panel.child(untitled_panel_header().child(toggle));
     }
     panel
-        .child(panel_header(copy::DETAIL_TITLE).child(toggle))
+        .child(panel_header(title).child(toggle))
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
 }

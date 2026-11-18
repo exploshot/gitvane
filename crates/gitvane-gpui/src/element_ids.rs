@@ -1381,6 +1381,7 @@ pub const CONTEXT_SLUG_MERGE: &str = "merge";
 pub const CONTEXT_SLUG_REBASE: &str = "rebase";
 pub const CONTEXT_SLUG_RENAME: &str = "rename";
 pub const CONTEXT_SLUG_DELETE: &str = "delete";
+pub const CONTEXT_SLUG_DELETE_REMOTE: &str = "delete-remote";
 pub const CONTEXT_SLUG_DELETE_TAG: &str = "delete-tag";
 pub const CONTEXT_SLUG_SET_UPSTREAM: &str = "set-upstream";
 pub const CONTEXT_SLUG_PUSH: &str = "push";

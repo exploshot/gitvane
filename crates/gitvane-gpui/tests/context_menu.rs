@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    BranchContext, CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget,
-    HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan, OperationRefusal, PrimaryRef,
-    RefView, RepositoryData, effect, items,
+    BranchContext, BranchWorktree, CommandKind, ContextCommand, ContextEffect, ContextMenu,
+    ContextTarget, HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan,
+    OperationRefusal, PrimaryRef, RefView, RepositoryData, effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -18,8 +18,8 @@ use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const EXPECTED_BRANCH_ITEMS: usize = 22;
-const EXPECTED_REMOTE_ITEMS: usize = 15;
+const EXPECTED_BRANCH_ITEMS: usize = 23;
+const EXPECTED_REMOTE_ITEMS: usize = 16;
 const EXPECTED_COMMIT_ITEMS: usize = 24;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
@@ -99,6 +99,7 @@ fn feature() -> ContextTarget {
             rebase: Inspection::Ready(RebaseAvailability::Available),
             upstream: Some(remote_branch()),
             view: RefView::default(),
+            worktree: None,
         },
     )
 }
@@ -292,6 +293,79 @@ fn deleting_a_branch_needs_the_confirmation_modal() {
             if request.branch_name == "feature"
                 && !request.force
                 && request.expected_tip_oid.as_deref() == Some(FEATURE_OID)
+    ));
+}
+
+#[test]
+fn deleting_a_remote_branch_is_gated_and_confirmed() {
+    let remote = |name: &str, remote_name: Option<&str>, oid: &str| {
+        ContextTarget::Remote(
+            BranchRef {
+                name: name.to_owned(),
+                remote_name: remote_name.map(str::to_owned),
+                target_sha: oid.to_owned(),
+                ..remote_branch()
+            },
+            RefView::default(),
+        )
+    };
+    let cases = [
+        (remote("origin/feature", Some("origin"), FEATURE_OID), true),
+        (remote("origin/feature", None, FEATURE_OID), false),
+        (remote("origin/HEAD", Some("origin"), FEATURE_OID), false),
+        (remote("origin/", Some("origin"), FEATURE_OID), false),
+        (remote("origin/feature", Some("origin"), ""), false),
+    ];
+    assert!(cases.len() >= 5);
+    for (target, expected) in &cases {
+        let listed = items(target, None)
+            .into_iter()
+            .find(|item| item.command == ContextCommand::DeleteRemote)
+            .expect("delete remote is listed on every remote row");
+        assert_eq!(listed.enabled, *expected);
+        assert_eq!(listed.reason.is_some(), !*expected);
+    }
+    let mut menu = ContextMenu::default();
+    menu.open(cases[0].0.clone());
+    assert!(menu.activate(ContextCommand::DeleteRemote, None).expect("first").is_none());
+    assert!(menu.confirmation().is_some());
+    let confirmed = menu.confirm(None).expect("confirmed").expect("effect");
+    assert!(matches!(
+        confirmed,
+        ContextEffect::DeleteRemoteBranch(request)
+            if request.remote_name == "origin"
+                && request.branch_name == "feature"
+                && request.expected_remote_oid.as_deref() == Some(FEATURE_OID)
+    ));
+}
+
+#[test]
+fn linked_worktree_actions_follow_the_branch_worktree() {
+    let linked = |worktree| {
+        ContextTarget::Branch(
+            branch("feature", false, FEATURE_OID),
+            BranchContext::inspecting(None, RefView::default()).with_worktree(worktree),
+        )
+    };
+    let listed = |target: &ContextTarget, command| {
+        items(target, None).into_iter().any(|item| item.command == command)
+    };
+    let free = linked(None);
+    assert!(!listed(&free, ContextCommand::OpenWorktreeTab));
+    assert!(listed(&free, ContextCommand::Delete));
+    let busy = linked(Some(BranchWorktree { index: 2, removable: false }));
+    assert!(listed(&busy, ContextCommand::OpenWorktreeTab));
+    assert!(!listed(&busy, ContextCommand::Delete));
+    assert!(!enabled(&busy, None, ContextCommand::RemoveWorktreeWithBranch));
+    let removable = linked(Some(BranchWorktree { index: 2, removable: true }));
+    assert!(enabled(&removable, None, ContextCommand::RemoveWorktreeWithBranch));
+    assert!(matches!(
+        effect(&removable, ContextCommand::OpenWorktreeTab, None),
+        Ok(ContextEffect::OpenWorktreeTab(2))
+    ));
+    assert!(matches!(
+        effect(&removable, ContextCommand::RemoveWorktreeWithBranch, None),
+        Ok(ContextEffect::RemoveWorktree { index: 2, with_branch: true })
     ));
 }
 
@@ -538,7 +612,7 @@ fn branch_rebase_follows_the_engine_availability() {
     let with = |rebase| {
         ContextTarget::Branch(
             branch("feature", false, FEATURE_OID),
-            BranchContext { rebase, upstream: None, view: RefView::default() },
+            BranchContext { rebase, upstream: None, view: RefView::default(), worktree: None },
         )
     };
     let reason = |target: &ContextTarget| {

@@ -1,8 +1,8 @@
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
-    BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, ContextTargetState, HistoryEdit,
-    PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest, StashEntry,
-    TagAnnotation, TagCreateRequest, WorktreeLockRequest,
+    BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, ContextTargetState,
+    DeleteRemoteBranchRequest, HistoryEdit, PatchApplyRequest, RebaseAvailability, ResetMode,
+    ResetRequest, RevertRequest, StashEntry, TagAnnotation, TagCreateRequest, WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -21,6 +21,8 @@ use crate::element_ids as ids;
 use crate::shortcuts::{MOVE_COMMIT_DOWN_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
 use ContextCommand as C;
 
+const REMOTE_NAME_SEPARATOR: &str = "/";
+const REMOTE_HEAD_NAME: &str = "HEAD";
 const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
 const MERGE_PARENT_COUNT: usize = 1;
@@ -72,11 +74,22 @@ pub struct BranchContext {
     pub rebase: Inspection<RebaseAvailability>,
     pub upstream: Option<BranchRef>,
     pub view: RefView,
+    pub worktree: Option<BranchWorktree>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BranchWorktree {
+    pub index: usize,
+    pub removable: bool,
 }
 
 impl BranchContext {
     pub fn inspecting(upstream: Option<BranchRef>, view: RefView) -> Self {
-        Self { rebase: Inspection::Inspecting, upstream, view }
+        Self { rebase: Inspection::Inspecting, upstream, view, worktree: None }
+    }
+
+    pub fn with_worktree(self, worktree: Option<BranchWorktree>) -> Self {
+        Self { worktree, ..self }
     }
 }
 
@@ -127,6 +140,7 @@ pub enum ContextCommand {
     Rebase,
     Rename,
     Delete,
+    DeleteRemote,
     DeleteTag,
     SetUpstream,
     Push,
@@ -194,6 +208,7 @@ impl ContextCommand {
             Self::Rebase => copy::MENU_REBASE_CURRENT_ONTO,
             Self::Rename => copy::MENU_RENAME_BRANCH,
             Self::Delete => copy::MENU_DELETE_BRANCH,
+            Self::DeleteRemote => copy::MENU_DELETE_REMOTE_BRANCH,
             Self::DeleteTag => copy::MENU_DELETE_TAG,
             Self::SetUpstream => copy::MENU_SET_UPSTREAM,
             Self::Push => copy::MENU_PUSH,
@@ -261,6 +276,7 @@ impl ContextCommand {
             Self::Rebase => ids::CONTEXT_SLUG_REBASE,
             Self::Rename => ids::CONTEXT_SLUG_RENAME,
             Self::Delete => ids::CONTEXT_SLUG_DELETE,
+            Self::DeleteRemote => ids::CONTEXT_SLUG_DELETE_REMOTE,
             Self::DeleteTag => ids::CONTEXT_SLUG_DELETE_TAG,
             Self::SetUpstream => ids::CONTEXT_SLUG_SET_UPSTREAM,
             Self::Push => ids::CONTEXT_SLUG_PUSH,
@@ -346,6 +362,7 @@ impl ContextCommand {
         matches!(
             self,
             Self::Delete
+                | Self::DeleteRemote
                 | Self::DeleteTag
                 | Self::ResetHard
                 | Self::DropCommit
@@ -357,6 +374,7 @@ impl ContextCommand {
     fn warning(self) -> Option<&'static str> {
         match self {
             Self::Delete => Some(copy::CONFIRM_WARNING_DELETE_BRANCH),
+            Self::DeleteRemote => Some(copy::CONFIRM_WARNING_DELETE_REMOTE_BRANCH),
             Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG),
             Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD),
             Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
@@ -427,6 +445,7 @@ pub enum ContextEffect {
     OpenFile(usize),
     Rebase { upstream: String, head: String },
     SelectCommit(String),
+    DeleteRemoteBranch(DeleteRemoteBranchRequest),
     CompareWithWorkdir(String),
     ApplyPatch,
     StartPullRequest { remote_ref_name: String, expected_oid: String },
@@ -448,6 +467,18 @@ pub enum ContextEffect {
     Issue(IssueTarget, fn(usize) -> IssuesAction),
     Surface(RepositorySurface),
     Management(ManagementAction),
+}
+
+fn remote_delete_request(branch: &BranchRef) -> Option<DeleteRemoteBranchRequest> {
+    let remote_name = branch.remote_name.as_deref()?;
+    let branch_name = branch.name.strip_prefix(remote_name)?.strip_prefix(REMOTE_NAME_SEPARATOR)?;
+    let deletable =
+        !branch_name.is_empty() && branch_name != REMOTE_HEAD_NAME && !branch.target_sha.is_empty();
+    deletable.then(|| DeleteRemoteBranchRequest {
+        remote_name: remote_name.to_owned(),
+        branch_name: branch_name.to_owned(),
+        expected_remote_oid: Some(branch.target_sha.clone()),
+    })
 }
 
 fn needs(condition: bool, reason: &'static str) -> Option<&'static str> {
@@ -492,14 +523,17 @@ const REF_VIEW_GROUP: Group = &[
     C::UnsoloRef,
     C::CompareWorkdir,
 ];
+const LINKED_WORKTREE_GROUP: Group = &[C::OpenWorktreeTab, C::RemoveWorktreeWithBranch];
 const BRANCH_GROUPS: &[Group] = &[
     &[C::Checkout, C::Merge, C::Rebase],
     &[C::Rename, C::Delete, C::SetUpstream],
     &[C::Push, C::Pull],
-    &[C::StartPullRequest],
+    &[C::StartPullRequest, C::SelectCommit],
+    LINKED_WORKTREE_GROUP,
     REF_VIEW_GROUP,
 ];
-const REMOTE_GROUPS: &[Group] = &[&[C::Checkout, C::StartPullRequest], REF_VIEW_GROUP];
+const REMOTE_GROUPS: &[Group] =
+    &[&[C::Checkout, C::StartPullRequest], &[C::DeleteRemote], REF_VIEW_GROUP];
 const COMMIT_GROUPS: &[Group] = &[
     &[C::SelectCommit, C::CopySha],
     &[
@@ -577,6 +611,11 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
         (_, C::ShowRef) => !viewed(target, |view| view.hidden),
         (_, C::SoloRef) => viewed(target, |view| view.solo),
         (_, C::UnsoloRef) => !viewed(target, |view| view.solo),
+        (
+            ContextTarget::Branch(_, BranchContext { worktree, .. }),
+            C::OpenWorktreeTab | C::RemoveWorktreeWithBranch,
+        ) => worktree.is_none(),
+        (ContextTarget::Branch(_, BranchContext { worktree, .. }), C::Delete) => worktree.is_some(),
         (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
         (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
         _ => false,
@@ -606,6 +645,15 @@ fn blocked(
                 _ => None,
             };
             needs(!branch.is_head, copy::MENU_REASON_CURRENT_BRANCH).or(integration)
+        }
+        (ContextTarget::Branch(_, BranchContext { worktree, .. }), C::RemoveWorktreeWithBranch) => {
+            needs(
+                worktree.is_some_and(|linked| linked.removable),
+                copy::MENU_REASON_WORKTREE_REMOVAL,
+            )
+        }
+        (ContextTarget::Remote(branch, _), C::DeleteRemote) => {
+            needs(remote_delete_request(branch).is_some(), copy::MENU_REASON_REMOTE_DELETE)
         }
         (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
             needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
@@ -813,6 +861,20 @@ fn effect_on_mainline(
                 },
             },
         ),
+        (ContextTarget::Branch(branch, _), C::SelectCommit) => {
+            Ok(ContextEffect::SelectCommit(branch.target_sha.clone()))
+        }
+        (
+            ContextTarget::Branch(_, BranchContext { worktree: Some(linked), .. }),
+            C::OpenWorktreeTab,
+        ) => Ok(ContextEffect::OpenWorktreeTab(linked.index)),
+        (
+            ContextTarget::Branch(_, BranchContext { worktree: Some(linked), .. }),
+            C::RemoveWorktreeWithBranch,
+        ) => Ok(ContextEffect::RemoveWorktree { index: linked.index, with_branch: true }),
+        (ContextTarget::Remote(branch, _), C::DeleteRemote) => remote_delete_request(branch)
+            .map(ContextEffect::DeleteRemoteBranch)
+            .ok_or(OperationRefusal::ActionUnsupported),
         (ContextTarget::Branch(_, _), C::Push) => Ok(ContextEffect::Run(CommandKind::Push)),
         (ContextTarget::Branch(_, _), C::Pull) => Ok(ContextEffect::Run(CommandKind::Pull)),
         (ContextTarget::Tag(name), C::DeleteTag) => {

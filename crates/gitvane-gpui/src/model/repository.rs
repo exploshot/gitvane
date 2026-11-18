@@ -10,9 +10,9 @@ use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
 use crate::model::times::relative_short;
 use crate::model::{
-    BranchContext, CommandsModel, ContextTarget, HistoryPurgeModel, ManagementAction,
-    ManagementModel, OperationsModel, RefView, describe_worktree, worktree_tooltip,
-    worktree_unavailable_line,
+    BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
+    ManagementAction, ManagementModel, OperationsModel, RefView, describe_worktree,
+    worktree_tooltip, worktree_unavailable_line,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -345,6 +345,16 @@ impl RepositoryData {
             .map(|branch| branch.target_sha.clone())
     }
 
+    fn linked_worktree(&self, branch: &BranchRef) -> Option<BranchWorktree> {
+        if branch.is_head {
+            return None;
+        }
+        self.worktrees.listed()?.iter().enumerate().find_map(|(index, worktree)| {
+            (worktree.branch_name.as_deref() == Some(branch.name.as_str()))
+                .then_some(BranchWorktree { index, removable: !worktree.locked })
+        })
+    }
+
     pub fn deletable_branches(&self) -> Vec<&BranchRef> {
         let in_worktrees: Vec<&str> = self
             .worktrees
@@ -403,9 +413,10 @@ impl RepositoryData {
         {
             let upstream = self.upstream_of(&branch);
             let ref_view = view(&branch.full_name);
+            let worktree = self.linked_worktree(&branch);
             return Some(ContextTarget::Branch(
                 branch,
-                BranchContext::inspecting(upstream, ref_view),
+                BranchContext::inspecting(upstream, ref_view).with_worktree(worktree),
             ));
         }
         if let Some(branch) =

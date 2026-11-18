@@ -9,7 +9,9 @@ use gpui::{
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
-use shared_types::DiffTarget;
+use shared_errors::Error;
+use shared_types::{DeleteRemoteBranchRequest, DiffTarget};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{
@@ -18,11 +20,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
-use crate::messages::deliver_from_task;
+use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
     Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, apply_patch_plan,
-    is_browsable, items as context_items, short_oid,
+    is_browsable, items as context_items, push_warning_lines, short_oid,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -270,6 +272,56 @@ impl RepositoryView {
         .detach();
     }
 
+    fn delete_remote_branch(&mut self, request: DeleteRemoteBranchRequest, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        let path = self.path.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let deleting = async {
+                let settlement = runtime
+                    .transport(path, TransportOperation::DeleteRemoteBranch { request }, None)
+                    .await??;
+                match settlement.result? {
+                    TransportResult::DeleteRemoteBranch(outcome) => Ok(outcome),
+                    _ => {
+                        Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
+                    }
+                }
+            };
+            let outcome =
+                track(&jobs, &messages, copy::JOB_DELETING_REMOTE_BRANCH, deleting, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(outcome) => {
+                        let severity = if outcome.warnings.is_empty() {
+                            MessageSeverity::Info
+                        } else {
+                            MessageSeverity::Warning
+                        };
+                        let lines = push_warning_lines(&outcome.warnings);
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_lines(
+                                severity,
+                                copy::remote_branch_deleted(
+                                    &outcome.remote_name,
+                                    &outcome.branch_name,
+                                ),
+                                &lines,
+                                cx,
+                            )
+                        });
+                        view.reload(cx);
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::REMOTE_DELETE_FAILED, &error, cx)
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn start_pull_request(
         &mut self,
         remote_ref_name: String,
@@ -496,6 +548,7 @@ impl RepositoryView {
                 self.spawn_rebase_build(upstream, head, cx)
             }
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
+            ContextEffect::DeleteRemoteBranch(request) => self.delete_remote_branch(request, cx),
             ContextEffect::ApplyPatch => self.apply_patch_file(cx),
             ContextEffect::StartPullRequest { remote_ref_name, expected_oid } => {
                 self.start_pull_request(remote_ref_name, expected_oid, cx)

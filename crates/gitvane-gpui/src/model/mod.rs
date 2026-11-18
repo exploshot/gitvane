@@ -123,8 +123,9 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use context_menu::{
-    BranchContext, ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu,
-    ContextTarget, Inspection, PrimaryRef, RefView, apply_patch_plan, effect, items, submit,
+    BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
+    ContextMenu, ContextTarget, Inspection, PrimaryRef, RefView, apply_patch_plan, effect, items,
+    submit,
 };
 pub use coupling::{Notice, coupling_notices};
 pub use dependency_insights::{
@@ -258,7 +259,7 @@ pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
-    policy_label, remote_host_label,
+    policy_label, push_warning_lines, remote_host_label,
 };
 pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, PullRequestFilter, PullRequestSort,

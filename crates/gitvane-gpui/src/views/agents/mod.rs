@@ -437,7 +437,8 @@ impl AgentsView {
             | CanvasAction::Zoom { .. }
             | CanvasAction::Analyse
             | CanvasAction::OpenRepository
-            | CanvasAction::ToggleFold(_) => {}
+            | CanvasAction::ToggleFold(_)
+            | CanvasAction::ToggleHunk(_) => {}
         }
         let step = picked.and_then(|index| nodes.get(index)).map(|node| node.id.clone());
         if let Some(id) = step {

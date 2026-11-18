@@ -334,10 +334,6 @@ impl CanvasInteraction {
         self.drag = Some(Drag { start: point, last: point, moved: false });
     }
 
-    pub fn dragging(&self) -> bool {
-        self.drag.is_some_and(|drag| drag.moved)
-    }
-
     pub fn drag_to(&mut self, point: Point2) -> Option<Point2> {
         let drag = self.drag.as_mut()?;
         if !drag.moved && distance_squared(drag.start, point) < DRAG_THRESHOLD_PX.powi(2) {

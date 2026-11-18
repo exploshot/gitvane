@@ -2011,27 +2011,39 @@ pub fn saved_clause_option_id(index: usize, label: &str) -> SharedString {
 
 pub const RAIL_AGENTS_ID: &str = "rail-agents";
 pub const AGENTS_VIEW_SELECTOR: &str = "agents-view";
-pub const AGENTS_TAB_FLOWS_ID: &str = "agents-tab-flows";
 pub const FLOW_SEARCH_ID: &str = "flow-search";
-pub const FLOW_NEW_ID: &str = "flow-new";
 pub const FLOW_IMPORT_ID: &str = "flow-import";
 pub const FLOW_NAME_ID: &str = "flow-new-name";
 pub const FLOW_CREATE_ID: &str = "flow-create";
 pub const FLOW_IMPORT_TEXT_ID: &str = "flow-import-text";
 pub const FLOW_IMPORT_FILE_ID: &str = "flow-import-file";
 pub const FLOW_IMPORT_SUBMIT_ID: &str = "flow-import-submit";
-pub const FLOW_BACK_ID: &str = "flow-back";
+pub const FLOW_MORE_ID: &str = "flow-more";
+pub const FLOW_RAIL_SELECTOR: &str = "flow-rail";
+pub const FLOW_RAIL_SECTION_PREFIX: &str = "flow-rail-section";
+pub const FLOW_PANEL_TOGGLE_ID: &str = "flow-panel-toggle";
+pub const FLOW_PANEL_SELECTOR: &str = "flow-panel";
 pub const FLOW_DIALOG_CANCEL_ID: &str = "flow-dialog-cancel";
 pub const FLOW_DIALOG_SELECTOR: &str = "flow-dialog";
 pub const FLOW_EMPTY_SELECTOR: &str = "flow-empty";
 pub const FLOW_SELECTED_SELECTOR: &str = "flow-selected";
 const FLOW_ROW_PREFIX: &str = "flow-row-";
 const FLOW_ACTION_PREFIX: &str = "flow-action-";
+const FLOW_STEP_PREFIX: &str = "flow-step-";
+const FLOW_RAIL_RUN_PREFIX: &str = "flow-rail-run-";
 
 pub const FLOW_LIST_ID: &str = "flow-list";
 
 pub fn flow_row_selector(id: &str) -> String {
     format!("{FLOW_ROW_PREFIX}{id}")
+}
+
+pub fn flow_step_id(id: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_STEP_PREFIX}{id}"))
+}
+
+pub fn flow_rail_run_id(id: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_RAIL_RUN_PREFIX}{id}"))
 }
 
 pub fn flow_action_id(id: &str, action: &str) -> SharedString {
@@ -2042,6 +2054,7 @@ pub const SWITCHER_SEARCH_ID: &str = "switcher-search";
 pub const FLOW_RUN_ID: &str = "flow-run";
 pub const FLOW_TAB_OVERVIEW_ID: &str = "flow-tab-overview";
 pub const FLOW_WORKSPACE_SELECTOR: &str = "flow-workspace";
+pub const FLOW_WORKSPACE_EMPTY_SELECTOR: &str = "flow-workspace-empty";
 pub const FLOW_OVERVIEW_SELECTOR: &str = "flow-overview";
 pub const FLOW_RUN_DIALOG_SELECTOR: &str = "flow-run-dialog";
 pub const FLOW_RUN_TITLE_ID: &str = "flow-run-title";
@@ -2057,7 +2070,6 @@ pub const FLOW_RUNS_SELECTOR: &str = "flow-runs";
 pub const FLOW_RUNS_REFRESH_ID: &str = "flow-runs-refresh";
 pub const FLOW_RUNS_LIST_ID: &str = "flow-runs-list";
 pub const FLOW_RUNS_EMPTY_SELECTOR: &str = "flow-runs-empty";
-pub const FLOW_RUNS_PROMPT_SELECTOR: &str = "flow-runs-prompt";
 pub const FLOW_RUNS_DETAILS_SELECTOR: &str = "flow-runs-details";
 const FLOW_RUN_FILTER_PREFIX: &str = "flow-runs-filter-";
 const FLOW_RUN_ROW_PREFIX: &str = "flow-runs-row-";

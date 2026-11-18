@@ -1,6 +1,12 @@
-pub const AGENTS_TITLE: &str = "Agents";
-pub const AGENTS_SURFACE_FLOWS: &str = "Flows";
-pub const FLOWS_SUBTITLE: &str = "Define how work moves from package to delivery.";
+pub const FLOWS_RAIL_TITLE: &str = "Flows";
+pub const FLOWS_RAIL_RUNS_TITLE: &str = "Runs";
+pub const FLOWS_SELECT_PROMPT: &str = "Select a flow to see its steps and runs.";
+pub const FLOWS_RAIL_RUNS_EMPTY: &str = "No runs yet.";
+pub const FLOWS_MORE: &str = "More flow actions";
+pub const FLOW_PANEL_RUN_TITLE: &str = "Run details";
+pub const FLOW_PANEL_STEP_TITLE: &str = "Step details";
+pub const FLOW_PANEL_COLLAPSE: &str = "»";
+pub const FLOW_PANEL_EXPAND: &str = "«";
 pub const FLOWS_SEARCH_PLACEHOLDER: &str = "Search flows";
 pub const FLOWS_NEW: &str = "New flow";
 pub const FLOWS_IMPORT: &str = "Import YAML";
@@ -13,7 +19,6 @@ pub const FLOW_CREATE: &str = "Create";
 pub const FLOWS_IMPORT_PROMPT: &str = "Import flow";
 pub const FLOWS_PICK_FAILED: &str = "File picker unavailable";
 pub const FLOW_DIALOG_CANCEL: &str = "Cancel";
-pub const FLOW_OPEN: &str = "Open";
 pub const FLOW_DUPLICATE: &str = "Duplicate";
 pub const FLOW_ARCHIVE: &str = "Archive";
 pub const FLOW_RESTORE: &str = "Restore";
@@ -41,13 +46,37 @@ pub const FLOWS_OPEN_FAILED: &str = "Flow could not be opened";
 pub const JOB_OPENING_FLOW: &str = "Opening flow";
 pub const FLOW_RUN: &str = "Run flow";
 pub const FLOW_TAB_OVERVIEW: &str = "Overview";
-pub const FLOW_DETAILS_TITLE: &str = "Flow details";
+pub const FLOW_DETAILS_TITLE: &str = "Details";
 pub const FLOW_STEPS_TITLE: &str = "Steps";
 pub const FLOW_DETAIL_VERSION: &str = "Current version";
 pub const FLOW_DETAIL_NODE_COUNT: &str = "Node count";
 pub const FLOW_DETAIL_ENTRY_NODE: &str = "Entry node";
 pub const FLOW_DETAIL_MAX_PARALLEL: &str = "Max parallel agents";
 pub const FLOW_DETAIL_MAX_STEPS: &str = "Max steps";
+pub const FLOW_DETAIL_ISOLATION: &str = "Isolation";
+pub const FLOW_DETAIL_ROLE: &str = "Role";
+pub const FLOW_DETAIL_RUNNER: &str = "Runner";
+pub const FLOW_DETAIL_CONCURRENCY: &str = "Concurrency";
+pub const FLOW_DETAIL_ATTEMPTS: &str = "Max attempts";
+pub const FLOW_DETAIL_KIND: &str = "Kind";
+pub const FLOW_DETAIL_NEXT: &str = "Next";
+pub const FLOW_COLUMN_STATUS: &str = "Status";
+pub const FLOW_COLUMN_RUN: &str = "Run";
+pub const FLOW_COLUMN_STARTED: &str = "Started";
+pub const FLOW_COLUMN_DURATION: &str = "Duration";
+pub const FLOW_COLUMN_STEP: &str = "Current step";
+pub const FLOW_COLUMN_PACKAGE: &str = "Package";
+pub const FLOW_EDGE_ARROW: &str = " → ";
+pub const FLOW_LIST_SEPARATOR: &str = ", ";
+pub const FLOW_KIND_PACKAGE_RECEIVED: &str = "Package";
+pub const FLOW_KIND_PLAN: &str = "Plan";
+pub const FLOW_KIND_RUN: &str = "Agents";
+pub const FLOW_KIND_REVIEW: &str = "Review";
+pub const FLOW_KIND_RETRY: &str = "Retry";
+pub const FLOW_KIND_ATTENTION: &str = "Attention";
+pub const FLOW_KIND_HARVEST: &str = "Harvest";
+pub const FLOW_KIND_INTEGRATE: &str = "Gate";
+pub const FLOW_KIND_CLEANUP: &str = "Cleanup";
 pub const FLOW_RUN_TITLE_LABEL: &str = "Package title";
 pub const FLOW_RUN_TITLE_PLACEHOLDER: &str = "Name this package";
 pub const FLOW_RUN_BRIEF_LABEL: &str = "Package brief";
@@ -71,12 +100,10 @@ pub const FLOW_RUNS_FILTER_ALL: &str = "All";
 pub const FLOW_RUNS_FILTER_RUNNING: &str = "Running";
 pub const FLOW_RUNS_FILTER_COMPLETED: &str = "Completed";
 pub const FLOW_RUNS_FILTER_FAILED: &str = "Failed";
-pub const FLOW_RUNS_SELECT_PROMPT: &str = "Select an execution to inspect it.";
 pub const FLOW_RUNS_EMPTY: &str = "No execution has been recorded for this flow.";
 pub const FLOW_RUNS_EMPTY_FILTERED: &str = "No executions match this filter.";
-pub const FLOW_RUNS_EMPTY_HINT: &str = "Use Run flow above to start one.";
-pub const FLOW_RUNS_EMPTY_NEEDS_VERSION: &str =
-    "Save a version in Designer to enable Run flow above.";
+pub const FLOW_RUNS_EMPTY_HINT: &str = "Use Run flow to start one.";
+pub const FLOW_RUNS_EMPTY_NEEDS_VERSION: &str = "Save a version in Designer to enable Run flow.";
 pub const FLOW_RUNS_GROUP: &str = "flows-runs";
 pub const FLOW_RUNS_FAILED: &str = "Flow executions unavailable";
 pub const JOB_LOADING_RUNS: &str = "Loading flow executions";
@@ -139,4 +166,12 @@ pub fn flow_outcome_label(outcome: &str) -> String {
         other => other,
     }
     .to_owned()
+}
+
+pub fn flow_headline(steps: usize, max_parallel: u32) -> String {
+    format!("{steps} steps · up to {max_parallel} parallel agents")
+}
+
+pub fn flow_edge(outcome: &str, target: &str) -> String {
+    format!("{}{FLOW_EDGE_ARROW}{target}", flow_outcome_label(outcome))
 }

@@ -3,6 +3,7 @@ use std::path::Path;
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord, FlowSummary};
 
+use super::flow_panes::{FlowPanes, FlowSection};
 use super::flow_runs::{FlowRunsModel, FlowTab, RunFilter};
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use crate::copy;
@@ -32,7 +33,6 @@ pub enum FlowAction {
     SubmitImport,
     PickImportFile,
     Open(String),
-    Back,
     OpenRun,
     CloseRun,
     TogglePlan,
@@ -42,6 +42,12 @@ pub enum FlowAction {
     SelectExecution(String),
     SetRunFilter(RunFilter),
     RefreshRuns,
+    SelectStep(String),
+    ShowRun(String),
+    ToggleInspector,
+    ToggleMore,
+    CloseMore,
+    ToggleSection(FlowSection),
     Duplicate(String),
     SetArchived { id: String, archived: bool },
 }
@@ -67,19 +73,33 @@ pub struct FlowLibraryModel {
     run: FlowRunForm,
     prepared: Option<RunDraft>,
     runs: FlowRunsModel,
+    panes: FlowPanes,
+    step: Option<String>,
+    more_open: bool,
     repositories: Vec<RepositoryChoice>,
 }
 
 impl FlowLibraryModel {
-    pub fn apply(&mut self, listing: FlowListing) {
+    pub fn apply(&mut self, listing: FlowListing) -> Option<String> {
         if let Some(id) = listing.opened {
-            self.selected = Some(id);
-            self.runs = FlowRunsModel::default();
+            self.reset_selection(Some(id));
             self.close_new();
             self.close_import();
         }
         self.loaded = true;
         self.summaries = listing.summaries;
+        if self.selected.is_none() {
+            let first = self.summaries.first().map(|summary| summary.id.clone());
+            self.reset_selection(first);
+        }
+        self.selected.clone()
+    }
+
+    fn reset_selection(&mut self, id: Option<String>) {
+        self.selected = id;
+        self.runs = FlowRunsModel::default();
+        self.step = None;
+        self.more_open = false;
     }
 
     pub fn visible(&self) -> Vec<&FlowSummary> {
@@ -99,8 +119,7 @@ impl FlowLibraryModel {
     }
 
     pub fn select(&mut self, id: String) {
-        self.selected = Some(id);
-        self.runs = FlowRunsModel::default();
+        self.reset_selection(Some(id));
         self.run.close();
     }
 
@@ -120,13 +139,6 @@ impl FlowLibraryModel {
         self.summaries.len()
     }
 
-    pub fn deselect(&mut self) {
-        self.selected = None;
-        self.record = None;
-        self.runs = FlowRunsModel::default();
-        self.run.close();
-    }
-
     pub fn runs(&self) -> &FlowRunsModel {
         &self.runs
     }
@@ -137,6 +149,43 @@ impl FlowLibraryModel {
 
     pub fn select_execution(&mut self, id: &str) {
         self.runs.select(id);
+    }
+
+    pub fn show_run(&mut self, id: &str) {
+        self.runs.select(id);
+        self.runs.select_tab(FlowTab::Runs);
+    }
+
+    pub fn panes(&self) -> &FlowPanes {
+        &self.panes
+    }
+
+    pub fn panes_mut(&mut self) -> &mut FlowPanes {
+        &mut self.panes
+    }
+
+    pub fn toggle_section(&mut self, section: FlowSection) {
+        self.panes.toggle_section(section);
+    }
+
+    pub fn step(&self) -> Option<&str> {
+        self.step.as_deref()
+    }
+
+    pub fn select_step(&mut self, id: String) {
+        self.step = if self.step.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+    }
+
+    pub fn more_open(&self) -> bool {
+        self.more_open
+    }
+
+    pub fn toggle_more(&mut self) {
+        self.more_open = !self.more_open;
+    }
+
+    pub fn close_more(&mut self) {
+        self.more_open = false;
     }
 
     pub fn set_run_filter(&mut self, filter: RunFilter) {
@@ -308,12 +357,19 @@ impl FlowLibraryModel {
     }
 }
 
+pub fn flow_version_label(version: u32) -> String {
+    format!("{}{version}", copy::FLOW_VERSION_PREFIX)
+}
+
 pub fn flow_state_label(summary: &FlowSummary) -> String {
-    let state = if summary.archived { copy::FLOW_STATE_ARCHIVED } else { copy::FLOW_STATE_ACTIVE };
     format!(
-        "{state}{}{}{}",
+        "{}{}{}",
+        flow_state_name(summary),
         copy::FLOW_STATE_SEPARATOR,
-        copy::FLOW_VERSION_PREFIX,
-        summary.latest_version
+        flow_version_label(summary.latest_version)
     )
+}
+
+pub fn flow_state_name(summary: &FlowSummary) -> &'static str {
+    if summary.archived { copy::FLOW_STATE_ARCHIVED } else { copy::FLOW_STATE_ACTIVE }
 }

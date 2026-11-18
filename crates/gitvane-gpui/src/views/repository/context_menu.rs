@@ -22,8 +22,8 @@ use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
 use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
-    BranchContext, CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu,
-    ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
+    CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
+    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
     TipCommit, apply_patch_plan, is_browsable, items as context_items, push_warning_lines,
     short_oid,
 };
@@ -63,26 +63,12 @@ impl RepositoryView {
             _ => None,
         }
         .ok_or(copy::REFUSAL_TARGET_CHANGED);
-        let target = target.map(|target| self.with_tip(target));
+        let target = target.map(|target| target.with_tip_from(|sha| self.tip_commit(sha)));
         let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
         if opened {
             self.inspect_ref_target(cx);
             self.sync_context_review(cx);
-        }
-    }
-
-    fn with_tip(&self, target: ContextTarget) -> ContextTarget {
-        match target {
-            ContextTarget::Branch(branch, context) => {
-                let tip = self.tip_commit(&branch.target_sha);
-                ContextTarget::Branch(branch, context.with_tip(tip))
-            }
-            ContextTarget::Remote(branch, context) => {
-                let tip = self.tip_commit(&branch.target_sha);
-                ContextTarget::Remote(branch, context.with_tip(tip))
-            }
-            other => other,
         }
     }
 
@@ -166,13 +152,8 @@ impl RepositoryView {
     }
 
     pub(super) fn inspect_ref_target(&mut self, cx: &mut Context<Self>) {
-        let tip_oid = match self.context.target() {
-            Some(
-                ContextTarget::Branch(branch, BranchContext { tip: Some(_), .. })
-                | ContextTarget::Remote(branch, BranchContext { tip: Some(_), .. }),
-            ) => Some(branch.target_sha.clone()),
-            _ => None,
-        };
+        let tip_oid =
+            self.context.target().and_then(ContextTarget::tipped_ref_oid).map(str::to_owned);
         if let Some(oid) = tip_oid {
             self.inspect_commit_target(oid, cx);
         }
@@ -371,6 +352,30 @@ impl RepositoryView {
                     Err(error) => {
                         view.report_operation_error(copy::REMOTE_DELETE_FAILED, &error, cx)
                     }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn open_review_in_browser(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(
+                &jobs,
+                &messages,
+                copy::JOB_OPENING_PULL_REQUEST,
+                runtime.review_browser_url(target.connection_id, target.remote_id, target.number),
+                cx,
+            )
+            .await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(url) if is_browsable(&url) => cx.open_url(&url),
+                    Ok(_) => view.warn(copy::REVIEW_OPEN_FAILED, None, cx),
+                    Err(error) => view.report_operation_error(copy::REVIEW_OPEN_FAILED, &error, cx),
                 });
             }
         })
@@ -606,6 +611,7 @@ impl RepositoryView {
             ContextEffect::DeleteRemoteBranch(request) => self.delete_remote_branch(request, cx),
             ContextEffect::ApplyPatch => self.apply_patch_file(cx),
             ContextEffect::OpenReview(target) => cx.emit(RepositoryEvent::OpenReview(target)),
+            ContextEffect::OpenReviewInBrowser(target) => self.open_review_in_browser(target, cx),
             ContextEffect::StartPullRequest { remote_ref_name, expected_oid } => {
                 self.start_pull_request(remote_ref_name, expected_oid, cx)
             }

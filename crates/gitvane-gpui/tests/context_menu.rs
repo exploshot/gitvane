@@ -4,8 +4,8 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     BranchContext, BranchWorktree, CommandKind, ContextCommand, ContextEffect, ContextMenu,
     ContextTarget, HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan,
-    OperationRefusal, PrimaryRef, RefView, RepositoryData, ReviewLookup, ReviewTarget, TipCommit,
-    effect, items,
+    OperationRefusal, PrimaryRef, RefView, RepositoryData, ReviewLookup, ReviewSection,
+    ReviewTarget, TipCommit, effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -19,8 +19,8 @@ use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const EXPECTED_BRANCH_ITEMS: usize = 29;
-const EXPECTED_REMOTE_ITEMS: usize = 22;
+const EXPECTED_BRANCH_ITEMS: usize = 31;
+const EXPECTED_REMOTE_ITEMS: usize = 24;
 const EXPECTED_COMMIT_ITEMS: usize = 24;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
@@ -113,6 +113,7 @@ fn tipped_context() -> BranchContext {
             full_path: "owner/repo".to_owned(),
             number: 7,
             title: "Feature".to_owned(),
+            section: ReviewSection::Changes,
         }),
         ..context
     }

@@ -148,6 +148,11 @@ impl RepositoryView {
                 }
                 None => {}
             },
+            IssuesAction::PrepareFlow(index) => {
+                if let Some(draft) = self.issues.flow_draft(index, self.path.clone()) {
+                    cx.emit(RepositoryEvent::PrepareAgentFlow(draft));
+                }
+            }
             IssuesAction::Link(index) => match self.issues.link_target(index) {
                 Some(Ok((connection_id, prefix))) => {
                     let linking =

@@ -157,7 +157,7 @@ pub use flow_runs::{
     ExecutionRow, FlowRunsModel, FlowTab, RunFilter, execution_detail_rows, execution_event_lines,
     execution_state_label, execution_tone, is_failure, run_duration_label, run_started_label,
 };
-pub use flow_workspace::{RepositoryChoice, RunField, flow_detail_rows};
+pub use flow_workspace::{RepositoryChoice, RunDraft, RunField, flow_detail_rows};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{
     CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,

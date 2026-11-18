@@ -1316,6 +1316,7 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
                 RepositoryEvent::OpenSubmodule(path) => format!("submodule:{}", path.display()),
                 RepositoryEvent::OpenDependencySettings => "dependency-settings".to_owned(),
                 RepositoryEvent::OpenAccountSettings => "account-settings".to_owned(),
+                RepositoryEvent::PrepareAgentFlow(draft) => format!("flow:{}", draft.title),
                 RepositoryEvent::RemoveRecent(path) => format!("remove:{path}"),
                 RepositoryEvent::OpenReview(target) => format!("review:{}", target.number),
             };

@@ -14,8 +14,8 @@ use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
     ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR,
     ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID,
-    ISSUES_SOURCE_ID, ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID,
-    issue_action_id, issue_row_id, jira_transition_id,
+    ISSUES_SOURCE_ID, ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID,
+    JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction,
@@ -144,6 +144,7 @@ fn issue_table(
 }
 
 fn jira_section(
+    index: usize,
     transitions: &[JiraTransition],
     inputs: JiraInputs,
     on_action: &IssuesHandler,
@@ -155,6 +156,12 @@ fn jira_section(
         .flex_col()
         .gap_1()
         .child(section_title(copy::JIRA_ACTIONS))
+        .child(text_action(
+            JIRA_PREPARE_FLOW_ID,
+            copy::JIRA_PREPARE_FLOW,
+            true,
+            action_click(on_action, IssuesAction::PrepareFlow(index)),
+        ))
         .child(text_action(
             JIRA_TRANSITIONS_ID,
             copy::JIRA_LOAD_TRANSITIONS,
@@ -245,7 +252,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
         )
         .children(view.description.as_ref().map(|text| muted_text(text.clone())))
         .child(card_sections(&CardView::tracker(view, issue)))
-        .children(view.jira.then(|| jira_section(transitions, jira, on_action)))
+        .children(view.jira.then(|| jira_section(index, transitions, jira, on_action)))
 }
 
 pub fn issues_panel(

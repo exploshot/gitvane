@@ -65,14 +65,14 @@ use crate::model::{
     RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
     RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks, SelectionGesture,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
-    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
-    commit_prefix, message_notices, remote_host_label, reorder_block, row_scroll_offset_px,
-    short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    RepositorySurfaces, ReviewTarget, RowView, RunDraft, SectionStates, SelectionChecks,
+    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
+    SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
+    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, unavailable_line,
+    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
@@ -169,6 +169,7 @@ pub enum RepositoryEvent {
     AccountsChanged,
     OpenDependencySettings,
     OpenAccountSettings,
+    PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
 }
 

@@ -4,7 +4,7 @@ use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord, FlowSummary};
 
 use super::flow_runs::{FlowRunsModel, FlowTab, RunFilter};
-use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunField};
+use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +65,7 @@ pub struct FlowLibraryModel {
     selected: Option<String>,
     record: Option<FlowRecord>,
     run: FlowRunForm,
+    prepared: Option<RunDraft>,
     runs: FlowRunsModel,
     repositories: Vec<RepositoryChoice>,
 }
@@ -160,6 +161,21 @@ impl FlowLibraryModel {
 
     pub fn set_record(&mut self, record: FlowRecord) {
         self.record = Some(record);
+        self.apply_prepared();
+    }
+
+    pub fn prepare_run(&mut self, draft: RunDraft) {
+        self.prepared = Some(draft);
+        self.apply_prepared();
+    }
+
+    fn apply_prepared(&mut self) {
+        if self.record().is_some_and(|record| !record.versions.is_empty())
+            && let Some(draft) = self.prepared.take()
+        {
+            self.run.apply_draft(draft);
+            self.focus = Some(FlowField::Run(RunField::Title));
+        }
     }
 
     pub fn record(&self) -> Option<&FlowRecord> {

@@ -21,7 +21,7 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    FlowAction, FlowField, FlowLibraryModel, FlowListing, FlowTab, RepositoryChoice,
+    FlowAction, FlowField, FlowLibraryModel, FlowListing, FlowTab, RepositoryChoice, RunDraft,
 };
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, tab_track, untitled_panel_header};
 use crate::organisms::{flow_header_actions, flow_library, flow_run_dialog};
@@ -63,6 +63,11 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         self.model.set_repositories(choices, active);
+        cx.notify();
+    }
+
+    pub fn prepare_run(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
+        self.model.prepare_run(draft);
         cx.notify();
     }
 

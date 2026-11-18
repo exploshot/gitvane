@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use gitvane_core::issue_intake::{
     IssueCursor, IssueListing, IssueScope, PROVIDER_ISSUE_PREFIX, WORK_BRANCH_PREFIX, key_prefix,
@@ -15,6 +16,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::MutationOperation;
 
+use super::flow_workspace::RunDraft;
 use super::{CardMove, LoadGate, cursor_target};
 use crate::copy;
 
@@ -168,6 +170,7 @@ pub enum IssuesAction {
     OpenAccounts,
     OpenIssue(usize),
     StartWork(usize),
+    PrepareFlow(usize),
     Link(usize),
     SelectIssue(usize),
     CloseDetail,
@@ -790,6 +793,15 @@ impl IssuesModel {
                 },
             }
         }))
+    }
+
+    pub fn flow_draft(&self, index: usize, repository: PathBuf) -> Option<RunDraft> {
+        let issue = *self.visible().get(index)?;
+        Some(RunDraft {
+            repository,
+            title: issue.summary.clone(),
+            brief: issue.description_excerpt.clone(),
+        })
     }
 
     pub fn link_target(&self, index: usize) -> Option<Result<(String, String)>> {

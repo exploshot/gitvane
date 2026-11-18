@@ -19,6 +19,13 @@ pub enum RunField {
     Plan,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunDraft {
+    pub repository: PathBuf,
+    pub title: String,
+    pub brief: Option<String>,
+}
+
 #[derive(Default)]
 pub struct FlowRunForm {
     open: bool,
@@ -40,6 +47,16 @@ impl FlowRunForm {
     }
 
     pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    pub fn apply_draft(&mut self, draft: RunDraft) {
+        self.title = draft.title;
+        self.brief.clear();
+        if let Some(brief) = draft.brief {
+            self.brief = brief;
+        }
+        self.repository = Some(draft.repository);
         self.open = true;
     }
 

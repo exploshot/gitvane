@@ -24,10 +24,10 @@ use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
     RemoteHealthBoard, RemoteStep, RepositoryChoice, RepositoryShortcut, RepositorySurface,
-    RepositoryTarget, ReviewTarget, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
-    SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect,
-    TabStatus, palette_entries, repository_tab_label, shell_entries, unavailable_line,
-    unavailable_reason,
+    RepositoryTarget, ReviewTarget, RunDraft, SettingsDestination, ShellHistory, ShellNavigation,
+    ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry,
+    TabModel, TabRect, TabStatus, palette_entries, repository_tab_label, shell_entries,
+    unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -456,6 +456,13 @@ impl AppShell {
         self.history.forget(ShellPage::Review);
         self.navigation.close_overlay();
         self.show_page(cx);
+    }
+
+    fn prepare_agent_flow(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
+        if let Some(agents) = &self.agents {
+            agents.update(cx, |view, cx| view.prepare_run(draft, cx));
+        }
+        self.select_page(ShellPage::Agents, cx);
     }
 
     fn select_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
@@ -1284,6 +1291,7 @@ impl AppShell {
             RepositoryEvent::OpenAccountSettings => {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
             }
+            RepositoryEvent::PrepareAgentFlow(draft) => this.prepare_agent_flow(draft.clone(), cx),
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }

@@ -73,6 +73,7 @@ pub const ISSUE_LABELS: &str = "Labels";
 pub const ISSUE_BRANCHES: &str = "Branches";
 pub const ISSUE_LINKED_ISSUES: &str = "Linked issues";
 pub const JIRA_ACTIONS: &str = "Jira actions";
+pub const JIRA_PREPARE_FLOW: &str = "Prepare agent flow";
 pub const JIRA_LOAD_TRANSITIONS: &str = "Load transitions";
 pub const JIRA_COMMENT_PLACEHOLDER: &str = "Comment on the Jira issue";
 pub const JIRA_COMMENT: &str = "Comment";

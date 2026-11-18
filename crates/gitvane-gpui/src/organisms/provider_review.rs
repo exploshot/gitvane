@@ -13,17 +13,17 @@ use crate::element_ids::{
     REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MORE_ID,
     REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_SIDE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_SELECTOR,
-    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
-    verdict_id,
+    REVIEW_STATUS_SELECTOR, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
+    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewRow, ReviewVerdict,
+    LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, VerdictControl, changed_file_row, directory_row, dropdown_host, empty_state,
     menu_row,
 };
+use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,9 @@ pub enum ReviewAction {
     OpenSubmit(ReviewVerdict),
     SubmitReview,
     CancelSubmit,
+    SelectSideTab(ReviewSideTab),
+    RevealThread(usize),
+    OpenCheck(usize),
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;
@@ -70,6 +73,7 @@ pub struct ReviewWorkspace<'a> {
     pub diff_focused: bool,
     pub totals: LineCounts,
     pub verdicts: &'a [VerdictControl],
+    pub side: ReviewSide<'a>,
 }
 
 fn ready(props: &ReviewWorkspace<'_>) -> bool {
@@ -347,7 +351,7 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
     div().h(height).flex_none().child(content).into_any_element()
 }
 
-fn pane(width: f32) -> Div {
+pub(super) fn pane(width: f32) -> Div {
     div().flex().flex_col().flex_none().w(px(width)).min_h_0()
 }
 
@@ -376,7 +380,7 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         )
 }
 
-fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Stateful<Div> {
+fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Div {
     let section = |title: &'static str, body: Div| {
         div().flex().flex_col().gap_1().child(section_title(title)).child(body)
     };
@@ -384,10 +388,9 @@ fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Stateful<Div>
         Some(text) => div().text_sm().child(SharedString::from(text.clone())),
         None => muted_text(copy::REVIEW_NO_DESCRIPTION),
     };
-    pane(props.side_width)
-        .id(REVIEW_SIDE_SELECTOR)
-        .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
-        .overflow_y_scroll()
+    div()
+        .flex()
+        .flex_col()
         .gap_3()
         .p_3()
         .child(section_title(copy::REVIEW_SIDE_OVERVIEW))
@@ -478,7 +481,12 @@ fn panes(
             .child(gutters.tree)
             .child(centre(props, diff))
             .child(gutters.side)
-            .child(overview(props, header)),
+            .child(review_side_pane(
+                props.side_width,
+                &props.side,
+                overview(props, header),
+                on_action,
+            )),
         None => body
             .debug_selector(|| REVIEW_LOADING_SELECTOR.to_owned())
             .child(pane(props.tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))

@@ -86,7 +86,7 @@ fn chunks(text: &str) -> Vec<Chunk<'_>> {
     found
 }
 
-fn natural(left: &str, right: &str) -> Ordering {
+pub(super) fn natural(left: &str, right: &str) -> Ordering {
     chunks(left).into_iter().cmp(chunks(right)).then_with(|| left.cmp(right))
 }
 

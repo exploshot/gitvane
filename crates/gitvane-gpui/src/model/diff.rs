@@ -817,6 +817,14 @@ impl DiffModel {
         Some((self.hunk_rows().take_while(|row| *row <= top).count().max(1), total))
     }
 
+    pub fn line_row(&self, line: u32) -> Option<usize> {
+        self.rows.iter().position(|row| match row {
+            DiffRow::Unified(view) => view.new_lineno == Some(line),
+            DiffRow::Split { new: Some(view), .. } => view.new_lineno == Some(line),
+            _ => false,
+        })
+    }
+
     pub fn locate_file(&self, title: &str) -> FileLocation {
         let row = self
             .rows

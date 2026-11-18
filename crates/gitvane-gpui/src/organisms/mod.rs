@@ -50,6 +50,7 @@ mod repository_recovery;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
+mod review_side_pane;
 mod review_submit_dialog;
 mod saved_pull_requests;
 mod setting_row;
@@ -153,6 +154,7 @@ pub use repository_sidebar::{
     SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
+pub use review_side_pane::ReviewSide;
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
 pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
 pub use setting_row::{

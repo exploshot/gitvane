@@ -6,7 +6,10 @@ pub enum HistoryReorderRefusal {
     NoUpstream,
     BehindUpstream,
     NoRange,
-    MergeCommit { merge_oid: String },
+    MergeCommit {
+        #[serde(rename = "mergeOid")]
+        merge_oid: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

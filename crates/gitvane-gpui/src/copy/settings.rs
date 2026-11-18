@@ -29,10 +29,14 @@ pub const SETTINGS_SHORTCUT_RECORDING_CANCELLED: &str =
     "Recording stopped because the settings lost focus";
 pub const SETTINGS_RULE_UP: &str = "Up";
 pub const SETTINGS_RULE_DOWN: &str = "Down";
-pub const SETTINGS_RULE_PLACEHOLDER: &str = "Add: kind source => derived";
+pub const SETTINGS_RULE_ADD: &str = "Add rule";
+pub const SETTINGS_RULE_KIND: &str = "Kind";
+pub const SETTINGS_RULE_SOURCE: &str = "Source pattern";
+pub const SETTINGS_RULE_DERIVED: &str = "Derived pattern";
+pub const SETTINGS_RULE_EXAMPLE: &str =
+    "Example: testSubject src/*.rs => tests/*.rs pairs each source file with its test.";
 pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
-pub const SETTINGS_RULE_ARROW: &str = "=>";
-pub const SETTINGS_RULE_NONE: &str = "No rules";
+pub const SETTINGS_RULE_NONE: &str = "No rules yet. A rule tells the review which files belong together so they are read in sequence.";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
 
 pub fn number_rejection(reason: &str, text: &str, range: &str) -> String {

@@ -7,7 +7,7 @@ use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::check_keyboard_bindings;
 use shared_types::settings_schema::{
     NumberUnit, OS_SANDBOX_AGENTS_KEY, SETTING_DESCRIPTORS, STRUCTURAL_MERGE_KEY,
-    SettingDescriptor, SettingKind, SettingScope,
+    SettingDescriptor, SettingKind, SettingOption, SettingScope,
 };
 use shared_types::{
     AppSettings, Ecosystem, REVIEW_RELATION_KINDS, RepositorySettings, ReviewDerivationRule,
@@ -124,7 +124,7 @@ impl NumberBounds {
 pub enum SettingDisplay {
     Toggle(bool),
     UnsetToggle,
-    Choice { options: &'static [&'static str], current: String },
+    Choice { options: &'static [SettingOption], current: String },
     Number { value: u64, bounds: NumberBounds },
     Text(String),
     UnsetText,

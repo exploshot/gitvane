@@ -3,15 +3,15 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, Window, div, px};
 use shared_types::AgentSettingsStatus;
-use shared_types::settings_schema::SettingScope;
+use shared_types::settings_schema::{SettingOption, SettingScope};
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
 };
 use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, action_click, icon_button, meta_text, muted_text,
-    pressable, status_dot, stepper, tab_pill, text_action, text_input, toggle,
+    ActionHandler, IconButtonKind, IconName, TooltipExt, action_click, color_swatch, icon_button,
+    meta_text, muted_text, pressable, stepper, tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
@@ -48,37 +48,38 @@ fn set_click(
     action_click(handler, SettingEdit { key, change: SettingChange::Set(value) })
 }
 
-fn accent_swatch(key: &'static str, option: &str) -> Option<AnyElement> {
-    (key == ACCENT_KEY)
-        .then(|| theme::accent_swatch(option))
-        .flatten()
-        .map(|color| status_dot(color).into_any_element())
+fn accent_color(key: &'static str, option: &SettingOption) -> Option<u32> {
+    (key == ACCENT_KEY).then(|| theme::accent_swatch(option.value)).flatten()
 }
 
 fn choice_control(
     key: &'static str,
-    options: &'static [&'static str],
+    options: &'static [SettingOption],
     current: &str,
     status: Option<&AgentSettingsStatus>,
     enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
     div().flex().flex_wrap().gap_2().children(options.iter().map(|option| {
-        let gate = cli_gate(key, option, status);
-        pressable(
-            tab_pill(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .children(accent_swatch(key, option))
-                    .child(div().text_sm().child(copy::agent_cli_option(option, gate.status))),
-                *option == current,
-            ),
-            setting_control_id(key, option),
-            gate.enabled && enabled,
-            set_click(&handlers.edit, key, SettingValue::Choice((*option).to_owned())),
-        )
+        let gate = cli_gate(key, option.value, status);
+        let selected = option.value == current;
+        let id = setting_control_id(key, option.value);
+        let click = set_click(&handlers.edit, key, SettingValue::Choice(option.value.to_owned()));
+        match accent_color(key, option) {
+            Some(color) => pressable(color_swatch(color, selected), id, enabled, click)
+                .hint(option.label)
+                .into_any_element(),
+            None => pressable(
+                tab_pill(
+                    div().text_sm().child(copy::agent_cli_option(option.label, gate.status)),
+                    selected,
+                ),
+                id,
+                gate.enabled && enabled,
+                click,
+            )
+            .into_any_element(),
+        }
     }))
 }
 
@@ -153,6 +154,17 @@ fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div
     ))
 }
 
+fn add_rule_button(key: &'static str, handlers: &SettingRowHandlers) -> AnyElement {
+    let begin = Rc::clone(&handlers.begin);
+    text_action(
+        setting_control_id(key, copy::SETTINGS_RULE_ADD),
+        copy::SETTINGS_RULE_ADD,
+        true,
+        move |_, _, cx| begin(key, cx),
+    )
+    .into_any_element()
+}
+
 fn control(
     key: &'static str,
     display: &SettingDisplay,
@@ -186,8 +198,8 @@ fn control(
         SettingDisplay::Derivations(rules) => derivation_editor(
             key,
             rules,
-            editable_field(key, "", editing, true, handlers)
-                .child(muted_text(copy::SETTINGS_RULE_PLACEHOLDER)),
+            editable_field(key, "", editing, true, handlers),
+            add_rule_button(key, handlers),
             &handlers.edit,
         ),
     }

@@ -1,20 +1,13 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div};
+use gpui::{AnyElement, Div, SharedString, div};
 use shared_types::ReviewDerivationRule;
 use workspace_runtime::settings_document::{ListEdit, SettingChange, SettingEdit};
 
 use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
-use crate::molecules::label_actions_row;
 
 const CONTROL_ID_SEPARATOR: &str = "-";
-const RULE_TEXT_SEPARATOR: &str = " ";
-
-fn rule_text(rule: &ReviewDerivationRule) -> String {
-    [rule.kind.name(), &rule.source_glob, copy::SETTINGS_RULE_ARROW, &rule.derived_glob]
-        .join(RULE_TEXT_SEPARATOR)
-}
 
 fn rule_action(
     key: &'static str,
@@ -30,6 +23,14 @@ fn rule_action(
         .into_any_element()
 }
 
+fn rule_cell(text: impl Into<SharedString>) -> Div {
+    div().flex_1().min_w_0().truncate().child(muted_text(text))
+}
+
+fn rule_columns(cells: [SharedString; 3], trailing: Option<Div>) -> Div {
+    div().flex().items_center().gap_3().children(cells.map(rule_cell)).children(trailing)
+}
+
 fn rule_row(
     key: &'static str,
     rules: &[ReviewDerivationRule],
@@ -37,9 +38,14 @@ fn rule_row(
     edit: &ActionHandler<SettingEdit>,
 ) -> Div {
     let last = rules.len() - 1;
-    label_actions_row(
-        rule_text(&rules[index]),
+    let rule = &rules[index];
+    rule_columns(
         [
+            rule.kind.name().into(),
+            rule.source_glob.clone().into(),
+            rule.derived_glob.clone().into(),
+        ],
+        Some(div().flex().items_center().gap_3().children([
             rule_action(
                 key,
                 index,
@@ -57,7 +63,7 @@ fn rule_row(
                 edit,
             ),
             rule_action(key, index, copy::ACTION_REMOVE, true, ListEdit::Remove(index), edit),
-        ],
+        ])),
     )
 }
 
@@ -65,16 +71,38 @@ pub fn derivation_editor(
     key: &'static str,
     rules: &[ReviewDerivationRule],
     add_field: Div,
+    add_button: AnyElement,
     edit: &ActionHandler<SettingEdit>,
 ) -> Div {
     let list = if rules.is_empty() {
-        div().child(muted_text(copy::SETTINGS_RULE_NONE))
+        div().flex().flex_col().gap_1().child(muted_text(copy::SETTINGS_RULE_NONE))
     } else {
         div()
             .flex()
             .flex_col()
             .gap_2()
+            .child(rule_columns(
+                [
+                    copy::SETTINGS_RULE_KIND.into(),
+                    copy::SETTINGS_RULE_SOURCE.into(),
+                    copy::SETTINGS_RULE_DERIVED.into(),
+                ],
+                None,
+            ))
             .children((0..rules.len()).map(|index| rule_row(key, rules, index, edit)))
     };
-    div().flex().flex_col().gap_2().child(list).child(add_field)
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(list)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().child(add_field))
+                .child(add_button),
+        )
+        .child(muted_text(copy::SETTINGS_RULE_EXAMPLE))
 }

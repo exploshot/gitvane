@@ -39,6 +39,7 @@ use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
 use shared_types::settings_schema::{
     AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SETTING_DESCRIPTORS, SettingCategory,
+    SettingOption,
 };
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{
@@ -826,7 +827,11 @@ fn signing_edits_child(cx: &mut TestAppContext) {
         )
     });
     let ssh = SettingDisplay::Choice {
-        options: &["openpgp", "ssh", "x509"],
+        options: &[
+            SettingOption { value: "openpgp", label: "OpenPGP" },
+            SettingOption { value: "ssh", label: "SSH" },
+            SettingOption { value: "x509", label: "X.509" },
+        ],
         current: SSH_FORMAT.to_owned(),
     };
     assert!(settle(window_cx, |cx| signing_display(&fixture, SigningKey::Format, cx)

@@ -58,10 +58,20 @@ impl SettingCategory {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingOption {
+    pub value: &'static str,
+    pub label: &'static str,
+}
+
+pub fn option_label(options: &[SettingOption], value: &str) -> Option<&'static str> {
+    options.iter().find(|option| option.value == value).map(|option| option.label)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
     Toggle,
     RepositoryToggle { default: bool },
-    Choice { options: &'static [&'static str] },
+    Choice { options: &'static [SettingOption] },
     Number { min: u64, max: u64, step: u64, unit: NumberUnit },
     Text,
     Bindings,
@@ -237,7 +247,7 @@ impl SettingDescriptor {
     }
 }
 
-const fn choice(options: &'static [&'static str]) -> SettingKind {
+const fn choice(options: &'static [SettingOption]) -> SettingKind {
     SettingKind::Choice { options }
 }
 
@@ -283,25 +293,28 @@ const OUTPUT_BYTES_KEY: &str = "sandboxing.outputBytes";
 pub const MICRO_VM_ONLY_KEYS: [&str; 4] =
     [NETWORK_POLICY_KEY, CPU_COUNT_KEY, MEMORY_BYTES_KEY, OUTPUT_BYTES_KEY];
 pub const AGENT_CLI_KEYS: [&str; 3] = [REVIEWER_CLI_KEY, FEATURE_CLI_KEY, CONFLICT_CLI_KEY];
-const CLI_OPTIONS: &[&str] = &[CODEX_CLI_OPTION, CLAUDE_CODE_CLI_OPTION];
+const CLI_OPTIONS: &[SettingOption] = &[
+    SettingOption { value: CODEX_CLI_OPTION, label: "Codex" },
+    SettingOption { value: CLAUDE_CODE_CLI_OPTION, label: "Claude Code" },
+];
 
 #[rustfmt::skip]
 pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("general.restoreSessionOnLaunch", General, "Startup", "Restore session", "Reopen the previous tabs on launch.", Toggle).keywords("tabs startup reopen"),
-    SettingDescriptor::global("appearance.density", Appearance, "Layout", "Density", "Spacing of list rows and panels.", choice(&["comfortable", "compact", "spacious"])),
-    SettingDescriptor::global("appearance.theme", Appearance, "Colour", "Theme", "Light, dark or follow the system.", choice(&["system", "light", "dark"])).keywords("dark light mode colour scheme"),
-    SettingDescriptor::global("appearance.accent", Appearance, "Colour", "Accent", "Accent colour of the interface.", choice(&["violet", "blue", "teal", "rose", "amber"])).keywords("color highlight"),
+    SettingDescriptor::global("appearance.density", Appearance, "Layout", "Density", "Spacing of list rows and panels.", choice(&[SettingOption { value: "comfortable", label: "Comfortable" }, SettingOption { value: "compact", label: "Compact" }, SettingOption { value: "spacious", label: "Spacious" }])),
+    SettingDescriptor::global("appearance.theme", Appearance, "Colour", "Theme", "Light, dark or follow the system.", choice(&[SettingOption { value: "system", label: "System" }, SettingOption { value: "light", label: "Light" }, SettingOption { value: "dark", label: "Dark" }])).keywords("dark light mode colour scheme"),
+    SettingDescriptor::global("appearance.accent", Appearance, "Colour", "Accent", "Accent colour of the interface.", choice(&[SettingOption { value: "violet", label: "Violet" }, SettingOption { value: "blue", label: "Blue" }, SettingOption { value: "teal", label: "Teal" }, SettingOption { value: "rose", label: "Rose" }, SettingOption { value: "amber", label: "Amber" }])).keywords("color highlight"),
     SettingDescriptor::global("appearance.fontSizePx", Appearance, "Text", "Font size", "Base interface font size.", number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count("px"))).keywords("text size type"),
     SettingDescriptor::global("appearance.scalePercent", Appearance, "Text", "Interface scale", "Zoom of the whole interface.", number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count("%"))).keywords("zoom dpi"),
-    SettingDescriptor::global("appearance.contentWidth", Appearance, "Layout", "Content width", "Fluid or readable page width.", choice(&["fluid", "readable"])),
-    SettingDescriptor::global("diffLayout", Review, "Diff", "Diff layout", "Unified or split diff.", choice(&["unified", "split"])).keywords("split unified side by side"),
+    SettingDescriptor::global("appearance.contentWidth", Appearance, "Layout", "Content width", "Fluid or readable page width.", choice(&[SettingOption { value: "fluid", label: "Fluid" }, SettingOption { value: "readable", label: "Readable" }])),
+    SettingDescriptor::global("diffLayout", Review, "Diff", "Diff layout", "Unified or split diff.", choice(&[SettingOption { value: "unified", label: "Unified" }, SettingOption { value: "split", label: "Split" }])).keywords("split unified side by side"),
     SettingDescriptor::global("reviewOrder", Review, "Ordering", "Review order", "Rules that order files in a review.", ReviewOrder),
     SettingDescriptor::global("dependencyInsights.offlineOnly", Dependencies, "Scanning", "Offline only", "Never contact advisory sources.", Toggle),
     SettingDescriptor::global("dependencyInsights.enabledEcosystems", Dependencies, "Scanning", "Ecosystems", "Package ecosystems to scan.", Ecosystems),
     SettingDescriptor::global("dependencyInsights.onlineScanEnabled", Dependencies, "Scanning", "Online scan", "Query advisory sources online.", Toggle),
     SettingDescriptor::global("dependencyInsights.syncCadenceHours", Dependencies, "Advisory data", "Sync cadence", "Hours between advisory syncs.", number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, HOURS)),
     SettingDescriptor::global("dependencyInsights.corpusBudgetBytes", Dependencies, "Advisory data", "Corpus budget", "Disk budget of the advisory corpus.", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, count("bytes"))),
-    SettingDescriptor::global("branchIntegration.defaultOperation", Git, "Branch integration", "Default integration", "Operation used to integrate a branch.", choice(&["fastForwardOrMerge", "merge", "rebase"])),
+    SettingDescriptor::global("branchIntegration.defaultOperation", Git, "Branch integration", "Default integration", "Operation used to integrate a branch.", choice(&[SettingOption { value: "fastForwardOrMerge", label: "Fast-forward or merge" }, SettingOption { value: "merge", label: "Merge commit" }, SettingOption { value: "rebase", label: "Rebase" }])),
     SettingDescriptor::global("branchIntegration.showChoiceMenu", Git, "Branch integration", "Show choice menu", "Offer the other integration operations.", Toggle),
     SettingDescriptor::global("performance.graphPageSize", Performance, "Graph", "Graph page size", "Commits loaded per graph page.", number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, GRAPH_PAGE_SIZE_STEP, count("commits"))),
     SettingDescriptor::global("performance.graphNodeLimit", Performance, "Graph", "Graph node limit", "Commits kept in a graph snapshot.", number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count("commits"))),
@@ -314,8 +327,8 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("agents.codexModel", Agents, "Models", "Codex model", "Model used by the Codex CLI.", Text),
     SettingDescriptor::global("agents.claudeCodeModel", Agents, "Models", "Claude Code model", "Model used by the Claude Code CLI.", Text),
     SettingDescriptor::global("agents.maxConcurrentAgents", Agents, "Limits", "Concurrent agents", "Agent runs executing at once.", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count("agents"))).keywords("parallel workers"),
-    SettingDescriptor::global("sandboxing.isolationBackend", Sandboxing, "Isolation", "Isolation backend", "Sandbox that isolates agent runs.", choice(&["microVm"])),
-    SettingDescriptor::global(NETWORK_POLICY_KEY, Sandboxing, "Isolation", "Network policy", "Network access of agent runs.", choice(&["off", "allowlist"])),
+    SettingDescriptor::global("sandboxing.isolationBackend", Sandboxing, "Isolation", "Isolation backend", "Sandbox that isolates agent runs.", choice(&[SettingOption { value: "microVm", label: "Micro VM" }])),
+    SettingDescriptor::global(NETWORK_POLICY_KEY, Sandboxing, "Isolation", "Network policy", "Network access of agent runs.", choice(&[SettingOption { value: "off", label: "Off" }, SettingOption { value: "allowlist", label: "Allowlist" }])),
     SettingDescriptor::global(CPU_COUNT_KEY, Sandboxing, "Resource limits", "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))).keywords("cores processors"),
     SettingDescriptor::global(MEMORY_BYTES_KEY, Sandboxing, "Resource limits", "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, count("bytes"))).keywords("ram"),
     SettingDescriptor::global("sandboxing.runtimeSeconds", Sandboxing, "Resource limits", "Runtime limit", "Wall-clock limit per agent run.", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),

@@ -1123,6 +1123,8 @@ impl SettingsView {
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
                     )
                     .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                 }),
             )
             .into_any_element()
@@ -1243,7 +1245,7 @@ impl SettingsView {
         })
     }
 
-    fn live_effect_aside(&self, cx: &mut Context<Self>) -> Div {
+    fn live_effect_aside(&self, cx: &mut Context<Self>) -> Option<Div> {
         let cards = match self.live_effect() {
             Ok(cards) => cards,
             Err(error) => {
@@ -1262,7 +1264,7 @@ impl SettingsView {
                 Vec::new()
             }
         };
-        settings_live_effect(&cards)
+        (!cards.is_empty()).then(|| settings_live_effect(&cards))
     }
 
     fn section_page(&self, page: &SettingsPage, body: impl IntoElement) -> AnyElement {

@@ -2,7 +2,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, IntoElement, div, px, rgb};
 use shared_types::settings_schema::{SettingCategory, SettingGroup};
 
-use crate::atoms::{ActionHandler, IconName, IconSize, action_click, icon_sized, pressable};
+use crate::atoms::{
+    ActionHandler, IconName, IconSize, action_click, icon_sized, pressable, selected_row,
+};
 use crate::copy;
 use crate::element_ids::{
     SETTINGS_EMPTY_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_TREE_SELECTOR, managed_page_id,
@@ -40,7 +42,7 @@ fn page_icon(page: ManagedPage) -> IconName {
 }
 
 pub fn settings_tree_row(label: &'static str, active: bool, icon: Option<IconName>) -> Div {
-    div()
+    let row = div()
         .flex()
         .items_center()
         .gap_2()
@@ -48,9 +50,10 @@ pub fn settings_tree_row(label: &'static str, active: bool, icon: Option<IconNam
         .py_1()
         .rounded_md()
         .text_sm()
-        .bg(if active { theme::palette().accent_bg.rgba() } else { rgb(theme::palette().surface) })
+        .relative()
         .children(icon.map(|name| icon_sized(name, IconSize::Control, theme::palette().text_muted)))
-        .child(div().min_w_0().truncate().child(label))
+        .child(div().min_w_0().truncate().child(label));
+    selected_row(row, active)
 }
 
 pub fn settings_tree_frame() -> Div {

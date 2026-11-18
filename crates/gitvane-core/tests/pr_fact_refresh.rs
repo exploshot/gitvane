@@ -1546,10 +1546,11 @@ fn incomplete_or_unsupported_sync_is_not_reported_as_a_successful_fact_refresh()
         status,
         provider_account_id: "account".to_owned(),
         team_membership: shared_types::PrTeamMembershipStatus::Refreshed { teams: 0 },
+        skipped: 0,
     };
     assert_eq!(
         PrFactRefreshOutcome::from_sync_summary(&summary(PrSyncStatus::Complete)),
-        PrFactRefreshOutcome::Succeeded
+        PrFactRefreshOutcome::Succeeded { skipped: 0 }
     );
     for status in [PrSyncStatus::Partial, PrSyncStatus::Failed] {
         assert_eq!(
@@ -1627,7 +1628,7 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
 
     let completion =
         tokio::time::timeout(SCHEDULED_EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
-    assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded);
+    assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded { skipped: 0 });
     let resolved = sql
         .find_pull_request_by_provider_repository_and_number(
             targets.targets[0].provider_repository_id.clone(),

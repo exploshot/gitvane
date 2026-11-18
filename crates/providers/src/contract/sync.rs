@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::contract::{
@@ -158,36 +158,72 @@ pub fn checked_pr_number(raw: u64) -> Result<u32> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnusableTitle {
-    Empty,
-    Oversized,
+pub enum SkipReason {
+    EmptyTitle,
+    OversizedTitle,
+    Label,
+    Reviewer,
+    Number,
+    DatabaseId,
+    Text,
+    DuplicateId,
 }
 
-pub fn bounded_title(raw: &str) -> std::result::Result<String, UnusableTitle> {
+pub fn bounded_title(raw: &str) -> std::result::Result<String, SkipReason> {
     let normalised: String = raw
         .chars()
         .map(|ch| if ch.is_control() { TITLE_CONTROL_REPLACEMENT } else { ch })
         .collect();
     let trimmed = normalised.trim();
     if trimmed.is_empty() {
-        return Err(UnusableTitle::Empty);
+        return Err(SkipReason::EmptyTitle);
     }
     if trimmed.len() > MAX_TITLE_BYTES {
-        return Err(UnusableTitle::Oversized);
+        return Err(SkipReason::OversizedTitle);
     }
     Ok(trimmed.to_owned())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SkippedPullRequest {
-    pub number: u32,
-    pub reason: UnusableTitle,
+    pub number: Option<u32>,
+    pub reason: SkipReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedPullRequest {
     Synced(Box<PullRequestSyncItem>),
     Skipped(SkippedPullRequest),
+}
+
+#[derive(Debug)]
+pub enum ParseFailure {
+    Fatal(Error),
+    Skip(SkippedPullRequest),
+}
+
+impl From<Error> for ParseFailure {
+    fn from(error: Error) -> Self {
+        Self::Fatal(error)
+    }
+}
+
+pub fn skippable<T>(
+    result: Result<T>,
+    number: Option<u32>,
+    reason: SkipReason,
+) -> std::result::Result<T, ParseFailure> {
+    result.map_err(|_| ParseFailure::Skip(SkippedPullRequest { number, reason }))
+}
+
+pub fn resolve_parsed(
+    parsed: std::result::Result<PullRequestSyncItem, ParseFailure>,
+) -> Result<ParsedPullRequest> {
+    match parsed {
+        Ok(item) => Ok(ParsedPullRequest::Synced(Box::new(item))),
+        Err(ParseFailure::Skip(skipped)) => Ok(ParsedPullRequest::Skipped(skipped)),
+        Err(ParseFailure::Fatal(error)) => Err(error),
+    }
 }
 
 pub(crate) type ParsedSyncPage =
@@ -198,9 +234,16 @@ pub fn split_parsed(
 ) -> (Vec<PullRequestSyncItem>, Vec<SkippedPullRequest>) {
     let mut items = Vec::with_capacity(parsed.len());
     let mut skipped = Vec::new();
+    let mut seen = BTreeSet::new();
     for entry in parsed {
         match entry {
-            ParsedPullRequest::Synced(item) => items.push(*item),
+            ParsedPullRequest::Synced(item) if seen.insert(item.full_database_id.as_i64()) => {
+                items.push(*item)
+            }
+            ParsedPullRequest::Synced(item) => skipped.push(SkippedPullRequest {
+                number: Some(item.number),
+                reason: SkipReason::DuplicateId,
+            }),
             ParsedPullRequest::Skipped(entry) => skipped.push(entry),
         }
     }

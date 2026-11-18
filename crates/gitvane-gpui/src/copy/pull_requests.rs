@@ -146,6 +146,16 @@ pub fn saved_preview(matched: u32, truncated: bool) -> String {
     format!("{} matching", saved_match_count(matched, truncated))
 }
 
+const PR_SYNC_SKIPPED_REASON: &str = "because the provider sent data GitVane cannot store.";
+
+pub fn pr_sync_skipped(count: usize) -> String {
+    if count == 1 {
+        format!("1 pull request was skipped {PR_SYNC_SKIPPED_REASON}")
+    } else {
+        format!("{count} pull requests were skipped {PR_SYNC_SKIPPED_REASON}")
+    }
+}
+
 pub fn pr_number(number: u64) -> String {
     format!("#{number}")
 }

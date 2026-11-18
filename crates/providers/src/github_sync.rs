@@ -12,11 +12,12 @@ use crate::contract::{
     identity::{AccountScope, RemoteRepositoryId, RepositoryIdentity},
     sync::{
         FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        ParsedPullRequest, ParsedSyncPage, PullRequestLabel, PullRequestReviewDecision,
-        PullRequestReviewer, PullRequestReviewerKind, PullRequestReviewerState,
-        PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem, PullRequestSyncPage,
-        PullRequestSyncState, SkippedPullRequest, bounded_title, checked_labels, checked_pr_number,
-        checked_reviewers, split_parsed,
+        ParseFailure, ParsedPullRequest, ParsedSyncPage, PullRequestLabel,
+        PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
+        PullRequestSyncPage, PullRequestSyncState, SkipReason, SkippedPullRequest, bounded_title,
+        checked_labels, checked_pr_number, checked_reviewers, resolve_parsed, skippable,
+        split_parsed,
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
@@ -25,8 +26,6 @@ use crate::transport::{GitHubGraphQlRequest, GitHubHoverReviewRequest, GitHubSyn
 use crate::wire;
 
 const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
-const DUPLICATE_PULL_REQUEST: &str =
-    "the pull request sync page contained a duplicate pull request";
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for cloud sync";
 const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 const CI_COUNT_FIELD: &str = "count";
@@ -301,29 +300,41 @@ pub(crate) fn parse_item(value: &Value) -> Result<PullRequestSyncItem> {
 }
 
 fn parse_pull_request(value: &Value) -> Result<ParsedPullRequest> {
+    resolve_parsed(parse_record(value))
+}
+
+fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, ParseFailure> {
     if !value.is_object() {
-        return Err(wire::rejected("pullRequests.nodes.item"));
+        return Err(wire::rejected("pullRequests.nodes.item").into());
     }
-    let full_database_id = FullDatabaseId::parse(required(value, "fullDatabaseId")?)?;
-    let number = checked_pr_number(wire::count(value, "number")?)?;
+    let number = skippable(
+        wire::count(value, "number").and_then(checked_pr_number),
+        None,
+        SkipReason::Number,
+    )?;
+    let known = Some(number);
+    let full_database_id = skippable(
+        required(value, "fullDatabaseId").and_then(FullDatabaseId::parse),
+        known,
+        SkipReason::DatabaseId,
+    )?;
     let title_raw = required(value, "title")?.as_str().ok_or_else(|| wire::rejected("title"))?;
-    let title = match bounded_title(title_raw) {
-        Ok(title) => title,
-        Err(reason) => {
-            return Ok(ParsedPullRequest::Skipped(SkippedPullRequest { number, reason }));
-        }
-    };
+    let title = bounded_title(title_raw)
+        .map_err(|reason| ParseFailure::Skip(SkippedPullRequest { number: known, reason }))?;
     let state = match required(value, "state")?.as_str().ok_or_else(|| wire::rejected("state"))? {
         "OPEN" => PullRequestSyncState::Open,
         "MERGED" => PullRequestSyncState::Merged,
         "CLOSED" => PullRequestSyncState::Closed,
-        _ => return Err(wire::rejected("state")),
+        _ => return Err(wire::rejected("state").into()),
     };
     let head_oid = wire::commit_oid_field(value, "headRefOid")?;
     let base_oid = Some(wire::commit_oid_field(value, "baseRefOid")?);
-    let author = required_nullable(value, "author")?
-        .map(|author| wire::text(author, "login"))
-        .transpose()?;
+    let author = skippable(
+        required_nullable(value, "author")
+            .and_then(|author| author.map(|author| wire::text(author, "login")).transpose()),
+        known,
+        SkipReason::Text,
+    )?;
     let review_decision = required_nullable(value, "reviewDecision")?
         .map(|decision| {
             let raw = decision.as_str().ok_or_else(|| wire::rejected("reviewDecision"))?;
@@ -341,23 +352,11 @@ fn parse_pull_request(value: &Value) -> Result<ParsedPullRequest> {
     let label_nodes = required(labels_value, "nodes")?
         .as_array()
         .ok_or_else(|| wire::rejected("labels.nodes"))?;
-    if labels_has_next || label_nodes.len() > MAX_SYNC_LABELS {
-        return Err(wire::rejected("labels"));
-    }
-    let labels = label_nodes
-        .iter()
-        .map(|node| PullRequestLabel::new(&wire::text(node, "name")?))
-        .collect::<Result<Vec<_>>>()?;
-    let labels = checked_labels(labels)?;
-    let label_display = label_nodes
-        .iter()
-        .map(|node| {
-            let color = wire::optional_text(node, "color")?.map(|color| format!("#{color}"));
-            Ok(PullRequestLabelDisplay { name: wire::text(node, "name")?, color })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let reviewers = Some(parse_reviewers(value)?);
-    let reviewer_display = Some(parse_reviewer_display(value)?);
+    let (labels, label_display) =
+        skippable(parse_labels(label_nodes, labels_has_next), known, SkipReason::Label)?;
+    let reviewers = Some(skippable(parse_reviewers(value), known, SkipReason::Reviewer)?);
+    let reviewer_display =
+        Some(skippable(parse_reviewer_display(value), known, SkipReason::Reviewer)?);
     let assignees = match value.get("assignees") {
         Some(_) => Some(
             bounded_connection_nodes(value, "assignees", MAX_SYNC_REVIEWERS)?
@@ -374,13 +373,13 @@ fn parse_pull_request(value: &Value) -> Result<ParsedPullRequest> {
         Some(Value::String(state)) if state == "MERGEABLE" => Some(false),
         Some(Value::String(state)) if state == "UNKNOWN" => None,
         None | Some(Value::Null) => None,
-        _ => return Err(wire::rejected("mergeable")),
+        _ => return Err(wire::rejected("mergeable").into()),
     };
     let is_stacked = match value.get("stackEntry") {
         Some(Value::Object(_)) => Some(true),
         Some(Value::Null) => None,
         None => None,
-        _ => return Err(wire::rejected("stackEntry")),
+        _ => return Err(wire::rejected("stackEntry").into()),
     };
     let additions = value
         .get("additions")
@@ -397,6 +396,10 @@ fn parse_pull_request(value: &Value) -> Result<ParsedPullRequest> {
         })
         .transpose()?;
     let (first_review_at, review_rounds) = parse_review_flow(value)?;
+    let head_branch =
+        skippable(wire::optional_text(value, "headRefName"), known, SkipReason::Text)?;
+    let base_branch =
+        skippable(wire::optional_text(value, "baseRefName"), known, SkipReason::Text)?;
     let facts = PullRequestSyncFacts {
         created_at: Timestamp::optional_from_field(value, "createdAt")?
             .map(|time| time.epoch_seconds()),
@@ -430,14 +433,14 @@ fn parse_pull_request(value: &Value) -> Result<ParsedPullRequest> {
         change_size_status: None,
         changes_count: None,
         changes_count_capped: false,
-        head_ref_name: wire::optional_text(value, "headRefName")?,
-        base_ref_name: wire::optional_text(value, "baseRefName")?,
+        head_ref_name: head_branch.clone(),
+        base_ref_name: base_branch.clone(),
     };
     let updated_at = Timestamp::from_field(value, "updatedAt")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
-        return Err(wire::rejected("updatedAt"));
+        return Err(wire::rejected("updatedAt").into());
     }
-    Ok(ParsedPullRequest::Synced(Box::new(PullRequestSyncItem {
+    Ok(PullRequestSyncItem {
         full_database_id,
         number,
         title,
@@ -452,8 +455,8 @@ fn parse_pull_request(value: &Value) -> Result<ParsedPullRequest> {
         updated_at,
         display: PullRequestDisplay {
             draft: wire::optional_flag(value, "isDraft")?,
-            head_branch: wire::optional_text(value, "headRefName")?,
-            base_branch: wire::optional_text(value, "baseRefName")?,
+            head_branch,
+            base_branch,
             ci_rollup: parse_ci_status(value)?,
             ci_success_count,
             ci_failure_count,
@@ -478,10 +481,32 @@ fn parse_pull_request(value: &Value) -> Result<ParsedPullRequest> {
             stack_position: match value.get("stackEntry") {
                 Some(entry @ Value::Object(_)) => optional_count(entry, "position")?,
                 None | Some(Value::Null) => None,
-                Some(_) => return Err(wire::rejected("stackEntry")),
+                Some(_) => return Err(wire::rejected("stackEntry").into()),
             },
         },
-    })))
+    })
+}
+
+fn parse_labels(
+    label_nodes: &[Value],
+    has_next: bool,
+) -> Result<(Vec<PullRequestLabel>, Vec<PullRequestLabelDisplay>)> {
+    if has_next || label_nodes.len() > MAX_SYNC_LABELS {
+        return Err(wire::rejected("labels"));
+    }
+    let labels = label_nodes
+        .iter()
+        .map(|node| PullRequestLabel::new(&wire::text(node, "name")?))
+        .collect::<Result<Vec<_>>>()?;
+    let labels = checked_labels(labels)?;
+    let display = label_nodes
+        .iter()
+        .map(|node| {
+            let color = wire::optional_text(node, "color")?.map(|color| format!("#{color}"));
+            Ok(PullRequestLabelDisplay { name: wire::text(node, "name")?, color })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((labels, display))
 }
 
 fn parse_sync_page(
@@ -506,12 +531,6 @@ fn parse_sync_page(
     }
     let (items, skipped) =
         split_parsed(nodes.iter().map(parse_pull_request).collect::<Result<Vec<_>>>()?);
-    let mut seen = BTreeSet::new();
-    for item in &items {
-        if !seen.insert(item.full_database_id.as_i64()) {
-            return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
-        }
-    }
     let page_info = required(pull_requests, "pageInfo")?;
     let has_next = wire::flag(page_info, "hasNextPage")?;
     let parsed_cursor = required_nullable(page_info, "endCursor")?

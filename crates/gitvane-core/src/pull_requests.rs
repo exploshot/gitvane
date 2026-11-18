@@ -245,6 +245,7 @@ pub fn sync_pull_requests_impl(
     scope: &store::PullRequestSyncScope,
     state: &store::PullRequestSyncState,
     pages_walked: usize,
+    skipped: usize,
     team_membership: PrTeamMembershipStatus,
 ) -> PrSyncSummary {
     PrSyncSummary::Synced {
@@ -252,6 +253,7 @@ pub fn sync_pull_requests_impl(
         status: map_sync_status(state.status),
         provider_account_id: scope.provider_account_id.as_str().to_string(),
         team_membership,
+        skipped,
     }
 }
 

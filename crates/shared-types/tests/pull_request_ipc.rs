@@ -109,6 +109,7 @@ fn a_sync_summary_round_trips_through_json() {
             status: PrSyncStatus::Complete,
             provider_account_id: SAMPLE_PROVIDER_ACCOUNT_ID.to_string(),
             team_membership: PrTeamMembershipStatus::Refreshed { teams: 2 },
+            skipped: 0,
         },
         PrSyncSummary::Synced {
             pages_walked: 1,
@@ -118,6 +119,7 @@ fn a_sync_summary_round_trips_through_json() {
                 teams: 2,
                 refreshed_at: 1_700_000_000,
             },
+            skipped: 1,
         },
         PrSyncSummary::Synced {
             pages_walked: 0,
@@ -126,6 +128,7 @@ fn a_sync_summary_round_trips_through_json() {
             team_membership: PrTeamMembershipStatus::RefreshFailed {
                 detail: SAMPLE_REFRESH_FAILURE.to_string(),
             },
+            skipped: 7,
         },
         PrSyncSummary::Unsupported,
     ];
@@ -149,8 +152,10 @@ fn a_sync_summary_round_trips_through_json() {
         team_membership: PrTeamMembershipStatus::Unavailable {
             reason: PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
         },
+        skipped: 2,
     })
     .expect("serialize wire synced");
+    assert!(wire_synced.contains("\"skipped\":2"));
     assert!(wire_synced.contains("\"kind\":\"synced\""));
     assert!(wire_synced.contains("\"pagesWalked\":5"));
     assert!(wire_synced.contains("\"status\":\"complete\""));

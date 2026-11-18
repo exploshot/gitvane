@@ -248,6 +248,9 @@ impl RepositoryView {
                             messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
                         });
                     }
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_skipped_pull_requests(outcome.skipped, cx)
+                    });
                     if outcome.reload && view.subview == RepositorySubview::PullRequests {
                         view.load_repository_pull_requests(false, cx);
                     }

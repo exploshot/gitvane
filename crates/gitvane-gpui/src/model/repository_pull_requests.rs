@@ -319,6 +319,7 @@ pub struct SyncOutcome {
     pub notice: Option<&'static str>,
     pub reload: bool,
     pub failed: bool,
+    pub skipped: usize,
 }
 
 pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
@@ -332,7 +333,11 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
         }
         PrSyncSummary::Unsupported => (Some(copy::REPO_PR_SYNC_UNSUPPORTED), false, false),
     };
-    SyncOutcome { notice, reload, failed }
+    let skipped = match summary {
+        PrSyncSummary::Synced { skipped, .. } => *skipped,
+        PrSyncSummary::Unsupported => 0,
+    };
+    SyncOutcome { notice, reload, failed, skipped }
 }
 
 pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {

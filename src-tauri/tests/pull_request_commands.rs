@@ -25,7 +25,8 @@ use providers::contract::{
     },
     sync::{
         FullDatabaseId, PullRequestLabel, PullRequestReviewDecision, PullRequestSyncCursor,
-        PullRequestSyncItem, PullRequestSyncPage, PullRequestSyncState,
+        PullRequestSyncItem, PullRequestSyncPage, PullRequestSyncState, SkipReason,
+        SkippedPullRequest,
     },
     time::{Clock, Timestamp},
 };
@@ -257,6 +258,7 @@ async fn a_refresh_over_one_page_reports_the_inserted_count_and_a_complete_statu
             status: PrSyncStatus::Complete,
             provider_account_id: expected_account_id,
             team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
+            skipped: 0,
         }
     );
 
@@ -310,11 +312,64 @@ async fn a_refresh_reports_pages_walked_for_a_multi_page_source() {
     .unwrap();
 
     match summary {
-        PrSyncSummary::Synced { pages_walked, status, provider_account_id, team_membership } => {
+        PrSyncSummary::Synced {
+            pages_walked,
+            status,
+            provider_account_id,
+            team_membership,
+            ..
+        } => {
             assert_eq!(team_membership, PrTeamMembershipStatus::Refreshed { teams: 0 });
             assert_eq!(pages_walked, EXPECTED_PAGE_COUNT);
             assert_eq!(status, PrSyncStatus::Complete);
             assert_eq!(provider_account_id, expected_account_id);
+        }
+        PrSyncSummary::Unsupported => panic!("expected synced summary"),
+    }
+}
+
+#[tokio::test]
+async fn skipped_records_sum_across_every_page_walked() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let provider_scope = test_account_scope();
+    let repo_id = RemoteRepositoryId::from_number(42);
+    let cursor = PullRequestSyncCursor::next(&provider_scope, &repo_id, "cursor_1").unwrap();
+    let skipped = |count: u32| {
+        (1..=count)
+            .map(|number| SkippedPullRequest { number: Some(number), reason: SkipReason::Label })
+            .collect::<Vec<_>>()
+    };
+    let pages = vec![
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(101, 1, "Item 1", PullRequestSyncState::Open)],
+            next: Some(cursor),
+            skipped: skipped(2),
+            rate_limit: RateLimit::default(),
+        }),
+        Ok(PullRequestSyncPage {
+            items: vec![make_test_item(102, 2, "Item 2", PullRequestSyncState::Open)],
+            next: None,
+            skipped: skipped(1),
+            rate_limit: RateLimit::default(),
+        }),
+    ];
+    let source = ScriptedPageSource::new(provider_scope, repo_id, pages);
+
+    let summary = sync_pull_requests_with_source(
+        &store,
+        &scope,
+        &source,
+        &ScriptedTeamSource::none(),
+        &clock,
+    )
+    .await
+    .unwrap();
+
+    match summary {
+        PrSyncSummary::Synced { pages_walked, skipped, .. } => {
+            assert_eq!(pages_walked, 2);
+            assert_eq!(skipped, 3);
         }
         PrSyncSummary::Unsupported => panic!("expected synced summary"),
     }
@@ -360,6 +415,7 @@ async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() 
             status: PrSyncStatus::Complete,
             provider_account_id: expected_account_id.clone(),
             team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
+            skipped: 0,
         }
     );
 
@@ -394,6 +450,7 @@ async fn a_second_refresh_of_the_same_repository_reports_correct_pages_walked() 
                 teams: 0,
                 refreshed_at: BASE_TIMESTAMP,
             },
+            skipped: 0,
         }
     );
     assert_eq!(unused_team_source.remaining(), 1, "a current account refresh is not repeated");

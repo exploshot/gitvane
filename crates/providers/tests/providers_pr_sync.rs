@@ -15,7 +15,7 @@ use providers::contract::{
         MAX_LABELS_SERIALIZED_BYTES, MAX_SYNC_CURSOR_BYTES, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
         MAX_TITLE_BYTES, PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer,
         PullRequestReviewerKind, PullRequestReviewerState, PullRequestSyncCursor,
-        PullRequestSyncState, SkippedPullRequest, UnusableTitle, checked_labels,
+        PullRequestSyncState, SkipReason, SkippedPullRequest, checked_labels,
     },
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
@@ -3685,8 +3685,8 @@ async fn an_unusable_title_skips_one_pull_request_and_normalises_control_charact
     assert_eq!(
         page.skipped,
         vec![
-            SkippedPullRequest { number: 2, reason: UnusableTitle::Empty },
-            SkippedPullRequest { number: 4, reason: UnusableTitle::Oversized },
+            SkippedPullRequest { number: Some(2), reason: SkipReason::EmptyTitle },
+            SkippedPullRequest { number: Some(4), reason: SkipReason::OversizedTitle },
         ]
     );
 }
@@ -3708,5 +3708,120 @@ async fn a_gitlab_unusable_title_skips_one_merge_request() {
 
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].title, "tab title");
-    assert_eq!(page.skipped, vec![SkippedPullRequest { number: 8, reason: UnusableTitle::Empty }]);
+    assert_eq!(
+        page.skipped,
+        vec![SkippedPullRequest { number: Some(8), reason: SkipReason::EmptyTitle }]
+    );
+}
+
+fn github_node_with(mutate: impl FnOnce(&mut Value), id: i64, number: u32) -> Value {
+    let mut node = make_pr_node(id, number, "title", "OPEN", Some("octocat"), None, &[]);
+    mutate(&mut node);
+    node
+}
+
+#[tokio::test]
+async fn each_unusable_record_field_skips_exactly_that_github_pull_request() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let nodes = vec![
+        github_node_with(|_| {}, 1, 1),
+        github_node_with(|node| node["labels"]["nodes"] = json!([{ "name": "" }]), 2, 2),
+        github_node_with(
+            |node| {
+                node["reviewRequests"]["nodes"] = json!([
+                    { "requestedReviewer": { "__typename": "User", "login": "a/b" } }
+                ])
+            },
+            3,
+            3,
+        ),
+        github_node_with(|node| node["number"] = json!(0), 4, 4),
+        github_node_with(|node| node["fullDatabaseId"] = json!({}), 5, 5),
+        github_node_with(|node| node["author"] = json!({ "login": "" }), 6, 6),
+        github_node_with(|node| node["headRefName"] = json!("bad\u{0}ref"), 7, 7),
+        github_node_with(|_| {}, 1, 8),
+    ];
+    let data = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": nodes,
+                "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(data, &[]),
+    ]);
+    let adapter = test_adapter(scope.clone(), transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].number, 1);
+    assert_eq!(
+        page.skipped,
+        vec![
+            SkippedPullRequest { number: Some(2), reason: SkipReason::Label },
+            SkippedPullRequest { number: Some(3), reason: SkipReason::Reviewer },
+            SkippedPullRequest { number: None, reason: SkipReason::Number },
+            SkippedPullRequest { number: Some(5), reason: SkipReason::DatabaseId },
+            SkippedPullRequest { number: Some(6), reason: SkipReason::Text },
+            SkippedPullRequest { number: Some(7), reason: SkipReason::Text },
+            SkippedPullRequest { number: Some(8), reason: SkipReason::DuplicateId },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn each_unusable_record_field_skips_exactly_that_gitlab_merge_request() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let good = make_gitlab_mr_node(900, 7, 42, "title", "opened", Some("author1"), &[]);
+    let mut bad_label = make_gitlab_mr_node(901, 8, 42, "title", "opened", Some("author1"), &[]);
+    bad_label["labels"] = json!([""]);
+    let mut bad_number = make_gitlab_mr_node(902, 9, 42, "title", "opened", Some("author1"), &[]);
+    bad_number["iid"] = json!(0);
+    let mut bad_id = make_gitlab_mr_node(903, 10, 42, "title", "opened", Some("author1"), &[]);
+    bad_id["id"] = json!({});
+    let bad_author = make_gitlab_mr_node(904, 11, 42, "title", "opened", Some(""), &[]);
+    let mut bad_branch = make_gitlab_mr_node(905, 12, 42, "title", "opened", Some("author1"), &[]);
+    bad_branch["target_branch"] = json!("bad\u{0}ref");
+    let mut bad_reviewer = make_gitlab_mr_node(906, 13, 42, "title", "opened", Some("a"), &[]);
+    bad_reviewer["reviewers"] = json!([{ "username": "a/b" }]);
+    let duplicate = make_gitlab_mr_node(900, 14, 42, "title", "opened", Some("author1"), &[]);
+    let items = json!([
+        good,
+        bad_label,
+        bad_number,
+        bad_id,
+        bad_author,
+        bad_branch,
+        bad_reviewer,
+        duplicate
+    ]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let adapter =
+        test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), TestSleeper::new());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].number, 7);
+    assert_eq!(
+        page.skipped,
+        vec![
+            SkippedPullRequest { number: Some(8), reason: SkipReason::Label },
+            SkippedPullRequest { number: None, reason: SkipReason::Number },
+            SkippedPullRequest { number: Some(10), reason: SkipReason::DatabaseId },
+            SkippedPullRequest { number: Some(11), reason: SkipReason::Text },
+            SkippedPullRequest { number: Some(12), reason: SkipReason::Text },
+            SkippedPullRequest { number: Some(13), reason: SkipReason::Reviewer },
+            SkippedPullRequest { number: Some(14), reason: SkipReason::DuplicateId },
+        ]
+    );
 }

@@ -432,6 +432,7 @@ async fn precompute_scheduling_failure_reaches_the_sync_caller() {
         status: PrSyncStatus::Complete,
         provider_account_id: "account".into(),
         team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
+        skipped: 0,
     };
     let failure = shared_errors::Error::SchedulerSaturated {
         queued: REVIEW_PRECOMPUTE_CAPACITY as u32,

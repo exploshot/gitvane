@@ -251,7 +251,7 @@ async fn disconnected_upgrade_backfill_runs_after_reconnect_and_updates_cached_f
     let completion = tokio::time::timeout(EVENT_TIMEOUT, events.recv()).await.unwrap().unwrap();
 
     assert_eq!(completion.provider_account_id, connected.provider_account_id);
-    assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded);
+    assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded { skipped: 0 });
     {
         let paths = transport.paths.lock().unwrap();
         assert!(paths.len() >= 4);

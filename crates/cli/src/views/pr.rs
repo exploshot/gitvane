@@ -11,6 +11,8 @@ use shared_types::{
 use crate::views::{render_table, sanitize};
 
 const STALE_REMOTE_URL_HINT: &str = "remote URL is stale";
+const SYNC_SKIPPED_HINT: &str =
+    "pull requests skipped because the provider sent data GitVane cannot store";
 const SUPERSEDED_IDENTITY: &str = "repository identity superseded";
 const SUPERSEDED_BY_PROJECT: &str = "repository identity superseded by project";
 
@@ -197,6 +199,10 @@ pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
         }
     };
     format!("{verdict}\n")
+}
+
+pub fn sync_skipped(count: usize) -> String {
+    format!("{SYNC_SKIPPED_HINT}: {count}\n")
 }
 
 pub fn stale_remote_url(stale: &StaleRemoteUrl) -> String {

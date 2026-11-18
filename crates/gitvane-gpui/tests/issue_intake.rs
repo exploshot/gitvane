@@ -223,7 +223,7 @@ fn only_the_latest_load_is_applied() {
     let mut replacement = listing(true);
     replacement.issues.truncate(1);
     assert!(!model.apply(stale, listing(true), false));
-    assert!(!model.apply_failed(stale));
+    assert!(!model.apply_failed(stale, false));
     assert_eq!(model.body(), IssuesBody::Loading);
     assert!(model.apply(latest, replacement, false));
     assert_eq!(rows(&model).len(), 1);
@@ -243,7 +243,7 @@ fn a_failed_first_load_withholds_the_empty_notice() {
     let mut model = IssuesModel::default();
     let generation = model.begin_refresh();
     assert_eq!(model.body(), IssuesBody::Loading);
-    assert!(model.apply_failed(generation));
+    assert!(model.apply_failed(generation, false));
     assert_eq!(model.body(), IssuesBody::Withheld);
 }
 

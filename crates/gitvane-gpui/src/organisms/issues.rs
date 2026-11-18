@@ -288,7 +288,7 @@ pub fn issues_panel(
         IssuesBody::Filtered(total) => centred_empty_state(
             IconName::Search,
             copy::ISSUES_NO_RESULTS,
-            copy::issues_filtered_detail(total),
+            copy::issues_filtered_detail(*total),
             ISSUES_NOTICE_SELECTOR,
         )
         .into_any_element(),

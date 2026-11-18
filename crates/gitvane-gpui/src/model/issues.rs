@@ -382,7 +382,7 @@ fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection
         SourceFailureReason::Tracker(reason) => failure_line(reason),
         SourceFailureReason::Read(cause) => copy::issues_failure_read(cause),
     };
-    copy::issues_failure_source(source, &reason)
+    format!("{source}: {reason}")
 }
 
 pub fn failure_detail(
@@ -607,25 +607,17 @@ impl IssuesModel {
         }
     }
 
-    pub fn apply_provider_cancelled(&mut self, generation: u64) {
-        if self.provider_loads.admits(generation) {
-            self.provider_busy = false;
-        }
+    pub fn provider_current(&self, generation: u64) -> bool {
+        self.provider_loads.admits(generation)
     }
 
-    pub fn apply_cancelled(&mut self, generation: u64) {
-        if self.loads.admits(generation) {
-            self.status = LoadStatus::Idle;
-        }
-    }
-
-    pub fn apply_provider_failed(&mut self, generation: u64) -> bool {
+    pub fn apply_provider_failed(&mut self, generation: u64, cancelled: bool) -> bool {
         let admitted = self.provider_loads.admits(generation);
         if admitted {
             self.provider_busy = false;
-            self.provider_failed = true;
+            self.provider_failed = !cancelled;
         }
-        admitted && !std::mem::replace(&mut self.provider_failure_reported, true)
+        admitted && !cancelled && !std::mem::replace(&mut self.provider_failure_reported, true)
     }
 
     pub fn apply_provider(
@@ -694,12 +686,12 @@ impl IssuesModel {
         self.tracker_more() || self.provider_more()
     }
 
-    pub fn apply_failed(&mut self, generation: u64) -> bool {
+    pub fn apply_failed(&mut self, generation: u64, cancelled: bool) -> bool {
         let admitted = self.loads.admits(generation);
         if admitted {
-            self.status = LoadStatus::Failed;
+            self.status = if cancelled { LoadStatus::Idle } else { LoadStatus::Failed };
         }
-        admitted
+        admitted && !cancelled
     }
 
     pub fn apply(&mut self, generation: u64, mut incoming: IssueListing, appended: bool) -> bool {
@@ -770,12 +762,7 @@ impl IssuesModel {
     }
 
     fn loaded_total(&self) -> usize {
-        let tracker = self
-            .listing
-            .iter()
-            .filter(|_| self.tracker_shown())
-            .map(|listing| listing.issues.len())
-            .sum::<usize>();
+        let tracker = self.listing.iter().map(|listing| listing.issues.len()).sum::<usize>();
         tracker + self.provider_entries().len()
     }
 

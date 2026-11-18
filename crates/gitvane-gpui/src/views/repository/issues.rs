@@ -20,7 +20,7 @@ use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
 };
-use crate::jobs::{is_cancelled, retry_superseded};
+use crate::jobs::{is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable};
 use crate::organisms::{
@@ -216,9 +216,10 @@ impl RepositoryView {
         let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
         self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
             match outcome {
-                Ok(Some(repository)) => {
+                Ok(Some(repository)) if view.issues.provider_current(generation) => {
                     view.read_provider_page(generation, repository, None, cx);
                 }
+                Ok(Some(_)) => {}
                 Ok(None) => {
                     view.issues.apply_provider(generation, None, false);
                 }
@@ -276,9 +277,7 @@ impl RepositoryView {
         error: &Error,
         cx: &mut Context<Self>,
     ) {
-        if is_cancelled(error) {
-            self.issues.apply_provider_cancelled(generation);
-        } else if self.issues.apply_provider_failed(generation) {
+        if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
             self.report_operation_error(summary, error, cx);
         }
     }
@@ -301,9 +300,8 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(listing) => view.apply_issues(generation, listing, appended, cx),
-                Err(error) if is_cancelled(&error) => view.issues.apply_cancelled(generation),
                 Err(error) => {
-                    if view.issues.apply_failed(generation) {
+                    if view.issues.apply_failed(generation, is_user_cancelled(&error)) {
                         view.report_operation_error(copy::ISSUES_LOAD_FAILED, &error, cx);
                     }
                 }

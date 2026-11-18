@@ -67,6 +67,7 @@ mod repository;
 mod repository_commands;
 mod repository_pull_requests;
 mod repository_settings;
+mod review_actions;
 mod rows;
 mod saved_pull_requests;
 mod selection_check;
@@ -298,6 +299,7 @@ pub use repository_settings::{
     RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
     RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
+pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{
     Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,

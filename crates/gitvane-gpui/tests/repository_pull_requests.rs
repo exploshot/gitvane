@@ -6,10 +6,11 @@ use gitvane_core::repository_pull_requests::{
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CiInsightsBody, PullRequestStateFilter, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, ci_unavailable_line, sync_outcome,
+    RepositoryPullRequestsModel, ReviewVerdict, SEARCH_WALK_MAX_PAGES, body_block,
+    ci_unavailable_line, sync_outcome, verdict_block,
 };
 use shared_types::PrQueryState;
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{ProviderRepository, ProviderReviewAction};
 use shared_types::pull_request_ipc::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus,
     PrSyncSummary, PullRequestDisplay,
@@ -437,4 +438,21 @@ fn a_search_walks_further_pages_up_to_the_budget() {
         panic!("linked body");
     };
     assert_eq!(view.rows.len(), EXPECTED_ROWS * (walked as usize + 1));
+}
+
+#[test]
+fn verdicts_follow_pull_request_state_and_offered_actions() {
+    let offered = [ProviderReviewAction::Comment, ProviderReviewAction::Approve];
+    let verdicts = ReviewVerdict::ALL;
+    assert!(verdicts.len() >= 3);
+    let blocked: Vec<_> =
+        verdicts.iter().map(|verdict| verdict_block(*verdict, true, Some(&offered))).collect();
+    assert_eq!(blocked, vec![None, None, Some(copy::REVIEW_VERDICT_NOT_OFFERED)]);
+    assert_eq!(
+        verdict_block(ReviewVerdict::Approve, false, Some(&offered)),
+        Some(copy::REVIEW_VERDICT_NOT_OPEN)
+    );
+    assert_eq!(verdict_block(ReviewVerdict::RequestChanges, true, None), None);
+    assert_eq!(body_block(ReviewVerdict::Comment, "  "), Some(copy::REVIEW_COMMENT_BODY_REQUIRED));
+    assert_eq!(body_block(ReviewVerdict::Approve, ""), None);
 }

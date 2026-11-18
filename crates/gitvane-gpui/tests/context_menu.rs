@@ -115,6 +115,7 @@ fn tipped_context() -> BranchContext {
             title: "Feature".to_owned(),
             state: None,
             section: ReviewSection::Changes,
+            verdict: None,
         }),
         ..context
     }

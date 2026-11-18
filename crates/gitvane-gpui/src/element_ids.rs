@@ -1992,3 +1992,4 @@ pub const FLOW_RUN_PLAN_ID: &str = "flow-run-plan";
 pub const FLOW_RUN_PLAN_TOGGLE_ID: &str = "flow-run-plan-toggle";
 pub const FLOW_RUN_START_ID: &str = "flow-run-start";
 pub const FLOW_RUN_CANCEL_ID: &str = "flow-run-cancel";
+pub const FLOW_RUN_REPOSITORY_ID: &str = "flow-run-repository";

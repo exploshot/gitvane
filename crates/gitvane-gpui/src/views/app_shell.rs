@@ -23,8 +23,8 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
-    RemoteHealthBoard, RemoteStep, RepositoryShortcut, RepositorySurface, RepositoryTarget,
-    ReviewTarget, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    RemoteHealthBoard, RemoteStep, RepositoryChoice, RepositoryShortcut, RepositorySurface,
+    RepositoryTarget, ReviewTarget, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
     SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect,
     TabStatus, palette_entries, repository_tab_label, shell_entries, unavailable_line,
     unavailable_reason,
@@ -575,10 +575,25 @@ impl AppShell {
         self.tab_drag = None;
         let open = self.tabs.tabs().iter().map(|tab| tab.path.clone()).collect();
         self.dashboard.update(cx, |dashboard, cx| dashboard.set_open_tabs(open, cx));
+        self.sync_agent_repositories(cx);
         self.report_host_lookups(cx);
         self.build_active_view(cx);
         self.refresh_settings_target(cx);
         self.show_page(cx);
+    }
+
+    fn sync_agent_repositories(&mut self, cx: &mut Context<Self>) {
+        let Some(agents) = &self.agents else {
+            return;
+        };
+        let choices = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|tab| RepositoryChoice { path: tab.path.clone(), label: tab.label.to_string() })
+            .collect();
+        let active = self.tabs.active().map(|tab| tab.path.clone());
+        agents.update(cx, |view, cx| view.set_repositories(choices, active.as_deref(), cx));
     }
 
     fn build_active_view(&mut self, cx: &mut Context<Self>) {

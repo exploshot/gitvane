@@ -1,6 +1,9 @@
-use shared_types::flow::{FlowRecord, FlowSummary};
+use std::path::Path;
 
-use super::flow_workspace::{FlowRunForm, RunField};
+use shared_errors::{Error, FlowRejection, Result};
+use shared_types::flow::{FlowPackage, FlowRecord, FlowSummary};
+
+use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunField};
 use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +35,8 @@ pub enum FlowAction {
     OpenRun,
     CloseRun,
     TogglePlan,
+    SelectRepository(usize),
+    StartRun,
     Duplicate(String),
     SetArchived { id: String, archived: bool },
 }
@@ -55,6 +60,7 @@ pub struct FlowLibraryModel {
     selected: Option<String>,
     record: Option<FlowRecord>,
     run: FlowRunForm,
+    repositories: Vec<RepositoryChoice>,
 }
 
 impl FlowLibraryModel {
@@ -144,8 +150,37 @@ impl FlowLibraryModel {
         self.run.toggle_plan();
     }
 
-    pub fn start_blocker(&self) -> &'static str {
+    pub fn start_blocker(&self) -> Option<&'static str> {
         self.run.start_blocker(self.record().is_some_and(|record| !record.versions.is_empty()))
+    }
+
+    pub fn can_start(&self) -> bool {
+        !self.pending && self.start_blocker().is_none()
+    }
+
+    pub fn start_request(&self) -> Result<(String, u32, FlowPackage)> {
+        let record = self.record().ok_or(Error::Flow { reason: FlowRejection::NotFound })?;
+        let version = record
+            .versions
+            .last()
+            .ok_or(Error::Flow { reason: FlowRejection::VersionNotFound })?
+            .number;
+        Ok((record.summary.id.clone(), version, self.run.package()?))
+    }
+
+    pub fn repositories(&self) -> &[RepositoryChoice] {
+        &self.repositories
+    }
+
+    pub fn set_repositories(&mut self, choices: Vec<RepositoryChoice>, active: Option<&Path>) {
+        self.run.retain_repository(&choices, active);
+        self.repositories = choices;
+    }
+
+    pub fn select_repository(&mut self, index: usize) {
+        if let Some(choice) = self.repositories.get(index) {
+            self.run.select_repository(choice.path.clone());
+        }
     }
 
     pub fn query(&self) -> &str {

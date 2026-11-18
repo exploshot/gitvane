@@ -60,5 +60,8 @@ pub const FLOW_RUN_START: &str = "Start execution";
 pub const FLOW_RUN_NEEDS_VERSION: &str = "Save a version in Designer to enable Run flow.";
 pub const FLOW_RUN_NEEDS_TITLE: &str = "Enter a package title.";
 pub const FLOW_RUN_NEEDS_BRANCH: &str = "Enter a target branch.";
-pub const FLOW_RUN_UNREACHABLE: &str =
-    "Starting a flow needs a repository and a flow runner this view does not have yet.";
+pub const FLOW_RUN_NEEDS_REPOSITORY: &str = "Open a repository to run this flow in.";
+pub const FLOW_RUN_REPOSITORY_LABEL: &str = "Repository";
+pub const JOB_STARTING_FLOW: &str = "Starting flow";
+pub const FLOWS_START_GROUP: &str = "flows-start";
+pub const FLOWS_START_FAILED: &str = "Flow could not be started";

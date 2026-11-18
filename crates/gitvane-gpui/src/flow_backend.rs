@@ -1,18 +1,20 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use shared_types::flow::FlowRecord;
+use shared_errors::{Error, FlowRejection};
+use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord};
 use store::SqlStore;
 use tokio::runtime::Handle;
 use workspace_runtime::flow_library;
 
 use crate::model::FlowListing;
-use crate::runtime::{RuntimeFuture, run_on};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
 pub struct FlowBackend {
     handle: Handle,
     store: Arc<SqlStore>,
+    engine: Option<RepositoryRuntime>,
 }
 
 async fn listing(
@@ -26,8 +28,22 @@ async fn listing(
 }
 
 impl FlowBackend {
-    pub fn new(handle: Handle, store: Arc<SqlStore>) -> Self {
-        Self { handle, store }
+    pub fn new(handle: Handle, store: Arc<SqlStore>, engine: Option<RepositoryRuntime>) -> Self {
+        Self { handle, store, engine }
+    }
+
+    pub fn start(
+        &self,
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+    ) -> RuntimeFuture<FlowExecution> {
+        match &self.engine {
+            Some(engine) => engine.start_flow(flow_id, version, package),
+            None => run_on(&self.handle, async {
+                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            }),
+        }
     }
 
     pub fn load(&self) -> RuntimeFuture<FlowListing> {

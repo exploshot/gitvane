@@ -223,7 +223,7 @@ impl ManagedBackend {
     }
 
     pub fn flow_backend(&self) -> FlowBackend {
-        FlowBackend::new(self.handle.clone(), Arc::clone(&self.store))
+        FlowBackend::new(self.handle.clone(), Arc::clone(&self.store), self.engine.clone())
     }
 
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {

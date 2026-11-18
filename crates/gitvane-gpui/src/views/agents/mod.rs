@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -17,7 +18,7 @@ use crate::element_ids::{AGENTS_TAB_FLOWS_ID, AGENTS_VIEW_SELECTOR};
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
-use crate::model::{FlowAction, FlowField, FlowLibraryModel, FlowListing};
+use crate::model::{FlowAction, FlowField, FlowLibraryModel, FlowListing, RepositoryChoice};
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, tab_track, untitled_panel_header};
 use crate::organisms::{flow_header_actions, flow_library, flow_run_dialog};
 use crate::runtime::RuntimeFuture;
@@ -49,6 +50,16 @@ impl AgentsView {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus, cx);
+    }
+
+    pub fn set_repositories(
+        &mut self,
+        choices: Vec<RepositoryChoice>,
+        active: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.set_repositories(choices, active);
+        cx.notify();
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -130,6 +141,58 @@ impl AgentsView {
                         MessageKind::FlowLibraryFailed,
                         None,
                         copy::FLOWS_OPEN_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start_run(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_start() {
+            return;
+        }
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let work = match self.model.start_request() {
+            Ok((flow_id, version, package)) => self.backend.start(flow_id, version, package),
+            Err(error) => {
+                report_to(
+                    &messages,
+                    copy::FLOWS_START_GROUP,
+                    MessageKind::FlowLibraryFailed,
+                    None,
+                    copy::FLOWS_START_FAILED,
+                    error.to_string(),
+                    cx,
+                );
+                return;
+            }
+        };
+        self.model.set_pending(true);
+        cx.notify();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_STARTING_FLOW, work, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.model.set_pending(false);
+                match outcome {
+                    Ok(_) => {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(copy::FLOWS_START_GROUP, cx)
+                        });
+                        view.model.close_run();
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        copy::FLOWS_START_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        copy::FLOWS_START_FAILED,
                         error.to_string(),
                         cx,
                     ),
@@ -243,6 +306,8 @@ impl AgentsView {
             FlowAction::OpenRun => self.model.open_run(),
             FlowAction::CloseRun => self.model.close_run(),
             FlowAction::TogglePlan => self.model.toggle_plan(),
+            FlowAction::SelectRepository(index) => self.model.select_repository(index),
+            FlowAction::StartRun => self.start_run(cx),
             FlowAction::Duplicate(id) => {
                 let work = self.backend.duplicate(id);
                 self.run(

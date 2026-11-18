@@ -8,7 +8,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     FLOW_RUN_BRANCH_ID, FLOW_RUN_BRIEF_ID, FLOW_RUN_CANCEL_ID, FLOW_RUN_DIALOG_SELECTOR,
-    FLOW_RUN_PLAN_ID, FLOW_RUN_PLAN_TOGGLE_ID, FLOW_RUN_START_ID, FLOW_RUN_TITLE_ID,
+    FLOW_RUN_PLAN_ID, FLOW_RUN_PLAN_TOGGLE_ID, FLOW_RUN_REPOSITORY_ID, FLOW_RUN_START_ID,
+    FLOW_RUN_TITLE_ID,
 };
 use crate::model::{FlowAction, FlowField, FlowLibraryModel, RunField};
 use crate::molecules::labeled_input;
@@ -72,12 +73,33 @@ fn run_field(
     )
 }
 
+fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+    let selected = model.run().repository();
+    let buttons = model.repositories().iter().enumerate().map(|(index, choice)| {
+        let on_click = action_click(on_action, FlowAction::SelectRepository(index));
+        if selected == Some(choice.path.as_path()) {
+            primary_button((FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), true, on_click)
+                .into_any_element()
+        } else {
+            action_button((FLOW_RUN_REPOSITORY_ID, index), choice.label.clone(), true, on_click)
+                .into_any_element()
+        }
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(muted_text(copy::FLOW_RUN_REPOSITORY_LABEL))
+        .child(div().flex().flex_wrap().gap_2().children(buttons))
+}
+
 fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     let plan_open = model.run().plan_open();
     surface(SurfaceVariant::Menu)
         .debug_selector(|| FLOW_RUN_DIALOG_SELECTOR.to_owned())
         .gap_2()
         .child(section_title(copy::FLOW_RUN))
+        .child(repository_choices(model, on_action))
         .child(run_field(&TITLE_FIELD, model, on_action))
         .child(run_field(&BRIEF_FIELD, model, on_action))
         .child(run_field(&BRANCH_FIELD, model, on_action))
@@ -88,7 +110,7 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
             action_click(on_action, FlowAction::TogglePlan),
         ))
         .children(plan_open.then(|| run_field(&PLAN_FIELD, model, on_action)))
-        .child(muted_text(model.start_blocker()))
+        .children(model.start_blocker().map(muted_text))
         .child(
             div()
                 .flex()
@@ -103,8 +125,8 @@ fn run_panel(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) ->
                 .child(primary_button(
                     FLOW_RUN_START_ID,
                     copy::FLOW_RUN_START,
-                    false,
-                    action_click(on_action, FlowAction::CloseRun),
+                    model.can_start(),
+                    action_click(on_action, FlowAction::StartRun),
                 )),
         )
 }

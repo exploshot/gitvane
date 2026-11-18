@@ -151,7 +151,7 @@ pub use diff_syntax::{
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
 pub use flow_library::{FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label};
-pub use flow_workspace::{RunField, flow_detail_rows};
+pub use flow_workspace::{RepositoryChoice, RunField, flow_detail_rows};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{
     CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,

@@ -13,11 +13,9 @@ use shared_types::flow::{
 };
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_library;
-use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows;
-use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 
 use crate::GlobalArgs;
 use crate::commands::review_local;
@@ -359,20 +357,9 @@ async fn live_runner(
         let local = target.local()?;
         let runs = review_local::services(local, Arc::clone(&store), None)
             .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
-        let root = crate::data_dir::app_data_dir()?;
-        let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory()
+        let guest = gitvane_core::flow_start::installed_check_guest()
             .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?;
-        let backend = resource_dir
-            .map(|directory| {
-                gitvane_core::agent_run_setup::locate_installed_worker_backend(&directory, &root)
-            })
-            .transpose()
-            .map_err(|_| flow_error(FlowRejection::ExecutionUnavailable))?
-            .flatten();
-        let guest =
-            backend.map(|backend| Arc::new(BackendGuest::new(backend)) as Arc<dyn LocalCheckGuest>);
-        Ok(Arc::new(LiveFlowRunner::new(runs, store, guest).with_repository_scope(local.scope()))
-            as Arc<dyn FlowNodeRunner>)
+        Ok(gitvane_core::flow_start::live_flow_runner(runs, store, guest, local.scope()))
     }
     .await;
     Failure::settle(result, target.close().await)
@@ -422,7 +409,8 @@ async fn run_execution(
             validate_agent_run_repository_path(&package.repository_path)?;
             let runner =
                 runner_for_execution_path(Arc::clone(&store), &package.repository_path).await?;
-            let execution = FlowService::new(store, runner).start(id, version, package).await?;
+            let execution =
+                gitvane_core::flow_start::start_flow(store, runner, id, version, package).await?;
             execution_output(FLOW_RUN_START, &execution)
         }
         FlowRunCommand::Status { id } => {

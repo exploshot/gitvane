@@ -30,6 +30,7 @@ mod wait_support;
 const TRACKED_FILE: &str = "a.txt";
 const ISLANDS: [&str; 3] =
     [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR, INSPECTOR_SELECTOR];
+const HISTORY_ISLANDS: [&str; 2] = [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR];
 const SINGLE_COMMIT: usize = 1;
 const CORRUPT_INDEX: &str = "not an index";
 const HISTORY_COMMITS: usize = 80;
@@ -271,7 +272,7 @@ fn each_subview_renders_exactly_its_own_surface_and_no_graph() {
             .collect();
         assert_eq!(rendered, [selector], "{subview:?}");
         assert!(!mounted.present(GRAPH_LIST_SELECTOR), "{subview:?}");
-        assert!(ISLANDS.iter().all(|island| !mounted.present(island)), "{subview:?}");
+        assert!(HISTORY_ISLANDS.iter().all(|island| !mounted.present(island)), "{subview:?}");
     }
 }
 

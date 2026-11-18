@@ -375,8 +375,8 @@ pub use source_dialog::{
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateRow, StackCard, StackChip,
-    StackCommitLine, StackEmpty, StackEntry, StackField, StackFormKind, StackGraphRow, StackGrid,
-    StackInspector, StackMode, StackModeTab, StackModel, StackOutcome, StackPlan,
+    StackCommitLine, StackEmpty, StackEntry, StackField, StackFold, StackFormKind, StackGraphRow,
+    StackGrid, StackInspector, StackMode, StackModeTab, StackModel, StackOutcome, StackPlan,
     StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections, StackSelect, StackTableRow,
     StackTitle, StackTrunkRow, StackUpstreamNotice, import_issues, submission_notice,
 };

@@ -21,7 +21,21 @@ pub const STACK_RAIL_TITLE: &str = "Stacks";
 pub const STACK_UNNAMED: &str = "Unnamed stack";
 pub const STACK_BUILT_ON: &str = "Built on";
 pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
-pub const STACK_OPERATIONS: &str = "Unfinished operations";
+pub const STACK_OPERATIONS: &str = "Operations";
+pub const STACK_NO_SELECTION_TITLE: &str = "No stack selected";
+pub const STACK_NO_SELECTION_DETAIL: &str = "Select a stack to inspect its branches.";
+pub const STACK_RECOVERY_HEADING: &str = "Unfinished stack operations";
+pub const STACK_RECOVERY_REVIEW: &str = "Review";
+pub const STACK_RECOVERY_HIDE: &str = "Hide";
+pub const STACK_RECOVERY_UNFINISHED: &str = "Unfinished";
+pub const STACK_RECOVERY_NEEDED: &str = "Needs recovery";
+pub const STACK_ACTION_OPEN: &str = "Open";
+pub const STACK_MORE_ACTIONS: &str = "More stack actions";
+pub const STACK_JOIN_READY: &str = "Join ready";
+pub const STACK_SHOW_BRANCHES: &str = "Show branches";
+pub const STACK_HIDE_BRANCHES: &str = "Hide branches";
+pub const STACK_LANE_EXPAND: &str = "Expand";
+pub const STACK_LANE_COLLAPSE: &str = "Collapse";
 pub const STACK_OPERATIONS_AND_RESTORE: &str = "Operations and restore points";
 pub const STACK_RESTORE_POINTS_TITLE: &str = "Restore points";
 pub const STACK_LEGEND: &str = "Branch state is measured against the recorded parent and tip.";
@@ -263,6 +277,25 @@ pub fn stack_restore_show_all(count: usize) -> String {
 
 pub fn stack_restore_show_branches(count: usize) -> String {
     format!("Show {}", stack_branch_count(count))
+}
+
+pub fn stack_recovery_count(count: usize) -> String {
+    match count {
+        1 => "1 stack operation needs recovery.".to_owned(),
+        _ => format!("{count} stack operations need recovery."),
+    }
+}
+
+pub fn stack_restack_completed(count: usize) -> String {
+    format!("Restack \u{2713}{STACK_DETAIL_SEPARATOR}{}", stack_branch_count(count))
+}
+
+pub fn stack_folded(count: usize) -> String {
+    format!("+{count} folded")
+}
+
+pub fn stack_reparented(child: &str, base: &str) -> String {
+    format!("{child} now sits on {base} in this stack. Preview a restack to move its commits.")
 }
 
 pub fn stack_branch_count(count: usize) -> String {

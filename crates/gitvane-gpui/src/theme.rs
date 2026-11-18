@@ -900,7 +900,6 @@ pub const STACK_RAIL_SKELETON_ROWS: usize = 4;
 pub const STACK_CENTRE_GAP_PX: f32 = 12.0;
 pub const STACK_TITLE_MAX_LINES: usize = 2;
 pub const STACK_RAIL_BUTTON_GAP_PX: f32 = 6.0;
-pub const STACK_EMPTY_HERO_MIN_HEIGHT_PX: f32 = 320.0;
 pub const STACK_EMPTY_HERO_TEXT_MAX_PX: f32 = 520.0;
 pub const PURGE_FIELD_MIN_HEIGHT_PX: f32 = 72.0;
 pub const CONTEXT_MENU_WIDTH_PX: f32 = 360.0;

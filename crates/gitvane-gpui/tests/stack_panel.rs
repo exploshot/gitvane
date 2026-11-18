@@ -16,8 +16,9 @@ use gitvane_gpui::element_ids::{
     STACK_REFRESH_ID, STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID, STACK_SUBTITLE_SELECTOR,
     STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
     STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_WALK_NEXT_ID,
-    STACK_WALK_POSITION_SELECTOR, stack_card_part_id, stack_inspector_field_id, stack_mode_id,
-    stack_restore_id, stack_row_id, stack_table_cell_id, stack_table_row_id,
+    STACK_WALK_POSITION_SELECTOR, stack_card_part_id, stack_inspector_field_id,
+    stack_lane_toggle_id, stack_mode_id, stack_restore_id, stack_row_id, stack_table_cell_id,
+    stack_table_row_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
@@ -504,6 +505,24 @@ fn applying_a_restack_lands_an_undo_entry_in_the_timeline() {
             .iter()
             .any(|(_, label)| *label == copy::STACK_ACTION_RESTORE)
     );
+    assert!(sections.operations.iter().any(|entry| {
+        entry.actions.iter().any(|(_, label)| *label == copy::STACK_ACTION_RESTORE)
+    }));
+}
+
+#[test]
+fn folding_a_lane_hides_its_descendants_until_it_is_unfolded() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let sections = mounted.select_chain();
+    assert!(sections.table[0].fold.as_ref().is_some_and(|fold| !fold.collapsed));
+    mounted.click(&stack_lane_toggle_id(0));
+    let folded = mounted.sections();
+    assert_eq!(folded.table.len(), 1);
+    assert!(folded.table[0].fold.as_ref().is_some_and(|fold| fold.collapsed));
+    mounted.click(&stack_lane_toggle_id(0));
+    assert_eq!(mounted.sections().table.len(), CHAIN_BRANCHES);
 }
 
 #[test]

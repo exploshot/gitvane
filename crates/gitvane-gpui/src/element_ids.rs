@@ -1640,6 +1640,11 @@ pub const STACK_RAIL_COLUMN_ID: &str = "stack-rail-column";
 pub const STACK_CENTRE_COLUMN_ID: &str = "stack-centre-column";
 pub const STACK_SIDE_COLUMN_ID: &str = "stack-side-column";
 pub const STACK_CENTRE_SELECTOR: &str = "stack-centre";
+pub const STACK_NO_SELECTION_SELECTOR: &str = "stack-no-selection";
+pub const STACK_RECOVERY_SELECTOR: &str = "stack-recovery";
+pub const STACK_RECOVERY_TOGGLE_ID: &str = "stack-recovery-toggle";
+pub const STACK_MORE_ID: &str = "stack-more";
+pub const STACK_JOIN_GATE_SELECTOR: &str = "stack-join-gate";
 const STACK_MODE_PREFIX: &str = "stack-mode-";
 const STACK_TABLE_ROW_PREFIX: &str = "stack-table-row-";
 const STACK_CARD_PREFIX: &str = "stack-card-";
@@ -1716,6 +1721,8 @@ const STACK_PAUSE_PREFIX: &str = "stack-pause-";
 const STACK_PAUSE_DETAIL_PREFIX: &str = "stack-pause-detail-";
 const STACK_STEP_PREFIX: &str = "stack-step-";
 const STACK_CLEAN_UP_PREFIX: &str = "stack-clean-up-";
+const STACK_RECOVERY_PREFIX: &str = "stack-recovery-";
+const STACK_LANE_PREFIX: &str = "stack-lane-";
 const STACK_COMMIT_PREFIX: &str = "stack-commit-";
 macro_rules! indexed_stack_ids {
     ($($id:ident, $action:ident, $prefix:expr;)*) => {
@@ -1742,6 +1749,10 @@ indexed_stack_ids! {
     stack_pause_detail_id, stack_pause_detail_action_id, STACK_PAUSE_DETAIL_PREFIX;
     stack_step_id, stack_step_action_id, STACK_STEP_PREFIX;
     stack_clean_up_id, stack_clean_up_action_id, STACK_CLEAN_UP_PREFIX;
+    stack_recovery_id, stack_recovery_action_id, STACK_RECOVERY_PREFIX;
+}
+pub fn stack_lane_toggle_id(index: usize) -> SharedString {
+    SharedString::from(format!("{STACK_LANE_PREFIX}{index}"))
 }
 pub fn stack_row_id(index: usize) -> String {
     format!("{STACK_ROW_PREFIX}{index}")

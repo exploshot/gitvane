@@ -2,20 +2,20 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, Stateful, div};
 
 use super::StackHandler;
-use super::common::{entry_section, scroll_column, stack_button};
+use super::common::{entry_section, pill, scroll_column, stack_button};
 use crate::atoms::{
     BadgeTone, action_click, badge, caps_title, meta_text, muted_text, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_INSPECTOR_SELECTOR, STACK_RESTACK_SUBTREE_ID, STACK_RESTORE_EMPTY_SELECTOR,
-    STACK_RESTORE_OVERFLOW_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMIT_SUBTREE_ID,
-    STACK_TIMELINE_SELECTOR, STACK_WALK_NEXT_ID, STACK_WALK_POSITION_SELECTOR,
-    STACK_WALK_PREVIOUS_ID, stack_clean_up_action_id, stack_clean_up_id, stack_inspector_field_id,
-    stack_operation_action_id, stack_operation_id, stack_pause_action_id,
-    stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id, stack_restore_action_id,
-    stack_restore_branches_action_id, stack_restore_branches_id, stack_restore_id,
-    stack_step_action_id, stack_step_id,
+    STACK_INSPECTOR_SELECTOR, STACK_JOIN_GATE_SELECTOR, STACK_RESTACK_SUBTREE_ID,
+    STACK_RESTORE_EMPTY_SELECTOR, STACK_RESTORE_OVERFLOW_ID, STACK_SIDE_COLUMN_ID,
+    STACK_SUBMIT_SUBTREE_ID, STACK_TIMELINE_SELECTOR, STACK_WALK_NEXT_ID,
+    STACK_WALK_POSITION_SELECTOR, STACK_WALK_PREVIOUS_ID, stack_clean_up_action_id,
+    stack_clean_up_id, stack_inspector_field_id, stack_operation_action_id, stack_operation_id,
+    stack_pause_action_id, stack_pause_detail_action_id, stack_pause_detail_id, stack_pause_id,
+    stack_restore_action_id, stack_restore_branches_action_id, stack_restore_branches_id,
+    stack_restore_id, stack_step_action_id, stack_step_id,
 };
 use crate::model::{StackAction, StackInspector, StackRestoreRow, StackSections};
 use crate::molecules::{empty_state, inspector_field_row};
@@ -26,7 +26,24 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(inspector.branch.clone()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(inspector.branch.clone()),
+                )
+                .children(inspector.gate.as_ref().map(|gate| {
+                    div().debug_selector(|| STACK_JOIN_GATE_SELECTOR.to_owned()).child(pill(gate))
+                })),
+        )
         .children(inspector.fields.iter().map(|field| {
             let id = stack_inspector_field_id(&field.label.to_lowercase().replace(' ', "-"));
             inspector_field_row(field.label, field.value.clone(), None).debug_selector(move || id)

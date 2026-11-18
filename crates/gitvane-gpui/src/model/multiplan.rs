@@ -120,7 +120,8 @@ fn open_questions_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> Option
         .questions
         .iter()
         .filter(|question| {
-            question.pr_id == pr.id && question.state == MultiplanQuestionState::Open
+            question.pr_id.as_deref() == Some(pr.id.as_str())
+                && question.state == MultiplanQuestionState::Open
         })
         .count();
     (count > 0)

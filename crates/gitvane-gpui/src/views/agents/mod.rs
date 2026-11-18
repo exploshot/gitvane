@@ -4,27 +4,25 @@ use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, PathPromptOptions, Render, WeakEntity, Window, div,
+    App, AsyncApp, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, Stateful, WeakEntity, Window, div,
 };
 
 use super::settings::report_to;
-use crate::atoms::{
-    ActionHandler, FieldKey, SurfaceVariant, field_key, heading, muted_text, pasted_text, surface,
-};
+use crate::atoms::{ActionHandler, FieldKey, field_key, pasted_text, split_gutter, split_handle};
 use workspace_runtime::flows;
 
 use crate::copy;
-use crate::element_ids::{AGENTS_TAB_FLOWS_ID, AGENTS_VIEW_SELECTOR};
+use crate::element_ids::{AGENTS_VIEW_SELECTOR, INSPECTOR_SPLIT_HANDLE_ID, SPLIT_HANDLE_ID};
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, FlowTab, RepositoryChoice, RunDraft,
+    SplitSide,
 };
-use crate::molecules::{CentreTabView, centre_bar, centre_tab, tab_track, untitled_panel_header};
-use crate::organisms::{flow_header_actions, flow_library, flow_run_dialog};
+use crate::organisms::{flow_rail, flow_run_dialog, flow_side_panel, flow_workspace};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 
@@ -106,10 +104,8 @@ impl AgentsView {
                 match outcome {
                     Ok(listing) => {
                         view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
-                        let opened = listing.opened.clone();
-                        view.model.apply(listing);
-                        if let Some(id) = opened {
-                            view.load_record(id, cx);
+                        if let Some(id) = view.model.apply(listing) {
+                            view.open_flow(id, cx);
                         }
                     }
                     Err(error) => report_to(
@@ -158,6 +154,11 @@ impl AgentsView {
             });
         })
         .detach();
+    }
+
+    fn open_flow(&mut self, id: String, cx: &mut Context<Self>) {
+        self.load_runs(id.clone(), cx);
+        self.load_record(id, cx);
     }
 
     fn refresh_runs(&mut self, cx: &mut Context<Self>) {
@@ -333,6 +334,9 @@ impl AgentsView {
     }
 
     fn flow_action(&mut self, action: FlowAction, cx: &mut Context<Self>) {
+        if !matches!(action, FlowAction::ToggleMore) {
+            self.model.close_more();
+        }
         match action {
             FlowAction::OpenImport
             | FlowAction::PickImportFile
@@ -350,9 +354,14 @@ impl AgentsView {
             FlowAction::PickImportFile => self.pick_import(cx),
             FlowAction::Open(id) => {
                 self.model.select(id.clone());
-                self.load_record(id, cx);
+                self.open_flow(id, cx);
             }
-            FlowAction::Back => self.model.deselect(),
+            FlowAction::SelectStep(id) => self.model.select_step(id),
+            FlowAction::ShowRun(id) => self.model.show_run(&id),
+            FlowAction::ToggleInspector => self.model.panes_mut().toggle_inspector(),
+            FlowAction::ToggleMore => self.model.toggle_more(),
+            FlowAction::CloseMore => self.model.close_more(),
+            FlowAction::ToggleSection(section) => self.model.toggle_section(section),
             FlowAction::OpenRun => self.model.open_run(),
             FlowAction::CloseRun => self.model.close_run(),
             FlowAction::TogglePlan => self.model.toggle_plan(),
@@ -427,34 +436,32 @@ impl AgentsView {
         cx.notify();
     }
 
-    fn flows_tab(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tab = CentreTabView {
-            id: AGENTS_TAB_FLOWS_ID,
-            label: copy::AGENTS_SURFACE_FLOWS,
-            count: Some(self.model.count()),
-            selected: true,
-        };
-        centre_tab(
-            &tab,
-            cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.model.deselect();
+    fn split(&self, id: &'static str, side: SplitSide, cx: &mut Context<Self>) -> Stateful<Div> {
+        split_handle(id, self.model.panes().dragging(side), side.axis()).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.model.panes_mut().begin(side, side.pointer(event.position));
                 cx.notify();
             }),
         )
-        .into_any_element()
     }
 
-    fn header(&self, on_action: &ActionHandler<FlowAction>) -> Div {
-        untitled_panel_header()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(heading(copy::AGENTS_TITLE))
-                    .child(muted_text(copy::FLOWS_SUBTITLE)),
-            )
-            .children(flow_header_actions(&self.model, on_action))
+    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.model.panes().is_dragging() {
+            return;
+        }
+        if event.pressed_button == Some(MouseButton::Left) {
+            self.model.panes_mut().drag_to(f32::from(event.position.x));
+        } else {
+            self.model.panes_mut().end();
+        }
+        cx.notify();
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.model.panes_mut().end() {
+            cx.notify();
+        }
     }
 }
 
@@ -463,8 +470,13 @@ impl Render for AgentsView {
         let entity = cx.entity();
         let on_action: ActionHandler<FlowAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.flow_action(action, cx)));
-        let bar = centre_bar(vec![tab_track(vec![self.flows_tab(cx)]).into_any_element()], vec![]);
-        let island = surface(SurfaceVariant::Island)
+        let now = epoch_seconds(SystemTime::now());
+        let panel = flow_side_panel(&self.model, now, &on_action);
+        let rail_handle = self.split(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
+        let panel_handle = (panel.is_some() && !self.model.panes().inspector().is_collapsed())
+            .then(|| self.split(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
+        let layout = div()
+            .flex()
             .size_full()
             .debug_selector(|| AGENTS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
@@ -474,9 +486,22 @@ impl Render for AgentsView {
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
-            .child(self.header(&on_action))
-            .child(bar)
-            .child(flow_library(&self.model, epoch_seconds(SystemTime::now()), &on_action));
-        div().size_full().child(island).children(flow_run_dialog(&self.model, &on_action))
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+            )
+            .child(flow_rail(&self.model, now, &on_action))
+            .child(split_gutter(Some(rail_handle)))
+            .child(flow_workspace(&self.model, now, &on_action))
+            .children(
+                panel
+                    .map(|panel| [split_gutter(panel_handle), panel.into_any_element()])
+                    .into_iter()
+                    .flatten(),
+            );
+        div().size_full().child(layout).children(flow_run_dialog(&self.model, &on_action))
     }
 }

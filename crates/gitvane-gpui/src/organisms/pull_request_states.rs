@@ -29,7 +29,7 @@ pub fn repository_loading_body() -> Div {
             .min_h_0()
             .p_3()
             .rounded(px(theme::ISLAND_RADIUS_PX))
-            .bg(rgb(palette.island_background))
+            .bg(rgb(theme::composite(palette.background, palette.island_background)))
             .child(skeleton_rows(rows));
         match width {
             Some(width) => column.flex_none().w(px(width)),

@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use super::node_canvas::{Point2, Rect};
+use super::node_canvas::{HALF, Point2, Rect};
 
 pub const ROUTE_CLEARANCE_PX: f32 = 14.0;
 pub const CORNER_RADIUS_PX: f32 = 8.0;
@@ -10,7 +10,6 @@ const BEND_COST_PX: u32 = 48;
 const HEADINGS: usize = 4;
 const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
-const HALF: f32 = 0.5;
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

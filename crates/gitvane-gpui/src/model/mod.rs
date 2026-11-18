@@ -279,6 +279,7 @@ pub use multiplan_panel::{
     MultiplanOptionView, MultiplanPanelInput, MultiplanPanelView, MultiplanQuestionView,
     QuestionAction,
 };
+pub(crate) use node_canvas::HALF;
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_FIT_RESERVE_PX, MINIMAP_MIN_MARK_PX, Minimap,
     Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, hit_test, minimap_frame,

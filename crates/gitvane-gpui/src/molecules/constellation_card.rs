@@ -56,7 +56,7 @@ fn diff_skeleton() -> Div {
 }
 
 fn inner_width(props: &ConstellationCard<'_>) -> f32 {
-    props.rect.width - theme::CANVAS_CARD_PADDING_PX * 2.0
+    props.rect.width - (theme::CANVAS_CARD_PADDING_PX + theme::CANVAS_CARD_BORDER_PX) * 2.0
 }
 
 fn line_width(line: &DiffLine) -> f32 {
@@ -205,7 +205,7 @@ pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
         .flex_col()
         .overflow_hidden()
         .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
-        .border_1()
+        .border(px(theme::CANVAS_CARD_BORDER_PX))
         .border_color(rgb(if props.selected { palette.accent } else { palette.border }))
         .bg(rgb(palette.surface_raised))
         .child(

@@ -18,7 +18,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
-    DetailLevel, FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport,
+    DetailLevel, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport,
     dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
@@ -132,6 +132,11 @@ fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {
     )
     .absolute()
     .size_full()
+}
+
+fn label_width(label: &str) -> f32 {
+    label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
+        + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX
 }
 
 fn edge_label(label: &str, at: Point2) -> Div {
@@ -350,6 +355,8 @@ pub fn canvas_layers(
     let mut arrows = Vec::new();
     let mut routed: Vec<(Vec<Point2>, &str)> = Vec::new();
     let mut pinned: Vec<Div> = Vec::new();
+    let mut obstacles: Vec<Rect> =
+        scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
@@ -370,21 +377,24 @@ pub fn canvas_layers(
         }
         match (edge.label.as_deref(), edge.pinned, labelled) {
             (Some(label), Some(at), true) => {
-                pinned.push(edge_label(label, viewport.to_screen(at)));
+                let centre = viewport.to_screen(at);
+                let (width, height) = (label_width(label), theme::CANVAS_LABEL_HEIGHT_PX);
+                obstacles.push(Rect::new(
+                    centre.0 - width * HALF,
+                    centre.1 - height * HALF,
+                    width,
+                    height,
+                ));
+                pinned.push(edge_label(label, centre));
             }
             (Some(label), None, true) => routed.push((screen, label)),
             _ => {}
         }
     }
-    let obstacles: Vec<Rect> = scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
     let widths: Vec<(&[Point2], f32)> = routed
         .iter()
         .map(|(route, label)| {
-            (
-                route.as_slice(),
-                label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
-                    + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX,
-            )
+            (route.as_slice(), label_width(label))
         })
         .collect();
     let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX);

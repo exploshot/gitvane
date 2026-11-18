@@ -6,7 +6,7 @@ use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 use crate::copy;
 use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
 use crate::model::node_canvas::{
-    Anchor, CanvasInteraction, Dash, FIT_PADDING_PX, MINIMAP_MARGIN_PX, MINIMAP_WIDTH_PX, Point2,
+    Anchor, CanvasInteraction, Dash, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX, MINIMAP_WIDTH_PX, Point2,
     Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
 };
 use crate::theme;
@@ -38,7 +38,6 @@ pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0
     + theme::CANVAS_CARD_BORDER_PX * 2.0;
 const CARD_META_ROWS: f32 = 2.0;
 const CARD_BODY_GAPS: f32 = 3.0;
-const HALF: f32 = 0.5;
 const SHELF_RESERVE_PX: f32 = FIT_PADDING_PX + MINIMAP_WIDTH_PX + MINIMAP_MARGIN_PX * 2.0;
 const BRANCH_DROP_PX: f32 = CARD_FAR.1 * HALF;
 const RELAYOUT_EPSILON_PX: f32 = 1.0;
@@ -344,11 +343,20 @@ impl Constellation {
         let limit = width - SHELF_RESERVE_PX;
         let shelves = self.shelves(level, selected, limit);
         let mut placement = Placement { ids: Vec::new(), nodes: Vec::new(), frames: Vec::new() };
-        let (mut y, mut spread) = (PADDING_PX, 0.0f32);
+        let mut y = PADDING_PX;
+        let mut spread = 0.0f32;
+        let mut justified: Option<f32> = None;
         for (row, shelf) in shelves.iter().enumerate() {
             let gaps = shelf.stacks.len().saturating_sub(1);
             let fill = if gaps == 0 { 0.0 } else { ((limit - shelf.used) / gaps as f32).max(0.0) };
-            spread = if row + 1 == shelves.len() { spread.min(fill) } else { fill };
+            if gaps > 0 && row + 1 < shelves.len() {
+                justified = Some(justified.map_or(fill, |smallest| smallest.min(fill)));
+            }
+            spread = if row + 1 == shelves.len() {
+                justified.map_or(fill, |smallest| smallest.min(fill))
+            } else {
+                fill
+            };
             let mut x = PADDING_PX;
             for layout in &shelf.stacks {
                 for (unit, offset, (card_width, card_height)) in &layout.shown {
@@ -401,17 +409,13 @@ impl Constellation {
         let focus: Vec<usize> = selected.into_iter().chain(next).collect();
         let mut edges = Vec::new();
         for (from, children) in fans {
-            let (Some(parent), Some(from_unit)) = (nodes.get(from), ids.get(from)) else {
-                continue;
-            };
+            let (parent, from_unit) = (&nodes[from], &ids[from]);
             let trunk = parent.x + INDENT_PX * HALF;
             let mut label =
                 Some(copy::relation_fanout(ReviewRelationKind::SymbolDefUse, children.len()));
             let mut start = parent.bottom();
             for slot in children {
-                let (Some(child), Some(to_unit)) = (nodes.get(slot), ids.get(slot)) else {
-                    continue;
-                };
+                let (child, to_unit) = (&nodes[slot], &ids[slot]);
                 let branch = child.y + (child.height * HALF).min(BRANCH_DROP_PX);
                 let lit = focus.contains(to_unit);
                 let top = if lit { parent.bottom() } else { start };
@@ -502,6 +506,7 @@ pub struct ConstellationSession {
     state: AnalysisState,
     zoom: f32,
     viewport: Viewport,
+    laid_out_width: f32,
     interaction: CanvasInteraction,
     selected: Option<usize>,
     fit_pending: bool,
@@ -515,6 +520,7 @@ impl Default for ConstellationSession {
             state: AnalysisState::Idle,
             zoom: ZOOM_FAR,
             viewport: Viewport::new((0.0, 0.0)),
+            laid_out_width: 0.0,
             interaction: CanvasInteraction::default(),
             selected: None,
             fit_pending: false,
@@ -534,6 +540,7 @@ impl ConstellationSession {
     }
 
     fn rebuild(&mut self) {
+        self.laid_out_width = self.viewport.size.0;
         self.scene = self.constellation().map(|constellation| {
             constellation.scene(self.level(), self.selected, self.viewport.size.0)
         });
@@ -612,7 +619,7 @@ impl ConstellationSession {
     }
 
     pub fn settle(&mut self, size: Point2) {
-        let resized = (size.0 - self.viewport.size.0).abs() > RELAYOUT_EPSILON_PX;
+        let resized = (size.0 - self.laid_out_width).abs() > RELAYOUT_EPSILON_PX;
         self.viewport.size = size;
         if self.fit_pending && size.0 > 0.0 && size.1 > 0.0 && self.constellation().is_some() {
             self.fit();

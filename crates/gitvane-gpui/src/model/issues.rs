@@ -335,6 +335,7 @@ pub struct IssuesModel {
     provider_loads: LoadGate,
     provider_busy: bool,
     provider_failed: bool,
+    provider_cancelled: bool,
     provider_failure_reported: bool,
     cursor_repeated: bool,
     continuation_pages: usize,
@@ -449,6 +450,7 @@ impl IssuesModel {
         self.status = LoadStatus::Idle;
         self.provider_busy = false;
         self.provider_failed = false;
+        self.provider_cancelled = false;
         self.loads.begin();
         self.provider_loads.begin();
     }
@@ -597,6 +599,7 @@ impl IssuesModel {
     fn start_provider(&mut self, cursor: Option<String>) -> (u64, Option<String>) {
         self.provider_busy = true;
         self.provider_failed = false;
+        self.provider_cancelled = false;
         (self.provider_loads.begin(), cursor)
     }
 
@@ -616,6 +619,7 @@ impl IssuesModel {
         if admitted {
             self.provider_busy = false;
             self.provider_failed = !cancelled;
+            self.provider_cancelled = cancelled;
         }
         admitted && !cancelled && !std::mem::replace(&mut self.provider_failure_reported, true)
     }
@@ -664,6 +668,7 @@ impl IssuesModel {
         self.provider = ProviderListing::Unloaded;
         self.provider_busy = false;
         self.provider_failed = false;
+        self.provider_cancelled = false;
         self.provider_loads.begin();
         self.loads.begin()
     }
@@ -780,6 +785,7 @@ impl IssuesModel {
         match &self.provider {
             ProviderListing::Linked(_) => self.empty(),
             _ if self.provider_failed => IssuesBody::Notice(copy::ISSUES_PROVIDER_UNAVAILABLE),
+            _ if self.provider_cancelled => self.empty(),
             _ => IssuesBody::Unconnected,
         }
     }

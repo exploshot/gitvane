@@ -75,10 +75,11 @@ use crate::model::{
     watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
-    InsightsToggleAction, IssueHover, IssueOpen, RowContext, Segment, Switcher, SwitcherChoice,
-    SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host, file_selector, hunk_actions,
-    menu_row, segmented_control, switcher_button, switcher_dropdown, switcher_item_id,
+    CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DropdownAlign, GapAction,
+    HashAction, InsightsToggleAction, IssueHover, IssueOpen, RowContext, Segment, Switcher,
+    SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
+    file_selector, hunk_actions, menu_row, segmented_control, switcher_button, switcher_dropdown,
+    switcher_item_id,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
@@ -3536,8 +3537,16 @@ impl RepositoryView {
         )
     }
 
-    fn begin_column_drag(&mut self, column: GraphColumn, pointer_x: f32, cx: &mut Context<Self>) {
-        self.graph_columns.begin(column, pointer_x);
+    fn column_gesture(
+        &mut self,
+        column: GraphColumn,
+        gesture: ColumnGesture,
+        cx: &mut Context<Self>,
+    ) {
+        match gesture {
+            ColumnGesture::Begin(pointer_x) => self.graph_columns.begin(column, pointer_x),
+            ColumnGesture::Reset => self.graph_columns.reset(column),
+        }
         cx.notify();
     }
 
@@ -4208,10 +4217,10 @@ impl RepositoryView {
                 entity.update(cx, |_, cx| cx.emit(RepositoryEvent::Open(PathBuf::from(path))));
             })
         };
-        let on_column: ColumnDragStart = {
+        let on_column: ColumnGestureHandler = {
             let entity = entity.clone();
-            Rc::new(move |column: GraphColumn, pointer_x: f32, cx: &mut App| {
-                entity.update(cx, |view, cx| view.begin_column_drag(column, pointer_x, cx));
+            Rc::new(move |column: GraphColumn, gesture: ColumnGesture, cx: &mut App| {
+                entity.update(cx, |view, cx| view.column_gesture(column, gesture, cx));
             })
         };
         let code_input = search_field(

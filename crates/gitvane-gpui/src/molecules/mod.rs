@@ -107,7 +107,7 @@ pub use flow_rail_row::{RailRowView, flow_rail_row};
 pub use flow_run_row::{flow_run_header, flow_run_row};
 pub use flow_step_card::{flow_step_card, flow_step_connector};
 pub use graph_column_header::{
-    ColumnDragStart, InsightsToggle, InsightsToggleAction, graph_column_header,
+    ColumnGesture, ColumnGestureHandler, InsightsToggle, InsightsToggleAction, graph_column_header,
 };
 pub use head_chip::head_chip;
 pub use hovercard_frame::{hovercard_frame, hovercard_header};

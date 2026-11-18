@@ -8,6 +8,8 @@ pub enum SplitSide {
     Inspector,
     PullRequest,
     Diff,
+    ReviewTree,
+    ReviewSide,
 }
 
 impl SplitSide {
@@ -17,6 +19,8 @@ impl SplitSide {
             Self::Inspector => (theme::INSPECTOR_MIN_WIDTH_PX, theme::INSPECTOR_MAX_WIDTH_PX),
             Self::PullRequest => (theme::PR_DETAIL_MIN_WIDTH_PX, theme::PR_DETAIL_MAX_WIDTH_PX),
             Self::Diff => (theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX),
+            Self::ReviewTree => (theme::REVIEW_TREE_MIN_WIDTH_PX, theme::REVIEW_TREE_MAX_WIDTH_PX),
+            Self::ReviewSide => (theme::REVIEW_SIDE_MIN_WIDTH_PX, theme::REVIEW_SIDE_MAX_WIDTH_PX),
         }
     }
 
@@ -26,12 +30,18 @@ impl SplitSide {
             Self::Inspector => theme::INSPECTOR_DEFAULT_WIDTH_PX,
             Self::PullRequest => theme::PR_DETAIL_DEFAULT_WIDTH_PX,
             Self::Diff => theme::DIFF_DEFAULT_HEIGHT_PX,
+            Self::ReviewTree => theme::REVIEW_TREE_DEFAULT_WIDTH_PX,
+            Self::ReviewSide => theme::REVIEW_SIDE_DEFAULT_WIDTH_PX,
         }
     }
 
     pub fn axis(self) -> Axis {
         match self {
-            Self::Sidebar | Self::Inspector | Self::PullRequest => Axis::Horizontal,
+            Self::Sidebar
+            | Self::Inspector
+            | Self::PullRequest
+            | Self::ReviewTree
+            | Self::ReviewSide => Axis::Horizontal,
             Self::Diff => Axis::Vertical,
         }
     }
@@ -45,8 +55,8 @@ impl SplitSide {
 
     fn direction(self) -> f32 {
         match self {
-            Self::Sidebar => 1.0,
-            Self::Inspector | Self::PullRequest | Self::Diff => -1.0,
+            Self::Sidebar | Self::ReviewTree => 1.0,
+            Self::Inspector | Self::PullRequest | Self::Diff | Self::ReviewSide => -1.0,
         }
     }
 }

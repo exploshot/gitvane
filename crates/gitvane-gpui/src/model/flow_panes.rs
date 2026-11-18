@@ -43,7 +43,10 @@ impl FlowPanes {
         let size = match side {
             SplitSide::Sidebar => self.rail.width(),
             SplitSide::Inspector => self.inspector.width(),
-            SplitSide::PullRequest | SplitSide::Diff => return,
+            SplitSide::PullRequest
+            | SplitSide::Diff
+            | SplitSide::ReviewTree
+            | SplitSide::ReviewSide => return,
         };
         self.drag = Some(SplitDrag::begin(side, pointer, size));
     }
@@ -56,7 +59,10 @@ impl FlowPanes {
         match drag.side() {
             SplitSide::Sidebar => self.rail.set_width(size),
             SplitSide::Inspector => self.inspector.set_width(size),
-            SplitSide::PullRequest | SplitSide::Diff => {}
+            SplitSide::PullRequest
+            | SplitSide::Diff
+            | SplitSide::ReviewTree
+            | SplitSide::ReviewSide => {}
         }
     }
 

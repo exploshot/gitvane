@@ -2,24 +2,30 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, point, px,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle,
+    SharedString, WeakEntity, Window, point, px,
 };
 use shared_errors::Error;
 
-use crate::atoms::{edited_text, pasted_text};
+use crate::atoms::{edited_text, pasted_text, split_handle};
 use crate::copy;
-use crate::element_ids::KEY_ESCAPE;
+use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity};
-use crate::model::{DiffLayout, ProviderReviewModel, ReviewTarget, ReviewVerdict, is_browsable};
+use crate::model::{
+    DiffLayout, ProviderReviewModel, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
+    SplitSide, is_browsable,
+};
 use crate::molecules::{GapAction, VerdictControl};
 use crate::organisms::{
     CloseAction, DiffViewer, FocusAction, HunkStepAction, LayoutAction, ReviewAction,
-    ReviewHandler, ReviewSubmitDialog, ReviewWorkspace, diff_viewer, review_submit_dialog,
-    review_workspace, step_hunk,
+    ReviewGutters, ReviewHandler, ReviewSubmitDialog, ReviewWorkspace, diff_viewer,
+    review_submit_dialog, review_workspace, step_hunk,
 };
 use crate::runtime::RepositoryRuntime;
+
+const DOUBLE_CLICK_COUNT: usize = 2;
 
 pub enum ReviewEvent {
     Closed,
@@ -35,6 +41,11 @@ pub struct ReviewView {
     diff_focused: bool,
     submit_focus: FocusHandle,
     pending_verdict: Option<ReviewVerdict>,
+    tree: SplitLayout,
+    side: SplitLayout,
+    drag: Option<SplitDrag>,
+    loading: bool,
+    overflow_open: bool,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -58,6 +69,11 @@ impl ReviewView {
             diff_focused: false,
             submit_focus: cx.focus_handle(),
             pending_verdict,
+            tree: SplitLayout::new(SplitSide::ReviewTree),
+            side: SplitLayout::new(SplitSide::ReviewSide),
+            drag: None,
+            loading: false,
+            overflow_open: false,
         };
         view.load(cx);
         view
@@ -81,6 +97,7 @@ impl ReviewView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
+        self.loading = true;
         let target = self.model.target();
         let loading = self.runtime.provider_review(target.repository(), target.number);
         let messages = self.messages.clone();
@@ -89,6 +106,9 @@ impl ReviewView {
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_REVIEW, loading, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    if view.model.admits(generation) {
+                        view.loading = false;
+                    }
                     match outcome {
                         Ok(detail) => {
                             let diagnostics: Vec<String> = detail
@@ -206,17 +226,57 @@ impl ReviewView {
         }
     }
 
+    fn layout(&mut self, side: SplitSide) -> &mut SplitLayout {
+        match side {
+            SplitSide::ReviewTree => &mut self.tree,
+            _ => &mut self.side,
+        }
+    }
+
+    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let width = self.layout(side).width();
+        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
+        cx.notify();
+    }
+
+    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        if event.pressed_button == Some(MouseButton::Left) {
+            let side = drag.side();
+            self.layout(side).set_width(drag.size_at(side.pointer(event.position)));
+        } else {
+            self.drag = None;
+        }
+        cx.notify();
+    }
+
+    fn reset_width(&mut self, side: SplitSide, event: &ClickEvent, cx: &mut Context<Self>) {
+        if event.click_count() == DOUBLE_CLICK_COUNT {
+            *self.layout(side) = SplitLayout::new(side);
+            cx.notify();
+        }
+    }
+
     pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
             ReviewAction::Refresh => self.load(cx),
             ReviewAction::OpenProvider => self.open_provider(cx),
             ReviewAction::CopyOid => {
+                self.overflow_open = false;
                 if let Some(request) = self.model.request() {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.head_oid.clone()));
                 }
             }
-            ReviewAction::ToggleDescription => self.model.toggle_description(),
+            ReviewAction::CopyLink => {
+                self.overflow_open = false;
+                if let Some(request) = self.model.request() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
+                }
+            }
+            ReviewAction::SetOverflow(open) => self.overflow_open = open,
             ReviewAction::SelectFile(index) => self.select(index, cx),
             ReviewAction::ToggleDirectory(path) => {
                 if let Err(error) = self.model.toggle_directory(&path) {
@@ -322,13 +382,41 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
+        let dragging = self.drag.is_some();
+        let tree_handle =
+            split_handle(REVIEW_TREE_HANDLE_ID, dragging, SplitSide::ReviewTree.axis())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.begin_drag(SplitSide::ReviewTree, event, cx)
+                    }),
+                )
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    this.reset_width(SplitSide::ReviewTree, event, cx)
+                }));
+        let side_handle =
+            split_handle(REVIEW_SIDE_HANDLE_ID, dragging, SplitSide::ReviewSide.axis())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.begin_drag(SplitSide::ReviewSide, event, cx)
+                    }),
+                )
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    this.reset_width(SplitSide::ReviewSide, event, cx)
+                }));
         review_workspace(
             &ReviewWorkspace {
                 header: header.as_ref(),
                 title: SharedString::from(target.tab_title()),
+                repository: &target.full_path,
                 state: target.state.as_ref(),
                 availability: self.model.availability(),
-                description_open: self.model.description_open(),
+                loading: self.loading,
+                overflow_open: self.overflow_open,
+                tree_width: self.tree.width(),
+                side_width: self.side.width(),
+                totals: self.model.line_totals(),
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),
                 files_empty: self.model.files_empty(),
@@ -339,7 +427,16 @@ impl Render for ReviewView {
                 verdicts: &verdicts,
             },
             diff,
+            ReviewGutters { tree: tree_handle, side: side_handle },
             &on_action,
+        )
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                this.drag = None;
+                cx.notify()
+            }),
         )
         .children(dialog)
     }

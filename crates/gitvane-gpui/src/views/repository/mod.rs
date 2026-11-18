@@ -3349,6 +3349,7 @@ impl RepositoryView {
             SplitSide::Inspector => self.inspector.width(),
             SplitSide::PullRequest => self.pull_request_detail.width(),
             SplitSide::Diff => self.diff_height,
+            SplitSide::ReviewTree | SplitSide::ReviewSide => return,
         };
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), size));
         cx.notify();
@@ -3538,6 +3539,7 @@ impl RepositoryView {
                 SplitSide::Inspector => self.inspector.set_width(size),
                 SplitSide::PullRequest => self.pull_request_detail.set_width(size),
                 SplitSide::Diff => self.diff_height = size,
+                SplitSide::ReviewTree | SplitSide::ReviewSide => {}
             }
             self.diff_pane_touched = true;
         } else {

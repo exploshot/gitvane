@@ -121,7 +121,9 @@ pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,
 };
-pub use provider_review::{ReviewAction, ReviewHandler, ReviewWorkspace, review_workspace};
+pub use provider_review::{
+    ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, review_workspace,
+};
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
 pub use pull_request_centre::{DismissHandler, PullRequestCentreHandlers, pull_request_centre};
 pub use pull_request_detail::{

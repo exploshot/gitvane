@@ -1,21 +1,28 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, relative, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, back_action, badge, compact_button, heading,
-    muted_text, progress_bar_indeterminate, skeleton_line, text_action,
+    ActionHandler, BadgeTone, IconName, action_click, back_action, badge, control_button, heading,
+    muted_text, section_title, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_BACK_ID, REVIEW_COPY_OID_ID, REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR,
-    REVIEW_FRAME_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_NEXT_FILE_ID,
-    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_REFRESH_ID,
-    REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_TREE_SELECTOR,
+    REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID, REVIEW_COPY_OID_MENU_ID,
+    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MORE_ID,
+    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
+    REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
+    REVIEW_SIDE_SELECTOR, REVIEW_STATUS_SELECTOR, REVIEW_TREE_SELECTOR,
     REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
+    verdict_id,
 };
-use crate::model::{PillView, ReviewAvailability, ReviewHeader, ReviewRow, ReviewVerdict};
+use crate::model::{
+    LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewRow, ReviewVerdict,
+};
 use crate::molecules::{
-    VerdictControl, changed_file_row, directory_row, empty_state, review_actions,
+    DropdownAlign, VerdictControl, changed_file_row, directory_row, dropdown_host, empty_state,
+    menu_row,
 };
 use crate::theme;
 
@@ -25,7 +32,8 @@ pub enum ReviewAction {
     Refresh,
     OpenProvider,
     CopyOid,
-    ToggleDescription,
+    CopyLink,
+    SetOverflow(bool),
     SelectFile(usize),
     ToggleDirectory(String),
     PreviousFile,
@@ -38,12 +46,21 @@ pub enum ReviewAction {
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;
 
+pub struct ReviewGutters {
+    pub tree: Stateful<Div>,
+    pub side: Stateful<Div>,
+}
+
 pub struct ReviewWorkspace<'a> {
     pub header: Option<&'a ReviewHeader>,
     pub title: SharedString,
+    pub repository: &'a str,
     pub state: Option<&'a PillView>,
     pub availability: ReviewAvailability,
-    pub description_open: bool,
+    pub loading: bool,
+    pub overflow_open: bool,
+    pub tree_width: f32,
+    pub side_width: f32,
     pub rows: &'a [ReviewRow],
     pub file_count: usize,
     pub files_empty: bool,
@@ -51,91 +68,257 @@ pub struct ReviewWorkspace<'a> {
     pub truncated: bool,
     pub notice: Option<&'static str>,
     pub diff_focused: bool,
+    pub totals: LineCounts,
     pub verdicts: &'a [VerdictControl],
 }
 
-fn header(props: &ReviewWorkspace<'_>, header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
-    let palette = theme::palette();
+fn ready(props: &ReviewWorkspace<'_>) -> bool {
+    props.availability == ReviewAvailability::Ready
+}
+
+fn gated_tooltip(
+    props: &ReviewWorkspace<'_>,
+    label: &'static str,
+    blocked: Option<&'static str>,
+) -> (bool, &'static str) {
+    if !ready(props) {
+        return (false, copy::REVIEW_LOADING);
+    }
+    match blocked {
+        Some(reason) => (false, reason),
+        None => (true, label),
+    }
+}
+
+fn action_button(
+    id: impl Into<gpui::ElementId> + ToString,
+    glyph: IconName,
+    label: &'static str,
+    (enabled, tooltip): (bool, &'static str),
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let selector = id.to_string();
+    control_button(id, glyph, Some(label.into()), tooltip.into(), enabled, on_click)
+        .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
+        .debug_selector(move || selector.clone())
+        .into_any_element()
+}
+
+fn verdict_glyph(verdict: ReviewVerdict) -> IconName {
+    match verdict {
+        ReviewVerdict::Approve => IconName::Check,
+        ReviewVerdict::RequestChanges => IconName::X,
+        ReviewVerdict::Comment => IconName::MessageSquare,
+    }
+}
+
+fn action_group(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
+    div().flex().items_center().gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX)).children(buttons)
+}
+
+fn hairline() -> Div {
+    div()
+        .flex_none()
+        .w(px(theme::PANEL_BORDER_PX))
+        .h(px(theme::REVIEW_ACTION_HAIRLINE_HEIGHT_PX))
+        .bg(rgb(theme::palette().border))
+}
+
+fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
+    let has_link = props.header.is_some_and(|header| !header.web_url.is_empty());
+    let panel = props.overflow_open.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .child(menu_row(
+                REVIEW_COPY_OID_MENU_ID,
+                copy::REVIEW_COPY_OID,
+                ready(props),
+                false,
+                action_click(on_action, ReviewAction::CopyOid),
+            ))
+            .child(menu_row(
+                REVIEW_COPY_LINK_ID,
+                copy::REVIEW_COPY_LINK,
+                has_link,
+                false,
+                action_click(on_action, ReviewAction::CopyLink),
+            ))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_action);
+    let trigger = control_button(
+        REVIEW_MORE_ID,
+        IconName::Ellipsis,
+        None,
+        copy::REVIEW_MORE.into(),
+        ready(props),
+        action_click(on_action, ReviewAction::SetOverflow(!props.overflow_open)),
+    )
+    .h(px(theme::REVIEW_ACTION_BUTTON_HEIGHT_PX))
+    .debug_selector(|| REVIEW_MORE_ID.to_owned());
+    dropdown_host(trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
+        dismiss(ReviewAction::SetOverflow(false), cx)
+    })
+}
+
+fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
+    let review = props.verdicts.iter().map(|control| {
+        let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
+        action_button(
+            id,
+            verdict_glyph(control.verdict),
+            control.verdict.label(),
+            gated_tooltip(props, control.verdict.label(), control.blocked),
+            action_click(on_action, ReviewAction::OpenSubmit(control.verdict)),
+        )
+    });
+    let previous = gated_tooltip(
+        props,
+        copy::REVIEW_PREVIOUS_FILE,
+        props.selected.is_none_or(|index| index == 0).then_some(copy::REVIEW_PREVIOUS_FILE),
+    );
+    let next = gated_tooltip(
+        props,
+        copy::REVIEW_NEXT_FILE,
+        props
+            .selected
+            .is_none_or(|index| index + 1 >= props.file_count)
+            .then_some(copy::REVIEW_NEXT_FILE),
+    );
+    let has_link = props.header.is_some_and(|header| !header.web_url.is_empty());
+    let browser = gated_tooltip(
+        props,
+        copy::REVIEW_OPEN_BROWSER,
+        (!has_link).then_some(copy::REVIEW_OPEN_BROWSER),
+    );
+    let refresh =
+        if props.loading { (false, copy::REVIEW_LOADING) } else { (true, copy::REVIEW_REFRESH) };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX))
+        .child(action_group(review))
+        .child(hairline())
+        .child(action_group([
+            action_button(
+                REVIEW_PREVIOUS_FILE_ID,
+                IconName::ChevronUp,
+                copy::REVIEW_PREVIOUS_FILE,
+                previous,
+                action_click(on_action, ReviewAction::PreviousFile),
+            ),
+            action_button(
+                REVIEW_NEXT_FILE_ID,
+                IconName::ChevronDown,
+                copy::REVIEW_NEXT_FILE,
+                next,
+                action_click(on_action, ReviewAction::NextFile),
+            ),
+        ]))
+        .child(hairline())
+        .child(action_group([
+            action_button(
+                REVIEW_OPEN_PROVIDER_ID,
+                IconName::ExternalLink,
+                copy::REVIEW_OPEN_BROWSER,
+                browser,
+                action_click(on_action, ReviewAction::OpenProvider),
+            ),
+            action_button(
+                REVIEW_REFRESH_ID,
+                IconName::RefreshCw,
+                copy::REVIEW_REFRESH,
+                refresh,
+                action_click(on_action, ReviewAction::Refresh),
+            ),
+            overflow_menu(props, on_action).into_any_element(),
+        ]))
+}
+
+fn pills(props: &ReviewWorkspace<'_>) -> Div {
+    let row = div().flex().flex_none().items_center().gap_2();
+    match props.header {
+        Some(header) => row
+            .child(badge(header.state, header.state_tone))
+            .children(header.draft.then(|| badge(copy::PR_DRAFT, BadgeTone::Neutral)))
+            .children(header.from_fork.then(|| badge(copy::REVIEW_FORK, BadgeTone::Neutral))),
+        None => row.children(props.state.map(|pill| badge(pill.label.clone(), pill.tone))),
+    }
+}
+
+fn meta_row(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
+    let row = div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .h(px(theme::REVIEW_HEADER_META_HEIGHT_PX))
+        .child(muted_text(SharedString::from(props.repository.to_owned())));
+    match props.header {
+        Some(header) => row
+            .child(muted_text(SharedString::from(copy::review_author(&header.author))))
+            .child(muted_text(SharedString::from(copy::repo_pr_branches(
+                &header.source_branch,
+                &header.target_branch,
+            ))))
+            .child(
+                control_button(
+                    REVIEW_COPY_OID_ID,
+                    IconName::Copy,
+                    Some(SharedString::from(header.head_short.clone())),
+                    copy::REVIEW_COPY_OID.into(),
+                    true,
+                    action_click(on_action, ReviewAction::CopyOid),
+                )
+                .debug_selector(|| REVIEW_COPY_OID_ID.to_owned()),
+            ),
+        None => row,
+    }
+}
+
+fn header(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     div()
         .debug_selector(|| REVIEW_HEADER_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .gap_2()
+        .flex_none()
+        .h(px(theme::REVIEW_HEADER_HEIGHT_PX))
+        .py(px(theme::REVIEW_HEADER_PADDING_Y_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
-        .py_3()
         .border_b_1()
-        .border_color(rgb(palette.border))
+        .border_color(rgb(theme::palette().border))
         .child(
             div()
                 .flex()
                 .items_center()
-                .justify_between()
                 .gap_3()
-                .child(heading(header.heading.clone()).flex_1().min_w_0().truncate())
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(review_actions(REVIEW_VERDICT_PREFIX, props.verdicts, |verdict| {
-                            Box::new(action_click(on_action, ReviewAction::OpenSubmit(verdict)))
-                        }))
-                        .child(compact_button(
-                            REVIEW_REFRESH_ID,
-                            copy::REVIEW_REFRESH,
-                            true,
-                            action_click(on_action, ReviewAction::Refresh),
-                        ))
-                        .child(compact_button(
-                            REVIEW_OPEN_PROVIDER_ID,
-                            copy::REVIEW_OPEN_PROVIDER,
-                            !header.web_url.is_empty(),
-                            action_click(on_action, ReviewAction::OpenProvider),
-                        )),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(badge(header.state, header.state_tone))
-                .children(header.draft.then(|| badge(copy::PR_DRAFT, BadgeTone::Neutral)))
-                .children(header.from_fork.then(|| badge(copy::REVIEW_FORK, BadgeTone::Neutral)))
-                .child(muted_text(SharedString::from(copy::review_author(&header.author))))
-                .child(muted_text(SharedString::from(copy::repo_pr_branches(
-                    &header.source_branch,
-                    &header.target_branch,
-                ))))
-                .child(muted_text(SharedString::from(header.repository.clone())))
-                .child(text_action(
-                    REVIEW_COPY_OID_ID,
-                    SharedString::from(format!("{} {}", copy::REVIEW_COPY_OID, header.head_short)),
+                .h(px(theme::REVIEW_HEADER_TITLE_HEIGHT_PX))
+                .child(back_action(
+                    REVIEW_BACK_ID,
+                    copy::REVIEW_BACK,
                     true,
-                    action_click(on_action, ReviewAction::CopyOid),
-                )),
-        )
-        .children(header.description.as_ref().map(|description| {
-            let label = if props.description_open {
-                copy::REVIEW_DESCRIPTION_HIDE
-            } else {
-                copy::REVIEW_DESCRIPTION_SHOW
-            };
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(text_action(
-                    REVIEW_DESCRIPTION_ID,
-                    label,
-                    true,
-                    action_click(on_action, ReviewAction::ToggleDescription),
+                    action_click(on_action, ReviewAction::Back),
                 ))
-                .children(
-                    props
-                        .description_open
-                        .then(|| div().text_sm().child(SharedString::from(description.clone()))),
-                )
+                .child(heading(props.title.clone()).text_base().flex_1().min_w_0().truncate())
+                .child(pills(props))
+                .child(actions(props, on_action)),
+        )
+        .child(meta_row(props, on_action))
+}
+
+fn progress_line(props: &ReviewWorkspace<'_>) -> Div {
+    let active = props.loading || props.availability == ReviewAvailability::Loading;
+    div()
+        .debug_selector(|| REVIEW_PROGRESS_SELECTOR.to_owned())
+        .flex_none()
+        .h(px(theme::REVIEW_PROGRESS_LINE_HEIGHT_PX))
+        .w_full()
+        .children(active.then(|| {
+            div()
+                .h_full()
+                .w(relative(theme::REVIEW_PROGRESS_LINE_FRACTION))
+                .bg(rgb(theme::palette().accent))
         }))
 }
 
@@ -164,41 +347,18 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
     div().h(height).flex_none().child(content).into_any_element()
 }
 
+fn pane(width: f32) -> Div {
+    div().flex().flex_col().flex_none().w(px(width)).min_h_0()
+}
+
 fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    div()
+    pane(props.tree_width)
         .debug_selector(|| REVIEW_TREE_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(px(theme::REVIEW_TREE_WIDTH_PX))
-        .min_h_0()
-        .border_r_1()
-        .border_color(rgb(theme::palette().border))
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
                 .px(px(theme::PANEL_PADDING_X_PX))
                 .py_1()
-                .child(muted_text(copy::REVIEW_TAB_FILES))
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(text_action(
-                            REVIEW_PREVIOUS_FILE_ID,
-                            copy::REVIEW_PREVIOUS_FILE,
-                            props.selected.is_some_and(|index| index > 0),
-                            action_click(on_action, ReviewAction::PreviousFile),
-                        ))
-                        .child(text_action(
-                            REVIEW_NEXT_FILE_ID,
-                            copy::REVIEW_NEXT_FILE,
-                            props.selected.is_some_and(|index| index + 1 < props.file_count),
-                            action_click(on_action, ReviewAction::NextFile),
-                        )),
-                ),
+                .child(muted_text(copy::REVIEW_TAB_FILES)),
         )
         .children(
             props
@@ -216,49 +376,37 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
         )
 }
 
-fn files_tab(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
-    if props.file_count == 0 {
-        return div().flex_1().children(props.files_empty.then(|| {
-            empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()
-        }));
-    }
-    let body = match (props.selected, props.notice) {
-        (None, _) => div()
-            .flex_1()
-            .child(empty_state(copy::REVIEW_SELECT_FILE, None, REVIEW_SELECT_FILE_SELECTOR).p_3()),
-        (Some(_), Some(line)) => div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .child(empty_state(line, None, REVIEW_NOTICE_SELECTOR).p_3())
-            .child(diff),
-        (Some(_), None) => diff,
+fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Stateful<Div> {
+    let section = |title: &'static str, body: Div| {
+        div().flex().flex_col().gap_1().child(section_title(title)).child(body)
     };
-    div()
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .children((!props.diff_focused).then(|| tree(props, on_action)))
-        .child(body)
-}
-
-fn frame(props: &ReviewWorkspace<'_>) -> Div {
-    div()
-        .debug_selector(|| REVIEW_FRAME_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_3()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .child(heading(props.title.clone()).min_w_0())
-        .children(
-            props.state.map(|pill| {
-                div().flex().items_center().child(badge(pill.label.clone(), pill.tone))
-            }),
-        )
+    let description = match &header.description {
+        Some(text) => div().text_sm().child(SharedString::from(text.clone())),
+        None => muted_text(copy::REVIEW_NO_DESCRIPTION),
+    };
+    pane(props.side_width)
+        .id(REVIEW_SIDE_SELECTOR)
+        .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
+        .overflow_y_scroll()
+        .gap_3()
+        .p_3()
+        .child(section_title(copy::REVIEW_SIDE_OVERVIEW))
+        .child(section(copy::REVIEW_SIDE_DESCRIPTION, description))
+        .child(section(
+            copy::REVIEW_SIDE_BRANCHES,
+            muted_text(SharedString::from(copy::repo_pr_branches(
+                &header.source_branch,
+                &header.target_branch,
+            ))),
+        ))
+        .child(section(
+            copy::REVIEW_SIDE_FETCHED,
+            muted_text(SharedString::from(copy::review_status_counts(
+                props.file_count,
+                props.totals.additions,
+                props.totals.deletions,
+            ))),
+        ))
 }
 
 fn skeleton_column(lines: usize) -> Div {
@@ -269,58 +417,108 @@ fn skeleton_column(lines: usize) -> Div {
     })
 }
 
-fn pending_skeleton(selector: &'static str) -> Div {
-    div()
-        .debug_selector(|| selector.to_owned())
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .child(
-            skeleton_column(theme::REVIEW_SKELETON_FILES)
-                .flex_none()
-                .w(px(theme::REVIEW_TREE_WIDTH_PX))
-                .border_r_1()
-                .border_color(rgb(theme::palette().border)),
-        )
-        .child(skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES).flex_1())
-}
-
-fn pending_body(availability: ReviewAvailability) -> Div {
-    match availability {
-        ReviewAvailability::Unavailable => {
-            div().flex().flex_col().flex_1().min_h_0().p_3().child(empty_state(
-                copy::REVIEW_UNAVAILABLE,
-                None,
-                REVIEW_UNAVAILABLE_SELECTOR,
-            ))
+fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
+    let column = div().flex().flex_col().flex_1().min_w(px(theme::COLUMN_MIN_WIDTH_PX)).min_h_0();
+    if props.file_count == 0 {
+        return column.children(props.files_empty.then(|| {
+            empty_state(copy::REVIEW_FILES_EMPTY, None, REVIEW_FILES_EMPTY_SELECTOR).p_3()
+        }));
+    }
+    match (props.selected, props.notice) {
+        (None, _) => column
+            .child(empty_state(copy::REVIEW_SELECT_FILE, None, REVIEW_SELECT_FILE_SELECTOR).p_3()),
+        (Some(_), Some(line)) => {
+            column.child(empty_state(line, None, REVIEW_NOTICE_SELECTOR).p_3()).child(diff)
         }
-        ReviewAvailability::Loading | ReviewAvailability::Ready => div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(div().px_3().pt_2().child(progress_bar_indeterminate()))
-            .child(pending_skeleton(REVIEW_LOADING_SELECTOR)),
+        (Some(_), None) => column.child(diff),
     }
 }
 
-pub fn review_workspace(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {
-    let root = div()
+fn status_text(props: &ReviewWorkspace<'_>) -> SharedString {
+    match (props.availability, props.loading) {
+        (ReviewAvailability::Loading, _) => SharedString::from(copy::REVIEW_LOADING),
+        (ReviewAvailability::Unavailable, _) => SharedString::from(copy::REVIEW_STATUS_UNAVAILABLE),
+        (ReviewAvailability::Ready, true) => SharedString::from(copy::REVIEW_STATUS_REFRESHING),
+        (ReviewAvailability::Ready, false) => SharedString::from(copy::review_status_counts(
+            props.file_count,
+            props.totals.additions,
+            props.totals.deletions,
+        )),
+    }
+}
+
+fn status_bar(props: &ReviewWorkspace<'_>) -> Div {
+    div()
+        .debug_selector(|| REVIEW_STATUS_SELECTOR.to_owned())
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(theme::STATUS_BAR_HEIGHT_PX))
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .border_t_1()
+        .border_color(rgb(theme::palette().border))
+        .text_size(px(theme::STATUS_BAR_TEXT_PX))
+        .text_color(rgb(theme::palette().text_muted))
+        .child(status_text(props))
+}
+
+fn panes(
+    props: &ReviewWorkspace<'_>,
+    diff: Div,
+    gutters: ReviewGutters,
+    on_action: &ReviewHandler,
+) -> Div {
+    let body = div().flex().flex_1().min_h_0();
+    if props.diff_focused {
+        return body.child(centre(props, diff));
+    }
+    match props.header {
+        Some(header) => body
+            .child(tree(props, on_action))
+            .child(gutters.tree)
+            .child(centre(props, diff))
+            .child(gutters.side)
+            .child(overview(props, header)),
+        None => body
+            .debug_selector(|| REVIEW_LOADING_SELECTOR.to_owned())
+            .child(pane(props.tree_width).child(skeleton_column(theme::REVIEW_SKELETON_FILES)))
+            .child(gutters.tree)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(theme::COLUMN_MIN_WIDTH_PX))
+                    .child(skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES)),
+            )
+            .child(gutters.side)
+            .child(
+                pane(props.side_width).child(skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES)),
+            ),
+    }
+}
+
+pub fn review_workspace(
+    props: &ReviewWorkspace<'_>,
+    diff: Div,
+    gutters: ReviewGutters,
+    on_action: &ReviewHandler,
+) -> Div {
+    let body = if props.availability == ReviewAvailability::Unavailable {
+        div().flex().flex_1().min_h_0().p_3().child(empty_state(
+            copy::REVIEW_UNAVAILABLE,
+            None,
+            REVIEW_UNAVAILABLE_SELECTOR,
+        ))
+    } else {
+        panes(props, diff, gutters, on_action)
+    };
+    div()
         .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .size_full()
         .min_h_0()
-        .child(div().px(px(theme::PANEL_PADDING_X_PX)).py_1().child(back_action(
-            REVIEW_BACK_ID,
-            copy::REVIEW_BACK,
-            true,
-            action_click(on_action, ReviewAction::Back),
-        )));
-    match props.header {
-        Some(shown) => {
-            root.child(header(props, shown, on_action)).child(files_tab(props, diff, on_action))
-        }
-        None => root.child(frame(props)).child(pending_body(props.availability)),
-    }
+        .child(header(props, on_action))
+        .child(progress_line(props))
+        .child(body)
+        .child(status_bar(props))
 }

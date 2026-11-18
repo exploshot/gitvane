@@ -118,7 +118,6 @@ pub struct ProviderReviewModel {
     truncated: bool,
     selected: Option<usize>,
     collapsed: HashSet<String>,
-    description_open: bool,
     entries: Vec<FileEntry>,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
@@ -127,7 +126,6 @@ pub struct ProviderReviewModel {
 impl ProviderReviewModel {
     pub fn new(target: ReviewTarget) -> Self {
         Self {
-            description_open: target.section == ReviewSection::Overview,
             target,
             gate: LoadGate::default(),
             failed: false,
@@ -192,12 +190,16 @@ impl ProviderReviewModel {
         self.truncated
     }
 
-    pub fn description_open(&self) -> bool {
-        self.description_open
-    }
-
-    pub fn toggle_description(&mut self) {
-        self.description_open = !self.description_open;
+    pub fn line_totals(&self) -> LineCounts {
+        self.entries.iter().fold(LineCounts { additions: 0, deletions: 0 }, |total, entry| {
+            match entry.stats {
+                FileStats::Ready(counts) => LineCounts {
+                    additions: total.additions.saturating_add(counts.additions),
+                    deletions: total.deletions.saturating_add(counts.deletions),
+                },
+                _ => total,
+            }
+        })
     }
 
     pub fn diff(&self) -> &DiffModel {

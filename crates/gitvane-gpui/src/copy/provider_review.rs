@@ -10,8 +10,17 @@ pub const REVIEW_REFRESH: &str = "Refresh";
 pub const REVIEW_OPEN_PROVIDER: &str = "Open in provider";
 pub const REVIEW_COPY_OID: &str = "Copy head commit";
 pub const REVIEW_FORK: &str = "Fork";
-pub const REVIEW_DESCRIPTION_SHOW: &str = "Show description";
-pub const REVIEW_DESCRIPTION_HIDE: &str = "Hide description";
+pub const REVIEW_OPEN_BROWSER: &str = "Browser";
+pub const REVIEW_COPY_LINK: &str = "Copy link";
+pub const REVIEW_MORE: &str = "More actions";
+pub const REVIEW_LOADING: &str = "Loading review";
+pub const REVIEW_STATUS_REFRESHING: &str = "Refreshing";
+pub const REVIEW_STATUS_UNAVAILABLE: &str = "Unavailable";
+pub const REVIEW_SIDE_OVERVIEW: &str = "Overview";
+pub const REVIEW_SIDE_DESCRIPTION: &str = "Description";
+pub const REVIEW_SIDE_BRANCHES: &str = "Branches";
+pub const REVIEW_SIDE_FETCHED: &str = "Fetched";
+pub const REVIEW_NO_DESCRIPTION: &str = "No description";
 pub const REVIEW_TAB_FILES: &str = "Files";
 pub const REVIEW_FILES_EMPTY: &str = "This pull request changes no files";
 pub const REVIEW_SELECT_FILE: &str = "Select a file to see its changes";
@@ -35,6 +44,10 @@ pub fn review_footer_label(full_path: &str, number: u64) -> String {
 
 pub fn review_kind_unknown(kind: &str) -> String {
     format!("The provider reported an unknown change kind: {kind}")
+}
+
+pub fn review_status_counts(files: usize, additions: u32, deletions: u32) -> String {
+    format!("{files} changed \u{b7} +{additions} \u{2212}{deletions}")
 }
 
 pub fn review_author(author: &str) -> String {

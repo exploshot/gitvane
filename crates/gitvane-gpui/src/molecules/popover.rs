@@ -18,24 +18,15 @@ pub enum DropdownAlign {
     StartAbove,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fit {
-    Snap,
-    Switch,
-}
-
 #[derive(Debug, Clone, Copy)]
 struct Placement {
     anchor: Anchor,
-    position: Option<Point<Pixels>>,
     offset_y_px: f32,
-    inset_px: f32,
-    fit: Fit,
 }
 
 impl Placement {
     fn snap(anchor: Anchor, offset_y_px: f32) -> Self {
-        Self { anchor, position: None, offset_y_px, inset_px: 0.0, fit: Fit::Snap }
+        Self { anchor, offset_y_px }
     }
 }
 
@@ -151,22 +142,12 @@ fn floating(
     width_px: f32,
     variant: SurfaceVariant,
 ) -> Deferred {
-    let placed =
-        anchored().anchor(placement.anchor).offset(point(px(0.), px(placement.offset_y_px)));
-    let placed = match placement.position {
-        Some(position) => placed.position(position),
-        None => placed,
-    };
-    let placed = match placement.fit {
-        Fit::Snap => placed.snap_to_window(),
-        Fit::Switch => placed,
-    };
     deferred(
-        placed.child(
-            div()
-                .p(px(placement.inset_px))
-                .child(opaque_surface(variant).occlude().w(px(width_px)).child(panel)),
-        ),
+        anchored()
+            .anchor(placement.anchor)
+            .offset(point(px(0.), px(placement.offset_y_px)))
+            .snap_to_window()
+            .child(opaque_surface(variant).occlude().w(px(width_px)).child(panel)),
     )
     .with_priority(1)
 }

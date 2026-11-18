@@ -798,7 +798,13 @@ impl Fixture {
         let (_dashboard, runtime, canonical) = self.open(self.root.path());
         self.tokio.block_on(runtime.graph_page(
             canonical,
-            PageRequest { generation: 0, cursor: None, limit: 500, pinned_sha: None },
+            PageRequest {
+                generation: 0,
+                cursor: None,
+                limit: 500,
+                pinned_sha: None,
+                seed_filter: None,
+            },
         ))
     }
 }
@@ -812,7 +818,13 @@ fn session_graph_page_read_returns_the_fixture_commits() {
         .tokio
         .block_on(runtime.graph_page(
             canonical.clone(),
-            PageRequest { generation: 0, cursor: None, limit: 10, pinned_sha: None },
+            PageRequest {
+                generation: 0,
+                cursor: None,
+                limit: 10,
+                pinned_sha: None,
+                seed_filter: None,
+            },
         ))
         .unwrap();
     assert_eq!(page.nodes.len(), commits);
@@ -849,7 +861,13 @@ fn a_first_open_creates_a_missing_data_directory() {
         .tokio
         .block_on(runtime.graph_page(
             canonical,
-            PageRequest { generation: 0, cursor: None, limit: 10, pinned_sha: None },
+            PageRequest {
+                generation: 0,
+                cursor: None,
+                limit: 10,
+                pinned_sha: None,
+                seed_filter: None,
+            },
         ))
         .unwrap();
     assert_eq!(page.nodes.len(), commits);
@@ -950,7 +968,13 @@ fn the_first_page_of_three_branches_fills_the_page_and_carries_head() {
         .tokio
         .block_on(runtime.graph_page(
             canonical,
-            PageRequest { generation: 0, cursor: None, limit: page_size, pinned_sha: None },
+            PageRequest {
+                generation: 0,
+                cursor: None,
+                limit: page_size,
+                pinned_sha: None,
+                seed_filter: None,
+            },
         ))
         .unwrap();
     assert_eq!(page.nodes.len(), page_size as usize);

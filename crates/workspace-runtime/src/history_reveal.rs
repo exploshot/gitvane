@@ -2,7 +2,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use shared_errors::{Error, Result};
-use shared_types::{CommitRange, GraphCursor, GraphPage, HistoryIndexStatus};
+use shared_types::{CommitRange, GraphCursor, GraphPage, GraphSeedFilter, HistoryIndexStatus};
 
 use crate::reads::{ReadOperation, ReadResult};
 
@@ -28,17 +28,19 @@ pub fn window_start(position: u64) -> u64 {
     position.saturating_sub(REVEAL_LEAD_ROWS)
 }
 
-pub async fn open_index<R, F>(read: &R) -> Result<String>
+pub async fn open_index<R, F>(read: &R, seed_filter: Option<&GraphSeedFilter>) -> Result<String>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
     let mut attempts = 0;
     loop {
-        let started =
-            read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
-                .await
-                .and_then(ReadResult::into_commit_index_status);
+        let started = read(ReadOperation::CommitIndexStatus {
+            seed_filter: seed_filter.cloned(),
+            retry_failed: false,
+        })
+        .await
+        .and_then(ReadResult::into_commit_index_status);
         match started {
             Err(Error::HistoryIndexRetry { .. }) if attempts < INDEX_RETRY_LIMIT => {
                 attempts += 1;
@@ -49,7 +51,12 @@ where
     }
 }
 
-async fn at_snapshot<R, F, T, S, G>(read: &R, known: Option<&str>, step: S) -> Result<T>
+async fn at_snapshot<R, F, T, S, G>(
+    read: &R,
+    known: Option<&str>,
+    seed_filter: Option<&GraphSeedFilter>,
+    step: S,
+) -> Result<T>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
@@ -58,14 +65,14 @@ where
 {
     let mut snapshot = match known {
         Some(known) => known.to_owned(),
-        None => open_index(read).await?,
+        None => open_index(read, seed_filter).await?,
     };
     let mut reopens = 0;
     loop {
         match step(snapshot.clone()).await {
             Err(Error::Validation { .. }) if reopens < INDEX_REOPEN_LIMIT => {
                 reopens += 1;
-                snapshot = open_index(read).await?;
+                snapshot = open_index(read, seed_filter).await?;
             }
             outcome => return outcome,
         }
@@ -126,12 +133,13 @@ pub async fn reveal_window<R, F>(
     known: Option<&str>,
     revision: &str,
     pinned_sha: Option<&str>,
+    seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<(String, RevealOutcome)>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    at_snapshot(read, known, |snapshot| async move {
+    at_snapshot(read, known, seed_filter, |snapshot| async move {
         let revealed = read(ReadOperation::RevealCommit {
             snapshot: snapshot.clone(),
             revision: revision.to_owned(),
@@ -167,12 +175,16 @@ where
     .await
 }
 
-pub async fn unreachable_commits<R, F>(read: &R, shas: &[String]) -> Result<Vec<String>>
+pub async fn unreachable_commits<R, F>(
+    read: &R,
+    shas: &[String],
+    seed_filter: Option<&GraphSeedFilter>,
+) -> Result<Vec<String>>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    at_snapshot(read, None, |snapshot| async move {
+    at_snapshot(read, None, seed_filter, |snapshot| async move {
         let mut unreachable = Vec::new();
         for sha in shas {
             if settled_position(read, &snapshot, sha).await?.is_none() {
@@ -189,6 +201,7 @@ pub async fn index_page<R, F>(
     cursor: Option<&GraphCursor>,
     limit: u32,
     pinned_sha: Option<&str>,
+    seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<GraphPage>
 where
     R: Fn(ReadOperation) -> F,
@@ -204,7 +217,7 @@ where
             .and_then(page_from_range)
     };
     match cursor {
-        None => at_snapshot(read, None, |snapshot| fetch(snapshot, 0)).await,
+        None => at_snapshot(read, None, seed_filter, |snapshot| fetch(snapshot, 0)).await,
         Some(cursor) => {
             let start = cursor.position.parse::<u64>().map_err(|_| Error::GraphCursorRejected {
                 snapshot_id: cursor.snapshot_id.clone(),

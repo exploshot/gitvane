@@ -57,7 +57,7 @@ use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
     CommitIdentity, CreateLocalPullRequestRequest, DestructiveOperation, DiffContextRequest,
-    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
+    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage, GraphSeedFilter,
     HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
@@ -512,6 +512,12 @@ fn resolve_run_services(
         gitvane_core::agent_run_setup::discover_packaged_resource_directory(),
     )?;
     Ok(Arc::clone(cell.get_or_init(|| built)))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedGraphView {
+    pub pinned_ref: Option<String>,
+    pub seed_filter: Option<GraphSeedFilter>,
 }
 
 #[derive(Clone)]
@@ -1446,23 +1452,45 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn pinned_ref(&self, path: PathBuf) -> RuntimeFuture<Option<String>> {
+    pub fn graph_view(&self, path: PathBuf) -> RuntimeFuture<SavedGraphView> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let store = session.store();
             let state =
                 run_blocking(PANE_LAYOUT_OPERATION, move || saved_view_state(&store, &path))
                     .await?;
-            Ok(state.and_then(|state| state.pinned_ref))
+            Ok(SavedGraphView {
+                pinned_ref: state.as_ref().and_then(|state| state.pinned_ref.clone()),
+                seed_filter: state.and_then(|state| state.graph_seed_filter),
+            })
         })
     }
 
     pub fn set_pinned_ref(&self, path: PathBuf, pinned_ref: Option<String>) -> RuntimeFuture<()> {
+        self.patch_view(path, move |worktree_path| {
+            Ok(shared_types::WorktreeViewPatch::pinned_ref(worktree_path, pinned_ref))
+        })
+    }
+
+    pub fn set_graph_seed_filter(
+        &self,
+        path: PathBuf,
+        filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<()> {
+        self.patch_view(path, move |worktree_path| {
+            shared_types::WorktreeViewPatch::graph_seed_filter(worktree_path, filter.as_ref())
+        })
+    }
+
+    fn patch_view(
+        &self,
+        path: PathBuf,
+        build: impl FnOnce(String) -> Result<shared_types::WorktreeViewPatch> + Send + 'static,
+    ) -> RuntimeFuture<()> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let worktree_path = repository_text(&path)?.to_owned();
+            let patch = build(repository_text(&path)?.to_owned())?;
             let store = session.store();
-            let patch = shared_types::WorktreeViewPatch::pinned_ref(worktree_path, pinned_ref);
             run_blocking(PANE_LAYOUT_OPERATION, move || {
                 store::patch_worktree_view_state(&store, &patch)
             })
@@ -1564,8 +1592,14 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            index_page(&read, request.cursor.as_ref(), request.limit, request.pinned_sha.as_deref())
-                .await
+            index_page(
+                &read,
+                request.cursor.as_ref(),
+                request.limit,
+                request.pinned_sha.as_deref(),
+                request.seed_filter.as_ref(),
+            )
+            .await
         })
     }
 
@@ -1587,11 +1621,19 @@ impl RepositoryRuntime {
         revision: String,
         snapshot: Option<String>,
         pinned_sha: Option<String>,
+        seed_filter: Option<GraphSeedFilter>,
     ) -> RuntimeFuture<(String, RevealOutcome)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            reveal_window(&read, snapshot.as_deref(), &revision, pinned_sha.as_deref()).await
+            reveal_window(
+                &read,
+                snapshot.as_deref(),
+                &revision,
+                pinned_sha.as_deref(),
+                seed_filter.as_ref(),
+            )
+            .await
         })
     }
 
@@ -1599,11 +1641,12 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         shas: Vec<String>,
+        seed_filter: Option<GraphSeedFilter>,
     ) -> RuntimeFuture<Vec<String>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            unreachable_commits(&read, &shas).await
+            unreachable_commits(&read, &shas, seed_filter.as_ref()).await
         })
     }
 
@@ -2155,13 +2198,14 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         query: shared_types::repository_insights::ActivityQuery,
+        seed_filter: Option<GraphSeedFilter>,
     ) -> RuntimeFuture<shared_types::repository_insights::RepositoryActivity> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let status = session
                 .read(
                     path.clone(),
-                    ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+                    ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false },
                 )
                 .await?
                 .into_commit_index_status()?;

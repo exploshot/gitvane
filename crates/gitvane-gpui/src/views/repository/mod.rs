@@ -295,6 +295,7 @@ pub struct RepositoryView {
     diff_pane_touched: bool,
     diff_pane_save: Rc<RefCell<WriteQueue<shared_types::RepositoryPaneLayout>>>,
     pin_save: Rc<RefCell<WriteQueue<Option<String>>>>,
+    filter_save: Rc<RefCell<WriteQueue<Option<shared_types::GraphSeedFilter>>>>,
     diff_close_focus: FocusHandle,
     preview: DiffModel,
     preview_scroll: ScrollHandle,
@@ -488,6 +489,7 @@ impl RepositoryView {
             diff_pane_touched: false,
             diff_pane_save: Rc::default(),
             pin_save: Rc::default(),
+            filter_save: Rc::default(),
             diff_close_focus: cx.focus_handle().tab_stop(true),
             preview: DiffModel::default(),
             preview_scroll: ScrollHandle::new(),
@@ -531,7 +533,7 @@ impl RepositoryView {
             return view;
         }
         view.restore_pane_layout(cx);
-        view.restore_pin(cx);
+        view.restore_graph_view(cx);
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
@@ -636,12 +638,15 @@ impl RepositoryView {
                 if pin.cleared {
                     self.persist_pin(None, cx);
                 }
+                if pin.filter_dropped {
+                    self.persist_seed_filter(cx);
+                }
                 self.graph_menu_highlight = MenuHighlight::default();
                 if let Listing::Listed(worktrees) = &data.worktrees {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
                 }
-                if pin.moved || self.reloads_graph(&data) {
+                if pin.moved || pin.filter_dropped || self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
                     self.restart_history(cx);
                 } else if self.selection_checks.take_deferred() {
@@ -797,7 +802,11 @@ impl RepositoryView {
             return;
         }
         let generation = self.selection_checks.begin();
-        let checking = self.runtime.unreachable_commits(self.path.clone(), selected.clone());
+        let checking = self.runtime.unreachable_commits(
+            self.path.clone(),
+            selected.clone(),
+            self.graph.seed_filter(),
+        );
         self.spawn_tracked(copy::JOB_CHECKING_SELECTION, checking, cx, move |view, outcome, cx| {
             view.apply_selection_check(generation, &selected, outcome, cx)
         });
@@ -3357,6 +3366,7 @@ impl RepositoryView {
             revision.to_owned(),
             known_snapshot,
             self.graph.pinned_sha().map(str::to_owned),
+            self.graph.seed_filter(),
         );
         let job = Rc::clone(&self.history_job);
         let messages = self.messages.clone();

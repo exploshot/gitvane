@@ -11,7 +11,7 @@ let
   };
   package = "gitvane-daemon";
   verifier = "verify_daemon_bundle";
-  profile = "daemon-release";
+  profile = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).profile.daemon-release;
   guestPins = "crates/workspace-runtime/src/guest_image_pins.txt";
 in
 rustPlatform.buildRustPackage {
@@ -19,7 +19,6 @@ rustPlatform.buildRustPackage {
   version = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
   src = pkgs.lib.cleanSource ../.;
   cargoLock.lockFile = ../Cargo.lock;
-  buildType = profile;
   cargoBuildFlags = [ "--package" package "--bins" ];
   doCheck = false;
   dontFixup = true;
@@ -30,6 +29,8 @@ rustPlatform.buildRustPackage {
     OPENSSL_NO_VENDOR = "1";
     LIBZ_SYS_STATIC = "1";
     PKG_CONFIG_ALLOW_CROSS = "1";
+    CARGO_PROFILE_RELEASE_LTO = profile.lto;
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS = toString profile.codegen-units;
   };
   postInstall = ''
     bundle="$out/daemon-bundles/${target}"

@@ -10,8 +10,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID, RAIL_PULL_REQUESTS_ID,
-    RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID, account_line_selector,
+    ACCOUNT_MANAGE_ID, RAIL_ACCOUNT_ID, RAIL_AGENTS_ID, RAIL_DASHBOARD_ID, RAIL_FEEDBACK_ID,
+    RAIL_PULL_REQUESTS_ID, RAIL_REPOSITORY_ID, RAIL_SETTINGS_ID, account_line_selector,
 };
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
@@ -71,7 +71,6 @@ fn account_menu(
         DropdownAlign::StartAbove,
         move |_, _, cx| dismiss(ChromeAction::DismissAccountMenu, cx),
     )
-    .mt_auto()
 }
 
 pub fn icon_rail(
@@ -129,5 +128,12 @@ pub fn icon_rail(
         IconName::Settings,
         active == ShellPage::Settings,
     ))
+    .child(
+        rail_item(RAIL_FEEDBACK_ID, IconName::MessageSquarePlus, false)
+            .mt_auto()
+            .cursor_pointer()
+            .on_click(action_click(on_chrome, ChromeAction::OpenFeedback))
+            .tooltip(text_tooltip(copy::FEEDBACK_RAIL_TOOLTIP)),
+    )
     .child(account_menu(account_menu_open, accounts, on_chrome))
 }

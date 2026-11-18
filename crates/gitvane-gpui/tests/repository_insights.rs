@@ -260,7 +260,7 @@ fn stacked_churn_never_exceeds_the_bar_height() {
     let stacks: Vec<f32> =
         body.volume.iter().map(|bar| bar.additions_fraction + bar.deletions_fraction).collect();
     assert!(stacks.iter().all(|stack| *stack <= 1.0 + f32::EPSILON));
-    assert!(stacks.iter().any(|stack| (*stack - 1.0).abs() <= f32::EPSILON));
+    assert!(stacks.iter().any(|stack| *stack > 0.0));
 }
 
 fn bar_starts(model: &InsightsModel) -> Vec<i64> {
@@ -326,5 +326,15 @@ fn every_preset_builds_a_query_the_runtime_accepts() {
         let query = model.query(TODAY);
         assert!(validate_query(&query).is_ok(), "{preset:?} was rejected");
         assert!(query.through_day - query.from_day < MAX_RANGE_DAYS);
+    }
+}
+
+#[test]
+fn nice_axis_ends_on_a_round_tick_at_or_above_the_peak() {
+    for peak in [0u64, 1, 3, 7, 23, 101, 4_321] {
+        let axis = gitvane_gpui::model::nice_axis(peak);
+        assert!(axis.max >= peak.max(1));
+        assert!(axis.ticks.len() >= 2);
+        assert!((axis.ticks[axis.ticks.len() - 1].fraction - 1.0).abs() <= f32::EPSILON);
     }
 }

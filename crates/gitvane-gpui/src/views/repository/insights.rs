@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
-    WeakEntity, Window,
+    WeakEntity, Window, px,
 };
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
@@ -14,9 +14,10 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::{JobOutcome, retry_superseded};
-use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
+use crate::model::{DiffSlot, InsightsAction, InsightsModel, InsightsSection, POLL_INTERVAL, RepositorySubview, epoch_day};
 use crate::molecules::InsightsHandler;
-use crate::organisms::insights_panel;
+use crate::theme;
+use crate::organisms::{InsightsDashboard, InsightsSections, insights_panel};
 
 struct FieldSpec {
     id: &'static str,
@@ -59,6 +60,7 @@ impl RepositoryView {
                 self.insights.clear_pick();
                 self.load_insights(cx);
             }
+            InsightsAction::ToggleSection(section) => self.insights.toggle_section(section),
             InsightsAction::ShowMoreLargest => self.insights.show_more_largest(),
             InsightsAction::OpenCommit(oid) => {
                 self.show_subview(RepositorySubview::History, cx);
@@ -187,7 +189,22 @@ impl RepositoryView {
             self.insights_field(&THROUGH_FIELD, &self.insights_through_focus, window, cx),
         );
         let body = self.insights.body(epoch_day(SystemTime::now()));
-        insights_panel(self.insights.preset(), self.insights.grouping(), &body, fields, &handler)
+        let dependencies = self.dependencies_in(DiffSlot::History).changed_rows();
+        let props = InsightsDashboard {
+            preset: self.insights.preset(),
+            grouping: self.insights.grouping(),
+            body: &body,
+            fields,
+            stacked: window.viewport_size().width < px(theme::INSIGHTS_STACK_BELOW_PX),
+            updated: self.insights.updated_label(),
+            sections: InsightsSections {
+                ci_open: self.insights.section_open(InsightsSection::Ci),
+                ci: self.repository_pull_requests.ci(),
+                dependencies_open: self.insights.section_open(InsightsSection::Dependencies),
+                dependencies: &dependencies,
+            },
+        };
+        insights_panel(props, &handler)
     }
 
     fn insights_field(

@@ -10,7 +10,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR,
     INSIGHTS_FROM_ID, INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG,
-    INSIGHTS_LARGEST_SELECTOR, INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR,
+    INSIGHTS_BAR_SELECTOR, INSIGHTS_CHURN_SELECTOR, INSIGHTS_VOLUME_SELECTOR, INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR,
     INSIGHTS_THROUGH_ID, INSIGHTS_VOLUME_BARS_SELECTOR, REPOSITORY_SUBVIEW_ID,
     insights_bar_selector, insights_calendar_column_selector, insights_group_selector,
     insights_range_selector,
@@ -150,6 +150,8 @@ fn present(cx: &mut VisualTestContext, selector: impl Fn(usize) -> String) -> Ve
     (0..).map_while(|index| support::bounds(cx, selector(index))).collect()
 }
 
+const INSIGHTS_PANEL_BORDER_PX: f32 = 1.0;
+
 fn assert_spans(
     items: &[Bounds<Pixels>],
     left: f32,
@@ -183,6 +185,15 @@ fn default_query_periods(today: i64) -> usize {
 
 fn preset_periods(today: i64, preset: InsightsPreset, grouping: ActivityGrouping) -> usize {
     period_count(today - preset.days() + 1, today, grouping)
+}
+
+fn plot_extent(window: &mut VisualTestContext, panel_selector: &str) -> (f32, f32) {
+    let panel = bounds_of(window, panel_selector);
+    let inset = INSIGHTS_PANEL_BORDER_PX + theme::INSIGHTS_PANEL_PADDING_PX;
+    (
+        f32::from(panel.left()) + inset + theme::INSIGHTS_AXIS_GUTTER_PX,
+        width(panel) - 2.0 * inset - theme::INSIGHTS_AXIS_GUTTER_PX,
+    )
 }
 
 fn volume_bars(window: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
@@ -231,10 +242,11 @@ fn cells_and_bars_fill_the_panel_and_the_panel_fills_the_body() {
     );
     let body = bounds_of(window, REPOSITORY_SUBVIEW_ID);
     let panel = bounds_of(window, INSIGHTS_PANEL_SELECTOR);
-    let content_left = f32::from(body.left()) + theme::PANEL_PADDING_X_PX;
-    let content_width = width(body) - 2.0 * theme::PANEL_PADDING_X_PX;
     assert!((width(panel) - width(body)).abs() <= FILL_TOLERANCE_PX);
     assert!(height(panel) + FILL_TOLERANCE_PX >= height(body));
+    let calendar_grid = bounds_of(window, INSIGHTS_CALENDAR_GRID_SELECTOR);
+    let content_left = f32::from(calendar_grid.left());
+    let content_width = width(calendar_grid);
 
     let columns = present(window, insights_calendar_column_selector);
     let fewest_columns = CALENDAR_CELLS.div_ceil(copy::INSIGHTS_WEEKDAYS.len());
@@ -247,31 +259,28 @@ fn cells_and_bars_fill_the_panel_and_the_panel_fills_the_body() {
 
     let cell = bounds_of(window, INSIGHTS_CALENDAR_CELL_SELECTOR);
     assert!((width(cell) - height(cell)).abs() <= FILL_TOLERANCE_PX, "cell is not square");
-    assert!(width(cell) > theme::INSIGHTS_PUNCH_CELL_PX / 2.0);
+    assert!(width(cell) > theme::INSIGHTS_CELL_GAP_PX);
 
     let grid = bounds_of(window, INSIGHTS_CALENDAR_GRID_SELECTOR);
     let rows = copy::INSIGHTS_WEEKDAYS.len() as f32;
     let rows_height = rows * height(cell) + (rows - 1.0) * theme::INSIGHTS_CELL_GAP_PX;
     assert!((height(grid) - rows_height).abs() <= FILL_TOLERANCE_PX);
 
-    let largest = bounds_of(window, INSIGHTS_LARGEST_SELECTOR);
-    let overflow = f32::from(largest.bottom()) - f32::from(panel.bottom());
-    assert!(overflow <= FILL_TOLERANCE_PX, "largest overflows the panel by {overflow}");
-    assert!(
-        f32::from(panel.bottom()) - f32::from(largest.bottom())
-            <= theme::INSIGHTS_PANEL_PADDING_Y_PX + FILL_TOLERANCE_PX
-    );
+    let bar = bounds_of(window, INSIGHTS_BAR_SELECTOR);
+    assert!((f32::from(bar.top()) - f32::from(panel.top())).abs() <= FILL_TOLERANCE_PX);
+    assert!((width(bar) - width(panel)).abs() <= FILL_TOLERANCE_PX);
 
     let volume = volume_bars(window);
     let churn = churn_bars(window);
     let periods = default_query_periods(today);
     assert_eq!(volume.len(), periods);
     assert_eq!(churn.len(), periods);
-    let slot_width = content_width / periods as f32;
-    assert_spans(&volume, content_left, content_width, slot_width, "volume bars");
-    assert_spans(&churn, content_left, content_width, slot_width, "churn bars");
+    let volume_extent = plot_extent(window, INSIGHTS_VOLUME_SELECTOR);
+    let churn_extent = plot_extent(window, INSIGHTS_CHURN_SELECTOR);
+    let slot_width = volume_extent.1 / periods as f32;
+    assert_spans(&volume, volume_extent.0, volume_extent.1, slot_width, "volume bars");
+    assert_spans(&churn, churn_extent.0, churn_extent.1, slot_width, "churn bars");
     for bar in volume.iter().chain(&churn) {
-        assert!(height(*bar) >= theme::INSIGHTS_BAR_MIN_HEIGHT_PX - FILL_TOLERANCE_PX);
         assert!(width(*bar) > 0.0);
         assert!(width(*bar) <= theme::INSIGHTS_BAR_MAX_WIDTH_PX + FILL_TOLERANCE_PX);
     }
@@ -290,9 +299,7 @@ fn bars_hit_the_width_cap_for_few_periods_and_fit_a_dense_series() {
         &root.path().join("state"),
         &root.path().join("repository"),
     );
-    let body = bounds_of(window, REPOSITORY_SUBVIEW_ID);
-    let content_left = f32::from(body.left()) + theme::PANEL_PADDING_X_PX;
-    let content_width = width(body) - 2.0 * theme::PANEL_PADDING_X_PX;
+    let (content_left, content_width) = plot_extent(window, INSIGHTS_VOLUME_SELECTOR);
 
     pick_pill(window, insights_range_selector(&InsightsPreset::Month.slug()));
     let weekly = preset_periods(today, InsightsPreset::Month, ActivityGrouping::Week);

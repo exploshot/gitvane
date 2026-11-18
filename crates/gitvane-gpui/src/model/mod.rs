@@ -270,9 +270,10 @@ pub use provider_review::{
 };
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
-    PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestHead,
-    PullRequestNotice, PullRequestRowDetail, PullRequestRowView, filter_label, is_browsable,
-    notice_text, pull_request_notices, state_pill, sync_failure_detail, updated_ago,
+    PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,
+    PullRequestGroupView, PullRequestHead, PullRequestNotice, PullRequestRowDetail,
+    PullRequestRowView, filter_label, is_browsable, notice_text, pull_request_notices, state_pill,
+    sync_failure_detail, updated_ago,
 };
 pub use rebase::{
     BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebasePreviewRow, RebaseRow,

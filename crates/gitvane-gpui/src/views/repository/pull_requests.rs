@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
+    App, AsyncApp, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, WeakEntity,
 };
 use shared_types::provider::ProviderRepository;
@@ -16,12 +16,13 @@ use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySettingsTab,
-    RepositorySubview, ci_unavailable_line, sync_outcome,
+    PullRequestBarAction, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    RepositorySettingsTab, RepositorySubview, ci_unavailable_line, sync_outcome,
 };
 use crate::organisms::{
-    PullRequestOverview, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
-    pull_request_overview_body, repository_pull_requests_panel,
+    PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
+    pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
+    repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
 
@@ -76,7 +77,6 @@ impl RepositoryView {
             RepositoryPullRequestsAction::CancelLocal => {
                 self.repository_pull_requests.local_form_mut().clear();
             }
-            RepositoryPullRequestsAction::CloseDetail => self.repository_pull_requests.deselect(),
             RepositoryPullRequestsAction::SetLocalMenu(menu) => {
                 self.repository_pull_requests.blur_search();
                 self.repository_pull_requests.local_form_mut().set_menu(menu);
@@ -84,12 +84,7 @@ impl RepositoryView {
             RepositoryPullRequestsAction::PickLocal(field, branch) => {
                 self.repository_pull_requests.local_form_mut().pick(field, branch);
             }
-            RepositoryPullRequestsAction::OpenReview(target) => {
-                cx.emit(RepositoryEvent::OpenReview(target))
-            }
-            RepositoryPullRequestsAction::OpenInBrowser(target) => {
-                self.open_review_in_browser(target, cx)
-            }
+            RepositoryPullRequestsAction::Bar(action) => self.pull_request_bar_action(action, cx),
             RepositoryPullRequestsAction::OpenLocal(key) => self.open_local_review(&key, cx),
         }
         cx.notify();
@@ -429,14 +424,38 @@ impl RepositoryView {
         }))
     }
 
-    pub(super) fn pull_request_overview_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
+        match action {
+            PullRequestBarAction::OpenReview(target) => {
+                cx.emit(RepositoryEvent::OpenReview(target))
+            }
+            PullRequestBarAction::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
+            PullRequestBarAction::SetOverflow(open) => {
+                self.repository_pull_requests.set_overflow(open)
+            }
+            PullRequestBarAction::Copy(text) => {
+                self.repository_pull_requests.set_overflow(false);
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        }
+    }
+
+    pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
         let model = &self.repository_pull_requests;
         let preview = model.preview_panel();
-        let row = model.selected_row()?;
-        Some(pull_request_overview_body(
-            &PullRequestOverview { row, ci: model.ci(), preview: preview.as_ref() },
-            &self.pull_requests_handler(cx),
-        ))
+        let body = match model.selected_row() {
+            Some(row) => pull_request_detail(
+                &PullRequestDetail {
+                    row,
+                    ci: model.ci(),
+                    preview: preview.as_ref(),
+                    overflow_open: model.overflow_open(),
+                },
+                &self.pull_requests_handler(cx),
+            ),
+            None => pull_request_detail_empty(),
+        };
+        pull_request_detail_pane(self.pull_request_detail.width(), body)
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {

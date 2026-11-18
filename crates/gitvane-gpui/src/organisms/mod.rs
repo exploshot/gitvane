@@ -37,6 +37,7 @@ mod multiplan_panel;
 mod operations;
 mod provider_review;
 mod pull_request_card;
+mod pull_request_detail;
 mod pull_request_preview_panel;
 mod release;
 mod remote_worker_panel;
@@ -121,6 +122,9 @@ pub use provider_review::{ReviewAction, ReviewHandler, ReviewWorkspace, review_w
 pub use pull_request_card::{
     DismissHandler, MultiplanSlot, PullRequestCardHandlers, pull_request_card,
 };
+pub use pull_request_detail::{
+    PullRequestDetail, pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
+};
 pub use pull_request_preview_panel::pr_preview_panel;
 pub use release::{ReleaseHandler, release_panel};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
@@ -129,8 +133,7 @@ pub use repository_commands::{
     ToolbarState, repository_toolbar_actions,
 };
 pub use repository_pull_requests::{
-    PullRequestOverview, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
-    pull_request_overview_body, repository_pull_requests_panel,
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::{RepositoryRowHandlers, repository_row};

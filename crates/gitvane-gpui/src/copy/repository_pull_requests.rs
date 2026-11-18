@@ -97,9 +97,7 @@ pub const REPO_PR_FILTERED_OUT_DETAIL: &str =
     "Clear the search field or choose a different filter.";
 pub const REPO_PR_LOCAL_CANCEL: &str = "Cancel";
 pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
-pub const REPO_PR_CLOSE_DETAIL: &str = "Close";
 pub const REPO_PR_OPEN_REVIEW: &str = "Open review";
-pub const REPO_PR_NO_REVIEWERS: &str = "No reviewers";
 pub const REPO_PR_REVIEWERS_PREFIX: &str = "Reviewers: ";
 pub const REPO_PR_REVIEWERS_SEPARATOR: &str = ", ";
 
@@ -127,7 +125,14 @@ pub fn repo_pr_comments(count: i64) -> String {
 pub fn repo_pr_branches(head: &str, base: &str) -> String {
     format!("{head} → {base}")
 }
-pub const REPO_PR_OVERVIEW_TITLE: &str = "Pull request";
+pub const REPO_PR_SELECT_PROMPT: &str = "Select a pull request";
+pub const REPO_PR_SELECT_DETAIL: &str =
+    "Its branches, checks and reviewers appear here, with every action one click away.";
+pub const REPO_PR_META_SEPARATOR: &str = " · ";
+pub const REPO_PR_MORE: &str = "More";
+pub const REPO_PR_COPY_LINK: &str = "Copy link";
+pub const REPO_PR_COPY_REFERENCE: &str = "Copy reference";
+pub const REPO_PR_COPY_HEAD_BRANCH: &str = "Copy head branch";
 pub const REPO_PR_SECTION_BRANCHES: &str = "Branches";
 pub const REPO_PR_SECTION_REVIEWERS: &str = "Reviewers";
 pub const REPO_PR_SECTION_CHECKS: &str = "Checks";

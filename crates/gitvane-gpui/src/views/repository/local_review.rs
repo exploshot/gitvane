@@ -10,12 +10,15 @@ use shared_types::{BranchRef, LocalPullRequestId};
 use super::{DiffSlot, RepositoryView};
 use crate::atoms::{FieldKey, field_key, split_gutter};
 use crate::copy;
-use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, REPO_PR_ROW_PREFIX};
+use crate::element_ids::{REPO_PR_DETAIL_SPLIT_HANDLE_ID, REPO_PR_ROW_PREFIX};
 use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
-use crate::model::{DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, SplitSide};
+use crate::model::{
+    DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody,
+    SplitSide,
+};
 use crate::molecules::RowContext;
-use crate::organisms::{LocalReviewHandler, inspector_panel, local_review_panel};
+use crate::organisms::{LocalReviewHandler, local_review_panel};
 use crate::runtime::RuntimeFuture;
 
 impl RepositoryView {
@@ -369,16 +372,10 @@ impl RepositoryView {
             None => list.child(panel),
         };
         let layout = div().flex().flex_1().min_h_0().child(list);
-        let Some(overview) = self.pull_request_overview_panel(cx) else {
+        if !matches!(self.pull_requests_body(), Some(RepositoryPullRequestsBody::Linked(_))) {
             return layout;
-        };
-        let handle = (!self.inspector.is_collapsed())
-            .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
-        layout.child(split_gutter(handle)).child(inspector_panel(
-            &self.inspector,
-            copy::REPO_PR_OVERVIEW_TITLE,
-            &self.inspector_intent(cx),
-            overview,
-        ))
+        }
+        let handle = self.split_handle(REPO_PR_DETAIL_SPLIT_HANDLE_ID, SplitSide::PullRequest, cx);
+        layout.child(split_gutter(Some(handle))).child(self.pull_request_detail_surface(cx))
     }
 }

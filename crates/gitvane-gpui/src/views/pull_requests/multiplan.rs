@@ -11,6 +11,7 @@ use crate::model::{MultiplanLoad, QuestionAction, ensure_build_started};
 impl PullRequestPanel {
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
         self.multiplan.selected = true;
+        self.saved.set_applied(None);
         self.multiplan.load = MultiplanLoad::Loading;
         self.multiplan_generation += 1;
         let generation = self.multiplan_generation;

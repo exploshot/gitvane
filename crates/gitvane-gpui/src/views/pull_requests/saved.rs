@@ -50,6 +50,7 @@ impl PullRequestPanel {
             SavedAction::ToggleDrafts => self.saved.toggle_draft_drafts(),
             SavedAction::ClearFilter => {
                 self.inbox_filter = dashboard_default_filter();
+                self.saved.set_applied(None);
                 self.saved.close_filters();
                 self.reload(false, cx);
             }
@@ -59,6 +60,7 @@ impl PullRequestPanel {
             SavedAction::RemoveChip(target) => match without_chip(&self.inbox_filter, target) {
                 Ok(filter) => {
                     self.inbox_filter = filter;
+                    self.saved.set_applied(None);
                     self.reload(false, cx);
                 }
                 Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
@@ -105,7 +107,6 @@ impl PullRequestPanel {
             SavedAction::Preview => self.preview_view(cx),
             SavedAction::SaveView => self.save_view(cx),
             SavedAction::CancelEditor => self.saved.close_editor(),
-            SavedAction::ToggleViews => self.saved.toggle_views(),
             SavedAction::MoveView(id, direction) => self.move_view(&id, direction, cx),
             SavedAction::RemoveInvalid(index) => {
                 self.try_edit_view(cx, |editor| editor.remove_invalid(index));
@@ -194,6 +195,7 @@ impl PullRequestPanel {
         match self.saved.draft_filter() {
             Ok(filter) => {
                 self.inbox_filter = filter;
+                self.saved.set_applied(None);
                 self.saved.close_filters();
                 self.reload(false, cx);
             }
@@ -224,6 +226,11 @@ impl PullRequestPanel {
         match self.saved.filter_for(kind, id, self.inbox_filter.include_drafts) {
             Some(filter) => {
                 self.inbox_filter = filter;
+                self.multiplan.selected = false;
+                self.saved.set_applied(Some((kind, id.to_owned())));
+                if kind == SavedKind::View {
+                    self.saved.focus(Some(SavedField::List));
+                }
                 self.reload(false, cx);
             }
             None => {

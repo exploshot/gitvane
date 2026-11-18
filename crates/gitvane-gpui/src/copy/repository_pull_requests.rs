@@ -100,6 +100,7 @@ pub const REPO_PR_NEVER_SYNCED: &str = "Not synced yet";
 pub const REPO_PR_OPEN_REVIEW: &str = "Open review";
 pub const REPO_PR_REVIEWERS_PREFIX: &str = "Reviewers: ";
 pub const REPO_PR_MERGEABLE: &str = "Mergeable";
+pub const REPO_PR_NO_CONFLICTS: &str = "No conflicts";
 pub const REPO_PR_CONFLICTING: &str = "Has conflicts";
 pub const REPO_PR_MERGEABILITY_UNKNOWN: &str = "Merge status unknown";
 pub const REPO_PR_REVIEWER_REQUESTED: &str = "Requested";

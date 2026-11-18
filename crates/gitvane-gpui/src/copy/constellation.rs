@@ -20,7 +20,6 @@ pub const CONSTELLATION_RETRY: &str = "Try again";
 pub const CONSTELLATION_FAILED_DETAIL: &str = "Refresh the review to try again";
 
 pub const CONSTELLATION_FOLD_OPEN: &str = "\u{25be} Collapse";
-pub const CONSTELLATION_DIFF_UNAVAILABLE: &str = "Diff unavailable for this hunk";
 
 pub fn constellation_fold_closed(hidden: usize) -> String {
     format!("\u{25b8} {hidden} more hunks")

@@ -332,9 +332,15 @@ pub(super) fn row_detail(
         .map(|labels| labels.iter().map(|label| label.name.clone()).collect());
     let reviewers =
         display.reviewers.as_ref().map(|reviewers| reviewers.iter().map(reviewer_view).collect());
+    let blocked = display.draft == Some(true)
+        || display
+            .ci_rollup
+            .as_ref()
+            .is_some_and(|rollup| CI_FAILURE_STATES.contains(&rollup.to_lowercase().as_str()))
+        || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
     PullRequestRowDetail {
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
-        mergeability: Some(mergeability_pill(display.mergeability)),
+        mergeability: Some(mergeability_pill(display.mergeability, blocked)),
         state: Some(pull_request.state.clone()),
         checks,
         comments: display.comment_count.map(copy::repo_pr_comments),
@@ -349,8 +355,11 @@ pub(super) fn row_detail(
     }
 }
 
-fn mergeability_pill(mergeability: Option<PullRequestMergeability>) -> PillView {
+fn mergeability_pill(mergeability: Option<PullRequestMergeability>, blocked: bool) -> PillView {
     let (label, tone) = match mergeability {
+        Some(PullRequestMergeability::Mergeable) if blocked => {
+            (copy::REPO_PR_NO_CONFLICTS, BadgeTone::Neutral)
+        }
         Some(PullRequestMergeability::Mergeable) => (copy::REPO_PR_MERGEABLE, BadgeTone::Success),
         Some(PullRequestMergeability::Conflicting) => {
             (copy::REPO_PR_CONFLICTING, BadgeTone::Danger)

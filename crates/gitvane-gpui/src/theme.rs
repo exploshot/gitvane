@@ -998,6 +998,7 @@ pub const CANVAS_WHEEL_LINE_PX: f32 = 16.0;
 pub const CANVAS_CARD_PADDING_PX: f32 = 8.0;
 pub const CANVAS_CARD_GAP_PX: f32 = 4.0;
 pub const CANVAS_CARD_RADIUS_PX: f32 = RADIUS_MD_PX;
+pub const CANVAS_TITLE_MAX_LINES: usize = 2;
 pub const CANVAS_PROGRESS_HEIGHT_PX: f32 = 3.0;
 pub const CANVAS_LABEL_TEXT_PX: f32 = 10.0;
 pub const CANVAS_LABEL_PADDING_X_PX: f32 = 4.0;

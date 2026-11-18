@@ -121,7 +121,7 @@ pub use message_list::message_list;
 pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
 pub use multiplan_panel::PanelHandlers;
-pub use node_canvas::{CanvasAction, CanvasHandler, NodeCanvas, node_canvas};
+pub use node_canvas::{CanvasAction, CanvasHandler, HunkSource, NodeCanvas, node_canvas};
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,

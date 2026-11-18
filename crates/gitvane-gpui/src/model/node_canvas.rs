@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 pub const DRAG_THRESHOLD_PX: f32 = 4.0;
@@ -9,6 +10,7 @@ pub const WHEEL_ZOOM_STEP_PX: f32 = 80.0;
 pub const MINIMAP_WIDTH_PX: f32 = 200.0;
 pub const MINIMAP_HEIGHT_PX: f32 = 140.0;
 pub const MINIMAP_MARGIN_PX: f32 = 16.0;
+pub const MINIMAP_MIN_MARK_PX: f32 = 1.0;
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
 
 const HALF: f32 = 0.5;
@@ -202,7 +204,7 @@ pub fn step_target(order: &[usize], current: Option<usize>, delta: isize) -> Opt
     order.get(target).copied()
 }
 
-pub fn edge_endpoints(from: &Rect, to: &Rect) -> Option<(Point2, Point2)> {
+fn edge_endpoints(from: &Rect, to: &Rect) -> Option<(Point2, Point2)> {
     let (ax, ay) = from.center();
     let (bx, by) = to.center();
     let (dx, dy) = (bx - ax, by - ay);
@@ -217,6 +219,22 @@ pub fn edge_endpoints(from: &Rect, to: &Rect) -> Option<(Point2, Point2)> {
     let start = exit(from);
     let end = exit(to);
     Some(((ax + dx * start, ay + dy * start), (bx - dx * end, by - dy * end)))
+}
+
+pub fn edge_route(from: &Rect, to: &Rect, elbow: bool) -> Option<Vec<Point2>> {
+    if elbow && to.x > from.x && to.y > from.bottom() {
+        let trunk = from.x + (to.x - from.x) * HALF;
+        let row = to.center().1;
+        return Some(vec![(trunk, from.bottom()), (trunk, row), (to.x, row)]);
+    }
+    edge_endpoints(from, to).map(|(start, end)| vec![start, end])
+}
+
+pub fn label_point(route: &[Point2]) -> Option<Point2> {
+    let [.., a, b] = route else {
+        return None;
+    };
+    Some(((a.0 + b.0) * HALF, (a.1 + b.1) * HALF))
 }
 
 pub fn dashed(from: Point2, to: Point2, pattern: Option<Dash>) -> Vec<(Point2, Point2)> {
@@ -246,6 +264,7 @@ pub struct SceneEdge {
     pub to: usize,
     pub dash: Option<Dash>,
     pub label: Option<&'static str>,
+    pub elbow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -256,20 +275,32 @@ pub struct SceneFrame {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Scene {
+    pub ids: Vec<usize>,
     pub nodes: Vec<Rect>,
     pub edges: Vec<SceneEdge>,
     pub frames: Vec<SceneFrame>,
     pub bounds: Option<Rect>,
+    slots: HashMap<usize, usize>,
 }
 
 impl Scene {
-    pub fn new(nodes: Vec<Rect>, edges: Vec<SceneEdge>, frames: Vec<SceneFrame>) -> Self {
+    pub fn new(
+        ids: Vec<usize>,
+        nodes: Vec<Rect>,
+        edges: Vec<SceneEdge>,
+        frames: Vec<SceneFrame>,
+    ) -> Self {
         let bounds = nodes
             .iter()
             .chain(frames.iter().map(|frame| &frame.rect))
             .copied()
             .reduce(|a, b| a.union(&b));
-        Self { nodes, edges, frames, bounds }
+        let slots = ids.iter().enumerate().map(|(slot, id)| (*id, slot)).collect();
+        Self { ids, nodes, edges, frames, bounds, slots }
+    }
+
+    pub fn rect_of(&self, id: usize) -> Option<&Rect> {
+        self.slots.get(&id).and_then(|slot| self.nodes.get(*slot))
     }
 }
 

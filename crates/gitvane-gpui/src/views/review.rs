@@ -27,6 +27,7 @@ use crate::organisms::{
 };
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
+use review_analysis::WalkUnit;
 use shared_types::{ReviewRepositoryProgress, WorkspaceReview};
 use tokio::sync::watch;
 
@@ -295,6 +296,7 @@ impl ReviewView {
             CanvasAction::Analyse => self.load_constellation(cx),
             CanvasAction::OpenRepository => cx.emit(ReviewEvent::OpenRepository),
             CanvasAction::Step(delta) => self.constellation.step(delta),
+            CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
         }
         cx.notify();
     }
@@ -600,6 +602,9 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
+                    hunks: &|unit: &WalkUnit| {
+                        self.model.hunk_lines(&unit.path, unit.lines).and_then(Result::ok)
+                    },
                 },
                 &on_canvas,
             )

@@ -12,7 +12,7 @@ use crate::element_ids::{
 use crate::molecules::empty_state;
 use crate::theme;
 
-fn skeleton_rows(rows: usize) -> Div {
+pub fn skeleton_rows(rows: usize) -> Div {
     (0..rows).fold(div().flex().flex_col().gap_3(), |column, index| {
         column.child(skeleton_line(
             theme::PR_SKELETON_ROW_WIDTHS[index % theme::PR_SKELETON_ROW_WIDTHS.len()],

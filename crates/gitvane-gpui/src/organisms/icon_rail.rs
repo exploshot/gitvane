@@ -17,8 +17,6 @@ use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
 use crate::theme;
 
-const RAIL_PADDING_PX: f32 = 8.0;
-
 fn account_menu(
     open: bool,
     accounts: &[(ProviderKind, String)],
@@ -90,7 +88,7 @@ pub fn icon_rail(
         .items_center()
         .gap_2()
         .w(px(theme::RAIL_WIDTH_PX))
-        .p(px(RAIL_PADDING_PX))
+        .p(px(theme::RAIL_PADDING_PX))
         .h_full()
         .border_r_1()
         .border_color(rgb(theme::palette().border))

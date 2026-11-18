@@ -3,9 +3,6 @@ use gpui::{Div, div, px, relative, rgb};
 
 use crate::theme;
 
-const FULL_PERCENT: f32 = 100.0;
-const INDETERMINATE_FRACTION: f32 = 0.4;
-
 fn track() -> Div {
     div()
         .flex_none()
@@ -21,9 +18,9 @@ fn fill(fraction: f32) -> Div {
 }
 
 pub fn progress_bar(percent: u8) -> Div {
-    track().child(fill(f32::from(percent) / FULL_PERCENT))
+    track().child(fill(f32::from(percent) / theme::PROGRESS_FULL_PERCENT))
 }
 
 pub fn progress_bar_indeterminate() -> Div {
-    track().child(fill(INDETERMINATE_FRACTION))
+    track().child(fill(theme::PROGRESS_INDETERMINATE_FRACTION))
 }

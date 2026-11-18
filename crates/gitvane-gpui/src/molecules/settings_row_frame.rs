@@ -12,8 +12,6 @@ use crate::atoms::{
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
 
-pub const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
-
 pub fn settings_row_frame(
     selector: String,
     details: impl IntoIterator<Item = AnyElement>,
@@ -180,7 +178,7 @@ pub fn field_row_flagged(
     let selector = id.to_string();
     div().debug_selector(move || selector).min_w_0().child(
         div().flex().flex_col().gap_1().child(section_title(label)).child(
-            text_input_flagged(id, text, placeholder, focused, FIELD_MIN_HEIGHT_PX, invalid)
+            text_input_flagged(id, text, placeholder, focused, theme::FIELD_MIN_HEIGHT_PX, invalid)
                 .cursor_text()
                 .on_click(on_click),
         ),

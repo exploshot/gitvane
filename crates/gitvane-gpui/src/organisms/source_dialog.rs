@@ -3,7 +3,7 @@ use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
 
 use shared_types::remote_connect::RemoteDirectoryEntry;
 
-use crate::atoms::{ActionHandler, ButtonKind, FocusRing, action_click, section_title};
+use crate::atoms::{ActionHandler, ButtonKind, FocusRing, action_click, button, section_title};
 use crate::copy;
 use crate::element_ids::{
     SOURCE_BACK_ID, SOURCE_BROWSE_ID, SOURCE_CONNECT_ID, SOURCE_DIALOG_CANCEL_ID,
@@ -31,15 +31,6 @@ fn source_field(form: &SourceForm, field: SourceField, on_action: &Handler) -> D
         form.invalid(field),
         action_click(on_action, SourceDialogAction::Focus(field)),
     )
-}
-
-fn button(
-    id: &'static str,
-    label: &'static str,
-    action: SourceDialogAction,
-    on_action: &Handler,
-) -> Stateful<Div> {
-    crate::atoms::button(ButtonKind::Secondary, id, label, true, action_click(on_action, action))
 }
 
 fn list_row(
@@ -104,10 +95,11 @@ fn hosts_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
             .flex()
             .gap_2()
             .child(button(
+                ButtonKind::Secondary,
                 SOURCE_MANUAL_ID,
                 copy::REMOTE_MANUAL_ENTRY,
-                SourceDialogAction::EnterManual,
-                on_action,
+                true,
+                action_click(on_action, SourceDialogAction::EnterManual),
             ))
             .child(cancel(on_action))
             .into_any_element(),
@@ -162,8 +154,14 @@ fn path_browser(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     };
     [
         source_field(form, SourceField::Path, on_action).into_any_element(),
-        button(SOURCE_BROWSE_ID, copy::REMOTE_BROWSE, SourceDialogAction::ListDirectory, on_action)
-            .into_any_element(),
+        button(
+            ButtonKind::Secondary,
+            SOURCE_BROWSE_ID,
+            copy::REMOTE_BROWSE,
+            true,
+            action_click(on_action, SourceDialogAction::ListDirectory),
+        )
+        .into_any_element(),
     ]
     .into_iter()
     .chain(browser)
@@ -178,10 +176,11 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
             .gap_2()
             .child(section_title(form.text(SourceField::Host).to_owned()))
             .child(button(
+                ButtonKind::Secondary,
                 SOURCE_BACK_ID,
                 copy::REMOTE_CHANGE_HOST,
-                SourceDialogAction::BackToHosts,
-                on_action,
+                true,
+                action_click(on_action, SourceDialogAction::BackToHosts),
             ))
             .into_any_element(),
     ]
@@ -195,18 +194,36 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
 }
 
 fn cancel(on_action: &Handler) -> Stateful<Div> {
-    button(SOURCE_DIALOG_CANCEL_ID, copy::DIALOG_CANCEL, SourceDialogAction::Cancel, on_action)
+    button(
+        ButtonKind::Secondary,
+        SOURCE_DIALOG_CANCEL_ID,
+        copy::DIALOG_CANCEL,
+        true,
+        action_click(on_action, SourceDialogAction::Cancel),
+    )
 }
 
 fn submit_row(form: &SourceForm, extra: Option<Stateful<Div>>, on_action: &Handler) -> Div {
     let kind = form.kind();
     let browse = (kind == SourceKind::Clone && form.target() == CloneTarget::Local).then(|| {
-        button(SOURCE_BROWSE_ID, copy::CLONE_BROWSE, SourceDialogAction::Browse, on_action)
+        button(
+            ButtonKind::Secondary,
+            SOURCE_BROWSE_ID,
+            copy::CLONE_BROWSE,
+            true,
+            action_click(on_action, SourceDialogAction::Browse),
+        )
     });
     div()
         .flex()
         .gap_2()
-        .child(button(SOURCE_SUBMIT_ID, kind.submit_label(), SourceDialogAction::Submit, on_action))
+        .child(button(
+            ButtonKind::Secondary,
+            SOURCE_SUBMIT_ID,
+            kind.submit_label(),
+            true,
+            action_click(on_action, SourceDialogAction::Submit),
+        ))
         .children(browse)
         .children(extra)
         .child(cancel(on_action))
@@ -242,10 +259,11 @@ fn connect_body(on_action: &Handler) -> Vec<AnyElement> {
             .flex()
             .gap_2()
             .child(button(
+                ButtonKind::Secondary,
                 SOURCE_CONNECT_ID,
                 copy::CLONE_REMOTE_CONNECT,
-                SourceDialogAction::ConnectRemote,
-                on_action,
+                true,
+                action_click(on_action, SourceDialogAction::ConnectRemote),
             ))
             .child(cancel(on_action))
             .into_any_element(),
@@ -259,10 +277,11 @@ fn fields_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
     let back =
         (form.step() == RemoteStep::Manual && form.kind() == SourceKind::Remote).then(|| {
             button(
+                ButtonKind::Secondary,
                 SOURCE_BACK_ID,
                 copy::REMOTE_BACK_TO_HOSTS,
-                SourceDialogAction::BackToHosts,
-                on_action,
+                true,
+                action_click(on_action, SourceDialogAction::BackToHosts),
             )
         });
     let browsing = form.kind() == SourceKind::Remote;

@@ -74,25 +74,6 @@ fn primary_label(action: RecentAction) -> &'static str {
     }
 }
 
-fn primary_button(
-    path: &str,
-    action: RecentAction,
-    reopening: bool,
-    handler: Rc<ClickHandler>,
-) -> Stateful<Div> {
-    let enabled = !(reopening && action == RecentAction::ReopenRemote);
-    button(
-        ButtonKind::Secondary,
-        repository_action_id(path, action),
-        primary_label(action),
-        enabled,
-        move |event, window, cx| {
-            cx.stop_propagation();
-            handler(event, window, cx)
-        },
-    )
-}
-
 fn menu_item(path: &str, handler: MouseDownHandler) -> Div {
     let selector = repository_action_selector(path, RecentAction::Remove);
     div()
@@ -181,7 +162,16 @@ pub fn repository_row(
     let RepositoryRowHandlers { primary, remove, toggle_menu, dismiss_menu } = handlers;
     let primary: Rc<ClickHandler> = Rc::new(primary);
     let open_row = Rc::clone(&primary);
-    let primary = primary_button(&row.path, row.actions.primary, reopening, primary);
+    let primary = button(
+        ButtonKind::Secondary,
+        repository_action_id(&row.path, row.actions.primary),
+        primary_label(row.actions.primary),
+        !(reopening && row.actions.primary == RecentAction::ReopenRemote),
+        move |event, window, cx| {
+            cx.stop_propagation();
+            primary(event, window, cx)
+        },
+    );
     let action_cell = fixed_column(theme::ACTION_WIDTH_PX)
         .flex()
         .flex_wrap()

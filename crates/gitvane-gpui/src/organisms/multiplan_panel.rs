@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, div};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, badge, meta_text, muted_text, section_title, text_input,
+    ButtonKind, ClickHandler, badge, button, meta_text, muted_text, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,22 +16,6 @@ pub struct PanelHandlers<'a> {
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
     pub on_note: ClickHandler,
     pub on_mark_read: ClickHandler,
-}
-
-fn button(
-    question: &MultiplanQuestionView,
-    action: &str,
-    label: &'static str,
-    enabled: bool,
-    handler: ClickHandler,
-) -> gpui::Stateful<Div> {
-    crate::atoms::button(
-        ButtonKind::Secondary,
-        multiplan_question_button_id(&question.id, action),
-        label,
-        enabled,
-        move |e, w, cx| handler(e, w, cx),
-    )
 }
 
 fn question(
@@ -61,7 +45,7 @@ fn question(
                     question: view.id.clone(),
                     option: option.id.clone(),
                 });
-                crate::atoms::button(
+                button(
                     ButtonKind::Secondary,
                     multiplan_question_button_id(&view.id, &option.id),
                     option.label.clone(),
@@ -77,8 +61,8 @@ fn question(
                 .gap_2()
                 .children(view.can_answer.then(|| {
                     button(
-                        view,
-                        MULTIPLAN_ANSWER_ID,
+                        ButtonKind::Secondary,
+                        multiplan_question_button_id(&view.id, MULTIPLAN_ANSWER_ID),
                         copy::MULTIPLAN_ANSWER_ACTION,
                         true,
                         act(QuestionAction::Answer),
@@ -86,8 +70,8 @@ fn question(
                 }))
                 .children(view.can_reopen.then(|| {
                     button(
-                        view,
-                        MULTIPLAN_REOPEN_ID,
+                        ButtonKind::Secondary,
+                        multiplan_question_button_id(&view.id, MULTIPLAN_REOPEN_ID),
                         copy::MULTIPLAN_REOPEN_ACTION,
                         true,
                         act(QuestionAction::Reopen),
@@ -98,15 +82,15 @@ fn question(
                         .flex()
                         .gap_2()
                         .child(button(
-                            view,
-                            MULTIPLAN_ACCEPT_ID,
+                            ButtonKind::Secondary,
+                            multiplan_question_button_id(&view.id, MULTIPLAN_ACCEPT_ID),
                             copy::MULTIPLAN_ACCEPT_ACTION,
                             true,
                             act(QuestionAction::Accept),
                         ))
                         .child(button(
-                            view,
-                            MULTIPLAN_DISMISS_ID,
+                            ButtonKind::Secondary,
+                            multiplan_question_button_id(&view.id, MULTIPLAN_DISMISS_ID),
                             copy::MULTIPLAN_DISMISS_ACTION,
                             true,
                             act(QuestionAction::Dismiss),
@@ -169,7 +153,7 @@ pub fn multiplan_panel(view: &MultiplanPanelView, handlers: PanelHandlers<'_>) -
             &view.suggested,
             on_action,
         ))
-        .child(crate::atoms::button(
+        .child(button(
             ButtonKind::Secondary,
             MULTIPLAN_MARK_READ_ID,
             copy::MULTIPLAN_MARK_READ_ACTION,

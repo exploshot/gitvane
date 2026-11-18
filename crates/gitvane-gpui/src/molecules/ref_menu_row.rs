@@ -1,13 +1,12 @@
 use gpui::prelude::*;
-use gpui::{ClickEvent, Div, FontWeight, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ClickHandler, IconName, IconSize, icon_sized, pressable, ref_glyph, text_tooltip, tone_colors,
+    ButtonKind, ClickHandler, IconName, IconSize, button, icon_sized, ref_glyph, text_tooltip,
+    tone_colors,
 };
 use crate::copy;
-use crate::element_ids::{
-    graph_ref_action_id, graph_ref_action_selector, graph_ref_row_id, graph_ref_row_selector,
-};
+use crate::element_ids::{graph_ref_action_id, graph_ref_row_id, graph_ref_row_selector};
 use crate::model::{GraphRefAction, GraphRefView, RefTone};
 use crate::molecules::menu_highlight;
 use crate::theme;
@@ -36,37 +35,6 @@ fn current_pill() -> Div {
         .text_color(rgb(color))
         .child(icon_sized(IconName::Check, IconSize::Chip, color))
         .child(copy::GRAPH_REF_MENU_CURRENT)
-}
-
-fn action_button(
-    entry: &GraphRefView,
-    label: &'static str,
-    pending: bool,
-    on_act: ClickHandler,
-) -> Stateful<Div> {
-    let palette = theme::palette();
-    let selector = graph_ref_action_selector(&entry.id);
-    pressable(
-        div()
-            .debug_selector(move || selector)
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(theme::GRAPH_MENU_BUTTON_HEIGHT_PX))
-            .px(px(theme::GRAPH_MENU_BUTTON_PADDING_X_PX))
-            .rounded(px(theme::REF_CHIP_RADIUS_PX))
-            .border_1()
-            .border_color(rgb(palette.border))
-            .bg(rgb(palette.surface_raised))
-            .child(label),
-        graph_ref_action_id(&entry.id),
-        !pending,
-        move |event: &ClickEvent, window, cx| {
-            cx.stop_propagation();
-            on_act(event, window, cx)
-        },
-    )
-    .when(pending, |button| button.tooltip(text_tooltip(copy::GRAPH_REF_MENU_BUSY)))
 }
 
 pub fn ref_menu_title(entry: &GraphRefView) -> SharedString {
@@ -118,7 +86,21 @@ pub fn ref_menu_row(
         .when(entry.worktree.is_some(), |row| {
             row.child(icon_sized(IconName::FolderTree, IconSize::Chip, palette.teal))
         })
-        .when_some(action, |row, label| row.child(action_button(entry, label, pending, on_act)))
+        .when_some(action, |row, label| {
+            row.child(
+                button(
+                    ButtonKind::Secondary,
+                    graph_ref_action_id(&entry.id),
+                    label,
+                    !pending,
+                    move |event, window, cx| {
+                        cx.stop_propagation();
+                        on_act(event, window, cx)
+                    },
+                )
+                .when(pending, |button| button.tooltip(text_tooltip(copy::GRAPH_REF_MENU_BUSY))),
+            )
+        })
         .when(entry.action == GraphRefAction::None && !entry.current(), |row| {
             row.child(
                 div()

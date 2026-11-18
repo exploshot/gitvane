@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, muted_text, text_action, text_input, toggle,
+    ActionHandler, ButtonKind, action_click, button, muted_text, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -39,17 +39,6 @@ pub type SavedHandler = ActionHandler<SavedAction>;
 fn tagged(button: Stateful<Div>, id: &str) -> Stateful<Div> {
     let selector = id.to_owned();
     button.debug_selector(move || selector)
-}
-
-fn button(
-    id: impl Into<SharedString>,
-    label: &'static str,
-    enabled: bool,
-    action: SavedAction,
-    on_action: &SavedHandler,
-) -> Stateful<Div> {
-    let id: SharedString = id.into();
-    crate::atoms::button(ButtonKind::Secondary, id, label, enabled, action_click(on_action, action))
 }
 
 fn link(
@@ -107,18 +96,18 @@ fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
         ))
         .child(button_row([
             button(
+                ButtonKind::Secondary,
                 SAVED_NAMING_SUBMIT_ID,
                 copy::SAVED_SAVE,
                 true,
-                SavedAction::SubmitNaming,
-                on_action,
+                action_click(on_action, SavedAction::SubmitNaming),
             ),
             button(
+                ButtonKind::Secondary,
                 SAVED_NAMING_CANCEL_ID,
                 copy::SAVED_CANCEL,
                 true,
-                SavedAction::CancelNaming,
-                on_action,
+                action_click(on_action, SavedAction::CancelNaming),
             ),
         ]))
 }
@@ -156,11 +145,11 @@ fn clause_row(
     let menu = (editor.menu == Some(index)).then(|| clause_menu(index, on_action));
     let dismiss = Rc::clone(on_action);
     let trigger = button(
+        ButtonKind::Secondary,
         saved_clause_id(index, SAVED_CLAUSE_FIELD_PART),
         clause.field.label(),
         true,
-        SavedAction::OpenMenu(index),
-        on_action,
+        action_click(on_action, SavedAction::OpenMenu(index)),
     );
     div()
         .flex()
@@ -350,20 +339,26 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
         .child(query)
         .children(preview)
         .child(button_row([
-            button(SAVED_PREVIEW_ID, copy::SAVED_PREVIEW, true, SavedAction::Preview, on_action),
             button(
+                ButtonKind::Secondary,
+                SAVED_PREVIEW_ID,
+                copy::SAVED_PREVIEW,
+                true,
+                action_click(on_action, SavedAction::Preview),
+            ),
+            button(
+                ButtonKind::Secondary,
                 SAVED_EDITOR_SAVE_ID,
                 copy::SAVED_SAVE,
                 editor.can_save(),
-                SavedAction::SaveView,
-                on_action,
+                action_click(on_action, SavedAction::SaveView),
             ),
             button(
+                ButtonKind::Secondary,
                 SAVED_EDITOR_CANCEL_ID,
                 copy::SAVED_CANCEL,
                 true,
-                SavedAction::CancelEditor,
-                on_action,
+                action_click(on_action, SavedAction::CancelEditor),
             ),
         ]))
 }
@@ -400,25 +395,25 @@ pub fn filter_popover(
             )
             .child(button_row([
                 button(
+                    ButtonKind::Secondary,
                     PR_FILTER_APPLY_ID,
                     copy::SAVED_APPLY,
                     true,
-                    SavedAction::ApplyFilter,
-                    on_action,
+                    action_click(on_action, SavedAction::ApplyFilter),
                 ),
                 button(
+                    ButtonKind::Secondary,
                     PR_FILTER_SAVE_VIEW_ID,
                     copy::PR_SAVE_AS_VIEW,
                     filtered,
-                    SavedAction::SaveFilterAsView,
-                    on_action,
+                    action_click(on_action, SavedAction::SaveFilterAsView),
                 ),
                 button(
+                    ButtonKind::Secondary,
                     PR_FILTER_CLEAR_ID,
                     copy::SAVED_CLEAR_FILTER,
                     filtered,
-                    SavedAction::ClearFilter,
-                    on_action,
+                    action_click(on_action, SavedAction::ClearFilter),
                 ),
             ]))
             .into_any_element()

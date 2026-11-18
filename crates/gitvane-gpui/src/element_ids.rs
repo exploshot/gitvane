@@ -1757,6 +1757,17 @@ pub fn review_directory_id(path: &str) -> SharedString {
     SharedString::from(format!("{REVIEW_DIRECTORY_PREFIX}{path}"))
 }
 
+pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
+pub const REPO_PR_VERDICT_PREFIX: &str = "repo-pr-verdict-";
+pub const REVIEW_SUBMIT_BODY_ID: &str = "review-submit-body";
+pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
+pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";
+pub const REPO_PR_OPEN_BROWSER_ID: &str = "repo-pr-open-browser";
+
+pub fn verdict_id(prefix: &str, slug: &str) -> SharedString {
+    SharedString::from(format!("{prefix}{slug}"))
+}
+
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";

@@ -2,19 +2,22 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Render, ScrollHandle,
-    SharedString, WeakEntity, Window, point, px,
+    App, AsyncApp, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Render,
+    ScrollHandle, SharedString, WeakEntity, Window, point, px,
 };
 use shared_errors::Error;
 
+use crate::atoms::{edited_text, pasted_text};
 use crate::copy;
+use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity};
-use crate::model::{DiffLayout, ProviderReviewModel, ReviewTarget, is_browsable};
-use crate::molecules::GapAction;
+use crate::model::{DiffLayout, ProviderReviewModel, ReviewTarget, ReviewVerdict, is_browsable};
+use crate::molecules::{GapAction, VerdictControl};
 use crate::organisms::{
     CloseAction, DiffViewer, FocusAction, HunkStepAction, LayoutAction, ReviewAction,
-    ReviewHandler, ReviewWorkspace, diff_viewer, review_workspace, step_hunk,
+    ReviewHandler, ReviewSubmitDialog, ReviewWorkspace, diff_viewer, review_submit_dialog,
+    review_workspace, step_hunk,
 };
 use crate::runtime::RepositoryRuntime;
 
@@ -30,6 +33,8 @@ pub struct ReviewView {
     scroll: ScrollHandle,
     close_focus: FocusHandle,
     diff_focused: bool,
+    submit_focus: FocusHandle,
+    pending_verdict: Option<ReviewVerdict>,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -42,6 +47,7 @@ impl ReviewView {
         jobs: Entity<BackgroundJobs>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let pending_verdict = target.verdict;
         let mut view = Self {
             runtime,
             messages,
@@ -50,6 +56,8 @@ impl ReviewView {
             scroll: ScrollHandle::new(),
             close_focus: cx.focus_handle(),
             diff_focused: false,
+            submit_focus: cx.focus_handle(),
+            pending_verdict,
         };
         view.load(cx);
         view
@@ -89,7 +97,10 @@ impl ReviewView {
                                 .map(|diagnostic| diagnostic.message.clone())
                                 .collect();
                             match view.model.apply(generation, detail) {
-                                Ok(true) => view.report_diagnostics(&diagnostics, cx),
+                                Ok(true) => {
+                                    view.report_diagnostics(&diagnostics, cx);
+                                    view.open_pending_verdict();
+                                }
                                 Ok(false) => {}
                                 Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
                             }
@@ -105,6 +116,65 @@ impl ReviewView {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn open_pending_verdict(&mut self) {
+        if let Some(verdict) = self.pending_verdict.take()
+            && self.model.verdict_block(verdict).is_none()
+        {
+            self.model.form_mut().open(verdict);
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.model.begin_submit() else {
+            return;
+        };
+        let submitting = self.runtime.submit_provider_review(request);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_SUBMITTING_REVIEW, submitting, cx)
+                .await
+                .and_then(|receipt| {
+                    if receipt.confirmed {
+                        Ok(())
+                    } else {
+                        Err(Error::Validation {
+                            reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned(),
+                        })
+                    }
+                });
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.model.form_mut().finish_submit(outcome.is_ok());
+                    match outcome {
+                        Ok(()) => view.load(cx),
+                        Err(error) => view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let form = self.model.form_mut();
+        if form.submitting() {
+            return;
+        }
+        if event.keystroke.key == KEY_ESCAPE {
+            form.close();
+        } else {
+            let body = form.body();
+            let edited = pasted_text(body, &event.keystroke, true, cx)
+                .or_else(|| edited_text(body, &event.keystroke, true));
+            if let Some(edited) = edited {
+                form.set_body(edited);
+            }
+        }
         cx.notify();
     }
 
@@ -156,13 +226,20 @@ impl ReviewView {
             ReviewAction::PreviousFile => self.step(-1, cx),
             ReviewAction::NextFile => self.step(1, cx),
             ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
+            ReviewAction::OpenSubmit(verdict) => {
+                if self.model.verdict_block(verdict).is_none() {
+                    self.model.form_mut().open(verdict);
+                }
+            }
+            ReviewAction::SubmitReview => self.submit(cx),
+            ReviewAction::CancelSubmit => self.model.form_mut().close(),
         }
         cx.notify();
     }
 }
 
 impl Render for ReviewView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let on_action: ReviewHandler = {
             let entity = entity.clone();
@@ -226,6 +303,25 @@ impl Render for ReviewView {
         );
         let header = self.model.header();
         let target = self.model.target();
+        let verdicts = ReviewVerdict::ALL
+            .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
+        let form = self.model.form();
+        let dialog = form.verdict().map(|verdict| {
+            if !self.submit_focus.is_focused(window) {
+                window.focus(&self.submit_focus, cx);
+            }
+            review_submit_dialog(
+                &ReviewSubmitDialog {
+                    verdict,
+                    body: form.body(),
+                    submitting: form.submitting(),
+                    blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
+                },
+                &self.submit_focus,
+                cx.listener(|this, event: &KeyDownEvent, _, cx| this.submit_key(event, cx)),
+                &on_action,
+            )
+        });
         review_workspace(
             &ReviewWorkspace {
                 header: header.as_ref(),
@@ -240,9 +336,11 @@ impl Render for ReviewView {
                 truncated: self.model.truncated(),
                 notice: self.model.file_notice(),
                 diff_focused: self.diff_focused,
+                verdicts: &verdicts,
             },
             diff,
             &on_action,
         )
+        .children(dialog)
     }
 }

@@ -11,10 +11,12 @@ use crate::element_ids::{
     REVIEW_FRAME_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_NEXT_FILE_ID,
     REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_REFRESH_ID,
     REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_TREE_SELECTOR,
-    REVIEW_UNAVAILABLE_SELECTOR, review_directory_id, review_file_id,
+    REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id,
 };
-use crate::model::{PillView, ReviewAvailability, ReviewHeader, ReviewRow};
-use crate::molecules::{changed_file_row, directory_row, empty_state};
+use crate::model::{PillView, ReviewAvailability, ReviewHeader, ReviewRow, ReviewVerdict};
+use crate::molecules::{
+    VerdictControl, changed_file_row, directory_row, empty_state, review_actions,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,9 @@ pub enum ReviewAction {
     PreviousFile,
     NextFile,
     DiffHunk { forward: bool },
+    OpenSubmit(ReviewVerdict),
+    SubmitReview,
+    CancelSubmit,
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;
@@ -46,6 +51,7 @@ pub struct ReviewWorkspace<'a> {
     pub truncated: bool,
     pub notice: Option<&'static str>,
     pub diff_focused: bool,
+    pub verdicts: &'a [VerdictControl],
 }
 
 fn header(props: &ReviewWorkspace<'_>, header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
@@ -70,6 +76,9 @@ fn header(props: &ReviewWorkspace<'_>, header: &ReviewHeader, on_action: &Review
                     div()
                         .flex()
                         .gap_2()
+                        .child(review_actions(REVIEW_VERDICT_PREFIX, props.verdicts, |verdict| {
+                            Box::new(action_click(on_action, ReviewAction::OpenSubmit(verdict)))
+                        }))
                         .child(compact_button(
                             REVIEW_REFRESH_ID,
                             copy::REVIEW_REFRESH,

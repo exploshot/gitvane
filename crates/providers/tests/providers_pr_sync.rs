@@ -1557,8 +1557,45 @@ async fn test_oversized_response_rejected() {
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let err = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err();
-    assert!(err.to_string().contains("size limit"));
+    let message = err.to_string();
+    assert!(message.contains("size limit"));
+    assert!(message.contains(&format!("cap={MAX_RESPONSE_BYTES} bytes")));
+    assert!(message.contains(&format!("read={} bytes", MAX_RESPONSE_BYTES + 1)));
     transport.assert_exhausted(2);
+}
+
+const BODY_MARKER: &str = "secret-body-marker";
+
+async fn invalid_body_message(body: Vec<u8>) -> String {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let reply = HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body };
+    let transport =
+        ScriptedTransport::new(vec![repo_rest_response(42, "octocat/hello-world"), Ok(reply)]);
+    let adapter = test_adapter(scope, transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let message = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err().to_string();
+    transport.assert_exhausted(2);
+    message
+}
+
+#[tokio::test]
+async fn invalid_json_reports_category_position_and_length_without_body_content() {
+    let truncated = format!("{{\"data\":{{\"{BODY_MARKER}").into_bytes();
+    let syntax = format!("<html>{BODY_MARKER}</html>").into_bytes();
+    let cases =
+        [(Vec::new(), "category=eof"), (truncated, "category=eof"), (syntax, "category=syntax")];
+    assert!(!cases.is_empty());
+    for (body, category) in cases {
+        let length = body.len();
+        let message = invalid_body_message(body).await;
+        assert!(message.contains("not valid JSON"));
+        assert!(message.contains(category), "{message}");
+        assert!(message.contains("line="));
+        assert!(message.contains("column="));
+        assert!(message.contains(&format!("body_bytes={length}")), "{message}");
+        assert!(!message.contains(BODY_MARKER));
+    }
 }
 
 #[tokio::test]

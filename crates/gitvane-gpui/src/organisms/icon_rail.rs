@@ -104,6 +104,14 @@ pub fn icon_rail(
         IconName::House,
         selected(ShellEntryKind::Dashboard),
     ))
+    .when(repository_open, |rail| {
+        rail.child(item(
+            ShellPage::Workspace,
+            RAIL_REPOSITORY_ID,
+            IconName::Folder,
+            selected(ShellEntryKind::Repository),
+        ))
+    })
     .child(
         item(
             ShellPage::PullRequests,
@@ -113,21 +121,7 @@ pub fn icon_rail(
         )
         .tooltip(text_tooltip(copy::PR_RAIL_TOOLTIP)),
     )
-    .when(repository_open, |rail| {
-        rail.child(item(
-            ShellPage::Workspace,
-            RAIL_REPOSITORY_ID,
-            IconName::Folder,
-            selected(ShellEntryKind::Repository),
-        ))
-    })
     .child(item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents))
-    .child(item(
-        ShellPage::Settings,
-        RAIL_SETTINGS_ID,
-        IconName::Settings,
-        active == ShellPage::Settings,
-    ))
     .child(
         rail_item(RAIL_FEEDBACK_ID, IconName::MessageSquarePlus, false)
             .mt_auto()
@@ -135,5 +129,11 @@ pub fn icon_rail(
             .on_click(action_click(on_chrome, ChromeAction::OpenFeedback))
             .tooltip(text_tooltip(copy::FEEDBACK_RAIL_TOOLTIP)),
     )
+    .child(item(
+        ShellPage::Settings,
+        RAIL_SETTINGS_ID,
+        IconName::Settings,
+        active == ShellPage::Settings,
+    ))
     .child(account_menu(account_menu_open, accounts, on_chrome))
 }

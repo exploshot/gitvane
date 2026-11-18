@@ -303,7 +303,7 @@ fn aside(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) ->
                 .children(row.author.as_deref().map(author_chip))
                 .children(row.updated.clone().map(meta_text)),
         )
-        .children(pull_request_detail(&row.detail, true))
+        .children(pull_request_detail(&row.detail))
 }
 
 fn linked(

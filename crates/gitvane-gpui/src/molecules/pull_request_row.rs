@@ -5,7 +5,6 @@ use crate::atoms::{avatar, badge, meta_text};
 use crate::copy;
 use crate::element_ids::{pull_request_row_id, pull_request_row_selector};
 use crate::model::{PullRequestRowView, initials};
-use crate::molecules::pull_request_detail;
 use crate::theme;
 
 pub fn pull_request_row(
@@ -50,7 +49,6 @@ pub fn pull_request_row(
                 .children(row.updated.clone().map(meta_text))
                 .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone))),
         )
-        .children(pull_request_detail(&row.detail, false))
         .when(clickable, |body| body.cursor_pointer().on_click(on_click))
         .when(fixed, |body| body.h(px(theme::REPO_PR_ROW_HEIGHT_PX)).overflow_hidden())
 }

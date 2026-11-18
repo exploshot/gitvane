@@ -17,13 +17,11 @@ fn reviewers_line(reviewers: &[String]) -> SharedString {
     ))
 }
 
-pub fn pull_request_detail(detail: &PullRequestRowDetail, expanded: bool) -> Option<Div> {
+pub fn pull_request_detail(detail: &PullRequestRowDetail) -> Option<Div> {
     (detail != &PullRequestRowDetail::default()).then(|| {
         let description = detail.description.clone().map(|text| {
-            let line = div().text_xs().text_color(rgb(theme::palette().text_secondary)).child(text);
-            if expanded { line } else { line.truncate() }
+            div().text_xs().text_color(rgb(theme::palette().text_secondary)).child(text)
         });
-        let reviewers = detail.reviewers.as_deref().filter(|_| expanded);
         div()
             .flex()
             .flex_col()
@@ -47,14 +45,8 @@ pub fn pull_request_detail(detail: &PullRequestRowDetail, expanded: bool) -> Opt
                         )
                     })),
             )
-            .children(reviewers.map(|list| meta_text(reviewers_line(list))))
-            .children(
-                detail
-                    .decision
-                    .as_ref()
-                    .filter(|_| expanded)
-                    .map(|pill| badge(pill.label.clone(), pill.tone)),
-            )
+            .children(detail.reviewers.as_deref().map(|list| meta_text(reviewers_line(list))))
+            .children(detail.decision.as_ref().map(|pill| badge(pill.label.clone(), pill.tone)))
             .children(description)
     })
 }

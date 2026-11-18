@@ -14,17 +14,17 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    commit_issue_id, commit_overflow_id, commit_overflow_selector, commit_ref_chip_selector,
-    commit_row_id, commit_row_selector, commit_worktree_marker_id,
+    commit_issue_id, commit_overflow_id, commit_overflow_selector, commit_ref_chip_id,
+    commit_ref_chip_selector, commit_row_id, commit_row_selector, commit_worktree_marker_id,
 };
 use crate::model::times::relative_short;
 use crate::model::{
-    CommitDrag, CommitRowView, GraphColumn, GraphColumns, GraphHover, GraphRefView, ReorderReason,
-    drag_line,
+    CommitDrag, CommitRowView, GraphColumn, GraphColumns, GraphHover, GraphRefView, RefRowKind,
+    ReorderReason, drag_line,
 };
 use crate::molecules::{
-    DragPreview, DropHandler, IssueHover, IssueOpen, graph_cell, graph_row_states, issue_links,
-    popover_host,
+    BranchDropWiring, DragPreview, DropHandler, IssueHover, IssueOpen, branch_drag_source,
+    graph_cell, graph_row_states, issue_links, popover_host,
 };
 use crate::theme;
 
@@ -35,14 +35,25 @@ pub struct CommitRowHandlers {
     pub context: MouseDownHandler,
     pub focus: HoverHandler,
     pub reorder: DropHandler<CommitDrag>,
+    pub branch_drop: BranchDropWiring,
     pub issue: IssueOpen,
     pub issue_hover: IssueHover,
 }
 
-fn chip(sha: &str, row: &GraphRefView) -> Div {
+fn chip(sha: &str, row: &GraphRefView, branch_drop: &BranchDropWiring) -> Stateful<Div> {
     let selector = commit_ref_chip_selector(sha);
-    ref_chip(SharedString::from(row.chip_label()), row.tone, row.kind)
+    let element = ref_chip(SharedString::from(row.chip_label()), row.tone, row.kind)
         .debug_selector(move || selector)
+        .id(commit_ref_chip_id(sha, &row.id));
+    let Some(drop_id) = row.drop_id() else {
+        return element;
+    };
+    let element = if row.kind == RefRowKind::LocalBranch {
+        branch_drag_source(element, &drop_id, &row.chip_label())
+    } else {
+        element
+    };
+    branch_drop.target(element, &drop_id)
 }
 
 fn overflow_pill(sha: &str, hidden: usize) -> Div {
@@ -115,7 +126,11 @@ pub fn commit_row(
 ) -> Stateful<Div> {
     let CommitRowState { hover, selected, member, cursor, now, issue_binding, reorder } = state;
     let selector = commit_row_selector(&view.sha);
-    let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
+    let shown = view
+        .refs
+        .iter()
+        .take(theme::REF_CHIP_LIMIT)
+        .map(|row| chip(&view.sha, row, &handlers.branch_drop));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
     let refs = div()
         .flex()

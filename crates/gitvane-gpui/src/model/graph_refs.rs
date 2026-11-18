@@ -3,7 +3,7 @@ use std::path::Path;
 use shared_types::{BranchRef, RefKind, Worktree};
 
 use crate::copy;
-use crate::model::RefRowKind;
+use crate::model::{RefRowKind, local_branch_row_id, remote_branch_row_id};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +80,14 @@ impl GraphRefView {
             .map(|tree| tree.path.clone());
         if !current && self.worktree.is_some() {
             self.action = GraphRefAction::OpenWorktree;
+        }
+    }
+
+    pub fn drop_id(&self) -> Option<String> {
+        match self.kind {
+            RefRowKind::LocalBranch => Some(local_branch_row_id(&self.id)),
+            RefRowKind::RemoteBranch => Some(remote_branch_row_id(&self.id)),
+            _ => None,
         }
     }
 

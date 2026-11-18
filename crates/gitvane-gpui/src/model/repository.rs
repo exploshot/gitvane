@@ -30,6 +30,20 @@ pub struct BranchDrag {
     pub id: String,
 }
 
+#[derive(Debug, Clone)]
+pub enum DropPlan {
+    Integrate { source: String, target: String },
+    Menu(Box<ContextTarget>),
+}
+
+pub fn local_branch_row_id(full_name: &str) -> String {
+    format!("{BRANCH_ID_PREFIX}{full_name}")
+}
+
+pub fn remote_branch_row_id(full_name: &str) -> String {
+    format!("{REMOTE_ID_PREFIX}{full_name}")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefRowKind {
     LocalBranch,
@@ -281,10 +295,10 @@ impl RepositoryData {
     }
 
     pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {
-        let name = id.strip_prefix(BRANCH_ID_PREFIX)?;
-        self.branches
-            .iter()
-            .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == name)
+        let full_name = id.strip_prefix(BRANCH_ID_PREFIX)?;
+        self.branches.iter().find(|branch| {
+            matches!(branch.kind, RefKind::LocalBranch) && branch.full_name == full_name
+        })
     }
 
     pub fn names_ref(&self, id: &str) -> bool {
@@ -431,15 +445,40 @@ impl RepositoryData {
         self.stash_entry(id).cloned().map(ContextTarget::Stash)
     }
 
-    pub fn neither_current_pair(
+    fn drag_branch_id(&self, id: &str) -> Option<String> {
+        let Some((_, worktree)) = self.worktree_entry(id) else {
+            return Some(id.to_owned());
+        };
+        let name = worktree.branch_name.as_deref()?;
+        self.branches
+            .iter()
+            .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == name)
+            .map(|branch| local_branch_row_id(&branch.full_name))
+    }
+
+    pub fn resolve_drop(
         &self,
         source_id: &str,
         target_id: &str,
-    ) -> Option<(String, String)> {
-        let source = self.local_branch(source_id)?;
-        let target = self.local_branch(target_id)?;
-        (!source.is_head && !target.is_head && source.full_name != target.full_name)
-            .then(|| (source.full_name.clone(), target.full_name.clone()))
+        busy: bool,
+    ) -> std::result::Result<DropPlan, &'static str> {
+        if busy {
+            return Err(copy::REFUSAL_DROP_BUSY);
+        }
+        let source_id = self.drag_branch_id(source_id).ok_or(copy::REFUSAL_DROP_NO_BRANCH)?;
+        if let (Some(source), Some(target)) =
+            (self.local_branch(&source_id), self.local_branch(target_id))
+        {
+            if source.full_name == target.full_name {
+                return Err(copy::REFUSAL_DROP_SAME_BRANCH);
+            }
+            return Ok(DropPlan::Integrate {
+                source: source.full_name.clone(),
+                target: target.full_name.clone(),
+            });
+        }
+        self.drop_menu_target(&source_id, target_id, busy)
+            .map(|target| DropPlan::Menu(Box::new(target)))
     }
 
     pub fn drop_menu_target(

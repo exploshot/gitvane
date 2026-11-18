@@ -19,10 +19,10 @@ use crate::model::{
     GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
-    ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
-    HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers, UncommittedRowState,
-    commit_hovercard, commit_row, empty_state, graph_column_header, hovercard_host,
-    issue_hovercard, ref_menu_row, searched_empty_state, uncommitted_row,
+    BranchDropWiring, ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState,
+    ContextRequest, HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers,
+    UncommittedRowState, commit_hovercard, commit_row, empty_state, graph_column_header,
+    hovercard_host, issue_hovercard, ref_menu_row, searched_empty_state, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -86,6 +86,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_act: &'a RefAct,
     pub on_focus: &'a CommitFocus,
     pub on_reorder: &'a CommitReorder,
+    pub branch_drop: &'a BranchDropWiring,
 }
 
 fn ref_menu(
@@ -184,6 +185,7 @@ fn commit_item(
             }),
             context: Box::new(move |event, _, cx| request(&context_sha, event.position, cx)),
             reorder: Box::new(move |drag, _, cx| reorder(&drag.sha, &target_sha, cx)),
+            branch_drop: handlers.branch_drop.clone(),
             issue: Rc::clone(handlers.on_issue),
             issue_hover: Rc::clone(handlers.on_issue_hover),
         },

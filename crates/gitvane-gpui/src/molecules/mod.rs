@@ -131,9 +131,9 @@ pub use rebase_step_row::{
     DragPreview, DropHandler, RebaseStepHandlers, rebase_preview_row, rebase_step_row,
 };
 pub use ref_group_rows::{
-    STASH_ROW_GROUP, branch_drag_source, branch_drop_target, group_heading, ref_folder_row,
-    remote_fetch_button, stash_drop_confirm, stash_row_actions, stash_row_button,
-    subtree_pull_button,
+    BranchDropHandler, BranchDropValidator, BranchDropWiring, STASH_ROW_GROUP, branch_drag_source,
+    group_heading, ref_folder_row, remote_fetch_button, stash_drop_confirm, stash_row_actions,
+    stash_row_button, subtree_pull_button,
 };
 pub use ref_menu_row::{ref_menu_row, ref_menu_title};
 pub use ref_row::{ref_row, ref_row_highlighted};

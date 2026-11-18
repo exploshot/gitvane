@@ -8,6 +8,7 @@ use crate::model::{AmendState, Notice};
 
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
 const IDENTITY_NOTICE_GROUP: &str = "composer-identity";
+pub(super) const MESSAGE_INSIGHTS_NOTICE_GROUP: &str = "composer-message-insights";
 
 pub(super) struct NoticedComposer {
     amend: AmendState,
@@ -25,8 +26,13 @@ impl RepositoryView {
 
     pub(super) fn dismiss_notices_on_release(&self, cx: &mut Context<Self>) {
         let messages = self.messages.clone();
-        let groups = [AMEND_NOTICE_GROUP, IDENTITY_NOTICE_GROUP, COUPLING_MESSAGE_GROUP]
-            .map(|group| self.notice_group(group));
+        let groups = [
+            AMEND_NOTICE_GROUP,
+            IDENTITY_NOTICE_GROUP,
+            COUPLING_MESSAGE_GROUP,
+            MESSAGE_INSIGHTS_NOTICE_GROUP,
+        ]
+        .map(|group| self.notice_group(group));
         cx.on_release(move |_, cx| {
             messages.update(cx, |messages, cx| {
                 for group in &groups {

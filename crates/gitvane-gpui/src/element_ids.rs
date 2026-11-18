@@ -622,6 +622,10 @@ pub fn graph_ref_action_id(full_name: &str) -> SharedString {
     SharedString::from(graph_ref_action_selector(full_name))
 }
 
+pub fn commit_ref_chip_id(sha: &str, ref_id: &str) -> SharedString {
+    SharedString::from(format!("{COMMIT_REF_CHIP_PREFIX}{sha}-{ref_id}"))
+}
+
 pub fn commit_ref_chip_selector(sha: &str) -> String {
     format!("{COMMIT_REF_CHIP_PREFIX}{sha}")
 }

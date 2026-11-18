@@ -71,8 +71,24 @@ pub const IDENTITY_LOAD_FAILED: &str = "Could not read the commit identity";
 pub const JOB_LOADING_IDENTITY: &str = "Loading commit identity";
 pub const JOB_LOADING_MESSAGE_INSIGHTS: &str = "Reading commit message conventions";
 pub const MESSAGE_INSIGHTS_FAILED: &str = "Could not read the commit message conventions";
+pub const MESSAGE_INSIGHTS_UNAVAILABLE: &str =
+    "Commit-message guidance is unavailable for this repository.";
+pub const MESSAGE_SUBJECT_TOO_LONG_GENERIC: &str =
+    "Subject exceeds this repository’s length guideline.";
+pub const MESSAGE_EXPECTED_CONVENTIONAL: &str =
+    "This repository usually uses conventional commit subjects.";
+pub const MESSAGE_EXPECTED_TICKET_PREFIX: &str =
+    "This repository usually starts subjects with a ticket key.";
+pub const MESSAGE_EXPECTED_TICKET_SUFFIX: &str =
+    "This repository usually ends subjects with a ticket key.";
+const MESSAGE_SUBJECT_LIMIT_LEAD: &str = "Subject exceeds this repository’s ";
+const MESSAGE_SUBJECT_LIMIT_TAIL: &str = "-character guideline.";
 pub const COMPOSER_SUGGESTION_APPLY: &str = "Apply";
 const COMPOSER_SUGGESTION_LEAD: &str = "Suggested prefix: ";
+
+pub fn message_subject_too_long(limit: usize) -> String {
+    format!("{MESSAGE_SUBJECT_LIMIT_LEAD}{limit}{MESSAGE_SUBJECT_LIMIT_TAIL}")
+}
 
 pub fn composer_suggestion_line(prefix: &str) -> String {
     format!("{COMPOSER_SUGGESTION_LEAD}{prefix}")

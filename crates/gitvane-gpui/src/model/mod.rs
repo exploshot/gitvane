@@ -116,7 +116,7 @@ pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use compare_form::{CompareField, CompareForm};
 pub use composer::{
     AmendState, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
-    commit_prefix,
+    commit_prefix, message_notices,
 };
 pub use conflicts::{
     ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
@@ -256,11 +256,12 @@ pub use remote_workers::{
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
 pub use repository::{
-    BranchDrag, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind,
-    RefRowView, RefSection, RefSectionKind, RepositoryData, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, SectionStates, StashDropStep, StashRowAction, StickySection,
-    WatchStartEffect, mutation_unavailable_reason, sidebar_sections, stash_index, sticky_section,
-    unavailable_line, unavailable_reason, watch_start_effect,
+    BranchDrag, DropPlan, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup,
+    RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, SectionStates, StashDropStep, StashRowAction,
+    StickySection, WatchStartEffect, local_branch_row_id, mutation_unavailable_reason,
+    remote_branch_row_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
+    unavailable_reason, watch_start_effect,
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

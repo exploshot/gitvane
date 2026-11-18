@@ -31,6 +31,8 @@ pub const REFUSAL_ACTION_UNSUPPORTED: &str = "That action does not apply to the 
 
 pub const JOB_LOADING_SESSIONS: &str = "Loading integration sessions";
 pub const JOB_LOADING_MOVED_COMMITS: &str = "Loading integration commits";
+pub const JOB_LOADING_INTEGRATION_SETTINGS: &str = "Loading integration settings";
+pub const INTEGRATION_SETTINGS_FAILED: &str = "Could not read the integration settings";
 pub const JOB_PREVIEWING_INTEGRATION: &str = "Previewing integration";
 pub const JOB_INTEGRATING: &str = "Integrating branches";
 pub const JOB_MERGING: &str = "Merging";

@@ -70,8 +70,8 @@ use crate::model::{
     StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
     WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
     WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
-    commit_prefix, remote_host_label, reorder_block, row_scroll_offset_px, short_oid,
-    sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
+    commit_prefix, message_notices, remote_host_label, reorder_block, row_scroll_offset_px,
+    short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
     worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
@@ -144,7 +144,7 @@ mod worktree_inspection;
 mod write_queue;
 
 use self::write_queue::WriteQueue;
-use amend_notices::NoticedComposer;
+use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
 
 enum RepositoryState {
     Loading,
@@ -2199,8 +2199,22 @@ impl RepositoryView {
         match outcome {
             Ok(insights) => {
                 self.commit_prefix = commit_prefix(&insights);
+                self.sync_notices(
+                    MESSAGE_INSIGHTS_NOTICE_GROUP,
+                    MessageKind::MessageInsightsNotice,
+                    &message_notices(&insights),
+                    cx,
+                );
             }
-            Err(error) => self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx),
+            Err(error) => {
+                self.sync_notices(
+                    MESSAGE_INSIGHTS_NOTICE_GROUP,
+                    MessageKind::MessageInsightsNotice,
+                    &[],
+                    cx,
+                );
+                self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx);
+            }
         }
         cx.notify();
     }
@@ -4330,6 +4344,7 @@ impl RepositoryView {
         } else {
             None
         };
+        let branch_drop = self.branch_drop_wiring(&entity);
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -4371,6 +4386,7 @@ impl RepositoryView {
                 on_act: &on_ref_act,
                 on_focus: &on_commit_focus,
                 on_reorder: &on_commit_reorder,
+                branch_drop: &branch_drop,
             },
         );
         let rows = commit_rows_scope(history, &self.rows_focus)
@@ -4517,7 +4533,7 @@ impl RepositoryView {
             fetch_all: handlers.fetch_all,
             open_menu: handlers.open_menu,
             section_action: handlers.section_action,
-            drop_branch: handlers.drop_branch,
+            branch_drop: handlers.branch_drop,
         };
         let chip = HeadChip::of(data, self.working.change_count());
         let name = self.path.file_name().map(|name| name.to_string_lossy());

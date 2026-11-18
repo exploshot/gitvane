@@ -449,6 +449,8 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updatedAt").into());
     }
+    let created_at = facts.created_at;
+    let mergeability = PullRequestMergeability::from_conflict(facts.has_conflict);
     Ok(PullRequestSyncItem {
         full_database_id,
         number,
@@ -492,8 +494,8 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
                 None | Some(Value::Null) => None,
                 Some(_) => return Err(wire::rejected("stackEntry").into()),
             },
-            created_at: facts.created_at,
-            mergeability: PullRequestMergeability::from_conflict(facts.has_conflict),
+            created_at,
+            mergeability,
         },
     })
 }

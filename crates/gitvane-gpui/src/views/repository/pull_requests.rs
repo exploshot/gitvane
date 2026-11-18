@@ -16,9 +16,9 @@ use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardMove, EscapeStep, PullRequestBarAction, PullRequestKey, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ci_unavailable_line,
-    escape_step, sync_outcome,
+    CardMove, EscapeStep, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    RepositorySettingsTab, RepositorySubview, ci_unavailable_line, escape_step, sync_outcome,
 };
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
@@ -26,6 +26,7 @@ use crate::organisms::{
     repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
+use crate::views::{pull_request_command_work, spawn_pull_request_command};
 
 fn ci_job_outcome(insights: &CiInsights) -> JobOutcome {
     match insights {
@@ -445,17 +446,50 @@ impl RepositoryView {
     }
 
     fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
-        match action {
-            PullRequestBarAction::OpenReview(target) => {
+        let Some(row) = self.repository_pull_requests.selected_row().cloned() else {
+            return;
+        };
+        let local_open = true;
+        match self.repository_pull_requests.bar_mut().apply(action, &row, local_open) {
+            PullRequestBarEffect::None => {}
+            PullRequestBarEffect::OpenReview(target) => {
                 cx.emit(RepositoryEvent::OpenReview(target))
             }
-            PullRequestBarAction::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
-            PullRequestBarAction::SetOverflow(open) => {
-                self.repository_pull_requests.set_overflow(open)
+            PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
+            PullRequestBarEffect::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
-            PullRequestBarAction::Copy(text) => {
-                self.repository_pull_requests.set_overflow(false);
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
+            PullRequestBarEffect::Refused(reason) => self.messages.update(cx, |messages, cx| {
+                messages.push_severity(MessageSeverity::Warning, reason, None, None, cx)
+            }),
+            PullRequestBarEffect::Failed(error) => self.messages.update(cx, |messages, cx| {
+                messages.push_error(copy::PR_ACTION_FAILED_TO_START, &error, cx)
+            }),
+        }
+        cx.notify();
+    }
+
+    fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
+        match pull_request_command_work(&self.runtime, Some(&self.path), command.clone()) {
+            Ok(work) => spawn_pull_request_command(
+                &command,
+                work,
+                self.jobs.clone(),
+                self.messages.clone(),
+                |view: &mut Self, succeeded, cx| {
+                    view.repository_pull_requests.bar_mut().finish();
+                    if succeeded {
+                        view.load_repository_pull_requests(true, cx);
+                    }
+                },
+                cx,
+            ),
+            Err(error) => {
+                self.repository_pull_requests.bar_mut().finish();
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_error(command.failure_summary(), &error, cx)
+                });
             }
         }
     }
@@ -469,7 +503,8 @@ impl RepositoryView {
                     row,
                     ci: model.ci(),
                     preview: preview.as_ref(),
-                    overflow_open: model.overflow_open(),
+                    bar: model.bar().view(true),
+                    confirmation: model.bar().confirmation(row),
                 },
                 &self.pull_requests_handler(cx),
             ),

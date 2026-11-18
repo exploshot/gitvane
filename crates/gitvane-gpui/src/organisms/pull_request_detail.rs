@@ -1,27 +1,33 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, SharedString, deferred, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, SurfaceVariant, avatar, badge, caps_title, meta_text, muted_text, surface,
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_ASIDE_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID,
-    REPO_PR_DETAIL_SCROLL_ID,
+    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR,
+    REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
 };
 use crate::model::{
-    CiInsightsBody, PreviewPanelView, PullRequestRowView, RepositoryPullRequestsAction, initials,
-    state_pill,
+    CiInsightsBody, ManagementConfirmation, PreviewPanelView, PullRequestBarAction,
+    PullRequestBarView, PullRequestRowView, RepositoryPullRequestsAction, initials, state_pill,
 };
 use crate::molecules::{empty_state, pull_request_action_bar};
-use crate::organisms::{RepositoryPullRequestsHandler, ci_insights_panel, pr_preview_panel};
+use crate::organisms::{
+    RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, modal_frame,
+    pr_preview_panel,
+};
 use crate::theme;
 
 pub struct PullRequestDetail<'a> {
     pub row: &'a PullRequestRowView,
     pub ci: Option<&'a CiInsightsBody>,
     pub preview: Option<&'a PreviewPanelView>,
-    pub overflow_open: bool,
+    pub bar: PullRequestBarView,
+    pub confirmation: Option<ManagementConfirmation>,
 }
 
 fn section(title: &'static str, body: impl IntoElement) -> Div {
@@ -162,7 +168,7 @@ pub fn pull_request_detail(
                 .children(person_row(row))
                 .child(pull_request_action_bar(
                     row,
-                    detail.overflow_open,
+                    &detail.bar,
                     RepositoryPullRequestsAction::Bar,
                     on_action,
                 )),
@@ -181,7 +187,30 @@ pub fn pull_request_detail(
                 .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
                 .children(detail.preview.map(|preview| pr_preview_panel(preview, on_action))),
         )
+        .children(detail.confirmation.as_ref().map(|text| action_confirmation(text, on_action)))
         .into_any_element()
+}
+
+fn action_confirmation(
+    text: &ManagementConfirmation,
+    on_action: &RepositoryPullRequestsHandler,
+) -> AnyElement {
+    let confirm = Rc::clone(on_action);
+    let cancel = Rc::clone(on_action);
+    let panel = discard_confirmation(
+        PR_ACTION_CONFIRMATION,
+        text.title,
+        &text.subject,
+        text.warning,
+        text.confirm,
+        Box::new(move |_, _, cx| {
+            confirm(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Confirm), cx)
+        }),
+        Box::new(move |_, _, cx| {
+            cancel(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Cancel), cx)
+        }),
+    );
+    deferred(modal_frame(panel)).with_priority(1).into_any_element()
 }
 
 pub fn pull_request_detail_empty() -> AnyElement {

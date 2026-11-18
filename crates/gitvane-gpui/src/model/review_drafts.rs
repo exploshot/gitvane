@@ -1,6 +1,8 @@
 use shared_errors::Result;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
-use shared_types::review_draft_ipc::{AnchorStateDto, ReviewDraftDto, ReviewDraftVerdictDto};
+use shared_types::review_draft_ipc::{
+    AnchorStateDto, ReviewDraftDto, ReviewDraftStateDto, ReviewDraftVerdictDto,
+};
 
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
@@ -44,10 +46,47 @@ pub enum DraftCommentEdit {
 #[derive(Debug, Clone)]
 pub struct DraftSave {
     pub binding: DraftBinding,
-    pub draft: Option<ReviewDraftDto>,
     pub base_oid: Option<String>,
     pub head_oid: String,
     pub edit: DraftCommentEdit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftRecovery {
+    Unconfirmed,
+    Interrupted,
+    HeadMoved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftRecoveryAction {
+    Reconcile,
+    Confirm,
+    Reopen,
+    Discard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingControls {
+    pub recovery: Option<DraftRecovery>,
+    pub discard_armed: bool,
+    pub busy: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct DraftRecoveryRequest {
+    pub binding: DraftBinding,
+    pub review_draft_id: String,
+    pub action: DraftRecoveryAction,
+    pub repository: ProviderRepository,
+    pub number: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum SubmitRoute {
+    Plain,
+    Draft(DraftSubmit),
+    Refused(&'static str),
 }
 
 #[derive(Debug, Clone)]
@@ -113,15 +152,24 @@ pub struct ReviewDrafts {
     draft: Option<ReviewDraftDto>,
     composer: Option<DraftComposer>,
     busy: bool,
+    loading: bool,
+    reload_pending: bool,
+    discard_armed: bool,
 }
 
 impl ReviewDrafts {
-    pub fn begin_load(&mut self) -> u64 {
+    pub fn begin_load(&mut self) -> Option<u64> {
+        if self.busy {
+            self.reload_pending = true;
+            return None;
+        }
+        self.reload_pending = false;
         self.generation += 1;
+        self.loading = true;
         if self.phase != DraftPhase::Ready {
             self.phase = DraftPhase::Loading;
         }
-        self.generation
+        Some(self.generation)
     }
 
     pub fn admits(&self, generation: u64) -> bool {
@@ -132,6 +180,7 @@ impl ReviewDrafts {
         if !self.admits(generation) {
             return;
         }
+        self.loading = false;
         self.phase =
             if snapshot.binding.is_some() { DraftPhase::Ready } else { DraftPhase::Unlinked };
         self.binding = snapshot.binding;
@@ -141,6 +190,7 @@ impl ReviewDrafts {
     pub fn fail(&mut self, generation: u64) -> bool {
         let admitted = self.admits(generation);
         if admitted {
+            self.loading = false;
             self.phase = DraftPhase::Failed;
         }
         admitted
@@ -167,7 +217,73 @@ impl ReviewDrafts {
     }
 
     pub fn can_comment(&self) -> bool {
-        self.phase == DraftPhase::Ready && !self.busy
+        self.phase == DraftPhase::Ready
+            && !self.busy
+            && self.draft.as_ref().is_none_or(|draft| draft.state == ReviewDraftStateDto::Drafting)
+    }
+
+    fn start_mutation(&mut self) {
+        self.busy = true;
+        self.discard_armed = false;
+        if self.loading {
+            self.loading = false;
+            self.reload_pending = true;
+        }
+        self.generation += 1;
+    }
+
+    pub fn take_reload(&mut self) -> bool {
+        !self.busy && std::mem::take(&mut self.reload_pending)
+    }
+
+    pub fn finish_operation(&mut self) {
+        self.busy = false;
+        self.reload_pending = true;
+    }
+
+    pub fn recovery(&self, head: Option<&str>) -> Option<DraftRecovery> {
+        if self.phase != DraftPhase::Ready {
+            return None;
+        }
+        let draft = self.draft.as_ref()?;
+        match draft.state {
+            ReviewDraftStateDto::Unconfirmed => Some(DraftRecovery::Unconfirmed),
+            ReviewDraftStateDto::Submitting if !self.busy => Some(DraftRecovery::Interrupted),
+            ReviewDraftStateDto::Drafting
+                if !draft.comments.is_empty()
+                    && head.is_some_and(|head| head != draft.head_oid) =>
+            {
+                Some(DraftRecovery::HeadMoved)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn controls(&self, head: Option<&str>) -> PendingControls {
+        PendingControls {
+            recovery: self.recovery(head),
+            discard_armed: self.discard_armed,
+            busy: self.busy,
+        }
+    }
+
+    pub fn begin_recovery(
+        &mut self,
+        action: DraftRecoveryAction,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> Option<DraftRecoveryRequest> {
+        if self.busy || self.phase != DraftPhase::Ready || self.composer.is_some() {
+            return None;
+        }
+        if action == DraftRecoveryAction::Discard && !self.discard_armed {
+            self.discard_armed = true;
+            return None;
+        }
+        let review_draft_id = self.draft.as_ref()?.id.clone();
+        let binding = self.binding.clone()?;
+        self.start_mutation();
+        Some(DraftRecoveryRequest { binding, review_draft_id, action, repository, number })
     }
 
     pub fn compose(&mut self, target: CommentTarget) {
@@ -209,6 +325,9 @@ impl ReviewDrafts {
     }
 
     pub fn begin_save(&mut self, base_oid: Option<String>, head_oid: String) -> Option<DraftSave> {
+        if !self.can_comment() {
+            return None;
+        }
         let binding = self.binding.clone()?;
         let composer = self.composer.as_mut()?;
         if composer.saving || composer.block().is_some() {
@@ -220,10 +339,12 @@ impl ReviewDrafts {
             ComposerSubject::New(target) => DraftCommentEdit::Add(target.clone(), body),
             ComposerSubject::Existing(id) => DraftCommentEdit::Replace { id: id.clone(), body },
         };
-        Some(DraftSave { binding, draft: self.draft.clone(), base_oid, head_oid, edit })
+        self.start_mutation();
+        Some(DraftSave { binding, base_oid, head_oid, edit })
     }
 
     pub fn finish_save(&mut self, outcome: Result<ReviewDraftDto>) -> Result<()> {
+        self.busy = false;
         if let Some(composer) = self.composer.as_mut() {
             composer.saving = false;
         }
@@ -238,7 +359,7 @@ impl ReviewDrafts {
             return None;
         }
         let id = self.draft.as_ref()?.comments.get(index)?.id.clone();
-        self.busy = true;
+        self.start_mutation();
         Some(id)
     }
 
@@ -252,14 +373,46 @@ impl ReviewDrafts {
     }
 
     pub fn begin_submit(
-        &self,
+        &mut self,
         request: &ProviderReviewSubmit,
         verdict: ReviewVerdict,
-    ) -> Option<DraftSubmit> {
-        let draft = self.draft.clone().filter(|draft| !draft.comments.is_empty())?;
-        Some(DraftSubmit {
-            binding: self.binding.clone()?,
-            draft,
+    ) -> SubmitRoute {
+        if self.busy {
+            return SubmitRoute::Refused(copy::REVIEW_DRAFT_BUSY);
+        }
+        let route = self.submit_route(request, verdict);
+        if !matches!(route, SubmitRoute::Refused(_)) {
+            self.start_mutation();
+        }
+        route
+    }
+
+    fn submit_route(&self, request: &ProviderReviewSubmit, verdict: ReviewVerdict) -> SubmitRoute {
+        match self.phase {
+            DraftPhase::Loading | DraftPhase::Failed => {
+                return SubmitRoute::Refused(copy::REVIEW_DRAFT_NOT_READY);
+            }
+            DraftPhase::Unlinked => return SubmitRoute::Plain,
+            DraftPhase::Ready => {}
+        }
+        let Some(draft) = self.draft.as_ref() else {
+            return SubmitRoute::Plain;
+        };
+        if draft.state != ReviewDraftStateDto::Drafting {
+            return SubmitRoute::Refused(copy::REVIEW_DRAFT_LOCKED);
+        }
+        if draft.comments.is_empty() {
+            return SubmitRoute::Plain;
+        }
+        if draft.head_oid != request.expected_head {
+            return SubmitRoute::Refused(copy::REVIEW_DRAFT_HEAD_MOVED);
+        }
+        let Some(binding) = self.binding.clone() else {
+            return SubmitRoute::Refused(copy::REVIEW_DRAFT_NOT_READY);
+        };
+        SubmitRoute::Draft(DraftSubmit {
+            binding,
+            draft: draft.clone(),
             repository: request.repository.clone(),
             number: request.number,
             verdict: verdict.draft_verdict(),

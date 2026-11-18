@@ -23,8 +23,8 @@ use crate::element_ids::{
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab,
-    ReviewVerdict,
+    DraftRecoveryAction, LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode,
+    ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, VerdictControl, changed_file_row, directory_row, dropdown_host, empty_state,
@@ -58,6 +58,7 @@ pub enum ReviewAction {
     CancelDraftComment,
     EditDraftComment(usize),
     DeleteDraftComment(usize),
+    RecoverDraft(DraftRecoveryAction),
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;

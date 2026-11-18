@@ -1816,6 +1816,7 @@ pub const REVIEW_SIDE_TAB_PENDING_ID: &str = "review-side-tab-pending";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
 const REVIEW_PENDING_EDIT_PREFIX: &str = "review-pending-edit-";
 const REVIEW_PENDING_DELETE_PREFIX: &str = "review-pending-delete-";
+const REVIEW_PENDING_RECOVERY_PREFIX: &str = "review-pending-recovery-";
 pub const REVIEW_THREADS_EMPTY_SELECTOR: &str = "review-threads-empty";
 pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
 const REVIEW_THREAD_PREFIX: &str = "review-thread-";
@@ -1831,6 +1832,10 @@ pub fn review_pending_edit_id(index: usize) -> SharedString {
 
 pub fn review_pending_delete_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_PENDING_DELETE_PREFIX}{index}"))
+}
+
+pub fn review_pending_recovery_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_PENDING_RECOVERY_PREFIX}{index}"))
 }
 
 pub fn review_check_id(index: usize) -> SharedString {

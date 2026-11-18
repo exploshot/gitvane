@@ -2,13 +2,17 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gitvane_core::cli_provider::require_draft_for_checkout_impl;
+use gitvane_core::cli_provider::{
+    recover_interrupted_submission_for_checkout_impl, require_draft_for_checkout_impl,
+};
 use gitvane_core::review_analysis::{
     admitted_linked_review_repository, resolve_review_pull_request_id,
     resolve_review_repository_record,
 };
 use gitvane_core::review_drafts::{
-    compute_anchor_context_hash_in_repository, delete_draft_comment_impl, load_review_draft_impl,
+    compute_anchor_context_hash_in_repository, confirm_review_draft_submission_impl,
+    delete_draft_comment_impl, discard_review_draft_impl, load_review_draft_impl,
+    reconcile_review_draft_submission_impl, reopen_unconfirmed_review_draft_impl,
     save_review_draft_impl, submit_review_draft_impl,
 };
 use gitvane_core::stack_journal::block_on;
@@ -16,7 +20,7 @@ use providers::contract::time::SystemClock;
 use shared_errors::{Error, Result};
 use shared_types::WorkspaceReview;
 use shared_types::review_draft_ipc::{
-    AnchorContextHashRequest, AnchorStateDto, DraftCommentDto, ReviewDraftDto,
+    AnchorContextHashRequest, AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftStateDto,
     ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftRequest,
 };
 use workspace_runtime::blocking::run_blocking;
@@ -24,7 +28,10 @@ use workspace_runtime::jobs::MutationInterruption;
 
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
-use crate::model::{DraftBinding, DraftCommentEdit, DraftSave, DraftSnapshot, DraftSubmit};
+use crate::model::{
+    DraftBinding, DraftCommentEdit, DraftRecoveryAction, DraftRecoveryRequest, DraftSave,
+    DraftSnapshot, DraftSubmit,
+};
 use crate::pull_requests::now_seconds;
 
 const ANCHOR_HASH_OPERATION: &str = "review_draft_anchor_hash";
@@ -35,6 +42,14 @@ fn refused(reason: &'static str) -> Error {
 
 fn require_current_head(draft_head: &str, head: &str) -> Result<()> {
     if draft_head == head { Ok(()) } else { Err(refused(copy::REVIEW_DRAFT_HEAD_MOVED)) }
+}
+
+fn require_editable(state: ReviewDraftStateDto) -> Result<()> {
+    if state == ReviewDraftStateDto::Drafting {
+        Ok(())
+    } else {
+        Err(refused(copy::REVIEW_DRAFT_LOCKED))
+    }
 }
 
 async fn anchored_comment(
@@ -77,10 +92,12 @@ async fn anchored_comment(
     })
 }
 
-async fn save_request(save: DraftSave) -> Result<SaveReviewDraftRequest> {
-    let DraftSave { binding, draft, base_oid, head_oid, edit } = save;
-    let mut request = match draft {
+async fn save_request(store: &store::SqlStore, save: DraftSave) -> Result<SaveReviewDraftRequest> {
+    let DraftSave { binding, base_oid, head_oid, edit } = save;
+    let persisted = load_review_draft_impl(store, &binding.pull_request_id).await?;
+    let mut request = match persisted {
         Some(draft) => {
+            require_editable(draft.state)?;
             require_current_head(&draft.head_oid, &head_oid)?;
             SaveReviewDraftRequest {
                 id: draft.id,
@@ -178,7 +195,7 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let request = save_request(save).await?;
+            let request = save_request(environment.store(), save).await?;
             save_review_draft_impl(environment.store(), request).await
         })
     }
@@ -217,6 +234,75 @@ impl RepositoryRuntime {
                             submit_review_draft_impl(&store, &*provider, &SystemClock, request)
                                 .await?;
                         Ok(receipt.confirmed)
+                    })
+                })
+                .await
+        })
+    }
+
+    pub fn recover_review_draft(
+        &self,
+        request: DraftRecoveryRequest,
+    ) -> RuntimeFuture<Option<String>> {
+        let providers = self.providers();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let DraftRecoveryRequest { binding, review_draft_id, action, repository, number } =
+                request;
+            let store = Arc::clone(environment.store());
+            let provider = Arc::clone(environment.provider());
+            let path = PathBuf::from(binding.repo_path);
+            let common = session.stack_identity(&path)?;
+            session
+                .stack_mutation(path, MutationInterruption::Unsupported, move |_, _| {
+                    block_on(async {
+                        recover_interrupted_submission_for_checkout_impl(
+                            &store,
+                            &common,
+                            &review_draft_id,
+                            &SystemClock,
+                        )
+                        .await?;
+                        match action {
+                            DraftRecoveryAction::Confirm => {
+                                confirm_review_draft_submission_impl(
+                                    &store,
+                                    review_draft_id,
+                                    &SystemClock,
+                                )
+                                .await?;
+                                Ok(None)
+                            }
+                            DraftRecoveryAction::Reopen => {
+                                reopen_unconfirmed_review_draft_impl(
+                                    &store,
+                                    review_draft_id,
+                                    &SystemClock,
+                                )
+                                .await?;
+                                Ok(None)
+                            }
+                            DraftRecoveryAction::Discard => {
+                                discard_review_draft_impl(&store, review_draft_id, &SystemClock)
+                                    .await?;
+                                Ok(None)
+                            }
+                            DraftRecoveryAction::Reconcile => {
+                                let outcome = reconcile_review_draft_submission_impl(
+                                    &store,
+                                    &*provider,
+                                    &SystemClock,
+                                    SubmitReviewDraftRequest {
+                                        review_draft_id,
+                                        repository,
+                                        number,
+                                    },
+                                )
+                                .await?;
+                                Ok(Some(outcome.detail))
+                            }
+                        }
                     })
                 })
                 .await

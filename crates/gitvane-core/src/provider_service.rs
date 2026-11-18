@@ -1345,7 +1345,7 @@ impl ProviderService {
     }
 }
 
-pub async fn submit_review_to_provider(
+pub(crate) async fn submit_review_to_provider(
     state: &ProviderService,
     repository: ProviderRepository,
     submission: ReviewSubmission,
@@ -1373,7 +1373,7 @@ pub async fn pull_request_action_on_provider(
     .await
 }
 
-pub async fn reconcile_review_with_provider(
+pub(crate) async fn reconcile_review_with_provider(
     state: &ProviderService,
     repository: ProviderRepository,
     submission: ReviewSubmission,
@@ -1390,7 +1390,7 @@ pub async fn reconcile_review_with_provider(
     .await
 }
 
-pub async fn server_clock_seconds_from_provider(
+pub(crate) async fn server_clock_seconds_from_provider(
     state: &ProviderService,
     repository: ProviderRepository,
 ) -> Result<Option<i64>, Error> {

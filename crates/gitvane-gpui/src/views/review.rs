@@ -16,9 +16,9 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::LineAnchor;
 use crate::model::{
-    AnalysisState, CanvasBounds, ConstellationSession, DiffLayout, ProviderReviewModel, Rect,
-    ReviewDrafts, ReviewMode, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
-    is_browsable,
+    AnalysisState, CanvasBounds, ConstellationSession, DiffLayout, DraftRecoveryAction,
+    ProviderReviewModel, Rect, ReviewDrafts, ReviewMode, ReviewTarget, ReviewVerdict, SplitDrag,
+    SplitLayout, SplitSide, SubmitRoute, is_browsable,
 };
 use crate::molecules::{GapAction, VerdictControl};
 use crate::organisms::{
@@ -183,8 +183,16 @@ impl ReviewView {
         cx.notify();
     }
 
+    fn reload_drafts_if_pending(&mut self, cx: &mut Context<Self>) {
+        if self.drafts.take_reload() {
+            self.load_drafts(cx);
+        }
+    }
+
     fn load_drafts(&mut self, cx: &mut Context<Self>) {
-        let generation = self.drafts.begin_load();
+        let Some(generation) = self.drafts.begin_load() else {
+            return;
+        };
         let loading = self.runtime.load_review_drafts(self.model.target().workspace_review());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -194,7 +202,10 @@ impl ReviewView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
-                        Ok(snapshot) => view.drafts.apply(generation, snapshot),
+                        Ok(snapshot) => {
+                            view.drafts.apply(generation, snapshot);
+                            view.draft_summary_optional();
+                        }
                         Err(error) => {
                             if view.drafts.fail(generation) {
                                 view.report(copy::REVIEW_DRAFTS_LOAD_FAILED, &error, cx);
@@ -213,7 +224,6 @@ impl ReviewView {
         if let Some(target) = self.model.diff().comment_target(anchor) {
             self.drafts.compose(target);
             self.model.form_mut().close();
-            self.submit_focus.focus(cx);
         }
         cx.notify();
     }
@@ -236,6 +246,8 @@ impl ReviewView {
                     if let Err(error) = view.drafts.finish_save(outcome) {
                         view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
                     }
+                    view.draft_summary_optional();
+                    view.reload_drafts_if_pending(cx);
                     cx.notify();
                 });
             }
@@ -258,6 +270,8 @@ impl ReviewView {
                     if let Err(error) = view.drafts.finish_delete(&id, outcome) {
                         view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
                     }
+                    view.draft_summary_optional();
+                    view.reload_drafts_if_pending(cx);
                     cx.notify();
                 });
             }
@@ -265,10 +279,44 @@ impl ReviewView {
         .detach();
     }
 
-    fn edit_draft_comment(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn edit_draft_comment(&mut self, index: usize) {
         self.drafts.edit(index);
         self.model.form_mut().close();
-        self.submit_focus.focus(cx);
+    }
+
+    fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
+        let target = self.model.target();
+        let Some(request) = self.drafts.begin_recovery(action, target.repository(), target.number)
+        else {
+            return;
+        };
+        let recovering = self.runtime.recover_review_draft(request);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_RECOVERING_REVIEW_DRAFT, recovering, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.drafts.finish_operation();
+                    match outcome {
+                        Ok(Some(detail)) => view.messages.update(cx, |messages, cx| {
+                            messages.push_lines(
+                                MessageSeverity::Info,
+                                copy::REVIEW_DRAFT_RECONCILED,
+                                &[detail],
+                                cx,
+                            )
+                        }),
+                        Ok(None) => {}
+                        Err(error) => view.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
+                    }
+                    view.reload_drafts_if_pending(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn draft_summary_optional(&mut self) {
@@ -547,10 +595,16 @@ impl ReviewView {
             return;
         };
         let submitting: RuntimeFuture<bool> = match self.drafts.begin_submit(&request, verdict) {
-            Some(plan) => self.runtime.submit_review_draft(plan),
-            None => {
+            SubmitRoute::Draft(plan) => self.runtime.submit_review_draft(plan),
+            SubmitRoute::Plain => {
                 let plain = self.runtime.submit_provider_review(request);
                 Box::pin(async move { plain.await.map(|receipt| receipt.confirmed) })
+            }
+            SubmitRoute::Refused(reason) => {
+                self.model.form_mut().finish_submit(false);
+                let error = Error::Validation { reason: reason.to_owned() };
+                self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                return;
             }
         };
         let messages = self.messages.clone();
@@ -569,10 +623,14 @@ impl ReviewView {
                 });
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    view.drafts.finish_operation();
                     view.model.form_mut().finish_submit(outcome.is_ok());
                     match outcome {
                         Ok(()) => view.load(cx),
-                        Err(error) => view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
+                        Err(error) => {
+                            view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                            view.reload_drafts_if_pending(cx);
+                        }
                     }
                     cx.notify();
                 });
@@ -742,8 +800,9 @@ impl ReviewView {
             ReviewAction::OpenCheck(index) => self.open_check(index, cx),
             ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
             ReviewAction::CancelDraftComment => self.drafts.close_composer(),
-            ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index, cx),
+            ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
+            ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
         }
         cx.notify();
     }
@@ -860,6 +919,7 @@ impl Render for ReviewView {
             )
         });
         let pending_rows = self.drafts.rows();
+        let pending_controls = self.drafts.controls(self.current_head().as_deref());
         let canvas_size = self.canvas_bounds.get();
         self.constellation.settle((canvas_size.width, canvas_size.height));
         let on_canvas: CanvasHandler = {
@@ -935,6 +995,7 @@ impl Render for ReviewView {
                     checks_unavailable: self.model.checks_unavailable(),
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),
+                    pending_controls,
                 },
             },
             diff,

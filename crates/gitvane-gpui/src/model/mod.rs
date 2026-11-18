@@ -343,8 +343,9 @@ pub use repository_settings::{
 };
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
 pub use review_drafts::{
-    DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftSave, DraftSnapshot,
-    DraftSubmit, PendingRow, ReviewDrafts,
+    DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery, DraftRecoveryAction,
+    DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit, PendingControls, PendingRow,
+    ReviewDrafts, SubmitRoute,
 };
 pub use review_marks::{ReviewMarks, ReviewMarksSnapshot};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};

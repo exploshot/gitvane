@@ -1,5 +1,6 @@
 pub const JOB_LOADING_REVIEW_DRAFTS: &str = "Loading pending review comments";
 pub const JOB_SAVING_REVIEW_DRAFT: &str = "Saving pending review comment";
+pub const JOB_RECOVERING_REVIEW_DRAFT: &str = "Updating pending review comments";
 pub const JOB_DELETING_REVIEW_DRAFT: &str = "Deleting pending review comment";
 pub const REVIEW_DRAFTS_LOAD_FAILED: &str = "Could not load the pending review comments";
 pub const REVIEW_DRAFT_SAVE_FAILED: &str = "Could not save the pending review comment";
@@ -27,3 +28,21 @@ pub const REVIEW_DRAFT_COMPOSER_EDIT: &str = "Edit the pending comment";
 pub fn review_pending_location(path: &str, line: i32) -> String {
     format!("{path}:{line}")
 }
+pub const REVIEW_DRAFT_RECONCILED: &str = "Checked the submission with the provider";
+pub const REVIEW_DRAFT_RECOVERY_FAILED: &str = "Could not update the pending review comments";
+pub const REVIEW_DRAFT_LOCKED: &str =
+    "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
+pub const REVIEW_DRAFT_BUSY: &str = "Wait for the pending comment update to finish";
+pub const REVIEW_DRAFT_NOT_READY: &str =
+    "The pending comments are not loaded. Refresh the review and try again";
+pub const REVIEW_PENDING_UNCONFIRMED: &str =
+    "A previous submission was not confirmed. Check it with the provider, or resolve it here";
+pub const REVIEW_PENDING_INTERRUPTED: &str =
+    "A previous submission was interrupted. Discard these comments to start over";
+pub const REVIEW_PENDING_HEAD_MOVED: &str =
+    "The pull request head moved. Discard these comments to review the new head";
+pub const REVIEW_PENDING_RECONCILE: &str = "Check with provider";
+pub const REVIEW_PENDING_CONFIRM: &str = "Mark as submitted";
+pub const REVIEW_PENDING_REOPEN: &str = "Reopen for editing";
+pub const REVIEW_PENDING_DISCARD: &str = "Discard pending comments";
+pub const REVIEW_PENDING_DISCARD_CONFIRM: &str = "Confirm discard";

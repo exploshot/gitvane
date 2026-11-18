@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div, px, rgb};
+use gpui::{AnyElement, Div, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
@@ -10,11 +10,12 @@ use crate::element_ids::{
     REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID,
     REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_THREADS_EMPTY_SELECTOR,
-    review_check_id, review_pending_delete_id, review_pending_edit_id, review_thread_id,
+    review_check_id, review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
+    review_thread_id,
 };
 use crate::model::{
-    DraftPhase, PendingRow, ReviewCheck, ReviewCheckState, ReviewSideTab, ReviewThread,
-    ReviewThreadState,
+    DraftPhase, DraftRecovery, DraftRecoveryAction, PendingControls, PendingRow, ReviewCheck,
+    ReviewCheckState, ReviewSideTab, ReviewThread, ReviewThreadState,
 };
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -30,6 +31,7 @@ pub struct ReviewSide<'a> {
     pub checks_unavailable: bool,
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
+    pub pending_controls: PendingControls,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
@@ -250,7 +252,7 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     })
 }
 
-fn pending_card(index: usize, row: &PendingRow, on_action: &ReviewHandler) -> Div {
+fn pending_card(index: usize, row: &PendingRow, enabled: bool, on_action: &ReviewHandler) -> Div {
     div()
         .flex()
         .flex_col()
@@ -276,17 +278,71 @@ fn pending_card(index: usize, row: &PendingRow, on_action: &ReviewHandler) -> Di
                     ButtonKind::Secondary,
                     review_pending_edit_id(index),
                     copy::REVIEW_PENDING_EDIT,
-                    true,
+                    enabled,
                     action_click(on_action, ReviewAction::EditDraftComment(index)),
                 ))
                 .child(button(
                     ButtonKind::Danger,
                     review_pending_delete_id(index),
                     copy::REVIEW_PENDING_DELETE,
-                    true,
+                    enabled,
                     action_click(on_action, ReviewAction::DeleteDraftComment(index)),
                 )),
         )
+}
+
+fn recovery_button(
+    index: usize,
+    action: DraftRecoveryAction,
+    controls: &PendingControls,
+    on_action: &ReviewHandler,
+) -> Stateful<Div> {
+    let (kind, label) = match action {
+        DraftRecoveryAction::Reconcile => (ButtonKind::Secondary, copy::REVIEW_PENDING_RECONCILE),
+        DraftRecoveryAction::Confirm => (ButtonKind::Secondary, copy::REVIEW_PENDING_CONFIRM),
+        DraftRecoveryAction::Reopen => (ButtonKind::Secondary, copy::REVIEW_PENDING_REOPEN),
+        DraftRecoveryAction::Discard if controls.discard_armed => {
+            (ButtonKind::Danger, copy::REVIEW_PENDING_DISCARD_CONFIRM)
+        }
+        DraftRecoveryAction::Discard => (ButtonKind::Danger, copy::REVIEW_PENDING_DISCARD),
+    };
+    button(
+        kind,
+        review_pending_recovery_id(index),
+        label,
+        !controls.busy,
+        action_click(on_action, ReviewAction::RecoverDraft(action)),
+    )
+}
+
+fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Option<Div> {
+    let (notice, actions): (&str, &[DraftRecoveryAction]) = match controls.recovery? {
+        DraftRecovery::Unconfirmed => (
+            copy::REVIEW_PENDING_UNCONFIRMED,
+            &[
+                DraftRecoveryAction::Reconcile,
+                DraftRecoveryAction::Confirm,
+                DraftRecoveryAction::Reopen,
+                DraftRecoveryAction::Discard,
+            ],
+        ),
+        DraftRecovery::Interrupted => {
+            (copy::REVIEW_PENDING_INTERRUPTED, &[DraftRecoveryAction::Discard])
+        }
+        DraftRecovery::HeadMoved => {
+            (copy::REVIEW_PENDING_HEAD_MOVED, &[DraftRecoveryAction::Discard])
+        }
+    };
+    Some(
+        div().flex().flex_col().gap_2().child(div().text_sm().child(notice)).child(
+            div().flex().flex_wrap().gap_2().children(
+                actions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, action)| recovery_button(index, *action, controls, on_action)),
+            ),
+        ),
+    )
 }
 
 fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
@@ -297,14 +353,19 @@ fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         }
         DraftPhase::Unlinked => copy::REVIEW_PENDING_UNLINKED,
         DraftPhase::Failed => copy::REVIEW_PENDING_FAILED,
-        DraftPhase::Ready if props.pending.is_empty() => copy::REVIEW_PENDING_EMPTY,
+        DraftPhase::Ready
+            if props.pending.is_empty() && props.pending_controls.recovery.is_none() =>
+        {
+            copy::REVIEW_PENDING_EMPTY
+        }
         DraftPhase::Ready => {
-            return body.children(
+            let enabled = !props.pending_controls.busy && props.pending_controls.recovery.is_none();
+            return body.children(recovery_panel(&props.pending_controls, on_action)).children(
                 props
                     .pending
                     .iter()
                     .enumerate()
-                    .map(|(index, row)| pending_card(index, row, on_action)),
+                    .map(|(index, row)| pending_card(index, row, enabled, on_action)),
             );
         }
     };

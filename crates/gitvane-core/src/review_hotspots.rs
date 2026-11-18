@@ -6,7 +6,7 @@ use shared_errors::{Error, Result, ReviewRepositoryRejection};
 use shared_types::{ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage};
 use workspace_runtime::file_hotspots::{FileHotspots, from_indexed_commits};
 
-const REVIEW_HOTSPOT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
+pub const REVIEW_HOTSPOT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
 const REVIEW_HOTSPOT_TIME_OUT_OF_RANGE: &str = "review hotspot window is outside timestamp range";
 const REVIEW_HOTSPOT_GRAPH_LIMIT: &str = "commit graph exceeds the hotspot analysis limit";
 const REVIEW_HOTSPOT_HISTORY_CHANGED: &str = "repository history changed during review analysis";

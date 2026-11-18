@@ -4,7 +4,13 @@ pub const REVIEW_MARK_UNAVAILABLE: &str =
     "Marking needs the review analysis. Open the Constellation to run it.";
 pub const JOB_SAVING_REVIEW_MARK: &str = "Saving review mark";
 pub const REVIEW_MARK_FAILED: &str = "Could not save the review mark";
+pub const JOB_LOADING_REVIEW_HOTSPOTS: &str = "Loading file hotspots";
+pub const REVIEW_HOTSPOTS_LOAD_FAILED: &str = "Could not load file hotspots";
 pub const REVIEW_MARKS_LOAD_FAILED: &str = "Could not load review marks";
+
+pub fn review_hotspot_badge(commit_count: u32) -> String {
+    format!("{commit_count} commits")
+}
 
 pub fn review_folder_progress(reviewed: usize, total: usize) -> String {
     format!("{reviewed}/{total}")

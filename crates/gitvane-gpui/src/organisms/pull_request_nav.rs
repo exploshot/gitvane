@@ -6,7 +6,7 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Svg, Window, div, px, r
 
 use crate::atoms::{
     ClickHandler, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click, control_chrome,
-    count_badge, icon_button, icon_sized, pressable, surface,
+    count_badge, icon_button, icon_sized, pressable, selected_row, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -39,6 +39,7 @@ struct Node {
     label: SharedString,
     count: Option<String>,
     selected: bool,
+    parent: bool,
     cursor: bool,
     enabled: bool,
     leading: Option<Svg>,
@@ -48,10 +49,11 @@ fn node(
     spec: Node,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let Node { id, label, count, selected, cursor, enabled, leading } = spec;
+    let Node { id, label, count, selected, parent, cursor, enabled, leading } = spec;
     let palette = theme::palette();
     let selector = id.to_string();
     let frame = div()
+        .relative()
         .flex()
         .flex_1()
         .min_w_0()
@@ -61,8 +63,8 @@ fn node(
         .px(px(theme::PR_NAV_NODE_PADDING_X_PX))
         .rounded_md()
         .text_sm()
-        .when(cursor, |frame| frame.bg(rgb(palette.wash_hover)))
-        .when(selected, |frame| frame.bg(palette.accent_bg.rgba()))
+        .when(cursor || parent, |frame| frame.bg(rgb(palette.wash_hover)));
+    let frame = selected_row(frame, selected)
         .children(leading)
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(count.map(count_badge));
@@ -72,6 +74,7 @@ fn node(
 
 fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
     let active = (!view.multiplan_selected).then_some(view.filter);
+    let saved_applied = view.saved.applied().is_some();
     let on_multiplan = handlers.on_multiplan;
     div()
         .flex()
@@ -84,7 +87,8 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) ->
                     id: pull_request_filter_id(filter),
                     label: SharedString::from(filter_label(filter)),
                     count: view.counts.map(|counts| counts.of(filter).to_string()),
-                    selected: active == Some(filter),
+                    selected: active == Some(filter) && !saved_applied,
+                    parent: active == Some(filter) && saved_applied,
                     cursor: false,
                     enabled: true,
                     leading: None,
@@ -98,6 +102,7 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) ->
                 label: SharedString::from(copy::MULTIPLAN_TAB),
                 count: None,
                 selected: view.multiplan_selected,
+                parent: false,
                 cursor: false,
                 enabled: true,
                 leading: None,
@@ -151,6 +156,7 @@ fn saved_node(
             label: SharedString::from(row.name.clone()),
             count: row.count.clone(),
             selected,
+            parent: false,
             cursor,
             enabled: row.applicable,
             leading,

@@ -726,9 +726,9 @@ fn review_rows(
                 let reviewed = files.get(index).is_some_and(|file| marks.is_reviewed(&file.path));
                 Ok(ReviewRow::File { index, depth, label, entry, reviewed })
             }
-            DetailRow::Directory { path, label, depth, files, collapsed } => {
+            DetailRow::Directory { path, label, depth, files: total, collapsed } => {
                 let reviewed = reviewed_in_directory(files, marks, &path);
-                Ok(ReviewRow::Directory { path, label, depth, files, reviewed, collapsed })
+                Ok(ReviewRow::Directory { path, label, depth, files: total, reviewed, collapsed })
             }
         })
         .collect()

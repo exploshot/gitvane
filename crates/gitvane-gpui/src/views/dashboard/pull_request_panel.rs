@@ -426,7 +426,7 @@ impl Render for PullRequestPanel {
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_multiplan_pr(&id, cx)),
             )
         };
-        let on_action = |action: QuestionAction| -> ClickHandler {
+        let on_question = |action: QuestionAction| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.multiplan_question_action(action.clone(), cx)
             }))
@@ -455,7 +455,7 @@ impl Render for PullRequestPanel {
                         on_refresh: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.refresh_multiplan_builds(cx)
                         })),
-                        on_action: &on_action,
+                        on_action: &on_question,
                         on_note: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.focus_multiplan_note(cx)

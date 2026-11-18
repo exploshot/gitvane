@@ -162,7 +162,7 @@ impl HttpTransport for OAuthHttp {
                     "id": 42, "full_name": "team/repo", "fork": false,
                     "default_branch": "main", "html_url": "https://github.com/team/repo"
                 })
-            } else if path == "/repos/team/repo/issues" {
+            } else if path == "/repositories/42/issues" {
                 if request
                     .url()
                     .query_pairs()
@@ -180,11 +180,11 @@ impl HttpTransport for OAuthHttp {
                         "html_url": "https://github.com/team/repo/issues/7"
                     }])
                 }
-            } else if path == "/repos/team/repo/issues/7/comments"
-                || path == "/repos/team/repo/issues/7/timeline"
+            } else if path == "/repositories/42/issues/7/comments"
+                || path == "/repositories/42/issues/7/timeline"
             {
                 serde_json::json!([])
-            } else if path == "/repos/team/repo/issues/7" {
+            } else if path == "/repositories/42/issues/7" {
                 serde_json::json!({
                     "number": 7, "state": "open", "title": "Signed-in issue",
                     "user": {"login": "author"},

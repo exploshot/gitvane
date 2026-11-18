@@ -496,6 +496,47 @@ pub struct ProviderReviewReceipt {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderMergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
+pub enum ProviderPullRequestAction {
+    Merge { method: ProviderMergeMethod },
+    Close,
+    Reopen,
+    MarkReady,
+    RerunFailedChecks,
+    RequestReviewers { reviewers: Vec<String> },
+    SetLabels { labels: Vec<String> },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderPullRequestActionRequest {
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub expected_head: String,
+    pub action: ProviderPullRequestAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderPullRequestActionReceipt {
+    pub confirmed: bool,
+    pub detail: String,
+}
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, specta::Type,
 )]

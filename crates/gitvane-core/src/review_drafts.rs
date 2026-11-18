@@ -265,6 +265,33 @@ pub async fn save_review_draft_impl(
     Ok(review_draft_dto(persisted, stored_comments))
 }
 
+pub async fn load_review_draft_impl(
+    store: &store::SqlStore,
+    pull_request_id: &str,
+) -> Result<Option<ReviewDraftDto>, Error> {
+    let id = store::RecordId::parse(pull_request_id)?;
+    let live = store
+        .list_review_drafts_for_pull_request(id)
+        .await?
+        .into_iter()
+        .filter(|draft| {
+            matches!(
+                draft.state,
+                store::ReviewDraftState::Drafting
+                    | store::ReviewDraftState::Submitting
+                    | store::ReviewDraftState::Unconfirmed
+            )
+        })
+        .max_by_key(|draft| draft.updated_at);
+    match live {
+        Some(draft) => {
+            let comments = store.list_draft_comments(draft.id.clone()).await?;
+            Ok(Some(review_draft_dto(draft, comments)))
+        }
+        None => Ok(None),
+    }
+}
+
 pub async fn delete_draft_comment_impl(
     store: &store::SqlStore,
     comment_id: String,

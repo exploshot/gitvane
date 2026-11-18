@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, relative, rgb};
 
 use super::dashboard_panel::{PanelHeader, PanelState, dashboard_panel};
+use crate::atoms::skeleton_line;
 use crate::model::{StatTile, StatTone};
 use crate::theme;
 
@@ -46,6 +47,36 @@ pub fn stat_tile(tile: &StatTile) -> AnyElement {
         )
         .child(sparkline(&tile.spark, tone_color(tile.tone)))
         .into_any_element()
+}
+
+fn stat_tile_skeleton() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(theme::INSIGHTS_STAT_VALUE_PX))
+                .child(skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH)),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
+                .rounded_sm()
+                .bg(rgb(theme::palette().border)),
+        )
+        .into_any_element()
+}
+
+pub fn stat_pending_panel(selector: &'static str, label: &'static str, range: &str) -> Div {
+    dashboard_panel(
+        selector,
+        PanelHeader { title: label, range: Some(range.to_owned()), extras: Vec::new() },
+        PanelState::Pending(stat_tile_skeleton()),
+    )
 }
 
 pub fn stat_panel(selector: &'static str, tile: &StatTile, range: &str) -> Div {

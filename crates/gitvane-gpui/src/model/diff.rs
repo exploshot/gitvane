@@ -19,6 +19,20 @@ use crate::theme;
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Anchoring {
+    #[default]
+    Staging,
+    Commenting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentTarget {
+    pub path: String,
+    pub side: shared_types::DiffSide,
+    pub line: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DiffLayout {
     #[default]
     Unified,
@@ -374,14 +388,35 @@ fn flush_pairs(
     added.clear();
 }
 
-fn anchors(file: usize, hunk: usize, body: &DiffHunk) -> Vec<Option<LineAnchor>> {
+fn anchors(
+    file: usize,
+    hunk: usize,
+    body: &DiffHunk,
+    anchoring: Anchoring,
+) -> Vec<Option<LineAnchor>> {
     (0u32..)
         .zip(&body.lines)
         .map(|(index, line)| {
-            (body.selection.is_some() && line.origin != DiffLineOrigin::Context)
-                .then_some(LineAnchor { file, hunk, index })
+            let anchored = match anchoring {
+                Anchoring::Staging => {
+                    body.selection.is_some() && line.origin != DiffLineOrigin::Context
+                }
+                Anchoring::Commenting => comment_line(line).is_some(),
+            };
+            anchored.then_some(LineAnchor { file, hunk, index })
         })
         .collect()
+}
+
+fn comment_line(line: &DiffLine) -> Option<(shared_types::DiffSide, u32)> {
+    match line.origin {
+        DiffLineOrigin::Deletion => {
+            line.old_lineno.map(|number| (shared_types::DiffSide::Old, number))
+        }
+        DiffLineOrigin::Addition | DiffLineOrigin::Context => {
+            line.new_lineno.map(|number| (shared_types::DiffSide::New, number))
+        }
+    }
 }
 
 fn language(file: &DiffFile) -> Option<SyntaxLanguage> {
@@ -460,6 +495,7 @@ pub fn flatten(
     files: &[DiffFile],
     contexts: &[Option<Vec<ContextGap>>],
     layout: DiffLayout,
+    anchoring: Anchoring,
 ) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     for (file, entry) in files.iter().enumerate() {
@@ -489,7 +525,7 @@ pub fn flatten(
                 hunk,
                 header: SharedString::from(body.header.trim_end().to_owned()),
             });
-            let anchors = anchors(file, hunk, body);
+            let anchors = anchors(file, hunk, body, anchoring);
             let emphases = emphases(entry, body);
             match layout {
                 DiffLayout::Unified => {
@@ -510,6 +546,7 @@ pub fn flatten(
 pub struct DiffModel {
     gate: LoadGate,
     layout: DiffLayout,
+    anchoring: Anchoring,
     status: DiffStatus,
     files: Vec<DiffFile>,
     rows: Vec<DiffRow>,
@@ -525,6 +562,7 @@ impl Default for DiffModel {
         Self {
             gate: LoadGate::default(),
             layout: DiffLayout::default(),
+            anchoring: Anchoring::default(),
             status: DiffStatus::Idle,
             files: Vec::new(),
             rows: Vec::new(),
@@ -547,6 +585,18 @@ impl DiffModel {
             }),
             _ => Some(selection),
         }
+    }
+
+    pub fn set_anchoring(&mut self, anchoring: Anchoring) {
+        self.anchoring = anchoring;
+    }
+
+    pub fn comment_target(&self, anchor: LineAnchor) -> Option<CommentTarget> {
+        let file = self.files.get(anchor.file)?;
+        let line = file.hunks.get(anchor.hunk)?.lines.get(anchor.index as usize)?;
+        let (side, number) = comment_line(line)?;
+        let path = file.new_path.as_ref().or(file.old_path.as_ref())?.clone();
+        Some(CommentTarget { path, side, line: number })
     }
 
     pub fn toggle_line(&mut self, anchor: LineAnchor) {
@@ -616,7 +666,7 @@ impl DiffModel {
                     .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
                 self.contexts = files.iter().map(initial_gaps).collect();
-                self.rows = flatten(&files, &self.contexts, self.layout);
+                self.rows = flatten(&files, &self.contexts, self.layout, self.anchoring);
                 self.files = files;
                 self.chosen.clear();
                 self.status = DiffStatus::Ready;
@@ -673,7 +723,7 @@ impl DiffModel {
     }
 
     fn reflow(&mut self) {
-        self.rows = flatten(&self.files, &self.contexts, self.layout);
+        self.rows = flatten(&self.files, &self.contexts, self.layout, self.anchoring);
     }
 
     fn gap_mut(&mut self, file: usize, gap: usize) -> Option<&mut ContextGap> {

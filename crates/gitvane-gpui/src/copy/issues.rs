@@ -3,6 +3,8 @@ pub const ISSUES_HEADING: &str = "Repository issues";
 pub const ISSUES_NO_CONNECTION: &str = "No issue tracker connected";
 pub const ISSUES_CONNECT: &str = "Connect";
 pub const ISSUES_NO_RESULTS: &str = "No issues match the filters";
+pub const ISSUES_NO_RESULTS_DETAIL: &str =
+    "Change the state, scope or source filter, or clear the search text.";
 pub const ISSUES_LINK_HINT: &str =
     "Not linked to a tracker: enter the issue key prefix, then link a connection";
 pub const ISSUES_PLACEHOLDER: &str = "Search issues";

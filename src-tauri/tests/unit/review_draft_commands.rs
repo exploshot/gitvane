@@ -829,7 +829,7 @@ async fn submitting_a_github_draft_sends_every_comment_and_marks_it_submitted() 
         number: 7,
     };
     let receipt =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), request)
             .await
             .unwrap();
     assert!(receipt.confirmed);
@@ -883,7 +883,7 @@ async fn an_uncertain_github_write_leaves_the_draft_unconfirmed_and_blocks_resub
         number: 7,
     };
     let receipt =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), request)
             .await
             .unwrap();
     assert!(!receipt.confirmed);
@@ -907,7 +907,7 @@ async fn an_uncertain_github_write_leaves_the_draft_unconfirmed_and_blocks_resub
         repository: provider_repository(scope.id()),
         number: 7,
     };
-    let refused = submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), retry)
+    let refused = submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), retry)
         .await
         .unwrap_err();
     assert_eq!(IpcError::from(refused).code, IpcErrorCode::Validation);
@@ -942,7 +942,7 @@ async fn an_uncertain_github_write_leaves_the_draft_unconfirmed_and_blocks_resub
             .await;
     submit_review_draft_impl(
         &sql,
-        &second_service,
+        &*second_service,
         &TestClock::new(BASE_TIMESTAMP),
         deliberate_retry,
     )
@@ -974,7 +974,7 @@ async fn an_unconfirmed_draft_can_be_confirmed_as_submitted_at_the_command_bound
         number: 7,
     };
     let receipt =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), request)
             .await
             .unwrap();
     assert!(!receipt.confirmed);
@@ -1044,7 +1044,7 @@ async fn resubmitting_an_already_submitted_draft_is_refused_without_a_second_pro
         number: 7,
     };
     let receipt =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), first_request)
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), first_request)
             .await
             .unwrap();
     assert!(receipt.confirmed);
@@ -1062,7 +1062,7 @@ async fn resubmitting_an_already_submitted_draft_is_refused_without_a_second_pro
         number: 7,
     };
     let refused =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), second_request)
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), second_request)
             .await
             .unwrap_err();
     assert_eq!(IpcError::from(refused).code, IpcErrorCode::Validation);
@@ -1100,7 +1100,7 @@ async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_mat
         number: MISMATCHED_PULL_REQUEST_NUMBER,
     };
     let refused_number =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), wrong_number)
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), wrong_number)
             .await
             .unwrap_err();
     assert_eq!(IpcError::from(refused_number).code, IpcErrorCode::Validation);
@@ -1115,7 +1115,7 @@ async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_mat
     };
     let refused_repository = submit_review_draft_impl(
         &sql,
-        &service,
+        &*service,
         &TestClock::new(BASE_TIMESTAMP),
         wrong_repository_request,
     )
@@ -1151,7 +1151,7 @@ async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_mat
     };
     let receipt = submit_review_draft_impl(
         &sql,
-        &matching_service,
+        &*matching_service,
         &TestClock::new(BASE_TIMESTAMP),
         matching_request,
     )
@@ -1207,7 +1207,7 @@ async fn submitting_from_a_mismatched_connected_account_makes_no_provider_call()
         number: 7,
     };
     let refused =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), request)
             .await
             .unwrap_err();
     assert_eq!(IpcError::from(refused).code, IpcErrorCode::Validation);
@@ -1253,7 +1253,7 @@ async fn submitting_from_a_mismatched_origin_refuses_each_port_and_base_path() {
             number: 7,
         };
         let refused =
-            submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
+            submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), request)
                 .await
                 .unwrap_err();
         assert!(matches!(refused, shared_errors::Error::Validation { .. }));
@@ -1292,7 +1292,7 @@ async fn a_hard_github_failure_reverts_the_draft_to_drafting() {
         number: 7,
     };
     let result =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request).await;
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), request).await;
     assert!(result.is_err());
 
     let stored =
@@ -1389,7 +1389,7 @@ async fn partially_submitted_gitlab_draft(
         number: 7,
     };
     let result =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request.clone())
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), request.clone())
             .await;
     assert!(
         matches!(&result, Err(shared_errors::Error::ReviewPartiallySubmitted { .. })),
@@ -1444,7 +1444,7 @@ async fn unattributed_gitlab_draft_note_keeps_the_local_draft_unconfirmed() {
         number: 7,
     };
     let result =
-        submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request).await;
+        submit_review_draft_impl(&sql, &*service, &TestClock::new(BASE_TIMESTAMP), request).await;
     assert!(matches!(result, Err(shared_errors::Error::ReviewDraftCleanupIncomplete { .. })));
     assert_eq!(stored_state(&sql, &returned.id).await, store::ReviewDraftState::Unconfirmed);
     let requests = transport.requests.lock().unwrap();
@@ -1459,7 +1459,7 @@ impl PartialGitlabFixture {
     async fn reconcile(&self) -> ReconcileReviewDraftSubmissionOutcome {
         reconcile_review_draft_submission_impl(
             &self.sql,
-            &self.service,
+            &*self.service,
             &TestClock::new(BASE_TIMESTAMP),
             self.request.clone(),
         )
@@ -1474,7 +1474,7 @@ async fn partially_submitted_gitlab_review_is_a_typed_error_and_stays_unconfirme
     assert_eq!(fixture.state().await, store::ReviewDraftState::Unconfirmed);
     let retry = submit_review_draft_impl(
         &fixture.sql,
-        &fixture.service,
+        &*fixture.service,
         &TestClock::new(BASE_TIMESTAMP),
         fixture.request.clone(),
     )
@@ -1608,7 +1608,7 @@ async fn reconciling_a_draft_that_is_not_unconfirmed_is_refused_without_a_provid
     };
     let refused = reconcile_review_draft_submission_impl(
         &sql,
-        &service,
+        &*service,
         &TestClock::new(BASE_TIMESTAMP),
         request,
     )
@@ -1757,7 +1757,7 @@ async fn a_provider_submission_that_never_answers_lands_unconfirmed_and_can_be_r
         HUNG_SUBMIT_TEST_CEILING,
         submit_review_draft_within(
             &sql,
-            &service,
+            &*service,
             &TestClock::new(BASE_TIMESTAMP),
             request(),
             HUNG_SUBMIT_TIMEOUT,
@@ -1794,7 +1794,7 @@ async fn a_provider_submission_that_never_answers_lands_unconfirmed_and_can_be_r
         HUNG_SUBMIT_TEST_CEILING,
         submit_review_draft_within(
             &sql,
-            &service,
+            &*service,
             &TestClock::new(BASE_TIMESTAMP),
             request(),
             HUNG_SUBMIT_TIMEOUT,
@@ -1842,7 +1842,7 @@ async fn a_provider_submission_answering_within_the_timeout_is_submitted() {
     };
     let receipt = submit_review_draft_within(
         &sql,
-        &service,
+        &*service,
         &TestClock::new(BASE_TIMESTAMP),
         request,
         GENEROUS_SUBMIT_TIMEOUT,

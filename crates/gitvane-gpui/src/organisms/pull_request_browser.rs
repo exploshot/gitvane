@@ -55,7 +55,13 @@ fn visible(entries: &[Entry<'_>], offset_px: f32, viewport_px: f32) -> Visible {
 }
 
 fn caption(text: &'static str) -> Div {
-    div().flex().items_end().px_2().h(px(theme::PR_GROUP_CAPTION_HEIGHT_PX)).child(caps_title(text))
+    div()
+        .flex()
+        .flex_none()
+        .items_end()
+        .px_2()
+        .h(px(theme::PR_GROUP_CAPTION_HEIGHT_PX))
+        .child(caps_title(text))
 }
 
 fn entries<'a>(groups: &[BrowserGroup<'a>]) -> Vec<Entry<'a>> {
@@ -117,6 +123,7 @@ pub fn pull_request_browser(
                         selected == Some(row.key.as_str()),
                         move |event, window, cx| handler(event, window, cx),
                     )
+                    .flex_none()
                     .into_any_element()
                 }
             }

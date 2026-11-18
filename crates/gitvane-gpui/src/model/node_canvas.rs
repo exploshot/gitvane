@@ -269,7 +269,8 @@ pub struct SceneEdge {
     pub to: usize,
     pub dash: Option<Dash>,
     pub label: Option<String>,
-    pub trunk: bool,
+    pub pinned: Option<Point2>,
+    pub lit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

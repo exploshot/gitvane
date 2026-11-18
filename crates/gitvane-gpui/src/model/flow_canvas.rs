@@ -61,7 +61,8 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
             to,
             dash: None,
             label: label.map(str::to_owned),
-            trunk: false,
+            pinned: None,
+            lit: false,
         })
         .collect();
     Scene::new(ids, nodes.clone(), edges, Vec::new()).with_routes(route_edges(&nodes, &ends))

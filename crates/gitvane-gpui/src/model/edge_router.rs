@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap};
 
 use super::node_canvas::{Point2, Rect};
 
@@ -10,7 +10,6 @@ const BEND_COST_PX: u32 = 48;
 const HEADINGS: usize = 4;
 const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
-const TRUNK_EXIT_FRACTION: f32 = 0.2;
 const HALF: f32 = 0.5;
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -83,7 +82,7 @@ struct Plan<'a> {
 
 type PortSlots = HashMap<(usize, Side), Vec<(f32, usize, bool)>>;
 
-fn fractions(plans: &[Plan<'_>], trunk: bool) -> HashMap<(usize, bool), f32> {
+fn fractions(plans: &[Plan<'_>]) -> HashMap<(usize, bool), f32> {
     let mut groups: PortSlots = HashMap::new();
     for plan in plans {
         let (from, to) = plan.ends;
@@ -103,9 +102,7 @@ fn fractions(plans: &[Plan<'_>], trunk: bool) -> HashMap<(usize, bool), f32> {
         entries.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
         let count = entries.len() as f32 + 1.0;
         for (position, (_, edge, start)) in entries.iter().enumerate() {
-            let fraction =
-                if trunk && *start { TRUNK_EXIT_FRACTION } else { (position as f32 + 1.0) / count };
-            assigned.insert((*edge, *start), fraction);
+            assigned.insert((*edge, *start), (position as f32 + 1.0) / count);
         }
     }
     assigned
@@ -272,14 +269,6 @@ fn obstacles_around(nodes: &[Rect], stubs: &[Point2]) -> Vec<Rect> {
 }
 
 pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<Point2>>> {
-    route(nodes, edges, false)
-}
-
-pub fn route_trunks(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<Point2>>> {
-    route(nodes, edges, true)
-}
-
-fn route(nodes: &[Rect], edges: &[(usize, usize)], trunk: bool) -> Vec<Option<Vec<Point2>>> {
     let plans: Vec<Plan<'_>> = edges
         .iter()
         .enumerate()
@@ -290,7 +279,7 @@ fn route(nodes: &[Rect], edges: &[(usize, usize)], trunk: bool) -> Vec<Option<Ve
             Some(Plan { edge, ends: (from_node, to_node), from, to, out, into })
         })
         .collect();
-    let slots = fractions(&plans, trunk);
+    let slots = fractions(&plans);
     let mut routes = vec![None; edges.len()];
     for plan in &plans {
         let (Some(&leaving), Some(&arriving)) =
@@ -366,18 +355,14 @@ pub fn rounded_polyline(points: &[Point2], radius: f32) -> Vec<Point2> {
 }
 
 pub fn place_labels(
-    routes: &[(&[Point2], f32, Option<usize>)],
+    routes: &[(&[Point2], f32)],
     obstacles: &[Rect],
     height: f32,
 ) -> Vec<Option<Point2>> {
     let mut placed: Vec<Rect> = Vec::new();
-    let mut trunks = HashSet::new();
     routes
         .iter()
-        .map(|(route, width, trunk)| {
-            if trunk.is_some_and(|trunk| trunks.contains(&trunk)) {
-                return None;
-            }
+        .map(|(route, width)| {
             let mut spans: Vec<(Point2, Point2)> = route
                 .windows(2)
                 .filter_map(|pair| match pair {
@@ -402,11 +387,10 @@ pub fn place_labels(
                     let rect = pill(**at);
                     !obstacles.iter().chain(placed.iter()).any(|other| other.intersects(&rect))
                 })
-                .or_else(|| candidates.first().filter(|_| trunk.is_none()))
+                .or_else(|| candidates.first())
                 .copied();
             if let Some(at) = chosen {
                 placed.push(pill(at));
-                trunks.extend(*trunk);
             }
             chosen
         })

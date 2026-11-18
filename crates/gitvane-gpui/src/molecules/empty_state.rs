@@ -23,7 +23,7 @@ pub fn empty_state(
 pub fn centred_empty_state(
     name: IconName,
     title: &'static str,
-    detail: &'static str,
+    detail: impl Into<SharedString>,
     selector: &'static str,
 ) -> Div {
     div()

@@ -136,11 +136,11 @@ fn header(frame: &Frame, title: &'static str, extras: Vec<AnyElement>) -> PanelH
     PanelHeader { title, range: Some(frame.range.to_owned()), extras }
 }
 
-fn counted<'a>(ready: Option<&'a InsightsReady>) -> Option<&'a InsightsReady> {
+fn counted(ready: Option<&InsightsReady>) -> Option<&InsightsReady> {
     ready.filter(|ready| ready.counts_complete)
 }
 
-fn lined<'a>(ready: Option<&'a InsightsReady>) -> Option<&'a InsightsReady> {
+fn lined(ready: Option<&InsightsReady>) -> Option<&InsightsReady> {
     counted(ready).filter(|ready| ready.lines_complete)
 }
 

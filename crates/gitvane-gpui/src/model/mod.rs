@@ -20,6 +20,7 @@ mod diff_context;
 mod diff_pane;
 mod diff_syntax;
 mod engine;
+mod feedback;
 mod file_tree;
 mod flow_library;
 mod flow_panes;
@@ -161,6 +162,7 @@ pub use diff_syntax::{
     syntax_ranges, text_runs, word_emphasis,
 };
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
+pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use flow_library::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label, flow_state_name,

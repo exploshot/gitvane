@@ -25,6 +25,7 @@ pub enum ChromeAction {
     ManageAccounts,
     OpenRemoteConnect,
     OpenClone,
+    OpenFeedback,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

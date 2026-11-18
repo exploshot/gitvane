@@ -4,8 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconName, IconSize, action_button, action_click, count_badge, icon_sized,
-    muted_text, text_action, text_input, toggle,
+    ActionHandler, action_button, action_click, muted_text, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,18 +13,16 @@ use crate::element_ids::{
     SAVED_CLAUSE_REMOVE_PART, SAVED_CLAUSE_VALUE_PART, SAVED_DELETE_CONFIRMATION,
     SAVED_EDITOR_CANCEL_ID, SAVED_EDITOR_SAVE_ID, SAVED_EDITOR_SELECTOR, SAVED_FILTER_NAME_ID,
     SAVED_MATCH_ALL_ID, SAVED_MATCH_ANY_ID, SAVED_MODE_BUILDER_ID, SAVED_MODE_RAW_ID,
-    SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID, SAVED_NEW_VIEW_ID,
-    SAVED_PANEL_SELECTOR, SAVED_PREVIEW_ID, SAVED_RAW_ID, SAVED_SAVE_CURRENT_ID,
-    SAVED_VIEW_LIST_ID, SAVED_VIEW_NAME_ID, SAVED_VIEWS_TOGGLE_ID, saved_clause_id,
-    saved_clause_option_id, saved_invalid_clause_id, saved_row_action_id, saved_row_selector,
+    SAVED_NAMING_CANCEL_ID, SAVED_NAMING_SELECTOR, SAVED_NAMING_SUBMIT_ID, SAVED_PANEL_SELECTOR,
+    SAVED_PREVIEW_ID, SAVED_RAW_ID, SAVED_VIEW_NAME_ID, saved_clause_id, saved_clause_option_id,
+    saved_invalid_clause_id,
 };
 use crate::model::{
-    Clause, ClauseField, InvalidClause, InvalidLabel, SavedAction, SavedField, SavedKind,
-    SavedPullRequests, SavedRow, ViewEditor, ViewMove,
+    Clause, ClauseField, InvalidClause, InvalidLabel, SavedAction, SavedField, SavedPullRequests,
+    ViewEditor,
 };
 use crate::molecules::{
-    DropdownAlign, FIELD_MIN_HEIGHT_PX, action_row, dropdown_host, label_actions_row,
-    labeled_input, menu_row, mode_pill,
+    DropdownAlign, FIELD_MIN_HEIGHT_PX, dropdown_host, labeled_input, menu_row, mode_pill,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -91,100 +88,6 @@ fn field(
     let selector = id.to_string();
     labeled_input(id, label, text, placeholder, focused, min_height_px, on_click)
         .debug_selector(move || selector)
-}
-
-fn section_header(
-    title: impl Into<SharedString>,
-    leading: Option<AnyElement>,
-    action_label: &'static str,
-    action_id: &'static str,
-    enabled: bool,
-    action: SavedAction,
-    on_action: &SavedHandler,
-) -> Div {
-    label_actions_row(
-        title,
-        leading
-            .into_iter()
-            .chain([link(action_id, action_label, enabled, action, on_action).into_any_element()]),
-    )
-}
-
-fn saved_row(kind: SavedKind, row: &SavedRow, active: bool, on_action: &SavedHandler) -> Div {
-    let slug = kind.slug();
-    let mut actions = Vec::new();
-    if row.applicable {
-        actions.push((SavedAction::Apply(kind, row.id.clone()), copy::SAVED_APPLY));
-    }
-    if row.can_move_up {
-        actions.push((
-            SavedAction::MoveView(row.id.clone(), ViewMove::Up),
-            copy::MODEL_ACTION_MOVE_UP,
-        ));
-    }
-    if row.can_move_down {
-        actions.push((
-            SavedAction::MoveView(row.id.clone(), ViewMove::Down),
-            copy::MODEL_ACTION_MOVE_DOWN,
-        ));
-    }
-    if row.editable {
-        actions.push((SavedAction::Edit(row.id.clone()), copy::SAVED_EDIT));
-    }
-    actions.push((SavedAction::AskDelete(kind, row.id.clone()), copy::SAVED_DELETE));
-    let id = row.id.clone();
-    let count = row.count.clone().map(count_badge);
-    let palette = theme::palette();
-    let (marker, tone) = if row.rejected {
-        (IconName::TriangleAlert, palette.warning)
-    } else {
-        (IconName::GitPullRequest, palette.text_muted)
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .rounded_md()
-        .when(active, |row| row.bg(rgb(palette.surface_raised)))
-        .child(icon_sized(marker, IconSize::Nav, tone))
-        .child(
-            action_row(
-                saved_row_selector(slug, &row.id),
-                &row.name,
-                &row.detail,
-                &actions,
-                move |label| saved_row_action_id(slug, &id, label),
-                on_action,
-                false,
-            )
-            .flex_1()
-            .min_w_0(),
-        )
-        .children(count)
-}
-
-fn saved_list(kind: SavedKind, saved: &SavedPullRequests, on_action: &SavedHandler) -> Div {
-    let rows = saved.rows(kind);
-    let list_focused = kind == SavedKind::View && saved.focused() == Some(SavedField::List);
-    let body = if rows.is_empty() {
-        vec![muted_text(copy::SAVED_EMPTY)]
-    } else {
-        rows.iter()
-            .enumerate()
-            .map(|(index, row)| {
-                saved_row(kind, row, list_focused && index == saved.active_index(), on_action)
-            })
-            .collect()
-    };
-    div().flex().flex_col().gap_1().children(body)
-}
-
-fn view_list(saved: &SavedPullRequests, on_action: &SavedHandler) -> Stateful<Div> {
-    let selector = SAVED_VIEW_LIST_ID.to_owned();
-    saved_list(SavedKind::View, saved, on_action)
-        .id(SAVED_VIEW_LIST_ID)
-        .debug_selector(move || selector)
-        .on_click(action_click(on_action, SavedAction::Focus(SavedField::List)))
 }
 
 fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
@@ -522,7 +425,7 @@ pub fn filter_popover(
     })
 }
 
-pub fn saved_pull_requests_panel(saved: &SavedPullRequests, on_action: &SavedHandler) -> Div {
+pub fn saved_forms(saved: &SavedPullRequests, on_action: &SavedHandler) -> Option<Div> {
     let confirmation = saved.confirming().and_then(|(kind, id)| {
         saved.row_name(*kind, id).map(|subject| {
             discard_confirmation(
@@ -536,50 +439,19 @@ pub fn saved_pull_requests_panel(saved: &SavedPullRequests, on_action: &SavedHan
             )
         })
     });
-    let has_account = saved.account_id().is_some();
-    div()
-        .debug_selector(|| SAVED_PANEL_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_3()
-        .child(section_header(
-            copy::SAVED_FILTERS_TITLE,
-            None,
-            copy::SAVED_SAVE_CURRENT,
-            SAVED_SAVE_CURRENT_ID,
-            saved.naming().is_none(),
-            SavedAction::BeginNaming,
-            on_action,
-        ))
-        .children(saved.naming().map(|text| {
-            naming_prompt(text, saved.focused() == Some(SavedField::FilterName), on_action)
-        }))
-        .child(saved_list(SavedKind::Filter, saved, on_action))
-        .child(section_header(
-            if has_account {
-                copy::saved_views_title(saved.view_count())
-            } else {
-                copy::SAVED_VIEWS_TITLE.to_owned()
-            },
-            Some(
-                link(
-                    SAVED_VIEWS_TOGGLE_ID,
-                    if saved.views_collapsed() { copy::SAVED_EXPAND } else { copy::SAVED_COLLAPSE },
-                    true,
-                    SavedAction::ToggleViews,
-                    on_action,
-                )
-                .into_any_element(),
-            ),
-            copy::SAVED_NEW_VIEW,
-            SAVED_NEW_VIEW_ID,
-            has_account && saved.editor().is_none(),
-            SavedAction::NewView,
-            on_action,
-        ))
-        .children((!has_account).then(|| muted_text(copy::SAVED_NO_ACCOUNT)))
-        .children(saved.editor().map(|editor| view_editor(saved, editor, on_action)))
-        .children((!saved.views_collapsed()).then(|| view_list(saved, on_action)))
-        .children(confirmation)
+    let naming = saved.naming().map(|text| {
+        naming_prompt(text, saved.focused() == Some(SavedField::FilterName), on_action)
+    });
+    let editor = saved.editor().map(|editor| view_editor(saved, editor, on_action));
+    (naming.is_some() || editor.is_some() || confirmation.is_some()).then(|| {
+        div()
+            .debug_selector(|| SAVED_PANEL_SELECTOR.to_owned())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .children(naming)
+            .children(editor)
+            .children(confirmation)
+    })
 }

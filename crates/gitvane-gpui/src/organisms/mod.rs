@@ -37,8 +37,9 @@ mod multiplan_panel;
 mod operations;
 mod provider_review;
 mod pull_request_browser;
-mod pull_request_card;
+mod pull_request_centre;
 mod pull_request_detail;
+mod pull_request_nav;
 mod pull_request_preview_panel;
 mod pull_request_states;
 mod release;
@@ -122,12 +123,11 @@ pub use operations::{
 };
 pub use provider_review::{ReviewAction, ReviewHandler, ReviewWorkspace, review_workspace};
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
-pub use pull_request_card::{
-    DismissHandler, MultiplanSlot, PullRequestCardHandlers, pull_request_card,
-};
+pub use pull_request_centre::{DismissHandler, PullRequestCentreHandlers, pull_request_centre};
 pub use pull_request_detail::{
     PullRequestDetail, pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
 };
+pub use pull_request_nav::{PullRequestNavHandlers, PullRequestNavView, pull_request_nav};
 pub use pull_request_preview_panel::pr_preview_panel;
 pub use pull_request_states::{
     pull_request_detail_loading, pull_request_loading_card, pull_request_no_account,
@@ -152,7 +152,7 @@ pub use repository_sidebar::{
     ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
 };
 pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
-pub use saved_pull_requests::{SavedHandler, filter_popover, saved_pull_requests_panel};
+pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_effective_group,
     signing_row,

@@ -1,4 +1,7 @@
 pub const PR_CARD_TITLE: &str = "Pull requests";
+pub const PR_NAV_INBOX: &str = "Inbox";
+pub const PR_NAV_FILTERS: &str = "Filters";
+pub const PR_NAV_VIEWS: &str = "Views";
 pub const PR_SYNCING: &str = "Syncing…";
 pub const PR_LOAD_FAILED: &str = "Could not load pull requests";
 pub const PR_RESTORE_FAILED: &str = "Could not restore provider accounts";
@@ -69,10 +72,6 @@ pub const AGO_DAYS: &str = "d ago";
 
 pub const SAVED_FILTER_SLUG: &str = "filter";
 pub const SAVED_VIEW_SLUG: &str = "view";
-pub const SAVED_FILTERS_TITLE: &str = "Saved filters";
-pub const SAVED_VIEWS_TITLE: &str = "Saved views";
-pub const SAVED_EMPTY: &str = "Nothing saved yet.";
-pub const SAVED_NO_ACCOUNT: &str = "Connect a provider account to save views.";
 pub const SAVED_INCLUDE_DRAFTS: &str = "Include drafts";
 pub const SAVED_CLEAR_FILTER: &str = "Clear filter";
 pub const SAVED_SAVE_CURRENT: &str = "Save current";
@@ -126,8 +125,6 @@ pub const SAVED_SAVE_FAILED: &str = "Could not save";
 pub const SAVED_DELETE_FAILED: &str = "Could not delete";
 pub const SAVED_PREVIEW_FAILED: &str = "Could not count matching pull requests";
 pub const SAVED_INVALID: &str = "The query is not valid";
-pub const SAVED_COLLAPSE: &str = "Collapse";
-pub const SAVED_EXPAND: &str = "Expand";
 pub const SAVED_RAW_HELP: &str = "Edit the complete saved view query.";
 pub const SAVED_REMOVE_INVALID: &str = "Remove";
 pub const SAVED_INVALID_CLAUSE: &str = "This condition is not supported.";
@@ -144,9 +141,6 @@ pub const JOB_SAVING_FILTER: &str = "Saving filter";
 pub const JOB_SAVING_VIEW: &str = "Saving view";
 pub const JOB_DELETING_SAVED: &str = "Deleting saved entry";
 pub const JOB_PREVIEWING_VIEW: &str = "Counting matching pull requests";
-pub fn saved_views_title(count: usize) -> String {
-    format!("{SAVED_VIEWS_TITLE} ({count})")
-}
 pub fn saved_name_too_long(max: usize) -> String {
     format!("Name must be {max} characters or fewer.")
 }

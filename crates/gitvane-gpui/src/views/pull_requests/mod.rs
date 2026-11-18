@@ -2,8 +2,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
-    DashboardPullRequestCounts, DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter,
-    dashboard_default_filter,
+    DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
 };
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
@@ -19,7 +18,9 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::{ClickHandler, edited_filter, split_gutter, split_handle};
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_ID};
+use crate::element_ids::{
+    KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID,
+};
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
@@ -29,12 +30,13 @@ use crate::model::{
     SplitLayout, SplitSide, cursor_target, escape_step, filter_chips, is_browsable,
     pull_request_notices, sync_failure_detail,
 };
+use crate::molecules::PullRequestSummaryState;
 use crate::organisms::{
-    BrowserGroup, MultiplanHandlers, MultiplanSlot, PullRequestCardHandlers, PullRequestDetail,
-    RepositoryPullRequestsHandler, SavedHandler, filter_popover, multiplan_view, pull_request_card,
-    pull_request_detail, pull_request_detail_empty, pull_request_detail_loading,
-    pull_request_detail_pane, pull_request_loading_card, pull_request_no_account, reveal_row,
-    saved_pull_requests_panel,
+    BrowserGroup, MultiplanHandlers, PullRequestCentreHandlers, PullRequestDetail,
+    PullRequestNavHandlers, PullRequestNavView, RepositoryPullRequestsHandler, SavedHandler,
+    filter_popover, multiplan_view, pull_request_centre, pull_request_detail,
+    pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
+    pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 
@@ -89,6 +91,7 @@ pub struct PullRequestPanel {
     selected: Option<String>,
     scroll: ScrollHandle,
     detail: SplitLayout,
+    nav: SplitLayout,
     drag: Option<SplitDrag>,
     overflow_open: bool,
 }
@@ -121,6 +124,7 @@ impl PullRequestPanel {
             selected: None,
             scroll: ScrollHandle::new(),
             detail: SplitLayout::new(SplitSide::PullRequest),
+            nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
             overflow_open: false,
         };
@@ -228,6 +232,7 @@ impl PullRequestPanel {
     fn set_filter(&mut self, filter: DashboardPullRequestFilter, cx: &mut Context<Self>) {
         self.filter = filter;
         self.multiplan.selected = false;
+        self.saved.set_applied(None);
         self.rebuild();
         cx.notify();
     }
@@ -400,10 +405,11 @@ impl PullRequestPanel {
         lines
     }
 
-    pub fn summary_counts(&self) -> Option<DashboardPullRequestCounts> {
+    pub fn summary_state(&self) -> Option<PullRequestSummaryState> {
         match &self.state {
-            PullRequestCardState::Ready(card) => Some(card.counts),
-            _ => None,
+            PullRequestCardState::Loading => Some(PullRequestSummaryState::Loading),
+            PullRequestCardState::Ready(card) => Some(PullRequestSummaryState::Ready(card.counts)),
+            PullRequestCardState::Hidden | PullRequestCardState::Unavailable => None,
         }
     }
 
@@ -535,10 +541,17 @@ impl PullRequestPanel {
         }
     }
 
-    fn begin_drag(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        let side = SplitSide::PullRequest;
-        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), self.detail.width()));
+    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let width = self.layout(side).width();
+        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
         cx.notify();
+    }
+
+    fn layout(&mut self, side: SplitSide) -> &mut SplitLayout {
+        match side {
+            SplitSide::Sidebar => &mut self.nav,
+            _ => &mut self.detail,
+        }
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -546,7 +559,8 @@ impl PullRequestPanel {
             return;
         };
         if event.pressed_button == Some(MouseButton::Left) {
-            self.detail.set_width(drag.size_at(drag.side().pointer(event.position)));
+            let side = drag.side();
+            self.layout(side).set_width(drag.size_at(side.pointer(event.position)));
         } else {
             self.drag = None;
         }
@@ -652,7 +666,7 @@ impl Render for PullRequestPanel {
                 )
                 .into_any_element()
             });
-        let handlers = PullRequestCardHandlers {
+        let handlers = PullRequestCentreHandlers {
             on_filter: &on_filter,
             on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),
             on_filters: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -676,25 +690,41 @@ impl Render for PullRequestPanel {
             search_focused: self.search_focused,
             selected: self.selected.as_deref(),
             scroll: &self.scroll,
-            multiplan: MultiplanSlot {
-                on_select: Box::new(
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan(cx)),
-                ),
-                selected: self.multiplan.selected,
-                body: multiplan,
-            },
+            multiplan_body: multiplan,
         };
         let loading = matches!(self.state, PullRequestCardState::Loading);
-        let card = match self.state {
+        let hidden = matches!(self.state, PullRequestCardState::Hidden);
+        let centre = match &self.state {
             PullRequestCardState::Loading => Some(pull_request_loading_card()),
             PullRequestCardState::Hidden => Some(pull_request_no_account(Box::new(
                 cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AccountsSettingsRequested)),
             ))),
-            _ => pull_request_card(&self.state, self.syncing, handlers),
+            _ => pull_request_centre(&self.state, self.syncing, handlers),
         };
-        let saved =
-            (card.is_some() && !loading && !matches!(self.state, PullRequestCardState::Hidden))
-                .then(|| saved_pull_requests_panel(&self.saved, &on_action));
+        let forms = (centre.is_some() && !loading && !hidden)
+            .then(|| saved_forms(&self.saved, &on_action))
+            .flatten();
+        let nav = (centre.is_some() && !hidden).then(|| {
+            let on_multiplan: ClickHandler =
+                Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan(cx)));
+            pull_request_nav(
+                PullRequestNavView {
+                    width_px: self.nav.width(),
+                    counts: match &self.state {
+                        PullRequestCardState::Ready(card) => Some(card.counts),
+                        _ => None,
+                    },
+                    filter: self.filter,
+                    multiplan_selected: self.multiplan.selected,
+                    saved: &self.saved,
+                },
+                PullRequestNavHandlers {
+                    on_filter: &on_filter,
+                    on_multiplan,
+                    on_action: &on_action,
+                },
+            )
+        });
         let entity = cx.entity();
         let on_bar: RepositoryPullRequestsHandler =
             Rc::new(move |action: RepositoryPullRequestsAction, cx: &mut App| {
@@ -723,8 +753,19 @@ impl Render for PullRequestPanel {
         )
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, event: &MouseDownEvent, _, cx| this.begin_drag(event, cx)),
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(SplitSide::PullRequest, event, cx)
+            }),
         );
+        let nav_handle =
+            split_handle(PR_NAV_SPLIT_HANDLE_ID, self.drag.is_some(), SplitSide::Sidebar.axis())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.begin_drag(SplitSide::Sidebar, event, cx)
+                    }),
+                );
+        let nav_gutter = nav.is_some().then(|| split_gutter(Some(nav_handle)));
         let list = div()
             .flex()
             .flex_col()
@@ -732,8 +773,8 @@ impl Render for PullRequestPanel {
             .min_w_0()
             .min_h_0()
             .gap_3()
-            .children(card)
-            .children(saved);
+            .children(centre)
+            .children(forms);
         div()
             .flex()
             .size_full()
@@ -762,6 +803,8 @@ impl Render for PullRequestPanel {
                     this.list_key(event, cx)
                 }
             }))
+            .children(nav)
+            .children(nav_gutter)
             .child(list)
             .child(split_gutter(Some(handle)))
             .child(pull_request_detail_pane(self.detail.width(), detail_body))

@@ -28,10 +28,10 @@ impl DashboardView {
     }
 
     pub(super) fn render_pull_request_summary(&self, cx: &Context<Self>) -> Option<Div> {
-        let counts = self.pull_requests.as_ref()?.read(cx).summary_counts()?;
+        let state = self.pull_requests.as_ref()?.read(cx).summary_state()?;
         let on_open: ClickHandler = Box::new(
             cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(DashboardEvent::ShowPullRequests)),
         );
-        Some(pull_request_summary(counts, on_open))
+        Some(pull_request_summary(state, on_open))
     }
 }

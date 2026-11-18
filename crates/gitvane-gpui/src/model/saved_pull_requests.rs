@@ -67,7 +67,6 @@ pub enum SavedAction {
     Preview,
     SaveView,
     CancelEditor,
-    ToggleViews,
     MoveView(String, ViewMove),
     RemoveInvalid(usize),
     RepairInvalid(usize),
@@ -634,7 +633,7 @@ pub struct SavedPullRequests {
     draft: Option<ViewEditor>,
     draft_includes_drafts: bool,
     reported: HashSet<String>,
-    views_collapsed: bool,
+    applied: Option<(SavedKind, String)>,
     active: usize,
 }
 
@@ -803,16 +802,12 @@ impl SavedPullRequests {
         Ok(ids)
     }
 
-    pub fn views_collapsed(&self) -> bool {
-        self.views_collapsed
+    pub fn applied(&self) -> Option<&(SavedKind, String)> {
+        self.applied.as_ref()
     }
 
-    pub fn toggle_views(&mut self) {
-        self.views_collapsed = !self.views_collapsed;
-        self.active = 0;
-        if self.focus.current() == Some(SavedField::List) {
-            self.focus.set(None);
-        }
+    pub fn set_applied(&mut self, applied: Option<(SavedKind, String)>) {
+        self.applied = applied;
     }
 
     pub fn view_count(&self) -> usize {

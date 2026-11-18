@@ -300,6 +300,8 @@ pub const PR_SEARCH_ID: &str = "pull-request-search";
 pub const PR_SAVED_SCROLL_ID: &str = "pull-request-saved-scroll";
 pub const PR_MULTIPLAN_SCROLL_ID: &str = "pull-request-multiplan-scroll";
 pub const PR_DETAIL_SPLIT_HANDLE_ID: &str = "pull-request-detail-split-handle";
+pub const PR_NAV_SPLIT_HANDLE_ID: &str = "pull-request-nav-split-handle";
+pub const PR_NAV_SELECTOR: &str = "pull-request-nav";
 pub const PR_SUMMARY_SELECTOR: &str = "pull-request-summary";
 pub const PR_SUMMARY_OPEN_ID: &str = "pull-request-summary-open";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
@@ -2026,9 +2028,6 @@ pub fn saved_row_selector(kind: &str, id: &str) -> String {
 pub fn saved_row_action_id(kind: &str, id: &str, label: &str) -> SharedString {
     SharedString::from(format!("saved-{kind}-{id}-{label}"))
 }
-
-pub const SAVED_VIEWS_TOGGLE_ID: &str = "saved-views-toggle";
-pub const SAVED_VIEW_LIST_ID: &str = "saved-view-list";
 
 pub fn saved_invalid_clause_id(index: usize, part: &str) -> SharedString {
     SharedString::from(format!("saved-invalid-{index}-{part}"))

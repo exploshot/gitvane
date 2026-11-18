@@ -269,6 +269,7 @@ pub struct SceneEdge {
     pub to: usize,
     pub dash: Option<Dash>,
     pub label: Option<String>,
+    pub trunk: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

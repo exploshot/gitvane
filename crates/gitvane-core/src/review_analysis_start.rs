@@ -58,7 +58,12 @@ pub type ReviewProgressSink =
     Arc<dyn Fn(ReviewRepositoryProgress) -> Result<(), Error> + Send + Sync>;
 
 pub type ReviewPageSink =
-    Arc<dyn Fn(&shared_types::ReviewAnalysisPage) -> Result<(), Error> + Send + Sync>;
+    Arc<dyn Fn(shared_types::ReviewAnalysisPage) -> Result<(), Error> + Send + Sync>;
+
+pub struct ReviewObservers {
+    pub progress: ReviewProgressSink,
+    pub pages: Option<ReviewPageSink>,
+}
 
 struct ReviewTarget {
     account: store::ProviderAccountRecord,
@@ -593,11 +598,11 @@ async fn publish(
                 checkpoint(worker_cancellation.as_ref())?;
                 let file_count = u32::try_from(inventory.files.len())
                     .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
-                let tapped = page_worker.as_ref().map(|tap| (Arc::clone(tap), page.clone()));
+                let tapped = page_worker.as_ref().map(|tap| (tap, page.clone()));
                 let published = publish_handle.block_on(
                     publish_store.publish_review_analysis_stack(inventory.scope.clone(), page),
                 )?;
-                tapped.map(|(tap, page)| tap(&page)).transpose()?;
+                tapped.map(|(tap, page)| tap(page)).transpose()?;
                 let stack_count = u32::try_from(published.stack_ids.len())
                     .map_err(|_| invalid(REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
                 let pending = u32::try_from(published.pending_stack_ids.len())
@@ -851,10 +856,10 @@ pub async fn start_review_analysis(
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     repository_scope: Arc<RepositoryScope>,
-    sink: ReviewProgressSink,
-    pages: Option<ReviewPageSink>,
+    observers: ReviewObservers,
     cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisManifest, Error> {
+    let ReviewObservers { progress: sink, pages } = observers;
     checkpoint(cancellation)?;
     progress(&sink, ReviewRepositoryPhase::Resolving)?;
     let connection = provider.review_capture_connection(&review.connection_id).await?;

@@ -341,7 +341,7 @@ pub fn canvas_layers(
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
-    let mut routed: Vec<(Vec<Point2>, &str)> = Vec::new();
+    let mut routed: Vec<(Vec<Point2>, &str, Option<usize>)> = Vec::new();
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
@@ -360,17 +360,18 @@ pub fn canvas_layers(
             arrows.push((*tail, *tip));
         }
         if let (Some(label), true) = (edge.label.as_deref(), labelled) {
-            routed.push((screen, label));
+            routed.push((screen, label, edge.trunk.then_some(edge.from)));
         }
     }
     let obstacles: Vec<Rect> = scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
-    let widths: Vec<(&[Point2], f32)> = routed
+    let widths: Vec<(&[Point2], f32, Option<usize>)> = routed
         .iter()
-        .map(|(route, label)| {
+        .map(|(route, label, trunk)| {
             (
                 route.as_slice(),
                 label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
                     + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX,
+                *trunk,
             )
         })
         .collect();
@@ -378,7 +379,7 @@ pub fn canvas_layers(
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)
-        .filter_map(|((_, label), at)| Some(edge_label(label, at?)))
+        .filter_map(|((_, label, _), at)| Some(edge_label(label, at?)))
         .collect();
     div()
         .absolute()

@@ -36,7 +36,7 @@ use gitvane_core::repository_pull_requests::{
 };
 use gitvane_core::review_analysis::current_review_analysis_scope;
 use gitvane_core::review_analysis_start::{
-    ReviewPageSink, ReviewProgressSink, start_review_analysis,
+    ReviewObservers, ReviewPageSink, ReviewProgressSink, start_review_analysis,
 };
 use gitvane_core::review_marks::{
     clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
@@ -945,31 +945,26 @@ impl RepositoryRuntime {
             let tap: ReviewPageSink = {
                 let (pages, forwarded) = (pages.clone(), Arc::clone(&forwarded));
                 Arc::new(move |page| {
-                    if pages.is_closed() {
-                        return Ok(());
-                    }
-                    forwarded.fetch_add(1, Ordering::SeqCst);
-                    forward_page(&pages, page.clone())
+                    let delivered = pages.send(page).is_ok();
+                    forwarded.fetch_add(usize::from(delivered), Ordering::SeqCst);
+                    Ok(())
                 })
             };
             let manifest = start_review_analysis(
-                review.clone(),
+                review,
                 app_data_dir()?,
                 store,
                 provider,
                 session.repository_scope(),
-                sink,
-                Some(tap),
+                ReviewObservers { progress: sink, pages: Some(tap) },
                 None,
             )
             .await?;
             if forwarded.load(Ordering::SeqCst) >= manifest.stack_ids.len() {
                 return Ok(());
             }
-            let (scope, manifest) = complete_review_analysis(&review, store, provider)
-                .await?
-                .ok_or_else(review_analysis_page_absent)?;
-            each_stored_page(store, &scope, &manifest, |page| forward_page(&pages, page)).await
+            each_stored_page(store, &manifest.scope, &manifest, |page| forward_page(&pages, page))
+                .await
         })
     }
 

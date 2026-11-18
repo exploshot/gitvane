@@ -1039,8 +1039,7 @@ pub(crate) async fn review_precompute_work(
             &store,
             &provider,
             crate::ipc::dispatch::repository_scope_handle(),
-            progress,
-            None,
+            gitvane_core::review_analysis_start::ReviewObservers { progress, pages: None },
             Some(&cancellation),
         )
         .await

@@ -373,17 +373,16 @@ impl Constellation {
                 *fanout.entry(*from).or_default() += 1;
             }
             routes.extend(route_trunks(&nodes[span], &pairs));
-            let mut labelled = HashSet::new();
             edges.extend(pairs.iter().filter_map(|(from, to)| {
-                let label = fanout
-                    .get(from)
-                    .filter(|_| labelled.insert(*from))
-                    .map(|count| copy::relation_fanout(ReviewRelationKind::SymbolDefUse, *count));
                 Some(SceneEdge {
                     from: *members.get(*from)?,
                     to: *members.get(*to)?,
                     dash: None,
-                    label,
+                    label: Some(copy::relation_fanout(
+                        ReviewRelationKind::SymbolDefUse,
+                        *fanout.get(from)?,
+                    )),
+                    trunk: true,
                 })
             }));
         }
@@ -410,6 +409,7 @@ impl Constellation {
             to: edge.to,
             dash: dash_for(edge.kind),
             label: Some(copy::relation_label(edge.kind).to_owned()),
+            trunk: false,
         }));
         Scene::new(ids, nodes, edges, frames).with_routes(routes)
     }

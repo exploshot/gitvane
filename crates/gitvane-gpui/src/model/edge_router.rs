@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use super::node_canvas::{Point2, Rect};
 
@@ -366,14 +366,18 @@ pub fn rounded_polyline(points: &[Point2], radius: f32) -> Vec<Point2> {
 }
 
 pub fn place_labels(
-    routes: &[(&[Point2], f32)],
+    routes: &[(&[Point2], f32, Option<usize>)],
     obstacles: &[Rect],
     height: f32,
 ) -> Vec<Option<Point2>> {
     let mut placed: Vec<Rect> = Vec::new();
+    let mut trunks = HashSet::new();
     routes
         .iter()
-        .map(|(route, width)| {
+        .map(|(route, width, trunk)| {
+            if trunk.is_some_and(|trunk| trunks.contains(&trunk)) {
+                return None;
+            }
             let mut spans: Vec<(Point2, Point2)> = route
                 .windows(2)
                 .filter_map(|pair| match pair {
@@ -398,9 +402,11 @@ pub fn place_labels(
                     let rect = pill(**at);
                     !obstacles.iter().chain(placed.iter()).any(|other| other.intersects(&rect))
                 })
+                .or_else(|| candidates.first().filter(|_| trunk.is_none()))
                 .copied();
             if let Some(at) = chosen {
                 placed.push(pill(at));
+                trunks.extend(*trunk);
             }
             chosen
         })

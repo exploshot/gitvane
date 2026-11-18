@@ -20,7 +20,7 @@ use crate::molecules::{
     settings_row_frame,
 };
 use crate::organisms::{
-    discard_confirmation, settings_nav_group, settings_page, settings_section, settings_shell,
+    SettingsPageHeader, discard_confirmation, settings_nav_group, settings_page, settings_shell,
     settings_tree_frame, settings_tree_row, tracker_empty_line,
 };
 use crate::theme;
@@ -208,7 +208,16 @@ pub fn repository_settings_panel(
             .chain(body.map(|body| section(tab, body, on_action).into_any_element()))
             .chain(sections.map(IntoElement::into_any_element)),
     );
-    let page = settings_section(tab.label(), tab.description(), groups);
+    let header = SettingsPageHeader {
+        breadcrumb: copy::breadcrumb(
+            copy::REPO_SETTINGS_TITLE,
+            copy::REPO_SETTINGS_NAV_CAPTION,
+            tab.label(),
+        )
+        .into(),
+        title: tab.label(),
+        description: tab.description(),
+    };
     settings_shell(
         copy::REPO_SETTINGS_TITLE,
         name,
@@ -220,7 +229,7 @@ pub fn repository_settings_panel(
             action_click(on_action, RepositorySettingsAction::Close),
         ),
         tree(tab, on_action),
-        settings_page(page),
+        settings_page(Some(header), groups),
         div(),
     )
     .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())

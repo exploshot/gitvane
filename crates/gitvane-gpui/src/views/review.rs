@@ -31,7 +31,7 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use review_analysis::WalkUnit;
 use shared_types::ReviewRepositoryProgress;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 pub enum ReviewEvent {
     Closed,
@@ -465,23 +465,48 @@ impl ReviewView {
         self.constellation.begin_load();
         let target = self.model.target();
         let (progress, updates) = watch::channel(None);
-        let loading = self.runtime.review_analysis_pages(target.workspace_review(), progress);
+        let (pages, mut arrivals) = mpsc::unbounded_channel();
+        let loading =
+            self.runtime.review_analysis_pages(target.workspace_review(), progress, pages);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_CONSTELLATION, cx));
         let settled = Rc::new(Cell::new(false));
         self.follow_analysis_progress(job, updates, Rc::clone(&settled), cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(first) = arrivals.recv().await {
+                let mut batch = vec![first];
+                while let Ok(page) = arrivals.try_recv() {
+                    batch.push(page);
+                }
+                let Some(view) = this.upgrade() else { break };
+                let current = view.update(cx, |view, cx| {
+                    let current = view.constellation_generation == generation;
+                    if current {
+                        view.constellation.receive(&batch);
+                        cx.notify();
+                    }
+                    current
+                });
+                if !current {
+                    break;
+                }
+            }
+            drop(arrivals);
             let outcome = loading.await;
             settled.set(true);
-            let finished = if outcome.is_ok() { JobOutcome::Finished } else { JobOutcome::Failed };
+            let finished = match &outcome {
+                Ok(()) => JobOutcome::Finished,
+                Err(Error::ReviewAnalysisCancelled) => JobOutcome::Cancelled,
+                Err(_) => JobOutcome::Failed,
+            };
             settle(&jobs, &messages, job, finished, cx);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.constellation_generation == generation {
                         match outcome {
-                            Ok(pages) => {
-                                view.constellation.settle_load(Some(pages));
+                            Ok(()) => {
+                                view.constellation.finish_load();
                                 view.load_review_marks(cx);
                             }
                             Err(error) => {

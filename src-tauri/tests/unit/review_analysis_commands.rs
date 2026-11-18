@@ -2194,7 +2194,10 @@ async fn shared_start_publishes_cached_review_without_analysis() {
         &fixture.store,
         &fixture.provider,
         crate::ipc::dispatch::repository_scope_handle(),
-        Arc::new(|_| Ok(())),
+        gitvane_core::review_analysis_start::ReviewObservers {
+            progress: Arc::new(|_| Ok(())),
+            pages: None,
+        },
         None,
     )
     .await
@@ -2234,7 +2237,10 @@ async fn shared_start_uses_complete_provider_inventory_when_linked_head_cannot_b
         &fixture.store,
         &fixture.provider,
         crate::ipc::dispatch::repository_scope_handle(),
-        Arc::new(|_| Ok(())),
+        gitvane_core::review_analysis_start::ReviewObservers {
+            progress: Arc::new(|_| Ok(())),
+            pages: None,
+        },
         None,
     )
     .await
@@ -2288,7 +2294,10 @@ async fn shared_start_retries_complete_provider_inventory_when_linked_base_canno
         &fixture.store,
         &fixture.provider,
         crate::ipc::dispatch::repository_scope_handle(),
-        Arc::new(|_| Ok(())),
+        gitvane_core::review_analysis_start::ReviewObservers {
+            progress: Arc::new(|_| Ok(())),
+            pages: None,
+        },
         None,
     )
     .await
@@ -2348,7 +2357,10 @@ async fn shared_start_uses_current_local_head_when_cached_head_is_stale() {
         &store,
         &provider,
         crate::ipc::dispatch::repository_scope_handle(),
-        Arc::new(|_| Ok(())),
+        gitvane_core::review_analysis_start::ReviewObservers {
+            progress: Arc::new(|_| Ok(())),
+            pages: None,
+        },
         None,
     )
     .await

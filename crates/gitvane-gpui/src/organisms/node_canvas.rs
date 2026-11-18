@@ -128,7 +128,7 @@ fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {
     .size_full()
 }
 
-fn edge_label(label: &'static str, at: Point2) -> Div {
+fn edge_label(label: &str, at: Point2) -> Div {
     let palette = theme::palette();
     div()
         .absolute()
@@ -147,7 +147,7 @@ fn edge_label(label: &'static str, at: Point2) -> Div {
                 .bg(rgb(palette.surface))
                 .text_size(px(theme::CANVAS_LABEL_TEXT_PX))
                 .text_color(rgb(palette.text_muted))
-                .child(SharedString::from(label)),
+                .child(SharedString::from(label.to_owned())),
         )
 }
 
@@ -342,7 +342,7 @@ pub fn canvas_layers(
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
-    let mut routed: Vec<(Vec<Point2>, &'static str)> = Vec::new();
+    let mut routed: Vec<(Vec<Point2>, &str, Option<usize>)> = Vec::new();
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
@@ -360,18 +360,19 @@ pub fn canvas_layers(
         if let [.., tail, tip] = smooth.as_slice() {
             arrows.push((*tail, *tip));
         }
-        if let (Some(label), true) = (edge.label, labelled) {
-            routed.push((screen, label));
+        if let (Some(label), true) = (edge.label.as_deref(), labelled) {
+            routed.push((screen, label, edge.trunk.then_some(edge.from)));
         }
     }
     let obstacles: Vec<Rect> = scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
-    let widths: Vec<(&[Point2], f32)> = routed
+    let widths: Vec<(&[Point2], f32, Option<usize>)> = routed
         .iter()
-        .map(|(route, label)| {
+        .map(|(route, label, trunk)| {
             (
                 route.as_slice(),
                 label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
                     + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX,
+                *trunk,
             )
         })
         .collect();
@@ -379,7 +380,7 @@ pub fn canvas_layers(
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)
-        .filter_map(|((_, label), at)| Some(edge_label(label, at?)))
+        .filter_map(|((_, label, _), at)| Some(edge_label(label, at?)))
         .collect();
     div()
         .absolute()

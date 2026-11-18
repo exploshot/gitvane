@@ -107,13 +107,15 @@ fn status_strip(title: &StackTitle, sections: &StackSections, on_action: &StackH
         )
         .child(div().flex_1())
         .child(restack_actions(sections, on_action))
-        .child(icon_button(
-            STACK_MORE_ID,
-            IconName::Ellipsis,
-            copy::STACK_MORE_ACTIONS,
-            IconButtonKind::Toggle { pressed: sections.show_recoveries },
-            action_click(on_action, StackAction::ToggleRecoveries),
-        ))
+        .children(sections.recovery.is_some().then(|| {
+            icon_button(
+                STACK_MORE_ID,
+                IconName::Ellipsis,
+                copy::STACK_MORE_ACTIONS,
+                IconButtonKind::Toggle { pressed: sections.show_recoveries },
+                action_click(on_action, StackAction::ToggleRecoveries),
+            )
+        }))
 }
 
 fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {

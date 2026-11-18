@@ -133,10 +133,8 @@ impl Viewport {
     }
 
     pub fn fit(&mut self, content: Rect) {
-        self.pan = (
-            fit_axis(content.x, content.width, self.size.0),
-            fit_axis(content.y, content.height, self.size.1),
-        );
+        self.pan =
+            (FIT_PADDING_PX - content.x * self.scale, FIT_PADDING_PX - content.y * self.scale);
     }
 
     pub fn fit_scaled(&mut self, content: Rect, reserve: Point2) {
@@ -171,14 +169,6 @@ fn clamp_axis(pan: f32, origin: f32, extent: f32, viewport: f32) -> f32 {
     let upper = viewport - CLAMP_VISIBLE_PX - origin;
     let lower = CLAMP_VISIBLE_PX - (origin + extent);
     pan.min(upper).max(lower)
-}
-
-fn fit_axis(origin: f32, extent: f32, viewport: f32) -> f32 {
-    if extent + FIT_PADDING_PX * 2.0 <= viewport {
-        (viewport - extent) * HALF - origin
-    } else {
-        FIT_PADDING_PX - origin
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -278,7 +268,8 @@ pub struct SceneEdge {
     pub from: usize,
     pub to: usize,
     pub dash: Option<Dash>,
-    pub label: Option<&'static str>,
+    pub label: Option<String>,
+    pub trunk: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

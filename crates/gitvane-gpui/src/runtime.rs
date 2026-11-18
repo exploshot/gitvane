@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use git_engine::GitEnvironmentPolicy;
@@ -32,10 +34,10 @@ use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
     repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
-use gitvane_core::review_analysis::{
-    current_review_analysis_scope, get_review_analysis_manifest, get_review_analysis_page,
+use gitvane_core::review_analysis::current_review_analysis_scope;
+use gitvane_core::review_analysis_start::{
+    ReviewObservers, ReviewPageSink, ReviewProgressSink, start_review_analysis,
 };
-use gitvane_core::review_analysis_start::{ReviewProgressSink, start_review_analysis};
 use gitvane_core::review_marks::{
     clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
 };
@@ -144,6 +146,8 @@ const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 const REVIEW_PAGE_SECTION_MISMATCH: &str = "the provider answered a different review section";
 const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
+const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
+const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
 const REPOSITORY_NOT_LINKED: &str = "the repository is not linked to a provider";
 
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
@@ -228,20 +232,52 @@ fn saved_view_state(
     }
 }
 
-async fn stored_review_pages(
+fn review_analysis_page_absent() -> Error {
+    Error::RecordNotFound {
+        table: REVIEW_ANALYSIS_TABLE,
+        detail: REVIEW_ANALYSIS_PAGE_ABSENT.to_owned(),
+    }
+}
+
+async fn complete_review_analysis(
     review: &WorkspaceReview,
-    manifest: &ReviewAnalysisManifest,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
-) -> Result<Vec<ReviewAnalysisPage>> {
-    let mut pages = Vec::with_capacity(manifest.stack_ids.len());
+) -> Result<Option<(ReviewAnalysisScope, ReviewAnalysisManifest)>> {
+    let scope = match current_review_analysis_scope(review, store, provider).await {
+        Ok(scope) => scope,
+        Err(Error::RecordNotFound { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let manifest = store.get_review_analysis_manifest(scope.clone()).await?;
+    Ok(manifest.filter(|manifest| manifest.complete).map(|manifest| (scope, manifest)))
+}
+
+async fn each_stored_page(
+    store: &Arc<store::SqlStore>,
+    scope: &ReviewAnalysisScope,
+    manifest: &ReviewAnalysisManifest,
+    mut visit: impl FnMut(ReviewAnalysisPage) -> Result<()>,
+) -> Result<()> {
+    let mut read = 0;
     let mut ordinal = Some(0);
-    while let Some(current) = ordinal.filter(|_| pages.len() < manifest.stack_ids.len()) {
-        let page = get_review_analysis_page(review, current, store, provider).await?;
+    while let Some(current) = ordinal.filter(|_| read < manifest.stack_ids.len()) {
+        let page = store
+            .get_review_analysis_page(scope.clone(), current)
+            .await?
+            .ok_or_else(review_analysis_page_absent)?;
         ordinal = page.next_ordinal;
-        pages.push(page);
+        read += 1;
+        visit(page)?;
     }
-    Ok(pages)
+    Ok(())
+}
+
+fn forward_page(
+    pages: &mpsc::UnboundedSender<ReviewAnalysisPage>,
+    page: ReviewAnalysisPage,
+) -> Result<()> {
+    pages.send(page).map_err(|_| Error::ReviewAnalysisCancelled)
 }
 
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
@@ -885,38 +921,50 @@ impl RepositoryRuntime {
         &self,
         review: WorkspaceReview,
         progress: watch::Sender<Option<ReviewRepositoryProgress>>,
-    ) -> RuntimeFuture<Vec<ReviewAnalysisPage>> {
+        pages: mpsc::UnboundedSender<ReviewAnalysisPage>,
+    ) -> RuntimeFuture<()> {
         let providers = self.providers();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
             let store = environment.store();
             let provider = environment.provider();
-            let stored = match get_review_analysis_manifest(&review, store, provider).await {
-                Ok(manifest) if manifest.complete => Some(manifest),
-                Ok(_) | Err(Error::RecordNotFound { .. }) => None,
-                Err(error) => return Err(error),
+            if let Some((scope, manifest)) =
+                complete_review_analysis(&review, store, provider).await?
+            {
+                return each_stored_page(store, &scope, &manifest, |page| {
+                    forward_page(&pages, page)
+                })
+                .await;
+            }
+            let sink: ReviewProgressSink = Arc::new(move |update| {
+                progress.send_replace(Some(update));
+                Ok(())
+            });
+            let forwarded = Arc::new(AtomicUsize::new(0));
+            let tap: ReviewPageSink = {
+                let (pages, forwarded) = (pages.clone(), Arc::clone(&forwarded));
+                Arc::new(move |page| {
+                    let delivered = pages.send(page).is_ok();
+                    forwarded.fetch_add(usize::from(delivered), Ordering::SeqCst);
+                    Ok(())
+                })
             };
-            let manifest = match stored {
-                Some(manifest) => manifest,
-                None => {
-                    let sink: ReviewProgressSink = Arc::new(move |update| {
-                        progress.send_replace(Some(update));
-                        Ok(())
-                    });
-                    start_review_analysis(
-                        review.clone(),
-                        app_data_dir()?,
-                        store,
-                        provider,
-                        session.repository_scope(),
-                        sink,
-                        None,
-                    )
-                    .await?
-                }
-            };
-            stored_review_pages(&review, &manifest, store, provider).await
+            let manifest = start_review_analysis(
+                review,
+                app_data_dir()?,
+                store,
+                provider,
+                session.repository_scope(),
+                ReviewObservers { progress: sink, pages: Some(tap) },
+                None,
+            )
+            .await?;
+            if forwarded.load(Ordering::SeqCst) >= manifest.stack_ids.len() {
+                return Ok(());
+            }
+            each_stored_page(store, &manifest.scope, &manifest, |page| forward_page(&pages, page))
+                .await
         })
     }
 
@@ -929,22 +977,17 @@ impl RepositoryRuntime {
             let environment = providers?.environment;
             let store = environment.store();
             let provider = environment.provider();
-            let scope = match current_review_analysis_scope(&review, store, provider).await {
-                Ok(scope) => scope,
-                Err(Error::RecordNotFound { .. }) => return Ok(None),
-                Err(error) => return Err(error),
+            let Some((scope, manifest)) =
+                complete_review_analysis(&review, store, provider).await?
+            else {
+                return Ok(None);
             };
-            let manifest = match get_review_analysis_manifest(&review, store, provider).await {
-                Ok(manifest) if manifest.complete => manifest,
-                Ok(_) | Err(Error::RecordNotFound { .. }) => return Ok(None),
-                Err(error) => return Err(error),
-            };
-            let pages = stored_review_pages(&review, &manifest, store, provider).await?;
-            let file_ids = pages
-                .into_iter()
-                .flat_map(|page| page.files)
-                .map(|file| (file.path, file.id))
-                .collect();
+            let mut file_ids = HashMap::new();
+            each_stored_page(store, &scope, &manifest, |page| {
+                file_ids.extend(page.files.into_iter().map(|file| (file.path, file.id)));
+                Ok(())
+            })
+            .await?;
             let marks = list_review_marks_impl(store, provider, &review, scope.clone()).await?;
             Ok(Some(ReviewMarksSnapshot { scope, file_ids, marks }))
         })

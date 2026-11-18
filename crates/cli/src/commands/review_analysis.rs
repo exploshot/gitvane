@@ -132,7 +132,10 @@ pub async fn run_with_context(
                 sql,
                 service,
                 repository_scope,
-                Arc::new(|_| Ok(())),
+                gitvane_core::review_analysis_start::ReviewObservers {
+                    progress: Arc::new(|_| Ok(())),
+                    pages: None,
+                },
                 None,
             )
             .await?;

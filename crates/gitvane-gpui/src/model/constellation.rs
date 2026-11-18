@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit, derive_hunk_walk};
+use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
 use crate::copy;
-use crate::model::edge_router::route_edges;
+use crate::model::edge_router::{route_edges, route_trunks};
 use crate::model::node_canvas::{
     Anchor, CanvasInteraction, Dash, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport,
     hit_test, step_target,
@@ -31,7 +31,14 @@ pub const STACK_PAGE_SIZE: usize = 40;
 pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
-pub const NEAR_HEADER_PX: f32 = 112.0;
+pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0
+    + theme::CANVAS_TITLE_LINE_PX * theme::CANVAS_TITLE_MAX_LINES as f32
+    + theme::CANVAS_META_LINE_PX * CARD_META_ROWS
+    + theme::CANVAS_CARD_GAP_PX * CARD_BODY_GAPS
+    + theme::CANVAS_PROGRESS_HEIGHT_PX
+    + theme::CANVAS_CARD_BORDER_PX * 2.0;
+const CARD_META_ROWS: f32 = 2.0;
+const CARD_BODY_GAPS: f32 = 3.0;
 
 const DASH_IMPORT: Dash = (8.0, 4.0);
 const DASH_TEST: Dash = (3.0, 3.0);
@@ -98,8 +105,9 @@ impl NodeProgress {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Constellation {
+    last_ordinal: Option<u32>,
     walk: HunkWalk,
     progress: Vec<NodeProgress>,
     expanded: Vec<bool>,
@@ -138,23 +146,29 @@ struct StackLayout {
 
 impl Constellation {
     pub fn build(pages: &[ReviewAnalysisPage]) -> Option<Self> {
-        let walk = derive_hunk_walk(pages);
-        if walk.units.is_empty() {
-            return None;
+        let mut ordered: Vec<&ReviewAnalysisPage> = pages.iter().collect();
+        ordered.sort_by_key(|page| page.ordinal);
+        let mut constellation = Self { visible_stacks: STACK_PAGE_SIZE, ..Self::default() };
+        for page in ordered {
+            constellation.append(page);
         }
-        let progress = walk
-            .units
-            .iter()
-            .map(|unit| NodeProgress { reviewed: 0, total: unit.sections.max(1) })
-            .collect();
-        let expanded = vec![walk.units.len() <= OPEN_UNFOLDED_MAX_UNITS; walk.stacks.len()];
-        Some(Self {
-            walk,
-            progress,
-            expanded,
-            open_hunks: HashSet::new(),
-            visible_stacks: STACK_PAGE_SIZE,
-        })
+        (!constellation.walk.units.is_empty()).then_some(constellation)
+    }
+
+    pub fn append(&mut self, page: &ReviewAnalysisPage) -> bool {
+        if self.last_ordinal.is_some_and(|last| page.ordinal <= last) {
+            return false;
+        }
+        self.last_ordinal = Some(page.ordinal);
+        let first = self.walk.units.len();
+        self.walk.extend(page);
+        self.progress.extend(
+            self.walk.units[first..]
+                .iter()
+                .map(|unit| NodeProgress { reviewed: 0, total: unit.sections.max(1) }),
+        );
+        self.expanded.push(self.walk.units.len() <= OPEN_UNFOLDED_MAX_UNITS);
+        self.walk.stacks.len() <= self.visible_stacks && self.walk.units.len() > first
     }
 
     pub fn nodes(&self) -> &[WalkUnit] {
@@ -235,14 +249,20 @@ impl Constellation {
         (changed as usize).max(1)
     }
 
-    fn card_size(&self, unit: usize, level: DetailLevel, detailed: bool) -> (f32, f32) {
+    fn card_size(
+        &self,
+        unit: usize,
+        node: &WalkUnit,
+        level: DetailLevel,
+        detailed: bool,
+    ) -> Point2 {
         if !detailed {
             return match level {
                 DetailLevel::Mid => CARD_MID,
                 _ => CARD_FAR,
             };
         }
-        let total = self.walk.units.get(unit).map_or(1, Self::hunk_rows);
+        let total = Self::hunk_rows(node);
         let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
         let control = usize::from(total > NEAR_DIFF_LINES);
         (CARD_NEAR_WIDTH_PX, NEAR_HEADER_PX + (shown + control) as f32 * theme::DIFF_ROW_HEIGHT_PX)
@@ -276,7 +296,7 @@ impl Constellation {
                 continue;
             };
             let (width, height) =
-                self.card_size(*unit, level, self.detailed(*unit, level, selected));
+                self.card_size(*unit, node, level, self.detailed(*unit, level, selected));
             let left = node.depth as f32 * INDENT_PX;
             right = right.max(left + width);
             shown.push((*unit, (left, top), (width, height)));
@@ -348,13 +368,21 @@ impl Constellation {
                     Some((members.iter().position(|member| *member == parent)?, slot))
                 })
                 .collect();
-            routes.extend(route_edges(&nodes[span], &pairs));
+            let mut fanout: HashMap<usize, usize> = HashMap::new();
+            for (from, _) in &pairs {
+                *fanout.entry(*from).or_default() += 1;
+            }
+            routes.extend(route_trunks(&nodes[span], &pairs));
             edges.extend(pairs.iter().filter_map(|(from, to)| {
                 Some(SceneEdge {
                     from: *members.get(*from)?,
                     to: *members.get(*to)?,
                     dash: None,
-                    label: Some(copy::relation_label(ReviewRelationKind::SymbolDefUse)),
+                    label: Some(copy::relation_fanout(
+                        ReviewRelationKind::SymbolDefUse,
+                        *fanout.get(from)?,
+                    )),
+                    trunk: true,
                 })
             }));
         }
@@ -380,7 +408,8 @@ impl Constellation {
             from: edge.from,
             to: edge.to,
             dash: dash_for(edge.kind),
-            label: Some(copy::relation_label(edge.kind)),
+            label: Some(copy::relation_label(edge.kind).to_owned()),
+            trunk: false,
         }));
         Scene::new(ids, nodes, edges, frames).with_routes(routes)
     }
@@ -420,6 +449,7 @@ pub struct ConstellationSession {
     interaction: CanvasInteraction,
     selected: Option<usize>,
     fit_pending: bool,
+    streaming: bool,
     scene: Option<Scene>,
 }
 
@@ -432,6 +462,7 @@ impl Default for ConstellationSession {
             interaction: CanvasInteraction::default(),
             selected: None,
             fit_pending: false,
+            streaming: false,
             scene: None,
         }
     }
@@ -443,7 +474,7 @@ impl ConstellationSession {
     }
 
     pub fn loading(&self) -> bool {
-        self.state == AnalysisState::Loading
+        self.streaming
     }
 
     fn rebuild(&mut self) {
@@ -454,25 +485,49 @@ impl ConstellationSession {
 
     pub fn begin_load(&mut self) {
         self.state = AnalysisState::Loading;
+        self.streaming = true;
         self.scene = None;
     }
 
-    pub fn settle_load(&mut self, pages: Option<Vec<ReviewAnalysisPage>>) {
-        self.selected = None;
-        self.fit_pending = true;
-        self.state = match pages.as_deref().and_then(Constellation::build) {
-            Some(constellation) => AnalysisState::Ready(Box::new(constellation)),
-            None => AnalysisState::Absent,
-        };
-        self.scene = None;
+    pub fn receive(&mut self, pages: &[ReviewAnalysisPage]) {
+        let mut grew = false;
+        for page in pages {
+            match &mut self.state {
+                AnalysisState::Ready(constellation) => grew |= constellation.append(page),
+                AnalysisState::Loading => {
+                    if let Some(constellation) = Constellation::build(std::slice::from_ref(page)) {
+                        self.state = AnalysisState::Ready(Box::new(constellation));
+                        self.selected = None;
+                        self.fit_pending = true;
+                    }
+                }
+                AnalysisState::Idle
+                | AnalysisState::Absent
+                | AnalysisState::Failed
+                | AnalysisState::Unlinked => {}
+            }
+        }
+        if grew && self.scene.is_some() {
+            self.rebuild();
+            self.clamp();
+        }
+    }
+
+    pub fn finish_load(&mut self) {
+        self.streaming = false;
+        if self.state == AnalysisState::Loading {
+            self.state = AnalysisState::Absent;
+        }
     }
 
     pub fn fail_load(&mut self) {
+        self.streaming = false;
         self.state = AnalysisState::Failed;
         self.scene = None;
     }
 
     pub fn unlink_load(&mut self) {
+        self.streaming = false;
         self.state = AnalysisState::Unlinked;
         self.scene = None;
     }

@@ -125,7 +125,9 @@ impl FlowLibraryModel {
     }
 
     fn reset_selection(&mut self, id: Option<String>) {
-        self.selected = id;
+        if std::mem::replace(&mut self.selected, id).is_some() {
+            self.prepared = None;
+        }
         self.runs = FlowRunsModel::default();
         self.step = None;
         self.more_open = false;
@@ -267,7 +269,8 @@ impl FlowLibraryModel {
     pub fn discard(&mut self) -> Result<()> {
         self.draft = None;
         self.validated = false;
-        self.reconcile_step()
+        self.reconcile_step()?;
+        self.apply_prepared()
     }
 
     pub fn validate(&mut self) -> Result<()> {

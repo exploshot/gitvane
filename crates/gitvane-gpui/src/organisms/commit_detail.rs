@@ -380,8 +380,7 @@ pub fn inspector_panel(
         true,
         intent_handler(on_intent, DetailIntent::ToggleInspector),
     );
-    side_panel(layout, title, toggle, body)
-        .debug_selector(|| INSPECTOR_SELECTOR.to_owned())
+    side_panel(layout, title, toggle, body).debug_selector(|| INSPECTOR_SELECTOR.to_owned())
 }
 
 pub fn side_panel(

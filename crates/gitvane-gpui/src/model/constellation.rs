@@ -6,8 +6,8 @@ use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 use crate::copy;
 use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
 use crate::model::node_canvas::{
-    Anchor, CanvasInteraction, Dash, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX, MINIMAP_WIDTH_PX, Point2,
-    Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
+    Anchor, CanvasInteraction, Dash, FIT_PADDING_PX, HALF, MINIMAP_MARGIN_PX, MINIMAP_WIDTH_PX,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
 };
 use crate::theme;
 

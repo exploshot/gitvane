@@ -18,8 +18,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
-    DetailLevel, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport,
-    dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
+    DetailLevel, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,
+    Viewport, dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
 use crate::theme;
@@ -391,12 +391,8 @@ pub fn canvas_layers(
             _ => {}
         }
     }
-    let widths: Vec<(&[Point2], f32)> = routed
-        .iter()
-        .map(|(route, label)| {
-            (route.as_slice(), label_width(label))
-        })
-        .collect();
+    let widths: Vec<(&[Point2], f32)> =
+        routed.iter().map(|(route, label)| (route.as_slice(), label_width(label))).collect();
     let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX);
     let labels: Vec<Div> = routed
         .iter()

@@ -1,24 +1,20 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, Stateful, div};
 
-use crate::atoms::{ActionHandler, action_button, action_click, badge, muted_text, section_title};
+use crate::atoms::{ActionHandler, action_button, action_click};
 use crate::copy;
 use crate::element_ids::{
-    FLOW_RUNS_DETAILS_SELECTOR, FLOW_RUNS_EMPTY_SELECTOR, FLOW_RUNS_LIST_ID,
-    FLOW_RUNS_PROMPT_SELECTOR, FLOW_RUNS_REFRESH_ID, FLOW_RUNS_SELECTOR, flow_run_filter_id,
+    FLOW_RUNS_EMPTY_SELECTOR, FLOW_RUNS_LIST_ID, FLOW_RUNS_REFRESH_ID, FLOW_RUNS_SELECTOR,
+    flow_run_filter_id,
 };
-use crate::model::{
-    FlowAction, FlowLibraryModel, RunFilter, execution_detail_rows, execution_event_lines,
-    execution_state_label, execution_tone,
-};
-use crate::molecules::{empty_state, flow_execution_row, inspector_field_row, selectable_tab};
-use crate::theme;
-use shared_types::flow::FlowExecution;
+use crate::model::{FlowAction, FlowLibraryModel, RunFilter};
+use crate::molecules::{empty_state, flow_run_header, flow_run_row, selectable_tab};
 
 fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
     let active = model.runs().filter();
     div()
         .flex()
+        .flex_none()
         .items_center()
         .justify_between()
         .gap_2()
@@ -36,36 +32,6 @@ fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> D
             true,
             action_click(on_action, FlowAction::RefreshRuns),
         ))
-}
-
-fn details(execution: &FlowExecution, now_seconds: i64) -> Div {
-    div()
-        .debug_selector(|| FLOW_RUNS_DETAILS_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(badge(
-                    execution_state_label(execution.state),
-                    execution_tone(execution.state),
-                ))
-                .child(section_title(SharedString::from(execution.package.title.clone()))),
-        )
-        .child(
-            div().flex().flex_col().gap_2().max_w(px(theme::FLOW_DETAILS_MAX_WIDTH_PX)).children(
-                execution_detail_rows(execution, now_seconds)
-                    .into_iter()
-                    .map(|row| inspector_field_row(row.label, row.value, None)),
-            ),
-        )
-        .child(section_title(copy::FLOW_RUN_EVENTS_TITLE))
-        .children(execution_event_lines(execution, now_seconds).into_iter().map(muted_text))
 }
 
 fn empty(model: &FlowLibraryModel, has_version: bool) -> Div {
@@ -90,32 +56,23 @@ pub fn flow_runs(
     let body = if !runs.loaded() {
         div()
     } else if rows.is_empty() {
-        div().child(empty(model, has_version))
+        empty(model, has_version)
     } else {
-        let list = div()
-            .id(FLOW_RUNS_LIST_ID)
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(theme::FLOW_RUNS_LIST_WIDTH_PX))
-            .min_h_0()
-            .overflow_y_scroll()
-            .gap_1()
-            .children(rows.iter().map(|row| {
-                flow_execution_row(
-                    row,
-                    action_click(on_action, FlowAction::SelectExecution(row.id.clone())),
-                )
-            }));
-        let detail = match runs.selected() {
-            Some(execution) => details(execution, now_seconds),
-            None => div()
-                .debug_selector(|| FLOW_RUNS_PROMPT_SELECTOR.to_owned())
+        div().flex().flex_col().flex_1().min_h_0().child(flow_run_header()).child(
+            div()
+                .id(FLOW_RUNS_LIST_ID)
+                .flex()
+                .flex_col()
                 .flex_1()
-                .text_color(rgb(theme::palette().text_muted))
-                .child(copy::FLOW_RUNS_SELECT_PROMPT),
-        };
-        div().flex().flex_1().min_h_0().gap_3().child(list).child(detail)
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(rows.iter().map(|row| {
+                    flow_run_row(
+                        row,
+                        action_click(on_action, FlowAction::SelectExecution(row.id.clone())),
+                    )
+                })),
+        )
     };
     div()
         .id(FLOW_RUNS_SELECTOR)

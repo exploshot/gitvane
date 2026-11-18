@@ -14,9 +14,13 @@ mod dependency_detail;
 mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;
-mod flow_library;
+mod flow_forms;
+mod flow_header;
+mod flow_overview;
+mod flow_rail;
 mod flow_run_dialog;
 mod flow_runs;
+mod flow_side_panel;
 mod flow_workspace;
 mod graph_insights;
 mod history_purge;
@@ -67,7 +71,7 @@ pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, PreviewDiff,
-    commit_detail, inspector_panel,
+    commit_detail, inspector_panel, side_panel,
 };
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
@@ -88,8 +92,10 @@ pub use diff_viewer::{
 pub use discard_confirmation::{
     consequence_confirmation, danger_panel, discard_confirmation, modal_frame,
 };
-pub use flow_library::{flow_header_actions, flow_library};
+pub use flow_rail::flow_rail;
 pub use flow_run_dialog::flow_run_dialog;
+pub use flow_side_panel::flow_side_panel;
+pub use flow_workspace::flow_workspace;
 pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;

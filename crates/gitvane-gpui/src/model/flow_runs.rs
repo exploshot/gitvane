@@ -1,4 +1,6 @@
-use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeState};
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeExecution, FlowNodeState,
+};
 
 use super::flow_workspace::FlowDetailRow;
 use super::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
@@ -6,6 +8,8 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 
 const MILLIS_PER_SECOND: i64 = 1_000;
+const SHORT_RUN_ID_CHARS: usize = 8;
+const OUTPUT_EXCERPT_LINES: usize = 8;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FlowTab {
@@ -93,6 +97,15 @@ fn node_state_label(state: FlowNodeState) -> &'static str {
     }
 }
 
+pub fn node_state_tone(state: FlowNodeState) -> BadgeTone {
+    match state {
+        FlowNodeState::Completed => BadgeTone::Success,
+        FlowNodeState::Failed | FlowNodeState::NeedsAttention => BadgeTone::Danger,
+        FlowNodeState::Running | FlowNodeState::Waiting => BadgeTone::Warning,
+        FlowNodeState::Queued => BadgeTone::Neutral,
+    }
+}
+
 fn node_label<'a>(definition: &'a FlowDefinition, node_id: &str) -> Option<&'a str> {
     definition.nodes.iter().find(|node| node.id == node_id).map(|node| node.label.as_str())
 }
@@ -110,12 +123,7 @@ pub fn run_started_label(created_at_ms: i64, now_seconds: i64) -> String {
     }
 }
 
-pub fn run_duration_label(execution: &FlowExecution, now_seconds: i64) -> String {
-    let settled =
-        matches!(execution.state, FlowExecutionState::Completed | FlowExecutionState::Stopped)
-            || is_failure(execution.state);
-    let end = if settled { execution.updated_at_ms / MILLIS_PER_SECOND } else { now_seconds };
-    let seconds = end.saturating_sub(execution.created_at_ms / MILLIS_PER_SECOND).max(0);
+fn elapsed_label(seconds: i64) -> String {
     if seconds >= SECONDS_PER_MINUTE {
         format!("{}{}", seconds / SECONDS_PER_MINUTE, copy::FLOW_RUN_DURATION_MINUTES)
     } else {
@@ -123,14 +131,77 @@ pub fn run_duration_label(execution: &FlowExecution, now_seconds: i64) -> String
     }
 }
 
+pub fn run_duration_label(execution: &FlowExecution, now_seconds: i64) -> String {
+    let settled =
+        matches!(execution.state, FlowExecutionState::Completed | FlowExecutionState::Stopped)
+            || is_failure(execution.state);
+    let end = if settled { execution.updated_at_ms / MILLIS_PER_SECOND } else { now_seconds };
+    elapsed_label(end.saturating_sub(execution.created_at_ms / MILLIS_PER_SECOND).max(0))
+}
+
 pub struct ExecutionRow {
     pub id: String,
+    pub short_id: String,
     pub status: &'static str,
     pub tone: BadgeTone,
     pub title: String,
     pub subtitle: Option<String>,
+    pub branch: String,
+    pub started: String,
+    pub duration: String,
     pub meta: String,
     pub selected: bool,
+}
+
+pub struct StepTimelineRow {
+    pub label: String,
+    pub state: &'static str,
+    pub tone: BadgeTone,
+    pub duration: Option<String>,
+}
+
+fn step_duration(node: &FlowNodeExecution, now_seconds: i64) -> Option<String> {
+    let started = node.started_at_ms? / MILLIS_PER_SECOND;
+    let end = node.finished_at_ms.map_or(now_seconds, |finished| finished / MILLIS_PER_SECOND);
+    Some(elapsed_label(end.saturating_sub(started).max(0)))
+}
+
+pub fn execution_step_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<StepTimelineRow> {
+    execution
+        .nodes
+        .iter()
+        .map(|node| StepTimelineRow {
+            label: node_label(&execution.definition, &node.node_id)
+                .map_or_else(|| node.node_id.clone(), str::to_owned),
+            state: node_state_label(node.state),
+            tone: node_state_tone(node.state),
+            duration: step_duration(node, now_seconds),
+        })
+        .collect()
+}
+
+pub fn execution_output_lines(execution: &FlowExecution, now_seconds: i64) -> Vec<String> {
+    let lines = execution_event_lines(execution, now_seconds);
+    let skipped = lines.len().saturating_sub(OUTPUT_EXCERPT_LINES);
+    lines.into_iter().skip(skipped).collect()
+}
+
+fn execution_row(execution: &FlowExecution, selected: bool, now_seconds: i64) -> ExecutionRow {
+    let started = run_started_label(execution.created_at_ms, now_seconds);
+    let duration = run_duration_label(execution, now_seconds);
+    ExecutionRow {
+        id: execution.id.clone(),
+        short_id: execution.id.chars().take(SHORT_RUN_ID_CHARS).collect(),
+        status: execution_state_label(execution.state),
+        tone: execution_tone(execution.state),
+        title: execution.package.title.clone(),
+        subtitle: node_label(&execution.definition, &execution.current_node_id).map(str::to_owned),
+        meta: [started.as_str(), duration.as_str()].join(copy::FLOW_RUN_SEPARATOR),
+        branch: execution.package.target_branch.clone(),
+        started,
+        duration,
+        selected,
+    }
 }
 
 pub fn execution_detail_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<FlowDetailRow> {
@@ -224,24 +295,23 @@ impl FlowRunsModel {
         self.executions.iter().filter(|execution| self.filter.admits(execution.state)).collect()
     }
 
+    fn row_of(&self, execution: &FlowExecution, now_seconds: i64) -> ExecutionRow {
+        execution_row(
+            execution,
+            self.selected.as_deref() == Some(execution.id.as_str()),
+            now_seconds,
+        )
+    }
+
     pub fn rows(&self, now_seconds: i64) -> Vec<ExecutionRow> {
-        self.visible()
-            .into_iter()
-            .map(|execution| ExecutionRow {
-                id: execution.id.clone(),
-                status: execution_state_label(execution.state),
-                tone: execution_tone(execution.state),
-                title: execution.package.title.clone(),
-                subtitle: node_label(&execution.definition, &execution.current_node_id)
-                    .map(str::to_owned),
-                meta: [
-                    run_started_label(execution.created_at_ms, now_seconds),
-                    run_duration_label(execution, now_seconds),
-                ]
-                .join(copy::FLOW_RUN_SEPARATOR),
-                selected: self.selected.as_deref() == Some(execution.id.as_str()),
-            })
-            .collect()
+        self.visible().into_iter().map(|execution| self.row_of(execution, now_seconds)).collect()
+    }
+
+    pub fn rail_rows(&self, now_seconds: i64) -> Vec<ExecutionRow> {
+        let mut rows: Vec<ExecutionRow> =
+            self.executions.iter().map(|execution| self.row_of(execution, now_seconds)).collect();
+        rows.sort_by_key(|row| row.tone != BadgeTone::Warning);
+        rows
     }
 
     pub fn selected_id(&self) -> Option<&str> {

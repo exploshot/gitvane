@@ -41,3 +41,23 @@ pub fn review_kind_unknown(kind: &str) -> String {
 pub fn review_author(author: &str) -> String {
     format!("by {author}")
 }
+
+pub const JOB_SUBMITTING_REVIEW: &str = "Submitting pull request review";
+pub const REVIEW_SUBMIT_FAILED: &str = "Could not submit the review";
+pub const REVIEW_SUBMIT_UNCONFIRMED: &str = "The provider did not confirm the review";
+pub const REVIEW_VERDICT_COMMENT: &str = "Comment";
+pub const REVIEW_VERDICT_APPROVE: &str = "Approve";
+pub const REVIEW_VERDICT_REQUEST_CHANGES: &str = "Request changes";
+pub const REVIEW_DIALOG_COMMENT: &str = "Comment on the pull request";
+pub const REVIEW_DIALOG_APPROVE: &str = "Approve the pull request";
+pub const REVIEW_DIALOG_REQUEST_CHANGES: &str = "Request changes to the pull request";
+pub const REVIEW_VERDICT_NOT_OPEN: &str = "Only open pull requests can be reviewed";
+pub const REVIEW_VERDICT_NOT_OFFERED: &str =
+    "The provider does not offer this review action for this pull request";
+pub const REVIEW_VERDICT_LOADING: &str = "Wait for the pull request to finish loading";
+pub const REVIEW_SUBMIT_CONFIRM: &str = "Submit";
+pub const REVIEW_SUBMIT_CANCEL: &str = "Cancel";
+pub const REVIEW_SUBMITTING: &str = "Submitting\u{2026}";
+pub const REVIEW_BODY_PLACEHOLDER: &str = "Write the review summary";
+pub const REVIEW_COMMENT_BODY_REQUIRED: &str = "Write a comment before submitting";
+pub const REVIEW_BODY_TOO_LONG: &str = "The review summary is too long";

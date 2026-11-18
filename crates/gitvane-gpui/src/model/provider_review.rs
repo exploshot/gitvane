@@ -4,7 +4,7 @@ use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderChangeRequest, ProviderChangedFile, ProviderRepository, ProviderRequestState,
-    ProviderReviewDetail, ProviderReviewDiagnosticKind,
+    ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
 use shared_types::{DiffFile, DiffFileStatus};
 
@@ -12,6 +12,7 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::rebase::short_oid;
+use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::{
     DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PillView,
     PullRequestRowView, StatusCode, state_pill,
@@ -40,6 +41,7 @@ pub struct ReviewTarget {
     pub title: String,
     pub state: Option<PillView>,
     pub section: ReviewSection,
+    pub verdict: Option<ReviewVerdict>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +69,12 @@ impl ReviewTarget {
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
             section: ReviewSection::Changes,
+            verdict: None,
         }
+    }
+
+    pub fn with_verdict(self, verdict: ReviewVerdict) -> Self {
+        Self { verdict: Some(verdict), ..self }
     }
 
     pub fn in_section(self, section: ReviewSection) -> Self {
@@ -105,6 +112,8 @@ pub struct ProviderReviewModel {
     failed: bool,
     files_unavailable: bool,
     request: Option<ProviderChangeRequest>,
+    offered: Vec<ProviderReviewAction>,
+    form: ReviewForm,
     files: Vec<ProviderChangedFile>,
     truncated: bool,
     selected: Option<usize>,
@@ -124,6 +133,8 @@ impl ProviderReviewModel {
             failed: false,
             files_unavailable: false,
             request: None,
+            offered: Vec::new(),
+            form: ReviewForm::default(),
             files: Vec::new(),
             truncated: false,
             selected: None,
@@ -140,6 +151,41 @@ impl ProviderReviewModel {
 
     pub fn request(&self) -> Option<&ProviderChangeRequest> {
         self.request.as_ref()
+    }
+
+    pub fn form(&self) -> &ReviewForm {
+        &self.form
+    }
+
+    pub fn form_mut(&mut self) -> &mut ReviewForm {
+        &mut self.form
+    }
+
+    pub fn verdict_block(&self, verdict: ReviewVerdict) -> Option<&'static str> {
+        match &self.request {
+            None => Some(copy::REVIEW_VERDICT_LOADING),
+            Some(request) => verdict_block(
+                verdict,
+                request.state == ProviderRequestState::Open,
+                Some(&self.offered),
+            ),
+        }
+    }
+
+    pub fn begin_submit(&mut self) -> Option<ProviderReviewSubmit> {
+        let verdict = self.form.verdict()?;
+        if self.verdict_block(verdict).is_some() {
+            return None;
+        }
+        let expected_head = self.request.as_ref()?.head_oid.clone();
+        let body = self.form.begin_submit()?;
+        Some(ProviderReviewSubmit {
+            repository: self.target.repository(),
+            number: self.target.number,
+            expected_head,
+            action: verdict.action(),
+            body,
+        })
     }
 
     pub fn truncated(&self) -> bool {
@@ -214,6 +260,7 @@ impl ProviderReviewModel {
             .any(|diagnostic| diagnostic.kind == ProviderReviewDiagnosticKind::Files);
         self.truncated = detail.files.next_cursor.is_some();
         self.files = detail.files.items;
+        self.offered = detail.actions;
         self.request = Some(detail.request);
         self.collapsed = collapsed;
         self.entries = entries;

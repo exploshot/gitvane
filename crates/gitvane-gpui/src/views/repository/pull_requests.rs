@@ -87,6 +87,9 @@ impl RepositoryView {
             RepositoryPullRequestsAction::OpenReview(target) => {
                 cx.emit(RepositoryEvent::OpenReview(target))
             }
+            RepositoryPullRequestsAction::OpenInBrowser(target) => {
+                self.open_review_in_browser(target, cx)
+            }
             RepositoryPullRequestsAction::OpenLocal(key) => self.open_local_review(&key, cx),
         }
         cx.notify();

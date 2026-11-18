@@ -10,19 +10,20 @@ use crate::element_ids::{
     REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LIST_ID, REPO_PR_LOAD_MORE_ID,
     REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID,
     REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
-    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_OPEN_REVIEW_ID, REPO_PR_OVERVIEW_ID,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID, REPO_PR_SHOW_ALL_ID,
-    REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
+    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_OPEN_BROWSER_ID,
+    REPO_PR_OPEN_REVIEW_ID, REPO_PR_OVERVIEW_ID, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
+    REPO_PR_SEARCH_ID, REPO_PR_SHOW_ALL_ID, REPO_PR_SORT_ID, REPO_PR_SYNC_ID,
+    REPO_PR_VERDICT_PREFIX, local_pull_request_row_id, repo_pr_state_id,
 };
 use crate::model::{
     CiInsightsBody, FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm,
     LocalRowView, PreviewPanelView, PullRequestFilter, PullRequestRowView, PullRequestStateFilter,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, ReviewTarget, SyncIndicator,
-    updated_ago,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, ReviewTarget, ReviewVerdict,
+    SyncIndicator, updated_ago, verdict_block,
 };
 use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, SelectState, empty_state, labeled_input, panel_frame,
-    pull_request_overview, pull_request_row, select_row,
+    FIELD_MIN_HEIGHT_PX, SelectState, VerdictControl, empty_state, labeled_input, panel_frame,
+    pull_request_overview, pull_request_row, review_actions, select_row,
 };
 use crate::organisms::{ci_insights_panel, pr_preview_panel};
 use crate::theme;
@@ -258,6 +259,10 @@ fn filter_toolbar(filter: &PullRequestFilter, on_action: &RepositoryPullRequests
 }
 
 fn overview_actions(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
+    let verdicts = ReviewVerdict::ALL.map(|verdict| VerdictControl {
+        verdict,
+        blocked: verdict_block(verdict, row.is_open(), None),
+    });
     div()
         .debug_selector(|| REPO_PR_ASIDE_SELECTOR.to_owned())
         .flex()
@@ -273,6 +278,23 @@ fn overview_actions(row: &PullRequestRowView, on_action: &RepositoryPullRequests
                 RepositoryPullRequestsAction::OpenReview(ReviewTarget::from_row(row)),
             ),
         ))
+        .child(text_action(
+            REPO_PR_OPEN_BROWSER_ID,
+            copy::REPO_PR_OPEN_BROWSER,
+            true,
+            action_click(
+                on_action,
+                RepositoryPullRequestsAction::OpenInBrowser(ReviewTarget::from_row(row)),
+            ),
+        ))
+        .child(review_actions(REPO_PR_VERDICT_PREFIX, &verdicts, |verdict| {
+            Box::new(action_click(
+                on_action,
+                RepositoryPullRequestsAction::OpenReview(
+                    ReviewTarget::from_row(row).with_verdict(verdict),
+                ),
+            ))
+        }))
         .child(text_action(
             REPO_PR_CLOSE_DETAIL_ID,
             copy::REPO_PR_CLOSE_DETAIL,

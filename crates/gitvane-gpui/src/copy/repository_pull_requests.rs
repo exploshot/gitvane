@@ -1,4 +1,5 @@
 pub const REPO_PR_OPEN: &str = "Pull requests";
+pub const REPO_PR_OPEN_BROWSER: &str = "Open in browser";
 pub const REPO_PR_EMPTY: &str = "No pull requests match this filter.";
 pub const REPO_PR_SHOW_ALL_STATES: &str = "Show all states";
 pub const REPO_PR_EMPTY_ALL: &str =

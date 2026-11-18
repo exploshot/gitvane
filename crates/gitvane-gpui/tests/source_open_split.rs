@@ -139,6 +139,23 @@ fn the_clone_form_derives_the_destination_from_the_url_and_a_browsed_parent() {
 }
 
 #[test]
+fn the_remote_label_follows_the_path_until_edited_by_hand() {
+    let mut form = SourceForm::new(SourceKind::Remote);
+    form.set_text(SourceField::Path, "/home/user/sample-workspace".to_owned());
+    assert_eq!(form.text(SourceField::Label), "sample-workspace");
+    form.set_text(SourceField::Path, "/srv/bare.git/".to_owned());
+    assert_eq!(form.text(SourceField::Label), "bare");
+    form.set_text(SourceField::Path, "~".to_owned());
+    assert_eq!(form.text(SourceField::Label), "");
+    form.set_text(SourceField::Label, "mine".to_owned());
+    form.set_text(SourceField::Path, "/srv/other".to_owned());
+    assert_eq!(form.text(SourceField::Label), "mine");
+    form.set_text(SourceField::Label, String::new());
+    form.set_text(SourceField::Path, "/srv/third".to_owned());
+    assert_eq!(form.text(SourceField::Label), "third");
+}
+
+#[test]
 fn the_remote_form_rejects_a_missing_host_and_accepts_a_complete_one() {
     let mut form = SourceForm::new(SourceKind::Remote);
     assert!(form.remote_uri().is_err());

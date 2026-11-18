@@ -4,6 +4,7 @@ pub const STACK_EMPTY_TITLE: &str = "No stacks yet";
 pub const STACK_EMPTY_REASON: &str =
     "No native stacks or stacked branches were detected in this repository.";
 pub const STACK_EMPTY_HEADING: &str = "Give related branches a path forward.";
+pub const STACK_EMPTY_EXPLAINER: &str = "A stack connects branches in order from the trunk: review each branch, restack when a parent moves, and submit pull requests from one place.";
 pub const STACK_EMPTY_CANDIDATES_REASON: &str =
     "Local stack candidates are ready to adopt. You can also create or import a stack.";
 pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
@@ -338,6 +339,12 @@ pub fn stack_diffstat(files: u32, additions: u64, deletions: u64) -> String {
 
 pub fn stack_ahead_behind(ahead: u32, behind: u32) -> String {
     format!("{ahead} ahead, {behind} behind")
+}
+
+pub fn stack_empty_import_sources() -> String {
+    format!(
+        "Import reads {STACK_TOOL_GRAPHITE}, {STACK_TOOL_GH_STACK} and {STACK_TOOL_GIT_BUTLER} metadata. Chains of local branches are detected automatically."
+    )
 }
 
 pub fn stack_import_label(tool: shared_types::ForeignStackTool) -> String {

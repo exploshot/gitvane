@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div};
+use gpui::{Div, Stateful, div, px};
 
 use super::StackHandler;
 use super::banner::{import_banner, upstream_banner};
@@ -7,7 +7,8 @@ use super::common::{entry_section, kind_button, pill, scroll_column, stack_butto
 use super::sections::{branch_section, candidate_section, lines_block, preview_section, titled};
 use super::table::branch_table;
 use crate::atoms::{
-    ButtonKind, SurfaceVariant, action_click, button, compact_tab, muted_text, pressable, surface,
+    ButtonKind, IconName, IconSize, SurfaceVariant, action_click, button, compact_tab, icon_sized,
+    meta_text, muted_text, pressable, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,7 +21,7 @@ use crate::element_ids::{
     stack_rejected_id,
 };
 use crate::model::{StackAction, StackEmpty, StackMode, StackModeTab, StackSections, StackTitle};
-use crate::molecules::{empty_state, stack_grid};
+use crate::molecules::stack_grid;
 use crate::theme;
 
 const PREVIEW_ACTIONS: [(&str, &str, StackAction); 3] = [
@@ -108,18 +109,32 @@ fn status_strip(title: &StackTitle, sections: &StackSections, on_action: &StackH
 }
 
 fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
-    div()
+    let palette = theme::palette();
+    surface(SurfaceVariant::Standard)
+        .debug_selector(|| STACK_EMPTY_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .gap_2()
-        .child(empty_state(empty.title, Some(empty.detail), STACK_EMPTY_SELECTOR))
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .p_6()
+        .min_h(px(theme::STACK_EMPTY_HERO_MIN_HEIGHT_PX))
+        .child(icon_sized(IconName::Layers, IconSize::Card, palette.text_muted))
+        .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(empty.title))
+        .child(muted_text(empty.detail))
+        .child(
+            div()
+                .max_w(px(theme::STACK_EMPTY_HERO_TEXT_MAX_PX))
+                .text_center()
+                .child(muted_text(copy::STACK_EMPTY_EXPLAINER)),
+        )
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(kind_button(
-                    ButtonKind::Primary,
+                    primary_kind(empty.can_import),
                     STACK_CREATE_ID,
                     copy::STACK_ACTION_CREATE,
                     true,
@@ -134,6 +149,7 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
                     )
                 })),
         )
+        .child(meta_text(copy::stack_empty_import_sources()))
 }
 
 fn primary_kind(primary: bool) -> ButtonKind {

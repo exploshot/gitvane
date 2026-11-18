@@ -118,8 +118,10 @@
         in
         {
           packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+            gitvane-daemon = import ./nix/gitvane-daemon.nix { inherit pkgs; };
             gitvane-gpui = import ./nix/gitvane-gpui.nix {
               inherit pkgs rustToolchain;
+              daemonBundle = self.packages.${system}.gitvane-daemon;
               runtimeLibraries = linuxGpuiDeps;
             };
             agent-guest-image = import ./nix/agent-guest-image.nix {

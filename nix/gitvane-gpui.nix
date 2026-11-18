@@ -1,4 +1,4 @@
-{ pkgs, rustToolchain, runtimeLibraries }:
+{ pkgs, rustToolchain, runtimeLibraries, daemonBundle }:
 
 let
   rustPlatform = pkgs.makeRustPlatform {
@@ -7,6 +7,7 @@ let
   };
   package = "gitvane-gpui";
   features = "runtime-shaders";
+  resourceDirectoryVariable = "GITVANE_RESOURCE_DIR";
   driverRoot = "/run/opengl-driver";
   libraries = runtimeLibraries ++ [ pkgs.libglvnd ];
   mesa = pkgs.mesa;
@@ -24,7 +25,7 @@ rustPlatform.buildRustPackage {
   postFixup = ''
     patchelf --add-rpath ${pkgs.lib.makeLibraryPath libraries} $out/bin/${package}
     addDriverRunpath $out/bin/${package}
-    wrapProgram $out/bin/${package} --run '
+    wrapProgram $out/bin/${package} --set-default ${resourceDirectoryVariable} ${daemonBundle} --run '
       if [ ! -d ${driverRoot} ]; then
         export VK_DRIVER_FILES="''${VK_DRIVER_FILES:-${mesa}/share/vulkan/icd.d}"
         export __EGL_VENDOR_LIBRARY_FILENAMES="''${__EGL_VENDOR_LIBRARY_FILENAMES:-${mesa}/share/glvnd/egl_vendor.d/50_mesa.json}"

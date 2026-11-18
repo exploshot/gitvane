@@ -303,7 +303,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'messages_tracing', 1),
     ('gitvane-gpui', 'watch_refresh', 7),
     ('gitvane-gpui', 'dependency_placement', 2),
-    ('gitvane-gpui', 'splitter_paint', 2),
+    ('gitvane-gpui', 'splitter_paint', 1),
     ('gitvane-gpui', 'selection_check', 11),
 )
 TOOLS_CI_TEST_COUNT = 920
@@ -411,7 +411,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/context_menu': '3c07a14e6be13a04a3c4c225fac21cd2ad141e8d1defc7405c463460252889f5',
     'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
     'gitvane-gpui/dependency_placement': '314d2bc4ad57d8ba69b14179b5725495145b99c0550d47e55cc625c5f8dbb697',
-    'gitvane-gpui/splitter_paint': '050d3933aabae00470279cbd6e765d8a1d676026902fa565430f8ccea717daca',
+    'gitvane-gpui/splitter_paint': 'f0be1325e51286afbaab870838f0e034d53eaae931569a5669811961a5b3f5d0',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '4587876f3d24f41c54fff83de7e75e7fcb90507bc2a8fd7caebb31ae60a31d1e',

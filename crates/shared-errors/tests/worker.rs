@@ -11,7 +11,8 @@ fn process_wait_error_keeps_outcome_and_worker_source() {
     let error =
         WorkerProcessWaitError { outcome: Some(0_u8), error: Box::new(WorkerError::JoinFailed) };
     assert_eq!(error.outcome, Some(0));
-    assert!(error.source().unwrap().is::<WorkerError>());
+    let source = error.source().unwrap().downcast_ref::<Box<WorkerError>>().unwrap();
+    assert!(matches!(**source, WorkerError::JoinFailed));
 }
 
 #[test]

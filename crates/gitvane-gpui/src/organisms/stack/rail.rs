@@ -3,11 +3,10 @@ use gpui::{Div, Stateful, div, px, rgb};
 
 use super::StackHandler;
 use super::common::stack_button;
-use crate::atoms::{action_click, caps_title, muted_text};
+use crate::atoms::{action_click, caps_title, count_badge};
 use crate::copy;
 use crate::element_ids::{
-    STACK_CREATE_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_RAIL_COLUMN_ID,
-    STACK_RAIL_SELECTOR,
+    STACK_CREATE_ID, STACK_IMPORT_ID, STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR,
 };
 use crate::model::{StackAction, StackSections};
 use crate::molecules::stack_card;
@@ -47,11 +46,6 @@ fn rail_list(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .children(sections.stacks.is_empty().then(|| {
-            div()
-                .debug_selector(|| STACK_EMPTY_SELECTOR.to_owned())
-                .child(muted_text(sections.empty.detail))
-        }))
         .children(
             sections
                 .stacks
@@ -74,7 +68,14 @@ pub fn stack_rail(sections: &StackSections, on_action: &StackHandler) -> Div {
         .border_r_1()
         .border_color(rgb(theme::palette().border))
         .pr_2()
-        .child(caps_title(copy::STACK_RAIL_TITLE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(caps_title(copy::STACK_RAIL_TITLE))
+                .child(count_badge(sections.stacks.len().to_string())),
+        )
         .child(rail_list(sections, on_action))
-        .child(rail_buttons(sections, on_action))
+        .children((!sections.stacks.is_empty()).then(|| rail_buttons(sections, on_action)))
 }

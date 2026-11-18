@@ -60,7 +60,7 @@ pub const SETTINGS_LOAD_GROUP: &str = "settings-load";
 pub const SETTINGS_TARGET_GROUP: &str = "settings-target";
 pub const SETTINGS_GROUP: &str = "settings";
 pub const SETTINGS_GROUP_CONFIGURED: &str = "Configured";
-pub const SETTINGS_GROUP_OPTIONS: &str = "Options";
+pub const SETTINGS_BREADCRUMB_SEPARATOR: &str = " › ";
 pub const SETTINGS_GROUP_SIGNING: &str = "Commit signing";
 pub const SETTINGS_GROUP_AGENT_STATUS: &str = "Agent status";
 pub const SETTINGS_DANGER_ROW_LABEL: &str = "Repository overrides";
@@ -236,4 +236,8 @@ pub fn overridden_settings(count: usize) -> String {
         1 => "1 overridden setting".to_owned(),
         _ => format!("{count} overridden settings"),
     }
+}
+
+pub fn breadcrumb(root: &str, group: &str, page: &str) -> String {
+    [root, group, page].join(SETTINGS_BREADCRUMB_SEPARATOR)
 }

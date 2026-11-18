@@ -56,7 +56,13 @@ fn header(row: &PullRequestRowView) -> Div {
                 .gap_2()
                 .child(meta_text(copy::pr_number(row.number)))
                 .children(state.map(|pill| badge(pill.label, pill.tone)))
-                .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone))),
+                .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))
+                .children(
+                    row.detail
+                        .mergeability
+                        .as_ref()
+                        .map(|pill| badge(pill.label.clone(), pill.tone)),
+                ),
         )
         .child(
             div()
@@ -191,13 +197,7 @@ pub fn pull_request_detail(
                     &detail.bar,
                     RepositoryPullRequestsAction::Bar,
                     on_action,
-                ))
-                .children(
-                    row.detail
-                        .mergeability
-                        .as_ref()
-                        .map(|pill| badge(pill.label.clone(), pill.tone)),
-                ),
+                )),
         )
         .child(
             div()

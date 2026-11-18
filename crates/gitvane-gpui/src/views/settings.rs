@@ -42,16 +42,16 @@ use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
-    ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, agent_status_rows, live_effect,
+    ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsGroup, SettingsModel,
+    SettingsPage, SettingsState, agent_status_rows, live_effect,
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
-    settings_group, settings_groups,
+    settings_group, settings_groups, settings_rows,
 };
 use crate::organisms::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsTreeHead, setting_row,
-    settings_live_effect, settings_page, settings_section, settings_shell, settings_tree,
+    BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsPageHeader, SettingsTreeHead,
+    setting_row, settings_live_effect, settings_page, settings_shell, settings_tree,
     signing_effective_group, signing_row,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
@@ -1266,19 +1266,28 @@ impl SettingsView {
     }
 
     fn section_page(&self, page: &SettingsPage, body: impl IntoElement) -> AnyElement {
-        match (self.managed_page(), page.selected) {
-            (Some(managed), _) => settings_page(settings_section(
+        let header = match (self.managed_page(), page.selected) {
+            (Some(managed), _) => Some((
+                SettingsGroup::of_page(managed),
                 copy::page_label(managed),
                 copy::page_description(managed),
-                body,
             )),
-            (None, Some(category)) => settings_page(settings_section(
+            (None, Some(category)) => Some((
+                SettingsGroup::of_category(category),
                 copy::category_label(category),
                 copy::category_description(category),
-                body,
             )),
-            (None, None) => settings_page(body),
-        }
+            (None, None) => None,
+        };
+        settings_page(
+            header.map(|(group, title, description)| SettingsPageHeader {
+                breadcrumb: copy::breadcrumb(copy::SETTINGS_TITLE, copy::group_label(group), title)
+                    .into(),
+                title,
+                description,
+            }),
+            body,
+        )
     }
 
     fn render_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
@@ -1309,15 +1318,10 @@ impl SettingsView {
                     agent_status: self.agent_status.as_ref(),
                 };
                 let options = (!page.rows.is_empty()).then(|| {
-                    settings_group(
-                        copy::SETTINGS_GROUP_OPTIONS,
-                        None,
-                        None,
-                        page.rows.iter().map(|row| {
-                            setting_row(row, scope, state(row.descriptor.key), &handlers)
-                                .into_any_element()
-                        }),
-                    )
+                    settings_rows(page.rows.iter().map(|row| {
+                        setting_row(row, scope, state(row.descriptor.key), &handlers)
+                            .into_any_element()
+                    }))
                     .into_any_element()
                 });
                 let signing = (!page.signing.is_empty()).then(|| {

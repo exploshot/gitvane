@@ -416,13 +416,13 @@ impl ProviderReviewModel {
         self.selected
     }
 
-    pub fn hunk_lines(
-        &self,
-        path: &str,
-        range: Option<(u32, u32)>,
-    ) -> Option<Result<Vec<DiffLine>>> {
+    pub fn hunk_lines(&self, path: &str, range: Option<(u32, u32)>) -> Option<Vec<DiffLine>> {
         let file = self.files.iter().find(|file| file.path == path)?;
-        Some(diff_file(file).map(|converted| overlapping_lines(&converted, range)))
+        diff_file(file).ok().map(|converted| overlapping_lines(&converted, range))
+    }
+
+    pub fn unreadable_hunk_errors(&self) -> Vec<Error> {
+        self.files.iter().filter_map(|file| diff_file(file).err()).collect()
     }
 
     pub fn selected_file(&self) -> Option<&ProviderChangedFile> {

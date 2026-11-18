@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px};
+use gpui::{AnyElement, App, ClickEvent, Div, ElementId, Hsla, SharedString, Window, div, px, rgb};
 
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host, open_on_arrows};
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, action_click, badge, chevron_action, muted_text,
-    section_title, status_dot, text_action, text_input, text_input_flagged,
+    section_title, text_action, text_input, text_input_flagged,
 };
 use crate::element_ids::{choice_id, select_trigger_selector};
 use crate::theme;
@@ -46,7 +46,6 @@ pub fn setting_row_frame(
         .items_center()
         .gap_2()
         .child(section_title(meta.label))
-        .children(meta.modified.then(|| status_dot(theme::palette().accent)))
         .children(meta.tag.map(|tag| badge(tag, BadgeTone::Neutral)));
     let column = div()
         .flex()
@@ -57,11 +56,16 @@ pub fn setting_row_frame(
         .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
         .child(control)
         .children(reset);
+    let bar: Hsla =
+        if meta.modified { rgb(theme::palette().accent).into() } else { gpui::transparent_black() };
     settings_row_frame(
         selector,
         [title.into_any_element(), muted_text(meta.help).into_any_element()],
         [column.into_any_element()],
     )
+    .border_l_2()
+    .border_color(bar)
+    .pl_3()
 }
 
 pub fn label_actions_row(

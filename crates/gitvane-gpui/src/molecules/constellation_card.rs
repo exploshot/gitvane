@@ -49,7 +49,7 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
     let node = props.node;
     let block = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
     let Some(lines) = props.lines else {
-        return block.child(caption(copy::CONSTELLATION_DIFF_UNAVAILABLE.to_owned()));
+        return block;
     };
     let emphasis = Emphasis { language: syntax_language(&node.path), changed: None };
     let rows = lines.iter().take(NEAR_DIFF_LINES).map(|line| {

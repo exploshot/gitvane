@@ -291,6 +291,7 @@ pub enum StackRefusal {
     NoAdoptableTip,
     NoImportable,
     NoAgentProposal,
+    RestoreRefused(StackRestorePointRefusal),
 }
 
 impl StackRefusal {
@@ -311,6 +312,7 @@ impl StackRefusal {
             Self::NoAdoptableTip => copy::STACK_REFUSAL_NO_ADOPTABLE_TIP,
             Self::NoImportable => copy::STACK_REFUSAL_NO_IMPORTABLE,
             Self::NoAgentProposal => copy::STACK_REFUSAL_NO_AGENT_PROPOSAL,
+            Self::RestoreRefused(reason) => restore_refusal_label(reason),
         }
     }
 }
@@ -335,7 +337,6 @@ pub struct StackRestoreRow {
     pub count: String,
     pub age: Option<String>,
     pub operation: String,
-    pub pills: Vec<StackChip>,
     pub disclosure: String,
     pub expanded: bool,
     pub branches: Vec<String>,
@@ -403,6 +404,7 @@ pub struct StackTableRow {
     pub branch: String,
     pub state: StackChip,
     pub parent_base: String,
+    pub pills: Vec<StackChip>,
     pub focused: bool,
     pub paused: bool,
     pub select: StackAction,
@@ -494,6 +496,7 @@ pub struct StackSections {
     pub can_preview: bool,
     pub can_apply: bool,
     pub can_submit: bool,
+    pub restack_needed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -882,14 +885,6 @@ fn restore_label(data: &StackPanelData, point: &StackRestorePoint) -> String {
     copy::stack_restore_label(&name)
 }
 
-fn restore_pill(reason: StackRestorePointRefusal) -> StackChip {
-    let tone = match reason {
-        StackRestorePointRefusal::StackChanged => BadgeTone::Neutral,
-        _ => BadgeTone::Warning,
-    };
-    StackChip { label: restore_refusal_label(reason).to_owned(), tone }
-}
-
 fn restore_entry(
     index: usize,
     data: &StackPanelData,
@@ -897,21 +892,12 @@ fn restore_entry(
     now: i64,
     expanded: bool,
 ) -> StackRestoreRow {
-    let mut actions = Vec::new();
-    let mut pills = Vec::new();
-    match &point.status {
-        StackRestorePointStatus::Restorable => {
-            actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
-        }
-        StackRestorePointStatus::Refused { reason } => {
-            pills.push(restore_pill(*reason));
-            if *reason == StackRestorePointRefusal::CheckoutStale {
-                actions.push((
-                    StackAction::RefreshCheckout(index),
-                    copy::STACK_ACTION_REFRESH_CHECKOUT,
-                ));
-            }
-        }
+    let mut actions = vec![(StackAction::Restore(index), copy::STACK_ACTION_RESTORE)];
+    if matches!(
+        point.status,
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::CheckoutStale }
+    ) {
+        actions.push((StackAction::RefreshCheckout(index), copy::STACK_ACTION_REFRESH_CHECKOUT));
     }
     let branches = point
         .branches
@@ -932,7 +918,6 @@ fn restore_entry(
             .written_at_unix_ms
             .map(|written| relative_long(now, written / MILLIS_PER_SECOND)),
         operation: copy::stack_restore_operation(point.operation_id.as_str()),
-        pills,
         disclosure: copy::stack_restore_show_branches(point.branches.len()),
         expanded,
         branches: if expanded { branches } else { Vec::new() },
@@ -2407,6 +2392,8 @@ impl StackModel {
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
+            sections.restack_needed =
+                data.reconciliations.iter().any(|row| needs_restack(&row.outcome));
             sections.trunk = Some(StackTrunkRow {
                 branch: selected.trunk_branch.clone(),
                 rail: RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
@@ -2495,12 +2482,15 @@ impl StackModel {
                     Some(outcome) => chip(outcome_label(outcome), outcome_tone(Some(outcome))),
                     None => chip(copy::STACK_OUTCOME_UNKNOWN, BadgeTone::Neutral),
                 };
+                let summary =
+                    data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
                 StackTableRow {
                     number: (position + 1).to_string(),
                     rail,
                     branch: node.branch_name.clone(),
                     state,
                     parent_base,
+                    pills: branch_chips(node, summary, outcome).into_iter().skip(1).collect(),
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
                     select: StackAction::SelectBranch(index),
@@ -2899,6 +2889,9 @@ impl StackModel {
     pub fn request_restore(&mut self, index: usize) -> Result<(), StackRefusal> {
         let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
         let point = data.restore_points.get(index).ok_or(StackRefusal::UnknownRow)?;
+        if let StackRestorePointStatus::Refused { reason } = &point.status {
+            return Err(StackRefusal::RestoreRefused(*reason));
+        }
         self.pending = Some(Pending::Restore(
             point.operation_id.as_str().to_owned(),
             restore_label(data, point),

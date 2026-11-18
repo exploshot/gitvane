@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit, derive_hunk_walk};
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
@@ -14,13 +16,18 @@ pub const ZOOM_MID: f32 = 1.0;
 pub const ZOOM_NEAR: f32 = 2.0;
 pub const MID_THRESHOLD: f32 = 0.7;
 pub const NEAR_THRESHOLD: f32 = 1.5;
-pub const COLUMN_GAP_PX: f32 = 28.0;
-pub const ROW_GAP_PX: f32 = 20.0;
+pub const STACK_GAP_PX: f32 = 28.0;
+pub const ROW_GAP_PX: f32 = 16.0;
+pub const INDENT_PX: f32 = 56.0;
 pub const PADDING_PX: f32 = 32.0;
 pub const FRAME_HEADER_PX: f32 = 28.0;
-pub const CARD_FAR: (f32, f32) = (168.0, 40.0);
-pub const CARD_MID: (f32, f32) = (280.0, 132.0);
-pub const CARD_NEAR: (f32, f32) = (400.0, 220.0);
+pub const FRAME_PAD_PX: f32 = 10.0;
+pub const SHELF_WIDTH_PX: f32 = 1280.0;
+pub const OPEN_UNFOLDED_MAX_UNITS: usize = 40;
+pub const NEAR_DIFF_LINES: usize = 8;
+pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
+pub const CARD_MID: (f32, f32) = (300.0, 128.0);
+pub const CARD_NEAR: (f32, f32) = (560.0, 344.0);
 
 const DASH_IMPORT: Dash = (8.0, 4.0);
 const DASH_TEST: Dash = (3.0, 3.0);
@@ -99,6 +106,13 @@ impl NodeProgress {
 pub struct Constellation {
     walk: HunkWalk,
     progress: Vec<NodeProgress>,
+    expanded: Vec<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoldView {
+    pub expanded: bool,
+    pub hidden: usize,
 }
 
 fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
@@ -112,15 +126,9 @@ fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
     }
 }
 
-struct Slot {
-    column: usize,
-    row: usize,
-}
-
 struct StackLayout {
-    slots: Vec<(usize, Slot)>,
-    columns: usize,
-    rows: usize,
+    shown: Vec<(usize, Point2)>,
+    size: Point2,
 }
 
 impl Constellation {
@@ -134,7 +142,8 @@ impl Constellation {
             .iter()
             .map(|unit| NodeProgress { reviewed: 0, total: unit.sections.max(1) })
             .collect();
-        Some(Self { walk, progress })
+        let expanded = vec![walk.units.len() <= OPEN_UNFOLDED_MAX_UNITS; walk.stacks.len()];
+        Some(Self { walk, progress, expanded })
     }
 
     pub fn nodes(&self) -> &[WalkUnit] {
@@ -167,88 +176,129 @@ impl Constellation {
         }
     }
 
-    fn stack_layout(&self, stack: &WalkStack) -> StackLayout {
-        let mut slots = Vec::with_capacity(stack.units.len());
-        let mut columns = 0;
-        let mut rows = 0;
-        let mut shared: Option<(usize, usize)> = None;
-        let mut index = 0;
-        while index < stack.units.len() {
-            let tree = self.walk.units[stack.units[index]].tree;
-            let group: Vec<usize> = stack.units[index..]
-                .iter()
-                .copied()
-                .take_while(|unit| self.walk.units[*unit].tree == tree)
-                .collect();
-            index += group.len();
-            if let (&[unit], Some((column, row))) = (group.as_slice(), shared) {
-                slots.push((unit, Slot { column, row }));
-                shared = Some((column, row + 1));
-                rows = rows.max(row + 1);
-                continue;
-            }
-            let width =
-                group.iter().fold(0, |widest, unit| widest.max(self.walk.units[*unit].depth)) + 1;
-            for (row, unit) in group.iter().enumerate() {
-                let column = columns + self.walk.units[*unit].depth;
-                slots.push((*unit, Slot { column, row }));
-            }
-            shared = (group.len() == 1).then_some((columns, 1));
-            columns += width;
-            rows = rows.max(group.len());
-        }
-        StackLayout { slots, columns, rows }
+    fn stack_of(&self, unit: usize) -> Option<usize> {
+        self.walk.units.get(unit).map(|node| node.stack)
     }
 
-    pub fn scene(&self, level: DetailLevel) -> Scene {
+    pub fn fold_of(&self, unit: usize) -> Option<FoldView> {
+        let index = self.stack_of(unit)?;
+        let stack = self.walk.stacks.get(index)?;
+        let expanded = *self.expanded.get(index)?;
+        let hidden = stack.units.len().checked_sub(1)?;
+        (stack.units.first() == Some(&unit) && hidden > 0).then_some(FoldView { expanded, hidden })
+    }
+
+    pub fn toggle_fold(&mut self, unit: usize) {
+        if let Some(open) = self.stack_of(unit).and_then(|stack| self.expanded.get_mut(stack)) {
+            *open = !*open;
+        }
+    }
+
+    pub fn reveal(&mut self, unit: usize) {
+        if let Some(open) = self.stack_of(unit).and_then(|stack| self.expanded.get_mut(stack)) {
+            *open = true;
+        }
+    }
+
+    fn stack_layout(&self, index: usize, level: DetailLevel) -> StackLayout {
         let (width, height) = level.card_size();
-        let mut rects = vec![Rect::default(); self.walk.units.len()];
+        let Some(stack) = self.walk.stacks.get(index) else {
+            return StackLayout { shown: Vec::new(), size: (0.0, 0.0) };
+        };
+        let open = self.expanded.get(index).is_some_and(|open| *open);
+        let count = if open { stack.units.len() } else { stack.units.len().min(1) };
+        let mut shown = Vec::with_capacity(count);
+        let mut deepest = 0;
+        for (row, unit) in stack.units.iter().take(count).enumerate() {
+            let Some(node) = self.walk.units.get(*unit) else {
+                continue;
+            };
+            deepest = deepest.max(node.depth);
+            shown
+                .push((*unit, (node.depth as f32 * INDENT_PX, row as f32 * (height + ROW_GAP_PX))));
+        }
+        let rows = shown.len() as f32;
+        StackLayout {
+            size: (
+                deepest as f32 * INDENT_PX + width,
+                rows * height + (rows - 1.0).max(0.0) * ROW_GAP_PX,
+            ),
+            shown,
+        }
+    }
+
+    fn is_tree_edge(&self, edge: &WalkEdge) -> bool {
+        edge.kind == ReviewRelationKind::SymbolDefUse
+            && self.walk.units.get(edge.to).is_some_and(|node| node.parent == Some(edge.from))
+    }
+
+    pub fn scene(&self, level: DetailLevel, selected: Option<usize>) -> Scene {
+        let (width, height) = level.card_size();
+        let mut ids = Vec::new();
+        let mut nodes = Vec::new();
         let mut frames = Vec::with_capacity(self.walk.stacks.len());
-        let top = PADDING_PX + FRAME_HEADER_PX;
-        let mut left = PADDING_PX;
-        for stack in &self.walk.stacks {
-            let layout = self.stack_layout(stack);
-            for (unit, slot) in &layout.slots {
-                if let Some(rect) = rects.get_mut(*unit) {
-                    *rect = Rect::new(
-                        left + slot.column as f32 * (width + COLUMN_GAP_PX),
-                        top + slot.row as f32 * (height + ROW_GAP_PX),
-                        width,
-                        height,
-                    );
-                }
+        let (mut x, mut y, mut shelf_height) = (PADDING_PX, PADDING_PX, 0.0f32);
+        for (index, stack) in self.walk.stacks.iter().enumerate() {
+            let layout = self.stack_layout(index, level);
+            if layout.shown.is_empty() {
+                continue;
             }
-            let columns = layout.columns as f32;
-            let rows = layout.rows as f32;
-            let frame_width = columns * width + (columns - 1.0).max(0.0) * COLUMN_GAP_PX;
+            let frame_width = layout.size.0 + FRAME_PAD_PX * 2.0;
+            let frame_height = FRAME_HEADER_PX + layout.size.1 + FRAME_PAD_PX;
+            if x > PADDING_PX && x + frame_width > PADDING_PX + SHELF_WIDTH_PX {
+                x = PADDING_PX;
+                y += shelf_height + STACK_GAP_PX;
+                shelf_height = 0.0;
+            }
+            for (unit, offset) in &layout.shown {
+                ids.push(*unit);
+                nodes.push(Rect::new(
+                    x + FRAME_PAD_PX + offset.0,
+                    y + FRAME_HEADER_PX + offset.1,
+                    width,
+                    height,
+                ));
+            }
             frames.push(SceneFrame {
-                rect: Rect::new(
-                    left,
-                    PADDING_PX,
-                    frame_width,
-                    FRAME_HEADER_PX + rows * height + (rows - 1.0).max(0.0) * ROW_GAP_PX,
-                ),
+                rect: Rect::new(x, y, frame_width, frame_height),
                 title: stack.title.clone(),
             });
-            left += frame_width + COLUMN_GAP_PX;
+            x += frame_width + STACK_GAP_PX;
+            shelf_height = shelf_height.max(frame_height);
         }
-        let edges = self
-            .walk
-            .edges
-            .iter()
+        let shown: HashSet<usize> = ids.iter().copied().collect();
+        let tree = ids.iter().filter_map(|unit| {
+            let parent = self.walk.units.get(*unit)?.parent?;
+            shown.contains(&parent).then(|| SceneEdge {
+                from: parent,
+                to: *unit,
+                dash: dash_for(ReviewRelationKind::SymbolDefUse),
+                label: Some(copy::relation_label(ReviewRelationKind::SymbolDefUse)),
+                elbow: true,
+            })
+        });
+        let cross = selected
+            .into_iter()
+            .flat_map(|chosen| {
+                self.walk.edges.iter().filter(move |edge| edge.from == chosen || edge.to == chosen)
+            })
+            .filter(|edge| {
+                shown.contains(&edge.from) && shown.contains(&edge.to) && !self.is_tree_edge(edge)
+            })
             .map(|edge| SceneEdge {
                 from: edge.from,
                 to: edge.to,
                 dash: dash_for(edge.kind),
                 label: Some(copy::relation_label(edge.kind)),
-            })
-            .collect();
-        Scene::new(rects, edges, frames)
+                elbow: false,
+            });
+        let edges = tree.chain(cross).collect();
+        Scene::new(ids, nodes, edges, frames)
     }
 
     pub fn fit_level(&self, viewport: Point2) -> DetailLevel {
         let fits = |level: DetailLevel| {
-            self.scene(level).bounds.is_some_and(|bounds| {
+            self.scene(level, None).bounds.is_some_and(|bounds| {
                 bounds.width + PADDING_PX * 2.0 <= viewport.0
                     && bounds.height + PADDING_PX * 2.0 <= viewport.1
             })
@@ -346,7 +396,7 @@ impl ConstellationSession {
     }
 
     pub fn scene(&self) -> Option<Scene> {
-        self.constellation().map(|constellation| constellation.scene(self.level()))
+        self.constellation().map(|constellation| constellation.scene(self.level(), self.selected))
     }
 
     pub fn settle(&mut self, size: Point2) {
@@ -361,7 +411,7 @@ impl ConstellationSession {
             return;
         };
         let level = constellation.fit_level(self.viewport.size);
-        let bounds = constellation.scene(level).bounds;
+        let bounds = constellation.scene(level, None).bounds;
         self.zoom = level.zoom();
         self.fit_pending = false;
         if let Some(bounds) = bounds {
@@ -422,9 +472,27 @@ impl ConstellationSession {
         let Some(click) = self.interaction.end() else {
             return;
         };
-        if let Some(scene) = self.scene() {
-            self.selected = hit_test(&scene.nodes, self.viewport.to_world(click)).or(self.selected);
+        let hit = self.scene().and_then(|scene| {
+            hit_test(&scene.nodes, self.viewport.to_world(click))
+                .and_then(|slot| scene.ids.get(slot).copied())
+        });
+        if let Some(unit) = hit {
+            self.select(unit);
         }
+    }
+
+    fn select(&mut self, unit: usize) {
+        self.selected = Some(unit);
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            constellation.reveal(unit);
+        }
+    }
+
+    pub fn toggle_fold(&mut self, unit: usize) {
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            constellation.toggle_fold(unit);
+        }
+        self.clamp();
     }
 
     pub fn jump_to(&mut self, world: Point2) {
@@ -440,8 +508,8 @@ impl ConstellationSession {
         let Some(target) = step_target(constellation.order(), self.selected, delta) else {
             return;
         };
-        self.selected = Some(target);
-        if let Some(rect) = self.scene().and_then(|scene| scene.nodes.get(target).copied()) {
+        self.select(target);
+        if let Some(rect) = self.scene().and_then(|scene| scene.rect_of(target).copied()) {
             self.viewport.center_on(rect);
             self.clamp();
         }

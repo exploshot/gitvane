@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
     BorderStyle, Bounds, Div, FocusHandle, Hsla, MouseButton, Pixels, SharedString, canvas, div,
@@ -15,11 +17,15 @@ use crate::element_ids::{
 };
 use crate::model::{
     AnalysisState, CULL_MARGIN_PX, CanvasBounds, ConstellationSession, DetailLevel,
-    FRAME_HEADER_PX, Minimap, Point2, Rect, Scene, dashed, edge_endpoints, minimap_frame,
-    visible_indices,
+    FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, dashed, edge_route,
+    label_point, minimap_frame, visible_indices,
 };
-use crate::molecules::{ConstellationCard, constellation_card, empty_state};
+use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
 use crate::theme;
+use review_analysis::WalkUnit;
+use shared_types::DiffLine;
+
+use super::pull_request_states::skeleton_rows;
 
 const HALF: f32 = 0.5;
 
@@ -36,14 +42,18 @@ pub enum CanvasAction {
     Analyse,
     OpenRepository,
     Step(isize),
+    ToggleFold(usize),
 }
 
 pub type CanvasHandler = ActionHandler<CanvasAction>;
+
+pub type HunkSource<'a> = &'a dyn Fn(&WalkUnit) -> Option<Vec<DiffLine>>;
 
 pub struct NodeCanvas<'a> {
     pub session: &'a ConstellationSession,
     pub bounds: &'a CanvasBounds,
     pub focus: &'a FocusHandle,
+    pub hunks: HunkSource<'a>,
 }
 
 fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
@@ -146,7 +156,19 @@ fn minimap_layer(
     let frame = minimap_frame(canvas_size);
     let map = Minimap::new(content, (frame.width, frame.height))?;
     let viewport = session.viewport();
-    let nodes: Vec<Rect> = scene.nodes.iter().map(|node| map.rect(node)).collect();
+    let nodes: Vec<Rect> = scene
+        .frames
+        .iter()
+        .map(|frame| {
+            let mark = map.rect(&frame.rect);
+            Rect::new(
+                mark.x,
+                mark.y,
+                mark.width.max(MINIMAP_MIN_MARK_PX),
+                mark.height.max(MINIMAP_MIN_MARK_PX),
+            )
+        })
+        .collect();
     let view =
         map.rect(&Rect::new(-viewport.pan.0, -viewport.pan.1, viewport.size.0, viewport.size.1));
     let palette = theme::palette();
@@ -217,16 +239,26 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
     let window = viewport.visible_world(CULL_MARGIN_PX);
     let visible = visible_indices(&scene.nodes, viewport, CULL_MARGIN_PX);
     let constellation = session.constellation();
-    let cards = visible.iter().filter_map(|index| {
-        let node = constellation?.nodes().get(*index)?;
-        let rect = shifted(scene.nodes.get(*index)?, pan);
+    let cards = visible.iter().filter_map(|slot| {
+        let unit = *scene.ids.get(*slot)?;
+        let node = constellation?.nodes().get(unit)?;
+        let rect = shifted(scene.nodes.get(*slot)?, pan);
+        let fold = constellation?.fold_of(unit).map(|view| {
+            let handler = on_action.clone();
+            let on_toggle: Rc<dyn Fn(&mut gpui::App)> =
+                Rc::new(move |cx| handler(CanvasAction::ToggleFold(unit), cx));
+            CardFold { view, on_toggle }
+        });
+        let lines = (level == DetailLevel::Near).then(|| (props.hunks)(node)).flatten();
         Some(constellation_card(&ConstellationCard {
-            index: *index,
+            index: unit,
             node,
             level,
-            progress: constellation?.progress(*index),
-            selected: session.selected() == Some(*index),
+            progress: constellation?.progress(unit),
+            selected: session.selected() == Some(unit),
             rect,
+            fold,
+            lines: lines.as_deref(),
         }))
     });
     let titles = scene
@@ -237,25 +269,25 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
     let mut segments = Vec::new();
     let mut labels = Vec::new();
     for edge in &scene.edges {
-        let (Some(from), Some(to)) = (scene.nodes.get(edge.from), scene.nodes.get(edge.to)) else {
+        let (Some(from), Some(to)) = (scene.rect_of(edge.from), scene.rect_of(edge.to)) else {
             continue;
         };
-        let Some((start, end)) = edge_endpoints(from, to) else {
-            continue;
-        };
-        let span = Rect::new(
-            start.0.min(end.0),
-            start.1.min(end.1),
-            (start.0 - end.0).abs(),
-            (start.1 - end.1).abs(),
-        );
-        if !span.inflated(1.0).intersects(&window) {
+        if !from.union(to).intersects(&window) {
             continue;
         }
-        let (a, b) = (viewport.to_screen(start), viewport.to_screen(end));
-        segments.extend(dashed(a, b, edge.dash));
-        if let (Some(label), true) = (edge.label, level != DetailLevel::Far) {
-            labels.push(edge_label(label, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)));
+        let Some(route) = edge_route(from, to, edge.elbow) else {
+            continue;
+        };
+        let screen: Vec<Point2> = route.iter().map(|point| viewport.to_screen(*point)).collect();
+        for pair in screen.windows(2) {
+            if let [a, b] = pair {
+                segments.extend(dashed(*a, *b, edge.dash));
+            }
+        }
+        if let (Some(label), true, Some(at)) =
+            (edge.label, level != DetailLevel::Far, label_point(&screen))
+        {
+            labels.push(edge_label(label, at));
         }
     }
     let canvas_size = viewport.size;
@@ -294,9 +326,6 @@ type StateLine = (&'static str, Option<&'static str>, Option<(&'static str, Canv
 
 fn state_line(state: &AnalysisState) -> Option<StateLine> {
     match state {
-        AnalysisState::Idle | AnalysisState::Loading => {
-            Some((copy::CONSTELLATION_LOADING, None, None))
-        }
         AnalysisState::Absent => Some((
             copy::CONSTELLATION_ABSENT,
             None,
@@ -312,7 +341,7 @@ fn state_line(state: &AnalysisState) -> Option<StateLine> {
             Some(copy::CONSTELLATION_UNLINKED_DETAIL),
             Some((copy::CONSTELLATION_OPEN_REPOSITORY, CanvasAction::OpenRepository)),
         )),
-        AnalysisState::Ready(_) => None,
+        AnalysisState::Idle | AnalysisState::Loading | AnalysisState::Ready(_) => None,
     }
 }
 
@@ -332,14 +361,12 @@ pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
     let body = match (props.session.scene(), state_line(props.session.state())) {
         (Some(scene), None) => content(props, &scene, on_action),
         (_, Some(line)) => placeholder(line, on_action),
-        (None, None) => placeholder(
-            (
-                copy::CONSTELLATION_ABSENT,
-                None,
-                Some((copy::CONSTELLATION_ANALYSE, CanvasAction::Analyse)),
-            ),
-            on_action,
-        ),
+        (None, None) => div()
+            .debug_selector(|| NODE_CANVAS_STATE_SELECTOR.to_owned())
+            .absolute()
+            .size_full()
+            .p_3()
+            .child(skeleton_rows(theme::PR_DETAIL_SKELETON_LINES)),
     };
     let bounds = props.bounds.clone();
     let focus = props.focus.clone();

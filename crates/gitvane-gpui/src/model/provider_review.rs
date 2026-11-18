@@ -9,7 +9,7 @@ use shared_types::provider::{
     ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
 use shared_types::review_marks::ReviewMarkSet;
-use shared_types::{DiffFile, DiffFileStatus, ReviewAnalysisScope, WorkspaceReview};
+use shared_types::{DiffFile, DiffFileStatus, DiffLine, ReviewAnalysisScope, WorkspaceReview};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -416,6 +416,15 @@ impl ProviderReviewModel {
         self.selected
     }
 
+    pub fn hunk_lines(
+        &self,
+        path: &str,
+        range: Option<(u32, u32)>,
+    ) -> Option<Result<Vec<DiffLine>>> {
+        let file = self.files.iter().find(|file| file.path == path)?;
+        Some(diff_file(file).map(|converted| overlapping_lines(&converted, range)))
+    }
+
     pub fn selected_file(&self) -> Option<&ProviderChangedFile> {
         self.files.get(self.selected?)
     }
@@ -802,6 +811,19 @@ fn stats_of(file: &ProviderChangedFile) -> Result<FileStats> {
 fn stats_reason_of(file: &ProviderChangedFile) -> Option<SharedString> {
     (file.binary != Some(true) && file.additions.zip(file.deletions).is_none())
         .then_some(SharedString::from(copy::STATS_UNAVAILABLE_PROVIDER))
+}
+
+fn overlapping_lines(file: &DiffFile, range: Option<(u32, u32)>) -> Vec<DiffLine> {
+    file.hunks
+        .iter()
+        .filter(|hunk| {
+            range.is_none_or(|(start, end)| {
+                hunk.new_start <= end
+                    && start < hunk.new_start.saturating_add(hunk.new_lines.max(1))
+            })
+        })
+        .flat_map(|hunk| hunk.lines.iter().cloned())
+        .collect()
 }
 
 fn diff_file(file: &ProviderChangedFile) -> Result<DiffFile> {

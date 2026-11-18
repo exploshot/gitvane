@@ -19,6 +19,17 @@ pub const CONSTELLATION_OPEN_REPOSITORY: &str = "Open repository";
 pub const CONSTELLATION_RETRY: &str = "Try again";
 pub const CONSTELLATION_FAILED_DETAIL: &str = "Refresh the review to try again";
 
+pub const CONSTELLATION_FOLD_OPEN: &str = "\u{25be} Collapse";
+pub const CONSTELLATION_DIFF_UNAVAILABLE: &str = "Diff unavailable for this hunk";
+
+pub fn constellation_fold_closed(hidden: usize) -> String {
+    format!("\u{25b8} {hidden} more hunks")
+}
+
+pub fn constellation_more_lines(count: usize) -> String {
+    format!("{count} more lines")
+}
+
 pub fn relation_label(kind: ReviewRelationKind) -> &'static str {
     match kind {
         ReviewRelationKind::SymbolDefUse => "uses",

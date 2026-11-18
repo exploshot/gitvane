@@ -23,6 +23,7 @@ mod diff_syntax;
 mod engine;
 mod feedback;
 mod file_tree;
+mod flow_canvas;
 mod flow_library;
 mod flow_panes;
 mod flow_runs;
@@ -171,6 +172,7 @@ pub use diff_syntax::{
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
+pub use flow_canvas::{FlowCanvasSession, flow_scene, step_node};
 pub use flow_library::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label, flow_state_name,
     flow_version_label,
@@ -179,7 +181,8 @@ pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{
     ExecutionRow, FlowRunsModel, FlowTab, RunFilter, StepTimelineRow, execution_detail_rows,
     execution_event_lines, execution_output_lines, execution_state_label, execution_step_rows,
-    execution_tone, is_failure, run_duration_label, run_started_label,
+    execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label,
+    run_started_label,
 };
 pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, flow_detail_rows, step_cards,
@@ -269,8 +272,8 @@ pub use multiplan_panel::{
 };
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,
-    SceneEdge, SceneFrame, Viewport, dashed, edge_route, hit_test, label_point, minimap_frame,
-    step_target, visible_indices,
+    SceneEdge, SceneFrame, Viewport, dashed, edge_route, hit_test, label_point, merged_segments,
+    minimap_frame, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

@@ -8,6 +8,7 @@ use crate::model::node_canvas::{
     Anchor, CanvasInteraction, Dash, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport,
     hit_test, step_target,
 };
+use crate::theme;
 
 pub const ZOOM_MIN: f32 = 0.2;
 pub const ZOOM_MAX: f32 = 2.4;
@@ -27,7 +28,8 @@ pub const OPEN_UNFOLDED_MAX_UNITS: usize = 40;
 pub const NEAR_DIFF_LINES: usize = 8;
 pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
-pub const CARD_NEAR: (f32, f32) = (560.0, 344.0);
+pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
+pub const NEAR_HEADER_PX: f32 = 112.0;
 
 const DASH_IMPORT: Dash = (8.0, 4.0);
 const DASH_TEST: Dash = (3.0, 3.0);
@@ -61,11 +63,11 @@ impl DetailLevel {
         }
     }
 
-    pub fn card_size(self) -> (f32, f32) {
+    pub fn card_width(self) -> f32 {
         match self {
-            Self::Far => CARD_FAR,
-            Self::Mid => CARD_MID,
-            Self::Near => CARD_NEAR,
+            Self::Far => CARD_FAR.0,
+            Self::Mid => CARD_MID.0,
+            Self::Near => CARD_NEAR_WIDTH_PX,
         }
     }
 
@@ -107,12 +109,13 @@ pub struct Constellation {
     walk: HunkWalk,
     progress: Vec<NodeProgress>,
     expanded: Vec<bool>,
+    open_hunks: HashSet<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FoldView {
     pub expanded: bool,
-    pub hidden: usize,
+    pub hunks: usize,
 }
 
 fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
@@ -127,7 +130,7 @@ fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
 }
 
 struct StackLayout {
-    shown: Vec<(usize, Point2)>,
+    shown: Vec<(usize, Point2, f32)>,
     size: Point2,
 }
 
@@ -143,7 +146,7 @@ impl Constellation {
             .map(|unit| NodeProgress { reviewed: 0, total: unit.sections.max(1) })
             .collect();
         let expanded = vec![walk.units.len() <= OPEN_UNFOLDED_MAX_UNITS; walk.stacks.len()];
-        Some(Self { walk, progress, expanded })
+        Some(Self { walk, progress, expanded, open_hunks: HashSet::new() })
     }
 
     pub fn nodes(&self) -> &[WalkUnit] {
@@ -184,13 +187,44 @@ impl Constellation {
         let index = self.stack_of(unit)?;
         let stack = self.walk.stacks.get(index)?;
         let expanded = *self.expanded.get(index)?;
-        let hidden = stack.units.len().checked_sub(1)?;
-        (stack.units.first() == Some(&unit) && hidden > 0).then_some(FoldView { expanded, hidden })
+        let hunks = stack.units.len();
+        (stack.units.first() == Some(&unit) && hunks > 1).then_some(FoldView { expanded, hunks })
     }
 
     pub fn toggle_fold(&mut self, unit: usize) {
         if let Some(open) = self.stack_of(unit).and_then(|stack| self.expanded.get_mut(stack)) {
             *open = !*open;
+        }
+    }
+
+    pub fn hunk_open(&self, unit: usize) -> bool {
+        self.open_hunks.contains(&unit)
+    }
+
+    pub fn toggle_hunk(&mut self, unit: usize) {
+        if !self.open_hunks.remove(&unit) {
+            self.open_hunks.insert(unit);
+        }
+    }
+
+    fn hunk_rows(node: &WalkUnit) -> usize {
+        let changed = match node.lines {
+            Some((start, end)) => end.saturating_sub(start) + 1 + node.deletions,
+            None => node.additions + node.deletions,
+        };
+        (changed as usize).max(1)
+    }
+
+    fn card_height(&self, unit: usize, level: DetailLevel) -> f32 {
+        match level {
+            DetailLevel::Far => CARD_FAR.1,
+            DetailLevel::Mid => CARD_MID.1,
+            DetailLevel::Near => {
+                let total = self.walk.units.get(unit).map_or(1, Self::hunk_rows);
+                let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
+                let control = usize::from(total > NEAR_DIFF_LINES);
+                NEAR_HEADER_PX + (shown + control) as f32 * theme::DIFF_ROW_HEIGHT_PX
+            }
         }
     }
 
@@ -201,28 +235,25 @@ impl Constellation {
     }
 
     fn stack_layout(&self, index: usize, level: DetailLevel) -> StackLayout {
-        let (width, height) = level.card_size();
+        let width = level.card_width();
         let Some(stack) = self.walk.stacks.get(index) else {
             return StackLayout { shown: Vec::new(), size: (0.0, 0.0) };
         };
         let open = self.expanded.get(index).is_some_and(|open| *open);
         let count = if open { stack.units.len() } else { stack.units.len().min(1) };
         let mut shown = Vec::with_capacity(count);
-        let mut deepest = 0;
-        for (row, unit) in stack.units.iter().take(count).enumerate() {
+        let (mut deepest, mut top) = (0, 0.0f32);
+        for unit in stack.units.iter().take(count) {
             let Some(node) = self.walk.units.get(*unit) else {
                 continue;
             };
+            let height = self.card_height(*unit, level);
             deepest = deepest.max(node.depth);
-            shown
-                .push((*unit, (node.depth as f32 * INDENT_PX, row as f32 * (height + ROW_GAP_PX))));
+            shown.push((*unit, (node.depth as f32 * INDENT_PX, top), height));
+            top += height + ROW_GAP_PX;
         }
-        let rows = shown.len() as f32;
         StackLayout {
-            size: (
-                deepest as f32 * INDENT_PX + width,
-                rows * height + (rows - 1.0).max(0.0) * ROW_GAP_PX,
-            ),
+            size: (deepest as f32 * INDENT_PX + width, (top - ROW_GAP_PX).max(0.0)),
             shown,
         }
     }
@@ -233,7 +264,7 @@ impl Constellation {
     }
 
     pub fn scene(&self, level: DetailLevel, selected: Option<usize>) -> Scene {
-        let (width, height) = level.card_size();
+        let width = level.card_width();
         let mut ids = Vec::new();
         let mut nodes = Vec::new();
         let mut frames = Vec::with_capacity(self.walk.stacks.len());
@@ -250,18 +281,18 @@ impl Constellation {
                 y += shelf_height + STACK_GAP_PX;
                 shelf_height = 0.0;
             }
-            for (unit, offset) in &layout.shown {
+            for (unit, offset, height) in &layout.shown {
                 ids.push(*unit);
                 nodes.push(Rect::new(
                     x + FRAME_PAD_PX + offset.0,
                     y + FRAME_HEADER_PX + offset.1,
                     width,
-                    height,
+                    *height,
                 ));
             }
             frames.push(SceneFrame {
                 rect: Rect::new(x, y, frame_width, frame_height),
-                title: stack.title.clone(),
+                title: copy::constellation_stack_caption(stack.units.len()),
             });
             x += frame_width + STACK_GAP_PX;
             shelf_height = shelf_height.max(frame_height);
@@ -491,6 +522,13 @@ impl ConstellationSession {
     pub fn toggle_fold(&mut self, unit: usize) {
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.toggle_fold(unit);
+        }
+        self.clamp();
+    }
+
+    pub fn toggle_hunk(&mut self, unit: usize) {
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            constellation.toggle_hunk(unit);
         }
         self.clamp();
     }

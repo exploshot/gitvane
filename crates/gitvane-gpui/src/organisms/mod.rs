@@ -15,9 +15,9 @@ mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;
 mod feedback_dialog;
+mod flow_designer;
 mod flow_forms;
 mod flow_header;
-mod flow_overview;
 mod flow_rail;
 mod flow_run_dialog;
 mod flow_runs;
@@ -100,6 +100,7 @@ pub use discard_confirmation::{
     consequence_confirmation, danger_panel, discard_confirmation, modal_frame,
 };
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
+pub use flow_designer::{FlowDesigner, flow_designer};
 pub use flow_rail::flow_rail;
 pub use flow_run_dialog::flow_run_dialog;
 pub use flow_side_panel::flow_side_panel;
@@ -121,7 +122,9 @@ pub use message_list::message_list;
 pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
 pub use multiplan_panel::PanelHandlers;
-pub use node_canvas::{CanvasAction, CanvasHandler, HunkSource, NodeCanvas, node_canvas};
+pub use node_canvas::{
+    CanvasAction, CanvasHandler, HunkSource, NodeCanvas, canvas_frame, canvas_layers, node_canvas,
+};
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,

@@ -5,9 +5,6 @@ use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowPackage, Fl
 
 use crate::copy;
 
-const BRANCH_OUTCOMES: [&str; 6] =
-    ["changes_needed", "retry", "exhausted", "failed", "interrupted", "interrupted_before_start"];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryChoice {
     pub path: PathBuf,
@@ -202,7 +199,6 @@ pub struct StepCard {
     pub concurrency: Option<u32>,
     pub attempts: Option<u32>,
     pub condition: Option<String>,
-    pub branch: bool,
 }
 
 fn flow_kind_label(kind: FlowNodeType) -> &'static str {
@@ -217,12 +213,6 @@ fn flow_kind_label(kind: FlowNodeType) -> &'static str {
         FlowNodeType::DeliveryIntegrate => copy::FLOW_KIND_INTEGRATE,
         FlowNodeType::DeliveryCleanup => copy::FLOW_KIND_CLEANUP,
     }
-}
-
-fn is_branch(definition: &FlowDefinition, node: &FlowNode) -> bool {
-    let mut incoming = definition.edges.iter().filter(|edge| edge.to == node.id).peekable();
-    incoming.peek().is_some()
-        && incoming.all(|edge| BRANCH_OUTCOMES.contains(&edge.outcome.as_str()))
 }
 
 fn condition(definition: &FlowDefinition, node: &FlowNode) -> Option<String> {
@@ -259,7 +249,6 @@ pub fn step_cards(record: &FlowRecord) -> Vec<StepCard> {
             concurrency: node.settings.concurrency,
             attempts: node.settings.max_attempts,
             condition: condition(definition, node),
-            branch: is_branch(definition, node),
         })
         .collect()
 }

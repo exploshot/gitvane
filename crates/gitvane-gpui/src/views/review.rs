@@ -233,6 +233,11 @@ impl ReviewView {
             return;
         };
         let base = self.model.request().and_then(|request| request.base_oid.clone());
+        if let Some(reason) = self.drafts.save_refusal() {
+            let error = Error::Validation { reason: reason.to_owned() };
+            self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
+            return;
+        }
         let Some(save) = self.drafts.begin_save(base, head) else {
             return;
         };
@@ -285,6 +290,11 @@ impl ReviewView {
     }
 
     fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
+        if let Some(reason) = self.drafts.recovery_refusal() {
+            let error = Error::Validation { reason: reason.to_owned() };
+            self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx);
+            return;
+        }
         let target = self.model.target();
         let Some(request) = self.drafts.begin_recovery(action, target.repository(), target.number)
         else {

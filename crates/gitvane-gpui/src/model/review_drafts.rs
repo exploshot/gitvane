@@ -164,6 +164,7 @@ impl ReviewDrafts {
             return None;
         }
         self.reload_pending = false;
+        self.discard_armed = false;
         self.generation += 1;
         self.loading = true;
         if self.phase != DraftPhase::Ready {
@@ -181,6 +182,7 @@ impl ReviewDrafts {
             return;
         }
         self.loading = false;
+        self.discard_armed = false;
         self.phase =
             if snapshot.binding.is_some() { DraftPhase::Ready } else { DraftPhase::Unlinked };
         self.binding = snapshot.binding;
@@ -249,10 +251,7 @@ impl ReviewDrafts {
         match draft.state {
             ReviewDraftStateDto::Unconfirmed => Some(DraftRecovery::Unconfirmed),
             ReviewDraftStateDto::Submitting if !self.busy => Some(DraftRecovery::Interrupted),
-            ReviewDraftStateDto::Drafting
-                if !draft.comments.is_empty()
-                    && head.is_some_and(|head| head != draft.head_oid) =>
-            {
+            ReviewDraftStateDto::Drafting if head.is_some_and(|head| head != draft.head_oid) => {
                 Some(DraftRecovery::HeadMoved)
             }
             _ => None,
@@ -264,6 +263,31 @@ impl ReviewDrafts {
             recovery: self.recovery(head),
             discard_armed: self.discard_armed,
             busy: self.busy,
+        }
+    }
+
+    pub fn recovery_refusal(&self) -> Option<&'static str> {
+        if self.busy {
+            Some(copy::REVIEW_DRAFT_BUSY)
+        } else if self.phase != DraftPhase::Ready {
+            Some(copy::REVIEW_DRAFT_NOT_READY)
+        } else if self.composer.is_some() {
+            Some(copy::REVIEW_DRAFT_COMPOSER_OPEN)
+        } else {
+            None
+        }
+    }
+
+    pub fn save_refusal(&self) -> Option<&'static str> {
+        let composer = self.composer.as_ref()?;
+        if self.busy || composer.saving {
+            Some(copy::REVIEW_DRAFT_BUSY)
+        } else if self.phase != DraftPhase::Ready {
+            Some(copy::REVIEW_DRAFT_NOT_READY)
+        } else if !self.can_comment() {
+            Some(copy::REVIEW_DRAFT_LOCKED)
+        } else {
+            composer.block()
         }
     }
 

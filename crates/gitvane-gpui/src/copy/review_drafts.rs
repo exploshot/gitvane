@@ -33,12 +33,13 @@ pub const REVIEW_DRAFT_RECOVERY_FAILED: &str = "Could not update the pending rev
 pub const REVIEW_DRAFT_LOCKED: &str =
     "The pending comments are locked by an earlier submission. Resolve them in the Pending tab";
 pub const REVIEW_DRAFT_BUSY: &str = "Wait for the pending comment update to finish";
+pub const REVIEW_DRAFT_COMPOSER_OPEN: &str =
+    "Save or close the pending comment before updating the pending comments";
 pub const REVIEW_DRAFT_NOT_READY: &str =
     "The pending comments are not loaded. Refresh the review and try again";
 pub const REVIEW_PENDING_UNCONFIRMED: &str =
     "A previous submission was not confirmed. Check it with the provider, or resolve it here";
-pub const REVIEW_PENDING_INTERRUPTED: &str =
-    "A previous submission was interrupted. Discard these comments to start over";
+pub const REVIEW_PENDING_INTERRUPTED: &str = "A previous submission was interrupted. Check it with the provider before discarding these comments";
 pub const REVIEW_PENDING_HEAD_MOVED: &str =
     "The pull request head moved. Discard these comments to review the new head";
 pub const REVIEW_PENDING_RECONCILE: &str = "Check with provider";

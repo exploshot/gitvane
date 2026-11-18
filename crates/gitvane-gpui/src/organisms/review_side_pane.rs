@@ -326,9 +326,10 @@ fn recovery_panel(controls: &PendingControls, on_action: &ReviewHandler) -> Opti
                 DraftRecoveryAction::Discard,
             ],
         ),
-        DraftRecovery::Interrupted => {
-            (copy::REVIEW_PENDING_INTERRUPTED, &[DraftRecoveryAction::Discard])
-        }
+        DraftRecovery::Interrupted => (
+            copy::REVIEW_PENDING_INTERRUPTED,
+            &[DraftRecoveryAction::Reconcile, DraftRecoveryAction::Discard],
+        ),
         DraftRecovery::HeadMoved => {
             (copy::REVIEW_PENDING_HEAD_MOVED, &[DraftRecoveryAction::Discard])
         }

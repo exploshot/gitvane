@@ -78,7 +78,13 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
                         glyph,
                         label,
                         IconButtonKind::Compact { enabled: true },
-                        action_click(on_action, fold.toggle),
+                        {
+                            let toggle = action_click(on_action, fold.toggle);
+                            move |event, window, cx| {
+                                cx.stop_propagation();
+                                toggle(event, window, cx);
+                            }
+                        },
                     )
                 }))
                 .child(div().min_w_0().truncate().child(row.branch.clone()))

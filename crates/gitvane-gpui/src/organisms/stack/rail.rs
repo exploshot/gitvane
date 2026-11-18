@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, Stateful, div, px, rgb};
 
 use super::StackHandler;
-use super::common::{entry_section, stack_button};
+use super::common::{entry_rows, stack_button};
 use crate::atoms::{
     IconName, IconSize, SurfaceVariant, action_click, caps_title, count_badge, icon_sized,
     muted_text, surface, text_action,
@@ -115,8 +115,7 @@ pub fn stack_rail(sections: &StackSections, on_action: &StackHandler) -> Div {
                 .as_deref()
                 .map(|line| recovery_banner(line, sections.show_recoveries, on_action)),
         )
-        .children(entry_section(
-            copy::STACK_RECOVERY_HEADING,
+        .children(entry_rows(
             &sections.recoveries,
             stack_recovery_id,
             stack_recovery_action_id,

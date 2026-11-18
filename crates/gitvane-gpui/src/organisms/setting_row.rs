@@ -124,17 +124,27 @@ fn number_control(
     enabled: bool,
     handlers: &SettingRowHandlers,
 ) -> Div {
+    let widest = [bounds.min, bounds.max, value]
+        .into_iter()
+        .map(|candidate| bounds.unit.format(candidate).chars().count())
+        .chain(editing.map(|buffer| buffer.chars().count()))
+        .fold(0, usize::max);
+    let field_width = (widest as f32 * theme::SETTINGS_NUMBER_CHAR_PX
+        + theme::SETTINGS_NUMBER_FIELD_PADDING_PX)
+        .max(theme::SETTINGS_NUMBER_FIELD_MIN_WIDTH_PX);
     div()
         .flex()
         .items_center()
         .gap_3()
         .child(stepper(
             key,
-            div()
-                .w(px(theme::SETTINGS_NUMBER_FIELD_WIDTH_PX))
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .child(editable_field(key, &bounds.unit.format(value), editing, enabled, handlers)),
+            div().w(px(field_width)).whitespace_nowrap().overflow_hidden().child(editable_field(
+                key,
+                &bounds.unit.format(value),
+                editing,
+                enabled,
+                handlers,
+            )),
             enabled && value > bounds.min,
             enabled && value < bounds.max,
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),

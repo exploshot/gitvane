@@ -921,12 +921,16 @@ fn restore_entry(
     now: i64,
     expanded: bool,
 ) -> StackRestoreRow {
-    let mut actions = vec![(StackAction::Restore(index), copy::STACK_ACTION_RESTORE)];
-    if matches!(
-        point.status,
-        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::CheckoutStale }
-    ) {
-        actions.push((StackAction::RefreshCheckout(index), copy::STACK_ACTION_REFRESH_CHECKOUT));
+    let mut actions = Vec::new();
+    if latest_completed_restack(data).is_some_and(|operation| operation.id == point.operation_id) {
+        actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
+        if matches!(
+            point.status,
+            StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::CheckoutStale }
+        ) {
+            actions
+                .push((StackAction::RefreshCheckout(index), copy::STACK_ACTION_REFRESH_CHECKOUT));
+        }
     }
     let branches = point
         .branches
@@ -943,9 +947,15 @@ fn restore_entry(
     StackRestoreRow {
         label: restore_label(data, point),
         count: copy::stack_branch_count(point.branches.len()),
-        age: point
-            .written_at_unix_ms
-            .map(|written| relative_long(now, written / MILLIS_PER_SECOND)),
+        age: Some(joined(
+            point
+                .written_at_unix_ms
+                .map(|written| relative_long(now, written / MILLIS_PER_SECOND))
+                .into_iter()
+                .chain(point.branches.first().map(|branch| short_oid(&branch.target_oid)))
+                .collect(),
+        ))
+        .filter(|detail| !detail.is_empty()),
         disclosure: copy::stack_restore_show_branches(point.branches.len()),
         expanded,
         branches: if expanded { branches } else { Vec::new() },
@@ -1018,11 +1028,15 @@ fn operation_branches(operation: &StackOperation) -> Vec<&str> {
     names
 }
 
-fn completed_restack(data: &StackPanelData) -> Option<StackEntry> {
-    let operation = data.latest_operation.as_ref().filter(|operation| {
+fn latest_completed_restack(data: &StackPanelData) -> Option<&StackOperation> {
+    data.latest_operation.as_ref().filter(|operation| {
         operation.kind == StackOperationKind::Restack
             && matches!(operation.state, StackOperationState::Completed)
-    })?;
+    })
+}
+
+fn completed_restack(data: &StackPanelData) -> Option<StackEntry> {
+    let operation = latest_completed_restack(data)?;
     let restore =
         data.restore_points.iter().position(|point| point.operation_id == operation.id)?;
     Some(StackEntry {
@@ -1046,7 +1060,7 @@ fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
                 data.listing.stacks.iter().position(|stack| stack.id == operation.stack_id);
             let label = match position {
                 Some(index) => stack_label(&data.listing.stacks[index]),
-                None => operation.stack_id.as_str().to_owned(),
+                None => copy::STACK_RECOVERY_STACK_MISSING.to_owned(),
             };
             StackEntry {
                 label,
@@ -1076,16 +1090,23 @@ fn join_gate(stack: &Stack, branch: &str, outcome: Option<&StackNodeOutcome>) ->
     }
 }
 
-fn pruned(stack: &Stack, hidden: &[String]) -> (Stack, Vec<usize>) {
+fn pruned(
+    stack: &Stack,
+    hidden: &BTreeSet<String>,
+) -> (Vec<StackNode>, Vec<StackEdge>, Vec<usize>) {
     let kept: Vec<usize> = (0..stack.nodes.len())
         .filter(|index| !hidden.contains(&stack.nodes[*index].branch_name))
         .collect();
-    let mut visible = stack.clone();
-    visible.nodes = kept.iter().map(|index| stack.nodes[*index].clone()).collect();
-    visible.edges.retain(|edge| {
-        !hidden.contains(&edge.child_branch) && !hidden.contains(&edge.parent_branch)
-    });
-    (visible, kept)
+    let nodes = kept.iter().map(|index| stack.nodes[*index].clone()).collect();
+    let edges = stack
+        .edges
+        .iter()
+        .filter(|edge| {
+            !hidden.contains(&edge.child_branch) && !hidden.contains(&edge.parent_branch)
+        })
+        .cloned()
+        .collect();
+    (nodes, edges, kept)
 }
 
 fn has_recoverable_submission(operation: &StackOperation) -> bool {
@@ -1187,22 +1208,41 @@ fn child_count(stack: &Stack, branch: &str) -> usize {
     stack.edges.iter().filter(|edge| edge.primary && edge.parent_branch == branch).count()
 }
 
-fn descendants(stack: &Stack, branch: &str) -> Vec<String> {
-    let mut pending = vec![branch.to_owned()];
-    let mut seen: Vec<String> = Vec::new();
+fn primary_children(stack: &Stack) -> BTreeMap<&str, Vec<&str>> {
+    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for edge in stack.edges.iter().filter(|edge| edge.primary) {
+        children.entry(edge.parent_branch.as_str()).or_default().push(edge.child_branch.as_str());
+    }
+    children
+}
+
+fn descendants<'a>(
+    children: &BTreeMap<&'a str, Vec<&'a str>>,
+    branch: &'a str,
+) -> BTreeSet<&'a str> {
+    let mut pending = vec![branch];
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     while let Some(parent) = pending.pop() {
-        for edge in stack.edges.iter().filter(|edge| edge.primary && edge.parent_branch == parent) {
-            if !seen.contains(&edge.child_branch) {
-                seen.push(edge.child_branch.clone());
-                pending.push(edge.child_branch.clone());
+        for child in children.get(parent).into_iter().flatten() {
+            if seen.insert(*child) {
+                pending.push(*child);
             }
         }
     }
     seen
 }
 
+fn hidden_branches(stack: &Stack, collapsed: &[String]) -> BTreeSet<String> {
+    let children = primary_children(stack);
+    collapsed
+        .iter()
+        .flat_map(|branch| descendants(&children, branch.as_str()))
+        .map(str::to_owned)
+        .collect()
+}
+
 fn walk_order(stack: &Stack) -> Vec<usize> {
-    stack_rails(stack).into_iter().map(|(index, _)| index).collect()
+    stack_rails(&stack.nodes, &stack.edges).into_iter().map(|(index, _)| index).collect()
 }
 
 fn root_label(stack: &Stack) -> String {
@@ -1865,6 +1905,7 @@ impl StackModel {
         {
             self.clear_restack_preview();
         }
+        self.trim_disclosures(&data);
         self.data = Some(data);
         let stale = matches!(
             &self.form,
@@ -1873,6 +1914,21 @@ impl StackModel {
         if stale {
             self.close_form();
         }
+    }
+
+    fn trim_disclosures(&mut self, data: &StackPanelData) {
+        let branches: BTreeSet<&str> = data
+            .selected
+            .iter()
+            .flat_map(|stack| stack.nodes.iter().map(|node| node.branch_name.as_str()))
+            .collect();
+        self.collapsed.retain(|branch| branches.contains(branch.as_str()));
+        let operations: BTreeSet<&str> =
+            all_operations(data).map(|operation| operation.id.as_str()).collect();
+        self.expanded_operations.retain(|id| operations.contains(id.as_str()));
+        let restores: BTreeSet<&str> =
+            data.restore_points.iter().map(|point| point.operation_id.as_str()).collect();
+        self.expanded_restores.retain(|id| restores.contains(id.as_str()));
     }
 
     pub fn unannounced_empty_trunk(&mut self, is_local: impl Fn(&str) -> bool) -> bool {
@@ -2419,7 +2475,11 @@ impl StackModel {
 
     pub fn step_focus(&mut self, forward: bool) -> Result<(), StackRefusal> {
         let stack = self.selected()?;
-        let order = walk_order(stack);
+        let hidden = hidden_branches(stack, &self.collapsed);
+        let order: Vec<usize> = walk_order(stack)
+            .into_iter()
+            .filter(|index| !hidden.contains(&stack.nodes[*index].branch_name))
+            .collect();
         let current = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
         let position = order.iter().position(|index| *index == current);
         let target = match (position, forward) {
@@ -2607,16 +2667,16 @@ impl StackModel {
             .flat_map(paused_pauses)
             .map(|pause| pause.branch_name.as_str())
             .collect();
-        let hidden: Vec<String> =
-            self.collapsed.iter().flat_map(|branch| descendants(selected, branch)).collect();
-        let (visible, kept) = pruned(selected, &hidden);
-        stack_rails(&visible)
+        let children = primary_children(selected);
+        let hidden = hidden_branches(selected, &self.collapsed);
+        let (nodes, edges, kept) = pruned(selected, &hidden);
+        stack_rails(&nodes, &edges)
             .into_iter()
             .enumerate()
             .map(|(position, (visible_index, rail))| {
                 let index = kept[visible_index];
                 let node = &selected.nodes[index];
-                let below = descendants(selected, &node.branch_name).len();
+                let below = descendants(&children, node.branch_name.as_str()).len();
                 let outcome = data
                     .reconciliations
                     .iter()
@@ -2695,7 +2755,11 @@ impl StackModel {
         );
         push(
             copy::STACK_FIELD_DESCENDANTS,
-            Some(descendants(selected, &node.branch_name).len().to_string()),
+            Some(
+                descendants(&primary_children(selected), node.branch_name.as_str())
+                    .len()
+                    .to_string(),
+            ),
         );
         push(
             copy::STACK_FIELD_PULL_REQUEST,
@@ -2743,7 +2807,7 @@ impl StackModel {
     }
 
     fn branch_entries(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackBranchRow> {
-        stack_rails(selected)
+        stack_rails(&selected.nodes, &selected.edges)
             .into_iter()
             .map(|(index, rail)| {
                 let node = &selected.nodes[index];

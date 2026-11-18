@@ -605,7 +605,7 @@ impl ReviewView {
             return;
         };
         let submitting: RuntimeFuture<bool> = match self.drafts.begin_submit(&request, verdict) {
-            SubmitRoute::Draft(plan) => self.runtime.submit_review_draft(plan),
+            SubmitRoute::Draft(plan) => self.runtime.submit_review_draft(*plan),
             SubmitRoute::Plain => {
                 let plain = self.runtime.submit_provider_review(request);
                 Box::pin(async move { plain.await.map(|receipt| receipt.confirmed) })

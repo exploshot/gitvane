@@ -85,7 +85,7 @@ pub struct DraftRecoveryRequest {
 #[derive(Debug, Clone)]
 pub enum SubmitRoute {
     Plain,
-    Draft(DraftSubmit),
+    Draft(Box<DraftSubmit>),
     Refused(&'static str),
 }
 
@@ -434,7 +434,7 @@ impl ReviewDrafts {
         let Some(binding) = self.binding.clone() else {
             return SubmitRoute::Refused(copy::REVIEW_DRAFT_NOT_READY);
         };
-        SubmitRoute::Draft(DraftSubmit {
+        SubmitRoute::Draft(Box::new(DraftSubmit {
             binding,
             draft: draft.clone(),
             repository: request.repository.clone(),
@@ -442,6 +442,6 @@ impl ReviewDrafts {
             verdict: verdict.draft_verdict(),
             body: request.body.clone(),
             head_oid: request.expected_head.clone(),
-        })
+        }))
     }
 }

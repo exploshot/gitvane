@@ -1,5 +1,21 @@
 pub const REPO_SETTINGS_TITLE: &str = "Repository settings";
 pub const REPO_SETTINGS_CLOSE: &str = "Back to repository";
+pub const REPO_SETTINGS_NAV_CAPTION: &str = "This repository";
+pub const REPO_SETTINGS_DESCRIPTION_GENERAL: &str =
+    "Where this repository lives and how GitVane treats it.";
+pub const REPO_SETTINGS_DESCRIPTION_INTEGRATIONS: &str =
+    "Issue trackers and provider accounts used by this repository.";
+pub const REPO_SETTINGS_DESCRIPTION_AGENTS: &str =
+    "Isolation used when agents work in this repository.";
+pub const REPO_SETTINGS_DESCRIPTION_RULES: &str =
+    "Rules, skills and MCP configuration for this repository.";
+pub const REPO_SETTINGS_DESCRIPTION_ACCESS: &str = "Repositories this application may open.";
+pub const REPO_SETTINGS_DESCRIPTION_SUBMODULES: &str =
+    "Submodules and subtrees tracked by this repository.";
+pub const REPO_SETTINGS_GROUP_OVERVIEW: &str = "Overview";
+pub const REPO_SETTINGS_GROUP_REMOTES: &str = "Remotes";
+pub const REPO_SETTINGS_GROUP_SANDBOX: &str = "Sandbox";
+pub const REPO_SETTINGS_GROUP_GRANTS: &str = "Granted repositories";
 pub const REPO_SETTINGS_TAB_GENERAL: &str = "General";
 pub const REPO_SETTINGS_TAB_INTEGRATIONS: &str = "Integrations";
 pub const REPO_SETTINGS_TAB_AGENTS: &str = "Agent accounts";

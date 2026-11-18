@@ -47,6 +47,28 @@ impl RepositorySettingsTab {
         }
     }
 
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::General => copy::REPO_SETTINGS_DESCRIPTION_GENERAL,
+            Self::Integrations => copy::REPO_SETTINGS_DESCRIPTION_INTEGRATIONS,
+            Self::Agents => copy::REPO_SETTINGS_DESCRIPTION_AGENTS,
+            Self::Rules => copy::REPO_SETTINGS_DESCRIPTION_RULES,
+            Self::Access => copy::REPO_SETTINGS_DESCRIPTION_ACCESS,
+            Self::Submodules => copy::REPO_SETTINGS_DESCRIPTION_SUBMODULES,
+        }
+    }
+
+    pub fn group_title(self) -> &'static str {
+        match self {
+            Self::General => copy::REPO_SETTINGS_GROUP_OVERVIEW,
+            Self::Integrations => copy::REPO_SETTINGS_GROUP_REMOTES,
+            Self::Agents => copy::REPO_SETTINGS_GROUP_SANDBOX,
+            Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
+            Self::Access => copy::REPO_SETTINGS_GROUP_GRANTS,
+            Self::Submodules => copy::REPO_SETTINGS_TAB_SUBMODULES,
+        }
+    }
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::General => element_ids::REPO_SETTINGS_SLUG_GENERAL,
@@ -95,16 +117,22 @@ pub struct RepositorySettingsRow {
     pub label: String,
     pub detail: String,
     pub actions: Vec<(RepositorySettingsAction, &'static str)>,
+    pub toggled: Option<bool>,
 }
 
 impl RepositorySettingsRow {
     fn plain(label: &str, detail: impl Into<String>) -> Self {
-        Self { label: label.to_owned(), detail: detail.into(), actions: Vec::new() }
+        Self { label: label.to_owned(), detail: detail.into(), actions: Vec::new(), toggled: None }
     }
 
     fn toggle(label: &str, detail: &str, enabled: bool, action: RepositorySettingsAction) -> Self {
         let verb = if enabled { copy::ACTION_DISABLE } else { copy::ACTION_ENABLE };
-        Self { label: label.to_owned(), detail: detail.to_owned(), actions: vec![(action, verb)] }
+        Self {
+            label: label.to_owned(),
+            detail: detail.to_owned(),
+            actions: vec![(action, verb)],
+            toggled: Some(enabled),
+        }
     }
 }
 
@@ -495,6 +523,7 @@ impl RepositorySettingsModel {
                         copy::ACTION_DISCONNECT,
                     ),
                 ],
+                toggled: None,
             })
             .collect()
     }
@@ -516,6 +545,7 @@ impl RepositorySettingsModel {
                 label: integration.name.clone(),
                 detail: integration_line(&integration.status),
                 actions: action.into_iter().collect(),
+                toggled: None,
             }
         });
         let rows: Vec<RepositorySettingsRow> = remote_rows.collect();

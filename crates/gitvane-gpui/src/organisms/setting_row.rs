@@ -10,9 +10,8 @@ use workspace_runtime::settings_document::{
 use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button,
-    meta_text, muted_text, pressable, section_title, status_dot, stepper, tab_pill, text_action,
-    text_input, toggle,
+    ActionHandler, IconButtonKind, IconName, action_click, icon_button, meta_text, muted_text,
+    pressable, status_dot, stepper, tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,7 +19,8 @@ use crate::element_ids::{
 };
 use crate::model::{ACCENT_KEY, cli_gate, setting_enabled};
 use crate::molecules::{
-    ShortcutHandler, derivation_editor, ecosystem_editor, settings_row_frame, shortcut_editor,
+    SettingRowMeta, ShortcutHandler, derivation_editor, ecosystem_editor, setting_row_frame,
+    settings_group, shortcut_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -113,7 +113,7 @@ fn editable_field(
         .debug_selector(move || {
             setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER).to_string()
         })
-        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
+        .w_full()
         .child(field)
 }
 
@@ -131,7 +131,13 @@ fn number_control(
         .gap_3()
         .child(stepper(
             key,
-            editable_field(key, &bounds.unit.format(value), editing, enabled, handlers),
+            div().w(px(theme::SETTINGS_NUMBER_FIELD_WIDTH_PX)).child(editable_field(
+                key,
+                &bounds.unit.format(value),
+                editing,
+                enabled,
+                handlers,
+            )),
             enabled && value > bounds.min,
             enabled && value < bounds.max,
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
@@ -198,16 +204,20 @@ fn control(
     }
 }
 
-fn origin_badge(row: &SettingRow, scope: SettingScope) -> Option<Div> {
+fn origin_tag(row: &SettingRow, scope: SettingScope) -> Option<&'static str> {
     match (scope, row.origin) {
-        (SettingScope::Repository, Origin::Overridden) => {
-            Some(badge(copy::SETTINGS_OVERRIDDEN, BadgeTone::Accent))
-        }
-        (SettingScope::Repository, Origin::Inherited) => {
-            Some(badge(copy::SETTINGS_INHERITED, BadgeTone::Neutral))
-        }
+        (SettingScope::Repository, Origin::Overridden) => Some(copy::SETTINGS_OVERRIDDEN),
+        (SettingScope::Repository, Origin::Inherited) => Some(copy::SETTINGS_INHERITED),
         _ => None,
     }
+}
+
+fn is_modified(row: &SettingRow, scope: SettingScope) -> bool {
+    let off_default = match &row.display {
+        SettingDisplay::Number { value, bounds } => *value != bounds.default,
+        _ => false,
+    };
+    off_default || (scope == SettingScope::Repository && row.origin == Origin::Overridden)
 }
 
 pub fn setting_row(
@@ -225,52 +235,51 @@ pub fn setting_row(
                 true,
                 action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset }),
             )
+            .into_any_element()
         });
-    let title = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(section_title(row.descriptor.label))
-        .children(origin_badge(row, scope));
-    settings_row_frame(
+    setting_row_frame(
         setting_row_selector(key),
-        [title.into_any_element(), muted_text(row.descriptor.description).into_any_element()],
-        [control(key, &row.display, state, handlers).into_any_element()]
-            .into_iter()
-            .chain(reset.map(IntoElement::into_any_element)),
+        SettingRowMeta {
+            label: row.descriptor.label.into(),
+            help: row.descriptor.description.into(),
+            tag: origin_tag(row, scope),
+            modified: is_modified(row, scope),
+        },
+        control(key, &row.display, state, handlers).into_any_element(),
+        reset,
     )
 }
 
 pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {
     let key = row.key.config_key();
-    settings_row_frame(
+    setting_row_frame(
         setting_row_selector(key),
-        [
-            section_title(copy::signing_label(row.key)).into_any_element(),
-            muted_text(copy::signing_description(row.key)).into_any_element(),
-        ],
-        [control(key, &row.display, state, handlers).into_any_element()],
+        SettingRowMeta {
+            label: copy::signing_label(row.key).into(),
+            help: copy::signing_description(row.key).into(),
+            tag: None,
+            modified: false,
+        },
+        control(key, &row.display, state, handlers).into_any_element(),
+        None,
     )
 }
 
 pub fn signing_effective_group(rows: &[&SigningRow], has_repository: bool) -> Div {
-    let lines: Vec<Div> = if has_repository {
+    let lines: Vec<String> = if has_repository {
         rows.iter()
-            .map(|row| {
-                muted_text(match &row.effective {
-                    Some(effective) => copy::signing_effective(row.key, effective),
-                    None => copy::signing_label(row.key).to_owned(),
-                })
+            .map(|row| match &row.effective {
+                Some(effective) => copy::signing_effective(row.key, effective),
+                None => copy::signing_label(row.key).to_owned(),
             })
             .collect()
     } else {
-        vec![muted_text(copy::SIGNING_NO_REPOSITORY)]
+        vec![copy::SIGNING_NO_REPOSITORY.to_owned()]
     };
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .py_3()
-        .child(section_title(copy::SIGNING_EFFECTIVE_GROUP))
-        .children(lines)
+    settings_group(
+        copy::SIGNING_EFFECTIVE_GROUP,
+        None,
+        None,
+        lines.into_iter().map(|line| div().py_3().child(muted_text(line)).into_any_element()),
+    )
 }

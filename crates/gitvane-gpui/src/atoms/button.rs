@@ -57,6 +57,31 @@ pub fn action_button(
     selectable(id, |id| framed_button(id, label, false, enabled, on_click))
 }
 
+pub fn danger_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let danger = rgb(theme::palette().danger);
+    selectable(id, |id| {
+        pressable(
+            div()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .text_sm()
+                .border_color(danger)
+                .text_color(danger)
+                .child(label.into()),
+            id,
+            enabled,
+            on_click,
+        )
+    })
+}
+
 pub fn primary_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

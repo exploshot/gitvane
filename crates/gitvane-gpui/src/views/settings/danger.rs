@@ -5,10 +5,11 @@ use workspace_runtime::settings_document::{SettingChange, SettingEdit};
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::SettingsView;
-use crate::atoms::{action_button, muted_text, section_title};
+use crate::atoms::{danger_button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
-use crate::organisms::{danger_panel, discard_confirmation};
+use crate::molecules::{danger_group, settings_row_frame};
+use crate::organisms::discard_confirmation;
 
 const DANGER_ZONE_CATEGORY: SettingCategory = SettingCategory::Git;
 
@@ -48,21 +49,25 @@ impl SettingsView {
                 .into_any_element(),
             );
         }
+        let row = settings_row_frame(
+            DANGER_ZONE_SELECTOR.to_owned(),
+            [
+                section_title(copy::SETTINGS_DANGER_ROW_LABEL).into_any_element(),
+                muted_text(copy::SETTINGS_DANGER_DESCRIPTION).into_any_element(),
+            ],
+            [danger_button(
+                DANGER_RESET_ID,
+                copy::SETTINGS_DANGER_ACTION,
+                true,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.danger_confirming = true;
+                    cx.notify();
+                }),
+            )
+            .into_any_element()],
+        );
         Some(
-            danger_panel()
-                .debug_selector(|| DANGER_ZONE_SELECTOR.to_owned())
-                .mt_4()
-                .child(section_title(copy::SETTINGS_DANGER_TITLE))
-                .child(muted_text(copy::SETTINGS_DANGER_DESCRIPTION))
-                .child(action_button(
-                    DANGER_RESET_ID,
-                    copy::SETTINGS_DANGER_ACTION,
-                    true,
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.danger_confirming = true;
-                        cx.notify();
-                    }),
-                ))
+            danger_group(copy::SETTINGS_DANGER_TITLE, None, [row.into_any_element()])
                 .into_any_element(),
         )
     }

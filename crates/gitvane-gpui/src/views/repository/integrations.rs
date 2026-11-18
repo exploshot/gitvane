@@ -141,7 +141,7 @@ impl RepositoryView {
                 .flex_col()
                 .track_focus(&focus)
                 .child(tracker_connect(form, trackers, &on_action))
-                .child(account_connect(form, form.visible(false), None, None, &on_action))
+                .child(account_connect(form, form.visible(false), None, [], &on_action))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _: &MouseDownEvent, window, cx| {

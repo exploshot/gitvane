@@ -66,8 +66,20 @@ pub fn settings_tree_frame() -> Div {
         .border_color(rgb(theme::palette().border))
 }
 
+pub struct SettingsTreeHead {
+    pub scope: Option<AnyElement>,
+    pub search: AnyElement,
+}
+
+pub fn settings_nav_group(
+    caption: &'static str,
+    rows: impl IntoIterator<Item = AnyElement>,
+) -> Div {
+    div().flex().flex_col().gap_1().child(group_heading(caption, None)).children(rows)
+}
+
 pub fn settings_tree(
-    search: impl IntoElement,
+    head: SettingsTreeHead,
     entries: &[SettingCategory],
     selected: Option<SettingCategory>,
     on_select: &ActionHandler<SettingCategory>,
@@ -112,17 +124,11 @@ pub fn settings_tree(
         } else {
             categories.into_iter().chain(managed_rows).collect::<Vec<_>>()
         };
-        (!rows.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(group_heading(copy::group_label(group), None))
-                .children(rows)
-        })
+        (!rows.is_empty()).then(|| settings_nav_group(copy::group_label(group), rows))
     };
     settings_tree_frame()
-        .child(div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(search))
+        .children(head.scope)
+        .child(div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(head.search))
         .children(SettingsGroup::ALL.into_iter().filter_map(group))
         .children(
             (entries.is_empty() && pages.is_empty())

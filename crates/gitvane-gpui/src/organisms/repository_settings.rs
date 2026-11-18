@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div};
+use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, SurfaceVariant, action_button, action_click, back_action, badge,
-    heading, muted_text, pressable, section_title, surface, text_action,
+    ActionHandler, BadgeTone, action_click, back_action, badge, muted_text, pressable,
+    primary_button, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -15,44 +15,66 @@ use crate::model::{
     ManagementConfirmation, RepositoryAccessBody, RepositoryGrantRow, RepositorySettingsAction,
     RepositorySettingsBody, RepositorySettingsRow, RepositorySettingsTab,
 };
-use crate::molecules::{empty_state, settings_row_frame};
+use crate::molecules::{
+    SettingRowMeta, empty_state, setting_row_frame, settings_group, settings_groups,
+    settings_row_frame,
+};
 use crate::organisms::{
-    discard_confirmation, settings_page, settings_shell, settings_tree_frame, settings_tree_row,
-    tracker_empty_line,
+    discard_confirmation, settings_nav_group, settings_page, settings_section, settings_shell,
+    settings_tree_frame, settings_tree_row, tracker_empty_line,
 };
 use crate::theme;
 
 pub type RepositorySettingsHandler = ActionHandler<RepositorySettingsAction>;
 
 fn tree(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) -> Div {
-    settings_tree_frame().children(RepositorySettingsTab::ALL.map(|tab| {
-        let id = repo_settings_tab_id(tab.slug());
-        let selector = id.to_string();
-        pressable(
-            settings_tree_row(tab.label(), active == tab, None).debug_selector(move || selector),
-            id,
-            true,
-            action_click(on_action, RepositorySettingsAction::Select(tab)),
-        )
-    }))
-}
-
-fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettingsHandler) -> Div {
-    settings_row_frame(
-        repo_settings_row_id(index),
-        [
-            section_title(entry.label.clone()).into_any_element(),
-            muted_text(entry.detail.clone()).into_any_element(),
-        ],
-        entry.actions.iter().map(|(action, label)| {
-            text_action(
-                repo_settings_action_id(index, label),
-                *label,
+    settings_tree_frame().child(settings_nav_group(
+        copy::REPO_SETTINGS_NAV_CAPTION,
+        RepositorySettingsTab::ALL.map(|tab| {
+            let id = repo_settings_tab_id(tab.slug());
+            let selector = id.to_string();
+            pressable(
+                settings_tree_row(tab.label(), active == tab, None)
+                    .debug_selector(move || selector),
+                id,
                 true,
-                action_click(on_action, action.clone()),
+                action_click(on_action, RepositorySettingsAction::Select(tab)),
             )
             .into_any_element()
         }),
+    ))
+}
+
+fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettingsHandler) -> Div {
+    let valued = entry.actions.is_empty() && entry.toggled.is_none();
+    let control = if valued {
+        muted_text(entry.detail.clone()).into_any_element()
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .children(entry.actions.iter().map(|(action, label)| {
+                let id = repo_settings_action_id(index, label);
+                let click = action_click(on_action, action.clone());
+                match entry.toggled {
+                    Some(on) => toggle(id, on, true, click).into_any_element(),
+                    None => text_action(id, *label, true, click).into_any_element(),
+                }
+            }))
+            .into_any_element()
+    };
+    let help = if valued { String::new() } else { entry.detail.clone() };
+    setting_row_frame(
+        repo_settings_row_id(index),
+        SettingRowMeta {
+            label: entry.label.clone().into(),
+            help: help.into(),
+            tag: None,
+            modified: false,
+        },
+        control,
+        None,
     )
 }
 
@@ -110,59 +132,53 @@ fn access(body: &RepositoryAccessBody, on_action: &RepositorySettingsHandler) ->
     } else {
         copy::REPO_SETTINGS_AUTHORIZE
     };
-    let grants = match &body.grants {
-        Some(grants) if grants.is_empty() => Some(div().child(empty_state(
-            copy::REPO_SETTINGS_GRANTS_EMPTY,
-            None,
-            REPO_SETTINGS_NOTICE_SELECTOR,
-        ))),
-        Some(grants) => Some(div().flex().flex_col().children(
-            grants.iter().enumerate().map(|(index, grant)| grant_row(index, grant, on_action)),
-        )),
-        None => None,
+    let authorize = primary_button(
+        AUTHORIZE_GRANT_ID,
+        label,
+        !body.authorizing,
+        action_click(on_action, RepositorySettingsAction::Authorize),
+    );
+    let help = div().py_3().child(muted_text(copy::REPO_SETTINGS_ACCESS_HELP)).into_any_element();
+    let grants: Vec<AnyElement> = match &body.grants {
+        Some(grants) if grants.is_empty() => vec![
+            empty_state(copy::REPO_SETTINGS_GRANTS_EMPTY, None, REPO_SETTINGS_NOTICE_SELECTOR)
+                .into_any_element(),
+        ],
+        Some(grants) => grants
+            .iter()
+            .enumerate()
+            .map(|(index, grant)| grant_row(index, grant, on_action).into_any_element())
+            .collect(),
+        None => Vec::new(),
     };
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(muted_text(copy::REPO_SETTINGS_ACCESS_DESCRIPTION))
-        .child(muted_text(copy::REPO_SETTINGS_ACCESS_HELP))
-        .child(div().flex().child(action_button(
-            AUTHORIZE_GRANT_ID,
-            label,
-            !body.authorizing,
-            action_click(on_action, RepositorySettingsAction::Authorize),
-        )))
-        .children(grants)
+    settings_group(
+        RepositorySettingsTab::Access.group_title(),
+        Some(copy::REPO_SETTINGS_ACCESS_DESCRIPTION.into()),
+        Some(authorize.into_any_element()),
+        std::iter::once(help).chain(grants),
+    )
 }
 
 fn section(
     tab: RepositorySettingsTab,
     body: &RepositorySettingsBody,
-    sections: Option<Div>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
-    let content = match body {
-        RepositorySettingsBody::Notice(line) => {
-            div().child(empty_state(line, None, REPO_SETTINGS_NOTICE_SELECTOR))
-        }
-        RepositorySettingsBody::Rows(rows) => div()
-            .flex()
-            .flex_col()
-            .children((0..).zip(rows).map(|(index, entry)| row(index, entry, on_action))),
+    match body {
+        RepositorySettingsBody::Notice(line) => settings_group(
+            tab.group_title(),
+            None,
+            None,
+            [empty_state(line, None, REPO_SETTINGS_NOTICE_SELECTOR).into_any_element()],
+        ),
+        RepositorySettingsBody::Rows(rows) => settings_group(
+            tab.group_title(),
+            None,
+            None,
+            (0..).zip(rows).map(|(index, entry)| row(index, entry, on_action).into_any_element()),
+        ),
         RepositorySettingsBody::Access(body) => access(body, on_action),
-    };
-    settings_card(tab.label()).child(content).children(sections)
-}
-
-pub fn settings_card(title: &'static str) -> Div {
-    settings_card_with_action(title, None)
-}
-pub fn settings_card_with_action(title: &'static str, action: Option<Stateful<Div>>) -> Div {
-    surface(SurfaceVariant::Standard)
-        .p_4()
-        .gap_2()
-        .child(div().flex().items_center().justify_between().child(heading(title)).children(action))
+    }
 }
 
 pub fn repository_settings_panel(
@@ -173,25 +189,25 @@ pub fn repository_settings_panel(
     sections: Option<Div>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
-    let page = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .children(confirmation.map(|text| {
-            discard_confirmation(
-                DISCARD_CONFIRMATION,
-                text.title,
-                &text.subject,
-                text.warning,
-                text.confirm,
-                Box::new(action_click(on_action, RepositorySettingsAction::ConfirmRevoke)),
-                Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
-            )
-        }))
-        .children(match body {
-            Some(body) => Some(section(tab, body, sections, on_action)),
-            None => sections,
-        });
+    let groups = settings_groups(
+        confirmation
+            .map(|text| {
+                discard_confirmation(
+                    DISCARD_CONFIRMATION,
+                    text.title,
+                    &text.subject,
+                    text.warning,
+                    text.confirm,
+                    Box::new(action_click(on_action, RepositorySettingsAction::ConfirmRevoke)),
+                    Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
+                )
+                .into_any_element()
+            })
+            .into_iter()
+            .chain(body.map(|body| section(tab, body, on_action).into_any_element()))
+            .chain(sections.map(IntoElement::into_any_element)),
+    );
+    let page = settings_section(tab.label(), tab.description(), groups);
     settings_shell(
         copy::REPO_SETTINGS_TITLE,
         name,

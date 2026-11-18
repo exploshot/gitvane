@@ -3,7 +3,8 @@ use gpui::{AnyElement, Div, div};
 use shared_types::provider::{ProviderKind, ProviderSignInStatus};
 
 use crate::atoms::{
-    ActionHandler, action_click, muted_text, provider_descriptor, section_title, text_action,
+    ActionHandler, action_click, muted_text, primary_button, provider_descriptor, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,8 +20,8 @@ use crate::model::{
     SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, empty_state, label_actions_row, labeled_input,
-    select_row,
+    FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, empty_state, labeled_input, select_row,
+    settings_group,
 };
 
 const TRUSTED_ROOT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -252,32 +253,35 @@ fn connection_form(form: &AccountForm, on_action: &ActionHandler<AccountAction>)
         .into_any_element()
 }
 
+fn form_row(content: impl IntoElement) -> AnyElement {
+    div().py_3().child(content).into_any_element()
+}
+
 pub fn account_connect(
     form: &AccountForm,
     visible: bool,
     sign_in: Option<(Option<&ProviderSignInStatus>, SignInChoices)>,
-    connected: Option<Div>,
+    connected: impl IntoIterator<Item = AnyElement>,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let panel = sign_in.map(|(status, choices)| sign_in_panel(form, status, choices, on_action));
     let visible = visible && !form.integration().is_tracker();
-    let toggle = text_action(
+    let panel = sign_in.and_then(|(status, choices)| {
+        (visible || status.is_some())
+            .then(|| form_row(sign_in_panel(form, status, choices, on_action)))
+    });
+    let body = visible.then(|| form_row(connection_form(form, on_action)));
+    let add = primary_button(
         ACCOUNT_TOGGLE_ID,
         if visible { copy::ACCOUNT_CLOSE_FORM } else { copy::ACCOUNT_ADD },
         true,
         action_click(on_action, AccountAction::Toggle),
     );
-    let header = label_actions_row(copy::ACCOUNT_ADVANCED, [toggle.into_any_element()]);
-    let body = visible.then(|| connection_form(form, on_action));
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pb_4()
-        .children(panel)
-        .children(connected)
-        .child(header)
-        .children(body)
+    settings_group(
+        copy::ACCOUNT_CONNECTED_TITLE,
+        Some(copy::ACCOUNT_CARD_DESCRIPTION.into()),
+        Some(add.into_any_element()),
+        connected.into_iter().chain(panel).chain(body),
+    )
 }
 
 pub fn tracker_empty_line() -> Div {
@@ -289,14 +293,18 @@ pub fn tracker_connect(
     rows: impl IntoIterator<Item = AnyElement>,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let connect = text_action(
+    let add = primary_button(
         ACCOUNT_CONNECT_TRACKER_ID,
         copy::ACCOUNT_CONNECT_TRACKER,
         true,
         action_click(on_action, AccountAction::ConnectTracker),
     );
-    let header = label_actions_row(copy::ACCOUNT_TRACKERS_TITLE, [connect.into_any_element()]);
     let body = (form.integration().is_tracker() && form.visible(false))
-        .then(|| connection_form(form, on_action));
-    div().flex().flex_col().gap_3().pb_4().child(header).children(rows).children(body)
+        .then(|| form_row(connection_form(form, on_action)));
+    settings_group(
+        copy::ACCOUNT_TRACKERS_TITLE,
+        Some(copy::ACCOUNT_TRACKERS_DESCRIPTION.into()),
+        Some(add.into_any_element()),
+        rows.into_iter().chain(body),
+    )
 }

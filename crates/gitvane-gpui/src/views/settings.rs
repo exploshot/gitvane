@@ -47,11 +47,12 @@ use crate::model::{
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
+    settings_group, settings_groups,
 };
 use crate::organisms::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_live_effect,
-    settings_page, settings_section, settings_shell, settings_tree, signing_effective_group,
-    signing_row,
+    BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsTreeHead, setting_row,
+    settings_live_effect, settings_page, settings_section, settings_shell, settings_tree,
+    signing_effective_group, signing_row,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
@@ -1108,6 +1109,7 @@ impl SettingsView {
         div()
             .flex()
             .gap_2()
+            .w_full()
             .children(
                 [
                     (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
@@ -1120,6 +1122,7 @@ impl SettingsView {
                         true,
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
                     )
+                    .flex_1()
                 }),
             )
             .into_any_element()
@@ -1139,19 +1142,31 @@ impl SettingsView {
         SettingRowHandlers { edit, begin, shortcut }
     }
 
+    fn managed_rows(
+        rows: &[ManagedRow],
+        extra: &[ManagedRow],
+        busy: &ModelBusy,
+        open_menu: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let entity = cx.entity();
+        let on_command: ActionHandler<ManagedCommand> =
+            Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
+        rows.iter()
+            .chain(extra)
+            .map(|row| managed_row(row, &on_command, busy, open_menu).into_any_element())
+            .collect()
+    }
+
     fn managed_list(
         rows: &[ManagedRow],
         extra: &[ManagedRow],
         busy: &ModelBusy,
         open_menu: Option<&str>,
         cx: &mut Context<Self>,
+        title: &'static str,
     ) -> Div {
-        let entity = cx.entity();
-        let on_command: ActionHandler<ManagedCommand> =
-            Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
-        div().flex().flex_col().children(
-            rows.iter().chain(extra).map(|row| managed_row(row, &on_command, busy, open_menu)),
-        )
+        settings_group(title, None, None, Self::managed_rows(rows, extra, busy, open_menu, cx))
     }
 
     fn retry_button(page: ManagedPage, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1169,9 +1184,14 @@ impl SettingsView {
             ManagedState::Failed => div().child(Self::retry_button(page, cx)),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => div(),
-            ManagedState::Loaded(rows) => {
-                Self::managed_list(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
-            }
+            ManagedState::Loaded(rows) => Self::managed_list(
+                rows,
+                &self.outcome,
+                &self.models.busy,
+                self.models.menu(),
+                cx,
+                copy::SETTINGS_GROUP_CONFIGURED,
+            ),
         };
         let section = match page {
             ManagedPage::GitAccounts => Some(self.accounts_section(cx)),
@@ -1199,7 +1219,14 @@ impl SettingsView {
             return None;
         }
         self.agent_status.as_ref().map(|status| {
-            Self::managed_list(&agent_status_rows(status), &[], &ModelBusy::default(), None, cx)
+            Self::managed_list(
+                &agent_status_rows(status),
+                &[],
+                &ModelBusy::default(),
+                None,
+                cx,
+                copy::SETTINGS_GROUP_AGENT_STATUS,
+            )
         })
     }
 
@@ -1258,51 +1285,69 @@ impl SettingsView {
             return self.section_page(page, self.managed_body(*managed, state, cx));
         }
         let scope = self.model.scope();
-        let body =
-            match (scope, self.model.target(), self.model.state()) {
-                (_, _, SettingsState::Unavailable) => {
-                    div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
-                }
-                (SettingScope::Repository, RepositoryTarget::None, _) => {
-                    empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
-                }
-                (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
-                    div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
-                }
-                _ => {
-                    let handlers = Self::handlers(cx);
-                    let state = |key: &str| SettingRowState {
-                        editing: self
-                            .editing
-                            .as_ref()
-                            .filter(|(editing, _)| *editing == key)
-                            .map(|(_, buffer)| buffer.as_str()),
-                        recording: self.recording,
-                        shortcuts: &self.shortcuts,
-                        agent_status: self.agent_status.as_ref(),
-                    };
-                    div()
-                        .flex()
-                        .flex_col()
-                        .children(page.rows.iter().map(|row| {
+        let body = match (scope, self.model.target(), self.model.state()) {
+            (_, _, SettingsState::Unavailable) => {
+                div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
+            }
+            (SettingScope::Repository, RepositoryTarget::None, _) => {
+                empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
+            }
+            (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
+                div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
+            }
+            _ => {
+                let handlers = Self::handlers(cx);
+                let state = |key: &str| SettingRowState {
+                    editing: self
+                        .editing
+                        .as_ref()
+                        .filter(|(editing, _)| *editing == key)
+                        .map(|(_, buffer)| buffer.as_str()),
+                    recording: self.recording,
+                    shortcuts: &self.shortcuts,
+                    agent_status: self.agent_status.as_ref(),
+                };
+                let options = (!page.rows.is_empty()).then(|| {
+                    settings_group(
+                        copy::SETTINGS_GROUP_OPTIONS,
+                        None,
+                        None,
+                        page.rows.iter().map(|row| {
                             setting_row(row, scope, state(row.descriptor.key), &handlers)
-                        }))
-                        .children(
-                            page.signing.iter().map(|row| {
-                                signing_row(row, state(row.key.config_key()), &handlers)
-                            }),
-                        )
-                        .children((!page.signing.is_empty()).then(|| {
-                            signing_effective_group(&page.signing, self.repository.is_some())
-                        }))
-                        .children(self.agent_status_group(cx))
-                        .children(self.danger_zone(cx))
-                        .children(
-                            (self.model.page().selected == Some(SettingCategory::Appearance))
-                                .then(appearance_preview),
-                        )
-                }
-            };
+                                .into_any_element()
+                        }),
+                    )
+                    .into_any_element()
+                });
+                let signing = (!page.signing.is_empty()).then(|| {
+                    settings_group(
+                        copy::SETTINGS_GROUP_SIGNING,
+                        None,
+                        None,
+                        page.signing.iter().map(|row| {
+                            signing_row(row, state(row.key.config_key()), &handlers)
+                                .into_any_element()
+                        }),
+                    )
+                    .into_any_element()
+                });
+                let effective = (!page.signing.is_empty()).then(|| {
+                    signing_effective_group(&page.signing, self.repository.is_some())
+                        .into_any_element()
+                });
+                let preview = (self.model.page().selected == Some(SettingCategory::Appearance))
+                    .then(|| appearance_preview().into_any_element());
+                settings_groups(
+                    options
+                        .into_iter()
+                        .chain(signing)
+                        .chain(effective)
+                        .chain(self.agent_status_group(cx).map(IntoElement::into_any_element))
+                        .chain(preview)
+                        .chain(self.danger_zone(cx)),
+                )
+            }
+        };
         self.section_page(page, body)
     }
 }
@@ -1333,8 +1378,10 @@ impl Render for SettingsView {
         let on_managed: ActionHandler<ManagedPage> = Rc::new(move |page, cx| {
             managed_entity.update(cx, |view, cx| view.select_managed(page, cx))
         });
+        let scope = (self.repository.is_some() || self.model.scope() == SettingScope::Repository)
+            .then(|| self.scope_switch(cx));
         let tree = settings_tree(
-            search,
+            SettingsTreeHead { scope, search: search.into_any_element() },
             &page.categories,
             page.selected,
             &on_select,
@@ -1350,16 +1397,13 @@ impl Render for SettingsView {
             cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
         ));
         let controls = self.managed.is_none().then(|| {
-            [
-                self.scope_switch(cx),
-                text_action(
-                    SETTINGS_OPEN_FILE_ID,
-                    copy::SETTINGS_OPEN_AS_FILE,
-                    true,
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
-                )
-                .into_any_element(),
-            ]
+            [text_action(
+                SETTINGS_OPEN_FILE_ID,
+                copy::SETTINGS_OPEN_AS_FILE,
+                true,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
+            )
+            .into_any_element()]
         });
         settings_shell(
             copy::SETTINGS_TITLE,

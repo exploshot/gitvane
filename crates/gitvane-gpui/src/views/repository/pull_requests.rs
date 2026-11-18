@@ -156,6 +156,7 @@ impl RepositoryView {
                             }
                         }
                         Ok(()) => {
+                            view.sync_context_review(cx);
                             if auto_sync
                                 && let Some(repository) =
                                     view.repository_pull_requests.begin_auto_sync()

@@ -125,8 +125,8 @@ pub use conflicts::{
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
-    ContextMenu, ContextTarget, Inspection, PrimaryRef, RefView, apply_patch_plan, effect, items,
-    submit,
+    ContextMenu, ContextTarget, Inspection, PrimaryRef, RefView, TipCommit, apply_patch_plan,
+    effect, items, submit,
 };
 pub use coupling::{Notice, coupling_notices};
 pub use dependency_insights::{
@@ -235,12 +235,14 @@ pub use operations::{
 };
 pub use ownership_gaps::{OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows};
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference};
-pub use provider_review::{ProviderReviewModel, ReviewHeader, ReviewRow, ReviewTarget};
+pub use provider_review::{
+    ProviderReviewModel, ReviewHeader, ReviewLookup, ReviewRow, ReviewTarget,
+};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
-    PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestNotice,
-    PullRequestRowDetail, PullRequestRowView, filter_label, is_browsable, notice_text,
-    pull_request_notices, state_pill, sync_failure_detail, updated_ago,
+    PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestHead,
+    PullRequestNotice, PullRequestRowDetail, PullRequestRowView, filter_label, is_browsable,
+    notice_text, pull_request_notices, state_pill, sync_failure_detail, updated_ago,
 };
 pub use rebase::{
     BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebasePreviewRow, RebaseRow,

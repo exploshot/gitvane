@@ -49,6 +49,7 @@ mod management;
 mod menu_highlight;
 mod message_rows;
 mod model_form;
+mod multiplan;
 mod operations;
 mod ownership_gaps;
 mod provider_card;
@@ -226,6 +227,10 @@ pub use management::{
 pub use menu_highlight::{HighlightStep, MenuHighlight};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
+pub use multiplan::{
+    MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice, MultiplanLoad, MultiplanNextView,
+    MultiplanRowView, MultiplanTab,
+};
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
     OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,

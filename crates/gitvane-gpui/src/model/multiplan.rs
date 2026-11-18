@@ -1,0 +1,322 @@
+use shared_errors::{Error, Result};
+use shared_types::multiplan::{
+    Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanCiStatus, MultiplanPr,
+    MultiplanPrStatus, MultiplanQuestionState, MultiplanRankedPr, MultiplanSize, MultiplanSnapshot,
+};
+use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
+
+use super::PillView;
+use crate::atoms::BadgeTone;
+use crate::copy;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiplanLoad {
+    Idle,
+    Loading,
+    Failed,
+    Loaded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanRowView {
+    pub key: String,
+    pub title: String,
+    pub repository: String,
+    pub group: String,
+    pub pills: Vec<PillView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanBoardView {
+    pub title: String,
+    pub rows: Vec<MultiplanRowView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanNextView {
+    pub rank: usize,
+    pub bucket: &'static str,
+    pub row: MultiplanRowView,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanAnalysisView {
+    pub id: String,
+    pub totals: String,
+    pub board: Vec<MultiplanBoardView>,
+    pub next: Vec<MultiplanNextView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanChoice {
+    pub id: String,
+    pub title: String,
+    pub active: bool,
+}
+
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+
+fn bucket_label(bucket: MultiplanBucket) -> &'static str {
+    match bucket {
+        MultiplanBucket::NeedsAnswer => copy::MULTIPLAN_BUCKET_NEEDS_ANSWER,
+        MultiplanBucket::NeedsApproval => copy::MULTIPLAN_BUCKET_NEEDS_APPROVAL,
+        MultiplanBucket::ReadyToBuild => copy::MULTIPLAN_BUCKET_READY,
+        MultiplanBucket::Waiting => copy::MULTIPLAN_BUCKET_WAITING,
+        MultiplanBucket::InProgress => copy::MULTIPLAN_BUCKET_IN_PROGRESS,
+    }
+}
+
+fn size_label(size: MultiplanSize) -> &'static str {
+    match size {
+        MultiplanSize::S => copy::MULTIPLAN_SIZE_S,
+        MultiplanSize::M => copy::MULTIPLAN_SIZE_M,
+        MultiplanSize::L => copy::MULTIPLAN_SIZE_L,
+    }
+}
+
+fn status_pill(status: MultiplanPrStatus) -> PillView {
+    let (label, tone) = match status {
+        MultiplanPrStatus::NotStarted => (copy::MULTIPLAN_STATUS_NOT_STARTED, BadgeTone::Neutral),
+        MultiplanPrStatus::WaitsYou => (copy::MULTIPLAN_STATUS_WAITS_YOU, BadgeTone::Warning),
+        MultiplanPrStatus::NeedsFix => (copy::MULTIPLAN_STATUS_NEEDS_FIX, BadgeTone::Danger),
+        MultiplanPrStatus::ReadyMerge => (copy::MULTIPLAN_STATUS_READY_MERGE, BadgeTone::Success),
+        MultiplanPrStatus::InProgress => (copy::MULTIPLAN_STATUS_IN_PROGRESS, BadgeTone::Accent),
+        MultiplanPrStatus::Merged => (copy::MULTIPLAN_STATUS_MERGED, BadgeTone::Success),
+    };
+    PillView { label: label.to_owned(), tone }
+}
+
+fn ci_pill(ci: MultiplanCiStatus) -> PillView {
+    let (label, tone) = match ci {
+        MultiplanCiStatus::Green => (copy::MULTIPLAN_CI_GREEN, BadgeTone::Success),
+        MultiplanCiStatus::Red => (copy::MULTIPLAN_CI_RED, BadgeTone::Danger),
+        MultiplanCiStatus::Running => (copy::MULTIPLAN_CI_RUNNING, BadgeTone::Accent),
+        MultiplanCiStatus::Flaky => (copy::MULTIPLAN_CI_FLAKY, BadgeTone::Warning),
+        MultiplanCiStatus::Unknown => (copy::MULTIPLAN_CI_UNKNOWN, BadgeTone::Neutral),
+    };
+    PillView { label: label.to_owned(), tone }
+}
+
+fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillView {
+    let mark = snapshot
+        .read_marks
+        .iter()
+        .find(|mark| mark.pr_id == pr.id && mark.read_by == LOCAL_DECISION_ACTOR);
+    let (label, tone) = match mark {
+        None => (copy::MULTIPLAN_READ_UNREAD, BadgeTone::Neutral),
+        Some(mark) if mark.read_content_hash == pr.content_hash => {
+            (copy::MULTIPLAN_READ_READ, BadgeTone::Success)
+        }
+        Some(_) => (copy::MULTIPLAN_READ_CHANGED, BadgeTone::Warning),
+    };
+    PillView { label: label.to_owned(), tone }
+}
+
+fn open_questions_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> Option<PillView> {
+    let count = snapshot
+        .questions
+        .iter()
+        .filter(|question| {
+            question.pr_id == pr.id && question.state == MultiplanQuestionState::Open
+        })
+        .count();
+    (count > 0)
+        .then(|| PillView { label: copy::multiplan_open_questions(count), tone: BadgeTone::Accent })
+}
+
+fn repository_label(pr: &MultiplanPr) -> String {
+    if pr.repository.owner.is_empty() {
+        pr.repository.name.clone()
+    } else {
+        format!("{}/{}", pr.repository.owner, pr.repository.name)
+    }
+}
+
+fn row_view(snapshot: &MultiplanSnapshot, id: &str) -> Result<MultiplanRowView> {
+    let pr = snapshot
+        .prs
+        .iter()
+        .find(|pr| pr.id == id)
+        .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+    let group = snapshot
+        .groups
+        .iter()
+        .find(|group| group.id == pr.group_id)
+        .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_GROUP))?;
+    let mut pills = vec![status_pill(pr.status), ci_pill(pr.ci), read_pill(snapshot, pr)];
+    pills.extend(open_questions_pill(snapshot, pr));
+    Ok(MultiplanRowView {
+        key: pr.key.clone(),
+        title: pr.title.clone(),
+        repository: repository_label(pr),
+        group: group.label.clone(),
+        pills,
+    })
+}
+
+fn board_title(snapshot: &MultiplanSnapshot, bucket: MultiplanBucket) -> String {
+    match &snapshot.build_window {
+        Some(window) if bucket == MultiplanBucket::ReadyToBuild && window.enabled => {
+            copy::multiplan_builds(&window.local_start)
+        }
+        _ => bucket_label(bucket).to_owned(),
+    }
+}
+
+fn next_view(
+    snapshot: &MultiplanSnapshot,
+    index: usize,
+    ranked: &MultiplanRankedPr,
+) -> Result<MultiplanNextView> {
+    let reason = &ranked.reason;
+    let mut reasons = vec![copy::multiplan_unblocks(reason.unblocked_count)];
+    reasons.extend(reason.unblocked_keys.iter().cloned());
+    let hidden = reason.unblocked_count.saturating_sub(reason.unblocked_keys.len());
+    if hidden > 0 {
+        reasons.push(copy::multiplan_extra_keys(hidden));
+    }
+    reasons.push(copy::multiplan_eligible(reason.eligible_descendant_count));
+    reasons.push(size_label(reason.size).to_owned());
+    reasons.push(match reason.estimated_minutes {
+        Some(minutes) => copy::multiplan_minutes(minutes),
+        None => copy::MULTIPLAN_MINUTES_UNKNOWN.to_owned(),
+    });
+    reasons.push(copy::multiplan_context(reason.context_switch_cost));
+    Ok(MultiplanNextView {
+        rank: index + 1,
+        bucket: bucket_label(ranked.bucket),
+        row: row_view(snapshot, &ranked.pr_id)?,
+        reasons,
+    })
+}
+
+fn approved_count(snapshot: &MultiplanSnapshot) -> usize {
+    snapshot
+        .approvals
+        .iter()
+        .filter(|approval| {
+            snapshot.prs.iter().any(|pr| {
+                pr.id == approval.pr_id && pr.content_hash == approval.approved_content_hash
+            })
+        })
+        .count()
+}
+
+impl MultiplanAnalysisView {
+    pub fn build(analysis: &MultiplanAnalysis) -> Result<Self> {
+        let snapshot = &analysis.snapshot;
+        let board = analysis
+            .board
+            .iter()
+            .filter(|group| !group.pr_ids.is_empty())
+            .map(|group| {
+                let rows = group
+                    .pr_ids
+                    .iter()
+                    .map(|id| row_view(snapshot, id))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(MultiplanBoardView { title: board_title(snapshot, group.bucket), rows })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let next = analysis
+            .next
+            .iter()
+            .enumerate()
+            .map(|(index, ranked)| next_view(snapshot, index, ranked))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            id: snapshot.multiplan.id.clone(),
+            totals: copy::multiplan_totals(
+                snapshot.prs.len(),
+                snapshot.multiplan.repository_ids.len(),
+                approved_count(snapshot),
+            ),
+            board,
+            next,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MultiplanTab {
+    pub selected: bool,
+    pub load: MultiplanLoad,
+    pub guide_visible: bool,
+    multiplans: Vec<Multiplan>,
+    current: Option<String>,
+    analysis: Option<MultiplanAnalysisView>,
+}
+
+impl Default for MultiplanTab {
+    fn default() -> Self {
+        Self {
+            selected: false,
+            load: MultiplanLoad::Idle,
+            guide_visible: false,
+            multiplans: Vec::new(),
+            current: None,
+            analysis: None,
+        }
+    }
+}
+
+impl MultiplanTab {
+    pub fn current(&self) -> Option<&str> {
+        self.current.as_deref()
+    }
+
+    pub fn analysis(&self) -> Option<&MultiplanAnalysisView> {
+        self.analysis.as_ref()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.load == MultiplanLoad::Loaded && self.multiplans.is_empty()
+    }
+
+    pub fn choices(&self) -> Vec<MultiplanChoice> {
+        self.multiplans
+            .iter()
+            .map(|multiplan| MultiplanChoice {
+                id: multiplan.id.clone(),
+                title: multiplan.title.clone(),
+                active: self.current.as_deref() == Some(multiplan.id.as_str()),
+            })
+            .collect()
+    }
+
+    pub fn set_list(&mut self, multiplans: Vec<Multiplan>) {
+        let kept = self
+            .current
+            .as_ref()
+            .filter(|id| multiplans.iter().any(|multiplan| &multiplan.id == *id))
+            .cloned();
+        if kept.is_none() {
+            self.analysis = None;
+        }
+        self.current = kept.or_else(|| multiplans.first().map(|multiplan| multiplan.id.clone()));
+        self.guide_visible = multiplans.is_empty();
+        self.multiplans = multiplans;
+        self.load = MultiplanLoad::Loaded;
+    }
+
+    pub fn select(&mut self, id: &str) -> Result<()> {
+        if !self.multiplans.iter().any(|multiplan| multiplan.id == id) {
+            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
+        }
+        self.current = Some(id.to_owned());
+        self.analysis = None;
+        Ok(())
+    }
+
+    pub fn set_analysis(&mut self, analysis: &MultiplanAnalysis) -> Result<()> {
+        let view = MultiplanAnalysisView::build(analysis)?;
+        if self.current.as_deref() != Some(view.id.as_str()) {
+            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
+        }
+        self.analysis = Some(view);
+        Ok(())
+    }
+}

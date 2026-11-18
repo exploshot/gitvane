@@ -28,6 +28,7 @@ mod local_review;
 mod management;
 mod message_list;
 mod model_provider_form;
+mod multiplan;
 mod operations;
 mod provider_review;
 mod pull_request_card;
@@ -102,12 +103,15 @@ pub use management::{
 };
 pub use message_list::message_list;
 pub use model_provider_form::model_provider_form;
+pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,
 };
 pub use provider_review::{ReviewAction, ReviewHandler, ReviewWorkspace, review_workspace};
-pub use pull_request_card::{DismissHandler, PullRequestCardHandlers, pull_request_card};
+pub use pull_request_card::{
+    DismissHandler, MultiplanSlot, PullRequestCardHandlers, pull_request_card,
+};
 pub use pull_request_preview_panel::pr_preview_panel;
 pub use release::{ReleaseHandler, release_panel};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};

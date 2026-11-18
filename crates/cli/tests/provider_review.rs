@@ -35,8 +35,8 @@ use serde_json::{Value, json};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue, ProviderIssueState,
-    ProviderKind, ProviderRepository, ProviderReviewAction, ProviderReviewDetail,
-    ProviderReviewReceipt, ProviderReviewSubmit,
+    ProviderKind, ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderRepository,
+    ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSubmit,
 };
 use shared_types::review_draft_ipc::SubmitReviewDraftReceipt;
 use shared_types::{
@@ -790,6 +790,15 @@ impl ProviderCommandSource for FakeSubmissionSource {
                 detail: "review submitted".to_owned(),
             })
         })
+    }
+    fn pull_request_action(
+        &self,
+        _repository: ProviderRepository,
+        _number: u64,
+        _expected_head: String,
+        _action: ProviderPullRequestAction,
+    ) -> ProviderFuture<'_, ProviderPullRequestActionReceipt> {
+        unavailable()
     }
 }
 

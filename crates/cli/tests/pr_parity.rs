@@ -39,7 +39,8 @@ use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderAccount, ProviderCheckPage, ProviderCommentPage, ProviderDeployment, ProviderFilePage,
     ProviderIssue, ProviderIssueState, ProviderOAuthGrant, ProviderOAuthGrantRecord,
-    ProviderProfile, ProviderRepository, ProviderReviewReceipt, ProviderTokenKind,
+    ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
+    ProviderRepository, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::{
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
@@ -275,6 +276,15 @@ impl ProviderCommandSource for BrowseSource {
         _: providers::contract::dto::ReviewVerdict,
         _: String,
     ) -> ProviderFuture<'_, ProviderReviewReceipt> {
+        unused()
+    }
+    fn pull_request_action(
+        &self,
+        _repository: ProviderRepository,
+        _number: u64,
+        _expected_head: String,
+        _action: ProviderPullRequestAction,
+    ) -> ProviderFuture<'_, ProviderPullRequestActionReceipt> {
         unused()
     }
 }

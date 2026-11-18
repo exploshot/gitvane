@@ -35,8 +35,8 @@ use shared_types::ViewerTeamsOutcome;
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckDiagnostic,
     ProviderCheckPage, ProviderCommentPage, ProviderCompatibility, ProviderFilePage, ProviderIssue,
-    ProviderKind, ProviderProfile, ProviderRepository, ProviderReviewComment,
-    ProviderReviewReceipt, ProviderTokenKind,
+    ProviderKind, ProviderProfile, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
+    ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -61,6 +61,13 @@ const GITHUB_APPROVALS_UNSUPPORTED: &str = "GitHub approvals are not a separate 
 const FORK_SOURCE_UNAVAILABLE: &str = "Pull request source repository is unavailable";
 const FORK_SOURCE_PATH_UNAVAILABLE: &str = "Pull request source repository path is unavailable";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
+const CONFIRMED_MERGE_DETAIL: &str = "The provider confirmed the merge";
+const CONFIRMED_CLOSE_DETAIL: &str = "The provider confirmed the pull request is closed";
+const CONFIRMED_REOPEN_DETAIL: &str = "The provider confirmed the pull request is reopened";
+const CONFIRMED_MARK_READY_DETAIL: &str = "The provider confirmed the pull request is ready";
+const CONFIRMED_RERUN_DETAIL: &str = "The provider confirmed the failed checks were rerun";
+const CONFIRMED_REVIEWERS_DETAIL: &str = "The provider confirmed the requested reviewers";
+const CONFIRMED_LABELS_DETAIL: &str = "The provider confirmed the labels";
 const GITLAB_REVIEW_PATH_MISSING: &str = "Review comment path is absent from the GitLab diff";
 const GITLAB_REVIEW_PATH_DUPLICATE: &str = "GitLab diff repeats a review comment path";
 const GITLAB_REVIEW_PAGE_REPEATED: &str = "GitLab diff pagination repeated a page";
@@ -885,6 +892,62 @@ pub async fn submit_review(
                 GitlabReview { number, expected_base, expected_head, verdict, body, comments },
             )
             .await
+        }
+    }
+}
+
+pub async fn pull_request_action(
+    adapter: &Adapter,
+    can_write: bool,
+    repository: &ProviderRepository,
+    number: u64,
+    expected_head: &str,
+    action: &ProviderPullRequestAction,
+) -> Result<ProviderPullRequestActionReceipt, Error> {
+    if !can_write {
+        return Err(invalid(READ_ONLY_OAUTH));
+    }
+    let repository = repository_identity(adapter.scope(), repository)?;
+    let outcome = match adapter {
+        Adapter::GitHub(adapter) => {
+            adapter.pull_request_action(&repository, number, expected_head, action).await?
+        }
+        Adapter::GitLab(adapter) => {
+            adapter.pull_request_action(&repository, number, expected_head, action).await?
+        }
+    };
+    Ok(action_receipt(outcome, action_confirmed_detail(action)))
+}
+
+fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {
+    match action {
+        ProviderPullRequestAction::Merge { .. } => CONFIRMED_MERGE_DETAIL,
+        ProviderPullRequestAction::Close => CONFIRMED_CLOSE_DETAIL,
+        ProviderPullRequestAction::Reopen => CONFIRMED_REOPEN_DETAIL,
+        ProviderPullRequestAction::MarkReady => CONFIRMED_MARK_READY_DETAIL,
+        ProviderPullRequestAction::RerunFailedChecks => CONFIRMED_RERUN_DETAIL,
+        ProviderPullRequestAction::RequestReviewers { .. } => CONFIRMED_REVIEWERS_DETAIL,
+        ProviderPullRequestAction::SetLabels { .. } => CONFIRMED_LABELS_DETAIL,
+    }
+}
+
+fn action_receipt(
+    outcome: domain::WriteOutcome<()>,
+    confirmed_detail: &str,
+) -> ProviderPullRequestActionReceipt {
+    match outcome {
+        domain::WriteOutcome::Confirmed(()) => ProviderPullRequestActionReceipt {
+            confirmed: true,
+            detail: format!("{confirmed_detail}."),
+        },
+        domain::WriteOutcome::ConfirmedWithFault { fault, .. } => {
+            ProviderPullRequestActionReceipt {
+                confirmed: true,
+                detail: format!("{confirmed_detail}; {fault}"),
+            }
+        }
+        domain::WriteOutcome::Uncertain { detail } => {
+            ProviderPullRequestActionReceipt { confirmed: false, detail }
         }
     }
 }

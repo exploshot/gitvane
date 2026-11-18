@@ -144,6 +144,22 @@ impl ProviderCommandSource for ProviderService {
             body,
         )
     }
+
+    fn pull_request_action(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        expected_head: String,
+        action: ProviderPullRequestAction,
+    ) -> ProviderFuture<'_, ProviderPullRequestActionReceipt> {
+        ProviderCommandSource::pull_request_action(
+            self.inner.as_ref(),
+            repository,
+            number,
+            expected_head,
+            action,
+        )
+    }
 }
 pub(crate) fn app_fact_refresh_emitter(app: AppHandle) -> FactRefreshEmitter {
     Arc::new(move |event| {

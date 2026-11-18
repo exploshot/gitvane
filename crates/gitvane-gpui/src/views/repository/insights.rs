@@ -9,14 +9,13 @@ use gpui::{
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
-use super::{RepositoryView, finish_orphaned_history_job};
+use super::{DiffSlot, RepositoryView, finish_orphaned_history_job};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::{JobOutcome, retry_superseded};
 use crate::model::{
-    DiffSlot, InsightsAction, InsightsModel, InsightsSection, POLL_INTERVAL, RepositorySubview,
-    epoch_day,
+    InsightsAction, InsightsModel, InsightsSection, POLL_INTERVAL, RepositorySubview, epoch_day,
 };
 use crate::molecules::InsightsHandler;
 use crate::organisms::{InsightsDashboard, InsightsSections, insights_panel};

@@ -21,7 +21,8 @@ use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanQueuedBuild,
+    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanQuestionTransitionRequest,
+    MultiplanQueuedBuild,
 };
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
@@ -29,6 +30,9 @@ use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewMatchPreview}
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
+use workspace_runtime::multiplan_actions::{
+    QuestionCommand, apply_question_command, mark_read_now,
+};
 
 use crate::copy;
 use crate::model::{SavedSnapshot, SavedViewEntry};
@@ -139,6 +143,30 @@ impl PullRequestRuntime {
                 revision,
                 &content_hash,
             )
+        })
+    }
+
+    pub fn question_command(
+        &self,
+        transition: MultiplanQuestionTransitionRequest,
+        command: QuestionCommand,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            apply_question_command(environment.store(), transition, command).await
+        })
+    }
+
+    pub fn mark_multiplan_read(
+        &self,
+        id: String,
+        pr_id: String,
+        revision: i64,
+        content_hash: String,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            mark_read_now(environment.store(), &id, &pr_id, revision, &content_hash).await
         })
     }
 

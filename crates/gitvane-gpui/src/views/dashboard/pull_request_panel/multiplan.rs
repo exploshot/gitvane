@@ -1,11 +1,12 @@
-use gpui::{AsyncApp, Context, WeakEntity};
+use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
 use super::PullRequestPanel;
+use crate::atoms::{FieldKey, field_key};
 use crate::copy;
 use crate::jobs::track;
-use crate::model::{MultiplanLoad, ensure_build_started};
+use crate::model::{MultiplanLoad, QuestionAction, ensure_build_started};
 
 impl PullRequestPanel {
     pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
@@ -133,6 +134,69 @@ impl PullRequestPanel {
             },
             cx,
         );
+    }
+
+    pub(super) fn multiplan_question_action(
+        &mut self,
+        action: QuestionAction,
+        cx: &mut Context<Self>,
+    ) {
+        let (label, failure) = match &action {
+            QuestionAction::Choose { question, option } => {
+                self.multiplan.choose_option(question, option);
+                cx.notify();
+                return;
+            }
+            QuestionAction::Answer(_) => {
+                (copy::JOB_ANSWERING_MULTIPLAN, copy::MULTIPLAN_ANSWER_FAILED)
+            }
+            QuestionAction::Reopen(_) => {
+                (copy::JOB_REOPENING_MULTIPLAN, copy::MULTIPLAN_REOPEN_FAILED)
+            }
+            QuestionAction::Accept(_) | QuestionAction::Dismiss(_) => {
+                (copy::JOB_RESOLVING_MULTIPLAN, copy::MULTIPLAN_SUGGESTION_FAILED)
+            }
+        };
+        match self.multiplan.question_request(&action) {
+            Ok((transition, command)) => {
+                let work = self.runtime.question_command(transition, command);
+                self.run_multiplan_action(label, failure, work, cx);
+            }
+            Err(error) => self.report_multiplan(failure, &error, cx),
+        }
+    }
+
+    pub(super) fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
+        match self.multiplan.read_target() {
+            Ok((id, pr_id, revision, content_hash)) => {
+                let work = self.runtime.mark_multiplan_read(id, pr_id, revision, content_hash);
+                self.run_multiplan_action(
+                    copy::JOB_MARKING_MULTIPLAN_READ,
+                    copy::MULTIPLAN_READ_FAILED,
+                    work,
+                    cx,
+                );
+            }
+            Err(error) => self.report_multiplan(copy::MULTIPLAN_READ_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn focus_multiplan_note(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.focus_note(true);
+        cx.notify();
+    }
+
+    pub(super) fn multiplan_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if !self.multiplan.note_focused() {
+            return false;
+        }
+        match field_key(self.multiplan.note(), &event.keystroke, true) {
+            FieldKey::Leave => self.multiplan.focus_note(false),
+            FieldKey::Edit(note) => self.multiplan.set_note(note),
+            FieldKey::Submit | FieldKey::Next | FieldKey::Idle => {}
+        }
+        cx.notify();
+        true
     }
 
     fn run_multiplan_action(

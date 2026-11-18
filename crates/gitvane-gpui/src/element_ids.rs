@@ -2058,3 +2058,16 @@ pub fn flow_run_row_id(id: &str) -> SharedString {
     SharedString::from(format!("{FLOW_RUN_ROW_PREFIX}{id}"))
 }
 pub const IMAGE_SWIPE_SELECTOR: &str = "image-swipe";
+
+pub const MULTIPLAN_PANEL_SELECTOR: &str = "multiplan-panel";
+pub const MULTIPLAN_NOTE_ID: &str = "multiplan-note";
+pub const MULTIPLAN_MARK_READ_ID: &str = "multiplan-mark-read";
+pub const MULTIPLAN_ANSWER_ID: &str = "answer";
+pub const MULTIPLAN_REOPEN_ID: &str = "reopen";
+pub const MULTIPLAN_ACCEPT_ID: &str = "accept";
+pub const MULTIPLAN_DISMISS_ID: &str = "dismiss";
+const MULTIPLAN_QUESTION_PREFIX: &str = "multiplan-question-";
+
+pub fn multiplan_question_button_id(question: &str, action: &str) -> SharedString {
+    SharedString::from(format!("{MULTIPLAN_QUESTION_PREFIX}{question}-{action}"))
+}

@@ -29,6 +29,7 @@ mod management;
 mod message_list;
 mod model_provider_form;
 mod multiplan;
+mod multiplan_panel;
 mod operations;
 mod provider_review;
 mod pull_request_card;
@@ -104,6 +105,7 @@ pub use management::{
 pub use message_list::message_list;
 pub use model_provider_form::model_provider_form;
 pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
+pub use multiplan_panel::PanelHandlers;
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,

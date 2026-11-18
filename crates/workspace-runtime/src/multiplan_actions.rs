@@ -1,14 +1,24 @@
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanBuildWindow, MultiplanPr, MultiplanRankedPr,
-    MultiplanReadMark, MultiplanSnapshot,
+    Multiplan, MultiplanAnalysis, MultiplanAnswerRequest, MultiplanBuildWindow, MultiplanPr,
+    MultiplanQuestionTransitionRequest, MultiplanRankedPr, MultiplanReadMark, MultiplanSnapshot,
+    MultiplanSuggestionResolution, MultiplanSuggestionResolutionRequest,
 };
 use store::SqlStore;
 
-use crate::multiplan::load_and_analyse_multiplan;
+use crate::multiplan::{load_and_analyse_multiplan, now_ms};
 use crate::multiplan_imports::current_analysis;
-use crate::multiplan_questions::LOCAL_DECISION_ACTOR;
+use crate::multiplan_questions::{
+    LOCAL_DECISION_ACTOR, answer_question, reopen_question, resolve_suggestion,
+};
+
+pub enum QuestionCommand {
+    Answer { option_id: String, note: Option<String> },
+    Reopen,
+    Accept,
+    Dismiss,
+}
 
 pub const NEXT_LIMIT: usize = 5;
 const ID_RANDOM_BYTES: usize = 16;
@@ -164,6 +174,57 @@ pub async fn mark_read(
         read_at_ms: now_ms,
     });
     commit(store, snapshot, expected_revision, now_ms)
+}
+
+pub async fn apply_question_command(
+    store: &SqlStore,
+    transition: MultiplanQuestionTransitionRequest,
+    command: QuestionCommand,
+) -> Result<MultiplanAnalysis> {
+    let multiplan_id = transition.multiplan_id.clone();
+    let now = now_ms()?;
+    match command {
+        QuestionCommand::Answer { option_id, note } => {
+            let request = MultiplanAnswerRequest {
+                multiplan_id: transition.multiplan_id,
+                pr_id: transition.pr_id,
+                question_id: transition.question_id,
+                option_id,
+                note,
+                expected_revision: transition.expected_revision,
+                expected_question_hash: transition.expected_question_hash,
+            };
+            answer_question(store, request, LOCAL_DECISION_ACTOR, now)?;
+        }
+        QuestionCommand::Reopen => {
+            reopen_question(store, transition, now)?;
+        }
+        QuestionCommand::Accept => {
+            let request = MultiplanSuggestionResolutionRequest {
+                transition,
+                resolution: MultiplanSuggestionResolution::Accept,
+            };
+            resolve_suggestion(store, request, now)?;
+        }
+        QuestionCommand::Dismiss => {
+            let request = MultiplanSuggestionResolutionRequest {
+                transition,
+                resolution: MultiplanSuggestionResolution::Dismiss,
+            };
+            resolve_suggestion(store, request, now)?;
+        }
+    }
+    current_analysis(store, &multiplan_id, None).await
+}
+
+pub async fn mark_read_now(
+    store: &SqlStore,
+    multiplan_id: &str,
+    pr_id: &str,
+    expected_revision: i64,
+    expected_content_hash: &str,
+) -> Result<MultiplanAnalysis> {
+    mark_read(store, multiplan_id, pr_id, expected_revision, expected_content_hash, now_ms()?).await
 }
 
 pub fn window_get(store: &SqlStore, multiplan_id: &str) -> Result<Option<MultiplanBuildWindow>> {

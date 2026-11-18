@@ -21,8 +21,8 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
     FilterChipTarget, MultiplanTab, PullRequestCardState, PullRequestNotice, PullRequestRowView,
-    ReviewTarget, SavedAction, SavedPullRequests, filter_chips, pull_request_notices,
-    sync_failure_detail,
+    QuestionAction, ReviewTarget, SavedAction, SavedPullRequests, filter_chips,
+    pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
     MultiplanHandlers, MultiplanSlot, PullRequestCardHandlers, SavedHandler, filter_popover,
@@ -426,6 +426,11 @@ impl Render for PullRequestPanel {
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_multiplan_pr(&id, cx)),
             )
         };
+        let on_action = |action: QuestionAction| -> ClickHandler {
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.multiplan_question_action(action.clone(), cx)
+            }))
+        };
         let multiplan =
             self.multiplan.selected.then(|| {
                 multiplan_view(
@@ -450,6 +455,15 @@ impl Render for PullRequestPanel {
                         on_refresh: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.refresh_multiplan_builds(cx)
                         })),
+                        on_action: &on_action,
+                        on_note: Box::new(
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.focus_multiplan_note(cx)
+                            }),
+                        ),
+                        on_mark_read: Box::new(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.mark_multiplan_read(cx)),
+                        ),
                     },
                 )
                 .into_any_element()
@@ -489,7 +503,11 @@ impl Render for PullRequestPanel {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
             )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.saved_key(event, cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if !this.multiplan_key(event, cx) {
+                    this.saved_key(event, cx)
+                }
+            }))
             .children(card)
             .children(saved)
     }

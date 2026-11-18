@@ -5,7 +5,7 @@ use shared_types::multiplan::{
 };
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
-use super::{MultiplanApprovalView, PillView};
+use super::{MultiplanApprovalView, MultiplanPanelInput, PillView};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -100,7 +100,7 @@ fn ci_pill(ci: MultiplanCiStatus) -> PillView {
     PillView { label: label.to_owned(), tone }
 }
 
-fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillView {
+pub(super) fn read_pill(snapshot: &MultiplanSnapshot, pr: &MultiplanPr) -> PillView {
     let mark = snapshot
         .read_marks
         .iter()
@@ -249,11 +249,12 @@ pub struct MultiplanTab {
     multiplans: Vec<Multiplan>,
     current: Option<String>,
     analysis: Option<MultiplanAnalysisView>,
-    snapshot: Option<MultiplanSnapshot>,
-    approval_pr: Option<String>,
+    pub(super) snapshot: Option<MultiplanSnapshot>,
+    pub(super) approval_pr: Option<String>,
     confirmed: bool,
-    busy: bool,
+    pub(super) busy: bool,
     approval: Option<MultiplanApprovalView>,
+    pub(super) panel: MultiplanPanelInput,
 }
 
 impl Default for MultiplanTab {
@@ -270,6 +271,7 @@ impl Default for MultiplanTab {
             confirmed: false,
             busy: false,
             approval: None,
+            panel: MultiplanPanelInput::default(),
         }
     }
 }
@@ -290,6 +292,7 @@ impl MultiplanTab {
     pub fn select_approval_pr(&mut self, id: &str) -> Result<()> {
         self.approval_pr = Some(id.to_owned());
         self.confirmed = false;
+        self.reset_panel();
         self.rebuild_approval()
     }
 
@@ -346,6 +349,7 @@ impl MultiplanTab {
             self.approval = None;
             self.approval_pr = None;
             self.confirmed = false;
+            self.reset_panel();
         }
         self.current = kept.or_else(|| multiplans.first().map(|multiplan| multiplan.id.clone()));
         self.guide_visible = multiplans.is_empty();
@@ -364,6 +368,7 @@ impl MultiplanTab {
         self.approval_pr = None;
         self.confirmed = false;
         self.busy = false;
+        self.reset_panel();
         Ok(())
     }
 
@@ -382,6 +387,7 @@ impl MultiplanTab {
             self.approval_pr = None;
         }
         self.confirmed = false;
+        self.reset_panel();
         self.rebuild_approval()
     }
 }

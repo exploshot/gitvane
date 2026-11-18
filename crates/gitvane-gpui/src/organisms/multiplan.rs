@@ -13,9 +13,11 @@ use crate::element_ids::{
     multiplan_pr_id, multiplan_switch_id,
 };
 use crate::model::{
-    MultiplanAnalysisView, MultiplanApprovalView, MultiplanLoad, MultiplanSummaryView, MultiplanTab,
+    MultiplanAnalysisView, MultiplanApprovalView, MultiplanLoad, MultiplanSummaryView,
+    MultiplanTab, QuestionAction,
 };
 use crate::molecules::{empty_state, multiplan_row};
+use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
 
 pub struct MultiplanHandlers<'a> {
     pub on_select: &'a dyn Fn(&str) -> ClickHandler,
@@ -25,6 +27,9 @@ pub struct MultiplanHandlers<'a> {
     pub on_approve: ClickHandler,
     pub on_start: ClickHandler,
     pub on_refresh: ClickHandler,
+    pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
+    pub on_note: ClickHandler,
+    pub on_mark_read: ClickHandler,
 }
 
 struct ApprovalHandlers<'a> {
@@ -242,6 +247,16 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                         on_approve: handlers.on_approve,
                         on_start: handlers.on_start,
                         on_refresh: handlers.on_refresh,
+                    },
+                )
+            }))
+            .children(tab.panel().map(|view| {
+                multiplan_panel(
+                    &view,
+                    PanelHandlers {
+                        on_action: handlers.on_action,
+                        on_note: handlers.on_note,
+                        on_mark_read: handlers.on_mark_read,
                     },
                 )
             })),

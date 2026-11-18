@@ -49,7 +49,7 @@ fn rejected(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
 }
 
-fn now_ms() -> Result<i64> {
+pub(crate) fn now_ms() -> Result<i64> {
     unix_millis::now().map_err(|_| rejected(MultiplanRejection::TimestampUnavailable))
 }
 

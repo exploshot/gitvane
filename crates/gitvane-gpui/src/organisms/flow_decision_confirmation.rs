@@ -3,7 +3,7 @@ use gpui::{AnyElement, deferred};
 
 use crate::atoms::{ActionHandler, action_click};
 use crate::copy;
-use crate::element_ids::AGENT_RUN_CONFIRMATION;
+use crate::element_ids::FLOW_DECISION_CONFIRMATION;
 use crate::model::{FlowAction, FlowLibraryModel};
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
@@ -14,7 +14,7 @@ pub fn flow_decision_confirmation(
 ) -> Option<AnyElement> {
     let (execution, decision) = model.runs().pending_decision()?;
     let dialog = discard_confirmation(
-        AGENT_RUN_CONFIRMATION,
+        FLOW_DECISION_CONFIRMATION,
         decision.label(),
         &execution.package.title,
         copy::AGENT_RUNS_FLOW_DECISION_WARNING,

@@ -118,7 +118,7 @@ pub use account_form::{
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
-    RunControl, RunCounts, RunFact, RunGroup, RunGroupView, RunRow, Selection, TimelineRow,
+    RunControl, RunCounts, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use centre_tab::CentreTab;
@@ -194,7 +194,7 @@ pub use flow_library::{
 pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{
     DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter,
-    StepTimelineRow, allowed_flow_decisions, execution_detail_rows, execution_event_lines,
+    TimelineRow, allowed_flow_decisions, execution_detail_rows, execution_event_lines,
     execution_output_lines, execution_state_label, execution_step_rows, execution_tone, is_failure,
     node_state_label, node_state_tone, run_duration_label, run_started_label,
 };

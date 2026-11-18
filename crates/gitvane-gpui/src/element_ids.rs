@@ -1,7 +1,6 @@
 use crate::messages::MessageSeverity;
 use crate::model::{
-    ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, RunControl, RunGroup,
-    StashRowAction,
+    ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, RunControl, StashRowAction,
 };
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
@@ -2287,6 +2286,14 @@ pub const AGENT_RUN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: AGENT_RUN_CONFIRM_ID,
     cancel_id: AGENT_RUN_CONFIRM_CANCEL_ID,
     selector: AGENT_RUN_CONFIRM_SELECTOR,
+};
+pub const FLOW_DECISION_CONFIRM_ID: &str = "flow-decision-confirm";
+pub const FLOW_DECISION_CONFIRM_CANCEL_ID: &str = "flow-decision-confirm-cancel";
+pub const FLOW_DECISION_CONFIRM_SELECTOR: &str = "flow-decision-confirmation";
+pub const FLOW_DECISION_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: FLOW_DECISION_CONFIRM_ID,
+    cancel_id: FLOW_DECISION_CONFIRM_CANCEL_ID,
+    selector: FLOW_DECISION_CONFIRM_SELECTOR,
 };
 pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
 const AGENT_RUN_ROW_PREFIX: &str = "agent-run-row-";

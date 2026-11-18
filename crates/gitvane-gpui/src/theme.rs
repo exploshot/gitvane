@@ -997,7 +997,6 @@ pub const FLOW_RUN_COLUMN_FLEX_MIN_PX: f32 = 96.0;
 pub const FLOW_RUN_ROW_HEIGHT_PX: f32 = ROW_H_PX;
 pub const FLOW_RUN_ROW_PADDING_X_PX: f32 = 12.0;
 pub const FLOW_RUN_ROW_GAP_PX: f32 = 8.0;
-pub const FLOW_TIMELINE_GAP_PX: f32 = 6.0;
 pub const MODAL_SCRIM: Tint = tint(0x000000, 55);
 
 pub const CANVAS_EDGE_WIDTH_PX: f32 = 1.5;
@@ -1055,5 +1054,4 @@ pub const AGENT_TIMELINE_NODE_PX: f32 = 20.0;
 pub const AGENT_TIMELINE_RAIL_PX: f32 = 1.0;
 pub const AGENT_TIMELINE_GAP_PX: f32 = 8.0;
 pub const AGENT_METRIC_TILE_MIN_PX: f32 = 120.0;
-pub const AGENT_METRIC_VALUE_PX: f32 = 22.0;
 pub const AGENT_INSPECTOR_GAP_PX: f32 = 16.0;

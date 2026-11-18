@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use gpui::prelude::*;
 use gpui::{
@@ -38,8 +38,11 @@ use crate::organisms::{
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
+use reload_state::{ReloadState, RunsJob};
 use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
+
+mod reload_state;
 
 pub struct AgentsView {
     backend: FlowBackend,
@@ -48,6 +51,7 @@ pub struct AgentsView {
     console_scroll: ScrollHandle,
     repository: Option<PathBuf>,
     poll_in_flight: bool,
+    reload: ReloadState,
     epoch: u64,
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
@@ -76,6 +80,7 @@ impl AgentsView {
             console_scroll: ScrollHandle::new(),
             repository: None,
             poll_in_flight: false,
+            reload: ReloadState::default(),
             epoch: 0,
             messages,
             jobs,
@@ -102,6 +107,7 @@ impl AgentsView {
             self.repository = active.map(Path::to_path_buf);
             self.epoch += 1;
             self.poll_in_flight = false;
+            self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
             self.reload_runs(cx);
@@ -134,16 +140,20 @@ impl AgentsView {
 
     fn runs_job<T: 'static>(
         &mut self,
-        label: &'static str,
-        failure: &'static str,
-        group: &'static str,
+        job: RunsJob,
         work: RuntimeFuture<T>,
         apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        if job.reload {
+            self.reload.begin();
+        }
         let (jobs, messages, epoch) = (self.jobs.clone(), self.messages.clone(), self.epoch);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, work, cx).await;
+            let outcome = match job.label {
+                Some(label) => track(&jobs, &messages, label, work, cx).await,
+                None => work.await,
+            };
             let Some(view) = this.upgrade() else {
                 return;
             };
@@ -151,19 +161,27 @@ impl AgentsView {
                 if view.epoch == epoch {
                     match outcome {
                         Ok(value) => {
+                            if job.reload {
+                                view.reload.succeeded();
+                            }
                             view.messages
-                                .update(cx, |messages, cx| messages.dismiss_group(group, cx));
+                                .update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
                             apply(view, value, cx);
                         }
-                        Err(error) => report_to(
-                            &view.messages,
-                            group,
-                            MessageKind::AgentRunFailed,
-                            None,
-                            failure,
-                            error.to_string(),
-                            cx,
-                        ),
+                        Err(error) => {
+                            if job.reload {
+                                view.reload.failed(Instant::now());
+                            }
+                            report_to(
+                                &view.messages,
+                                job.group,
+                                MessageKind::AgentRunFailed,
+                                None,
+                                job.failure,
+                                error.to_string(),
+                                cx,
+                            );
+                        }
                     }
                 }
                 cx.notify();
@@ -176,6 +194,9 @@ impl AgentsView {
         let (Some(key), Some(path)) = (self.repository_key(), self.repository.clone()) else {
             return;
         };
+        if self.reload.in_flight() {
+            return;
+        }
         let backend = self.runs_backend.clone();
         let work: RuntimeFuture<_> = Box::pin(async move {
             let page = backend.list(key.clone()).await?;
@@ -184,9 +205,7 @@ impl AgentsView {
             Ok((page, leases, stats))
         });
         self.runs_job(
-            copy::JOB_LOADING_AGENT_RUNS,
-            copy::AGENT_RUNS_LOAD_FAILED,
-            copy::AGENT_RUNS_LOAD_GROUP,
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS)).reloading(),
             work,
             |view, (page, leases, stats), cx| {
                 view.runs.apply_page(page);
@@ -202,42 +221,17 @@ impl AgentsView {
 
     fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
         let work = self.runs_backend.detail(run_id);
-        let (jobs, messages, epoch) = (self.jobs.clone(), self.messages.clone(), self.epoch);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = if tracked {
-                track(&jobs, &messages, copy::JOB_LOADING_AGENT_RUN_DETAIL, work, cx).await
-            } else {
-                work.await
-            };
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                if view.epoch == epoch {
-                    match outcome {
-                        Ok(detail) => {
-                            view.messages.update(cx, |messages, cx| {
-                                messages.dismiss_group(copy::AGENT_RUNS_LOAD_GROUP, cx)
-                            });
-                            view.runs.apply_detail(detail);
-                            view.load_output_if_wanted(cx);
-                            view.follow_console();
-                        }
-                        Err(error) => report_to(
-                            &view.messages,
-                            copy::AGENT_RUNS_LOAD_GROUP,
-                            MessageKind::AgentRunFailed,
-                            None,
-                            copy::AGENT_RUNS_LOAD_FAILED,
-                            error.to_string(),
-                            cx,
-                        ),
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
+        self.runs_job(
+            RunsJob::load(label),
+            work,
+            |view, detail, cx| {
+                view.runs.apply_detail(detail);
+                view.load_output_if_wanted(cx);
+                view.follow_console();
+            },
+            cx,
+        );
     }
 
     fn load_output_if_wanted(&mut self, cx: &mut Context<Self>) {
@@ -246,9 +240,7 @@ impl AgentsView {
         };
         let work = self.runs_backend.output(run_id);
         self.runs_job(
-            copy::JOB_LOADING_AGENT_RUN_OUTPUT,
-            copy::AGENT_RUNS_LOAD_FAILED,
-            copy::AGENT_RUNS_LOAD_GROUP,
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
             work,
             move |view, output, _| {
                 view.runs.apply_output(run_id, &output);
@@ -266,9 +258,7 @@ impl AgentsView {
         };
         let work = self.runs_backend.artifact_chunk(run_id, artifact_id, offset);
         self.runs_job(
-            copy::JOB_LOADING_AGENT_RUN_ARTIFACT,
-            copy::AGENT_RUNS_LOAD_FAILED,
-            copy::AGENT_RUNS_LOAD_GROUP,
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_ARTIFACT)),
             work,
             |view, chunk, cx| {
                 if let Err(error) = view.runs.apply_artifact_chunk(&chunk) {
@@ -298,7 +288,14 @@ impl AgentsView {
         let Some(key) = self.repository_key() else {
             return;
         };
-        if self.runs.mode() != AgentsMode::Runs || !self.runs.loaded() || self.poll_in_flight {
+        if self.runs.mode() != AgentsMode::Runs
+            || self.poll_in_flight
+            || !self.reload.due(Instant::now())
+        {
+            return;
+        }
+        if !self.runs.loaded() {
+            self.reload_runs(cx);
             return;
         }
         self.poll_in_flight = true;
@@ -361,9 +358,11 @@ impl AgentsView {
             RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
         };
         self.runs_job(
-            control.job_label(),
-            copy::AGENT_RUNS_CONTROL_FAILED,
-            copy::AGENT_RUNS_CONTROL_GROUP,
+            RunsJob::new(
+                Some(control.job_label()),
+                copy::AGENT_RUNS_CONTROL_FAILED,
+                copy::AGENT_RUNS_CONTROL_GROUP,
+            ),
             work,
             |view, run, cx| {
                 let run_id = run.run_id;
@@ -379,9 +378,11 @@ impl AgentsView {
     fn decide(&mut self, request: DecisionRequest, cx: &mut Context<Self>) {
         let work = self.backend.decide(request.execution_id, request.revision, request.decision);
         self.runs_job(
-            copy::JOB_DECIDING_FLOW,
-            copy::AGENT_RUNS_FLOW_DECISION_FAILED,
-            copy::AGENT_RUNS_DECIDE_GROUP,
+            RunsJob::new(
+                Some(copy::JOB_DECIDING_FLOW),
+                copy::AGENT_RUNS_FLOW_DECISION_FAILED,
+                copy::AGENT_RUNS_DECIDE_GROUP,
+            ),
             work,
             |view, execution, _| view.model.apply_execution(execution),
             cx,

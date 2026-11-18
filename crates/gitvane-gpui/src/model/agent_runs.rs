@@ -6,13 +6,13 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::microvm::EgressDenyReason;
-use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use shared_types::repository_insights::{RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome};
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, IsolationClass,
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
 };
 
-use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label, run_started_label};
+use super::flow_runs::{MILLIS_PER_SECOND, TimelineRow, elapsed_label, run_started_label};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::messages::escape_control;
@@ -73,14 +73,6 @@ impl RunGroup {
         }
     }
 
-    pub fn slug(self) -> &'static str {
-        match self {
-            Self::NeedsYou => "needs-you",
-            Self::Active => "active",
-            Self::Queued => "queued",
-            Self::Finished => "finished",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -490,15 +482,6 @@ pub struct RunFact {
     pub value: String,
 }
 
-#[derive(Debug, Clone)]
-pub struct TimelineRow {
-    pub label: &'static str,
-    pub state: &'static str,
-    pub tone: BadgeTone,
-    pub started: String,
-    pub duration: String,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunCounts {
     pub needs_you: usize,
@@ -515,6 +498,7 @@ pub struct AgentRunsModel {
     selected: Option<AgentRunId>,
     detail: Option<AgentRunDetail>,
     last_sequence: u64,
+    reload_cursor: Option<u64>,
     folded: HashSet<RunGroup>,
     console: ConsoleState,
     confirm: Option<(AgentRunId, RunControl)>,
@@ -532,6 +516,7 @@ impl Default for AgentRunsModel {
             selected: None,
             detail: None,
             last_sequence: 0,
+            reload_cursor: None,
             folded: HashSet::from([RunGroup::Finished]),
             console: ConsoleState::default(),
             confirm: None,
@@ -671,14 +656,6 @@ impl AgentRunsModel {
         &self.console
     }
 
-    pub fn detail(&self) -> Option<&AgentRunDetail> {
-        self.detail.as_ref()
-    }
-
-    pub fn leases(&self) -> &[AgentWorktreeLease] {
-        &self.leases
-    }
-
     pub fn is_folded(&self, group: RunGroup) -> bool {
         self.folded.contains(&group)
     }
@@ -731,6 +708,9 @@ impl AgentRunsModel {
         self.sort();
         self.loaded = true;
         self.unavailable = false;
+        if let Some(cursor) = self.reload_cursor.take() {
+            self.last_sequence = self.last_sequence.max(cursor);
+        }
     }
 
     pub fn apply_run(&mut self, run: AgentRun) {
@@ -746,24 +726,28 @@ impl AgentRunsModel {
     }
 
     pub fn apply_replay(&mut self, replay: &AgentRunReplay) -> ReplayOutcome {
-        self.last_sequence = self.last_sequence.max(replay.next_sequence);
         if replay.gap_after_sequence.is_some() {
+            self.reload_cursor = Some(replay.next_sequence);
             return ReplayOutcome::Reload;
         }
         let mut changed = Vec::new();
         for event in &replay.events {
-            let Some(run) = self.runs.iter_mut().find(|run| run.run_id == event.run_id) else {
+            let Some(known) = self.run(event.run_id) else {
+                self.reload_cursor = Some(replay.next_sequence);
                 return ReplayOutcome::Reload;
             };
-            if event.revision > run.revision {
+            if event.revision > known.revision {
+                let mut run = known.clone();
                 run.state = event.state;
                 run.revision = event.revision;
                 run.failure = event.failure.clone();
+                self.upsert(run);
                 if !changed.contains(&event.run_id) {
                     changed.push(event.run_id);
                 }
             }
         }
+        self.last_sequence = self.last_sequence.max(replay.next_sequence);
         ReplayOutcome::Refresh(changed)
     }
 
@@ -982,11 +966,16 @@ impl AgentRunsModel {
                 let started = step.started_at_ms / MILLIS_PER_SECOND;
                 let end = step.finished_at_ms.map_or(now_seconds, |at| at / MILLIS_PER_SECOND);
                 TimelineRow {
-                    label: step_kind_label(step.kind),
+                    label: step_kind_label(step.kind).to_owned(),
                     state: step_state_label(step.state),
                     tone: step_state_tone(step.state),
-                    started: run_started_label(step.started_at_ms, now_seconds),
-                    duration: elapsed_label(end.saturating_sub(started).max(0)),
+                    timing: Some(
+                        [
+                            run_started_label(step.started_at_ms, now_seconds),
+                            elapsed_label(end.saturating_sub(started).max(0)),
+                        ]
+                        .join(copy::AGENT_RUNS_SEPARATOR),
+                    ),
                 }
             })
             .collect()
@@ -1013,21 +1002,40 @@ impl AgentRunsModel {
         counts.needs_you + counts.active + counts.queued
     }
 
+    fn stat_text(
+        &self,
+        total: impl FnOnce(&RepositoryAgentRunStats) -> Option<u64>,
+        render: impl FnOnce(u64) -> String,
+    ) -> String {
+        match &self.stats {
+            Some(RepositoryAgentRunStatsOutcome::Ready(stats)) => {
+                total(stats).map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), render)
+            }
+            Some(RepositoryAgentRunStatsOutcome::RepositoryUnavailable) => {
+                copy::AGENT_RUNS_STATS_UNAVAILABLE.to_owned()
+            }
+            None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
+        }
+    }
+
     pub fn tokens_text(&self) -> String {
-        let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = &self.stats else {
-            return copy::AGENT_RUNS_NOT_REPORTED.to_owned();
-        };
-        sum_reported(
-            stats.by_agent_type.iter().flat_map(|kind| [kind.input_tokens, kind.output_tokens]),
+        self.stat_text(
+            |stats| {
+                sum_reported(
+                    stats
+                        .by_agent_type
+                        .iter()
+                        .flat_map(|kind| [kind.input_tokens, kind.output_tokens]),
+                )
+            },
+            |tokens| tokens.to_string(),
         )
-        .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), |tokens| tokens.to_string())
     }
 
     pub fn cost_text(&self) -> String {
-        let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = &self.stats else {
-            return copy::AGENT_RUNS_NOT_REPORTED.to_owned();
-        };
-        sum_reported(stats.by_agent_type.iter().map(|kind| kind.cost_micros_usd))
-            .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_cost_usd)
+        self.stat_text(
+            |stats| sum_reported(stats.by_agent_type.iter().map(|kind| kind.cost_micros_usd)),
+            copy::agent_runs_cost_usd,
+        )
     }
 }

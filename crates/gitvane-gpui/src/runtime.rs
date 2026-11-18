@@ -733,10 +733,10 @@ impl RepositoryRuntime {
             );
             let service = FlowService::new(session.store(), runner);
             match decision {
-                FlowDecision::Approve => service.approve(id, revision).await,
-                FlowDecision::Reject => service.reject(id, revision).await,
-                FlowDecision::Resume => service.resume(id, revision).await,
-                FlowDecision::Stop => service.stop(id, revision).await,
+                FlowDecision::Approve => service.approve_remote(id, revision).await,
+                FlowDecision::Reject => service.reject_remote(id, revision).await,
+                FlowDecision::Resume => service.resume_remote(id, revision).await,
+                FlowDecision::Stop => service.stop_remote(id, revision).await,
             }
         })
     }

@@ -193,11 +193,12 @@ pub struct ExecutionRow {
     pub selected: bool,
 }
 
-pub struct StepTimelineRow {
+#[derive(Debug, Clone)]
+pub struct TimelineRow {
     pub label: String,
     pub state: &'static str,
     pub tone: BadgeTone,
-    pub duration: Option<String>,
+    pub timing: Option<String>,
 }
 
 fn step_duration(node: &FlowNodeExecution, now_seconds: i64) -> Option<String> {
@@ -206,16 +207,16 @@ fn step_duration(node: &FlowNodeExecution, now_seconds: i64) -> Option<String> {
     Some(elapsed_label(end.saturating_sub(started).max(0)))
 }
 
-pub fn execution_step_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<StepTimelineRow> {
+pub fn execution_step_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<TimelineRow> {
     execution
         .nodes
         .iter()
-        .map(|node| StepTimelineRow {
+        .map(|node| TimelineRow {
             label: node_label(&execution.definition, &node.node_id)
                 .map_or_else(|| node.node_id.clone(), str::to_owned),
             state: node_state_label(node.state),
             tone: node_state_tone(node.state),
-            duration: step_duration(node, now_seconds),
+            timing: step_duration(node, now_seconds),
         })
         .collect()
 }

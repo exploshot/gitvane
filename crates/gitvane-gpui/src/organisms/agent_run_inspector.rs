@@ -16,8 +16,8 @@ use crate::model::{
     AgentRunAction, AgentRunsModel, ArtifactRow, ConsoleTab, RunControl, RunRow, Selection,
 };
 use crate::molecules::{
-    LogLine, icon_empty_state, inspector_field_row, inspector_mono_field_row, log_box, metric_tile,
-    selectable_tab, timeline_row,
+    LogLine, icon_empty_state, inspector_field_row, inspector_mono_field_row, log_box, stat_card,
+    selectable_tab, timeline_rows,
 };
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
@@ -37,22 +37,22 @@ fn overview(model: &AgentRunsModel) -> Div {
                 .flex()
                 .flex_wrap()
                 .gap_3()
-                .child(metric_tile(
+                .child(stat_card(
                     copy::AGENT_RUNS_METRIC_NEEDS_YOU,
                     counts.needs_you.to_string(),
                     palette.warning,
                 ))
-                .child(metric_tile(
+                .child(stat_card(
                     copy::AGENT_RUNS_METRIC_RUNNING,
                     counts.active.to_string(),
                     palette.blue,
                 ))
-                .child(metric_tile(
+                .child(stat_card(
                     copy::AGENT_RUNS_METRIC_QUEUED,
                     counts.queued.to_string(),
                     palette.text_muted,
                 ))
-                .child(metric_tile(
+                .child(stat_card(
                     copy::AGENT_RUNS_METRIC_FAILED,
                     counts.failed.to_string(),
                     palette.danger,
@@ -63,12 +63,12 @@ fn overview(model: &AgentRunsModel) -> Div {
                 .flex()
                 .flex_wrap()
                 .gap_3()
-                .child(metric_tile(
+                .child(stat_card(
                     copy::AGENT_RUNS_METRIC_TOKENS,
                     model.tokens_text(),
                     palette.text,
                 ))
-                .child(metric_tile(copy::AGENT_RUNS_METRIC_COST, model.cost_text(), palette.text)),
+                .child(stat_card(copy::AGENT_RUNS_METRIC_COST, model.cost_text(), palette.text)),
         )
         .child(muted_text(copy::AGENT_RUNS_SELECT_PROMPT))
 }
@@ -134,14 +134,13 @@ fn facts(model: &AgentRunsModel, now_seconds: i64) -> Div {
 
 fn timeline(model: &AgentRunsModel, now_seconds: i64) -> Option<Div> {
     let rows = model.timeline(now_seconds);
-    let last = rows.len().saturating_sub(1);
     (!rows.is_empty()).then(|| {
         div()
             .flex()
             .flex_col()
             .gap_2()
             .child(section_title(copy::AGENT_RUNS_STEPS_TITLE))
-            .children(rows.iter().enumerate().map(|(index, row)| timeline_row(row, index == last)))
+            .child(timeline_rows(&rows))
     })
 }
 

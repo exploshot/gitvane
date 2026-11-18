@@ -46,7 +46,6 @@ mod managed_row;
 mod menu_row;
 mod message_card;
 mod messages_trigger;
-mod metric_tile;
 mod mode_pill;
 mod multiplan_row;
 mod option_row;
@@ -142,7 +141,6 @@ pub use message_card::{
     MessageCardProps, message_card, message_detail, message_dismiss, message_text,
 };
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
-pub use metric_tile::metric_tile;
 pub use mode_pill::mode_pill;
 pub use multiplan_row::multiplan_row;
 pub use option_row::{muted_row, option_row, recovery_row};
@@ -178,13 +176,13 @@ pub use split_button::{ghost_split, split_button};
 pub use stack_card::stack_card;
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::stat_summary;
-pub use stat_tile::{stat_panel, stat_pending_panel, stat_tile};
+pub use stat_tile::{stat_card, stat_panel, stat_pending_panel, stat_tile};
 pub use summary_tab::summary_tab;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, segmented_control,
     switcher_button, switcher_dropdown, switcher_item_id,
 };
-pub use timeline_row::timeline_row;
+pub use timeline_row::timeline_rows;
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, UncommittedRowState, uncommitted_row};
 pub use window_controls::{

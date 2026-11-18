@@ -1,5 +1,6 @@
 pub const AGENT_RUNS_SEPARATOR: &str = " · ";
 pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
+pub const AGENT_RUNS_STATS_UNAVAILABLE: &str = "Unavailable";
 pub const AGENT_RUNS_MODE_RUNS: &str = "Runs";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
 

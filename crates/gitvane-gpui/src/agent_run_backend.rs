@@ -13,9 +13,6 @@ use workspace_runtime::agent_stats::repository_agent_run_stats;
 
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
-pub const AGENT_RUN_LIST_LIMIT: u32 = store::AGENT_RUN_PAGE_LIMIT;
-pub const AGENT_RUN_DETAIL_LIMIT: u32 = store::AGENT_RUN_PAGE_LIMIT;
-
 #[derive(Clone)]
 pub struct AgentRunBackend {
     handle: Handle,
@@ -46,13 +43,13 @@ impl AgentRunBackend {
 
     pub fn list(&self, repository: String) -> RuntimeFuture<AgentRunPage> {
         self.with_services(move |services| async move {
-            services.list(repository, None, AGENT_RUN_LIST_LIMIT).await
+            services.list(repository, None, store::AGENT_RUN_PAGE_LIMIT).await
         })
     }
 
     pub fn detail(&self, run_id: AgentRunId) -> RuntimeFuture<AgentRunDetail> {
         self.with_services(move |services| async move {
-            services.detail(run_id, None, None, AGENT_RUN_DETAIL_LIMIT).await
+            services.detail(run_id, None, None, store::AGENT_RUN_PAGE_LIMIT).await
         })
     }
 

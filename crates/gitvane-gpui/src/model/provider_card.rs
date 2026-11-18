@@ -12,9 +12,9 @@ use super::{IssueView, is_browsable};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
-const CHECK_SUCCESS_STATES: [&str; 1] = ["success"];
-const CHECK_FAILURE_STATES: [&str; 4] = ["failure", "failed", "error", "timed_out"];
-const CHECK_NEUTRAL_STATES: [&str; 3] = ["neutral", "skipped", "cancelled"];
+pub(super) const CHECK_SUCCESS_STATES: [&str; 1] = ["success"];
+pub(super) const CHECK_FAILURE_STATES: [&str; 4] = ["failure", "failed", "error", "timed_out"];
+pub(super) const CHECK_NEUTRAL_STATES: [&str; 3] = ["neutral", "skipped", "cancelled"];
 
 #[derive(Debug, Clone)]
 pub enum ProviderReference {
@@ -246,6 +246,6 @@ fn checks_line(
     Some(copy::provider_card_checks(success, failure, neutral, total - success - failure - neutral))
 }
 
-fn check_state(check: &ProviderCheck) -> &str {
+pub(super) fn check_state(check: &ProviderCheck) -> &str {
     if let Some(conclusion) = &check.conclusion { conclusion } else { &check.status }
 }

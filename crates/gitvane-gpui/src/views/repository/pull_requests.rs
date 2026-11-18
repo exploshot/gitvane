@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, WeakEntity,
+    MouseDownEvent, WeakEntity,
 };
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, CiInsights, RefKind};
@@ -429,7 +429,6 @@ impl RepositoryView {
             },
             &self.pull_requests_handler(cx),
         )
-        .children(self.local_review_panel(cx))
         .track_focus(&self.pull_requests_focus)
         .on_mouse_down(
             MouseButton::Left,

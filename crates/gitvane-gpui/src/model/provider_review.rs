@@ -1,17 +1,23 @@
+use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
-    ProviderChangeRequest, ProviderChangedFile, ProviderRepository, ProviderRequestState,
-    ProviderReviewAction, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewSubmit,
+    ProviderChangeRequest, ProviderChangedFile, ProviderCheck, ProviderRepository,
+    ProviderRequestState, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail,
+    ProviderReviewDiagnosticKind, ProviderReviewSubmit,
 };
 use shared_types::{DiffFile, DiffFileStatus};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
+use crate::model::provider_card::{
+    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
+};
 use crate::model::rebase::short_oid;
+use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::{
     DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PillView,
@@ -30,6 +36,65 @@ pub enum ReviewSection {
     #[default]
     Changes,
     Overview,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReviewSideTab {
+    #[default]
+    Overview,
+    Threads,
+    Checks,
+}
+
+impl ReviewSideTab {
+    pub const ORDERED: [Self; 3] = [Self::Overview, Self::Threads, Self::Checks];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewThreadState {
+    Unresolved,
+    Resolved,
+    Outdated,
+}
+
+impl ReviewThreadState {
+    pub const ORDERED: [Self; 3] = [Self::Unresolved, Self::Resolved, Self::Outdated];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewThreadComment {
+    pub author: SharedString,
+    pub created_at: SharedString,
+    pub body: SharedString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewThread {
+    pub state: ReviewThreadState,
+    pub location: SharedString,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub comments: Vec<ReviewThreadComment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewCheckState {
+    Failed,
+    Running,
+    Passed,
+    Skipped,
+}
+
+impl ReviewCheckState {
+    pub const ORDERED: [Self; 4] = [Self::Failed, Self::Running, Self::Passed, Self::Skipped];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewCheck {
+    pub name: SharedString,
+    pub state: ReviewCheckState,
+    pub workflow: Option<SharedString>,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +186,11 @@ pub struct ProviderReviewModel {
     entries: Vec<FileEntry>,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
+    side_tab: ReviewSideTab,
+    threads: Vec<ReviewThread>,
+    checks: Vec<ReviewCheck>,
+    comments_unavailable: bool,
+    checks_unavailable: bool,
 }
 
 impl ProviderReviewModel {
@@ -140,6 +210,63 @@ impl ProviderReviewModel {
             entries: Vec::new(),
             rows: Vec::new(),
             diff: DiffModel::default(),
+            side_tab: ReviewSideTab::default(),
+            threads: Vec::new(),
+            checks: Vec::new(),
+            comments_unavailable: false,
+            checks_unavailable: false,
+        }
+    }
+
+    pub fn side_tab(&self) -> ReviewSideTab {
+        self.side_tab
+    }
+
+    pub fn set_side_tab(&mut self, tab: ReviewSideTab) {
+        self.side_tab = tab;
+    }
+
+    pub fn threads(&self) -> &[ReviewThread] {
+        &self.threads
+    }
+
+    pub fn checks(&self) -> &[ReviewCheck] {
+        &self.checks
+    }
+
+    pub fn comments_unavailable(&self) -> bool {
+        self.comments_unavailable
+    }
+
+    pub fn checks_unavailable(&self) -> bool {
+        self.checks_unavailable
+    }
+
+    pub fn check_url(&self, index: usize) -> Option<&str> {
+        self.checks.get(index)?.url.as_deref()
+    }
+
+    pub fn reveal_thread(&mut self, index: usize) -> Result<Option<usize>> {
+        let Some(thread) = self.threads.get(index) else {
+            return Ok(None);
+        };
+        let Some(path) = thread.path.clone() else {
+            return Ok(None);
+        };
+        let line = thread.line;
+        let file =
+            self.files.iter().position(|file| file.path == path).ok_or_else(|| {
+                Error::Validation { reason: copy::review_thread_file_missing(&path) }
+            })?;
+        self.select(file)?;
+        match line {
+            Some(line) => {
+                let line = u32::try_from(line).map_err(|_| Error::Validation {
+                    reason: copy::REVIEW_COUNT_INVALID.to_owned(),
+                })?;
+                Ok(self.diff.line_row(line))
+            }
+            None => Ok(None),
         }
     }
 
@@ -256,6 +383,18 @@ impl ProviderReviewModel {
         let collapsed = HashSet::new();
         let entries = build_entries(&detail.files.items)?;
         let rows = review_rows(&detail.files.items, &entries, &collapsed)?;
+        let threads = thread_rows(&detail.comments.items, &detail.request.head_oid);
+        let checks = check_rows(detail.checks.items.iter().chain(&detail.statuses.items));
+        let reported = |kinds: &[ProviderReviewDiagnosticKind]| {
+            detail.diagnostics.iter().any(|diagnostic| kinds.contains(&diagnostic.kind))
+        };
+        self.comments_unavailable = reported(&[ProviderReviewDiagnosticKind::Comments]);
+        self.checks_unavailable = reported(&[
+            ProviderReviewDiagnosticKind::Checks,
+            ProviderReviewDiagnosticKind::Statuses,
+        ]);
+        self.threads = threads;
+        self.checks = checks;
         self.files_unavailable = detail
             .diagnostics
             .iter()
@@ -385,6 +524,109 @@ fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
             })
         })
         .collect()
+}
+
+struct ThreadGroup<'a> {
+    key: &'a str,
+    head: &'a ProviderReviewComment,
+    replies: Vec<&'a ProviderReviewComment>,
+}
+
+fn thread_comment(comment: &ProviderReviewComment) -> ReviewThreadComment {
+    ReviewThreadComment {
+        author: SharedString::from(comment.author.clone()),
+        created_at: SharedString::from(comment.created_at.clone()),
+        body: SharedString::from(comment.body.clone()),
+    }
+}
+
+fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => natural(left, right),
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+    }
+}
+
+fn thread_rows(comments: &[ProviderReviewComment], head_oid: &str) -> Vec<ReviewThread> {
+    let mut groups: Vec<ThreadGroup<'_>> = Vec::new();
+    for comment in comments {
+        let key = match &comment.thread_id {
+            Some(thread_id) => thread_id.as_str(),
+            None => comment.id.as_str(),
+        };
+        match groups.iter_mut().find(|group| group.key == key) {
+            Some(group) => group.replies.push(comment),
+            None => groups.push(ThreadGroup { key, head: comment, replies: Vec::new() }),
+        }
+    }
+    let mut threads: Vec<ReviewThread> = groups
+        .into_iter()
+        .map(|group| {
+            let head = group.head;
+            let resolved = std::iter::once(head)
+                .chain(group.replies.iter().copied())
+                .any(|comment| comment.resolved == Some(true));
+            let outdated = head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
+            let state = if resolved {
+                ReviewThreadState::Resolved
+            } else if outdated {
+                ReviewThreadState::Outdated
+            } else {
+                ReviewThreadState::Unresolved
+            };
+            let location = match &head.path {
+                Some(path) => copy::review_thread_location(path, head.line),
+                None => copy::REVIEW_THREAD_GENERAL.to_owned(),
+            };
+            ReviewThread {
+                state,
+                location: SharedString::from(location),
+                path: head.path.clone(),
+                line: head.line,
+                comments: std::iter::once(head)
+                    .chain(group.replies.iter().copied())
+                    .map(thread_comment)
+                    .collect(),
+            }
+        })
+        .collect();
+    threads.sort_by(|left, right| {
+        left.state
+            .cmp(&right.state)
+            .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
+            .then_with(|| left.line.cmp(&right.line))
+    });
+    threads
+}
+
+fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
+    let state = check_state(check);
+    if CHECK_FAILURE_STATES.contains(&state) {
+        ReviewCheckState::Failed
+    } else if CHECK_SUCCESS_STATES.contains(&state) {
+        ReviewCheckState::Passed
+    } else if CHECK_NEUTRAL_STATES.contains(&state) {
+        ReviewCheckState::Skipped
+    } else {
+        ReviewCheckState::Running
+    }
+}
+
+fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>) -> Vec<ReviewCheck> {
+    let mut rows: Vec<ReviewCheck> = checks
+        .map(|check| ReviewCheck {
+            name: SharedString::from(check.name.clone()),
+            state: check_state_of(check),
+            workflow: check.workflow.clone().map(SharedString::from),
+            url: check.web_url.clone(),
+        })
+        .collect();
+    rows.sort_by(|left, right| {
+        left.state.cmp(&right.state).then_with(|| natural(&left.name, &right.name))
+    });
+    rows
 }
 
 fn review_rows(

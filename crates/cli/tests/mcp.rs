@@ -385,7 +385,18 @@ fn mcp_hides_pr_browser_commands() {
         listing["inputSchema"]["properties"]["state"]["enum"],
         json!(["open", "merged", "closed", "locked"])
     );
-    for name in ["pr.browse", "pr.start"] {
+    for name in [
+        "pr.browse",
+        "pr.start",
+        "pr.merge",
+        "pr.close",
+        "pr.reopen",
+        "pr.ready",
+        "pr.rerun-checks",
+        "pr.request-reviewers",
+        "pr.labels",
+        "pr.checkout",
+    ] {
         assert!(!tools.iter().any(|tool| tool["name"] == name), "unexpected {name}");
     }
 }
@@ -2114,6 +2125,14 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "store.import",
         "review.submit",
         "review.provider.submit",
+        "pr.merge",
+        "pr.close",
+        "pr.reopen",
+        "pr.ready",
+        "pr.rerun-checks",
+        "pr.request-reviewers",
+        "pr.labels",
+        "pr.checkout",
     ] {
         assert!(!tools.iter().any(|tool| tool["name"] == name), "advertised {name}");
     }
@@ -3188,6 +3207,14 @@ fn initialize_and_list_match_the_clap_tree() {
         "issue.provider.browse",
         "pr.browse",
         "pr.start",
+        "pr.merge",
+        "pr.close",
+        "pr.reopen",
+        "pr.ready",
+        "pr.rerun-checks",
+        "pr.request-reviewers",
+        "pr.labels",
+        "pr.checkout",
         "feedback.submit",
         "store.compact",
         "store.export",

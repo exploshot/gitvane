@@ -6,6 +6,7 @@ use gitvane_core::provider_commands::{
     ProviderCommandSource, get_provider_job_log_impl, get_provider_review_impl,
     load_provider_review_page_impl, submit_provider_review_impl,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{
@@ -35,19 +36,19 @@ const SUBMISSION_CONFIRMATION_VERSION: u32 = 1;
 const SUBMISSION_CONFIRMATION_MAX_BYTES: usize = 262_144;
 
 #[derive(Serialize, Deserialize)]
-struct SubmissionConfirmation {
+struct SubmissionConfirmation<T> {
     version: u32,
-    request: ProviderReviewSubmit,
+    request: T,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProviderReviewPreview {
-    request: ProviderReviewSubmit,
-    confirmation_token: String,
+pub(crate) struct ProviderWritePreview<T> {
+    pub(crate) request: T,
+    pub(crate) confirmation_token: String,
 }
 
-fn confirmation_token(request: &ProviderReviewSubmit) -> Result<String, Error> {
+pub(crate) fn confirmation_token<T: Serialize + Clone>(request: &T) -> Result<String, Error> {
     let bytes = serde_json::to_vec(&SubmissionConfirmation {
         version: SUBMISSION_CONFIRMATION_VERSION,
         request: request.clone(),
@@ -60,14 +61,17 @@ fn confirmation_token(request: &ProviderReviewSubmit) -> Result<String, Error> {
     Ok(token)
 }
 
-fn require_confirmation(token: &str, request: &ProviderReviewSubmit) -> Result<(), Error> {
+pub(crate) fn require_confirmation<T: Serialize + Clone + DeserializeOwned>(
+    token: &str,
+    request: &T,
+) -> Result<(), Error> {
     if token.len() > SUBMISSION_CONFIRMATION_MAX_BYTES {
         return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() });
     }
     let bytes = URL_SAFE_NO_PAD
         .decode(token)
         .map_err(|_| Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() })?;
-    let confirmation: SubmissionConfirmation = serde_json::from_slice(&bytes)
+    let confirmation: SubmissionConfirmation<T> = serde_json::from_slice(&bytes)
         .map_err(|_| Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() })?;
     if confirmation.version != SUBMISSION_CONFIRMATION_VERSION {
         return Err(Error::Validation { reason: SUBMISSION_CONFIRMATION_INVALID.to_owned() });
@@ -153,15 +157,26 @@ fn require_repository(
     Ok(())
 }
 
+pub(crate) async fn require_current_head(
+    service: &gitvane_core::provider_service::ProviderService,
+    repository: &ProviderRepository,
+    number: u64,
+    expected_head: &str,
+) -> Result<ProviderReviewDetail, Error> {
+    let detail = get_provider_review_impl(service, repository.clone(), number).await?;
+    if detail.request.head_oid != expected_head {
+        return Err(Error::Validation { reason: SUBMISSION_HEAD_CHANGED.to_owned() });
+    }
+    Ok(detail)
+}
+
 async fn require_current_submission(
     service: &gitvane_core::provider_service::ProviderService,
     request: &ProviderReviewSubmit,
 ) -> Result<ProviderReviewDetail, Error> {
     let detail =
-        get_provider_review_impl(service, request.repository.clone(), request.number).await?;
-    if detail.request.head_oid != request.expected_head {
-        return Err(Error::Validation { reason: SUBMISSION_HEAD_CHANGED.to_owned() });
-    }
+        require_current_head(service, &request.repository, request.number, &request.expected_head)
+            .await?;
     if !detail.actions.contains(&request.action) {
         return Err(Error::Validation { reason: SUBMISSION_ACTION_UNAVAILABLE.to_owned() });
     }
@@ -180,15 +195,18 @@ fn submission_output(
     if confirmed { Ok(output) } else { Ok(output.with_exit_class(ErrorClass::Conflict)) }
 }
 
-pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(
-    source: Arc<S>,
+pub(crate) async fn confirmed_provider_write<T, Fut>(
     sql: Arc<store::SqlStore>,
     local: &Local,
     expected_link: store::RepositoryProviderLinkRecord,
     cached: store::ProviderRepositoryRecord,
-    request: ProviderReviewSubmit,
-) -> Result<Output, Failure> {
-    let receipt = local
+    write: impl FnOnce() -> Fut + Send + 'static,
+) -> Result<T, Failure>
+where
+    T: Serialize + Clone + Send + 'static,
+    Fut: std::future::Future<Output = Result<T, Error>>,
+{
+    local
         .stack_mutation(MutationInterruption::Unsupported, move |_, context| {
             context.checkpoint()?;
             let _guard = gitvane_core::stack_journal::block_on(
@@ -208,13 +226,52 @@ pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(
                 return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() });
             }
             context.checkpoint()?;
-            gitvane_core::stack_journal::block_on(submit_provider_review_impl(
-                source.as_ref(),
-                request,
-            ))
+            gitvane_core::stack_journal::block_on(write())
         })
-        .await?;
+        .await
+}
+
+pub async fn submit_confirmed<S: ProviderCommandSource + 'static>(
+    source: Arc<S>,
+    sql: Arc<store::SqlStore>,
+    local: &Local,
+    expected_link: store::RepositoryProviderLinkRecord,
+    cached: store::ProviderRepositoryRecord,
+    request: ProviderReviewSubmit,
+) -> Result<Output, Failure> {
+    let receipt = confirmed_provider_write(sql, local, expected_link, cached, move || async move {
+        submit_provider_review_impl(source.as_ref(), request).await
+    })
+    .await?;
     submission_output(receipt)
+}
+
+pub(crate) async fn linked_write_link(
+    sql: &Arc<store::SqlStore>,
+    local: &Local,
+    linked: &gitvane_core::cli_provider::LinkedAccount,
+    cached: &store::ProviderRepositoryRecord,
+    requested: &ProviderRepository,
+) -> Result<store::RepositoryProviderLinkRecord, Failure> {
+    require_repository(requested, linked, cached)?;
+    let admission = local.admission()?;
+    let expected_link = sql
+        .find_repository_provider_link_by_provider_repository(cached.id.clone())
+        .await?
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
+    let expected_local = sql
+        .find_repository(expected_link.local_repository_id.clone())
+        .await?
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
+    if expected_local.canonical_git_dir.as_str()
+        != admission
+            .common()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?
+    {
+        return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
+    }
+    Ok(expected_link)
 }
 
 pub async fn run(command: ProviderReviewCommand, target: &Target) -> Result<Output, Failure> {
@@ -321,29 +378,13 @@ async fn run_with_service(
     match command {
         ProviderReviewCommand::Submit { payload, confirm } => {
             let request: ProviderReviewSubmit = parse_payload(&payload, INVALID_SUBMISSION)?;
-            require_repository(&request.repository, &linked, &cached)?;
-            let admission = local.admission()?;
-            let expected_link = sql
-                .find_repository_provider_link_by_provider_repository(cached.id.clone())
-                .await?
-                .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
-            let expected_local = sql
-                .find_repository(expected_link.local_repository_id.clone())
-                .await?
-                .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?;
-            if expected_local.canonical_git_dir.as_str()
-                != admission
-                    .common()
-                    .to_str()
-                    .ok_or_else(|| Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() })?
-            {
-                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
-            }
+            let expected_link =
+                linked_write_link(sql, local, &linked, &cached, &request.repository).await?;
             match confirm {
                 None => {
                     let detail = require_current_submission(&service, &request).await?;
                     let token = confirmation_token(&request)?;
-                    let preview = ProviderReviewPreview { request, confirmation_token: token };
+                    let preview = ProviderWritePreview { request, confirmation_token: token };
                     Output::new(
                         "review.provider.submit-preview",
                         &preview,

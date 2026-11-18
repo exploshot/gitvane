@@ -29,6 +29,7 @@ pub mod log;
 pub mod merge;
 pub mod multiplan;
 pub mod pr;
+pub mod pr_action;
 pub mod preview;
 pub mod rebase;
 pub mod refs;

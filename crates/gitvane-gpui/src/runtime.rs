@@ -20,7 +20,7 @@ use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_reference_impl, get_provider_review_impl,
-    list_provider_issues_impl, provider_issue_browser_url_impl,
+    list_provider_issues_impl, load_provider_review_page_impl, provider_issue_browser_url_impl,
     run_provider_pull_request_action_impl, submit_provider_review_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -45,9 +45,10 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderPullRequestActionReceipt,
-    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewDetail,
-    ProviderReviewReceipt, ProviderReviewSubmit,
+    ProviderAccount, ProviderChangedFile, ProviderIssuePage, ProviderIssueState,
+    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderReviewDetail, ProviderReviewPage, ProviderReviewReceipt, ProviderReviewSection,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -131,6 +132,8 @@ const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
+const REVIEW_PAGE_SECTION_MISMATCH: &str = "the provider answered a different review section";
+const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
 const REPOSITORY_NOT_LINKED: &str = "the repository is not linked to a provider";
 
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
@@ -808,6 +811,47 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             get_provider_review_impl(providers?.environment.provider().as_ref(), repository, number)
                 .await
+        })
+    }
+
+    pub fn provider_review_remaining_files(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        expected_head: String,
+        first_cursor: String,
+    ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let mut files = Vec::new();
+            let mut cursor = first_cursor;
+            loop {
+                let page = load_provider_review_page_impl(
+                    environment.provider().as_ref(),
+                    repository.clone(),
+                    number,
+                    expected_head.clone(),
+                    ProviderReviewSection::Files,
+                    cursor.clone(),
+                )
+                .await?;
+                let ProviderReviewPage::Files(page) = page else {
+                    return Err(Error::Validation {
+                        reason: REVIEW_PAGE_SECTION_MISMATCH.to_owned(),
+                    });
+                };
+                files.extend(page.items);
+                match page.next_cursor {
+                    Some(next) if next != cursor => cursor = next,
+                    Some(_) => {
+                        return Err(Error::Validation {
+                            reason: REVIEW_PAGE_CURSOR_STALLED.to_owned(),
+                        });
+                    }
+                    None => return Ok(files),
+                }
+            }
         })
     }
 

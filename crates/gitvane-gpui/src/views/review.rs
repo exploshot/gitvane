@@ -49,6 +49,7 @@ pub struct ReviewView {
     jobs: Entity<BackgroundJobs>,
     model: ProviderReviewModel,
     scroll: ScrollHandle,
+    tree_scroll: ScrollHandle,
     close_focus: FocusHandle,
     diff_focused: bool,
     submit_focus: FocusHandle,
@@ -83,6 +84,7 @@ impl ReviewView {
             jobs,
             model: ProviderReviewModel::new(target),
             scroll: ScrollHandle::new(),
+            tree_scroll: ScrollHandle::new(),
             close_focus: cx.focus_handle(),
             diff_focused: false,
             submit_focus: cx.focus_handle(),
@@ -144,6 +146,7 @@ impl ReviewView {
                             match view.model.apply(generation, detail) {
                                 Ok(true) => {
                                     view.reconcile_constellation_head(cx);
+                                    view.load_remaining_files(generation, cx);
                                     view.report_diagnostics(&diagnostics, cx);
                                     view.open_pending_verdict();
                                 }
@@ -163,6 +166,36 @@ impl ReviewView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
+        else {
+            return;
+        };
+        let target = self.model.target();
+        let loading = self.runtime.provider_review_remaining_files(
+            target.repository(),
+            target.number,
+            head,
+            cursor,
+        );
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_FILES, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome.and_then(|files| view.model.append_files(generation, files)) {
+                        Ok(_) => {}
+                        Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn current_head(&self) -> Option<String> {
@@ -645,7 +678,7 @@ impl Render for ReviewView {
                 step_selected,
                 step_count,
                 mode_status,
-                truncated: self.model.truncated(),
+                tree_scroll: &self.tree_scroll,
                 notice: self.model.file_notice(),
                 diff_focused: self.diff_focused,
                 verdicts: &verdicts,

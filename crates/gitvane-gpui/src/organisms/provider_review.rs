@@ -2,12 +2,13 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px, relative, rgb,
+    AnyElement, App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div, px,
+    relative, rgb,
 };
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, action_click, back_action, badge, control_button, heading,
-    markdown_text, muted_text, section_title, skeleton_line,
+    markdown_text, muted_text, scrolled_rows, section_title, skeleton_line, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,7 +17,7 @@ use crate::element_ids::{
     REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
     REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_STATUS_SELECTOR, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
+    REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
@@ -77,7 +78,7 @@ pub struct ReviewWorkspace<'a> {
     pub step_selected: Option<usize>,
     pub step_count: usize,
     pub mode_status: Option<SharedString>,
-    pub truncated: bool,
+    pub tree_scroll: &'a ScrollHandle,
     pub notice: Option<&'static str>,
     pub diff_focused: bool,
     pub totals: LineCounts,
@@ -388,8 +389,7 @@ fn progress_line(active: bool) -> Div {
 }
 
 fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> AnyElement {
-    let height = px(theme::REF_ROW_HEIGHT_PX);
-    let content = match row {
+    match row {
         ReviewRow::File { index, depth, label, entry } => changed_file_row(
             review_file_id(*index),
             label.clone(),
@@ -408,8 +408,18 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
             action_click(on_action, ReviewAction::ToggleDirectory(path.clone())),
         )
         .into_any_element(),
-    };
-    div().h(height).flex_none().child(content).into_any_element()
+    }
+}
+
+fn tree_rows_in_window(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
+    let window = scrolled_rows(props.tree_scroll, props.rows.len(), theme::REF_ROW_HEIGHT_PX);
+    props
+        .rows
+        .iter()
+        .skip(window.start)
+        .take(window.len())
+        .map(|row| tree_row(row, props, on_action))
+        .collect()
 }
 
 pub(super) fn pane(width: f32) -> Div {
@@ -425,20 +435,14 @@ fn tree(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
                 .py_1()
                 .child(muted_text(copy::REVIEW_TAB_FILES)),
         )
-        .children(
-            props
-                .truncated
-                .then(|| muted_text(copy::FILE_LIST_TRUNCATED).px(px(theme::PANEL_PADDING_X_PX))),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .children(props.rows.iter().map(|row| tree_row(row, props, on_action))),
-        )
+        .child(virtual_list(
+            REVIEW_TREE_LIST_ID,
+            props.tree_scroll,
+            props.rows.len(),
+            scrolled_rows(props.tree_scroll, props.rows.len(), theme::REF_ROW_HEIGHT_PX),
+            theme::REF_ROW_HEIGHT_PX,
+            tree_rows_in_window(props, on_action),
+        ))
 }
 
 fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Div {

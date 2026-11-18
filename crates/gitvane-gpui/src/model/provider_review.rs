@@ -180,7 +180,7 @@ pub struct ProviderReviewModel {
     offered: Vec<ProviderReviewAction>,
     form: ReviewForm,
     files: Vec<ProviderChangedFile>,
-    truncated: bool,
+    files_cursor: Option<String>,
     selected: Option<usize>,
     collapsed: HashSet<String>,
     entries: Vec<FileEntry>,
@@ -204,7 +204,7 @@ impl ProviderReviewModel {
             offered: Vec::new(),
             form: ReviewForm::default(),
             files: Vec::new(),
-            truncated: false,
+            files_cursor: None,
             selected: None,
             collapsed: HashSet::new(),
             entries: Vec::new(),
@@ -313,8 +313,23 @@ impl ProviderReviewModel {
         })
     }
 
-    pub fn truncated(&self) -> bool {
-        self.truncated
+    pub fn pending_files_cursor(&self) -> Option<String> {
+        self.files_cursor.clone()
+    }
+
+    pub fn append_files(
+        &mut self,
+        generation: u64,
+        files: Vec<ProviderChangedFile>,
+    ) -> Result<bool> {
+        if !self.gate.admits(generation) {
+            return Ok(false);
+        }
+        self.entries.extend(build_entries(&files)?);
+        self.files.extend(files);
+        self.files_cursor = None;
+        self.rebuild_rows()?;
+        Ok(true)
     }
 
     pub fn line_totals(&self) -> LineCounts {
@@ -399,7 +414,7 @@ impl ProviderReviewModel {
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.kind == ProviderReviewDiagnosticKind::Files);
-        self.truncated = detail.files.next_cursor.is_some();
+        self.files_cursor = detail.files.next_cursor.clone();
         self.files = detail.files.items;
         self.offered = detail.actions;
         self.request = Some(detail.request);

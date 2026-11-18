@@ -138,10 +138,65 @@ impl ImageNotice {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageDimensions {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone)]
+pub struct ReadyImage {
+    pub image: Arc<Image>,
+    pub bytes: u64,
+    pub dimensions: Option<ImageDimensions>,
+}
+
+impl ReadyImage {
+    pub fn details(&self) -> String {
+        let size = copy::image_bytes(self.bytes);
+        match self.dimensions {
+            Some(found) => format!("{} {size}", copy::image_dimensions(found.width, found.height)),
+            None => format!("{} {size}", copy::IMAGE_MISSING),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum ImagePreview {
-    Ready(Arc<Image>),
+    Ready(ReadyImage),
     Notice(ImageNotice),
+}
+
+pub fn image_change_line(
+    before: Option<&ImagePreview>,
+    after: Option<&ImagePreview>,
+) -> Option<String> {
+    let before = ready(before);
+    let after = ready(after);
+    if before.is_none() && after.is_none() {
+        return None;
+    }
+    let bytes = |side: Option<&ReadyImage>| side.map(|found| found.bytes as i64);
+    let size = bytes(after).unwrap_or(0) - bytes(before).unwrap_or(0);
+    let measured = [before, after].into_iter().flatten().all(|side| side.dimensions.is_some());
+    let extent = |side: Option<&ReadyImage>| side.and_then(|found| found.dimensions);
+    let width = |side: Option<&ReadyImage>| extent(side).map(|found| i64::from(found.width));
+    let height = |side: Option<&ReadyImage>| extent(side).map(|found| i64::from(found.height));
+    let line = copy::image_size_change(size);
+    Some(if measured {
+        let wide = width(after).unwrap_or(0) - width(before).unwrap_or(0);
+        let high = height(after).unwrap_or(0) - height(before).unwrap_or(0);
+        format!("{line} {}", copy::image_dimension_change(wide, high))
+    } else {
+        line
+    })
+}
+
+fn ready(preview: Option<&ImagePreview>) -> Option<&ReadyImage> {
+    match preview? {
+        ImagePreview::Ready(image) => Some(image),
+        ImagePreview::Notice(_) => None,
+    }
 }
 
 fn image_format(mime: &str) -> Option<ImageFormat> {
@@ -157,10 +212,17 @@ fn image_format(mime: &str) -> Option<ImageFormat> {
     }
 }
 
-pub fn image_preview(read: ImageBlobRead) -> ImagePreview {
+pub fn image_preview(
+    read: ImageBlobRead,
+    measure: impl FnOnce(&Arc<Image>) -> Option<ImageDimensions>,
+) -> ImagePreview {
     match read {
-        ImageBlobRead::Ready { mime_type, bytes, .. } => match image_format(&mime_type) {
-            Some(format) => ImagePreview::Ready(Arc::new(Image::from_bytes(format, bytes))),
+        ImageBlobRead::Ready { mime_type, bytes, size } => match image_format(&mime_type) {
+            Some(format) => {
+                let image = Arc::new(Image::from_bytes(format, bytes));
+                let dimensions = measure(&image);
+                ImagePreview::Ready(ReadyImage { image, bytes: size, dimensions })
+            }
             None => ImagePreview::Notice(ImageNotice::Unsupported),
         },
         ImageBlobRead::TooLarge { .. } => ImagePreview::Notice(ImageNotice::TooLarge),
@@ -539,13 +601,14 @@ impl DiffModel {
         generation: u64,
         oid: &str,
         outcome: Result<ImageBlobRead>,
+        measure: impl FnOnce(&Arc<Image>) -> Option<ImageDimensions>,
     ) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
         }
         match outcome {
             Ok(read) => {
-                self.images.insert(oid.to_owned(), image_preview(read));
+                self.images.insert(oid.to_owned(), image_preview(read, measure));
                 DiffEffect::Applied
             }
             Err(error) => {

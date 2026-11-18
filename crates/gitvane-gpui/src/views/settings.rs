@@ -1142,6 +1142,22 @@ impl SettingsView {
         SettingRowHandlers { edit, begin, shortcut }
     }
 
+    fn managed_rows(
+        rows: &[ManagedRow],
+        extra: &[ManagedRow],
+        busy: &ModelBusy,
+        open_menu: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let entity = cx.entity();
+        let on_command: ActionHandler<ManagedCommand> =
+            Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
+        rows.iter()
+            .chain(extra)
+            .map(|row| managed_row(row, &on_command, busy, open_menu).into_any_element())
+            .collect()
+    }
+
     fn managed_list(
         rows: &[ManagedRow],
         extra: &[ManagedRow],
@@ -1150,17 +1166,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
         title: &'static str,
     ) -> Div {
-        let entity = cx.entity();
-        let on_command: ActionHandler<ManagedCommand> =
-            Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
-        settings_group(
-            title,
-            None,
-            None,
-            rows.iter()
-                .chain(extra)
-                .map(|row| managed_row(row, &on_command, busy, open_menu).into_any_element()),
-        )
+        settings_group(title, None, None, Self::managed_rows(rows, extra, busy, open_menu, cx))
     }
 
     fn retry_button(page: ManagedPage, cx: &mut Context<Self>) -> impl IntoElement {

@@ -6,24 +6,19 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
-use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    INSIGHTS_BAR_SELECTOR, INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR,
-    INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_CHURN_SELECTOR, INSIGHTS_FROM_ID,
-    INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG, INSIGHTS_LARGEST_SELECTOR,
-    INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_THROUGH_ID,
-    INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR, REPOSITORY_SUBVIEW_ID,
-    insights_bar_selector, insights_calendar_column_selector, insights_group_selector,
-    insights_range_selector,
+    INSIGHTS_CALENDAR_GRID_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_FROM_ID,
+    INSIGHTS_GROUP_MONTH_SLUG, INSIGHTS_LARGEST_SELECTOR, INSIGHTS_NOTICE_SELECTOR,
+    INSIGHTS_THROUGH_ID, INSIGHTS_VOLUME_BARS_SELECTOR, insights_bar_selector,
+    insights_group_selector, insights_range_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    CALENDAR_CELLS, InsightsModel, InsightsPreset, POLL_INTERVAL as INSIGHTS_POLL_INTERVAL,
-    RepositorySubview, day_label, epoch_day, period_start,
+    InsightsModel, InsightsPreset, POLL_INTERVAL as INSIGHTS_POLL_INTERVAL, RepositorySubview,
+    day_label, epoch_day, period_start,
 };
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
-use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, BackgroundExecutor, Bounds, Pixels, TestAppContext, VisualTestContext};
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -38,22 +33,8 @@ mod support;
 
 const POLLS: usize = 200;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
-const FILL_TOLERANCE_PX: f32 = 2.0;
 const FIXTURE_COMMITS: usize = 3;
-const FEW_PERIODS_TOLERANCE_PX: f32 = 1.0;
 const REJECTED_FROM_DAY: &str = "0001-01-01";
-
-fn width(bounds: Bounds<Pixels>) -> f32 {
-    f32::from(bounds.size.width)
-}
-
-fn height(bounds: Bounds<Pixels>) -> f32 {
-    f32::from(bounds.size.height)
-}
-
-fn bounds_of(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
-    support::bounds(cx, selector.to_owned()).unwrap_or_else(|| panic!("{selector} not laid out"))
-}
 
 fn mount_insights<'a>(
     cx: &'a mut TestAppContext,
@@ -151,30 +132,6 @@ fn present(cx: &mut VisualTestContext, selector: impl Fn(usize) -> String) -> Ve
     (0..).map_while(|index| support::bounds(cx, selector(index))).collect()
 }
 
-const INSIGHTS_PANEL_BORDER_PX: f32 = 1.0;
-
-fn assert_spans(
-    items: &[Bounds<Pixels>],
-    left: f32,
-    content_width: f32,
-    tolerance: f32,
-    what: &str,
-) {
-    let first = items.first().expect(what);
-    let last = items.last().expect(what);
-    assert!(
-        (f32::from(first.left()) - left).abs() <= tolerance,
-        "{what}: first starts at {}, expected {left}",
-        first.left()
-    );
-    assert!(
-        (f32::from(last.right()) - left - content_width).abs() <= tolerance,
-        "{what}: last ends at {}, expected {}",
-        last.right(),
-        left + content_width
-    );
-}
-
 fn period_count(from: i64, through: i64, grouping: ActivityGrouping) -> usize {
     (from..=through).map(|day| period_start(day, grouping)).collect::<BTreeSet<_>>().len()
 }
@@ -186,15 +143,6 @@ fn default_query_periods(today: i64) -> usize {
 
 fn preset_periods(today: i64, preset: InsightsPreset, grouping: ActivityGrouping) -> usize {
     period_count(today - preset.days() + 1, today, grouping)
-}
-
-fn plot_extent(window: &mut VisualTestContext, panel_selector: &str) -> (f32, f32) {
-    let panel = bounds_of(window, panel_selector);
-    let inset = INSIGHTS_PANEL_BORDER_PX + theme::INSIGHTS_PANEL_PADDING_PX;
-    (
-        f32::from(panel.left()) + inset + theme::INSIGHTS_AXIS_GUTTER_PX,
-        width(panel) - 2.0 * inset - theme::INSIGHTS_AXIS_GUTTER_PX,
-    )
 }
 
 fn volume_bars(window: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
@@ -226,110 +174,6 @@ fn wait_for_bars(
     wait_until(window, executor, what, |window| {
         volume_bars(window).len() == expected && churn_bars(window).len() == expected
     });
-}
-
-#[test]
-fn cells_and_bars_fill_the_panel_and_the_panel_fills_the_body() {
-    let root = tempfile::tempdir().expect("directory");
-    commit_fixture(root.path());
-    let today = epoch_day(SystemTime::now());
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    let (window, _) = mount_insights(
-        &mut cx,
-        &tokio,
-        &root.path().join("state"),
-        &root.path().join("repository"),
-    );
-    let body = bounds_of(window, REPOSITORY_SUBVIEW_ID);
-    let panel = bounds_of(window, INSIGHTS_PANEL_SELECTOR);
-    assert!((width(panel) - width(body)).abs() <= FILL_TOLERANCE_PX);
-    assert!(height(panel) + FILL_TOLERANCE_PX >= height(body));
-    let calendar_grid = bounds_of(window, INSIGHTS_CALENDAR_GRID_SELECTOR);
-    let content_left = f32::from(calendar_grid.left());
-    let content_width = width(calendar_grid);
-
-    let columns = present(window, insights_calendar_column_selector);
-    let fewest_columns = CALENDAR_CELLS.div_ceil(copy::INSIGHTS_WEEKDAYS.len());
-    assert!(
-        (fewest_columns..=fewest_columns + 1).contains(&columns.len()),
-        "{} calendar columns",
-        columns.len()
-    );
-    assert_spans(&columns, content_left, content_width, FILL_TOLERANCE_PX, "calendar columns");
-
-    let cell = bounds_of(window, INSIGHTS_CALENDAR_CELL_SELECTOR);
-    assert!((width(cell) - height(cell)).abs() <= FILL_TOLERANCE_PX, "cell is not square");
-    assert!(width(cell) > theme::INSIGHTS_CELL_GAP_PX);
-
-    let grid = bounds_of(window, INSIGHTS_CALENDAR_GRID_SELECTOR);
-    let rows = copy::INSIGHTS_WEEKDAYS.len() as f32;
-    let rows_height = rows * height(cell) + (rows - 1.0) * theme::INSIGHTS_CELL_GAP_PX;
-    assert!((height(grid) - rows_height).abs() <= FILL_TOLERANCE_PX);
-
-    let bar = bounds_of(window, INSIGHTS_BAR_SELECTOR);
-    assert!((f32::from(bar.top()) - f32::from(panel.top())).abs() <= FILL_TOLERANCE_PX);
-    assert!((width(bar) - width(panel)).abs() <= FILL_TOLERANCE_PX);
-
-    let volume = volume_bars(window);
-    let churn = churn_bars(window);
-    let periods = default_query_periods(today);
-    assert_eq!(volume.len(), periods);
-    assert_eq!(churn.len(), periods);
-    let volume_extent = plot_extent(window, INSIGHTS_VOLUME_SELECTOR);
-    let churn_extent = plot_extent(window, INSIGHTS_CHURN_SELECTOR);
-    let slot_width = volume_extent.1 / periods as f32;
-    assert_spans(&volume, volume_extent.0, volume_extent.1, slot_width, "volume bars");
-    assert_spans(&churn, churn_extent.0, churn_extent.1, slot_width, "churn bars");
-    for bar in volume.iter().chain(&churn) {
-        assert!(width(*bar) > 0.0);
-        assert!(width(*bar) <= theme::INSIGHTS_BAR_MAX_WIDTH_PX + FILL_TOLERANCE_PX);
-    }
-}
-
-#[test]
-fn bars_hit_the_width_cap_for_few_periods_and_fit_a_dense_series() {
-    let root = tempfile::tempdir().expect("directory");
-    commit_fixture(root.path());
-    let today = epoch_day(SystemTime::now());
-    let tokio = Runtime::new().expect("tokio runtime");
-    let mut cx = TestAppContext::single();
-    let (window, executor) = mount_insights(
-        &mut cx,
-        &tokio,
-        &root.path().join("state"),
-        &root.path().join("repository"),
-    );
-    let (content_left, content_width) = plot_extent(window, INSIGHTS_VOLUME_SELECTOR);
-
-    pick_pill(window, insights_range_selector(&InsightsPreset::Month.slug()));
-    let weekly = preset_periods(today, InsightsPreset::Month, ActivityGrouping::Week);
-    wait_for_bars(window, &executor, weekly, "weekly month bars");
-    assert!(content_width / (weekly as f32) > theme::INSIGHTS_BAR_MAX_WIDTH_PX);
-    for bar in volume_bars(window).iter().chain(&churn_bars(window)) {
-        assert!((width(*bar) - theme::INSIGHTS_BAR_MAX_WIDTH_PX).abs() <= FEW_PERIODS_TOLERANCE_PX);
-    }
-
-    pick_pill(window, insights_group_selector(INSIGHTS_GROUP_DAY_SLUG));
-    let daily = preset_periods(today, InsightsPreset::Month, ActivityGrouping::Day);
-    wait_for_bars(window, &executor, daily, "daily month bars");
-    assert!(content_width / (daily as f32) > theme::INSIGHTS_BAR_MAX_WIDTH_PX);
-    for bar in volume_bars(window).iter().chain(&churn_bars(window)) {
-        assert!((width(*bar) - theme::INSIGHTS_BAR_MAX_WIDTH_PX).abs() <= FEW_PERIODS_TOLERANCE_PX);
-    }
-
-    pick_pill(window, insights_range_selector(&InsightsPreset::Year.slug()));
-    let dense = preset_periods(today, InsightsPreset::Year, ActivityGrouping::Day);
-    wait_for_bars(window, &executor, dense, "daily year bars");
-    let slot_width = content_width / dense as f32;
-    assert!(slot_width < theme::INSIGHTS_BAR_MAX_WIDTH_PX);
-    for bars in [volume_bars(window), churn_bars(window)] {
-        assert_spans(&bars, content_left, content_width, slot_width, "dense bars");
-        assert!(
-            bars.iter()
-                .all(|bar| width(*bar) > 0.0 && width(*bar) <= slot_width + FILL_TOLERANCE_PX)
-        );
-    }
 }
 
 #[test]

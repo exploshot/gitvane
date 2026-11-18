@@ -14,7 +14,7 @@ const OUTPUT_EXCERPT_LINES: usize = 8;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FlowTab {
     #[default]
-    Overview,
+    Designer,
     Runs,
 }
 
@@ -86,7 +86,7 @@ pub fn execution_tone(state: FlowExecutionState) -> BadgeTone {
     }
 }
 
-fn node_state_label(state: FlowNodeState) -> &'static str {
+pub fn node_state_label(state: FlowNodeState) -> &'static str {
     match state {
         FlowNodeState::Queued => copy::FLOW_NODE_STATE_QUEUED,
         FlowNodeState::Running => copy::FLOW_NODE_STATE_RUNNING,

@@ -385,6 +385,7 @@ impl ReviewView {
             CanvasAction::OpenRepository => cx.emit(ReviewEvent::OpenRepository),
             CanvasAction::Step(delta) => self.constellation.step(delta),
             CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
+            CanvasAction::ToggleHunk(unit) => self.constellation.toggle_hunk(unit),
         }
         cx.notify();
     }

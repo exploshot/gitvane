@@ -14,9 +14,7 @@ use crate::atoms::{
     pressable, status_dot, stepper, tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
-use crate::element_ids::{
-    setting_control_id, setting_default_id, setting_reset_id, setting_row_selector,
-};
+use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
 use crate::model::{ACCENT_KEY, cli_gate, setting_enabled};
 use crate::molecules::{
     SettingRowMeta, ShortcutHandler, derivation_editor, ecosystem_editor, setting_row_frame,
@@ -144,15 +142,6 @@ fn number_control(
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
         ))
         .child(meta_text(bounds.range_label()))
-        .children((value != bounds.default).then(|| {
-            icon_button(
-                setting_default_id(key),
-                IconName::Undo2,
-                copy::SETTINGS_NUMBER_DEFAULT,
-                IconButtonKind::Compact { enabled },
-                set_click(&handlers.edit, key, SettingValue::Number(bounds.default)),
-            )
-        }))
 }
 
 fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
@@ -212,14 +201,6 @@ fn origin_tag(row: &SettingRow, scope: SettingScope) -> Option<&'static str> {
     }
 }
 
-fn is_modified(row: &SettingRow, scope: SettingScope) -> bool {
-    let off_default = match &row.display {
-        SettingDisplay::Number { value, bounds } => *value != bounds.default,
-        _ => false,
-    };
-    off_default || (scope == SettingScope::Repository && row.origin == Origin::Overridden)
-}
-
 pub fn setting_row(
     row: &SettingRow,
     scope: SettingScope,
@@ -227,27 +208,61 @@ pub fn setting_row(
     handlers: &SettingRowHandlers,
 ) -> Div {
     let key = row.descriptor.key;
-    let reset =
-        (scope == SettingScope::Repository && row.origin == Origin::Overridden).then(|| {
-            text_action(
-                setting_reset_id(key),
-                copy::SETTINGS_RESET,
-                true,
-                action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset }),
-            )
-            .into_any_element()
-        });
+    let reset = row.modified.then(|| {
+        icon_button(
+            setting_reset_id(key),
+            IconName::Undo2,
+            copy::reset_label(scope),
+            IconButtonKind::Compact { enabled: true },
+            action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset }),
+        )
+        .into_any_element()
+    });
     setting_row_frame(
         setting_row_selector(key),
         SettingRowMeta {
             label: row.descriptor.label.into(),
             help: row.descriptor.description.into(),
             tag: origin_tag(row, scope),
-            modified: is_modified(row, scope),
+            modified: row.modified,
         },
         control(key, &row.display, state, handlers).into_any_element(),
         reset,
     )
+}
+
+pub fn setting_sections(
+    rows: &[&SettingRow],
+    searching: bool,
+    render: impl Fn(&SettingRow) -> AnyElement,
+) -> Vec<AnyElement> {
+    let caption = |row: &SettingRow| {
+        let descriptor = row.descriptor;
+        if searching {
+            copy::search_caption(descriptor.category, descriptor.section)
+        } else {
+            descriptor.section.to_owned()
+        }
+    };
+    let mut captions: Vec<String> = Vec::new();
+    for row in rows {
+        let caption = caption(row);
+        if !captions.contains(&caption) {
+            captions.push(caption);
+        }
+    }
+    captions
+        .into_iter()
+        .map(|title| {
+            settings_group(
+                title.clone(),
+                None,
+                None,
+                rows.iter().filter(|row| caption(row) == title).map(|row| render(row)),
+            )
+            .into_any_element()
+        })
+        .collect()
 }
 
 pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {

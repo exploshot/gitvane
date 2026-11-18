@@ -1156,7 +1156,6 @@ const SETTINGS_SCOPE_REPOSITORY_SLUG: &str = "repository";
 const SETTING_ROW_PREFIX: &str = "setting-row-";
 const SETTING_CONTROL_PREFIX: &str = "setting-control-";
 const SETTING_RESET_PREFIX: &str = "setting-reset-";
-const SETTING_DEFAULT_PREFIX: &str = "setting-default-";
 
 pub fn settings_category_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SETTINGS_CATEGORY_PREFIX}{slug}"))
@@ -1180,10 +1179,6 @@ pub fn setting_row_selector(key: &str) -> String {
 
 pub fn setting_control_id(key: &str, option: &str) -> SharedString {
     SharedString::from(format!("{SETTING_CONTROL_PREFIX}{key}-{option}"))
-}
-
-pub fn setting_default_id(key: &str) -> SharedString {
-    SharedString::from(format!("{SETTING_DEFAULT_PREFIX}{key}"))
 }
 
 pub fn setting_reset_id(key: &str) -> SharedString {
@@ -2148,10 +2143,10 @@ pub fn flow_action_id(id: &str, action: &str) -> SharedString {
 pub const SWITCHER_SEARCH_ID: &str = "switcher-search";
 
 pub const FLOW_RUN_ID: &str = "flow-run";
-pub const FLOW_TAB_OVERVIEW_ID: &str = "flow-tab-overview";
+pub const FLOW_TAB_DESIGNER_ID: &str = "flow-tab-designer";
 pub const FLOW_WORKSPACE_SELECTOR: &str = "flow-workspace";
 pub const FLOW_WORKSPACE_EMPTY_SELECTOR: &str = "flow-workspace-empty";
-pub const FLOW_OVERVIEW_SELECTOR: &str = "flow-overview";
+pub const FLOW_DESIGNER_SELECTOR: &str = "flow-designer";
 pub const FLOW_RUN_DIALOG_SELECTOR: &str = "flow-run-dialog";
 pub const FLOW_RUN_TITLE_ID: &str = "flow-run-title";
 pub const FLOW_RUN_BRIEF_ID: &str = "flow-run-brief";
@@ -2193,6 +2188,12 @@ pub fn multiplan_question_button_id(question: &str, action: &str) -> SharedStrin
 }
 
 pub const CONSTELLATION_CARD_PREFIX: &str = "constellation-card";
+
+pub const CONSTELLATION_DIFF_PREFIX: &str = "constellation-diff";
+
+pub fn constellation_diff_id(index: usize) -> SharedString {
+    format!("{CONSTELLATION_DIFF_PREFIX}-{index}").into()
+}
 
 pub fn constellation_card_id(index: usize) -> String {
     format!("{CONSTELLATION_CARD_PREFIX}-{index}")

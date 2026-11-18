@@ -145,6 +145,7 @@ pub struct SettingRow {
     pub descriptor: &'static SettingDescriptor,
     pub display: SettingDisplay,
     pub origin: Origin,
+    pub modified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -324,7 +325,11 @@ fn build_row(
         (SettingScope::Repository, Some(value)) => (Some(value), Origin::Overridden),
         (SettingScope::Repository, None) => (inherited.as_ref(), Origin::Inherited),
     };
-    Ok(SettingRow { descriptor, display: display(descriptor, value, seed)?, origin })
+    let modified = match descriptor.scope {
+        SettingScope::Global => value != lookup(seed, key),
+        SettingScope::Repository => origin == Origin::Overridden,
+    };
+    Ok(SettingRow { descriptor, display: display(descriptor, value, seed)?, origin, modified })
 }
 
 impl SettingsDocument {
@@ -403,7 +408,10 @@ impl SettingsDocument {
             }
             (SettingChange::Reset, SettingScope::Repository) => Value::Null,
             (SettingChange::Reset, SettingScope::Global) => {
-                return Err(refusal(key, SettingsEditRejection::WrongScope));
+                let seed = json(&AppSettings::default())?;
+                lookup(&seed, key)
+                    .cloned()
+                    .ok_or_else(|| refusal(key, SettingsEditRejection::MissingSlot))?
             }
         };
         match scope {

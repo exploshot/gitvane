@@ -150,13 +150,6 @@ fn mismatched_value_kind_unknown_key_and_wrong_scope_are_typed_refusals() {
         )
         .expect_err("wrong scope");
     assert_eq!(rejection(wrong_scope), SettingsEditRejection::WrongScope);
-    let global_reset = document
-        .change(
-            SettingScope::Global,
-            SettingEdit { key: DENSITY_KEY, change: SettingChange::Reset },
-        )
-        .expect_err("global reset");
-    assert_eq!(rejection(global_reset), SettingsEditRejection::WrongScope);
 }
 
 #[test]
@@ -263,4 +256,18 @@ fn an_invalid_binding_is_refused_and_nothing_is_written() {
         assert_eq!(rejection(error), expected, "{id} {chord}");
         assert_eq!(store::get_app_settings(&store).expect("reread"), before);
     }
+}
+
+#[test]
+fn global_reset_restores_the_default_value() {
+    let write = document(None)
+        .change(
+            SettingScope::Global,
+            SettingEdit { key: DENSITY_KEY, change: SettingChange::Reset },
+        )
+        .expect("global reset");
+    let SettingsWrite::App(app) = write else {
+        panic!("expected an app write");
+    };
+    assert_eq!(app.appearance.density, AppSettings::default().appearance.density);
 }

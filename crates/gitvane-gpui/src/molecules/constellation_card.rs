@@ -1,13 +1,13 @@
-use gpui::prelude::*;
 use std::rc::Rc;
 
+use gpui::prelude::*;
 use gpui::{App, Div, MouseButton, SharedString, div, px, rgb};
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::diff_line;
+use crate::atoms::{diff_line, skeleton_line};
 use crate::copy;
-use crate::element_ids::constellation_card_id;
+use crate::element_ids::{constellation_card_id, constellation_diff_id};
 use crate::model::{
     DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, syntax_language,
 };
@@ -27,6 +27,8 @@ pub struct ConstellationCard<'a> {
     pub rect: Rect,
     pub fold: Option<CardFold>,
     pub lines: Option<&'a [DiffLine]>,
+    pub hunk_open: bool,
+    pub on_toggle_hunk: Rc<dyn Fn(&mut App)>,
 }
 
 fn progress_bar(progress: Option<NodeProgress>) -> Div {
@@ -44,15 +46,49 @@ fn progress_bar(progress: Option<NodeProgress>) -> Div {
         )
 }
 
+fn diff_skeleton() -> Div {
+    theme::PR_SKELETON_ROW_WIDTHS
+        .iter()
+        .fold(div().flex().flex_col().gap_2().pt_2(), |column, width| {
+            column.child(skeleton_line(*width))
+        })
+}
+
+fn inner_width(level: DetailLevel) -> f32 {
+    level.card_width() - theme::CANVAS_CARD_PADDING_PX * 2.0
+}
+
+fn line_width(line: &DiffLine) -> f32 {
+    line.content.chars().count() as f32 * theme::DIFF_FONT_PX * theme::DIFF_CHAR_ADVANCE_RATIO
+        + theme::DIFF_GUTTER_WIDTH_PX
+        + theme::DIFF_MARKER_WIDTH_PX
+        + theme::DIFF_BAR_WIDTH_PX
+}
+
+fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
+    let toggle = Rc::clone(&props.on_toggle_hunk);
+    div()
+        .flex_none()
+        .h(px(theme::DIFF_ROW_HEIGHT_PX))
+        .flex()
+        .items_center()
+        .text_xs()
+        .text_color(rgb(theme::palette().accent))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            toggle(cx);
+            cx.stop_propagation();
+        })
+        .child(SharedString::from(text))
+}
+
 fn diff_block(props: &ConstellationCard<'_>) -> Div {
-    let palette = theme::palette();
-    let node = props.node;
-    let block = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
     let Some(lines) = props.lines else {
-        return block;
+        return diff_skeleton();
     };
-    let emphasis = Emphasis { language: syntax_language(&node.path), changed: None };
-    let rows = lines.iter().take(NEAR_DIFF_LINES).map(|line| {
+    let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
+    let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
+    let width = lines.iter().take(shown).map(line_width).fold(inner_width(props.level), f32::max);
+    let rows = lines.iter().take(shown).map(|line| {
         div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
             &[line.new_lineno.or(line.old_lineno)],
             Some(line.origin),
@@ -61,19 +97,30 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
             &emphasis,
         ))
     });
-    let hidden = lines.len().saturating_sub(NEAR_DIFF_LINES);
-    block
-        .bg(rgb(palette.surface))
-        .children(rows)
-        .children((hidden > 0).then(|| caption(copy::constellation_more_lines(hidden))))
-}
-
-fn caption(text: String) -> Div {
+    let control = (lines.len() > NEAR_DIFF_LINES).then(|| {
+        hunk_control(
+            props,
+            if props.hunk_open {
+                copy::CONSTELLATION_HUNK_COLLAPSE.to_owned()
+            } else {
+                copy::constellation_more_lines(lines.len() - NEAR_DIFF_LINES)
+            },
+        )
+    });
     div()
+        .flex()
+        .flex_col()
         .flex_none()
-        .text_xs()
-        .text_color(rgb(theme::palette().text_faint))
-        .child(SharedString::from(text))
+        .child(
+            div()
+                .id(constellation_diff_id(props.index))
+                .flex_none()
+                .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
+                .overflow_x_scroll()
+                .bg(rgb(theme::palette().surface))
+                .child(div().flex().flex_col().w(px(width)).children(rows)),
+        )
+        .children(control)
 }
 
 fn fold_chip(fold: &CardFold) -> Div {
@@ -81,7 +128,7 @@ fn fold_chip(fold: &CardFold) -> Div {
     let label = if fold.view.expanded {
         copy::CONSTELLATION_FOLD_OPEN.to_owned()
     } else {
-        copy::constellation_fold_closed(fold.view.hidden)
+        copy::constellation_fold_closed(fold.view.hunks)
     };
     div()
         .text_xs()

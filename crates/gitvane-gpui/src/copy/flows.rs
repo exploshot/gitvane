@@ -5,6 +5,7 @@ pub const FLOWS_RAIL_RUNS_EMPTY: &str = "No runs yet.";
 pub const FLOWS_MORE: &str = "More flow actions";
 pub const FLOW_PANEL_RUN_TITLE: &str = "Run details";
 pub const FLOW_PANEL_STEP_TITLE: &str = "Step details";
+pub const FLOW_PANEL_FLOW_TITLE: &str = "Flow details";
 pub const FLOW_PANEL_COLLAPSE: &str = "»";
 pub const FLOW_PANEL_EXPAND: &str = "«";
 pub const FLOWS_SEARCH_PLACEHOLDER: &str = "Search flows";
@@ -45,8 +46,7 @@ pub const FLOWS_OPEN_GROUP: &str = "flows-open";
 pub const FLOWS_OPEN_FAILED: &str = "Flow could not be opened";
 pub const JOB_OPENING_FLOW: &str = "Opening flow";
 pub const FLOW_RUN: &str = "Run flow";
-pub const FLOW_TAB_OVERVIEW: &str = "Overview";
-pub const FLOW_DETAILS_TITLE: &str = "Details";
+pub const FLOW_TAB_DESIGNER: &str = "Designer";
 pub const FLOW_STEPS_TITLE: &str = "Steps";
 pub const FLOW_DETAIL_VERSION: &str = "Current version";
 pub const FLOW_DETAIL_NODE_COUNT: &str = "Node count";
@@ -148,24 +148,30 @@ pub fn flow_event_outcome(outcome: &str) -> String {
     format!("Outcome {}", flow_outcome_label(outcome))
 }
 
-pub fn flow_outcome_label(outcome: &str) -> String {
+pub fn flow_outcome_text(outcome: &str) -> Option<&'static str> {
     match outcome {
-        "received" => "Received",
-        "completed" => "Completed",
-        "failed" => "Failed",
-        "accepted" => "Accepted",
-        "changes_needed" => "Changes needed",
-        "retry" => "Retry",
-        "exhausted" => "Attempts exhausted",
-        "passed" => "Passed",
-        "resumed" => "Resumed",
-        "interrupted" => "Interrupted",
-        "interrupted_before_start" => "Interrupted before start",
-        "task_completed" => "Task completed",
-        "approved" => "Approved",
-        other => other,
+        "received" => Some("Received"),
+        "completed" => Some("Completed"),
+        "failed" => Some("Failed"),
+        "accepted" => Some("Accepted"),
+        "changes_needed" => Some("Changes needed"),
+        "retry" => Some("Retry"),
+        "exhausted" => Some("Attempts exhausted"),
+        "passed" => Some("Passed"),
+        "resumed" => Some("Resumed"),
+        "interrupted" => Some("Interrupted"),
+        "interrupted_before_start" => Some("Interrupted before start"),
+        "task_completed" => Some("Task completed"),
+        "approved" => Some("Approved"),
+        _ => None,
     }
-    .to_owned()
+}
+
+pub fn flow_outcome_label(outcome: &str) -> String {
+    match flow_outcome_text(outcome) {
+        Some(text) => text.to_owned(),
+        None => outcome.to_owned(),
+    }
 }
 
 pub fn flow_headline(steps: usize, max_parallel: u32) -> String {

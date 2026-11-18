@@ -121,7 +121,7 @@ fn first_execution_is_selected_and_kept_across_reloads() {
 fn started_execution_switches_to_runs_with_the_new_execution_selected() {
     let mut model = selected_model(vec![execution("a", FLOW_ID, FlowExecutionState::Completed)]);
     model.set_run_filter(RunFilter::Failed);
-    assert_eq!(model.runs().tab(), FlowTab::Overview);
+    assert_eq!(model.runs().tab(), FlowTab::Designer);
     model.show_started(execution("fresh", FLOW_ID, FlowExecutionState::Running));
     assert_eq!(model.runs().tab(), FlowTab::Runs);
     assert_eq!(model.runs().filter(), RunFilter::All);

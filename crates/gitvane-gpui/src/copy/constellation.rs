@@ -21,12 +21,18 @@ pub const CONSTELLATION_FAILED_DETAIL: &str = "Refresh the review to try again";
 
 pub const CONSTELLATION_FOLD_OPEN: &str = "\u{25be} Collapse";
 
-pub fn constellation_fold_closed(hidden: usize) -> String {
-    format!("\u{25b8} {hidden} more hunks")
+pub fn constellation_fold_closed(total: usize) -> String {
+    format!("\u{25b8} Show all {total} hunks")
 }
 
+pub fn constellation_stack_caption(hunks: usize) -> String {
+    format!("{hunks} hunks in this stack")
+}
+
+pub const CONSTELLATION_HUNK_COLLAPSE: &str = "\u{25b4} Show fewer lines";
+
 pub fn constellation_more_lines(count: usize) -> String {
-    format!("{count} more lines")
+    format!("\u{25be} Show {count} more lines")
 }
 
 pub fn relation_label(kind: ReviewRelationKind) -> &'static str {

@@ -29,6 +29,35 @@ pub enum SettingCategory {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingGroup {
+    Application,
+    Git,
+    Connections,
+    Orchestration,
+    System,
+}
+
+impl SettingGroup {
+    pub const ALL: [Self; 5] =
+        [Self::Application, Self::Git, Self::Connections, Self::Orchestration, Self::System];
+}
+
+impl SettingCategory {
+    pub const fn group(self) -> SettingGroup {
+        match self {
+            Self::General | Self::Appearance | Self::Keyboard => SettingGroup::Application,
+            Self::Git
+            | Self::PullRequests
+            | Self::Review
+            | Self::Dependencies
+            | Self::Worktrees => SettingGroup::Git,
+            Self::Agents | Self::Sandboxing => SettingGroup::Orchestration,
+            Self::Performance => SettingGroup::System,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
     Toggle,
     RepositoryToggle { default: bool },
@@ -159,8 +188,10 @@ fn canonical_number(text: &str) -> Result<u64, SettingsEditRejection> {
 pub struct SettingDescriptor {
     pub key: &'static str,
     pub category: SettingCategory,
+    pub section: &'static str,
     pub label: &'static str,
     pub description: &'static str,
+    pub keywords: &'static str,
     pub kind: SettingKind,
     pub scope: SettingScope,
 }
@@ -169,11 +200,25 @@ impl SettingDescriptor {
     const fn global(
         key: &'static str,
         category: SettingCategory,
+        section: &'static str,
         label: &'static str,
         description: &'static str,
         kind: SettingKind,
     ) -> Self {
-        Self { key, category, label, description, kind, scope: SettingScope::Global }
+        Self {
+            key,
+            category,
+            section,
+            label,
+            description,
+            keywords: "",
+            kind,
+            scope: SettingScope::Global,
+        }
+    }
+
+    const fn keywords(self, keywords: &'static str) -> Self {
+        Self { keywords, ..self }
     }
 
     const fn repository_toggle(self, default: bool) -> Self {
@@ -242,45 +287,45 @@ const CLI_OPTIONS: &[&str] = &[CODEX_CLI_OPTION, CLAUDE_CODE_CLI_OPTION];
 
 #[rustfmt::skip]
 pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
-    SettingDescriptor::global("general.restoreSessionOnLaunch", General, "Restore session", "Reopen the previous tabs on launch.", Toggle),
-    SettingDescriptor::global("appearance.density", Appearance, "Density", "Spacing of list rows and panels.", choice(&["comfortable", "compact", "spacious"])),
-    SettingDescriptor::global("appearance.theme", Appearance, "Theme", "Light, dark or follow the system.", choice(&["system", "light", "dark"])),
-    SettingDescriptor::global("appearance.accent", Appearance, "Accent", "Accent colour of the interface.", choice(&["violet", "blue", "teal", "rose", "amber"])),
-    SettingDescriptor::global("appearance.fontSizePx", Appearance, "Font size", "Base interface font size.", number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count("px"))),
-    SettingDescriptor::global("appearance.scalePercent", Appearance, "Interface scale", "Zoom of the whole interface.", number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count("%"))),
-    SettingDescriptor::global("appearance.contentWidth", Appearance, "Content width", "Fluid or readable page width.", choice(&["fluid", "readable"])),
-    SettingDescriptor::global("diffLayout", Review, "Diff layout", "Unified or split diff.", choice(&["unified", "split"])),
-    SettingDescriptor::global("reviewOrder", Review, "Review order", "Rules that order files in a review.", ReviewOrder),
-    SettingDescriptor::global("dependencyInsights.offlineOnly", Dependencies, "Offline only", "Never contact advisory sources.", Toggle),
-    SettingDescriptor::global("dependencyInsights.enabledEcosystems", Dependencies, "Ecosystems", "Package ecosystems to scan.", Ecosystems),
-    SettingDescriptor::global("dependencyInsights.onlineScanEnabled", Dependencies, "Online scan", "Query advisory sources online.", Toggle),
-    SettingDescriptor::global("dependencyInsights.syncCadenceHours", Dependencies, "Sync cadence", "Hours between advisory syncs.", number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, HOURS)),
-    SettingDescriptor::global("dependencyInsights.corpusBudgetBytes", Dependencies, "Corpus budget", "Disk budget of the advisory corpus.", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, count("bytes"))),
-    SettingDescriptor::global("branchIntegration.defaultOperation", Git, "Default integration", "Operation used to integrate a branch.", choice(&["fastForwardOrMerge", "merge", "rebase"])),
-    SettingDescriptor::global("branchIntegration.showChoiceMenu", Git, "Show choice menu", "Offer the other integration operations.", Toggle),
-    SettingDescriptor::global("performance.graphPageSize", Performance, "Graph page size", "Commits loaded per graph page.", number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, GRAPH_PAGE_SIZE_STEP, count("commits"))),
-    SettingDescriptor::global("performance.graphNodeLimit", Performance, "Graph node limit", "Commits kept in a graph snapshot.", number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count("commits"))),
-    SettingDescriptor::global("performance.refreshIntervalMs", Performance, "Refresh interval", "Delay between status refreshes.", number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
-    SettingDescriptor::global("performance.reconciliationIntervalMs", Performance, "Reconciliation interval", "Delay between full reconciliations.", number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
-    SettingDescriptor::global("keyboard.bindings", Keyboard, "Shortcuts", "Chord bound to each shortcut id.", Bindings),
-    SettingDescriptor::global(REVIEWER_CLI_KEY, Agents, "Reviewer CLI", "Agent CLI for review runs.", choice(CLI_OPTIONS)),
-    SettingDescriptor::global(FEATURE_CLI_KEY, Agents, "Feature CLI", "Agent CLI for feature runs.", choice(CLI_OPTIONS)),
-    SettingDescriptor::global(CONFLICT_CLI_KEY, Agents, "Conflict CLI", "Agent CLI for conflict runs.", choice(CLI_OPTIONS)),
-    SettingDescriptor::global("agents.codexModel", Agents, "Codex model", "Model used by the Codex CLI.", Text),
-    SettingDescriptor::global("agents.claudeCodeModel", Agents, "Claude Code model", "Model used by the Claude Code CLI.", Text),
-    SettingDescriptor::global("agents.maxConcurrentAgents", Agents, "Concurrent agents", "Agent runs executing at once.", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count("agents"))),
-    SettingDescriptor::global("sandboxing.isolationBackend", Sandboxing, "Isolation backend", "Sandbox that isolates agent runs.", choice(&["microVm"])),
-    SettingDescriptor::global(NETWORK_POLICY_KEY, Sandboxing, "Network policy", "Network access of agent runs.", choice(&["off", "allowlist"])),
-    SettingDescriptor::global(CPU_COUNT_KEY, Sandboxing, "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))),
-    SettingDescriptor::global(MEMORY_BYTES_KEY, Sandboxing, "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, count("bytes"))),
-    SettingDescriptor::global("sandboxing.runtimeSeconds", Sandboxing, "Runtime limit", "Wall-clock limit per agent run.", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),
-    SettingDescriptor::global(OUTPUT_BYTES_KEY, Sandboxing, "Output limit", "Output kept per agent run.", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, count("bytes"))),
-    SettingDescriptor::global("worktrees.defaultParentTemplate", Worktrees, "Parent directory", "Where new worktrees are created.", Text),
-    SettingDescriptor::global("worktrees.branchPrefix", Worktrees, "Branch prefix", "Prefix of new worktree branches.", Text),
-    SettingDescriptor::global("worktrees.pruneStaleOnOpen", Worktrees, "Prune on open", "Prune stale worktrees on open.", Toggle),
-    SettingDescriptor::global(STRUCTURAL_MERGE_KEY, Git, "Structural merge", "Resolve merges structurally.", Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
-    SettingDescriptor::global(OS_SANDBOX_AGENTS_KEY, Sandboxing, "OS sandbox", "Run agents in an OS sandbox.", Toggle).repository_toggle(OS_SANDBOX_AGENTS_DEFAULT),
-    SettingDescriptor::global(PULL_REQUESTS_AUTOMATIC_SYNC_KEY, PullRequests, "Automatic sync", "Sync pull requests in the background.", Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
-    SettingDescriptor::global(FETCH_PRUNE_KEY, Git, "Prune on fetch", "Prune deleted remote branches.", Toggle).repository_toggle(FETCH_PRUNE_DEFAULT),
-    SettingDescriptor::global(FETCH_TAGS_KEY, Git, "Fetch tags", "Fetch tags with every fetch.", Toggle).repository_toggle(FETCH_TAGS_DEFAULT),
+    SettingDescriptor::global("general.restoreSessionOnLaunch", General, "Startup", "Restore session", "Reopen the previous tabs on launch.", Toggle).keywords("tabs startup reopen"),
+    SettingDescriptor::global("appearance.density", Appearance, "Layout", "Density", "Spacing of list rows and panels.", choice(&["comfortable", "compact", "spacious"])),
+    SettingDescriptor::global("appearance.theme", Appearance, "Colour", "Theme", "Light, dark or follow the system.", choice(&["system", "light", "dark"])).keywords("dark light mode colour scheme"),
+    SettingDescriptor::global("appearance.accent", Appearance, "Colour", "Accent", "Accent colour of the interface.", choice(&["violet", "blue", "teal", "rose", "amber"])).keywords("color highlight"),
+    SettingDescriptor::global("appearance.fontSizePx", Appearance, "Text", "Font size", "Base interface font size.", number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count("px"))).keywords("text size type"),
+    SettingDescriptor::global("appearance.scalePercent", Appearance, "Text", "Interface scale", "Zoom of the whole interface.", number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count("%"))).keywords("zoom dpi"),
+    SettingDescriptor::global("appearance.contentWidth", Appearance, "Layout", "Content width", "Fluid or readable page width.", choice(&["fluid", "readable"])),
+    SettingDescriptor::global("diffLayout", Review, "Diff", "Diff layout", "Unified or split diff.", choice(&["unified", "split"])).keywords("split unified side by side"),
+    SettingDescriptor::global("reviewOrder", Review, "Ordering", "Review order", "Rules that order files in a review.", ReviewOrder),
+    SettingDescriptor::global("dependencyInsights.offlineOnly", Dependencies, "Scanning", "Offline only", "Never contact advisory sources.", Toggle),
+    SettingDescriptor::global("dependencyInsights.enabledEcosystems", Dependencies, "Scanning", "Ecosystems", "Package ecosystems to scan.", Ecosystems),
+    SettingDescriptor::global("dependencyInsights.onlineScanEnabled", Dependencies, "Scanning", "Online scan", "Query advisory sources online.", Toggle),
+    SettingDescriptor::global("dependencyInsights.syncCadenceHours", Dependencies, "Advisory data", "Sync cadence", "Hours between advisory syncs.", number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, HOURS)),
+    SettingDescriptor::global("dependencyInsights.corpusBudgetBytes", Dependencies, "Advisory data", "Corpus budget", "Disk budget of the advisory corpus.", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, count("bytes"))),
+    SettingDescriptor::global("branchIntegration.defaultOperation", Git, "Branch integration", "Default integration", "Operation used to integrate a branch.", choice(&["fastForwardOrMerge", "merge", "rebase"])),
+    SettingDescriptor::global("branchIntegration.showChoiceMenu", Git, "Branch integration", "Show choice menu", "Offer the other integration operations.", Toggle),
+    SettingDescriptor::global("performance.graphPageSize", Performance, "Graph", "Graph page size", "Commits loaded per graph page.", number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, GRAPH_PAGE_SIZE_STEP, count("commits"))),
+    SettingDescriptor::global("performance.graphNodeLimit", Performance, "Graph", "Graph node limit", "Commits kept in a graph snapshot.", number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count("commits"))),
+    SettingDescriptor::global("performance.refreshIntervalMs", Performance, "Refresh", "Refresh interval", "Delay between status refreshes.", number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
+    SettingDescriptor::global("performance.reconciliationIntervalMs", Performance, "Refresh", "Reconciliation interval", "Delay between full reconciliations.", number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
+    SettingDescriptor::global("keyboard.bindings", Keyboard, "Shortcuts", "Shortcuts", "Chord bound to each shortcut id.", Bindings).keywords("hotkeys keybindings chords"),
+    SettingDescriptor::global(REVIEWER_CLI_KEY, Agents, "Agent CLIs", "Reviewer CLI", "Agent CLI for review runs.", choice(CLI_OPTIONS)),
+    SettingDescriptor::global(FEATURE_CLI_KEY, Agents, "Agent CLIs", "Feature CLI", "Agent CLI for feature runs.", choice(CLI_OPTIONS)),
+    SettingDescriptor::global(CONFLICT_CLI_KEY, Agents, "Agent CLIs", "Conflict CLI", "Agent CLI for conflict runs.", choice(CLI_OPTIONS)),
+    SettingDescriptor::global("agents.codexModel", Agents, "Models", "Codex model", "Model used by the Codex CLI.", Text),
+    SettingDescriptor::global("agents.claudeCodeModel", Agents, "Models", "Claude Code model", "Model used by the Claude Code CLI.", Text),
+    SettingDescriptor::global("agents.maxConcurrentAgents", Agents, "Limits", "Concurrent agents", "Agent runs executing at once.", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count("agents"))).keywords("parallel workers"),
+    SettingDescriptor::global("sandboxing.isolationBackend", Sandboxing, "Isolation", "Isolation backend", "Sandbox that isolates agent runs.", choice(&["microVm"])),
+    SettingDescriptor::global(NETWORK_POLICY_KEY, Sandboxing, "Isolation", "Network policy", "Network access of agent runs.", choice(&["off", "allowlist"])),
+    SettingDescriptor::global(CPU_COUNT_KEY, Sandboxing, "Resource limits", "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))).keywords("cores processors"),
+    SettingDescriptor::global(MEMORY_BYTES_KEY, Sandboxing, "Resource limits", "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, count("bytes"))).keywords("ram"),
+    SettingDescriptor::global("sandboxing.runtimeSeconds", Sandboxing, "Resource limits", "Runtime limit", "Wall-clock limit per agent run.", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),
+    SettingDescriptor::global(OUTPUT_BYTES_KEY, Sandboxing, "Resource limits", "Output limit", "Output kept per agent run.", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, count("bytes"))),
+    SettingDescriptor::global("worktrees.defaultParentTemplate", Worktrees, "Creation", "Parent directory", "Where new worktrees are created.", Text).keywords("folder path directory"),
+    SettingDescriptor::global("worktrees.branchPrefix", Worktrees, "Creation", "Branch prefix", "Prefix of new worktree branches.", Text),
+    SettingDescriptor::global("worktrees.pruneStaleOnOpen", Worktrees, "Maintenance", "Prune on open", "Prune stale worktrees on open.", Toggle),
+    SettingDescriptor::global(STRUCTURAL_MERGE_KEY, Git, "Merging", "Structural merge", "Resolve merges structurally.", Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
+    SettingDescriptor::global(OS_SANDBOX_AGENTS_KEY, Sandboxing, "Isolation", "OS sandbox", "Run agents in an OS sandbox.", Toggle).repository_toggle(OS_SANDBOX_AGENTS_DEFAULT),
+    SettingDescriptor::global(PULL_REQUESTS_AUTOMATIC_SYNC_KEY, PullRequests, "Synchronisation", "Automatic sync", "Sync pull requests in the background.", Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
+    SettingDescriptor::global(FETCH_PRUNE_KEY, Git, "Fetch", "Prune on fetch", "Prune deleted remote branches.", Toggle).repository_toggle(FETCH_PRUNE_DEFAULT).keywords("delete remote branches"),
+    SettingDescriptor::global(FETCH_TAGS_KEY, Git, "Fetch", "Fetch tags", "Fetch tags with every fetch.", Toggle).repository_toggle(FETCH_TAGS_DEFAULT),
 ];

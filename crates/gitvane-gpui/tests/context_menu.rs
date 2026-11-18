@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    BranchContext, CommandKind, CommitPin, ContextCommand, ContextEffect, ContextMenu,
-    ContextTarget, HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan,
-    OperationRefusal, RepositoryData, effect, items,
+    BranchContext, CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget,
+    HighlightStep, Inspection, Listing, MenuHighlight, OperationPlan, OperationRefusal, PrimaryRef,
+    RefView, RepositoryData, effect, items,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -18,9 +18,9 @@ use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const EXPECTED_BRANCH_ITEMS: usize = 18;
-const EXPECTED_REMOTE_ITEMS: usize = 11;
-const EXPECTED_COMMIT_ITEMS: usize = 22;
+const EXPECTED_BRANCH_ITEMS: usize = 22;
+const EXPECTED_REMOTE_ITEMS: usize = 15;
+const EXPECTED_COMMIT_ITEMS: usize = 24;
 const MERGE_PARENTS: usize = 2;
 const SINGLE_PARENT: usize = 1;
 const NO_PARENTS: usize = 0;
@@ -98,6 +98,7 @@ fn feature() -> ContextTarget {
         BranchContext {
             rebase: Inspection::Ready(RebaseAvailability::Available),
             upstream: Some(remote_branch()),
+            view: RefView::default(),
         },
     )
 }
@@ -109,7 +110,7 @@ fn commit(parents: usize) -> ContextTarget {
         summary: String::new(),
         body: None,
         remote_branch: Some("refs/remotes/origin/feature".to_owned()),
-        pin: CommitPin::Offered("refs/heads/feature".to_owned()),
+        primary: Some(PrimaryRef { id: "refs/heads/feature".to_owned(), view: RefView::default() }),
         inspection: Inspection::Ready(ContextTargetState {
             rewrite_reachable: true,
             interactive_rebase_range: false,
@@ -160,14 +161,14 @@ fn ref_targets_resolve_from_sidebar_ids() {
         "stash:7",
     ]
     .iter()
-    .map(|id| data.context_target(id))
+    .map(|id| data.context_target(id, |_| RefView::default()))
     .collect();
     assert_eq!(resolved.len(), 6);
     assert!(
         matches!(&resolved[0], Some(ContextTarget::Branch(found, _)) if found.name == "feature")
     );
     assert!(
-        matches!(&resolved[1], Some(ContextTarget::Remote(found)) if found.name == "origin/main")
+        matches!(&resolved[1], Some(ContextTarget::Remote(found, _)) if found.name == "origin/main")
     );
     assert!(matches!(&resolved[2], Some(ContextTarget::Tag(name)) if name == "v1"));
     assert!(matches!(&resolved[3], Some(ContextTarget::Stash(found)) if found.index == 0));
@@ -184,8 +185,10 @@ fn branch_menu_offers_checkout_integration_and_housekeeping() {
     let disabled: Vec<ContextCommand> =
         rows.iter().filter(|item| !item.enabled).map(|item| item.command).collect();
     assert_eq!(disabled, vec![ContextCommand::Push, ContextCommand::Pull]);
-    let current =
-        ContextTarget::Branch(branch("main", true, HEAD_OID), BranchContext::inspecting(None));
+    let current = ContextTarget::Branch(
+        branch("main", true, HEAD_OID),
+        BranchContext::inspecting(None, RefView::default()),
+    );
     assert!(!enabled(&current, head, ContextCommand::Checkout));
     assert!(!enabled(&current, head, ContextCommand::Delete));
     assert!(enabled(&current, head, ContextCommand::Push));
@@ -200,7 +203,7 @@ fn checkout_targets_branch_and_remote_names() {
         plan_operation(local),
         MutationOperation::Checkout { request } if request.target == "feature"
     ));
-    let remote = ContextTarget::Remote(remote_branch());
+    let remote = ContextTarget::Remote(remote_branch(), RefView::default());
     assert_eq!(items(&remote, head).len(), EXPECTED_REMOTE_ITEMS);
     let checkout = effect(&remote, ContextCommand::Checkout, head).expect("remote checkout");
     assert!(matches!(
@@ -412,7 +415,7 @@ fn reset_modes_target_the_checked_out_branch_and_hard_needs_confirmation() {
 #[test]
 fn stash_menu_pops_the_selected_entry() {
     let data = data();
-    let target = data.context_target("stash:0").expect("stash target");
+    let target = data.context_target("stash:0", |_| RefView::default()).expect("stash target");
     let rows = items(&target, data.head_branch());
     assert_eq!(rows.len(), 3);
     let applied = effect(&target, ContextCommand::ApplyStash, data.head_branch()).expect("apply");
@@ -535,7 +538,7 @@ fn branch_rebase_follows_the_engine_availability() {
     let with = |rebase| {
         ContextTarget::Branch(
             branch("feature", false, FEATURE_OID),
-            BranchContext { rebase, upstream: None },
+            BranchContext { rebase, upstream: None, view: RefView::default() },
         )
     };
     let reason = |target: &ContextTarget| {

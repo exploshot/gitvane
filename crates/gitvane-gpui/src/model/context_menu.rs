@@ -54,29 +54,36 @@ impl<T> Inspection<T> {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RefView {
+    pub pinned: bool,
+    pub hidden: bool,
+    pub solo: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommitPin {
-    Unavailable,
-    Offered(String),
-    Held,
+pub struct PrimaryRef {
+    pub id: String,
+    pub view: RefView,
 }
 
 #[derive(Debug, Clone)]
 pub struct BranchContext {
     pub rebase: Inspection<RebaseAvailability>,
     pub upstream: Option<BranchRef>,
+    pub view: RefView,
 }
 
 impl BranchContext {
-    pub fn inspecting(upstream: Option<BranchRef>) -> Self {
-        Self { rebase: Inspection::Inspecting, upstream }
+    pub fn inspecting(upstream: Option<BranchRef>, view: RefView) -> Self {
+        Self { rebase: Inspection::Inspecting, upstream, view }
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum ContextTarget {
     Branch(BranchRef, BranchContext),
-    Remote(BranchRef),
+    Remote(BranchRef, RefView),
     Tag(String),
     Stash(StashEntry),
     Commit {
@@ -85,7 +92,7 @@ pub enum ContextTarget {
         summary: String,
         body: Option<String>,
         remote_branch: Option<String>,
-        pin: CommitPin,
+        primary: Option<PrimaryRef>,
         inspection: Inspection<ContextTargetState>,
     },
     WorkingFile {
@@ -154,6 +161,10 @@ pub enum ContextCommand {
     CompareWorkdir,
     PinToLeft,
     UnpinFromLeft,
+    HideRef,
+    ShowRef,
+    SoloRef,
+    UnsoloRef,
     ApplyPatch,
     PastePatch,
     StartPullRequest,
@@ -217,6 +228,10 @@ impl ContextCommand {
             Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
             Self::PinToLeft => copy::MENU_PIN_TO_LEFT,
             Self::UnpinFromLeft => copy::MENU_UNPIN_FROM_LEFT,
+            Self::HideRef => copy::MENU_HIDE_REF,
+            Self::ShowRef => copy::MENU_SHOW_REF,
+            Self::SoloRef => copy::MENU_SOLO_REF,
+            Self::UnsoloRef => copy::MENU_UNSOLO_REF,
             Self::ApplyPatch => copy::MENU_APPLY_PATCH,
             Self::PastePatch => copy::MENU_PASTE_PATCH,
             Self::StartPullRequest => copy::MENU_START_PULL_REQUEST,
@@ -280,6 +295,10 @@ impl ContextCommand {
             Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
             Self::PinToLeft => ids::CONTEXT_SLUG_PIN_TO_LEFT,
             Self::UnpinFromLeft => ids::CONTEXT_SLUG_UNPIN_FROM_LEFT,
+            Self::HideRef => ids::CONTEXT_SLUG_HIDE_REF,
+            Self::ShowRef => ids::CONTEXT_SLUG_SHOW_REF,
+            Self::SoloRef => ids::CONTEXT_SLUG_SOLO_REF,
+            Self::UnsoloRef => ids::CONTEXT_SLUG_UNSOLO_REF,
             Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
             Self::PastePatch => ids::CONTEXT_SLUG_PASTE_PATCH,
             Self::StartPullRequest => ids::CONTEXT_SLUG_START_PULL_REQUEST,
@@ -412,6 +431,8 @@ pub enum ContextEffect {
     ApplyPatch,
     StartPullRequest { remote_ref_name: String, expected_oid: String },
     Pin(Option<String>),
+    ToggleHiddenRef(String),
+    ToggleSoloRef(String),
     CreatePatch(String),
     Run(CommandKind),
     SelectWorkingFile { path: String, group: WorkingGroup },
@@ -462,13 +483,23 @@ const TIP_GROUPS: &[Group] = &[
     &[C::CreateTag, C::CreateAnnotatedTag],
     &[C::CopyName, C::CopySha],
 ];
+const REF_VIEW_GROUP: Group = &[
+    C::HideRef,
+    C::ShowRef,
+    C::PinToLeft,
+    C::UnpinFromLeft,
+    C::SoloRef,
+    C::UnsoloRef,
+    C::CompareWorkdir,
+];
 const BRANCH_GROUPS: &[Group] = &[
     &[C::Checkout, C::Merge, C::Rebase],
     &[C::Rename, C::Delete, C::SetUpstream],
     &[C::Push, C::Pull],
     &[C::StartPullRequest],
+    REF_VIEW_GROUP,
 ];
-const REMOTE_GROUPS: &[Group] = &[&[C::Checkout, C::StartPullRequest]];
+const REMOTE_GROUPS: &[Group] = &[&[C::Checkout, C::StartPullRequest], REF_VIEW_GROUP];
 const COMMIT_GROUPS: &[Group] = &[
     &[C::SelectCommit, C::CopySha],
     &[
@@ -491,7 +522,17 @@ const COMMIT_GROUPS: &[Group] = &[
         C::PastePatch,
         C::CreatePatch,
     ],
-    &[C::CompareWorkdir, C::PinToLeft, C::UnpinFromLeft, C::CreateTag, C::CreateAnnotatedTag],
+    &[
+        C::CompareWorkdir,
+        C::PinToLeft,
+        C::UnpinFromLeft,
+        C::HideRef,
+        C::ShowRef,
+        C::SoloRef,
+        C::UnsoloRef,
+        C::CreateTag,
+        C::CreateAnnotatedTag,
+    ],
 ];
 const WORKING_FILE_GROUPS: &[Group] = &[
     &[C::OpenDiff, C::CopyPath, C::PurgeHistory, C::StageFile, C::UnstageFile],
@@ -508,7 +549,7 @@ const WORKTREE_GROUPS: &[Group] = &[
 fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
     match target {
         ContextTarget::Branch(..) => &[BRANCH_GROUPS, TIP_GROUPS],
-        ContextTarget::Remote(_) => &[REMOTE_GROUPS, TIP_GROUPS],
+        ContextTarget::Remote(..) => &[REMOTE_GROUPS, TIP_GROUPS],
         ContextTarget::Tag(_) => &[&[&[C::DeleteTag], &[C::CopyName]]],
         ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
         ContextTarget::File { .. } => FILE_GROUPS,
@@ -530,8 +571,12 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
             *group != WorkingGroup::Staged
         }
         (ContextTarget::WorkingFile { group, .. }, C::IgnoreFile) => !group.edits_source(),
-        (ContextTarget::Commit { pin, .. }, C::PinToLeft) => *pin == CommitPin::Held,
-        (ContextTarget::Commit { pin, .. }, C::UnpinFromLeft) => *pin != CommitPin::Held,
+        (_, C::PinToLeft) => viewed(target, |view| view.pinned),
+        (_, C::UnpinFromLeft) => !viewed(target, |view| view.pinned),
+        (_, C::HideRef) => viewed(target, |view| view.hidden),
+        (_, C::ShowRef) => !viewed(target, |view| view.hidden),
+        (_, C::SoloRef) => viewed(target, |view| view.solo),
+        (_, C::UnsoloRef) => !viewed(target, |view| view.solo),
         (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
         (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
         _ => false,
@@ -568,8 +613,8 @@ fn blocked(
         (ContextTarget::Branch(_, context), C::StartPullRequest) => {
             needs(context.upstream.is_some(), copy::MENU_REASON_NO_UPSTREAM)
         }
-        (ContextTarget::Commit { pin, .. }, C::PinToLeft) => {
-            needs(*pin != CommitPin::Unavailable, copy::MENU_REASON_NO_REF)
+        (_, C::PinToLeft | C::HideRef | C::ShowRef | C::SoloRef | C::UnsoloRef) => {
+            needs(ref_view(target).is_some(), copy::MENU_REASON_NO_REF)
         }
         (ContextTarget::Commit { remote_branch, .. }, C::StartPullRequest) => {
             needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH)
@@ -709,13 +754,13 @@ fn effect_on_mainline(
     mainline: u32,
 ) -> Result<ContextEffect, OperationRefusal> {
     match (target, command) {
-        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch), C::Checkout) => plan(
+        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::Checkout) => plan(
             command,
             MutationOperation::Checkout {
                 request: CheckoutRequest { target: branch.name.clone() },
             },
         ),
-        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch), C::CopyName) => {
+        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::CopyName) => {
             Ok(ContextEffect::Copy(branch.name.clone()))
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
@@ -841,8 +886,9 @@ fn effect_on_mainline(
         (ContextTarget::Commit { sha, .. }, C::SelectCommit) => {
             Ok(ContextEffect::SelectCommit(sha.clone()))
         }
-        (ContextTarget::Commit { sha, .. }, C::CompareWorkdir) => {
-            Ok(ContextEffect::CompareWithWorkdir(sha.clone()))
+        (_, C::CompareWorkdir) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::CompareWithWorkdir(oid.to_owned()))
         }
         (ContextTarget::Commit { .. }, C::ApplyPatch) => Ok(ContextEffect::ApplyPatch),
         (ContextTarget::Commit { sha, remote_branch, .. }, C::StartPullRequest) => {
@@ -854,16 +900,25 @@ fn effect_on_mainline(
             ContextTarget::Branch(_, BranchContext { upstream: Some(remote), .. }),
             C::StartPullRequest,
         )
-        | (ContextTarget::Remote(remote), C::StartPullRequest) => {
+        | (ContextTarget::Remote(remote, _), C::StartPullRequest) => {
             Ok(ContextEffect::StartPullRequest {
                 remote_ref_name: remote.full_name.clone(),
                 expected_oid: remote.target_sha.clone(),
             })
         }
-        (ContextTarget::Commit { pin: CommitPin::Offered(reference), .. }, C::PinToLeft) => {
-            Ok(ContextEffect::Pin(Some(reference.clone())))
+        (_, C::PinToLeft) => {
+            let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::Pin(Some(id.to_owned())))
         }
-        (ContextTarget::Commit { .. }, C::UnpinFromLeft) => Ok(ContextEffect::Pin(None)),
+        (_, C::UnpinFromLeft) => Ok(ContextEffect::Pin(None)),
+        (_, C::HideRef | C::ShowRef) => {
+            let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::ToggleHiddenRef(id.to_owned()))
+        }
+        (_, C::SoloRef | C::UnsoloRef) => {
+            let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::ToggleSoloRef(id.to_owned()))
+        }
         (ContextTarget::Commit { sha, .. }, C::CreatePatch) => {
             Ok(ContextEffect::CreatePatch(sha.clone()))
         }
@@ -916,12 +971,27 @@ fn effect_on_mainline(
 
 fn tip_oid(target: &ContextTarget) -> Option<&str> {
     match target {
-        ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch) => {
+        ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => {
             Some(&branch.target_sha)
         }
         ContextTarget::Commit { sha, .. } => Some(sha),
         _ => None,
     }
+}
+
+fn ref_view(target: &ContextTarget) -> Option<(&str, RefView)> {
+    match target {
+        ContextTarget::Branch(branch, context) => Some((branch.full_name.as_str(), context.view)),
+        ContextTarget::Remote(branch, view) => Some((branch.full_name.as_str(), *view)),
+        ContextTarget::Commit { primary: Some(primary), .. } => {
+            Some((primary.id.as_str(), primary.view))
+        }
+        _ => None,
+    }
+}
+
+fn viewed(target: &ContextTarget, pick: impl Fn(&RefView) -> bool) -> bool {
+    ref_view(target).is_some_and(|(_, view)| pick(&view))
 }
 
 fn full_message(summary: &str, body: Option<&str>) -> String {
@@ -1064,7 +1134,7 @@ fn is_merge(target: &ContextTarget) -> bool {
 
 fn subject(target: &ContextTarget) -> Option<String> {
     Some(match target {
-        ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch) => branch.name.clone(),
+        ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => branch.name.clone(),
         ContextTarget::Tag(name) => name.clone(),
         ContextTarget::Stash(entry) => entry.message.clone(),
         ContextTarget::Commit { sha, summary, .. } => {

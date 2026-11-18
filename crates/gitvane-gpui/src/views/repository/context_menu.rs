@@ -54,7 +54,9 @@ impl RepositoryView {
                     current: Path::new(&worktree.path) == self.path,
                 })
             }
-            RepositoryState::Ready(data) => data.context_target(id),
+            RepositoryState::Ready(data) => {
+                data.context_target(id, |name| self.graph.ref_view(name))
+            }
             _ => None,
         }
         .ok_or(copy::REFUSAL_TARGET_CHANGED);
@@ -93,7 +95,7 @@ impl RepositoryView {
             .map(|(node, _)| ContextTarget::Commit {
                 inspection: Inspection::Inspecting,
                 remote_branch,
-                pin: self.graph.commit_pin(sha),
+                primary: self.graph.primary_ref(sha),
                 sha: sha.to_owned(),
                 parent_labels: (1..)
                     .zip(&node.parents)
@@ -499,6 +501,8 @@ impl RepositoryView {
                 self.start_pull_request(remote_ref_name, expected_oid, cx)
             }
             ContextEffect::Pin(reference) => self.pin_graph(reference, cx),
+            ContextEffect::ToggleHiddenRef(name) => self.toggle_hidden_ref(&name, cx),
+            ContextEffect::ToggleSoloRef(name) => self.toggle_solo_ref(&name, cx),
             ContextEffect::CreatePatch(sha) => self.create_commit_patch(sha, cx),
             ContextEffect::CompareWithWorkdir(sha) => self.compare_commit_with_workdir(sha, cx),
             ContextEffect::CompareWorktree { path, target } => {

@@ -33,7 +33,8 @@ use crate::model::{
 };
 use crate::molecules::{
     RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, file_row_fill,
-    labeled_input, muted_row, panel_frame, panel_header, rebase_step_row, recovery_row,
+    labeled_input, muted_row, panel_frame, panel_header, rebase_preview_row, rebase_step_row,
+    recovery_row,
 };
 use crate::theme;
 
@@ -516,10 +517,7 @@ fn rebase_preview(draft: &RebaseDraft) -> Div {
     let body = if lines.is_empty() {
         vec![muted_text(copy::REBASE_PREVIEW_EMPTY).into_any_element()]
     } else {
-        lines
-            .into_iter()
-            .map(|line| muted_text(SharedString::from(line)).into_any_element())
-            .collect()
+        lines.iter().map(|row| rebase_preview_row(row).into_any_element()).collect()
     };
     div()
         .debug_selector(|| REBASE_PREVIEW_SELECTOR.to_owned())
@@ -573,9 +571,15 @@ pub fn rebase_panel(
     on_action: &ActionHandler<OperationAction>,
 ) -> Div {
     panel_frame(REBASE_PANEL_SELECTOR)
-        .child(section_title(copy::REBASE_TITLE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(section_title(copy::REBASE_TITLE))
+                .children((!replacing).then(|| muted_text(SharedString::from(draft.summary())))),
+        )
         .children(replacing.then(|| replacement_bar(on_action)))
-        .child(muted_row(SharedString::from(draft.summary())))
         .child(
             div()
                 .flex()

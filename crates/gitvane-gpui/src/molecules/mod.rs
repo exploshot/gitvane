@@ -100,7 +100,7 @@ pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependenc
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
-pub use empty_state::{empty_state, icon_empty_state, searched_empty_state};
+pub use empty_state::{centred_empty_state, empty_state, icon_empty_state, searched_empty_state};
 pub use file_selector::{RowContext, file_selector};
 pub use flow_node_card::{FlowNodeCard, flow_node_card};
 pub use flow_rail_row::{RailRowView, flow_rail_row};
@@ -167,7 +167,7 @@ pub use split_button::{ghost_split, split_button};
 pub use stack_card::stack_card;
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::stat_summary;
-pub use stat_tile::{stat_panel, stat_tile};
+pub use stat_tile::{stat_panel, stat_pending_panel, stat_tile};
 pub use summary_tab::summary_tab;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, segmented_control,

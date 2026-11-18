@@ -7,8 +7,9 @@ use gitvane_gpui::element_ids::{
     diff_line_selector,
 };
 use gitvane_gpui::model::{
-    DiffLayout, DiffModel, DiffRow, Emphasis, LineAnchor, SyntaxKind, SyntaxLanguage, TextRun,
-    changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs, word_emphasis,
+    Anchoring, DiffLayout, DiffModel, DiffRow, Emphasis, LineAnchor, SyntaxKind, SyntaxLanguage,
+    TextRun, changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs,
+    word_emphasis,
 };
 use gitvane_gpui::molecules::GapAction;
 use gitvane_gpui::organisms::{
@@ -229,7 +230,7 @@ fn flattened_lines_carry_the_file_language_and_changed_range() {
     ];
     let files = vec![file("a.rs", vec![hunk(false, lines)])];
     for layout in [DiffLayout::Unified, DiffLayout::Split] {
-        let views: Vec<_> = flatten(&files, &[], layout)
+        let views: Vec<_> = flatten(&files, &[], layout, Anchoring::Staging)
             .into_iter()
             .flat_map(|row| match row {
                 DiffRow::Unified(view) => vec![view],

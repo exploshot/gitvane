@@ -126,7 +126,7 @@ fn state_filter_and_search_narrow_the_rows() {
     model.set_draft("gam".to_owned());
     assert_eq!(rows(&model), ["NGG-3"]);
     model.set_draft("nothing matches".to_owned());
-    assert_eq!(model.body(), IssuesBody::Notice(copy::ISSUES_NO_RESULTS));
+    assert_eq!(model.body(), IssuesBody::NoResults);
 }
 
 #[test]

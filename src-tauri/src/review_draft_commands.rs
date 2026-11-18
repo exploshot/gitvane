@@ -4,12 +4,7 @@ use std::sync::Arc;
 use gitvane_core::cli_provider::{
     recover_interrupted_submission_for_checkout_impl, require_draft_for_checkout_impl,
 };
-use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
-use gitvane_core::provider_service::{
-    reconcile_review_with_provider, server_clock_seconds_from_provider,
-};
 use gitvane_core::review_drafts::{
-    ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture,
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
     plan_review_draft_anchors, reconcile_review_draft_submission_impl,
@@ -18,7 +13,6 @@ use gitvane_core::review_drafts::{
 };
 use providers::contract::time::SystemClock;
 use shared_errors::Error;
-use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, ReconcileReviewDraftAnchorsResponse,
     ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto, SaveReviewDraftRequest,
@@ -30,44 +24,11 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::{
     self, GitOperationKind, run_repository_operation, run_repository_workdir_operation,
 };
-use crate::provider_commands::{ProviderService, submit_review_to_provider};
+use crate::provider_commands::ProviderService;
 
 const RECOVERY_DRAFT_MISSING: &str = "review draft was not found";
 const RECOVERY_REPOSITORY_MISSING: &str = "review draft repository was not found";
 const RECOVERY_PATH_NOT_UTF8: &str = "review draft repository path is not UTF-8";
-
-impl ReviewDraftProvider for ProviderService {
-    fn connected_account_identity<'a>(
-        &'a self,
-        connection_id: &'a str,
-    ) -> ReviewProviderFuture<'a, ConnectedAccountIdentity> {
-        Box::pin(self.connected_account_identity_from_connection(connection_id))
-    }
-
-    fn submit_review(
-        &self,
-        repository: ProviderRepository,
-        submission: ReviewSubmission,
-    ) -> ReviewProviderFuture<'_, ProviderReviewReceipt> {
-        Box::pin(submit_review_to_provider(self, repository, submission))
-    }
-
-    fn server_clock_seconds(
-        &self,
-        repository: ProviderRepository,
-    ) -> ReviewProviderFuture<'_, Option<i64>> {
-        Box::pin(server_clock_seconds_from_provider(self, repository))
-    }
-
-    fn reconcile_review(
-        &self,
-        repository: ProviderRepository,
-        submission: ReviewSubmission,
-        server_started_at: Option<i64>,
-    ) -> ReviewProviderFuture<'_, ReviewPresence> {
-        Box::pin(reconcile_review_with_provider(self, repository, submission, server_started_at))
-    }
-}
 
 fn review_draft_error(error: Error) -> IpcError {
     match error {
@@ -206,7 +167,7 @@ pub async fn submit_review_draft(
         let common = dispatch::repository_scope().admit(&canonical)?.common().to_path_buf();
         gitvane_core::stack_journal::block_on(async {
             require_draft_for_checkout_impl(&store, &common, &request.review_draft_id).await?;
-            submit_review_draft_impl(&store, provider.as_ref(), &SystemClock, request).await
+            submit_review_draft_impl(&store, &**provider, &SystemClock, request).await
         })
     })
     .await
@@ -239,7 +200,7 @@ pub async fn reconcile_review_draft_submission(
                     .await?;
                     reconcile_review_draft_submission_impl(
                         &store,
-                        provider.as_ref(),
+                        &**provider,
                         &SystemClock,
                         request,
                     )
@@ -249,7 +210,7 @@ pub async fn reconcile_review_draft_submission(
         )
         .await;
     }
-    reconcile_review_draft_submission_impl(&store, provider.inner().as_ref(), &SystemClock, request)
+    reconcile_review_draft_submission_impl(&store, &***provider, &SystemClock, request)
         .await
         .map_err(review_draft_error)
 }

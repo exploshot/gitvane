@@ -41,6 +41,31 @@ pub(crate) fn stroke(a: Vertex, b: Vertex, width: f32) -> Option<Path<Pixels>> {
     Some(path)
 }
 
+pub(crate) fn arrowhead(
+    tip: Vertex,
+    from: Vertex,
+    length: f32,
+    half_width: f32,
+) -> Option<Path<Pixels>> {
+    let span = (tip.0 - from.0).hypot(tip.1 - from.1);
+    if span <= 0.0 {
+        return None;
+    }
+    let direction = ((tip.0 - from.0) / span, (tip.1 - from.1) / span);
+    let base = (tip.0 - direction.0 * length, tip.1 - direction.1 * length);
+    let side = (-direction.1 * half_width, direction.0 * half_width);
+    let mut path = Path::new(pixel_point(tip));
+    path.push_triangle(
+        (
+            pixel_point(tip),
+            pixel_point((base.0 + side.0, base.1 + side.1)),
+            pixel_point((base.0 - side.0, base.1 - side.1)),
+        ),
+        solid(),
+    );
+    Some(path)
+}
+
 fn diamond(center: Vertex, radius: f32) -> Path<Pixels> {
     let top = pixel_point((center.0, center.1 - radius));
     let right = pixel_point((center.0 + radius, center.1));

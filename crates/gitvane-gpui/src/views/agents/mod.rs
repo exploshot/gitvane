@@ -24,7 +24,7 @@ use crate::messages::{MessageCentre, MessageKind};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CanvasBounds, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
-    Rect, RepositoryChoice, RunDraft, SplitSide, flow_scene, step_node,
+    Rect, RepositoryChoice, RunDraft, SplitSide, step_node,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, flow_rail, flow_run_dialog, flow_side_panel,
@@ -416,21 +416,20 @@ impl AgentsView {
         let Some(record) = self.model.record() else {
             return;
         };
-        let scene = flow_scene(&record.draft);
         let nodes = &record.draft.nodes;
         let current = self.model.step().and_then(|id| nodes.iter().position(|node| node.id == id));
         let mut picked = None;
         match action {
-            CanvasAction::Wheel { delta_y, .. } => self.canvas.wheel(delta_y, &scene),
+            CanvasAction::Wheel { delta_y, .. } => self.canvas.wheel(delta_y),
             CanvasAction::DragBegin(point) => self.canvas.begin_drag(point),
-            CanvasAction::DragMove(point) => self.canvas.drag_to(point, &scene),
-            CanvasAction::DragEnd => picked = self.canvas.end_drag(&scene),
-            CanvasAction::Jump(world) => self.canvas.jump_to(world, &scene),
-            CanvasAction::Fit => self.canvas.fit(&scene),
+            CanvasAction::DragMove(point) => self.canvas.drag_to(point),
+            CanvasAction::DragEnd => picked = self.canvas.end_drag(),
+            CanvasAction::Jump(world) => self.canvas.jump_to(world),
+            CanvasAction::Fit => self.canvas.fit(),
             CanvasAction::Step(delta) => {
                 picked = step_node(nodes.len(), current, delta);
                 if let Some(index) = picked {
-                    self.canvas.reveal(index, &scene);
+                    self.canvas.reveal(index);
                 }
             }
             CanvasAction::Pinch { .. }
@@ -523,11 +522,7 @@ impl Render for AgentsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(record) = self.model.record() {
             let area = self.canvas_bounds.get();
-            self.canvas.settle(
-                &record.summary.id,
-                (area.width, area.height),
-                &flow_scene(&record.draft),
-            );
+            self.canvas.settle(&record.summary.id, (area.width, area.height), &record.draft);
         }
         let canvas_entity = cx.entity();
         let on_canvas: CanvasHandler = Rc::new(move |action, cx: &mut App| {

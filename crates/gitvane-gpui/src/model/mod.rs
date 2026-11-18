@@ -20,6 +20,7 @@ mod diff;
 mod diff_context;
 mod diff_pane;
 mod diff_syntax;
+mod edge_router;
 mod engine;
 mod feedback;
 mod file_tree;
@@ -169,6 +170,7 @@ pub use diff_syntax::{
     Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
     syntax_ranges, text_runs, word_emphasis,
 };
+pub use edge_router::{CORNER_RADIUS_PX, place_labels, rounded_polyline};
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
@@ -271,9 +273,9 @@ pub use multiplan_panel::{
     QuestionAction,
 };
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,
-    SceneEdge, SceneFrame, Viewport, dashed, edge_route, hit_test, label_point, merged_segments,
-    minimap_frame, step_target, visible_indices,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_FIT_RESERVE_PX, MINIMAP_MIN_MARK_PX, Minimap,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, edge_route, hit_test,
+    label_point, merged_segments, minimap_frame, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

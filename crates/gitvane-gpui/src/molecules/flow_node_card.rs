@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, badge, meta_text};
+use crate::atoms::{BadgeTone, badge};
 use crate::copy;
 use crate::element_ids::flow_step_id;
 use crate::model::{Rect, StepCard};
@@ -12,6 +12,7 @@ pub struct FlowNodeCard<'a> {
     pub rect: Rect,
     pub selected: bool,
     pub state: Option<(BadgeTone, &'static str)>,
+    pub scale: f32,
 }
 
 pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
@@ -22,6 +23,21 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
         .flatten()
         .collect::<Vec<_>>()
         .join(copy::FLOW_RUN_SEPARATOR);
+    let scale = props.scale;
+    let row = |height: f32, text: f32| {
+        div().flex_none().flex().items_center().h(px(height * scale)).text_size(px(text * scale))
+    };
+    let kind_row = row(theme::FLOW_NODE_KIND_ROW_PX, theme::FLOW_NODE_KIND_TEXT_PX)
+        .justify_between()
+        .child(div().truncate().text_color(rgb(palette.text_muted)).child(props.card.kind))
+        .children(props.state.map(|(tone, label)| badge(label, tone)));
+    let label_row = row(theme::FLOW_NODE_LABEL_ROW_PX, theme::FLOW_NODE_LABEL_TEXT_PX)
+        .child(div().truncate().child(SharedString::from(props.card.label.clone())));
+    let meta_row = (!meta.is_empty()).then(|| {
+        row(theme::FLOW_NODE_META_ROW_PX, theme::FLOW_NODE_META_TEXT_PX).child(
+            div().truncate().text_color(rgb(palette.text_muted)).child(SharedString::from(meta)),
+        )
+    });
     div()
         .debug_selector(move || selector.to_string())
         .absolute()
@@ -31,15 +47,14 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
         .h(px(props.rect.height))
         .flex()
         .flex_col()
-        .gap(px(theme::CANVAS_CARD_GAP_PX))
+        .gap(px(theme::CANVAS_CARD_GAP_PX * scale))
         .overflow_hidden()
-        .p(px(theme::CANVAS_CARD_PADDING_PX))
-        .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
+        .p(px(theme::CANVAS_CARD_PADDING_PX * scale))
+        .rounded(px(theme::CANVAS_CARD_RADIUS_PX * scale))
         .border_1()
         .border_color(rgb(if props.selected { palette.accent } else { palette.border }))
         .bg(rgb(palette.surface_raised))
-        .child(meta_text(props.card.kind))
-        .child(div().truncate().text_sm().child(SharedString::from(props.card.label.clone())))
-        .children((!meta.is_empty()).then(|| meta_text(SharedString::from(meta))))
-        .children(props.state.map(|(tone, label)| badge(label, tone)))
+        .child(kind_row)
+        .child(label_row)
+        .children(meta_row)
 }

@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, action_click, button, control_button, skeleton_line,
-    stroke,
+    ActionHandler, ButtonKind, IconName, action_click, arrowhead, button, control_button,
+    skeleton_line, stroke,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -17,9 +17,10 @@ use crate::element_ids::{
     NODE_CANVAS_STATE_SELECTOR,
 };
 use crate::model::{
-    AnalysisState, CULL_MARGIN_PX, CanvasBounds, ConstellationSession, DetailLevel,
-    FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport, dashed,
-    edge_route, label_point, merged_segments, minimap_frame, visible_indices,
+    AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
+    DetailLevel, FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport,
+    dashed, edge_route, label_point, merged_segments, minimap_frame, place_labels,
+    rounded_polyline, visible_indices,
 };
 use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
 use crate::theme;
@@ -73,7 +74,11 @@ fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
     )
 }
 
-fn edge_layer(segments: Vec<(Point2, Point2)>, bounds: &CanvasBounds) -> impl IntoElement + use<> {
+fn edge_layer(
+    segments: Vec<(Point2, Point2)>,
+    arrows: Vec<(Point2, Point2)>,
+    bounds: &CanvasBounds,
+) -> impl IntoElement + use<> {
     let cell = bounds.clone();
     let color = Hsla::from(rgb(theme::palette().text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
     canvas(
@@ -94,6 +99,16 @@ fn edge_layer(segments: Vec<(Point2, Point2)>, bounds: &CanvasBounds) -> impl In
                 if let Some(path) =
                     stroke((a.0 + ox, a.1 + oy), (b.0 + ox, b.1 + oy), theme::CANVAS_EDGE_WIDTH_PX)
                 {
+                    window.paint_path(path, color);
+                }
+            }
+            for (tail, tip) in &arrows {
+                if let Some(path) = arrowhead(
+                    (tip.0 + ox, tip.1 + oy),
+                    (tail.0 + ox, tail.1 + oy),
+                    theme::CANVAS_ARROW_LENGTH_PX,
+                    theme::CANVAS_ARROW_HALF_WIDTH_PX,
+                ) {
                     window.paint_path(path, color);
                 }
             }
@@ -151,11 +166,15 @@ fn minimap_layer(
     let content = scene.bounds?;
     let frame = minimap_frame(canvas_size);
     let map = Minimap::new(content, (frame.width, frame.height))?;
-    let nodes: Vec<Rect> = scene
-        .frames
-        .iter()
-        .map(|frame| {
-            let mark = map.rect(&frame.rect);
+    let marked: Vec<&Rect> = if scene.frames.is_empty() {
+        scene.nodes.iter().collect()
+    } else {
+        scene.frames.iter().map(|frame| &frame.rect).collect()
+    };
+    let nodes: Vec<Rect> = marked
+        .into_iter()
+        .map(|rect| {
+            let mark = map.rect(rect);
             Rect::new(
                 mark.x,
                 mark.y,
@@ -164,8 +183,7 @@ fn minimap_layer(
             )
         })
         .collect();
-    let framed =
-        map.rect(&Rect::new(-viewport.pan.0, -viewport.pan.1, viewport.size.0, viewport.size.1));
+    let framed = map.rect(&viewport.visible_world(0.0));
     let view = Rect::new(
         framed.x,
         framed.y,
@@ -293,8 +311,26 @@ pub fn canvas_layers(
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut solid = Vec::new();
     let mut segments = Vec::new();
+    let mut arrows = Vec::new();
+    let mut routed: Vec<(Vec<Point2>, &'static str)> = Vec::new();
     let mut labels = Vec::new();
-    for edge in &scene.edges {
+    for (index, edge) in scene.edges.iter().enumerate() {
+        if let Some(route) = scene.route(index) {
+            let screen: Vec<Point2> =
+                route.iter().map(|point| viewport.to_screen(*point)).collect();
+            let smooth = rounded_polyline(&screen, CORNER_RADIUS_PX * viewport.scale);
+            segments.extend(smooth.windows(2).filter_map(|pair| match pair {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            }));
+            if let [.., tail, tip] = smooth.as_slice() {
+                arrows.push((*tail, *tip));
+            }
+            if let (Some(label), true) = (edge.label, labelled) {
+                routed.push((screen, label));
+            }
+            continue;
+        }
         let (Some(from), Some(to)) = (scene.rect_of(edge.from), scene.rect_of(edge.to)) else {
             continue;
         };
@@ -316,6 +352,21 @@ pub fn canvas_layers(
             labels.push(edge_label(label, at));
         }
     }
+    let obstacles: Vec<Rect> = scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
+    let widths: Vec<(&[Point2], f32)> = routed
+        .iter()
+        .map(|(route, label)| {
+            (
+                route.as_slice(),
+                label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
+                    + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX,
+            )
+        })
+        .collect();
+    let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX);
+    labels.extend(
+        routed.iter().zip(placements).filter_map(|((_, label), at)| Some(edge_label(label, at?))),
+    );
     segments.extend(
         merged_segments(solid)
             .into_iter()
@@ -325,7 +376,7 @@ pub fn canvas_layers(
         .absolute()
         .size_full()
         .overflow_hidden()
-        .child(edge_layer(segments, bounds))
+        .child(edge_layer(segments, arrows, bounds))
         .children(titles)
         .children(labels)
         .children(cards)

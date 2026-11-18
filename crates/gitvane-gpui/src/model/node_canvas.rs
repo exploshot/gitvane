@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 pub const DRAG_THRESHOLD_PX: f32 = 4.0;
 pub const FIT_PADDING_PX: f32 = 48.0;
+pub const FIT_MIN_SCALE: f32 = 0.4;
 pub const CLAMP_VISIBLE_PX: f32 = 96.0;
 pub const CULL_MARGIN_PX: f32 = 480.0;
 pub const WHEEL_ZOOM_STEP_PX: f32 = 80.0;
@@ -11,6 +12,8 @@ pub const MINIMAP_WIDTH_PX: f32 = 200.0;
 pub const MINIMAP_HEIGHT_PX: f32 = 140.0;
 pub const MINIMAP_MARGIN_PX: f32 = 16.0;
 pub const MINIMAP_MIN_MARK_PX: f32 = 3.0;
+pub const MINIMAP_FIT_RESERVE_PX: Point2 =
+    (0.0, MINIMAP_HEIGHT_PX + MINIMAP_MARGIN_PX - FIT_PADDING_PX);
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
 
 const HALF: f32 = 0.5;
@@ -83,24 +86,30 @@ impl Rect {
 pub struct Viewport {
     pub pan: Point2,
     pub size: Point2,
+    pub scale: f32,
 }
 
 impl Viewport {
     pub const fn new(size: Point2) -> Self {
-        Self { pan: (0.0, 0.0), size }
+        Self { pan: (0.0, 0.0), size, scale: 1.0 }
     }
 
     pub fn to_screen(&self, (x, y): Point2) -> Point2 {
-        (x + self.pan.0, y + self.pan.1)
+        (x * self.scale + self.pan.0, y * self.scale + self.pan.1)
+    }
+
+    pub fn screen_rect(&self, rect: &Rect) -> Rect {
+        let (x, y) = self.to_screen((rect.x, rect.y));
+        Rect::new(x, y, rect.width * self.scale, rect.height * self.scale)
     }
 
     pub fn to_world(&self, (x, y): Point2) -> Point2 {
-        (x - self.pan.0, y - self.pan.1)
+        ((x - self.pan.0) / self.scale, (y - self.pan.1) / self.scale)
     }
 
     pub fn visible_world(&self, margin: f32) -> Rect {
         let (x, y) = self.to_world((0.0, 0.0));
-        Rect::new(x, y, self.size.0, self.size.1).inflated(margin)
+        Rect::new(x, y, self.size.0 / self.scale, self.size.1 / self.scale).inflated(margin)
     }
 
     pub fn pan_by(&mut self, dx: f32, dy: f32) {
@@ -108,13 +117,18 @@ impl Viewport {
     }
 
     pub fn keep_under(&mut self, screen: Point2, world: Point2) {
-        self.pan = (screen.0 - world.0, screen.1 - world.1);
+        self.pan = (screen.0 - world.0 * self.scale, screen.1 - world.1 * self.scale);
     }
 
     pub fn clamp(&mut self, content: Rect) {
         self.pan = (
-            clamp_axis(self.pan.0, content.x, content.width, self.size.0),
-            clamp_axis(self.pan.1, content.y, content.height, self.size.1),
+            clamp_axis(self.pan.0, content.x * self.scale, content.width * self.scale, self.size.0),
+            clamp_axis(
+                self.pan.1,
+                content.y * self.scale,
+                content.height * self.scale,
+                self.size.1,
+            ),
         );
     }
 
@@ -122,6 +136,25 @@ impl Viewport {
         self.pan = (
             fit_axis(content.x, content.width, self.size.0),
             fit_axis(content.y, content.height, self.size.1),
+        );
+    }
+
+    pub fn fit_scaled(&mut self, content: Rect, reserve: Point2) {
+        if !content.has_extent() {
+            return;
+        }
+        let available = (
+            self.size.0 - FIT_PADDING_PX * 2.0 - reserve.0,
+            self.size.1 - FIT_PADDING_PX * 2.0 - reserve.1,
+        );
+        self.scale = (available.0 / content.width)
+            .min(available.1 / content.height)
+            .clamp(FIT_MIN_SCALE, 1.0);
+        self.pan = (
+            FIT_PADDING_PX + (available.0 - content.width * self.scale).max(0.0) * HALF
+                - content.x * self.scale,
+            FIT_PADDING_PX + (available.1 - content.height * self.scale).max(0.0) * HALF
+                - content.y * self.scale,
         );
     }
 
@@ -314,6 +347,7 @@ pub struct Scene {
     pub edges: Vec<SceneEdge>,
     pub frames: Vec<SceneFrame>,
     pub bounds: Option<Rect>,
+    routes: Vec<Option<Vec<Point2>>>,
     slots: HashMap<usize, usize>,
 }
 
@@ -330,7 +364,16 @@ impl Scene {
             .copied()
             .reduce(|a, b| a.union(&b));
         let slots = ids.iter().enumerate().map(|(slot, id)| (*id, slot)).collect();
-        Self { ids, nodes, edges, frames, bounds, slots }
+        Self { ids, nodes, edges, frames, bounds, routes: Vec::new(), slots }
+    }
+
+    pub fn with_routes(mut self, routes: Vec<Option<Vec<Point2>>>) -> Self {
+        self.routes = routes;
+        self
+    }
+
+    pub fn route(&self, edge: usize) -> Option<&[Point2]> {
+        self.routes.get(edge)?.as_deref()
     }
 
     pub fn rect_of(&self, id: usize) -> Option<&Rect> {

@@ -6,8 +6,8 @@ use gpui::{AnyElement, Div, FocusHandle, div, rgb};
 use crate::atoms::BadgeTone;
 use crate::element_ids::FLOW_DESIGNER_SELECTOR;
 use crate::model::{
-    CULL_MARGIN_PX, CanvasBounds, FlowCanvasSession, FlowLibraryModel, RunFilter, flow_scene,
-    node_state_label, node_state_tone, step_cards, visible_indices,
+    CULL_MARGIN_PX, CanvasBounds, FlowCanvasSession, FlowLibraryModel, RunFilter, node_state_label,
+    node_state_tone, step_cards, visible_indices,
 };
 use crate::molecules::{FlowNodeCard, flow_node_card};
 use crate::organisms::{CanvasHandler, canvas_frame, canvas_layers};
@@ -26,7 +26,7 @@ pub fn flow_designer(
     record: &FlowRecord,
     model: &FlowLibraryModel,
 ) -> Div {
-    let scene = flow_scene(&record.draft);
+    let scene = props.session.scene();
     let steps = step_cards(record);
     let viewport = props.session.viewport();
     let states: HashMap<&str, (BadgeTone, &'static str)> = model
@@ -43,19 +43,20 @@ pub fn flow_designer(
         .into_iter()
         .filter_map(|slot| {
             let card = steps.get(slot)?;
-            let rect = scene.nodes.get(slot)?.translated(viewport.pan);
+            let rect = viewport.screen_rect(scene.nodes.get(slot)?);
             Some(
                 flow_node_card(&FlowNodeCard {
                     card,
                     rect,
                     selected: model.step() == Some(card.id.as_str()),
                     state: states.get(card.id.as_str()).copied(),
+                    scale: viewport.scale,
                 })
                 .into_any_element(),
             )
         })
         .collect();
-    let body = canvas_layers(viewport, &scene, true, cards, props.bounds, props.on_canvas);
+    let body = canvas_layers(viewport, scene, true, cards, props.bounds, props.on_canvas);
     div()
         .debug_selector(|| FLOW_DESIGNER_SELECTOR.to_owned())
         .flex()

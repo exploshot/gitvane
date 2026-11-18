@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div, px};
+use gpui::{AnyElement, Div, px};
 
 use crate::atoms::{ActionHandler, SurfaceVariant, action_click, surface};
 use crate::copy;

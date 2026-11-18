@@ -16,7 +16,7 @@ pub const MINIMAP_FIT_RESERVE_PX: Point2 =
     (0.0, MINIMAP_HEIGHT_PX + MINIMAP_MARGIN_PX - FIT_PADDING_PX);
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
 
-pub(crate) const HALF: f32 = 0.5;
+pub const HALF: f32 = 0.5;
 
 pub type Point2 = (f32, f32);
 pub type Dash = (f32, f32);

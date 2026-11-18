@@ -26,8 +26,6 @@ use crate::theme;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-const HALF: f32 = 0.5;
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
     Wheel { delta_y: f32, at: Point2 },

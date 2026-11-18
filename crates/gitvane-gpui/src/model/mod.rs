@@ -184,9 +184,7 @@ pub use file_tree::DetailRow;
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, port_rect, step_node,
 };
-pub use flow_edits::{
-    FLOW_NODE_KINDS, FlowStepper, HALF, StepperState, flow_kind_label, stepper_state,
-};
+pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label, flow_state_name,
     flow_version_label,
@@ -284,10 +282,9 @@ pub use multiplan_panel::{
     MultiplanOptionView, MultiplanPanelInput, MultiplanPanelView, MultiplanQuestionView,
     QuestionAction,
 };
-pub(crate) use node_canvas::HALF;
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_FIT_RESERVE_PX, MINIMAP_MIN_MARK_PX, Minimap,
-    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, hit_test, minimap_frame,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_FIT_RESERVE_PX, MINIMAP_MIN_MARK_PX,
+    Minimap, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, hit_test, minimap_frame,
     route_bounds, step_target, visible_indices,
 };
 pub use operations::{

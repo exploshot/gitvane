@@ -84,6 +84,7 @@ mod summary;
 mod tab_drag;
 mod tab_model;
 pub mod times;
+mod tooltip;
 mod working_tree;
 mod worktree_health;
 
@@ -335,6 +336,7 @@ pub use stash_preview::{StashPart, StashPreview};
 pub use summary::SummaryTabView;
 pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabModel};
+pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{
     ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
     WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,

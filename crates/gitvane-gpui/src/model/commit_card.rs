@@ -135,6 +135,7 @@ pub struct CommitCard {
     pinned: bool,
     epoch: u64,
     cursor: Option<String>,
+    hovering: Option<String>,
     copied: bool,
     pointer: Point<Pixels>,
     anchor: Point<Pixels>,
@@ -174,6 +175,10 @@ impl CommitCard {
     }
 
     pub fn hover(&mut self, sha: &str, entered: bool) -> Option<CardTimer> {
+        if entered && self.hovering.as_deref() == Some(sha) {
+            return None;
+        }
+        self.hovering = entered.then(|| sha.to_owned());
         self.epoch += 1;
         let open = self.open.as_deref() == Some(sha);
         if entered && open || !entered && (!open || self.pinned) {
@@ -226,6 +231,7 @@ impl CommitCard {
 
     pub fn dismiss(&mut self) -> bool {
         let was_open = self.open.take().is_some();
+        self.hovering = None;
         self.epoch += 1;
         self.pinned = false;
         self.copied = false;

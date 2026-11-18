@@ -60,6 +60,15 @@ pub fn surface(variant: SurfaceVariant) -> Div {
     }
 }
 
+pub fn opaque_surface(variant: SurfaceVariant) -> Div {
+    let palette = theme::palette();
+    match variant {
+        SurfaceVariant::Island => surface(variant)
+            .bg(rgb(theme::composite(palette.background, palette.island_background))),
+        SurfaceVariant::Standard | SurfaceVariant::Menu => surface(variant),
+    }
+}
+
 pub fn toolbar_divider() -> Div {
     div()
         .flex_none()

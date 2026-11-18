@@ -31,8 +31,10 @@ impl RepositoryView {
         origin: IssueCardOrigin,
         cx: &mut Context<Self>,
     ) {
-        self.card.dismiss();
-        self.pill_card.dismiss();
+        if matches!(origin, IssueCardOrigin::Click) {
+            self.card.dismiss();
+            self.pill_card.dismiss();
+        }
         self.pill_card.track_pointer(pointer);
         let hover_epoch = self.pill_card.epoch();
         let key = key.to_owned();
@@ -121,6 +123,9 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        if entered {
+            self.card.dismiss();
+        }
         let Some(timer) = self.pill_card.hover(key, entered) else {
             return;
         };
@@ -143,6 +148,18 @@ impl RepositoryView {
             });
         })
         .detach();
+    }
+
+    pub(super) fn release_issue_card(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.pill_card.pinned() {
+            return;
+        }
+        match self.pill_card.open().map(str::to_owned) {
+            Some(key) => self.hover_issue_pill(&key, false, pointer, cx),
+            None => {
+                self.pill_card.dismiss();
+            }
+        }
     }
 
     pub(super) fn dismiss_issue_card(&mut self) -> bool {

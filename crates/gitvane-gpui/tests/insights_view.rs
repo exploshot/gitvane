@@ -10,10 +10,11 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     INSIGHTS_BAR_SELECTOR, INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR,
     INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_CHURN_SELECTOR, INSIGHTS_FROM_ID,
-    INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG, INSIGHTS_NOTICE_SELECTOR,
-    INSIGHTS_PANEL_SELECTOR, INSIGHTS_THROUGH_ID, INSIGHTS_VOLUME_BARS_SELECTOR,
-    INSIGHTS_VOLUME_SELECTOR, REPOSITORY_SUBVIEW_ID, insights_bar_selector,
-    insights_calendar_column_selector, insights_group_selector, insights_range_selector,
+    INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG, INSIGHTS_LARGEST_SELECTOR,
+    INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_THROUGH_ID,
+    INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR, REPOSITORY_SUBVIEW_ID,
+    insights_bar_selector, insights_calendar_column_selector, insights_group_selector,
+    insights_range_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;

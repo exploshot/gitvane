@@ -110,6 +110,12 @@ pub(super) fn ci_pill(label: String) -> PillView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestHead {
+    pub branch: String,
+    pub oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestRowView {
     pub key: String,
     pub connection_id: String,
@@ -124,6 +130,7 @@ pub struct PullRequestRowView {
     pub account_unavailable: bool,
     pub updated: Option<String>,
     pub web_url: Option<String>,
+    pub head: Option<PullRequestHead>,
     pub detail: PullRequestRowDetail,
 }
 
@@ -226,6 +233,7 @@ fn row_view(
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url,
+        head: None,
         detail: PullRequestRowDetail::default(),
     }
 }

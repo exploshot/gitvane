@@ -422,8 +422,8 @@ impl RepositoryData {
         if let Some(branch) =
             by_full_name(REMOTE_ID_PREFIX, |branch| matches!(branch.kind, RefKind::RemoteBranch))
         {
-            let ref_view = view(&branch.full_name);
-            return Some(ContextTarget::Remote(branch, ref_view));
+            let context = BranchContext::inspecting(None, view(&branch.full_name));
+            return Some(ContextTarget::Remote(branch, context));
         }
         if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
             return Some(ContextTarget::Tag(name.to_owned()));

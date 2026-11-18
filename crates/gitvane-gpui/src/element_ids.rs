@@ -1421,6 +1421,7 @@ pub const CONTEXT_SLUG_UNSOLO_REF: &str = "unsolo-ref";
 pub const CONTEXT_SLUG_APPLY_PATCH: &str = "apply-patch";
 pub const CONTEXT_SLUG_PASTE_PATCH: &str = "paste-patch";
 pub const CONTEXT_SLUG_START_PULL_REQUEST: &str = "start-pull-request";
+pub const CONTEXT_SLUG_VIEW_PULL_REQUEST: &str = "view-pull-request";
 pub const CONTEXT_SLUG_CREATE_PATCH: &str = "create-patch";
 pub const CONTEXT_SLUG_COPY_PATH: &str = "copy-path";
 pub const CONTEXT_SLUG_OPEN_DEFAULT: &str = "open-default";

@@ -14,6 +14,7 @@ pub const MENU_COMPARE_WORKDIR: &str = "Compare commit against working directory
 pub const MENU_APPLY_PATCH: &str = "Apply patch";
 pub const MENU_PASTE_PATCH: &str = "Paste patch";
 pub const MENU_START_PULL_REQUEST: &str = "Start a pull request";
+pub const MENU_VIEW_PULL_REQUEST: &str = "View pull request";
 pub const MENU_CREATE_PATCH: &str = "Create patch from commit (copy)";
 pub const MENU_CHECKOUT: &str = "Checkout";
 pub const MENU_CHECKOUT_COMMIT: &str = "Checkout this commit (detached HEAD)";
@@ -84,6 +85,7 @@ pub const PINNED_REF_SAVE_FAILED: &str = "Could not save the pinned graph refere
 pub const MENU_REASON_NO_UPSTREAM: &str = "Needs an upstream branch";
 pub const MENU_REASON_SUBMODULES_LOADING: &str = "The repository is still loading";
 pub const MENU_REASON_WORKTREES_OPEN: &str = "Worktrees are already open";
+pub const MENU_REASON_PULL_REQUESTS_UNAVAILABLE: &str = "Pull requests are not loaded";
 pub const MENU_REASON_NO_REMOTE_BRANCH: &str = "Needs a remote branch on this commit";
 pub const MENU_REASON_MERGE_IN_RANGE: &str =
     "A merge commit lies between here and the current branch";

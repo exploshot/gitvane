@@ -13,7 +13,7 @@ use shared_errors::Error;
 use shared_types::{DeleteRemoteBranchRequest, DiffTarget};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
-use super::{DiffSlot, RepositoryState, RepositoryView};
+use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{
     edited_text, pasted_text, placeholder_field, search_field, text_input, typed_query,
 };
@@ -22,9 +22,10 @@ use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::track;
 use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
-    CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
-    Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, apply_patch_plan,
-    is_browsable, items as context_items, push_warning_lines, short_oid,
+    BranchContext, CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu,
+    ContextTarget, Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab,
+    TipCommit, apply_patch_plan, is_browsable, items as context_items, push_warning_lines,
+    short_oid,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -62,11 +63,51 @@ impl RepositoryView {
             _ => None,
         }
         .ok_or(copy::REFUSAL_TARGET_CHANGED);
+        let target = target.map(|target| self.with_tip(target));
         let opened = target.is_ok();
         self.open_context_menu(target, position, cx);
         if opened {
-            self.inspect_rebase_target(cx);
+            self.inspect_ref_target(cx);
+            self.sync_context_review(cx);
         }
+    }
+
+    fn with_tip(&self, target: ContextTarget) -> ContextTarget {
+        match target {
+            ContextTarget::Branch(branch, context) => {
+                let tip = self.tip_commit(&branch.target_sha);
+                ContextTarget::Branch(branch, context.with_tip(tip))
+            }
+            ContextTarget::Remote(branch, context) => {
+                let tip = self.tip_commit(&branch.target_sha);
+                ContextTarget::Remote(branch, context.with_tip(tip))
+            }
+            other => other,
+        }
+    }
+
+    fn tip_commit(&self, sha: &str) -> Option<TipCommit> {
+        self.graph.detail(sha).map(|(node, _)| TipCommit {
+            parent_labels: (1..)
+                .zip(&node.parents)
+                .map(|(number, parent)| self.parent_choice(number, parent))
+                .collect(),
+            summary: node.summary.clone(),
+            body: node.body.clone(),
+            inspection: Inspection::Inspecting,
+        })
+    }
+
+    pub(super) fn sync_context_review(&mut self, cx: &mut Context<Self>) {
+        let Some((head, oid)) = self.context.review_query() else {
+            return;
+        };
+        if self.repository_pull_requests.body().is_none()
+            && !self.repository_pull_requests.is_loading()
+        {
+            self.load_repository_pull_requests(false, cx);
+        }
+        self.context.resolve_review(self.repository_pull_requests.review_for(&head, &oid));
     }
 
     pub(super) fn open_header_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -124,7 +165,21 @@ impl RepositoryView {
         );
     }
 
-    pub(super) fn inspect_rebase_target(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn inspect_ref_target(&mut self, cx: &mut Context<Self>) {
+        let tip_oid = match self.context.target() {
+            Some(
+                ContextTarget::Branch(branch, BranchContext { tip: Some(_), .. })
+                | ContextTarget::Remote(branch, BranchContext { tip: Some(_), .. }),
+            ) => Some(branch.target_sha.clone()),
+            _ => None,
+        };
+        if let Some(oid) = tip_oid {
+            self.inspect_commit_target(oid, cx);
+        }
+        self.inspect_rebase_target(cx);
+    }
+
+    fn inspect_rebase_target(&mut self, cx: &mut Context<Self>) {
         let (Some(ContextTarget::Branch(branch, _)), Some(head)) =
             (self.context.target(), self.context_head())
         else {
@@ -550,6 +605,7 @@ impl RepositoryView {
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
             ContextEffect::DeleteRemoteBranch(request) => self.delete_remote_branch(request, cx),
             ContextEffect::ApplyPatch => self.apply_patch_file(cx),
+            ContextEffect::OpenReview(target) => cx.emit(RepositoryEvent::OpenReview(target)),
             ContextEffect::StartPullRequest { remote_ref_name, expected_oid } => {
                 self.start_pull_request(remote_ref_name, expected_oid, cx)
             }

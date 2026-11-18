@@ -18,7 +18,7 @@ use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
     GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout, WorktreeRowView,
-    pass_through, short_oid,
+    pass_through, short_oid, tracker_index,
 };
 use crate::theme;
 
@@ -301,11 +301,12 @@ impl GraphModel {
 
     pub fn set_refs(&mut self, branches: &[BranchRef]) -> ViewReconcile {
         self.refs.clear();
+        let trackers = tracker_index(branches);
         for branch in branches {
             self.refs
                 .entry(branch.target_sha.clone())
                 .or_default()
-                .push(GraphRefView::of(branch, branches));
+                .push(GraphRefView::of(branch, &trackers));
         }
         self.match_count.take();
         self.reconcile(branches)

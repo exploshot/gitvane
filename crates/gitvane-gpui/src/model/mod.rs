@@ -322,7 +322,6 @@ pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
-pub(crate) use repository::branch_tracking;
 pub use repository::{
     BranchDrag, DropPlan, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup,
     RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData, RepositorySubview,
@@ -331,6 +330,7 @@ pub use repository::{
     remote_branch_row_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
     unavailable_reason, watch_start_effect,
 };
+pub(crate) use repository::{TrackerIndex, branch_tracking, tracker_index};
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,

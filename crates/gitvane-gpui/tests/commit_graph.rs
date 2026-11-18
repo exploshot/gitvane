@@ -1343,8 +1343,10 @@ fn ref_tones_follow_kind_head_and_upstream() {
 }
 #[test]
 fn the_head_chip_label_is_prefixed_and_other_labels_are_not() {
-    let head = GraphRefView::of(&ref_of("main", RefKind::LocalBranch, true, true, 0), &[]);
-    let other = GraphRefView::of(&ref_of("dev", RefKind::LocalBranch, false, true, 0), &[]);
+    let head =
+        GraphRefView::of(&ref_of("main", RefKind::LocalBranch, true, true, 0), &Default::default());
+    let other =
+        GraphRefView::of(&ref_of("dev", RefKind::LocalBranch, false, true, 0), &Default::default());
     assert_eq!(head.label(), copy::head_ref("main"));
     assert_eq!(other.label(), "dev");
 }

@@ -797,25 +797,21 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn provider_issues(
+    pub fn provider_issue_page(
         &self,
-        path: PathBuf,
+        repository: ProviderRepository,
         cursor: Option<String>,
-    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderIssuePage)>> {
+    ) -> RuntimeFuture<ProviderIssuePage> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let Some(repository) = resolve_linked_repository(&environment, path).await? else {
-                return Ok(None);
-            };
-            let page = list_provider_issues_impl(
+            list_provider_issues_impl(
                 environment.provider().as_ref(),
-                repository.clone(),
+                repository,
                 cursor,
                 ProviderIssueState::Open,
             )
-            .await?;
-            Ok(Some((repository, page)))
+            .await
         })
     }
 

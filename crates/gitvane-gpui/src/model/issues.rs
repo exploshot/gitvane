@@ -3,16 +3,17 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use gitvane_core::issue_intake::{
-    IssueCursor, IssueListing, IssueScope, PROVIDER_ISSUE_PREFIX, WORK_BRANCH_PREFIX, key_prefix,
-    work_branch_name,
+    IssueCursor, IssueListing, IssueScope, PROVIDER_ISSUE_PREFIX, SourceFailure,
+    SourceFailureReason, WORK_BRANCH_PREFIX, key_prefix, work_branch_name,
 };
 use shared_errors::Result;
 use shared_types::provider::{
     ProviderIssue, ProviderIssuePage, ProviderKind, ProviderRepository, ProviderRequestState,
 };
 use shared_types::{
-    BranchCreateRequest, JiraTransition, TrackerAssignee, TrackerField, TrackerIssueListFailure,
-    TrackerIssuePreview, TrackerProject, TrackerSource, TrackerStateCategory,
+    BranchCreateRequest, JiraTransition, TrackerAssignee, TrackerConnection, TrackerField,
+    TrackerIssueListFailure, TrackerIssuePreview, TrackerProject, TrackerSource,
+    TrackerStateCategory,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -233,7 +234,8 @@ pub enum IssuesBody {
     Loading,
     Withheld,
     Notice(&'static str),
-    NoResults,
+    NoIssues,
+    Filtered(usize),
     Unconnected,
     Rows(Vec<IssueEntry>),
     Unlinked(Vec<IssueRow>),
@@ -368,8 +370,24 @@ fn failure_line(failure: &TrackerIssueListFailure) -> String {
     }
 }
 
-pub fn failure_detail(failures: &[TrackerIssueListFailure]) -> Option<String> {
-    let lines: BTreeSet<String> = failures.iter().map(failure_line).collect();
+fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection]) -> String {
+    let source = connections
+        .iter()
+        .find(|connection| connection.connection_id == failure.connection_id)
+        .map_or(failure.connection_id.as_str(), |connection| connection.label.as_str());
+    let reason = match &failure.reason {
+        SourceFailureReason::Tracker(reason) => failure_line(reason),
+        SourceFailureReason::Read(cause) => copy::issues_failure_read(cause),
+    };
+    copy::issues_failure_source(source, &reason)
+}
+
+pub fn failure_detail(
+    failures: &[SourceFailure],
+    connections: &[TrackerConnection],
+) -> Option<String> {
+    let lines: BTreeSet<String> =
+        failures.iter().map(|failure| source_failure_line(failure, connections)).collect();
     (!lines.is_empty())
         .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
@@ -579,6 +597,25 @@ impl IssuesModel {
         (self.provider_loads.begin(), cursor)
     }
 
+    pub fn provider_repository(&self) -> Option<ProviderRepository> {
+        match &self.provider {
+            ProviderListing::Linked(linked) => Some(linked.repository.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn apply_provider_cancelled(&mut self, generation: u64) {
+        if self.provider_loads.admits(generation) {
+            self.provider_busy = false;
+        }
+    }
+
+    pub fn apply_cancelled(&mut self, generation: u64) {
+        if self.loads.admits(generation) {
+            self.status = LoadStatus::Idle;
+        }
+    }
+
     pub fn apply_provider_failed(&mut self, generation: u64) -> bool {
         let admitted = self.provider_loads.admits(generation);
         if admitted {
@@ -729,12 +766,29 @@ impl IssuesModel {
         if self.provider_pending() { IssuesBody::Loading } else { IssuesBody::Withheld }
     }
 
+    fn loaded_total(&self) -> usize {
+        let tracker = self
+            .listing
+            .iter()
+            .filter(|_| self.tracker_shown())
+            .map(|listing| listing.issues.len())
+            .sum::<usize>();
+        tracker + self.provider_entries().len()
+    }
+
+    fn empty(&self) -> IssuesBody {
+        match self.loaded_total() {
+            0 => IssuesBody::NoIssues,
+            total => IssuesBody::Filtered(total),
+        }
+    }
+
     fn unconnected(&self) -> IssuesBody {
         if !self.wants_provider() {
             return IssuesBody::Unconnected;
         }
         match &self.provider {
-            ProviderListing::Linked(_) => IssuesBody::NoResults,
+            ProviderListing::Linked(_) => self.empty(),
             _ if self.provider_failed => IssuesBody::Notice(copy::ISSUES_PROVIDER_UNAVAILABLE),
             _ => IssuesBody::Unconnected,
         }
@@ -771,7 +825,7 @@ impl IssuesModel {
         }
         let visible = self.tagged();
         if visible.is_empty() {
-            return if self.unsettled() { self.withheld() } else { IssuesBody::NoResults };
+            return if self.unsettled() { self.withheld() } else { self.empty() };
         }
         IssuesBody::Rows(
             visible

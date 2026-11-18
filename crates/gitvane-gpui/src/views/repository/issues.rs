@@ -8,6 +8,8 @@ use gpui::{
     App, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
     Stateful, Window, div,
 };
+use shared_errors::Error;
+use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
 
@@ -18,7 +20,7 @@ use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
 };
-use crate::jobs::retry_superseded;
+use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable};
 use crate::organisms::{
@@ -200,35 +202,85 @@ impl RepositoryView {
         cursor: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let appended = cursor.is_some();
+        match (cursor, self.issues.provider_repository()) {
+            (Some(cursor), Some(repository)) => {
+                self.read_provider_page(generation, repository, Some(cursor), cx);
+            }
+            _ => self.resolve_provider(generation, cx),
+        }
+    }
+
+    fn resolve_provider(&mut self, generation: u64, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
+        let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
+        self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some(repository)) => {
+                    view.read_provider_page(generation, repository, None, cx);
+                }
+                Ok(None) => {
+                    view.issues.apply_provider(generation, None, false);
+                }
+                Err(error) => {
+                    view.provider_read_failed(generation, copy::PROVIDER_LINK_FAILURE, &error, cx);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn read_provider_page(
+        &mut self,
+        generation: u64,
+        repository: ProviderRepository,
+        cursor: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let appended = cursor.is_some();
+        let runtime = self.runtime.clone();
+        let source = repository.clone();
         let reading =
-            retry_superseded(move || runtime.provider_issues(path.clone(), cursor.clone()));
+            retry_superseded(move || runtime.provider_issue_page(source.clone(), cursor.clone()));
         self.spawn_tracked(
             copy::JOB_LOADING_PROVIDER_ISSUES,
             reading,
             cx,
             move |view, outcome, cx| {
                 match outcome {
-                    Ok(batch) => {
-                        if view.issues.apply_provider(generation, batch, appended) {
+                    Ok(page) => {
+                        if view.issues.apply_provider(
+                            generation,
+                            Some((repository, page)),
+                            appended,
+                        ) {
                             view.continue_provider_issues(cx);
                         }
                     }
-                    Err(error) => {
-                        if view.issues.apply_provider_failed(generation) {
-                            view.report_operation_error(
-                                copy::ISSUES_PROVIDER_LOAD_FAILED,
-                                &error,
-                                cx,
-                            );
-                        }
-                    }
+                    Err(error) => view.provider_read_failed(
+                        generation,
+                        copy::ISSUES_PROVIDER_LOAD_FAILED,
+                        &error,
+                        cx,
+                    ),
                 }
                 cx.notify();
             },
         );
+    }
+
+    fn provider_read_failed(
+        &mut self,
+        generation: u64,
+        summary: &'static str,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        if is_cancelled(error) {
+            self.issues.apply_provider_cancelled(generation);
+        } else if self.issues.apply_provider_failed(generation) {
+            self.report_operation_error(summary, error, cx);
+        }
     }
 
     fn continue_provider_issues(&mut self, cx: &mut Context<Self>) {
@@ -249,6 +301,7 @@ impl RepositoryView {
         self.spawn_tracked(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(listing) => view.apply_issues(generation, listing, appended, cx),
+                Err(error) if is_cancelled(&error) => view.issues.apply_cancelled(generation),
                 Err(error) => {
                     if view.issues.apply_failed(generation) {
                         view.report_operation_error(copy::ISSUES_LOAD_FAILED, &error, cx);
@@ -267,7 +320,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let stale = listing.stale;
-        let detail = failure_detail(&listing.failures);
+        let detail = failure_detail(&listing.failures, &listing.connections);
         if !self.issues.apply(generation, listing, appended) {
             return;
         }

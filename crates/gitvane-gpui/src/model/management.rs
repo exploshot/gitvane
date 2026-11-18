@@ -86,7 +86,12 @@ impl ManagementTab {
             Self::Worktrees => {
                 (WORKTREE_FIELDS, None, copy::WORKTREE_ADD, ManagementAction::AddWorktree)
             }
-            Self::Stashes => (STASH_FIELDS, None, copy::STASH_SAVE, ManagementAction::SaveStash),
+            Self::Stashes => (
+                STASH_FIELDS,
+                Some(copy::STASH_INCLUDE_UNTRACKED),
+                copy::STASH_SAVE,
+                ManagementAction::SaveStash,
+            ),
             Self::Remotes => (REMOTE_FIELDS, None, copy::REMOTE_ADD, ManagementAction::AddRemote),
             Self::Subtrees => (
                 SUBTREE_FIELDS,
@@ -1211,7 +1216,7 @@ impl ManagementModel {
             operation: MutationOperation::SaveStash {
                 request: StashSaveRequest {
                     message: (!message.is_empty()).then(|| message.to_owned()),
-                    include_untracked: false,
+                    include_untracked: self.squash,
                     keep_index: false,
                 },
             },

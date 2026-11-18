@@ -57,21 +57,22 @@ use crate::model::{
     DetailModel, DiffEffect, DiffLayout, DiffModel, DiffPane, DiffStatus, DiscardTarget,
     FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover, GraphInsights, GraphModel,
     GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
-    HistoryReorder, HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode,
-    IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewAction,
-    LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel, ManagementTab, MenuAction,
-    MenuChoice, MenuHighlight, OperationAction, OperationsModel, OwnershipGapsModel, PageEffect,
-    PageRequest, PaletteStep, Preview, PurgeAction, RebaseDraft, RefRowView, RefSectionKind,
-    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, SectionStates,
-    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
-    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, unavailable_line,
-    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    HistoryReorder, HunkAction as HunkKind, ImageDimensions, InsightsModel, InspectionEffect,
+    InspectionMode, IssuePill, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
+    LocalReviewAction, LocalReviewModel, LocalReviewTab, ManagementAction, ManagementModel,
+    ManagementTab, MenuAction, MenuChoice, MenuHighlight, OperationAction, OperationsModel,
+    OwnershipGapsModel, PageEffect, PageRequest, PaletteStep, Preview, PurgeAction, RebaseDraft,
+    RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
+    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
+    RepositorySurfaces, ReviewTarget, RowView, SectionStates, SelectionChecks, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
+    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
+    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
+    commit_prefix, message_notices, remote_host_label, reorder_block, row_scroll_offset_px,
+    short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
@@ -1179,6 +1180,14 @@ impl RepositoryView {
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
     }
 
+    fn show_untracked_when_tracked_empty(&mut self, cx: &mut Context<Self>) {
+        let tracked_shown =
+            self.shown_stash.as_ref().is_some_and(|preview| preview.part() == StashPart::Tracked);
+        if tracked_shown && self.diff.is_empty() {
+            self.select_stash_part(StashPart::Untracked, cx);
+        }
+    }
+
     fn select_stash_part(&mut self, part: StashPart, cx: &mut Context<Self>) {
         let changed = self.shown_stash.as_mut().is_some_and(|preview| preview.select(part));
         if changed {
@@ -1675,9 +1684,11 @@ impl RepositoryView {
         for oid in self.preview.pending_images() {
             let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
             self.spawn_tracked(copy::JOB_LOADING_IMAGE, loading, cx, move |view, outcome, cx| {
-                if let DiffEffect::Failed(detail) =
-                    view.preview.apply_image(generation, &oid, outcome)
-                {
+                let renderer = cx.svg_renderer();
+                let effect = view.preview.apply_image(generation, &oid, outcome, |image| {
+                    ImageDimensions::measure(image, renderer)
+                });
+                if let DiffEffect::Failed(detail) = effect {
                     view.messages.update(cx, |messages, cx| {
                         messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
                     });
@@ -1804,6 +1815,7 @@ impl RepositoryView {
         match self.slot_diff_mut(slot).apply(generation, outcome) {
             DiffEffect::Applied => {
                 if slot == DiffSlot::History {
+                    self.show_untracked_when_tracked_empty(cx);
                     self.scroll_to_pending_file(cx);
                 }
                 self.load_dependencies(slot, cx);
@@ -1893,9 +1905,11 @@ impl RepositoryView {
         outcome: Result<ImageBlobRead>,
         cx: &mut Context<Self>,
     ) {
-        if let DiffEffect::Failed(detail) =
-            self.slot_diff_mut(slot).apply_image(generation, oid, outcome)
-        {
+        let renderer = cx.svg_renderer();
+        let effect = self.slot_diff_mut(slot).apply_image(generation, oid, outcome, |image| {
+            ImageDimensions::measure(image, renderer)
+        });
+        if let DiffEffect::Failed(detail) = effect {
             self.messages.update(cx, |messages, cx| {
                 messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
             });

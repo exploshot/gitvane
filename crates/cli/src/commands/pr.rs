@@ -25,6 +25,7 @@ use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,
 };
+use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::repository_scope::{
@@ -792,12 +793,17 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
                     gitvane_core::stack_journal::block_on(linked.sync(&sql, &connection))
                 })
                 .await?;
-            let text = match &result.stale_remote_url {
-                Some(stale) => {
-                    format!("{SYNC_COMPLETE}\n{}", crate::views::pr_stale_remote_url(stale))
-                }
-                None => SYNC_COMPLETE.to_owned(),
-            };
+            let mut text = SYNC_COMPLETE.to_owned();
+            if let PrSyncSummary::Synced { skipped, .. } = &result.summary
+                && *skipped > 0
+            {
+                text.push('\n');
+                text.push_str(&crate::views::pr_sync_skipped(*skipped));
+            }
+            if let Some(stale) = &result.stale_remote_url {
+                text.push('\n');
+                text.push_str(&crate::views::pr_stale_remote_url(stale));
+            }
             Output::new(SYNC_COMMAND, &result, text)
         }
         PrCommand::Link { command } => run_link(command, local, &sql).await,

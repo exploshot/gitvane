@@ -514,6 +514,7 @@ impl PullRequestPageSource for EndlessPageSource {
             Ok(PullRequestSyncPage {
                 items: vec![item],
                 next: Some(next_cursor),
+                skipped: Vec::new(),
                 rate_limit: RateLimit::default(),
             })
         })
@@ -563,6 +564,7 @@ impl PullRequestPageSource for InspectingPageSource {
                 Ok(PullRequestSyncPage {
                     items: vec![make_test_item(101, 1, "Page 1")],
                     next: Some(next_cursor),
+                    skipped: Vec::new(),
                     rate_limit: RateLimit::default(),
                 })
             } else {
@@ -573,6 +575,7 @@ impl PullRequestPageSource for InspectingPageSource {
                 Ok(PullRequestSyncPage {
                     items: vec![make_test_item(102, 2, "Page 2")],
                     next: None,
+                    skipped: Vec::new(),
                     rate_limit: RateLimit::default(),
                 })
             }
@@ -617,6 +620,7 @@ impl PullRequestPageSource for StaleGenerationPageSource {
             Ok(PullRequestSyncPage {
                 items: vec![make_test_item(101, 1, "Stale Page")],
                 next: None,
+                skipped: Vec::new(),
                 rate_limit: RateLimit::default(),
             })
         })
@@ -678,6 +682,7 @@ impl PullRequestPageSource for InterferingPageSource {
                 return Ok(PullRequestSyncPage {
                     items: vec![make_test_item(101, 1, "Page 1")],
                     next: Some(next_cursor),
+                    skipped: Vec::new(),
                     rate_limit: RateLimit::default(),
                 });
             }
@@ -693,6 +698,7 @@ impl PullRequestPageSource for InterferingPageSource {
             Ok(PullRequestSyncPage {
                 items: vec![make_test_item(102, 2, "Page 2")],
                 next: None,
+                skipped: Vec::new(),
                 rate_limit: RateLimit::default(),
             })
         })
@@ -727,6 +733,7 @@ impl PullRequestPageSource for InvalidNextCursorPageSource {
             Ok(PullRequestSyncPage {
                 items: vec![make_test_item(101, 1, "Invalid Next Cursor Page")],
                 next: Some(cursor),
+                skipped: Vec::new(),
                 rate_limit: RateLimit::default(),
             })
         })
@@ -807,6 +814,7 @@ async fn a_single_page_refresh_completes_and_records_freshness() {
     let page = PullRequestSyncPage {
         items: vec![make_test_item(101, 1, "PR 1")],
         next: None,
+        skipped: Vec::new(),
         rate_limit: RateLimit::default(),
     };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
@@ -834,6 +842,7 @@ async fn a_synced_summary_and_cached_page_carry_the_registered_provider_account_
     let page = PullRequestSyncPage {
         items: vec![make_test_item(101, 1, "PR 1")],
         next: None,
+        skipped: Vec::new(),
         rate_limit: RateLimit::default(),
     };
     let source = ScriptedPageSource::new(provider_scope, repo_id, vec![Ok(page)]);
@@ -868,16 +877,19 @@ async fn a_multi_page_refresh_advances_the_revision_once_per_page() {
     let page1 = PullRequestSyncPage {
         items: vec![make_test_item(101, 1, "PR 1")],
         next: Some(cursor1),
+        skipped: Vec::new(),
         rate_limit: RateLimit::default(),
     };
     let page2 = PullRequestSyncPage {
         items: vec![make_test_item(102, 2, "PR 2")],
         next: Some(cursor2),
+        skipped: Vec::new(),
         rate_limit: RateLimit::default(),
     };
     let page3 = PullRequestSyncPage {
         items: vec![make_test_item(103, 3, "PR 3")],
         next: None,
+        skipped: Vec::new(),
         rate_limit: RateLimit::default(),
     };
 
@@ -982,6 +994,7 @@ async fn a_provider_failure_marks_the_refresh_failed_not_partial() {
     let page1 = PullRequestSyncPage {
         items: vec![make_test_item(101, 1, "PR 1")],
         next: Some(cursor1),
+        skipped: Vec::new(),
         rate_limit: RateLimit::default(),
     };
 
@@ -1808,6 +1821,7 @@ async fn a_resumed_refresh_completes_the_walk_and_records_completion() {
     let final_page = PullRequestSyncPage {
         items: vec![final_item],
         next: None,
+        skipped: Vec::new(),
         rate_limit: RateLimit::default(),
     };
     let resume_source =
@@ -1981,6 +1995,7 @@ impl PullRequestPageSource for StoredCursorRejectingPageSource {
             Ok(PullRequestSyncPage {
                 items: vec![make_test_item(101, 1, "Recovered")],
                 next: None,
+                skipped: Vec::new(),
                 rate_limit: RateLimit::default(),
             })
         })

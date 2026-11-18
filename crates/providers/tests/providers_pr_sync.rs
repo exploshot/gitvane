@@ -13,8 +13,9 @@ use providers::contract::{
     },
     sync::{
         MAX_LABELS_SERIALIZED_BYTES, MAX_SYNC_CURSOR_BYTES, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
-        PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncState, checked_labels,
+        MAX_TITLE_BYTES, PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer,
+        PullRequestReviewerKind, PullRequestReviewerState, PullRequestSyncCursor,
+        PullRequestSyncPage, PullRequestSyncState, SkipReason, SkippedPullRequest, checked_labels,
     },
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
@@ -842,8 +843,13 @@ async fn test_missing_vs_null_fields() {
     ]);
     let adapter_err = test_adapter(scope.clone(), transport_err.clone());
     let cursor_err = PullRequestSyncCursor::first(adapter_err.scope(), repo.remote_id());
-    let err = adapter_err.sync_pull_requests(&repo, cursor_err).await.unwrap_err();
-    assert!(err.to_string().contains("author"));
+    let page_err =
+        adapter_err.sync_pull_requests(&repo, cursor_err).await.unwrap().into_available().unwrap();
+    assert!(page_err.items.is_empty());
+    assert_eq!(
+        page_err.skipped,
+        vec![SkippedPullRequest { number: Some(2), reason: SkipReason::Text }]
+    );
     transport_err.assert_exhausted(2);
 
     let mut missing_decision = json!({
@@ -904,7 +910,7 @@ async fn test_missing_vs_null_fields() {
 }
 
 #[tokio::test]
-async fn test_table_malformed_items() {
+async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
     let malformed_test_cases = vec![
         ("zero databaseId", json!(0), 1, "title", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         (
@@ -978,17 +984,6 @@ async fn test_table_malformed_items() {
             OID_B,
             "2026-09-12T12:00:00Z",
         ),
-        ("empty title", json!(100), 1, "", "OPEN", OID_A, OID_B, "2026-09-12T12:00:00Z"),
-        (
-            "control title",
-            json!(100),
-            1,
-            "title\0null",
-            "OPEN",
-            OID_A,
-            OID_B,
-            "2026-09-12T12:00:00Z",
-        ),
         ("invalid state", json!(100), 1, "title", "LOCKED", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         ("lowercase state", json!(100), 1, "title", "open", OID_A, OID_B, "2026-09-12T12:00:00Z"),
         ("short headRefOid", json!(100), 1, "title", "OPEN", "aaaa", OID_B, "2026-09-12T12:00:00Z"),
@@ -1046,8 +1041,22 @@ async fn test_table_malformed_items() {
     ];
 
     let population = malformed_test_cases.len();
-    assert_eq!(population, 20);
+    assert_eq!(population, 18);
     assert!(population >= 15);
+
+    let skipped_cases = [
+        ("zero databaseId", Some(1), SkipReason::DatabaseId),
+        ("negative databaseId", Some(1), SkipReason::DatabaseId),
+        ("float databaseId", Some(1), SkipReason::DatabaseId),
+        ("string non-numeric databaseId", Some(1), SkipReason::DatabaseId),
+        ("leading zero databaseId", Some(1), SkipReason::DatabaseId),
+        ("empty string databaseId", Some(1), SkipReason::DatabaseId),
+        ("overflow databaseId", Some(1), SkipReason::DatabaseId),
+        ("zero pr number", None, SkipReason::Number),
+        ("pr number overflow", None, SkipReason::Number),
+    ];
+    let mut skipped_seen = 0;
+    let mut rejected_seen = 0;
 
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);
@@ -1083,13 +1092,32 @@ async fn test_table_malformed_items() {
         let adapter = test_adapter(scope.clone(), transport.clone());
         let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
         let result = adapter.sync_pull_requests(&repo, cursor).await;
-        assert!(result.is_err(), "test case '{label}' should have failed validation");
+        match skipped_cases.iter().find(|(skipped_label, _, _)| *skipped_label == label) {
+            Some((_, number, reason)) => {
+                let page = result.unwrap().into_available().unwrap();
+                assert!(page.items.is_empty(), "test case '{label}' should have been skipped");
+                assert_eq!(
+                    page.skipped,
+                    vec![SkippedPullRequest { number: *number, reason: *reason }],
+                    "test case '{label}'"
+                );
+                skipped_seen += 1;
+            }
+            None => {
+                assert!(result.is_err(), "test case '{label}' should have failed validation");
+                rejected_seen += 1;
+            }
+        }
         transport.assert_exhausted(2);
     }
+    assert_eq!(skipped_seen, skipped_cases.len());
+    assert_eq!(skipped_seen, 9);
+    assert_eq!(rejected_seen, 9);
+    assert_eq!(skipped_seen + rejected_seen, population);
 }
 
 #[tokio::test]
-async fn test_labels_validation() {
+async fn label_validation_skips_a_record_with_truncated_labels() {
     let mut valid_labels = Vec::new();
     for i in 0..MAX_SYNC_LABELS {
         valid_labels.push(PullRequestLabel::new(&format!("label-{i:03}")).unwrap());
@@ -1158,13 +1186,17 @@ async fn test_labels_validation() {
     ]);
     let adapter = test_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
-    let err = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err();
-    assert!(err.to_string().contains("labels"));
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert!(page.items.is_empty());
+    assert_eq!(
+        page.skipped,
+        vec![SkippedPullRequest { number: Some(1), reason: SkipReason::Label }]
+    );
     transport.assert_exhausted(2);
 }
 
 #[tokio::test]
-async fn test_malformed_graphql_and_errors_with_data() {
+async fn malformed_graphql_and_errors_with_data_reject_and_a_duplicate_id_skips() {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);
 
@@ -1226,8 +1258,14 @@ async fn test_malformed_graphql_and_errors_with_data() {
     ]);
     let adapter3 = test_adapter(scope.clone(), transport3.clone());
     let cursor3 = PullRequestSyncCursor::first(adapter3.scope(), repo.remote_id());
-    let err3 = adapter3.sync_pull_requests(&repo, cursor3).await.unwrap_err();
-    assert!(err3.to_string().contains("duplicate"));
+    let page3 =
+        adapter3.sync_pull_requests(&repo, cursor3).await.unwrap().into_available().unwrap();
+    assert_eq!(page3.items.len(), 1);
+    assert_eq!(page3.items[0].number, 1);
+    assert_eq!(
+        page3.skipped,
+        vec![SkippedPullRequest { number: Some(2), reason: SkipReason::DuplicateId }]
+    );
     transport3.assert_exhausted(2);
 
     let repo_id_mismatch = json!({
@@ -3079,7 +3117,7 @@ async fn a_gitlab_page_over_the_size_bound_is_rejected() {
 }
 
 #[tokio::test]
-async fn a_duplicate_gitlab_merge_request_in_one_page_is_rejected() {
+async fn a_duplicate_gitlab_merge_request_in_one_page_skips_the_repeat() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let items = json!([
@@ -3092,8 +3130,13 @@ async fn a_duplicate_gitlab_merge_request_in_one_page_is_rejected() {
     let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
 
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
-    let result = adapter.sync_pull_requests(&repo, cursor).await;
-    assert!(result.is_err());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].number, 1);
+    assert_eq!(
+        page.skipped,
+        vec![SkippedPullRequest { number: Some(2), reason: SkipReason::DuplicateId }]
+    );
     transport.assert_exhausted(1);
 }
 
@@ -3320,6 +3363,19 @@ fn github_single_node_payload(node: Value) -> Value {
 }
 
 async fn github_reviewers_for(node: Value) -> Result<Option<Vec<PullRequestReviewer>>> {
+    let page = github_page_for(node).await?;
+    assert_eq!(page.items.len(), 1);
+    assert!(page.skipped.is_empty());
+    Ok(page.items[0].reviewers.clone())
+}
+
+async fn github_skipped_for(node: Value) -> Vec<SkippedPullRequest> {
+    let page = github_page_for(node).await.expect("github page");
+    assert!(page.items.is_empty());
+    page.skipped
+}
+
+async fn github_page_for(node: Value) -> Result<PullRequestSyncPage> {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);
     let transport = ScriptedTransport::new(vec![
@@ -3330,9 +3386,7 @@ async fn github_reviewers_for(node: Value) -> Result<Option<Vec<PullRequestRevie
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await;
     transport.assert_exhausted(2);
-    let page = outcome?.into_available().expect("an available github page");
-    assert_eq!(page.items.len(), 1);
-    Ok(page.items[0].reviewers.clone())
+    outcome?.into_available()
 }
 
 // see NGG-339: an outstanding re-request must not read as the stale verdict of
@@ -3400,7 +3454,7 @@ async fn a_github_review_without_an_author_contributes_no_reviewer() {
 }
 
 #[tokio::test]
-async fn a_github_reviewer_of_an_unknown_type_is_rejected() {
+async fn a_github_reviewer_of_an_unknown_type_skips_the_pull_request() {
     let node = with_reviewer_connections(
         make_pr_node(2003, 13, "PR With An Unknown Reviewer", "OPEN", Some("author1"), None, &[]),
         vec![json!({
@@ -3409,24 +3463,28 @@ async fn a_github_reviewer_of_an_unknown_type_is_rejected() {
         Vec::new(),
     );
 
-    let error = github_reviewers_for(node).await.expect_err("an unknown reviewer type");
-    assert!(error.to_string().contains("requestedReviewer"), "{error}");
+    assert_eq!(
+        github_skipped_for(node).await,
+        vec![SkippedPullRequest { number: Some(13), reason: SkipReason::Reviewer }]
+    );
 }
 
 #[tokio::test]
-async fn a_github_reviewer_state_outside_the_closed_set_is_rejected() {
+async fn a_github_reviewer_state_outside_the_closed_set_skips_the_pull_request() {
     let node = with_reviewer_connections(
         make_pr_node(2004, 14, "PR With An Unknown State", "OPEN", Some("author1"), None, &[]),
         Vec::new(),
         vec![submitted_review(Some("hubot"), "ESCALATED")],
     );
 
-    let error = github_reviewers_for(node).await.expect_err("an unknown review state");
-    assert!(error.to_string().contains("latestReviews.state"), "{error}");
+    assert_eq!(
+        github_skipped_for(node).await,
+        vec![SkippedPullRequest { number: Some(14), reason: SkipReason::Reviewer }]
+    );
 }
 
 #[tokio::test]
-async fn duplicate_github_latest_reviews_for_one_author_are_rejected() {
+async fn duplicate_github_latest_reviews_for_one_author_skip_the_pull_request() {
     let node = with_reviewer_connections(
         make_pr_node(2006, 16, "PR With Conflicting Reviews", "OPEN", Some("author1"), None, &[]),
         Vec::new(),
@@ -3436,14 +3494,14 @@ async fn duplicate_github_latest_reviews_for_one_author_are_rejected() {
         ],
     );
 
-    let error = github_reviewers_for(node)
-        .await
-        .expect_err("conflicting duplicate review authors must be rejected");
-    assert!(error.to_string().contains("latestReviews.author"), "{error}");
+    assert_eq!(
+        github_skipped_for(node).await,
+        vec![SkippedPullRequest { number: Some(16), reason: SkipReason::Reviewer }]
+    );
 }
 
 #[tokio::test]
-async fn a_truncated_github_reviewer_connection_is_rejected() {
+async fn a_truncated_github_reviewer_connection_skips_the_pull_request() {
     let mut node =
         make_pr_node(2005, 15, "PR With More Reviewers", "OPEN", Some("author1"), None, &[]);
     node["reviewRequests"] = json!({
@@ -3451,14 +3509,29 @@ async fn a_truncated_github_reviewer_connection_is_rejected() {
         "pageInfo": { "hasNextPage": true }
     });
 
-    let error = github_reviewers_for(node).await.expect_err("a truncated reviewer connection");
-    assert!(error.to_string().contains("reviewRequests"), "{error}");
+    assert_eq!(
+        github_skipped_for(node).await,
+        vec![SkippedPullRequest { number: Some(15), reason: SkipReason::Reviewer }]
+    );
 }
 
 async fn gitlab_reviewers_for(
     node: Value,
     graphql_data: Option<Value>,
 ) -> Result<Option<Vec<PullRequestReviewer>>> {
+    let page = gitlab_page_for(node, graphql_data).await?;
+    assert_eq!(page.items.len(), 1);
+    assert!(page.skipped.is_empty());
+    Ok(page.items[0].reviewers.clone())
+}
+
+async fn gitlab_skipped_for(node: Value) -> Vec<SkippedPullRequest> {
+    let page = gitlab_page_for(node, None).await.expect("gitlab page");
+    assert!(page.items.is_empty());
+    page.skipped
+}
+
+async fn gitlab_page_for(node: Value, graphql_data: Option<Value>) -> Result<PullRequestSyncPage> {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
     let expected_requests = if graphql_data.is_some() { 2 } else { 1 };
@@ -3473,9 +3546,7 @@ async fn gitlab_reviewers_for(
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await;
     transport.assert_exhausted(expected_requests);
-    let page = outcome?.into_available().expect("an available gitlab page");
-    assert_eq!(page.items.len(), 1);
-    Ok(page.items[0].reviewers.clone())
+    outcome?.into_available()
 }
 
 // see NGG-339, NGG-387
@@ -3648,7 +3719,7 @@ async fn a_gitlab_null_reviewers_field_reports_an_empty_set() {
 }
 
 #[tokio::test]
-async fn a_gitlab_reviewers_field_over_the_cap_is_rejected() {
+async fn a_gitlab_reviewers_field_over_the_cap_skips_the_merge_request() {
     let mut node = make_gitlab_mr_node(913, 24, 42, "MR With Too Many", "opened", None, &[]);
     let oversized: Vec<Value> = (0..=MAX_SYNC_REVIEWERS)
         .map(|index| json!({ "username": format!("reviewer-{index}") }))
@@ -3656,6 +3727,184 @@ async fn a_gitlab_reviewers_field_over_the_cap_is_rejected() {
     assert_eq!(oversized.len(), MAX_SYNC_REVIEWERS + 1);
     node["reviewers"] = Value::Array(oversized);
 
-    let error = gitlab_reviewers_for(node, None).await.expect_err("an oversized reviewer set");
-    assert!(error.to_string().contains("reviewers"), "{error}");
+    assert_eq!(
+        gitlab_skipped_for(node).await,
+        vec![SkippedPullRequest { number: Some(24), reason: SkipReason::Reviewer }]
+    );
+}
+
+#[tokio::test]
+async fn an_unusable_title_skips_one_pull_request_and_normalises_control_characters() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let oversized = "x".repeat(MAX_TITLE_BYTES + 1);
+    let nodes = vec![
+        make_pr_node(1, 1, "tab\ttitle\u{0}", "OPEN", Some("octocat"), None, &[]),
+        make_pr_node(2, 2, " \t ", "OPEN", Some("octocat"), None, &[]),
+        make_pr_node(3, 3, "normal", "OPEN", Some("octocat"), None, &[]),
+        make_pr_node(4, 4, &oversized, "OPEN", Some("octocat"), None, &[]),
+    ];
+    let data = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": nodes,
+                "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(data, &[]),
+    ]);
+    let adapter = test_adapter(scope.clone(), transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].title, "tab title");
+    assert_eq!(page.items[1].title, "normal");
+    assert_eq!(
+        page.skipped,
+        vec![
+            SkippedPullRequest { number: Some(2), reason: SkipReason::EmptyTitle },
+            SkippedPullRequest { number: Some(4), reason: SkipReason::OversizedTitle },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_gitlab_unusable_title_skips_one_merge_request() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([
+        make_gitlab_mr_node(900, 7, 42, "tab\ttitle", "opened", Some("author1"), &[]),
+        make_gitlab_mr_node(901, 8, 42, "", "opened", Some("author1"), &[]),
+    ]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let adapter =
+        test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), TestSleeper::new());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].title, "tab title");
+    assert_eq!(
+        page.skipped,
+        vec![SkippedPullRequest { number: Some(8), reason: SkipReason::EmptyTitle }]
+    );
+}
+
+fn github_node_with(mutate: impl FnOnce(&mut Value), id: i64, number: u32) -> Value {
+    let mut node = make_pr_node(id, number, "title", "OPEN", Some("octocat"), None, &[]);
+    mutate(&mut node);
+    node
+}
+
+#[tokio::test]
+async fn each_unusable_record_field_skips_exactly_that_github_pull_request() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let nodes = vec![
+        github_node_with(|_| {}, 1, 1),
+        github_node_with(|node| node["labels"]["nodes"] = json!([{ "name": "" }]), 2, 2),
+        github_node_with(
+            |node| {
+                node["reviewRequests"]["nodes"] = json!([
+                    { "requestedReviewer": { "__typename": "User", "login": "a/b" } }
+                ])
+            },
+            3,
+            3,
+        ),
+        github_node_with(|node| node["number"] = json!(0), 4, 4),
+        github_node_with(|node| node["fullDatabaseId"] = json!({}), 5, 5),
+        github_node_with(|node| node["author"] = json!({ "login": "" }), 6, 6),
+        github_node_with(|node| node["headRefName"] = json!("bad\u{0}ref"), 7, 7),
+        github_node_with(|_| {}, 1, 8),
+    ];
+    let data = json!({
+        "repository": {
+            "databaseId": 42,
+            "pullRequests": {
+                "nodes": nodes,
+                "pageInfo": { "hasNextPage": false, "endCursor": Value::Null }
+            }
+        }
+    });
+    let transport = ScriptedTransport::new(vec![
+        repo_rest_response(42, "octocat/hello-world"),
+        graphql_ok_response(data, &[]),
+    ]);
+    let adapter = test_adapter(scope.clone(), transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].number, 1);
+    assert_eq!(
+        page.skipped,
+        vec![
+            SkippedPullRequest { number: Some(2), reason: SkipReason::Label },
+            SkippedPullRequest { number: Some(3), reason: SkipReason::Reviewer },
+            SkippedPullRequest { number: None, reason: SkipReason::Number },
+            SkippedPullRequest { number: Some(5), reason: SkipReason::DatabaseId },
+            SkippedPullRequest { number: Some(6), reason: SkipReason::Text },
+            SkippedPullRequest { number: Some(7), reason: SkipReason::Text },
+            SkippedPullRequest { number: Some(8), reason: SkipReason::DuplicateId },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn each_unusable_record_field_skips_exactly_that_gitlab_merge_request() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let good = make_gitlab_mr_node(900, 7, 42, "title", "opened", Some("author1"), &[]);
+    let mut bad_label = make_gitlab_mr_node(901, 8, 42, "title", "opened", Some("author1"), &[]);
+    bad_label["labels"] = json!([""]);
+    let mut bad_number = make_gitlab_mr_node(902, 9, 42, "title", "opened", Some("author1"), &[]);
+    bad_number["iid"] = json!(0);
+    let mut bad_id = make_gitlab_mr_node(903, 10, 42, "title", "opened", Some("author1"), &[]);
+    bad_id["id"] = json!({});
+    let bad_author = make_gitlab_mr_node(904, 11, 42, "title", "opened", Some(""), &[]);
+    let mut bad_branch = make_gitlab_mr_node(905, 12, 42, "title", "opened", Some("author1"), &[]);
+    bad_branch["target_branch"] = json!("bad\u{0}ref");
+    let mut bad_reviewer = make_gitlab_mr_node(906, 13, 42, "title", "opened", Some("a"), &[]);
+    bad_reviewer["reviewers"] = json!([{ "username": "a/b" }]);
+    let duplicate = make_gitlab_mr_node(900, 14, 42, "title", "opened", Some("author1"), &[]);
+    let items = json!([
+        good,
+        bad_label,
+        bad_number,
+        bad_id,
+        bad_author,
+        bad_branch,
+        bad_reviewer,
+        duplicate
+    ]);
+    let transport = ScriptedTransport::new(vec![gitlab_ok_response(items, None, &[])]);
+    let adapter =
+        test_gitlab_adapter(scope.clone(), transport.clone(), TestClock::new(), TestSleeper::new());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].number, 7);
+    assert_eq!(
+        page.skipped,
+        vec![
+            SkippedPullRequest { number: Some(8), reason: SkipReason::Label },
+            SkippedPullRequest { number: None, reason: SkipReason::Number },
+            SkippedPullRequest { number: Some(10), reason: SkipReason::DatabaseId },
+            SkippedPullRequest { number: Some(11), reason: SkipReason::Text },
+            SkippedPullRequest { number: Some(12), reason: SkipReason::Text },
+            SkippedPullRequest { number: Some(13), reason: SkipReason::Reviewer },
+            SkippedPullRequest { number: Some(14), reason: SkipReason::DuplicateId },
+        ]
+    );
 }

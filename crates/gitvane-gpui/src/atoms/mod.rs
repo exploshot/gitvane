@@ -39,7 +39,7 @@ pub use icon::{
     IconAssets, IconName, IconSize, icon, icon_sized, provider_descriptor, provider_icon,
 };
 pub use icon_button::{IconButtonKind, icon_button};
-pub use label::{heading, meta_text, muted_text, section_title};
+pub use label::{caps_title, heading, meta_text, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, HoverHandler, MouseDownHandler, action_click,

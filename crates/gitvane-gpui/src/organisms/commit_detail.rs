@@ -369,6 +369,15 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
 }
 
 pub fn inspector_panel(layout: &SplitLayout, on_intent: &IntentAction, body: AnyElement) -> Div {
+    titled_inspector_panel(copy::DETAIL_TITLE, layout, on_intent, body)
+}
+
+pub fn titled_inspector_panel(
+    title: &'static str,
+    layout: &SplitLayout,
+    on_intent: &IntentAction,
+    body: AnyElement,
+) -> Div {
     let toggle = text_action(
         INSPECTOR_TOGGLE_ID,
         if layout.is_collapsed() { copy::INSPECTOR_EXPAND } else { copy::INSPECTOR_COLLAPSE },
@@ -384,6 +393,6 @@ pub fn inspector_panel(layout: &SplitLayout, on_intent: &IntentAction, body: Any
         return panel.child(untitled_panel_header().child(toggle));
     }
     panel
-        .child(panel_header(copy::DETAIL_TITLE).child(toggle))
+        .child(panel_header(title).child(toggle))
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
 }

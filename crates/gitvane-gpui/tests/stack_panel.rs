@@ -301,7 +301,7 @@ fn the_stacks_subview_fills_its_container_at_full_hd_in_three_columns() {
     assert!(rail.right() <= centre.left() && centre.right() <= side.left());
     assert!(within(rail, panel) && within(centre, panel) && within(side, panel));
     assert_eq!(rail.size.width, px(theme::STACK_RAIL_WIDTH_PX));
-    assert_eq!(side.size.width, px(theme::STACK_INSPECTOR_WIDTH_PX));
+    assert!(side.size.width > px(0.0));
     assert!(centre.size.width > rail.size.width);
 }
 

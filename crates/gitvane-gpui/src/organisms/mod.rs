@@ -66,7 +66,7 @@ pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, PreviewDiff,
-    commit_detail, inspector_panel,
+    commit_detail, inspector_panel, titled_inspector_panel,
 };
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
@@ -146,7 +146,7 @@ pub use settings_tree::{settings_tree, settings_tree_frame, settings_tree_row};
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceEditor, source_editor};
-pub use stack::{StackFormView, StackHandler, stack_panel};
+pub use stack::{StackFormView, StackHandler, StackSide, stack_panel};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use submodule_inspector::submodule_inspector;
 pub use summary_tabs::summary_tabs;

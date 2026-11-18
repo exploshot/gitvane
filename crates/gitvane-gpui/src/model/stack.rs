@@ -932,6 +932,7 @@ fn restore_entry(
                 .push((StackAction::RefreshCheckout(index), copy::STACK_ACTION_REFRESH_CHECKOUT));
         }
     }
+    let operation = all_operations(data).find(|operation| operation.id == point.operation_id);
     let branches = point
         .branches
         .iter()
@@ -950,8 +951,16 @@ fn restore_entry(
         age: Some(joined(
             point
                 .written_at_unix_ms
+                .or(operation.map(|operation| operation.created_at_unix_ms))
                 .map(|written| relative_long(now, written / MILLIS_PER_SECOND))
                 .into_iter()
+                .chain(operation.map(|operation| {
+                    copy::stack_operation_chip(
+                        operation_kind_label(operation.kind),
+                        operation_state_label(&operation.state),
+                    )
+                }))
+                .chain([short_oid(point.operation_id.as_str())])
                 .chain(point.branches.first().map(|branch| short_oid(&branch.target_oid)))
                 .collect(),
         ))

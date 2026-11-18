@@ -1810,6 +1810,10 @@ pub fn review_directory_id(path: &str) -> SharedString {
     SharedString::from(format!("{REVIEW_DIRECTORY_PREFIX}{path}"))
 }
 
+pub const REVIEW_DESCRIPTION_ID: &str = "review-description";
+pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
+pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
+pub const REVIEW_MARK_BAR_SELECTOR: &str = "review-mark-bar";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
 pub const REVIEW_SIDE_TAB_OVERVIEW_ID: &str = "review-side-tab-overview";
 pub const REVIEW_SIDE_TAB_THREADS_ID: &str = "review-side-tab-threads";

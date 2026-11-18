@@ -10,6 +10,7 @@ pub fn directory_row(
     label: SharedString,
     depth: usize,
     files: usize,
+    reviewed: Option<usize>,
     collapsed: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -26,7 +27,10 @@ pub fn directory_row(
             .text_sm()
             .child(muted_text(marker))
             .child(div().flex_1().min_w_0().truncate().child(label))
-            .child(muted_text(SharedString::from(files.to_string()))),
+            .child(muted_text(SharedString::from(match reviewed {
+                Some(reviewed) => copy::review_folder_progress(reviewed, files),
+                None => files.to_string(),
+            }))),
         id,
         true,
         on_click,

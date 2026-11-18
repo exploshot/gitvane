@@ -27,7 +27,8 @@ use crate::organisms::{
 };
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
-use shared_types::{ReviewRepositoryProgress, WorkspaceReview};
+use review_analysis::WalkUnit;
+use shared_types::ReviewRepositoryProgress;
 use tokio::sync::watch;
 
 pub enum ReviewEvent {
@@ -49,6 +50,7 @@ pub struct ReviewView {
     jobs: Entity<BackgroundJobs>,
     model: ProviderReviewModel,
     scroll: ScrollHandle,
+    tree_scroll: ScrollHandle,
     close_focus: FocusHandle,
     diff_focused: bool,
     submit_focus: FocusHandle,
@@ -83,6 +85,7 @@ impl ReviewView {
             jobs,
             model: ProviderReviewModel::new(target),
             scroll: ScrollHandle::new(),
+            tree_scroll: ScrollHandle::new(),
             close_focus: cx.focus_handle(),
             diff_focused: false,
             submit_focus: cx.focus_handle(),
@@ -144,6 +147,8 @@ impl ReviewView {
                             match view.model.apply(generation, detail) {
                                 Ok(true) => {
                                     view.reconcile_constellation_head(cx);
+                                    view.load_remaining_files(generation, cx);
+                                    view.load_review_marks(cx);
                                     view.report_diagnostics(&diagnostics, cx);
                                     view.open_pending_verdict();
                                 }
@@ -163,6 +168,87 @@ impl ReviewView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
+        else {
+            return;
+        };
+        let target = self.model.target();
+        let loading = self.runtime.provider_review_remaining_files(
+            target.repository(),
+            target.number,
+            head,
+            cursor,
+        );
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_FILES, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome.and_then(|files| view.model.append_files(generation, files)) {
+                        Ok(_) => {}
+                        Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_review_marks(&mut self, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let loading = self.runtime.review_marks_snapshot(self.model.target().workspace_review());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = loading.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.model.admits(generation) {
+                        match outcome.and_then(|snapshot| view.model.apply_marks_snapshot(snapshot))
+                        {
+                            Ok(()) => {}
+                            Err(error) => view.report(copy::REVIEW_MARKS_LOAD_FAILED, &error, cx),
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
+        let Some((scope, file_id, reviewed)) = self.model.selected_mark_request() else {
+            return;
+        };
+        let generation = self.model.generation();
+        let saving = self.runtime.set_review_mark(
+            self.model.target().workspace_review(),
+            scope,
+            file_id,
+            reviewed,
+        );
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_SAVING_REVIEW_MARK, saving, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.model.admits(generation) {
+                        match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
+                            Ok(()) => {}
+                            Err(error) => view.report(copy::REVIEW_MARK_FAILED, &error, cx),
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn current_head(&self) -> Option<String> {
@@ -191,15 +277,7 @@ impl ReviewView {
         self.constellation.begin_load();
         let target = self.model.target();
         let (progress, updates) = watch::channel(None);
-        let loading = self.runtime.review_analysis_pages(
-            WorkspaceReview {
-                connection_id: target.connection_id.clone(),
-                remote_id: target.remote_id.clone(),
-                full_path: target.full_path.clone(),
-                number: target.number,
-            },
-            progress,
-        );
+        let loading = self.runtime.review_analysis_pages(target.workspace_review(), progress);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_CONSTELLATION, cx));
@@ -214,7 +292,10 @@ impl ReviewView {
                 view.update(cx, |view, cx| {
                     if view.constellation_generation == generation {
                         match outcome {
-                            Ok(pages) => view.constellation.settle_load(Some(pages)),
+                            Ok(pages) => {
+                                view.constellation.settle_load(Some(pages));
+                                view.load_review_marks(cx);
+                            }
                             Err(error) => {
                                 if requires_linked_repository(&error) {
                                     view.constellation.unlink_load();
@@ -295,6 +376,7 @@ impl ReviewView {
             CanvasAction::Analyse => self.load_constellation(cx),
             CanvasAction::OpenRepository => cx.emit(ReviewEvent::OpenRepository),
             CanvasAction::Step(delta) => self.constellation.step(delta),
+            CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
         }
         cx.notify();
     }
@@ -462,6 +544,7 @@ impl ReviewView {
     pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
+            ReviewAction::ToggleReviewed => self.toggle_reviewed(cx),
             ReviewAction::Refresh => self.refresh(cx),
             ReviewAction::OpenProvider => self.open_provider(cx),
             ReviewAction::CopyOid => {
@@ -600,6 +683,9 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
+                    hunks: &|unit: &WalkUnit| {
+                        self.model.hunk_lines(&unit.path, unit.lines).and_then(Result::ok)
+                    },
                 },
                 &on_canvas,
             )
@@ -645,7 +731,10 @@ impl Render for ReviewView {
                 step_selected,
                 step_count,
                 mode_status,
-                truncated: self.model.truncated(),
+                tree_scroll: &self.tree_scroll,
+                marks_available: self.model.marks_available(),
+                selected_reviewed: self.model.selected_reviewed(),
+                reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
                 diff_focused: self.diff_focused,
                 verdicts: &verdicts,

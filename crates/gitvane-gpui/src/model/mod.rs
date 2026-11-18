@@ -75,6 +75,7 @@ mod repository_commands;
 mod repository_pull_requests;
 mod repository_settings;
 mod review_actions;
+mod review_marks;
 mod rows;
 mod saved_pull_requests;
 mod selection_check;
@@ -137,8 +138,8 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
-    AnalysisState, Constellation, ConstellationSession, DetailLevel, FRAME_HEADER_PX, NodeProgress,
-    ReviewMode,
+    AnalysisState, Constellation, ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView,
+    NEAR_DIFF_LINES, NodeProgress, ReviewMode,
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
@@ -267,8 +268,9 @@ pub use multiplan_panel::{
     QuestionAction,
 };
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, Minimap, Point2, Rect, Scene, SceneEdge, SceneFrame,
-    Viewport, dashed, edge_endpoints, hit_test, minimap_frame, step_target, visible_indices,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,
+    SceneEdge, SceneFrame, Viewport, dashed, edge_route, hit_test, label_point, minimap_frame,
+    step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
@@ -334,6 +336,7 @@ pub use repository_settings::{
     RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
 pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
+pub use review_marks::{ReviewMarks, ReviewMarksSnapshot};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{
     Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,

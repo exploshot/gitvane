@@ -20,10 +20,11 @@ use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_reference_impl, get_provider_review_impl,
-    list_provider_issues_impl, provider_issue_browser_url_impl,
+    list_provider_issues_impl, load_provider_review_page_impl, provider_issue_browser_url_impl,
     run_provider_pull_request_action_impl, submit_provider_review_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::provider_service::ProviderService;
 use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
@@ -31,8 +32,13 @@ use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
     repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
 };
-use gitvane_core::review_analysis::{get_review_analysis_manifest, get_review_analysis_page};
+use gitvane_core::review_analysis::{
+    current_review_analysis_scope, get_review_analysis_manifest, get_review_analysis_page,
+};
 use gitvane_core::review_analysis_start::{ReviewProgressSink, start_review_analysis};
+use gitvane_core::review_marks::{
+    clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
+};
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
@@ -45,9 +51,10 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderIssuePage, ProviderIssueState, ProviderPullRequestActionReceipt,
-    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewDetail,
-    ProviderReviewReceipt, ProviderReviewSubmit,
+    ProviderAccount, ProviderChangedFile, ProviderIssuePage, ProviderIssueState,
+    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderReviewDetail, ProviderReviewPage, ProviderReviewReceipt, ProviderReviewSection,
+    ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -57,6 +64,7 @@ use shared_types::remote_clone::{
 use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
 use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
 use shared_types::{
     AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
     BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
@@ -66,8 +74,9 @@ use shared_types::{
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    ReviewAnalysisPage, ReviewRepositoryProgress, SubmoduleInspection, SyncAdvisoryCorpusRequest,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewNodeId,
+    ReviewRepositoryProgress, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
@@ -107,8 +116,8 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::retry_superseded;
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, LocalPullRequestDraft, PageRequest,
-    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RepositoryData, StackOutcome,
-    StackPlan,
+    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RepositoryData,
+    ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
@@ -131,6 +140,8 @@ const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
+const REVIEW_PAGE_SECTION_MISMATCH: &str = "the provider answered a different review section";
+const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
 const REPOSITORY_NOT_LINKED: &str = "the repository is not linked to a provider";
 
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
@@ -213,6 +224,22 @@ fn saved_view_state(
         (None, Some(unreadable)) => Err(unreadable),
         (None, None) => Ok(None),
     }
+}
+
+async fn stored_review_pages(
+    review: &WorkspaceReview,
+    manifest: &ReviewAnalysisManifest,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+) -> Result<Vec<ReviewAnalysisPage>> {
+    let mut pages = Vec::with_capacity(manifest.stack_ids.len());
+    let mut ordinal = Some(0);
+    while let Some(current) = ordinal.filter(|_| pages.len() < manifest.stack_ids.len()) {
+        let page = get_review_analysis_page(review, current, store, provider).await?;
+        ordinal = page.next_ordinal;
+        pages.push(page);
+    }
+    Ok(pages)
 }
 
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
@@ -811,6 +838,47 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn provider_review_remaining_files(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        expected_head: String,
+        first_cursor: String,
+    ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let mut files = Vec::new();
+            let mut cursor = first_cursor;
+            loop {
+                let page = load_provider_review_page_impl(
+                    environment.provider().as_ref(),
+                    repository.clone(),
+                    number,
+                    expected_head.clone(),
+                    ProviderReviewSection::Files,
+                    cursor.clone(),
+                )
+                .await?;
+                let ProviderReviewPage::Files(page) = page else {
+                    return Err(Error::Validation {
+                        reason: REVIEW_PAGE_SECTION_MISMATCH.to_owned(),
+                    });
+                };
+                files.extend(page.items);
+                match page.next_cursor {
+                    Some(next) if next != cursor => cursor = next,
+                    Some(_) => {
+                        return Err(Error::Validation {
+                            reason: REVIEW_PAGE_CURSOR_STALLED.to_owned(),
+                        });
+                    }
+                    None => return Ok(files),
+                }
+            }
+        })
+    }
+
     pub fn review_analysis_pages(
         &self,
         review: WorkspaceReview,
@@ -846,14 +914,57 @@ impl RepositoryRuntime {
                     .await?
                 }
             };
-            let mut pages = Vec::with_capacity(manifest.stack_ids.len());
-            let mut ordinal = Some(0);
-            while let Some(current) = ordinal.filter(|_| pages.len() < manifest.stack_ids.len()) {
-                let page = get_review_analysis_page(&review, current, store, provider).await?;
-                ordinal = page.next_ordinal;
-                pages.push(page);
+            stored_review_pages(&review, &manifest, store, provider).await
+        })
+    }
+
+    pub fn review_marks_snapshot(
+        &self,
+        review: WorkspaceReview,
+    ) -> RuntimeFuture<Option<ReviewMarksSnapshot>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let store = environment.store();
+            let provider = environment.provider();
+            let scope = match current_review_analysis_scope(&review, store, provider).await {
+                Ok(scope) => scope,
+                Err(Error::RecordNotFound { .. }) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            let manifest = match get_review_analysis_manifest(&review, store, provider).await {
+                Ok(manifest) if manifest.complete => manifest,
+                Ok(_) | Err(Error::RecordNotFound { .. }) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            let pages = stored_review_pages(&review, &manifest, store, provider).await?;
+            let file_ids = pages
+                .into_iter()
+                .flat_map(|page| page.files)
+                .map(|file| (file.path, file.id))
+                .collect();
+            let marks = list_review_marks_impl(store, provider, &review, scope.clone()).await?;
+            Ok(Some(ReviewMarksSnapshot { scope, file_ids, marks }))
+        })
+    }
+
+    pub fn set_review_mark(
+        &self,
+        review: WorkspaceReview,
+        scope: ReviewAnalysisScope,
+        file_id: String,
+        reviewed: bool,
+    ) -> RuntimeFuture<ReviewMarkSet> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let request =
+                ReviewMarkRequest { review, scope, node_id: ReviewNodeId::File { file_id } };
+            if reviewed {
+                set_review_mark_impl(environment.store(), environment.provider(), request).await
+            } else {
+                clear_review_mark_impl(environment.store(), environment.provider(), request).await
             }
-            Ok(pages)
         })
     }
 

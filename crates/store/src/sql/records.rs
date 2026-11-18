@@ -92,6 +92,7 @@ fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
         display.deletions,
         display.changed_file_count,
         display.stack_position,
+        display.created_at,
     ]
     .into_iter()
     .flatten()

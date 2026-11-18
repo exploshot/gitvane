@@ -91,7 +91,7 @@ fn linked_row(
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url: None,
         head: row_head(pull_request),
-        detail: row_detail(pull_request),
+        detail: row_detail(pull_request, now_seconds),
     })
 }
 

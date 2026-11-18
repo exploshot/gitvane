@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use shared_errors::Error;
 use shared_types::{
-    PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay,
-    PullRequestReviewerDisplayKind,
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 use store::{
     CommitOid, CredentialReference, PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT,
@@ -86,6 +86,7 @@ async fn provider_display_survives_cache_reopen() {
             kind: Some(PullRequestReviewerDisplayKind::User),
             login: "reviewer".to_owned(),
             avatar_url: Some("https://example.com/reviewer.png".to_owned()),
+            state: Some(PullRequestReviewerDisplayState::ChangesRequested),
         }]),
         comment_count: Some(4),
         additions: Some(12),
@@ -97,6 +98,8 @@ async fn provider_display_survives_cache_reopen() {
         }]),
         description: Some("Review this change".to_owned()),
         stack_position: Some(2),
+        created_at: Some(1_700_000_000),
+        mergeability: Some(PullRequestMergeability::Mergeable),
     };
     store.upsert_pull_request(record.clone()).await.expect("write display");
     drop(store);

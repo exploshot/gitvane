@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::{
-    PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay,
-    PullRequestReviewerDisplayKind,
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
 use crate::contract::{
@@ -268,9 +268,14 @@ fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDispla
     let mut reviewers = BTreeMap::new();
     for node in bounded_connection_nodes(value, "latestReviews", MAX_SYNC_REVIEWERS)? {
         if let Some(author) = required_nullable(node, "author")? {
+            let state = parse_review_state(
+                required(node, "state")?
+                    .as_str()
+                    .ok_or_else(|| wire::rejected("latestReviews.state"))?,
+            )?;
             reviewers.insert(
                 (PullRequestReviewerKind::User, wire::text(author, "login")?),
-                wire::optional_text(author, "avatarUrl")?,
+                (wire::optional_text(author, "avatarUrl")?, state),
             );
         }
     }
@@ -278,17 +283,21 @@ fn parse_reviewer_display(value: &Value) -> Result<Vec<PullRequestReviewerDispla
         let reviewer = required_nullable(node, "requestedReviewer")?
             .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer"))?;
         let identity = parse_requested_reviewer(node)?;
-        reviewers.insert(identity, wire::optional_text(reviewer, "avatarUrl")?);
+        reviewers.insert(
+            identity,
+            (wire::optional_text(reviewer, "avatarUrl")?, PullRequestReviewerState::Requested),
+        );
     }
     Ok(reviewers
         .into_iter()
-        .map(|((kind, login), avatar_url)| PullRequestReviewerDisplay {
+        .map(|((kind, login), (avatar_url, state))| PullRequestReviewerDisplay {
             kind: Some(match kind {
                 PullRequestReviewerKind::User => PullRequestReviewerDisplayKind::User,
                 PullRequestReviewerKind::Team => PullRequestReviewerDisplayKind::Team,
             }),
             login,
             avatar_url,
+            state: Some(state.into()),
         })
         .collect())
 }
@@ -440,6 +449,8 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
         return Err(wire::rejected("updatedAt").into());
     }
+    let created_at = facts.created_at;
+    let mergeability = PullRequestMergeability::from_conflict(facts.has_conflict);
     Ok(PullRequestSyncItem {
         full_database_id,
         number,
@@ -483,6 +494,8 @@ fn parse_record(value: &Value) -> std::result::Result<PullRequestSyncItem, Parse
                 None | Some(Value::Null) => None,
                 Some(_) => return Err(wire::rejected("stackEntry").into()),
             },
+            created_at,
+            mergeability,
         },
     })
 }

@@ -329,8 +329,8 @@ impl Constellation {
             && self.walk.units.get(edge.to).is_some_and(|node| node.parent == Some(edge.from))
     }
 
-    pub fn bounds(&self, level: DetailLevel) -> Option<Rect> {
-        let Placement { ids, nodes, frames, .. } = self.place(level, None);
+    fn bounds(&self, level: DetailLevel, selected: Option<usize>) -> Option<Rect> {
+        let Placement { ids, nodes, frames, .. } = self.place(level, selected);
         Scene::new(ids, nodes, Vec::new(), frames).bounds
     }
 
@@ -385,9 +385,9 @@ impl Constellation {
         Scene::new(ids, nodes, edges, frames).with_routes(routes)
     }
 
-    pub fn fit_level(&self, viewport: Point2) -> DetailLevel {
+    pub fn fit_level(&self, viewport: Point2, selected: Option<usize>) -> DetailLevel {
         let fits = |level: DetailLevel| {
-            self.bounds(level).is_some_and(|bounds| {
+            self.bounds(level, selected).is_some_and(|bounds| {
                 bounds.width + PADDING_PX * 2.0 <= viewport.0
                     && bounds.height + PADDING_PX * 2.0 <= viewport.1
             })
@@ -464,7 +464,7 @@ impl ConstellationSession {
             Some(constellation) => AnalysisState::Ready(Box::new(constellation)),
             None => AnalysisState::Absent,
         };
-        self.rebuild();
+        self.scene = None;
     }
 
     pub fn fail_load(&mut self) {
@@ -511,12 +511,14 @@ impl ConstellationSession {
         let Some(constellation) = self.constellation() else {
             return;
         };
-        let level = constellation.fit_level(self.viewport.size);
-        let bounds = constellation.bounds(level);
+        let level = constellation.fit_level(self.viewport.size, self.selected);
+        let changed = level != self.level();
         self.zoom = level.zoom();
-        self.rebuild();
+        if changed || self.scene.is_none() {
+            self.rebuild();
+        }
         self.fit_pending = false;
-        if let Some(bounds) = bounds {
+        if let Some(bounds) = self.scene.as_ref().and_then(|scene| scene.bounds) {
             self.viewport.fit(bounds);
         }
     }

@@ -244,6 +244,14 @@ pub fn step_target(order: &[usize], current: Option<usize>, delta: isize) -> Opt
     order.get(target).copied()
 }
 
+pub fn route_bounds(route: &[Point2]) -> Option<Rect> {
+    let (first, rest) = route.split_first()?;
+    let (min, max) = rest.iter().fold((*first, *first), |(min, max), point| {
+        ((min.0.min(point.0), min.1.min(point.1)), (max.0.max(point.0), max.1.max(point.1)))
+    });
+    Some(Rect::new(min.0, min.1, max.0 - min.0, max.1 - min.1))
+}
+
 pub fn dashed(from: Point2, to: Point2, pattern: Option<Dash>) -> Vec<(Point2, Point2)> {
     let Some((dash, gap)) = pattern else {
         return vec![(from, to)];

@@ -19,7 +19,7 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
     DetailLevel, FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport,
-    dashed, minimap_frame, place_labels, rounded_polyline, visible_indices,
+    dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
 use crate::theme;
@@ -308,9 +308,11 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
             )
         })
         .collect();
-    let hidden = constellation.map_or(0, |constellation| constellation.hidden_stacks());
+    let hidden = constellation.map(|constellation| constellation.hidden_stacks());
     canvas_layers(viewport, scene, level != DetailLevel::Far, cards, props.bounds, on_action)
-        .children((hidden > 0).then(|| more_stacks_control(hidden, on_action)))
+        .children(
+            hidden.filter(|count| *count > 0).map(|count| more_stacks_control(count, on_action)),
+        )
 }
 
 pub fn canvas_layers(
@@ -335,6 +337,9 @@ pub fn canvas_layers(
         let Some(route) = scene.route(index) else {
             continue;
         };
+        if !route_bounds(route).is_some_and(|extent| extent.intersects(&window)) {
+            continue;
+        }
         let screen: Vec<Point2> = route.iter().map(|point| viewport.to_screen(*point)).collect();
         let smooth = rounded_polyline(&screen, CORNER_RADIUS_PX * viewport.scale);
         for pair in smooth.windows(2) {

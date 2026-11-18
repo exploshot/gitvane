@@ -21,6 +21,7 @@ use crate::organisms::{FeedbackDialogProps, feedback_dialog};
 use crate::picker::{file_options, picked_paths};
 use crate::runtime::run_on;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use crate::theme;
 
 pub struct FeedbackView {
     form: FeedbackForm,
@@ -338,6 +339,7 @@ impl Render for FeedbackView {
                 .absolute()
                 .size_full()
                 .occlude()
+                .bg(theme::MODAL_SCRIM.rgba())
                 .flex()
                 .items_center()
                 .justify_center()

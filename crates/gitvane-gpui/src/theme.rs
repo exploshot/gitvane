@@ -990,7 +990,7 @@ pub const FLOW_RUN_ROW_HEIGHT_PX: f32 = ROW_H_PX;
 pub const FLOW_RUN_ROW_PADDING_X_PX: f32 = 12.0;
 pub const FLOW_RUN_ROW_GAP_PX: f32 = 8.0;
 pub const FLOW_TIMELINE_GAP_PX: f32 = 6.0;
-pub const FLOW_DIALOG_SCRIM: Tint = tint(0x000000, 55);
+pub const MODAL_SCRIM: Tint = tint(0x000000, 55);
 
 pub const CANVAS_EDGE_WIDTH_PX: f32 = 1.5;
 pub const CANVAS_EDGE_OPACITY: f32 = 0.6;

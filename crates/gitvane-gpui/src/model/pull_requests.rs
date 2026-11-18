@@ -204,6 +204,7 @@ pub struct PullRequestRowDetail {
     pub description: Option<String>,
     pub draft: bool,
     pub failed_checks: Option<i64>,
+    pub stack_position: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -330,6 +331,7 @@ pub(super) fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRow
         description: display.description.clone().filter(|text| !text.trim().is_empty()),
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
+        stack_position: display.stack_position,
     }
 }
 

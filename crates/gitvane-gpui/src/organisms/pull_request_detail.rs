@@ -134,6 +134,9 @@ fn sections(row: &PullRequestRowView) -> Vec<Div> {
                 muted_text(reviewers.join(copy::REPO_PR_REVIEWERS_SEPARATOR)),
             )
         }),
+        detail.stack_position.map(|position| {
+            section(copy::REPO_PR_SECTION_STACK, body_text(copy::repo_pr_stack_position(position)))
+        }),
         detail
             .description
             .clone()

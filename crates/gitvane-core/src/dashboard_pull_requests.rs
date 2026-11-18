@@ -4,12 +4,12 @@ use providers::contract::identity::{ProviderInstance, RepositoryLocator};
 use providers::contract::time::SystemClock;
 use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
-use shared_types::PrTeamMembershipStatus;
 use shared_types::provider::{ProviderAccountListing, ProviderAccountView, ProviderKind};
 use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxListRequest,
     PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxSyncSummary,
 };
+use shared_types::{PR_INBOX_LIST_LIMIT, PrTeamMembershipStatus};
 
 use crate::pr_fact_refresh::FactRefreshEmitter;
 use crate::provider_commands::change_request_browser_url;
@@ -21,8 +21,7 @@ use crate::pull_request_inbox::{
 };
 use crate::pull_request_inbox_watch::PrInboxWatchSink;
 
-pub const DASHBOARD_PULL_REQUEST_FETCH_LIMIT: u32 = 4;
-pub const DASHBOARD_PULL_REQUEST_ROW_LIMIT: usize = 3;
+pub const DASHBOARD_PULL_REQUEST_FETCH_LIMIT: u32 = PR_INBOX_LIST_LIMIT;
 pub const DASHBOARD_PULL_REQUEST_BUCKETS: [PrInboxBucket; 2] =
     [PrInboxBucket::ReviewRequested, PrInboxBucket::Authored];
 pub const DASHBOARD_PULL_REQUEST_INCLUDES_DRAFTS: bool = true;
@@ -452,7 +451,6 @@ fn build_group(
     let rows = page
         .items
         .into_iter()
-        .take(DASHBOARD_PULL_REQUEST_ROW_LIMIT)
         .map(|row| build_row(row, directory))
         .collect::<Result<Vec<_>, Error>>()?;
     Ok(DashboardPullRequestGroup { bucket, rows, notice, account_notices })

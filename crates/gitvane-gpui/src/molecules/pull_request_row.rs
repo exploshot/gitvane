@@ -3,11 +3,25 @@ use gpui::{
     App, ClickEvent, Div, Hsla, SharedString, Stateful, Window, div, px, rgb, transparent_black,
 };
 
-use crate::atoms::{avatar, badge, meta_text};
+use shared_types::pr_query::PrQueryState;
+
+use crate::atoms::{BadgeTone, IconName, avatar, badge, icon, meta_text};
 use crate::copy;
 use crate::element_ids::{pull_request_row_id, pull_request_row_selector};
 use crate::model::{PullRequestRowView, initials};
 use crate::theme;
+
+const ROW_LABEL_LIMIT: usize = 2;
+
+fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
+    let palette = theme::palette();
+    let (name, color) = match row.detail.state.as_ref()? {
+        PrQueryState::Open => (IconName::GitPullRequest, palette.success),
+        PrQueryState::Merged => (IconName::GitMerge, palette.accent),
+        PrQueryState::Closed | PrQueryState::Locked => (IconName::CircleX, palette.danger),
+    };
+    Some(icon(name, color))
+}
 
 pub fn pull_request_row(
     row: &PullRequestRowView,
@@ -39,6 +53,7 @@ pub fn pull_request_row(
                 .flex()
                 .items_center()
                 .gap_2()
+                .children(state_icon(row))
                 .child(
                     div()
                         .flex_none()
@@ -68,7 +83,13 @@ pub fn pull_request_row(
                 .children(shows_repository.then(|| meta_text(row.repository.clone())))
                 .children(row.author.as_deref().map(author_chip))
                 .children(row.account.clone().map(meta_text))
-                .children(row.updated.clone().map(meta_text)),
+                .children(row.updated.clone().map(meta_text))
+                .children(row.detail.comments.clone().map(meta_text))
+                .children(
+                    row.detail.labels.iter().flatten().take(ROW_LABEL_LIMIT).map(|label| {
+                        div().flex_none().child(badge(label.clone(), BadgeTone::Info))
+                    }),
+                ),
         )
 }
 

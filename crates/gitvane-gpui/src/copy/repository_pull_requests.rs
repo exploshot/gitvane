@@ -137,4 +137,8 @@ pub const REPO_PR_SECTION_BRANCHES: &str = "Branches";
 pub const REPO_PR_SECTION_REVIEWERS: &str = "Reviewers";
 pub const REPO_PR_SECTION_CHECKS: &str = "Checks";
 pub const REPO_PR_SECTION_LABELS: &str = "Labels";
+pub const REPO_PR_SECTION_STACK: &str = "Stack";
+pub fn repo_pr_stack_position(position: i64) -> String {
+    format!("Position {position} in its stack")
+}
 pub const REPO_PR_SECTION_DESCRIPTION: &str = "Description";

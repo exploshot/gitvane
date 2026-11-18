@@ -1,9 +1,8 @@
 use gitvane_core::dashboard_pull_requests::{
     DASHBOARD_PULL_REQUEST_BUCKETS, DASHBOARD_PULL_REQUEST_FETCH_LIMIT,
-    DASHBOARD_PULL_REQUEST_ROW_LIMIT, DashboardPullRequestAccount, DashboardPullRequestFilter,
-    DashboardPullRequestNotice, DashboardPullRequests, HiddenByFilter, accounts_exist,
-    dashboard_default_filter, dashboard_inbox_request, dashboard_pull_request_accounts_exist,
-    load_dashboard_pull_requests,
+    DashboardPullRequestAccount, DashboardPullRequestFilter, DashboardPullRequestNotice,
+    DashboardPullRequests, HiddenByFilter, accounts_exist, dashboard_default_filter,
+    dashboard_inbox_request, dashboard_pull_request_accounts_exist, load_dashboard_pull_requests,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::pull_request_inbox::PrInboxChangeSink;
@@ -196,9 +195,10 @@ fn groups_follow_dashboard_bucket_order_and_keep_rows_per_bucket() {
 }
 
 #[test]
-fn rows_are_capped_at_the_card_row_limit() {
-    let rows = github_rows(DASHBOARD_PULL_REQUEST_FETCH_LIMIT);
-    assert!(rows.len() > DASHBOARD_PULL_REQUEST_ROW_LIMIT);
+fn every_fetched_row_is_kept_in_its_group() {
+    let rows = github_rows(DASHBOARD_PULL_REQUEST_FETCH_LIMIT.min(50));
+    let fetched = rows.len();
+    assert!(fetched > 3);
     let view = DashboardPullRequests::build(
         page(PrInboxBucket::ReviewRequested, rows.clone(), vec![complete(GITHUB_CONNECTION)]),
         page(PrInboxBucket::Authored, rows, vec![complete(GITHUB_CONNECTION)]),
@@ -208,14 +208,12 @@ fn rows_are_capped_at_the_card_row_limit() {
     .expect("dashboard view");
     assert_eq!(view.groups.len(), DASHBOARD_PULL_REQUEST_BUCKETS.len());
     for group in &view.groups {
-        assert_eq!(group.rows.len(), DASHBOARD_PULL_REQUEST_ROW_LIMIT);
-        let numbers: Vec<u64> = group.rows.iter().map(|row| row.number).collect();
-        assert_eq!(numbers, vec![1, 2, 3]);
+        assert_eq!(group.rows.len(), fetched);
     }
 }
 
 #[test]
-fn dashboard_request_fetches_the_card_limit_with_drafts() {
+fn dashboard_request_fetches_the_inbox_limit_with_drafts() {
     for bucket in DASHBOARD_PULL_REQUEST_BUCKETS {
         let request = dashboard_inbox_request(bucket, &dashboard_default_filter());
         assert_eq!(request.bucket, bucket);

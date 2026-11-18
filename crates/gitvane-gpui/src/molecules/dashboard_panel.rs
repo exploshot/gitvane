@@ -8,6 +8,7 @@ use crate::theme;
 pub enum PanelState {
     Ready(AnyElement),
     Loading(&'static str),
+    Pending(AnyElement),
     Empty(&'static str),
     Unavailable(&'static str),
 }
@@ -23,14 +24,14 @@ impl PanelState {
         let palette = theme::palette();
         match self {
             Self::Ready(_) => palette.success,
-            Self::Loading(_) => palette.warning,
+            Self::Loading(_) | Self::Pending(_) => palette.warning,
             Self::Empty(_) | Self::Unavailable(_) => palette.text_muted,
         }
     }
 
     fn body(self) -> AnyElement {
         match self {
-            Self::Ready(body) => body,
+            Self::Ready(body) | Self::Pending(body) => body,
             Self::Loading(note) => div()
                 .debug_selector(|| INSIGHTS_SKELETON_SELECTOR.to_owned())
                 .flex()

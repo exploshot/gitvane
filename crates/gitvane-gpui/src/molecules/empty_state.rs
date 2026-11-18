@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, icon, icon_sized, muted_text};
 use crate::theme;
@@ -18,6 +18,25 @@ pub fn empty_state(
         .gap_1()
         .child(div().child(SharedString::from(line)))
         .children(detail.map(muted_text))
+}
+
+pub fn centred_empty_state(
+    name: IconName,
+    title: &'static str,
+    detail: &'static str,
+    selector: &'static str,
+) -> Div {
+    div()
+        .debug_selector(move || selector.to_owned())
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .p_6()
+        .child(icon_sized(name, IconSize::Card, theme::palette().text_muted))
+        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(title)))
+        .child(muted_text(detail))
 }
 
 pub fn searched_empty_state(line: &'static str, selector: &'static str) -> Div {

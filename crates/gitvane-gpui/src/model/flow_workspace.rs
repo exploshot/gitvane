@@ -1,6 +1,15 @@
-use shared_types::flow::{FlowNodeType, FlowRecord};
+use std::path::{Path, PathBuf};
+
+use shared_errors::{Error, Result};
+use shared_types::flow::{FlowNodeType, FlowPackage, FlowRecord};
 
 use crate::copy;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryChoice {
+    pub path: PathBuf,
+    pub label: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunField {
@@ -18,6 +27,7 @@ pub struct FlowRunForm {
     brief: String,
     target_branch: String,
     plan: String,
+    repository: Option<PathBuf>,
 }
 
 impl FlowRunForm {
@@ -60,16 +70,64 @@ impl FlowRunForm {
         }
     }
 
-    pub fn start_blocker(&self, has_version: bool) -> &'static str {
-        if !has_version {
-            copy::FLOW_RUN_NEEDS_VERSION
-        } else if self.title.trim().is_empty() {
-            copy::FLOW_RUN_NEEDS_TITLE
-        } else if self.target_branch.trim().is_empty() {
-            copy::FLOW_RUN_NEEDS_BRANCH
-        } else {
-            copy::FLOW_RUN_UNREACHABLE
+    pub fn repository(&self) -> Option<&Path> {
+        self.repository.as_deref()
+    }
+
+    pub fn select_repository(&mut self, path: PathBuf) {
+        self.repository = Some(path);
+    }
+
+    pub fn retain_repository(&mut self, choices: &[RepositoryChoice], active: Option<&Path>) {
+        let kept = self
+            .repository
+            .as_deref()
+            .is_some_and(|selected| choices.iter().any(|choice| choice.path == selected));
+        if !kept {
+            self.repository = active
+                .and_then(|path| choices.iter().find(|choice| choice.path == path))
+                .or_else(|| choices.first())
+                .map(|choice| choice.path.clone());
         }
+    }
+
+    pub fn start_blocker(&self, has_version: bool) -> Option<&'static str> {
+        if !has_version {
+            Some(copy::FLOW_RUN_NEEDS_VERSION)
+        } else if self.repository.is_none() {
+            Some(copy::FLOW_RUN_NEEDS_REPOSITORY)
+        } else if self.title.trim().is_empty() {
+            Some(copy::FLOW_RUN_NEEDS_TITLE)
+        } else if self.target_branch.trim().is_empty() {
+            Some(copy::FLOW_RUN_NEEDS_BRANCH)
+        } else {
+            None
+        }
+    }
+
+    pub fn package(&self) -> Result<FlowPackage> {
+        let repository = self.repository.as_deref().ok_or_else(|| Error::Validation {
+            reason: copy::FLOW_RUN_NEEDS_REPOSITORY.to_owned(),
+        })?;
+        let repository_path = repository
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: copy::TAB_PATH_NOT_UTF8.to_owned() })?
+            .to_owned();
+        let plan: Vec<String> = self
+            .plan
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Ok(FlowPackage {
+            repository_path,
+            title: self.title.trim().to_owned(),
+            brief: self.brief.trim().to_owned(),
+            target_branch: self.target_branch.trim().to_owned(),
+            plan: (!plan.is_empty()).then_some(plan),
+            multiplan_approval: None,
+        })
     }
 }
 

@@ -12,6 +12,7 @@ use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, analyze_pair, configured_settings, detail_from,
     diff_scope, diff_summary, online_selectors, require_online, scan_prepared,
 };
+use gitvane_core::flow_start;
 use gitvane_core::issue_intake::{
     IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
 };
@@ -35,6 +36,7 @@ use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
+use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
@@ -610,6 +612,27 @@ impl RepositoryRuntime {
 
     pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {
         resolve_run_services(&self.run_services, &self.session)
+    }
+
+    pub fn start_flow(
+        &self,
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+    ) -> RuntimeFuture<FlowExecution> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let services = resolve_run_services(&cell, &session)?;
+            let guest = flow_start::installed_check_guest()?;
+            let runner = flow_start::live_flow_runner(
+                services,
+                session.store(),
+                guest,
+                session.repository_scope(),
+            );
+            flow_start::start_flow(session.store(), runner, flow_id, version, package).await
+        })
     }
 
     pub fn with_dependency_insights(

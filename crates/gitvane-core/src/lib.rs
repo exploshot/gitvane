@@ -12,6 +12,7 @@ pub mod dependency_local;
 pub mod dependency_requests;
 pub mod feedback;
 pub mod feedback_log;
+pub mod flow_start;
 pub mod inbox_filters;
 pub mod issue_intake;
 pub mod issue_previews;

@@ -1993,3 +1993,20 @@ pub const FLOW_RUN_PLAN_TOGGLE_ID: &str = "flow-run-plan-toggle";
 pub const FLOW_RUN_START_ID: &str = "flow-run-start";
 pub const FLOW_RUN_CANCEL_ID: &str = "flow-run-cancel";
 pub const FLOW_RUN_REPOSITORY_ID: &str = "flow-run-repository";
+pub const FLOW_TAB_RUNS_ID: &str = "flow-tab-runs";
+pub const FLOW_RUNS_SELECTOR: &str = "flow-runs";
+pub const FLOW_RUNS_REFRESH_ID: &str = "flow-runs-refresh";
+pub const FLOW_RUNS_LIST_ID: &str = "flow-runs-list";
+pub const FLOW_RUNS_EMPTY_SELECTOR: &str = "flow-runs-empty";
+pub const FLOW_RUNS_PROMPT_SELECTOR: &str = "flow-runs-prompt";
+pub const FLOW_RUNS_DETAILS_SELECTOR: &str = "flow-runs-details";
+const FLOW_RUN_FILTER_PREFIX: &str = "flow-runs-filter-";
+const FLOW_RUN_ROW_PREFIX: &str = "flow-runs-row-";
+
+pub fn flow_run_filter_id(name: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_RUN_FILTER_PREFIX}{name}"))
+}
+
+pub fn flow_run_row_id(id: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_RUN_ROW_PREFIX}{id}"))
+}

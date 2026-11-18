@@ -5,7 +5,7 @@ use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord};
 use store::SqlStore;
 use tokio::runtime::Handle;
-use workspace_runtime::flow_library;
+use workspace_runtime::{flow_library, flow_service};
 
 use crate::model::FlowListing;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -44,6 +44,14 @@ impl FlowBackend {
                 Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
             }),
         }
+    }
+
+    pub fn executions(&self, flow_id: String) -> RuntimeFuture<Vec<FlowExecution>> {
+        let store = Arc::clone(&self.store);
+        run_on(
+            &self.handle,
+            async move { flow_service::list_flow_executions(&store, flow_id).await },
+        )
     }
 
     pub fn load(&self) -> RuntimeFuture<FlowListing> {

@@ -22,6 +22,7 @@ mod diff_syntax;
 mod engine;
 mod file_tree;
 mod flow_library;
+mod flow_runs;
 mod flow_workspace;
 mod footer;
 mod form_focus;
@@ -151,6 +152,10 @@ pub use diff_syntax::{
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
 pub use flow_library::{FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label};
+pub use flow_runs::{
+    ExecutionRow, FlowRunsModel, FlowTab, RunFilter, execution_detail_rows, execution_event_lines,
+    execution_state_label, execution_tone, is_failure, run_duration_label, run_started_label,
+};
 pub use flow_workspace::{RepositoryChoice, RunField, flow_detail_rows};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{

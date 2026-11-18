@@ -20,6 +20,7 @@ mod directory_row;
 mod ecosystem_editor;
 mod empty_state;
 mod file_selector;
+mod flow_execution_row;
 mod flow_step_row;
 mod graph_column_header;
 mod head_chip;
@@ -50,6 +51,7 @@ mod ref_menu_row;
 mod ref_row;
 mod row_columns;
 mod section_header;
+mod selectable_tab;
 mod settings_row_frame;
 mod shortcut_editor;
 mod sidebar_header;
@@ -88,6 +90,7 @@ pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{empty_state, icon_empty_state, searched_empty_state};
 pub use file_selector::{RowContext, file_selector};
+pub use flow_execution_row::flow_execution_row;
 pub use flow_step_row::flow_step_row;
 pub use graph_column_header::{
     ColumnDragStart, InsightsToggle, InsightsToggleAction, graph_column_header,
@@ -136,6 +139,7 @@ pub use row_columns::{
     column_labels, fixed_column, graph_cell, graph_row_states, main_columns, name_column, row_cells,
 };
 pub use section_header::{SectionAction, section_header};
+pub use selectable_tab::selectable_tab;
 pub use settings_row_frame::{
     FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, field_row, field_row_flagged, label_actions_row,
     labeled_input, select_row, settings_row_frame,

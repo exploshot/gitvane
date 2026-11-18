@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::flow::{FlowPackage, FlowRecord, FlowSummary};
+use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord, FlowSummary};
 
+use super::flow_runs::{FlowRunsModel, FlowTab, RunFilter};
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunField};
 use crate::copy;
 
@@ -37,6 +38,10 @@ pub enum FlowAction {
     TogglePlan,
     SelectRepository(usize),
     StartRun,
+    SelectTab(FlowTab),
+    SelectExecution(String),
+    SetRunFilter(RunFilter),
+    RefreshRuns,
     Duplicate(String),
     SetArchived { id: String, archived: bool },
 }
@@ -60,6 +65,7 @@ pub struct FlowLibraryModel {
     selected: Option<String>,
     record: Option<FlowRecord>,
     run: FlowRunForm,
+    runs: FlowRunsModel,
     repositories: Vec<RepositoryChoice>,
 }
 
@@ -67,6 +73,7 @@ impl FlowLibraryModel {
     pub fn apply(&mut self, listing: FlowListing) {
         if let Some(id) = listing.opened {
             self.selected = Some(id);
+            self.runs = FlowRunsModel::default();
             self.close_new();
             self.close_import();
         }
@@ -92,6 +99,7 @@ impl FlowLibraryModel {
 
     pub fn select(&mut self, id: String) {
         self.selected = Some(id);
+        self.runs = FlowRunsModel::default();
         self.run.close();
     }
 
@@ -114,7 +122,36 @@ impl FlowLibraryModel {
     pub fn deselect(&mut self) {
         self.selected = None;
         self.record = None;
+        self.runs = FlowRunsModel::default();
         self.run.close();
+    }
+
+    pub fn runs(&self) -> &FlowRunsModel {
+        &self.runs
+    }
+
+    pub fn select_tab(&mut self, tab: FlowTab) {
+        self.runs.select_tab(tab);
+    }
+
+    pub fn select_execution(&mut self, id: &str) {
+        self.runs.select(id);
+    }
+
+    pub fn set_run_filter(&mut self, filter: RunFilter) {
+        self.runs.set_filter(filter);
+    }
+
+    pub fn apply_executions(&mut self, flow_id: &str, executions: Vec<FlowExecution>) {
+        if self.selected.as_deref() == Some(flow_id) {
+            self.runs.set_executions(executions);
+        }
+    }
+
+    pub fn show_started(&mut self, execution: FlowExecution) {
+        if self.selected.as_deref() == Some(execution.flow_id.as_str()) {
+            self.runs.show_started(execution);
+        }
     }
 
     pub fn selected_id(&self) -> Option<&str> {

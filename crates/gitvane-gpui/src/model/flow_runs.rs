@@ -1,0 +1,270 @@
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowNodeState};
+
+use super::flow_workspace::FlowDetailRow;
+use super::times::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
+use crate::atoms::BadgeTone;
+use crate::copy;
+
+const MILLIS_PER_SECOND: i64 = 1_000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FlowTab {
+    #[default]
+    Overview,
+    Runs,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RunFilter {
+    #[default]
+    All,
+    Running,
+    Completed,
+    Failed,
+}
+
+impl RunFilter {
+    pub const EVERY: [Self; 4] = [Self::All, Self::Running, Self::Completed, Self::Failed];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => copy::FLOW_RUNS_FILTER_ALL,
+            Self::Running => copy::FLOW_RUNS_FILTER_RUNNING,
+            Self::Completed => copy::FLOW_RUNS_FILTER_COMPLETED,
+            Self::Failed => copy::FLOW_RUNS_FILTER_FAILED,
+        }
+    }
+
+    pub fn admits(self, state: FlowExecutionState) -> bool {
+        match self {
+            Self::All => true,
+            Self::Running => state != FlowExecutionState::Completed && !is_failure(state),
+            Self::Completed => state == FlowExecutionState::Completed,
+            Self::Failed => is_failure(state),
+        }
+    }
+}
+
+pub fn is_failure(state: FlowExecutionState) -> bool {
+    matches!(
+        state,
+        FlowExecutionState::Unavailable
+            | FlowExecutionState::Rejected
+            | FlowExecutionState::Interrupted
+            | FlowExecutionState::NeedsAttention
+    )
+}
+
+pub fn execution_state_label(state: FlowExecutionState) -> &'static str {
+    match state {
+        FlowExecutionState::Running => copy::FLOW_RUN_STATE_RUNNING,
+        FlowExecutionState::Interrupted => copy::FLOW_RUN_STATE_INTERRUPTED,
+        FlowExecutionState::WaitingReview => copy::FLOW_RUN_STATE_WAITING_REVIEW,
+        FlowExecutionState::WaitingDelivery => copy::FLOW_RUN_STATE_WAITING_DELIVERY,
+        FlowExecutionState::WaitingGateRetry => copy::FLOW_RUN_STATE_WAITING_GATE_RETRY,
+        FlowExecutionState::Completed => copy::FLOW_RUN_STATE_COMPLETED,
+        FlowExecutionState::Rejected => copy::FLOW_RUN_STATE_REJECTED,
+        FlowExecutionState::Stopped => copy::FLOW_RUN_STATE_STOPPED,
+        FlowExecutionState::NeedsAttention => copy::FLOW_RUN_STATE_NEEDS_ATTENTION,
+        FlowExecutionState::Unavailable => copy::FLOW_RUN_STATE_UNAVAILABLE,
+    }
+}
+
+pub fn execution_tone(state: FlowExecutionState) -> BadgeTone {
+    if is_failure(state) {
+        BadgeTone::Danger
+    } else if state == FlowExecutionState::Completed {
+        BadgeTone::Success
+    } else if state == FlowExecutionState::Stopped {
+        BadgeTone::Neutral
+    } else {
+        BadgeTone::Warning
+    }
+}
+
+fn node_state_label(state: FlowNodeState) -> &'static str {
+    match state {
+        FlowNodeState::Queued => copy::FLOW_NODE_STATE_QUEUED,
+        FlowNodeState::Running => copy::FLOW_NODE_STATE_RUNNING,
+        FlowNodeState::Waiting => copy::FLOW_NODE_STATE_WAITING,
+        FlowNodeState::Completed => copy::FLOW_NODE_STATE_COMPLETED,
+        FlowNodeState::Failed => copy::FLOW_NODE_STATE_FAILED,
+        FlowNodeState::NeedsAttention => copy::FLOW_NODE_STATE_NEEDS_ATTENTION,
+    }
+}
+
+fn node_label<'a>(definition: &'a FlowDefinition, node_id: &str) -> Option<&'a str> {
+    definition.nodes.iter().find(|node| node.id == node_id).map(|node| node.label.as_str())
+}
+
+pub fn run_started_label(created_at_ms: i64, now_seconds: i64) -> String {
+    let elapsed = now_seconds.saturating_sub(created_at_ms / MILLIS_PER_SECOND).max(0);
+    if elapsed < SECONDS_PER_MINUTE {
+        copy::FLOW_RUN_TIME_JUST_NOW.to_owned()
+    } else if elapsed < SECONDS_PER_HOUR {
+        copy::relative_elapsed(elapsed / SECONDS_PER_MINUTE, copy::FLOW_RUN_DURATION_MINUTES)
+    } else if elapsed < SECONDS_PER_DAY {
+        copy::relative_elapsed(elapsed / SECONDS_PER_HOUR, copy::FLOW_RUN_HOURS_SUFFIX)
+    } else {
+        copy::relative_elapsed(elapsed / SECONDS_PER_DAY, copy::FLOW_RUN_DAYS_SUFFIX)
+    }
+}
+
+pub fn run_duration_label(execution: &FlowExecution, now_seconds: i64) -> String {
+    let settled =
+        matches!(execution.state, FlowExecutionState::Completed | FlowExecutionState::Stopped)
+            || is_failure(execution.state);
+    let end = if settled { execution.updated_at_ms / MILLIS_PER_SECOND } else { now_seconds };
+    let seconds = end.saturating_sub(execution.created_at_ms / MILLIS_PER_SECOND).max(0);
+    if seconds >= SECONDS_PER_MINUTE {
+        format!("{}{}", seconds / SECONDS_PER_MINUTE, copy::FLOW_RUN_DURATION_MINUTES)
+    } else {
+        format!("{seconds}{}", copy::FLOW_RUN_DURATION_SECONDS)
+    }
+}
+
+pub struct ExecutionRow {
+    pub id: String,
+    pub status: &'static str,
+    pub tone: BadgeTone,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub meta: String,
+    pub selected: bool,
+}
+
+pub fn execution_detail_rows(execution: &FlowExecution, now_seconds: i64) -> Vec<FlowDetailRow> {
+    vec![
+        FlowDetailRow {
+            label: copy::FLOW_RUN_DETAIL_PACKAGE,
+            value: execution.package.title.clone(),
+        },
+        FlowDetailRow {
+            label: copy::FLOW_RUN_DETAIL_VERSION,
+            value: copy::flow_version_saved(execution.version),
+        },
+        FlowDetailRow {
+            label: copy::FLOW_RUN_DETAIL_BRANCH,
+            value: execution.package.target_branch.clone(),
+        },
+        FlowDetailRow {
+            label: copy::FLOW_RUN_DETAIL_STARTED,
+            value: run_started_label(execution.created_at_ms, now_seconds),
+        },
+        FlowDetailRow {
+            label: copy::FLOW_RUN_DETAIL_DURATION,
+            value: run_duration_label(execution, now_seconds),
+        },
+    ]
+}
+
+pub fn execution_event_lines(execution: &FlowExecution, now_seconds: i64) -> Vec<String> {
+    execution
+        .events
+        .iter()
+        .map(|event| {
+            let mut parts = vec![event.sequence.to_string()];
+            parts.extend(node_label(&execution.definition, &event.node_id).map(str::to_owned));
+            parts.push(node_state_label(event.state).to_owned());
+            parts.push(copy::flow_event_attempt(event.attempt));
+            parts.push(run_started_label(event.at_ms, now_seconds));
+            parts.extend(event.outcome.as_deref().map(copy::flow_event_outcome));
+            parts.join(copy::FLOW_RUN_SEPARATOR)
+        })
+        .collect()
+}
+
+#[derive(Default)]
+pub struct FlowRunsModel {
+    tab: FlowTab,
+    filter: RunFilter,
+    executions: Vec<FlowExecution>,
+    selected: Option<String>,
+    loaded: bool,
+}
+
+impl FlowRunsModel {
+    pub fn tab(&self) -> FlowTab {
+        self.tab
+    }
+
+    pub fn select_tab(&mut self, tab: FlowTab) {
+        self.tab = tab;
+    }
+
+    pub fn filter(&self) -> RunFilter {
+        self.filter
+    }
+
+    pub fn set_filter(&mut self, filter: RunFilter) {
+        self.filter = filter;
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn count(&self) -> usize {
+        self.executions.len()
+    }
+
+    pub fn set_executions(&mut self, executions: Vec<FlowExecution>) {
+        let kept = self
+            .selected
+            .as_deref()
+            .is_some_and(|id| executions.iter().any(|execution| execution.id == id));
+        if !kept {
+            self.selected = executions.first().map(|execution| execution.id.clone());
+        }
+        self.executions = executions;
+        self.loaded = true;
+    }
+
+    pub fn visible(&self) -> Vec<&FlowExecution> {
+        self.executions.iter().filter(|execution| self.filter.admits(execution.state)).collect()
+    }
+
+    pub fn rows(&self, now_seconds: i64) -> Vec<ExecutionRow> {
+        self.visible()
+            .into_iter()
+            .map(|execution| ExecutionRow {
+                id: execution.id.clone(),
+                status: execution_state_label(execution.state),
+                tone: execution_tone(execution.state),
+                title: execution.package.title.clone(),
+                subtitle: node_label(&execution.definition, &execution.current_node_id)
+                    .map(str::to_owned),
+                meta: [
+                    run_started_label(execution.created_at_ms, now_seconds),
+                    run_duration_label(execution, now_seconds),
+                ]
+                .join(copy::FLOW_RUN_SEPARATOR),
+                selected: self.selected.as_deref() == Some(execution.id.as_str()),
+            })
+            .collect()
+    }
+
+    pub fn selected_id(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    pub fn selected(&self) -> Option<&FlowExecution> {
+        let id = self.selected.as_deref()?;
+        self.executions.iter().find(|execution| execution.id == id)
+    }
+
+    pub fn select(&mut self, id: &str) {
+        if self.executions.iter().any(|execution| execution.id == id) {
+            self.selected = Some(id.to_owned());
+        }
+    }
+
+    pub fn show_started(&mut self, execution: FlowExecution) {
+        self.tab = FlowTab::Runs;
+        self.filter = RunFilter::All;
+        self.selected = Some(execution.id.clone());
+        self.executions.retain(|existing| existing.id != execution.id);
+        self.executions.insert(0, execution);
+        self.loaded = true;
+    }
+}

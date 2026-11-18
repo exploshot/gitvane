@@ -38,6 +38,8 @@ const GITHUB_ISSUE_STATE_CLOSED: &str = "closed";
 const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
 const GITHUB_ISSUE_WEB_SEGMENT: &str = "issues";
+const GITHUB_COMMENTS_SEGMENT: &str = "comments";
+const GITHUB_TIMELINE_SEGMENT: &str = "timeline";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
@@ -328,8 +330,8 @@ impl GithubAdapter {
         cursor: PageCursor,
         state: ProviderIssueState,
     ) -> Result<Page<ProviderIssue>> {
-        self.repository_path(repository).await?;
-        let (owner, name) = repository.locator().require_flat()?;
+        let mut path = self.repository_path(repository).await?;
+        path.push("issues".into());
         let query = [
             ("per_page", DEFAULT_PAGE_SIZE.to_string()),
             (
@@ -344,7 +346,7 @@ impl GithubAdapter {
         let mut cursor = cursor;
         let mut scanned = 0;
         loop {
-            let page = self.client.page(&["repos", owner, name, "issues"], &query, cursor).await?;
+            let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
             scanned += 1;
             let mut items = Vec::new();
             for value in &page.items {
@@ -373,10 +375,11 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<Option<ProviderIssue>> {
-        self.repository_path(repository).await?;
+        let mut path = self.repository_path(repository).await?;
         let (owner, name) = repository.locator().require_flat()?;
         let issue_number = positive_number(number)?;
-        let value = self.client.get(&["repos", owner, name, "issues", &issue_number]).await?;
+        path.extend(["issues".into(), issue_number.clone()]);
+        let value = self.client.get(&borrow_path(&path)).await?;
         let issue = crate::provider_issues::github_issue(
             &value,
             self.scope().instance(),
@@ -384,7 +387,7 @@ impl GithubAdapter {
         )?;
         match issue {
             Some(issue) if issue.number == number => {
-                self.issue_with_details(repository, issue).await.map(Some)
+                self.issue_with_details(&path, issue).await.map(Some)
             }
             Some(_) => Err(wire::rejected("issue number")),
             None => {
@@ -429,14 +432,12 @@ impl GithubAdapter {
 
     async fn issue_with_details(
         &self,
-        repository: &RepositoryIdentity,
+        issue_path: &[String],
         mut issue: ProviderIssue,
     ) -> Result<ProviderIssue> {
-        let (owner, name) = repository.locator().require_flat()?;
-        let issue_number = positive_number(issue.number)?;
         let comments = crate::provider_issues::issue_rows(
             &self.client,
-            &["repos", owner, name, "issues", &issue_number, "comments"],
+            &borrow_path(&[issue_path, &[GITHUB_COMMENTS_SEGMENT.to_owned()]].concat()),
         )
         .await?
         .iter()
@@ -446,7 +447,7 @@ impl GithubAdapter {
         let mut linked_pull_requests = Vec::new();
         for event in crate::provider_issues::issue_rows(
             &self.client,
-            &["repos", owner, name, "issues", &issue_number, "timeline"],
+            &borrow_path(&[issue_path, &[GITHUB_TIMELINE_SEGMENT.to_owned()]].concat()),
         )
         .await?
         {

@@ -1342,10 +1342,12 @@ enum ActionRequest {
     PostEmpty,
 }
 
+type ActionConfirmation = Box<dyn FnOnce(&Value) -> Result<()> + Send>;
+
 struct PreparedAction {
     path: Vec<String>,
     request: ActionRequest,
-    confirm: Box<dyn FnOnce(&Value) -> Result<()> + Send>,
+    confirm: ActionConfirmation,
 }
 
 fn put_action(

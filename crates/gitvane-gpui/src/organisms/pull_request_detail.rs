@@ -192,7 +192,12 @@ pub fn pull_request_detail(
                     RepositoryPullRequestsAction::Bar,
                     on_action,
                 ))
-                .child(badge(row.detail.mergeability.label.clone(), row.detail.mergeability.tone)),
+                .children(
+                    row.detail
+                        .mergeability
+                        .as_ref()
+                        .map(|pill| badge(pill.label.clone(), pill.tone)),
+                ),
         )
         .child(
             div()

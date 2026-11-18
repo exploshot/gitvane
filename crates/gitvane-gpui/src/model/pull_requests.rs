@@ -210,7 +210,7 @@ pub struct PullRequestRowDetail {
     pub labels: Option<Vec<String>>,
     pub reviewers: Option<Vec<ReviewerView>>,
     pub created: Option<String>,
-    pub mergeability: PillView,
+    pub mergeability: Option<PillView>,
     pub decision: Option<PillView>,
     pub description: Option<String>,
     pub draft: bool,
@@ -334,7 +334,7 @@ pub(super) fn row_detail(
         display.reviewers.as_ref().map(|reviewers| reviewers.iter().map(reviewer_view).collect());
     PullRequestRowDetail {
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
-        mergeability: mergeability_pill(display.mergeability),
+        mergeability: Some(mergeability_pill(display.mergeability)),
         state: Some(pull_request.state.clone()),
         checks,
         comments: display.comment_count.map(copy::repo_pr_comments),

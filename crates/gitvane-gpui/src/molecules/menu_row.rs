@@ -2,25 +2,35 @@ use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Pixels, Point, SharedString, Stateful, Svg, Window, div, rgb,
+    App, ClickEvent, Div, ElementId, Pixels, Point, SharedString, Stateful, Svg, Window, div, px,
+    rgb,
 };
 
-use crate::atoms::pressable;
+use crate::atoms::{pressable, text_tooltip};
 use crate::theme;
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
 
-fn menu_body(label: impl IntoElement, destructive: bool) -> Div {
+fn menu_body(label: impl IntoElement, shortcut: Option<SharedString>, destructive: bool) -> Div {
     let color = if destructive { theme::palette().danger } else { theme::palette().text };
-    div().px_3().py_1().text_sm().text_color(rgb(color)).child(label)
-}
-
-fn shortcut_label(label: SharedString, shortcut: Option<SharedString>) -> Div {
-    div().flex().justify_between().gap_3().child(label).children(
-        shortcut.map(|chord| {
-            div().text_xs().text_color(rgb(theme::palette().text_secondary)).child(chord)
-        }),
-    )
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_3()
+        .py_1()
+        .text_sm()
+        .text_color(rgb(color))
+        .child(div().min_w_0().truncate().child(label))
+        .children(shortcut.map(|chord| {
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(rgb(theme::palette().text_secondary))
+                .child(chord)
+        }))
 }
 
 pub fn menu_row(
@@ -30,7 +40,7 @@ pub fn menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(menu_body(label.into(), destructive), id, enabled, on_click)
+    pressable(menu_body(label.into(), None, destructive), id, enabled, on_click)
 }
 
 pub fn icon_label(glyph: Svg, label: impl Into<SharedString>) -> Div {
@@ -45,7 +55,7 @@ pub fn icon_menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    pressable(menu_body(icon_label(glyph, label), destructive), id, enabled, on_click)
+    pressable(menu_body(icon_label(glyph, label), None, destructive), id, enabled, on_click)
 }
 
 pub fn disabled_reason(reason: impl Into<SharedString>) -> Div {
@@ -61,13 +71,8 @@ pub fn reason_menu_row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let enabled = reason.is_none();
-    pressable(
-        menu_body(shortcut_label(label.into(), shortcut), destructive)
-            .children(reason.map(disabled_reason)),
-        id,
-        enabled,
-        on_click,
-    )
+    pressable(menu_body(label.into(), shortcut, destructive), id, enabled, on_click)
+        .when_some(reason, |row, reason| row.tooltip(text_tooltip(reason)))
 }
 
 pub fn menu_highlight(row: Stateful<Div>, highlighted: bool) -> Stateful<Div> {
@@ -75,5 +80,5 @@ pub fn menu_highlight(row: Stateful<Div>, highlighted: bool) -> Stateful<Div> {
 }
 
 pub fn menu_separator() -> Div {
-    div().my_1().border_t_1().border_color(rgb(theme::palette().border))
+    div().flex_shrink_0().my_1().h(px(theme::PANEL_BORDER_PX)).bg(rgb(theme::palette().border))
 }

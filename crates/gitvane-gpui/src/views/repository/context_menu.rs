@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, PathPromptOptions, Pixels, Point, SharedString, Size, WeakEntity, Window,
+    MouseDownEvent, PathPromptOptions, Pixels, Point, SharedString, Size, WeakEntity, Window, px,
 };
 
 use workspace_runtime::workdir_files::WorkdirFileAction;
@@ -549,7 +549,7 @@ impl RepositoryView {
     fn context_enabled(&self) -> Vec<bool> {
         match (self.context.target(), &self.state) {
             (Some(target), RepositoryState::Ready(data)) => enabled_flags(
-                self.context.mainline_choices(),
+                self.context.picker().map(|picker| picker.entry_count()),
                 &context_items(target, data.head_branch()),
             ),
             _ => Vec::new(),
@@ -680,7 +680,8 @@ impl RepositoryView {
             return None;
         };
         let items = context_items(target, data.head_branch());
-        let enabled = enabled_flags(self.context.mainline_choices(), &items);
+        let enabled =
+            enabled_flags(self.context.picker().map(|picker| picker.entry_count()), &items);
         self.context.seed_highlight(&enabled);
         let registry = cx.global::<ShortcutRegistry>();
         let items: Vec<(ContextItem, Option<SharedString>)> = items
@@ -746,8 +747,10 @@ impl RepositoryView {
             field => Some(context_menu(
                 &ContextMenuView {
                     items: &items,
-                    mainlines: self.context.mainline_choices(),
+                    picker: self.context.picker(),
                     position: self.context_position,
+                    max_height: window.viewport_size().height
+                        - px(theme::CONTEXT_MENU_VIEWPORT_MARGIN_PX * 2.0),
                     highlight: self.context.highlight(),
                     focus: &self.context_focus,
                 },
@@ -765,9 +768,9 @@ impl RepositoryView {
     }
 }
 
-fn enabled_flags(mainlines: Option<&[String]>, items: &[ContextItem]) -> Vec<bool> {
-    match mainlines {
-        Some(parents) => vec![true; parents.len()],
+fn enabled_flags(picker_entries: Option<usize>, items: &[ContextItem]) -> Vec<bool> {
+    match picker_entries {
+        Some(count) => vec![true; count],
         None => items.iter().map(|item| item.enabled).collect(),
     }
 }

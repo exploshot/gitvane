@@ -1398,6 +1398,7 @@ pub const CONTEXT_SLUG_CREATE_BRANCH: &str = "create-branch";
 pub const CONTEXT_SLUG_COPY_NAME: &str = "copy-name";
 pub const CONTEXT_SLUG_COPY_SHA: &str = "copy-sha";
 pub const CONTEXT_SLUG_REVERT: &str = "revert";
+pub const CONTEXT_SLUG_RESET_CURRENT: &str = "reset-current";
 pub const CONTEXT_SLUG_RESET_SOFT: &str = "reset-soft";
 pub const CONTEXT_SLUG_RESET_MIXED: &str = "reset-mixed";
 pub const CONTEXT_SLUG_RESET_HARD: &str = "reset-hard";

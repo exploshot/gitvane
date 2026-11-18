@@ -108,7 +108,7 @@ pub struct FoldView {
 }
 
 struct StackLayout {
-    shown: Vec<(usize, Point2, f32)>,
+    shown: Vec<(usize, Point2, Point2)>,
     size: Point2,
 }
 

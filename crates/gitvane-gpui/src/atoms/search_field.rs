@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, ElementId, Keystroke, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, icon, icon_sized, pressable, text_tooltip};
+use crate::atoms::{IconName, IconSize, TooltipExt, icon, icon_sized, pressable};
 use crate::element_ids::KEY_ESCAPE;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
@@ -84,7 +84,7 @@ pub fn counted_search_field(
             true,
             on_clear,
         )
-        .tooltip(text_tooltip(trailer.clear_tooltip))
+        .hint(trailer.clear_tooltip)
         .child(icon_sized(IconName::X, IconSize::Tiny, muted)),
     )
 }

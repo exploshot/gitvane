@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use gpui::{Keystroke, Pixels, Point, SharedString};
+use gpui::{Keystroke, Pixels, Point, SharedString, point, px};
 use shared_types::CommitNode;
 
 use crate::copy;
@@ -205,6 +205,29 @@ impl CommitCard {
             theme::COMMIT_CARD_CLOSE_DELAY_MS
         };
         Some(CardTimer { epoch: self.epoch, delay_ms, show: entered })
+    }
+
+    pub fn widen_close(&self, timer: CardTimer, pointer: Point<Pixels>) -> CardTimer {
+        if timer.show || self.open.is_none() || !self.in_safe_triangle(pointer) {
+            return timer;
+        }
+        CardTimer { delay_ms: theme::HOVERCARD_SAFE_CLOSE_MS, ..timer }
+    }
+
+    fn in_safe_triangle(&self, pointer: Point<Pixels>) -> bool {
+        let apex = self.anchor;
+        let left = apex.x + px(theme::HOVERCARD_OFFSET_X_PX);
+        let top = apex.y + px(theme::HOVERCARD_OFFSET_Y_PX);
+        let right = left + px(theme::COMMIT_CARD_WIDTH_PX);
+        let bottom = top + px(theme::HOVERCARD_SAFE_HEIGHT_PX);
+        let side = |a: Point<Pixels>, b: Point<Pixels>| {
+            let (ax, ay) = (f32::from(a.x), f32::from(a.y));
+            (f32::from(b.x) - ax) * (f32::from(pointer.y) - ay)
+                - (f32::from(b.y) - ay) * (f32::from(pointer.x) - ax)
+        };
+        let corners = [point(right, top), point(left, bottom)];
+        let signs = [side(apex, corners[0]), side(corners[0], corners[1]), side(corners[1], apex)];
+        signs.iter().all(|sign| *sign >= 0.0) || signs.iter().all(|sign| *sign <= 0.0)
     }
 
     pub fn confirms(&self, timer: CardTimer) -> bool {

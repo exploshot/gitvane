@@ -7,9 +7,9 @@ use gpui::{
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{
-    IconButtonKind, IconName, LineDecoration, TokenHover, decorated_diff_line, diff_line,
-    focus_ring, icon_button, muted_text, pressable, scrolled_rows, scrolled_top, text_action,
-    text_tooltip, virtual_list,
+    IconButtonKind, IconName, LineDecoration, TokenHover, TooltipExt, decorated_diff_line,
+    diff_line, focus_ring, icon_button, muted_text, pressable, scrolled_rows, scrolled_top,
+    text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -88,7 +88,7 @@ fn agent_marker(view: &DiffLineView, props: &DiffViewer) -> Option<Stateful<Div>
             true,
             move |_, _, cx| on_open(cx),
         )
-        .tooltip(text_tooltip(copy::DIFF_AGENT_MARKER_LABEL)),
+        .hint(copy::DIFF_AGENT_MARKER_LABEL),
     )
 }
 
@@ -310,7 +310,7 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                     }
                     None => muted_text(copy::SOURCE_READ_ONLY)
                         .id(DIFF_READ_ONLY_ID)
-                        .tooltip(text_tooltip(copy::SOURCE_READ_ONLY_REASON))
+                        .hint(copy::SOURCE_READ_ONLY_REASON)
                         .into_any_element(),
                 })
                 .children(navigation)

@@ -32,7 +32,7 @@ use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
 };
 use gitvane_gpui::molecules::{
-    BranchDropWiring, CentreTabView, ColumnDragStart, ContextRequest, HashAction, IssueHover,
+    BranchDropWiring, CentreTabView, ColumnGestureHandler, ContextRequest, HashAction, IssueHover,
     IssueOpen, centre_bar, centre_tab, ref_menu_title,
 };
 use gitvane_gpui::organisms::{
@@ -1121,7 +1121,7 @@ impl Render for GraphHost {
         let uncommitted: UncommittedSelect = Rc::new(move |_, _| *selects.borrow_mut() += 1);
         let opened = Rc::clone(&self.opened);
         let open: WorktreeOpen = Rc::new(move |path, _| opened.borrow_mut().push(path.to_owned()));
-        let column: ColumnDragStart = Rc::new(|_, _, _| {});
+        let column: ColumnGestureHandler = Rc::new(|_, _, _| {});
         let context: ContextRequest = Rc::new(|_, _, _| {});
         let hover: RefHover = Rc::new(|_, _, _| {});
         let focus: CommitFocus = Rc::new(|_, _, _| {});

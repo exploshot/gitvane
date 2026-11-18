@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, Rgba, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, icon_sized, status_dot, text_tooltip};
+use crate::atoms::{IconName, IconSize, TooltipExt, icon_sized, status_dot};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,5 +80,5 @@ pub fn health_dot(tone: BadgeTone, label: &'static str, selector: String) -> Sta
         .flex_none()
         .id(selector.clone())
         .debug_selector(move || selector.clone())
-        .tooltip(text_tooltip(label))
+        .hint(label)
 }

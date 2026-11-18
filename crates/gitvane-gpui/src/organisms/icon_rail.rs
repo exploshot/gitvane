@@ -5,8 +5,8 @@ use gpui::{Div, div, px, rgb};
 use shared_types::provider::ProviderKind;
 
 use crate::atoms::{
-    ActionHandler, IconName, action_click, avatar, control_chrome, pressable, provider_icon,
-    rail_item, text_tooltip,
+    ActionHandler, IconName, TooltipExt, action_click, avatar, control_chrome, pressable,
+    provider_icon, rail_item,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,8 +16,6 @@ use crate::element_ids::{
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, ShellPage};
 use crate::molecules::{DropdownAlign, dropdown_host, icon_label, menu_row};
 use crate::theme;
-
-const RAIL_PADDING_PX: f32 = 8.0;
 
 fn account_menu(
     open: bool,
@@ -39,7 +37,7 @@ fn account_menu(
         true,
     )
     .debug_selector(|| RAIL_ACCOUNT_ID.to_owned())
-    .tooltip(text_tooltip(copy::ACCOUNT_MENU));
+    .hint(copy::ACCOUNT_MENU);
     let panel = open.then(|| {
         div()
             .flex()
@@ -90,7 +88,7 @@ pub fn icon_rail(
         .items_center()
         .gap_2()
         .w(px(theme::RAIL_WIDTH_PX))
-        .p(px(RAIL_PADDING_PX))
+        .p(px(theme::RAIL_PADDING_PX))
         .h_full()
         .border_r_1()
         .border_color(rgb(theme::palette().border))
@@ -104,15 +102,6 @@ pub fn icon_rail(
         IconName::House,
         selected(ShellEntryKind::Dashboard),
     ))
-    .child(
-        item(
-            ShellPage::PullRequests,
-            RAIL_PULL_REQUESTS_ID,
-            IconName::GitPullRequest,
-            active == ShellPage::PullRequests,
-        )
-        .tooltip(text_tooltip(copy::PR_RAIL_TOOLTIP)),
-    )
     .when(repository_open, |rail| {
         rail.child(item(
             ShellPage::Workspace,
@@ -121,19 +110,28 @@ pub fn icon_rail(
             selected(ShellEntryKind::Repository),
         ))
     })
+    .child(
+        item(
+            ShellPage::PullRequests,
+            RAIL_PULL_REQUESTS_ID,
+            IconName::GitPullRequest,
+            active == ShellPage::PullRequests,
+        )
+        .hint(copy::PR_RAIL_TOOLTIP),
+    )
     .child(item(ShellPage::Agents, RAIL_AGENTS_ID, IconName::Bot, active == ShellPage::Agents))
+    .child(
+        rail_item(RAIL_FEEDBACK_ID, IconName::MessageSquarePlus, false)
+            .mt_auto()
+            .cursor_pointer()
+            .on_click(action_click(on_chrome, ChromeAction::OpenFeedback))
+            .hint(copy::FEEDBACK_RAIL_TOOLTIP),
+    )
     .child(item(
         ShellPage::Settings,
         RAIL_SETTINGS_ID,
         IconName::Settings,
         active == ShellPage::Settings,
     ))
-    .child(
-        rail_item(RAIL_FEEDBACK_ID, IconName::MessageSquarePlus, false)
-            .mt_auto()
-            .cursor_pointer()
-            .on_click(action_click(on_chrome, ChromeAction::OpenFeedback))
-            .tooltip(text_tooltip(copy::FEEDBACK_RAIL_TOOLTIP)),
-    )
     .child(account_menu(account_menu_open, accounts, on_chrome))
 }

@@ -21,9 +21,7 @@ use crate::model::{
     Clause, ClauseField, InvalidClause, InvalidLabel, SavedAction, SavedField, SavedPullRequests,
     ViewEditor,
 };
-use crate::molecules::{
-    DropdownAlign, FIELD_MIN_HEIGHT_PX, dropdown_host, labeled_input, menu_row, mode_pill,
-};
+use crate::molecules::{DropdownAlign, dropdown_host, labeled_input, menu_row, mode_pill};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -91,7 +89,7 @@ fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
             text,
             copy::SAVED_NAME_PLACEHOLDER,
             focused,
-            FIELD_MIN_HEIGHT_PX,
+            theme::FIELD_MIN_HEIGHT_PX,
             action_click(on_action, SavedAction::Focus(SavedField::FilterName)),
         ))
         .child(button_row([
@@ -179,7 +177,7 @@ fn clause_row(
                     &clause.value,
                     clause.field.placeholder(),
                     focused,
-                    FIELD_MIN_HEIGHT_PX,
+                    theme::FIELD_MIN_HEIGHT_PX,
                 )
                 .on_click(action_click(
                     on_action,
@@ -273,7 +271,7 @@ fn invalid_clause_row(
                 &clause.json,
                 copy::SAVED_RAW_PLACEHOLDER,
                 focused,
-                FIELD_MIN_HEIGHT_PX,
+                theme::FIELD_MIN_HEIGHT_PX,
             )
             .on_click(action_click(
                 on_action,
@@ -317,7 +315,7 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
             &editor.name,
             copy::SAVED_NAME_PLACEHOLDER,
             saved.focused() == Some(SavedField::ViewName),
-            FIELD_MIN_HEIGHT_PX,
+            theme::FIELD_MIN_HEIGHT_PX,
             action_click(on_action, SavedAction::Focus(SavedField::ViewName)),
         ))
         .child(pills(

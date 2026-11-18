@@ -8,8 +8,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, IconSize, action_click, icon, icon_button, icon_sized,
-    pressable, text_tooltip,
+    ActionHandler, IconButtonKind, IconName, IconSize, TooltipExt, action_click, icon, icon_button,
+    icon_sized, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -220,7 +220,7 @@ fn open_button(open: bool, opening: bool, on_action: &ActionHandler<ChromeAction
         action_click(on_action, ChromeAction::ToggleSourceMenu),
     )
     .debug_selector(|| SOURCE_MENU_ID.to_owned())
-    .tooltip(text_tooltip(copy::SOURCE_MENU));
+    .hint(copy::SOURCE_MENU);
     let dismiss = Rc::clone(on_action);
     dropdown_host(
         split_button(primary, chevron),
@@ -257,7 +257,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
         |_, window, cx| window.dispatch_action(Box::new(OpenCommandPalette), cx),
     )
     .debug_selector(|| SEARCH_TRIGGER_ID.to_owned())
-    .tooltip(text_tooltip(copy::SEARCH_TRIGGER))
+    .hint(copy::SEARCH_TRIGGER)
 }
 
 pub fn tab_strip(

@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, action_click, badge, button, section_title,
-    text_action, text_tooltip, toggle,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
+    section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -237,8 +237,7 @@ fn worktree_row(
         menu(ManagementAction::WorktreeMenu(index, event.position), cx)
     })
     .children(worktree.refused.map(|(label, reason)| {
-        text_action(management_action_id(position, label), label, false, |_, _, _| {})
-            .tooltip(text_tooltip(reason))
+        text_action(management_action_id(position, label), label, false, |_, _, _| {}).hint(reason)
     }))
 }
 
@@ -268,7 +267,7 @@ fn management_rows(
                     badge(copy::SUBTREE_INCOMPLETE_BADGE, BadgeTone::Warning)
                         .debug_selector(|| MANAGEMENT_SUBTREES_INCOMPLETE_ID.to_owned())
                         .id(MANAGEMENT_SUBTREES_INCOMPLETE_ID)
-                        .tooltip(text_tooltip(copy::SUBTREE_INCOMPLETE)),
+                        .hint(copy::SUBTREE_INCOMPLETE),
                 ),
             )
             .child(action_rows(tab, rows, on_action)),

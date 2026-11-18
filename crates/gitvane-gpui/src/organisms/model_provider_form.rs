@@ -15,8 +15,6 @@ use crate::molecules::{cycle_row, label_actions_row, settings_row_frame};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
-const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
-
 fn field_row(
     form: &ModelForm,
     field: ModelField,
@@ -28,7 +26,7 @@ fn field_row(
         form.text(field),
         field.placeholder(form.lane()),
         form.focused() == Some(field),
-        FIELD_MIN_HEIGHT_PX,
+        theme::FIELD_MIN_HEIGHT_PX,
     )
     .on_click(action_click(on_action, ModelFormAction::Focus(field)));
     div().flex().flex_col().gap_1().child(section_title(label)).child(input)

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Div, SharedString, Stateful, div, px};
 
-use crate::atoms::{IconName, icon, pressable, text_tooltip};
+use crate::atoms::{IconName, TooltipExt, icon, pressable};
 use crate::copy;
 use crate::element_ids::{diff_context_id, diff_context_selector};
 use crate::model::{ContextDirection, ContextIntent, GapRow};
@@ -32,7 +32,7 @@ fn chevron(
     on_intent: &GapAction,
 ) -> Stateful<Div> {
     let body = div().child(icon(name, theme::palette().diff_hunk_text));
-    control(row, ContextIntent::Expand(direction), body, on_intent).tooltip(text_tooltip(tip))
+    control(row, ContextIntent::Expand(direction), body, on_intent).hint(tip)
 }
 
 pub fn context_gap(row: &GapRow, on_intent: &GapAction) -> Div {

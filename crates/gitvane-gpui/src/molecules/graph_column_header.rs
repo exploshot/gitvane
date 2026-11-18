@@ -1,16 +1,22 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Axis, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, div, px, rgb};
+use gpui::{App, Axis, Div, FontWeight, MouseDownEvent, SharedString, div, px, rgb};
 
-use crate::atoms::{IconButtonKind, IconName, icon_button, split_handle};
+use crate::atoms::{IconButtonKind, IconName, icon_button, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{GRAPH_HEADER_SELECTOR, GRAPH_INSIGHTS_TOGGLE_ID, graph_column_handle_id};
 use crate::model::{GraphColumn, GraphColumns};
 use crate::molecules::graph_cell;
 use crate::theme;
 
-pub type ColumnDragStart = Rc<dyn Fn(GraphColumn, f32, &mut App)>;
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ColumnGesture {
+    Begin(f32),
+    Reset,
+}
+
+pub type ColumnGestureHandler = Rc<dyn Fn(GraphColumn, ColumnGesture, &mut App)>;
 pub type InsightsToggleAction = Rc<dyn Fn(&mut App)>;
 
 pub struct InsightsToggle<'a> {
@@ -38,28 +44,34 @@ fn insights_button(toggle: &InsightsToggle) -> Div {
         .child(button)
 }
 
-fn column_cell(columns: &GraphColumns, column: GraphColumn, on_begin: &ColumnDragStart) -> Div {
+fn column_cell(
+    columns: &GraphColumns,
+    column: GraphColumn,
+    on_begin: &ColumnGestureHandler,
+) -> Div {
     let width = columns.width(column);
     let cell = graph_cell(columns, column, true).relative().flex().items_center();
     if width <= 0.0 {
         return cell;
     }
     let begin = Rc::clone(on_begin);
-    let handle = split_handle(
+    let reset = Rc::clone(on_begin);
+    let handle = split_pane_handle(
         graph_column_handle_id(column.label()),
         columns.dragging() == Some(column),
         Axis::Horizontal,
-    )
-    .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-        begin(column, f32::from(event.position.x), cx)
-    });
+        move |event: &MouseDownEvent, _, cx| {
+            begin(column, ColumnGesture::Begin(f32::from(event.position.x)), cx)
+        },
+        move |_, _, cx| reset(column, ColumnGesture::Reset, cx),
+    );
     cell.child(div().min_w_0().truncate().child(SharedString::from(column.label())))
         .child(div().absolute().top_0().right_0().h_full().child(handle))
 }
 
 pub fn graph_column_header(
     columns: &GraphColumns,
-    on_begin: &ColumnDragStart,
+    on_begin: &ColumnGestureHandler,
     toggle: Option<&InsightsToggle>,
 ) -> Div {
     let palette = theme::palette();

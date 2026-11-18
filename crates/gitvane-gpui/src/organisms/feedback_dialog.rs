@@ -270,11 +270,11 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
         .child(field_row(form, FeedbackField::Description, &props))
         .child(kind_row(form, &props, cx))
         .child(attachments_section(form, &props))
-        .child(button(
+        .child(div().flex().justify_end().child(button(
             ButtonKind::Primary,
             FEEDBACK_SEND_ID,
             send_label(form),
             form.can_send(),
             action_click(props.on_action, FeedbackAction::Submit),
-        ))
+        )))
 }

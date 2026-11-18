@@ -19,7 +19,7 @@ use crate::model::{
     GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
-    BranchDropWiring, ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState,
+    BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
     ContextRequest, HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers,
     UncommittedRowState, commit_hovercard, commit_row, empty_state, graph_column_header,
     hovercard_host, issue_hovercard, ref_menu_row, searched_empty_state, uncommitted_row,
@@ -76,7 +76,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_menu: &'a CommitAction,
     pub on_uncommitted: &'a UncommittedSelect,
     pub on_open_worktree: &'a WorktreeOpen,
-    pub on_column: &'a ColumnDragStart,
+    pub on_column: &'a ColumnGestureHandler,
     pub on_context: &'a ContextRequest,
     pub on_hover: &'a RefHover,
     pub on_card: &'a CardHover,

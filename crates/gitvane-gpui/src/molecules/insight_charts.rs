@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_click, meta_text, muted_text, pressable, text_action, text_tooltip,
+    ActionHandler, TooltipExt, action_click, meta_text, muted_text, pressable, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -146,10 +146,10 @@ pub fn heat_calendar(
                             ),
                         )
                         .when_some(day_label(cell.day), |element, label| {
-                            element.tooltip(text_tooltip(copy::insights_day_tooltip(
+                            element.hint(copy::insights_day_tooltip(
                                 &label,
                                 &group_thousands(cell.commits),
-                            )))
+                            ))
                         })
                         .into_any_element(),
                         None => {
@@ -200,13 +200,11 @@ pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler
                                     }),
                                 ),
                             )
-                            .tooltip(text_tooltip(
-                                copy::insights_slot_tooltip(
-                                    copy::INSIGHTS_WEEKDAYS
-                                        [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
-                                    cell.hour,
-                                    &group_thousands(cell.commits),
-                                ),
+                            .hint(copy::insights_slot_tooltip(
+                                copy::INSIGHTS_WEEKDAYS
+                                    [usize::from(cell.weekday) % copy::INSIGHTS_WEEKDAYS.len()],
+                                cell.hour,
+                                &group_thousands(cell.commits),
                             )),
                         )
                     },
@@ -324,7 +322,7 @@ fn bar_column(
             true,
             action_click(on_action, InsightsAction::Pick(InsightsPick::Period(bar.start_day))),
         )
-        .tooltip(text_tooltip(bar_tooltip(kind, bar))),
+        .hint(bar_tooltip(kind, bar)),
     )
 }
 

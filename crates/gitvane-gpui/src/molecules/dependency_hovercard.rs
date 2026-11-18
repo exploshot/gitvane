@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, IconButtonKind, IconName, badge, button, icon, icon_button, muted_text,
-    text_tooltip,
+    BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, badge, button, icon, icon_button,
+    muted_text,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,7 +20,7 @@ pub fn dependency_status_icon(surface: &str, key: &str, status: DependencyStatus
     div()
         .id(ElementId::from(dependency_status_id(surface, key)))
         .flex_none()
-        .tooltip(text_tooltip(status.text))
+        .hint(status.text)
         .child(icon(status.icon, status.tone.color()))
 }
 

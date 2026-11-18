@@ -20,11 +20,9 @@ use crate::model::{
     SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, deployment_text, sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, SelectState, cycle_row, empty_state, labeled_input, select_row,
-    settings_group,
+    SelectState, cycle_row, empty_state, labeled_input, select_row, settings_group,
 };
-
-const TRUSTED_ROOT_MIN_HEIGHT_PX: f32 = 72.0;
+use crate::theme;
 
 fn shown(form: &AccountForm, field: AccountField) -> String {
     let text = form.text(field);
@@ -40,7 +38,11 @@ fn field_row(
     field: AccountField,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let height = if field.multiline() { TRUSTED_ROOT_MIN_HEIGHT_PX } else { FIELD_MIN_HEIGHT_PX };
+    let height = if field.multiline() {
+        theme::TRUSTED_ROOT_MIN_HEIGHT_PX
+    } else {
+        theme::FIELD_MIN_HEIGHT_PX
+    };
     labeled_input(
         account_field_id(field.label()),
         field.label(),

@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::atoms::{
-    BadgeTone, IconName, badge, health_dot, icon, icon_badge, pressable, text_tooltip,
+    BadgeTone, IconName, TooltipExt, badge, health_dot, icon, icon_badge, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -164,7 +164,7 @@ pub fn workspace_tab(
                     on_close,
                 )
                 .group_hover(GROUP, |hover| hover.opacity(theme::TAB_CLOSE_VISIBLE_OPACITY))
-                .tooltip(text_tooltip(close_label))
+                .hint(close_label)
                 .debug_selector(move || close_selector.clone()),
             )
         })

@@ -67,5 +67,5 @@ pub use text_input::{
     FieldKey, edited_text, field_key, pasted_text, text_input, text_input_flagged,
 };
 pub use toggle::toggle;
-pub use tooltip::{card_tooltip, text_tooltip};
+pub use tooltip::TooltipExt;
 pub use virtual_list::{scrolled_rows, scrolled_top, viewport_rows, virtual_list, visible_rows};

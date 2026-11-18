@@ -107,7 +107,7 @@ pub use flow_rail_row::{RailRowView, flow_rail_row};
 pub use flow_run_row::{flow_run_header, flow_run_row};
 pub use flow_step_card::{flow_step_card, flow_step_connector};
 pub use graph_column_header::{
-    ColumnDragStart, InsightsToggle, InsightsToggleAction, graph_column_header,
+    ColumnGesture, ColumnGestureHandler, InsightsToggle, InsightsToggleAction, graph_column_header,
 };
 pub use head_chip::head_chip;
 pub use hovercard_frame::{hovercard_frame, hovercard_header};
@@ -159,8 +159,8 @@ pub use section_header::{SectionAction, section_header};
 pub use selectable_tab::selectable_tab;
 pub use settings_group::{danger_group, settings_group, settings_groups};
 pub use settings_row_frame::{
-    FIELD_MIN_HEIGHT_PX, SelectState, SettingRowMeta, cycle_row, field_row, field_row_flagged,
-    label_actions_row, labeled_input, select_row, setting_row_frame, settings_row_frame,
+    SelectState, SettingRowMeta, cycle_row, field_row, field_row_flagged, label_actions_row,
+    labeled_input, select_row, setting_row_frame, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{HeaderButton, SidebarHeader, sidebar_header, sidebar_rail};

@@ -148,6 +148,13 @@ impl GraphColumns {
             Some(ColumnDrag { column, origin_x: pointer_x, origin_width: self.width(column) });
     }
 
+    pub fn reset(&mut self, column: GraphColumn) {
+        self.requested[column as usize] = theme::GRAPH_COLUMN_DEFAULT_PX[column as usize];
+        self.message_resized &= column != GraphColumn::Message;
+        self.rail_resized &= column != GraphColumn::Graph;
+        self.drag = None;
+    }
+
     pub fn drag_to(&mut self, pointer_x: f32) {
         let Some(drag) = self.drag else {
             return;

@@ -5,8 +5,8 @@ use shared_types::WorktreeUnavailableReason;
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, IconName, IconSize, badge, icon_sized, lane_canvas, pressable,
-    text_tooltip,
+    BadgeTone, ClickHandler, IconName, IconSize, TooltipExt, badge, icon_sized, lane_canvas,
+    pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -83,7 +83,7 @@ fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
                         .debug_selector(move || selector)
                         .id(ElementId::from(entry.symbol))
                         .text_color(rgb(entry.color))
-                        .tooltip(text_tooltip(copy::graph_wip_tooltip(entry.count, entry.noun)))
+                        .hint(copy::graph_wip_tooltip(entry.count, entry.noun))
                         .child(SharedString::from(copy::graph_wip_count(entry.symbol, entry.count)))
                 },
             ),
@@ -147,7 +147,7 @@ fn unavailable_marker(path: &str, reason: Option<WorktreeUnavailableReason>) -> 
         .truncate()
         .text_size(px(theme::GRAPH_WIP_TEXT_PX))
         .text_color(rgb(theme::palette().warning))
-        .tooltip(text_tooltip(SharedString::from(tooltip)))
+        .hint(SharedString::from(tooltip))
         .child(SharedString::from(label))
 }
 
@@ -202,7 +202,7 @@ pub fn uncommitted_row(
         .child(
             graph_cell(columns, GraphColumn::Refs, true)
                 .id(REFS_TOOLTIP_ID)
-                .tooltip(text_tooltip(SharedString::from(worktree.path.clone())))
+                .hint(SharedString::from(worktree.path.clone()))
                 .flex()
                 .items_center()
                 .gap_1()
@@ -237,8 +237,7 @@ pub fn uncommitted_row(
                 .text_size(px(theme::GRAPH_WIP_NAME_TEXT_PX))
                 .text_color(rgb(palette.text_muted))
                 .when_some(worktree.name.clone(), |cell, name| {
-                    cell.tooltip(text_tooltip(SharedString::from(name.clone())))
-                        .child(SharedString::from(name))
+                    cell.hint(SharedString::from(name.clone())).child(SharedString::from(name))
                 }),
         )
         .child(graph_cell(columns, GraphColumn::When, false))

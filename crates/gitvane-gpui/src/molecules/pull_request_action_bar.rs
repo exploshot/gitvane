@@ -6,8 +6,8 @@ use gpui::{Div, div};
 use super::menu_row::menu_row;
 use super::popover::{DropdownAlign, dropdown_host};
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, IconName, IconSize, action_click, button,
-    chevron_action, text_tooltip,
+    ActionHandler, ButtonKind, ClickHandler, IconName, IconSize, TooltipExt, action_click, button,
+    chevron_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -42,7 +42,7 @@ pub fn review_actions(
             on_pick(control.verdict),
         )
         .debug_selector(move || selector.clone())
-        .when_some(control.blocked, |button, reason| button.tooltip(text_tooltip(reason)))
+        .when_some(control.blocked, |button, reason| button.hint(reason))
     }))
 }
 
@@ -142,7 +142,7 @@ fn control_button<A: Clone + 'static>(
         action_click(on_action, wrap(control.bar_action())),
     )
     .debug_selector(move || selector.clone())
-    .when_some(blocked, |button, reason| button.tooltip(text_tooltip(reason)))
+    .when_some(blocked, |button, reason| button.hint(reason))
 }
 
 pub fn pull_request_action_bar<A: Clone + 'static>(

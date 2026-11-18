@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Pixels, Point, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, count_badge, icon_sized, pressable, text_tooltip};
+use crate::atoms::{IconName, IconSize, TooltipExt, count_badge, icon_sized, pressable};
 use crate::copy;
 use crate::element_ids::{
     ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector,
@@ -94,7 +94,7 @@ pub fn remote_fetch_button(
         on_fetch,
     )
     .debug_selector(move || selector)
-    .tooltip(text_tooltip(copy::sidebar_fetch_remote(remote)))
+    .hint(copy::sidebar_fetch_remote(remote))
     .hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
 }
 
@@ -119,7 +119,7 @@ fn row_button(
         on_click,
     )
     .debug_selector(move || selector)
-    .tooltip(text_tooltip(tooltip))
+    .hint(tooltip)
     .hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
 }
 

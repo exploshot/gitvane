@@ -5,8 +5,8 @@ use gpui::{ClickEvent, Div, MouseButton, SharedString, Stateful, deferred, div, 
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, ClickHandler, IconName, MouseDownHandler, badge, button, icon,
-    muted_text, status_dot, text_tooltip,
+    BadgeTone, ButtonKind, ClickHandler, IconName, MouseDownHandler, TooltipExt, badge, button,
+    icon, muted_text, status_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -193,9 +193,7 @@ pub fn repository_row(
         .debug_selector(move || selector)
         .cursor_pointer()
         .on_click(move |event: &ClickEvent, window, cx| open_row(event, window, cx))
-        .when_some(row.last_opened.as_deref(), |card, date| {
-            card.tooltip(text_tooltip(copy::last_opened(date)))
-        })
+        .when_some(row.last_opened.as_deref(), |card, date| card.hint(copy::last_opened(date)))
         .flex()
         .items_center()
         .gap(px(theme::CELL_GAP_PX))

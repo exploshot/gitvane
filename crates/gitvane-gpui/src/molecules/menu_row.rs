@@ -6,7 +6,7 @@ use gpui::{
     rgb,
 };
 
-use crate::atoms::{pressable, text_tooltip};
+use crate::atoms::{TooltipExt, pressable};
 use crate::theme;
 
 pub type ContextRequest = Rc<dyn Fn(&str, Point<Pixels>, &mut App)>;
@@ -72,7 +72,7 @@ pub fn reason_menu_row(
 ) -> Stateful<Div> {
     let enabled = reason.is_none();
     pressable(menu_body(label.into(), shortcut, destructive), id, enabled, on_click)
-        .when_some(reason, |row, reason| row.tooltip(text_tooltip(reason)))
+        .when_some(reason, |row, reason| row.hint(reason))
 }
 
 pub fn menu_highlight(row: Stateful<Div>, highlighted: bool) -> Stateful<Div> {

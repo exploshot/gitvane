@@ -25,8 +25,7 @@ use crate::model::{
     ThreadCommentView, ThreadView,
 };
 use crate::molecules::{
-    CentreTabView, FIELD_MIN_HEIGHT_PX, RowContext, centre_tab, empty_state, file_selector,
-    labeled_input, tab_track,
+    CentreTabView, RowContext, centre_tab, empty_state, file_selector, labeled_input, tab_track,
 };
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -133,7 +132,7 @@ fn field(
         text,
         field.placeholder(),
         view.focused == Some(field),
-        FIELD_MIN_HEIGHT_PX,
+        theme::FIELD_MIN_HEIGHT_PX,
         action_click(on_action, LocalReviewAction::Focus(field)),
     )
 }

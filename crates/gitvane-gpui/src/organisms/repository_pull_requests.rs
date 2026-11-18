@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, action_click, button, muted_text, pressable,
-    search_field, section_title, status_dot, tab_pill, text_action, text_tooltip,
+    ActionHandler, ButtonKind, ClickHandler, TooltipExt, action_click, button, muted_text,
+    pressable, search_field, section_title, status_dot, tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,9 +18,7 @@ use crate::model::{
     PullRequestFilter, PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
-use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, SelectState, empty_state, labeled_input, panel_frame, select_row,
-};
+use crate::molecules::{SelectState, empty_state, labeled_input, panel_frame, select_row};
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
 
@@ -156,7 +154,7 @@ fn local_form(
             form.text(LocalPullRequestField::Title),
             copy::REPO_PR_LOCAL_TITLE_PLACEHOLDER,
             form.focused() == Some(LocalPullRequestField::Title),
-            FIELD_MIN_HEIGHT_PX,
+            theme::FIELD_MIN_HEIGHT_PX,
             action_click(
                 on_action,
                 RepositoryPullRequestsAction::FocusLocal(LocalPullRequestField::Title),
@@ -353,7 +351,7 @@ fn sync_control(
             !syncing,
             action_click(on_action, RepositoryPullRequestsAction::Sync),
         )
-        .tooltip(text_tooltip(SharedString::from(tooltip))),
+        .hint(SharedString::from(tooltip)),
     )
 }
 

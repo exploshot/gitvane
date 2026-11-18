@@ -24,7 +24,7 @@ impl SplitSide {
         }
     }
 
-    fn default_size(self) -> f32 {
+    pub fn default_size(self) -> f32 {
         match self {
             Self::Sidebar => theme::SIDEBAR_DEFAULT_WIDTH_PX,
             Self::Inspector => theme::INSPECTOR_DEFAULT_WIDTH_PX,

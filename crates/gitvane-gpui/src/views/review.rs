@@ -8,7 +8,7 @@ use gpui::{
 };
 use shared_errors::Error;
 
-use crate::atoms::{edited_text, pasted_text, split_handle};
+use crate::atoms::{edited_text, pasted_text, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, track};
@@ -25,8 +25,6 @@ use crate::organisms::{
 };
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
-
-const DOUBLE_CLICK_COUNT: usize = 2;
 
 pub enum ReviewEvent {
     Closed,
@@ -277,11 +275,9 @@ impl ReviewView {
         cx.notify();
     }
 
-    fn reset_width(&mut self, side: SplitSide, event: &ClickEvent, cx: &mut Context<Self>) {
-        if event.click_count() == DOUBLE_CLICK_COUNT {
-            *self.layout(side) = SplitLayout::new(side);
-            cx.notify();
-        }
+    fn reset_width(&mut self, side: SplitSide, cx: &mut Context<Self>) {
+        *self.layout(side) = SplitLayout::new(side);
+        cx.notify();
     }
 
     pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
@@ -411,28 +407,24 @@ impl Render for ReviewView {
             )
         });
         let dragging = self.drag.is_some();
-        let tree_handle =
-            split_handle(REVIEW_TREE_HANDLE_ID, dragging, SplitSide::ReviewTree.axis())
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        this.begin_drag(SplitSide::ReviewTree, event, cx)
-                    }),
-                )
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                    this.reset_width(SplitSide::ReviewTree, event, cx)
-                }));
-        let side_handle =
-            split_handle(REVIEW_SIDE_HANDLE_ID, dragging, SplitSide::ReviewSide.axis())
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        this.begin_drag(SplitSide::ReviewSide, event, cx)
-                    }),
-                )
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                    this.reset_width(SplitSide::ReviewSide, event, cx)
-                }));
+        let tree_handle = split_pane_handle(
+            REVIEW_TREE_HANDLE_ID,
+            dragging,
+            SplitSide::ReviewTree.axis(),
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(SplitSide::ReviewTree, event, cx)
+            }),
+            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_width(SplitSide::ReviewTree, cx)),
+        );
+        let side_handle = split_pane_handle(
+            REVIEW_SIDE_HANDLE_ID,
+            dragging,
+            SplitSide::ReviewSide.axis(),
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(SplitSide::ReviewSide, event, cx)
+            }),
+            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_width(SplitSide::ReviewSide, cx)),
+        );
         review_workspace(
             &ReviewWorkspace {
                 header: header.as_ref(),

@@ -16,7 +16,7 @@ use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::atoms::{ClickHandler, edited_filter, split_gutter, split_handle};
+use crate::atoms::{ClickHandler, edited_filter, split_gutter, split_pane_handle};
 use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID,
@@ -586,6 +586,11 @@ impl PullRequestPanel {
         cx.notify();
     }
 
+    fn reset_split(&mut self, side: SplitSide, cx: &mut Context<Self>) {
+        *self.layout(side) = SplitLayout::new(side);
+        cx.notify();
+    }
+
     fn layout(&mut self, side: SplitSide) -> &mut SplitLayout {
         match side {
             SplitSide::Sidebar => &mut self.nav,
@@ -786,25 +791,24 @@ impl Render for PullRequestPanel {
             None if loading => pull_request_detail_loading(),
             None => pull_request_detail_empty(),
         };
-        let handle = split_handle(
+        let handle = split_pane_handle(
             PR_DETAIL_SPLIT_HANDLE_ID,
             self.drag.is_some(),
             SplitSide::PullRequest.axis(),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.begin_drag(SplitSide::PullRequest, event, cx)
             }),
+            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_split(SplitSide::PullRequest, cx)),
         );
-        let nav_handle =
-            split_handle(PR_NAV_SPLIT_HANDLE_ID, self.drag.is_some(), SplitSide::Sidebar.axis())
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        this.begin_drag(SplitSide::Sidebar, event, cx)
-                    }),
-                );
+        let nav_handle = split_pane_handle(
+            PR_NAV_SPLIT_HANDLE_ID,
+            self.drag.is_some(),
+            SplitSide::Sidebar.axis(),
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(SplitSide::Sidebar, event, cx)
+            }),
+            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_split(SplitSide::Sidebar, cx)),
+        );
         let nav_gutter = nav.is_some().then(|| split_gutter(Some(nav_handle)));
         let list = div()
             .flex()

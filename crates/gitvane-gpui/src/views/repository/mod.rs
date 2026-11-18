@@ -24,8 +24,8 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use crate::atoms::{
     ActionHandler, ClickHandler, FilterTrailer, FocusRing, IconButtonKind, IconName,
     SurfaceVariant, action_button, counted_search_field, edited_filter, edited_query, edited_text,
-    icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter, split_handle,
-    surface, text_action, text_input, toolbar_divider, viewport_rows,
+    icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter,
+    split_pane_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -3339,12 +3339,28 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active = self.drag.is_some_and(|drag| drag.side() == side);
-        split_handle(id, active, side.axis()).on_mouse_down(
-            MouseButton::Left,
+        split_pane_handle(
+            id,
+            active,
+            side.axis(),
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.begin_drag(side, event, cx)
             }),
+            cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_split(side, cx)),
         )
+    }
+
+    fn reset_split(&mut self, side: SplitSide, cx: &mut Context<Self>) {
+        let default = SplitLayout::new(side);
+        match side {
+            SplitSide::Sidebar => self.sidebar = default,
+            SplitSide::Inspector => self.inspector = default,
+            SplitSide::PullRequest => self.pull_request_detail = default,
+            SplitSide::Diff => self.diff_height = side.default_size(),
+            SplitSide::ReviewTree => self.review_tree = default,
+            SplitSide::ReviewSide => self.review_side = default,
+        }
+        cx.notify();
     }
 
     fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {

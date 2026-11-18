@@ -1,10 +1,30 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Axis, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    AnyElement, App, Axis, ClickEvent, Div, MouseButton, MouseDownEvent, SharedString, Stateful,
+    Window, div, px, rgb,
+};
 
 use crate::element_ids::{split_hit_selector, split_line_selector};
 use crate::theme;
 
 const GROUP: &str = "split-handle";
+const RESET_CLICK_COUNT: usize = 2;
+
+pub fn split_pane_handle(
+    id: impl Into<SharedString>,
+    active: bool,
+    axis: Axis,
+    begin: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    reset: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    split_handle(id, active, axis).on_mouse_down(MouseButton::Left, begin).on_click(
+        move |event: &ClickEvent, window, cx| {
+            if event.click_count() == RESET_CLICK_COUNT {
+                reset(event, window, cx);
+            }
+        },
+    )
+}
 
 pub fn split_handle(id: impl Into<SharedString>, active: bool, axis: Axis) -> Stateful<Div> {
     let palette = theme::palette();

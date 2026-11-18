@@ -39,6 +39,17 @@ impl FlowPanes {
         self.drag.is_some_and(|drag| drag.side() == side)
     }
 
+    pub fn reset(&mut self, side: SplitSide) {
+        match side {
+            SplitSide::Sidebar => self.rail = SplitLayout::new(side),
+            SplitSide::Inspector => self.inspector = SplitLayout::new(side),
+            SplitSide::PullRequest
+            | SplitSide::Diff
+            | SplitSide::ReviewTree
+            | SplitSide::ReviewSide => {}
+        }
+    }
+
     pub fn begin(&mut self, side: SplitSide, pointer: f32) {
         let size = match side {
             SplitSide::Sidebar => self.rail.width(),

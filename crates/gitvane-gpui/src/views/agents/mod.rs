@@ -4,12 +4,15 @@ use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, Stateful, WeakEntity, Window, div,
+    App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, Stateful, WeakEntity,
+    Window, div,
 };
 
 use super::settings::report_to;
-use crate::atoms::{ActionHandler, FieldKey, field_key, pasted_text, split_gutter, split_handle};
+use crate::atoms::{
+    ActionHandler, FieldKey, field_key, pasted_text, split_gutter, split_pane_handle,
+};
 use workspace_runtime::flows;
 
 use crate::copy;
@@ -437,10 +440,16 @@ impl AgentsView {
     }
 
     fn split(&self, id: &'static str, side: SplitSide, cx: &mut Context<Self>) -> Stateful<Div> {
-        split_handle(id, self.model.panes().dragging(side), side.axis()).on_mouse_down(
-            MouseButton::Left,
+        split_pane_handle(
+            id,
+            self.model.panes().dragging(side),
+            side.axis(),
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.model.panes_mut().begin(side, side.pointer(event.position));
+                cx.notify();
+            }),
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.model.panes_mut().reset(side);
                 cx.notify();
             }),
         )

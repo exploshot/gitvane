@@ -57,7 +57,7 @@ pub use search_field::{
 };
 pub use skeleton::skeleton_line;
 pub use slider::{percent_slider, slider_percent, slider_state};
-pub use split_handle::{split_gutter, split_handle};
+pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
 pub use status_dot::status_dot;
 pub use stepper::stepper;

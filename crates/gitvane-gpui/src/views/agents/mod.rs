@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -22,10 +23,13 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    FlowAction, FlowField, FlowLibraryModel, FlowListing, FlowTab, RepositoryChoice, RunDraft,
-    SplitSide,
+    CanvasBounds, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
+    Rect, RepositoryChoice, RunDraft, SplitSide, flow_scene, step_node,
 };
-use crate::organisms::{flow_rail, flow_run_dialog, flow_side_panel, flow_workspace};
+use crate::organisms::{
+    CanvasAction, CanvasHandler, FlowDesigner, flow_rail, flow_run_dialog, flow_side_panel,
+    flow_workspace,
+};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 
@@ -35,6 +39,9 @@ pub struct AgentsView {
     jobs: Entity<BackgroundJobs>,
     focus: FocusHandle,
     model: FlowLibraryModel,
+    canvas: FlowCanvasSession,
+    canvas_bounds: CanvasBounds,
+    canvas_focus: FocusHandle,
 }
 
 impl AgentsView {
@@ -50,6 +57,9 @@ impl AgentsView {
             jobs,
             focus: cx.focus_handle(),
             model: FlowLibraryModel::default(),
+            canvas: FlowCanvasSession::default(),
+            canvas_bounds: Rc::new(Cell::new(Rect::default())),
+            canvas_focus: cx.focus_handle(),
         }
     }
 
@@ -402,6 +412,40 @@ impl AgentsView {
         cx.notify();
     }
 
+    fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
+        let Some(record) = self.model.record() else {
+            return;
+        };
+        let scene = flow_scene(&record.draft);
+        let nodes = &record.draft.nodes;
+        let current = self.model.step().and_then(|id| nodes.iter().position(|node| node.id == id));
+        let mut picked = None;
+        match action {
+            CanvasAction::Wheel { delta_y, .. } => self.canvas.wheel(delta_y, &scene),
+            CanvasAction::DragBegin(point) => self.canvas.begin_drag(point),
+            CanvasAction::DragMove(point) => self.canvas.drag_to(point, &scene),
+            CanvasAction::DragEnd => picked = self.canvas.end_drag(&scene),
+            CanvasAction::Jump(world) => self.canvas.jump_to(world, &scene),
+            CanvasAction::Fit => self.canvas.fit(&scene),
+            CanvasAction::Step(delta) => {
+                picked = step_node(nodes.len(), current, delta);
+                if let Some(index) = picked {
+                    self.canvas.reveal(index, &scene);
+                }
+            }
+            CanvasAction::Pinch { .. }
+            | CanvasAction::Zoom { .. }
+            | CanvasAction::Analyse
+            | CanvasAction::OpenRepository
+            | CanvasAction::ToggleFold(_) => {}
+        }
+        let step = picked.and_then(|index| nodes.get(index)).map(|node| node.id.clone());
+        if let Some(id) = step {
+            self.model.select_step(id);
+        }
+        cx.notify();
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let Some(field) = self.model.focused() else {
             return;
@@ -476,6 +520,24 @@ impl AgentsView {
 
 impl Render for AgentsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(record) = self.model.record() {
+            let area = self.canvas_bounds.get();
+            self.canvas.settle(
+                &record.summary.id,
+                (area.width, area.height),
+                &flow_scene(&record.draft),
+            );
+        }
+        let canvas_entity = cx.entity();
+        let on_canvas: CanvasHandler = Rc::new(move |action, cx: &mut App| {
+            canvas_entity.update(cx, |view, cx| view.canvas_action(action, cx))
+        });
+        let designer = FlowDesigner {
+            session: &self.canvas,
+            bounds: &self.canvas_bounds,
+            focus: &self.canvas_focus,
+            on_canvas: &on_canvas,
+        };
         let entity = cx.entity();
         let on_action: ActionHandler<FlowAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.flow_action(action, cx)));
@@ -504,7 +566,7 @@ impl Render for AgentsView {
             )
             .child(flow_rail(&self.model, now, &on_action))
             .child(split_gutter(Some(rail_handle)))
-            .child(flow_workspace(&self.model, now, &on_action))
+            .child(flow_workspace(&self.model, now, &designer, &on_action))
             .children(
                 panel
                     .map(|panel| [split_gutter(panel_handle), panel.into_any_element()])

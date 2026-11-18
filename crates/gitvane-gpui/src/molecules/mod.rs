@@ -22,9 +22,9 @@ mod directory_row;
 mod ecosystem_editor;
 mod empty_state;
 mod file_selector;
+mod flow_node_card;
 mod flow_rail_row;
 mod flow_run_row;
-mod flow_step_card;
 mod graph_column_header;
 mod head_chip;
 mod hovercard_frame;
@@ -103,9 +103,9 @@ pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{empty_state, icon_empty_state, searched_empty_state};
 pub use file_selector::{RowContext, file_selector};
+pub use flow_node_card::{FlowNodeCard, flow_node_card};
 pub use flow_rail_row::{RailRowView, flow_rail_row};
 pub use flow_run_row::{flow_run_header, flow_run_row};
-pub use flow_step_card::{flow_step_card, flow_step_connector};
 pub use graph_column_header::{
     ColumnGesture, ColumnGestureHandler, InsightsToggle, InsightsToggleAction, graph_column_header,
 };

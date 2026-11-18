@@ -10,8 +10,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     FlowAction, FlowDetailRow, FlowLibraryModel, FlowTab, execution_detail_rows,
-    execution_output_lines, execution_state_label, execution_step_rows, execution_tone, step_cards,
-    step_detail_rows,
+    execution_output_lines, execution_state_label, execution_step_rows, execution_tone,
+    flow_detail_rows, step_cards, step_detail_rows,
 };
 use crate::molecules::inspector_field_row;
 use crate::organisms::side_panel;
@@ -86,19 +86,24 @@ fn subject(
                 run_body(execution, now_seconds, on_action).into_any_element(),
             )
         }),
-        FlowTab::Overview => {
-            let id = model.step()?;
-            let card = step_cards(model.record()?).into_iter().find(|card| card.id == id)?;
-            Some((
-                copy::FLOW_PANEL_STEP_TITLE,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(section_title(SharedString::from(card.label.clone())))
-                    .child(field_rows(step_detail_rows(&card)))
-                    .into_any_element(),
-            ))
+        FlowTab::Designer => {
+            let record = model.record()?;
+            let card = model
+                .step()
+                .and_then(|id| step_cards(record).into_iter().find(|card| card.id == id));
+            let (title, body) = match card {
+                Some(card) => (
+                    copy::FLOW_PANEL_STEP_TITLE,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(section_title(SharedString::from(card.label.clone())))
+                        .child(field_rows(step_detail_rows(&card))),
+                ),
+                None => (copy::FLOW_PANEL_FLOW_TITLE, field_rows(flow_detail_rows(record))),
+            };
+            Some((title, body.into_any_element()))
         }
     }
 }

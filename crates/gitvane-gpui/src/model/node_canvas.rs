@@ -61,6 +61,10 @@ impl Rect {
         Rect::new(x, y, self.right().max(other.right()) - x, self.bottom().max(other.bottom()) - y)
     }
 
+    pub fn translated(&self, (dx, dy): Point2) -> Rect {
+        Rect::new(self.x + dx, self.y + dy, self.width, self.height)
+    }
+
     pub fn inflated(&self, margin: f32) -> Rect {
         Rect::new(
             self.x - margin,

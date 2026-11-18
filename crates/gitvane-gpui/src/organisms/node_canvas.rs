@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    BorderStyle, Bounds, Div, FocusHandle, Hsla, MouseButton, Pixels, SharedString, canvas, div,
-    fill, outline, point, px, rgb, size,
+    AnyElement, BorderStyle, Bounds, Div, FocusHandle, Hsla, MouseButton, Pixels, SharedString,
+    canvas, div, fill, outline, point, px, rgb, size,
 };
 
 use crate::atoms::{
@@ -17,8 +17,8 @@ use crate::element_ids::{
 };
 use crate::model::{
     AnalysisState, CULL_MARGIN_PX, CanvasBounds, ConstellationSession, DetailLevel,
-    FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, dashed, edge_route,
-    label_point, minimap_frame, visible_indices,
+    FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport, dashed,
+    edge_route, label_point, minimap_frame, visible_indices,
 };
 use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
 use crate::theme;
@@ -71,10 +71,6 @@ fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
         point(origin.origin.x + px(rect.x), origin.origin.y + px(rect.y)),
         size(px(rect.width), px(rect.height)),
     )
-}
-
-fn shifted(rect: &Rect, (dx, dy): Point2) -> Rect {
-    Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height)
 }
 
 fn edge_layer(segments: Vec<(Point2, Point2)>, bounds: &CanvasBounds) -> impl IntoElement + use<> {
@@ -146,7 +142,7 @@ fn frame_title(title: &str, rect: &Rect) -> Div {
 }
 
 fn minimap_layer(
-    session: &ConstellationSession,
+    viewport: &Viewport,
     scene: &Scene,
     canvas_size: Point2,
     on_action: &CanvasHandler,
@@ -155,7 +151,6 @@ fn minimap_layer(
     let content = scene.bounds?;
     let frame = minimap_frame(canvas_size);
     let map = Minimap::new(content, (frame.width, frame.height))?;
-    let viewport = session.viewport();
     let nodes: Vec<Rect> = scene
         .frames
         .iter()
@@ -236,36 +231,54 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
     let viewport = session.viewport();
     let level = session.level();
     let pan = viewport.pan;
-    let window = viewport.visible_world(CULL_MARGIN_PX);
     let visible = visible_indices(&scene.nodes, viewport, CULL_MARGIN_PX);
     let constellation = session.constellation();
-    let cards = visible.iter().filter_map(|slot| {
-        let unit = *scene.ids.get(*slot)?;
-        let node = constellation?.nodes().get(unit)?;
-        let rect = shifted(scene.nodes.get(*slot)?, pan);
-        let fold = constellation?.fold_of(unit).map(|view| {
-            let handler = on_action.clone();
-            let on_toggle: Rc<dyn Fn(&mut gpui::App)> =
-                Rc::new(move |cx| handler(CanvasAction::ToggleFold(unit), cx));
-            CardFold { view, on_toggle }
-        });
-        let lines = (level == DetailLevel::Near).then(|| (props.hunks)(node)).flatten();
-        Some(constellation_card(&ConstellationCard {
-            index: unit,
-            node,
-            level,
-            progress: constellation?.progress(unit),
-            selected: session.selected() == Some(unit),
-            rect,
-            fold,
-            lines: lines.as_deref(),
-        }))
-    });
+    let cards: Vec<AnyElement> = visible
+        .iter()
+        .filter_map(|slot| {
+            let unit = *scene.ids.get(*slot)?;
+            let node = constellation?.nodes().get(unit)?;
+            let rect = scene.nodes.get(*slot)?.translated(pan);
+            let fold = constellation?.fold_of(unit).map(|view| {
+                let handler = on_action.clone();
+                let on_toggle: Rc<dyn Fn(&mut gpui::App)> =
+                    Rc::new(move |cx| handler(CanvasAction::ToggleFold(unit), cx));
+                CardFold { view, on_toggle }
+            });
+            let lines = (level == DetailLevel::Near).then(|| (props.hunks)(node)).flatten();
+            Some(
+                constellation_card(&ConstellationCard {
+                    index: unit,
+                    node,
+                    level,
+                    progress: constellation?.progress(unit),
+                    selected: session.selected() == Some(unit),
+                    rect,
+                    fold,
+                    lines: lines.as_deref(),
+                })
+                .into_any_element(),
+            )
+        })
+        .collect();
+    canvas_layers(viewport, scene, level != DetailLevel::Far, cards, props.bounds, on_action)
+}
+
+pub fn canvas_layers(
+    viewport: &Viewport,
+    scene: &Scene,
+    labelled: bool,
+    cards: Vec<AnyElement>,
+    bounds: &CanvasBounds,
+    on_action: &CanvasHandler,
+) -> Div {
+    let pan = viewport.pan;
+    let window = viewport.visible_world(CULL_MARGIN_PX);
     let titles = scene
         .frames
         .iter()
         .filter(|frame| frame.rect.intersects(&window))
-        .map(|frame| frame_title(&frame.title, &shifted(&frame.rect, pan)));
+        .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut segments = Vec::new();
     let mut labels = Vec::new();
     for edge in &scene.edges {
@@ -284,22 +297,19 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                 segments.extend(dashed(*a, *b, edge.dash));
             }
         }
-        if let (Some(label), true, Some(at)) =
-            (edge.label, level != DetailLevel::Far, label_point(&screen))
-        {
+        if let (Some(label), true, Some(at)) = (edge.label, labelled, label_point(&screen)) {
             labels.push(edge_label(label, at));
         }
     }
-    let canvas_size = viewport.size;
     div()
         .absolute()
         .size_full()
         .overflow_hidden()
-        .child(edge_layer(segments, props.bounds))
+        .child(edge_layer(segments, bounds))
         .children(titles)
         .children(labels)
         .children(cards)
-        .children(minimap_layer(session, scene, canvas_size, on_action, props.bounds))
+        .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
         .child(fit_control(on_action))
 }
 
@@ -368,12 +378,21 @@ pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
             .p_3()
             .child(skeleton_rows(theme::PR_DETAIL_SKELETON_LINES)),
     };
-    let bounds = props.bounds.clone();
-    let focus = props.focus.clone();
+    canvas_frame(props.focus, props.bounds, body, on_action)
+}
+
+pub fn canvas_frame(
+    focus: &FocusHandle,
+    bounds: &CanvasBounds,
+    body: Div,
+    on_action: &CanvasHandler,
+) -> Div {
+    let bounds = bounds.clone();
+    let track = focus.clone();
     let on_down = {
         let (bounds, handler) = (bounds.clone(), on_action.clone());
         move |event: &gpui::MouseDownEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
-            window.focus(&focus, cx);
+            window.focus(&track, cx);
             handler(CanvasAction::DragBegin(local(&bounds, event.position)), cx);
         }
     };
@@ -432,7 +451,7 @@ pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
         .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .track_focus(props.focus)
+        .track_focus(focus)
         .on_mouse_down(MouseButton::Left, on_down)
         .on_mouse_move(on_move)
         .on_mouse_up(MouseButton::Left, on_up)

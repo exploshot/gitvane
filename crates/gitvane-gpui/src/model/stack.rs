@@ -951,7 +951,6 @@ fn restore_entry(
         age: Some(joined(
             point
                 .written_at_unix_ms
-                .or(operation.map(|operation| operation.created_at_unix_ms))
                 .map(|written| relative_long(now, written / MILLIS_PER_SECOND))
                 .into_iter()
                 .chain(operation.map(|operation| {
@@ -963,8 +962,7 @@ fn restore_entry(
                 .chain([short_oid(point.operation_id.as_str())])
                 .chain(point.branches.first().map(|branch| short_oid(&branch.target_oid)))
                 .collect(),
-        ))
-        .filter(|detail| !detail.is_empty()),
+        )),
         disclosure: copy::stack_restore_show_branches(point.branches.len()),
         expanded,
         branches: if expanded { branches } else { Vec::new() },

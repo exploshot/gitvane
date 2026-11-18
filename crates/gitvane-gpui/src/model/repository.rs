@@ -611,7 +611,6 @@ fn branch_row(
 }
 
 fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
-    let trackers = tracker_index(&data.branches);
     let mut rows: Vec<RefRowView> = data
         .branches
         .iter()
@@ -619,7 +618,7 @@ fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
         .filter(|branch| matches_query(&branch.name, query))
         .map(|branch| {
             branch_row(
-                &trackers,
+                &TrackerIndex::new(),
                 branch,
                 branch.name.clone(),
                 RefRowKind::LocalBranch,

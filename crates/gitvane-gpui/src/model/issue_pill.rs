@@ -28,8 +28,8 @@ impl IssuePill {
         }
     }
 
-    pub fn take_clicked(&mut self, key: &str) -> bool {
-        self.clicked.remove(key)
+    pub fn take_clicked(&mut self, generation: u64, key: &str) -> bool {
+        self.generation == generation && self.clicked.remove(key)
     }
 
     pub fn refresh(&mut self) {

@@ -95,7 +95,7 @@ impl RepositoryView {
                     view.finish_issue_lookup(generation, key, Some(body), origin, cx);
                 }
                 Ok(refused) => {
-                    let clicked = view.issue_pill.take_clicked(&key)
+                    let clicked = view.issue_pill.take_clicked(generation, &key)
                         || matches!(origin, IssueCardOrigin::Click);
                     if view.finish_issue_lookup(generation, key, None, origin, cx) && clicked {
                         view.warn(refusal_line(&refused), None, cx);

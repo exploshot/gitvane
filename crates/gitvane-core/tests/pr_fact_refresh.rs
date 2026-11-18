@@ -1804,7 +1804,18 @@ fn a_validation_reason_reaches_the_failure_outcome_bounded_and_sanitised() {
                 .with_dispatch_phase(shared_errors::DispatchPhase::PostSend),
             Some("wrapped".to_owned()),
         ),
-        (Error::Provider { provider: "github".to_owned(), detail: "down".to_owned() }, None),
+        (
+            Error::Provider { provider: "github".to_owned(), detail: "down\n".to_owned() },
+            Some("down?".to_owned()),
+        ),
+        (
+            Error::RateLimited {
+                provider: "github".to_owned(),
+                detail: "slow".to_owned(),
+                reset_at: None,
+            },
+            None,
+        ),
     ];
     let population = cases.len();
     assert!(population >= 5);

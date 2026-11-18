@@ -18,20 +18,18 @@ pub const TARGET_LISTING_RETRY_SECONDS: u64 = 30;
 pub const MAX_FAILURE_REASON_CHARS: usize = 200;
 const REDACTED_REASON_CHARACTER: char = '?';
 
+fn bounded_reason(text: &str) -> String {
+    text.chars()
+        .take(MAX_FAILURE_REASON_CHARS)
+        .map(|character| if character.is_control() { REDACTED_REASON_CHARACTER } else { character })
+        .collect()
+}
+
 pub fn validation_reason(error: &Error) -> Option<String> {
     match error {
         Error::Dispatch { source, .. } => validation_reason(source),
-        Error::Validation { reason } => Some(
-            reason
-                .chars()
-                .take(MAX_FAILURE_REASON_CHARS)
-                .map(
-                    |character| {
-                        if character.is_control() { REDACTED_REASON_CHARACTER } else { character }
-                    },
-                )
-                .collect(),
-        ),
+        Error::Validation { reason } => Some(bounded_reason(reason)),
+        Error::Provider { detail, .. } => Some(bounded_reason(detail)),
         _ => None,
     }
 }

@@ -25,8 +25,8 @@ fn solid() -> (Point<f32>, Point<f32>, Point<f32>) {
     (point(s, t), point(s, t), point(s, t))
 }
 
-fn stroke(a: Vertex, b: Vertex) -> Option<Path<Pixels>> {
-    let half = theme::GRAPH_EDGE_WIDTH_PX * HALF;
+pub(crate) fn stroke(a: Vertex, b: Vertex, width: f32) -> Option<Path<Pixels>> {
+    let half = width * HALF;
     let length = (b.0 - a.0).hypot(b.1 - a.1);
     if length <= 0.0 {
         return None;
@@ -69,7 +69,9 @@ fn paint_segment(
 ) {
     let height = f32::from(area.size.height);
     for (a, b) in edge_spans(segment, row, height) {
-        if let Some(path) = stroke(translated(area, a), translated(area, b)) {
+        if let Some(path) =
+            stroke(translated(area, a), translated(area, b), theme::GRAPH_EDGE_WIDTH_PX)
+        {
             window.paint_path(path, tinted(segment.color_lane, opacity));
         }
     }

@@ -13,6 +13,7 @@ mod commit_hovercard;
 mod commit_identity;
 mod commit_row;
 mod conflict_pane;
+mod constellation_card;
 mod context_gap;
 mod dashboard_panel;
 mod dependency_hovercard;
@@ -91,6 +92,7 @@ pub use commit_row::{
     CommitRowHandlers, CommitRowState, author_text, commit_row, sha_text, subject_text, when_text,
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
+pub use constellation_card::{ConstellationCard, constellation_card};
 pub use context_gap::{GapAction, context_gap};
 pub use dashboard_panel::{
     collapsible_title, dashboard_row, panel, panel_title, quiet_line, skeleton, stat_panel,

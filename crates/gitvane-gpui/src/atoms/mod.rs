@@ -40,6 +40,7 @@ pub use icon::{
 pub use icon_button::{IconButtonKind, icon_button};
 pub use label::{caps_title, heading, meta_text, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
+pub(crate) use lane_canvas::stroke;
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, HoverHandler, MouseDownHandler, MoveHandler,
     action_click, control_chrome, focus_ring, pressable,

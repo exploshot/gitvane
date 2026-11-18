@@ -1,0 +1,373 @@
+use gpui::prelude::*;
+use gpui::{
+    BorderStyle, Bounds, Div, FocusHandle, Hsla, MouseButton, Pixels, SharedString, canvas, div,
+    fill, outline, point, px, rgb, size,
+};
+
+use crate::atoms::{ActionHandler, IconName, action_click, control_button, stroke};
+use crate::copy;
+use crate::element_ids::{
+    KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO, NODE_CANVAS_FIT_ID,
+    NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
+};
+use crate::model::{
+    AnalysisState, CULL_MARGIN_PX, CanvasBounds, ConstellationSession, DetailLevel,
+    FRAME_HEADER_PX, Minimap, Point2, Rect, Scene, dashed, edge_endpoints, minimap_frame,
+    visible_indices,
+};
+use crate::molecules::{ConstellationCard, constellation_card, empty_state};
+use crate::theme;
+
+const HALF: f32 = 0.5;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CanvasAction {
+    Wheel { delta_y: f32, at: Point2 },
+    Pinch { delta: f32, at: Point2 },
+    Zoom { direction: isize, at: Point2 },
+    DragBegin(Point2),
+    DragMove(Point2),
+    DragEnd,
+    Jump(Point2),
+    Fit,
+    Step(isize),
+}
+
+pub type CanvasHandler = ActionHandler<CanvasAction>;
+
+pub struct NodeCanvas<'a> {
+    pub session: &'a ConstellationSession,
+    pub bounds: &'a CanvasBounds,
+    pub focus: &'a FocusHandle,
+}
+
+fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
+    let origin = bounds.get();
+    (f32::from(position.x) - origin.x, f32::from(position.y) - origin.y)
+}
+
+fn centre(bounds: &CanvasBounds) -> Point2 {
+    let area = bounds.get();
+    (area.width * HALF, area.height * HALF)
+}
+
+fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
+    Bounds::new(
+        point(origin.origin.x + px(rect.x), origin.origin.y + px(rect.y)),
+        size(px(rect.width), px(rect.height)),
+    )
+}
+
+fn shifted(rect: &Rect, (dx, dy): Point2) -> Rect {
+    Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height)
+}
+
+fn edge_layer(segments: Vec<(Point2, Point2)>, bounds: &CanvasBounds) -> impl IntoElement + use<> {
+    let cell = bounds.clone();
+    let color = Hsla::from(rgb(theme::palette().text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
+    canvas(
+        |area, _, _| area,
+        move |_, area, window, _| {
+            let next = Rect::new(
+                f32::from(area.origin.x),
+                f32::from(area.origin.y),
+                f32::from(area.size.width),
+                f32::from(area.size.height),
+            );
+            if cell.get() != next {
+                cell.set(next);
+                window.request_animation_frame();
+            }
+            let (ox, oy) = (next.x, next.y);
+            for (a, b) in &segments {
+                if let Some(path) =
+                    stroke((a.0 + ox, a.1 + oy), (b.0 + ox, b.1 + oy), theme::CANVAS_EDGE_WIDTH_PX)
+                {
+                    window.paint_path(path, color);
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+fn edge_label(label: &'static str, at: Point2) -> Div {
+    let palette = theme::palette();
+    div()
+        .absolute()
+        .left(px(at.0))
+        .top(px(at.1))
+        .w_0()
+        .h_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .flex_none()
+                .px(px(theme::CANVAS_LABEL_PADDING_X_PX))
+                .rounded_sm()
+                .bg(rgb(palette.surface))
+                .text_size(px(theme::CANVAS_LABEL_TEXT_PX))
+                .text_color(rgb(palette.text_muted))
+                .child(SharedString::from(label)),
+        )
+}
+
+fn frame_title(title: &str, rect: &Rect) -> Div {
+    div()
+        .absolute()
+        .left(px(rect.x))
+        .top(px(rect.y))
+        .w(px(rect.width))
+        .h(px(FRAME_HEADER_PX))
+        .flex()
+        .items_center()
+        .truncate()
+        .text_size(px(theme::CANVAS_FRAME_TITLE_TEXT_PX))
+        .text_color(rgb(theme::palette().text_secondary))
+        .child(SharedString::from(title.to_owned()))
+}
+
+fn minimap_layer(
+    session: &ConstellationSession,
+    scene: &Scene,
+    canvas_size: Point2,
+    on_action: &CanvasHandler,
+    bounds: &CanvasBounds,
+) -> Option<Div> {
+    let content = scene.bounds?;
+    let frame = minimap_frame(canvas_size);
+    let map = Minimap::new(content, (frame.width, frame.height))?;
+    let viewport = session.viewport();
+    let nodes: Vec<Rect> = scene.nodes.iter().map(|node| map.rect(node)).collect();
+    let view =
+        map.rect(&Rect::new(-viewport.pan.0, -viewport.pan.1, viewport.size.0, viewport.size.1));
+    let palette = theme::palette();
+    let handler = on_action.clone();
+    let cell = bounds.clone();
+    let surface = canvas(
+        |area, _, _| area,
+        move |_, area, window, _| {
+            window.paint_quad(fill(area, Hsla::from(rgb(palette.surface_raised))));
+            let node_color =
+                Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_MINIMAP_NODE_OPACITY);
+            for node in &nodes {
+                window.paint_quad(fill(placed(area, node), node_color));
+            }
+            window.paint_quad(outline(
+                placed(area, &view),
+                rgb(palette.accent),
+                BorderStyle::Solid,
+            ));
+        },
+    )
+    .size_full();
+    Some(
+        div()
+            .debug_selector(|| NODE_CANVAS_MINIMAP_SELECTOR.to_owned())
+            .absolute()
+            .left(px(frame.x))
+            .top(px(frame.y))
+            .w(px(frame.width))
+            .h(px(frame.height))
+            .overflow_hidden()
+            .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                let at = local(&cell, event.position);
+                handler(CanvasAction::Jump(map.to_world((at.0 - frame.x, at.1 - frame.y))), cx);
+                cx.stop_propagation();
+            })
+            .child(surface),
+    )
+}
+
+fn fit_control(on_action: &CanvasHandler) -> Div {
+    div()
+        .absolute()
+        .top(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .right(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            control_button(
+                NODE_CANVAS_FIT_ID,
+                IconName::Maximize2,
+                None,
+                copy::CONSTELLATION_FIT.into(),
+                true,
+                action_click(on_action, CanvasAction::Fit),
+            )
+            .debug_selector(|| NODE_CANVAS_FIT_ID.to_owned()),
+        )
+}
+
+fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> Div {
+    let session = props.session;
+    let viewport = session.viewport();
+    let level = session.level();
+    let pan = viewport.pan;
+    let window = viewport.visible_world(CULL_MARGIN_PX);
+    let visible = visible_indices(&scene.nodes, viewport, CULL_MARGIN_PX);
+    let constellation = session.constellation();
+    let cards = visible.iter().filter_map(|index| {
+        let node = constellation?.nodes().get(*index)?;
+        let rect = shifted(scene.nodes.get(*index)?, pan);
+        Some(constellation_card(&ConstellationCard {
+            index: *index,
+            node,
+            level,
+            progress: constellation?.progress(*index),
+            selected: session.selected() == Some(*index),
+            rect,
+        }))
+    });
+    let titles = scene
+        .frames
+        .iter()
+        .filter(|frame| frame.rect.intersects(&window))
+        .map(|frame| frame_title(&frame.title, &shifted(&frame.rect, pan)));
+    let mut segments = Vec::new();
+    let mut labels = Vec::new();
+    for edge in &scene.edges {
+        let (Some(from), Some(to)) = (scene.nodes.get(edge.from), scene.nodes.get(edge.to)) else {
+            continue;
+        };
+        let Some((start, end)) = edge_endpoints(from, to) else {
+            continue;
+        };
+        let span = Rect::new(
+            start.0.min(end.0),
+            start.1.min(end.1),
+            (start.0 - end.0).abs(),
+            (start.1 - end.1).abs(),
+        );
+        if !span.inflated(1.0).intersects(&window) {
+            continue;
+        }
+        let (a, b) = (viewport.to_screen(start), viewport.to_screen(end));
+        segments.extend(dashed(a, b, edge.dash));
+        if let (Some(label), true) = (edge.label, level != DetailLevel::Far) {
+            labels.push(edge_label(label, ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)));
+        }
+    }
+    let canvas_size = viewport.size;
+    div()
+        .absolute()
+        .size_full()
+        .overflow_hidden()
+        .child(edge_layer(segments, props.bounds))
+        .children(titles)
+        .children(labels)
+        .children(cards)
+        .children(minimap_layer(session, scene, canvas_size, on_action, props.bounds))
+        .child(fit_control(on_action))
+}
+
+fn placeholder(text: &'static str) -> Div {
+    div().absolute().size_full().p_3().child(empty_state(text, None, NODE_CANVAS_STATE_SELECTOR))
+}
+
+fn state_line(state: &AnalysisState) -> Option<&'static str> {
+    match state {
+        AnalysisState::Idle | AnalysisState::Loading => Some(copy::CONSTELLATION_LOADING),
+        AnalysisState::Absent => Some(copy::CONSTELLATION_ABSENT),
+        AnalysisState::Failed => Some(copy::CONSTELLATION_FAILED),
+        AnalysisState::Ready(_) => None,
+    }
+}
+
+fn key_action(key: &str, secondary: bool, bounds: &CanvasBounds) -> Option<CanvasAction> {
+    let at = centre(bounds);
+    match (secondary, key) {
+        (true, KEY_PLUS | KEY_EQUALS) => Some(CanvasAction::Zoom { direction: 1, at }),
+        (true, KEY_MINUS) => Some(CanvasAction::Zoom { direction: -1, at }),
+        (true, KEY_ZERO) => Some(CanvasAction::Fit),
+        (false, KEY_RIGHT) => Some(CanvasAction::Step(1)),
+        (false, KEY_LEFT) => Some(CanvasAction::Step(-1)),
+        _ => None,
+    }
+}
+
+pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
+    let body = match (props.session.scene(), state_line(props.session.state())) {
+        (Some(scene), None) => content(props, &scene, on_action),
+        (_, Some(line)) => placeholder(line),
+        (None, None) => placeholder(copy::CONSTELLATION_ABSENT),
+    };
+    let bounds = props.bounds.clone();
+    let focus = props.focus.clone();
+    let on_down = {
+        let (bounds, handler) = (bounds.clone(), on_action.clone());
+        move |event: &gpui::MouseDownEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
+            window.focus(&focus, cx);
+            handler(CanvasAction::DragBegin(local(&bounds, event.position)), cx);
+        }
+    };
+    let on_move = {
+        let (bounds, handler) = (bounds.clone(), on_action.clone());
+        move |event: &gpui::MouseMoveEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                handler(CanvasAction::DragMove(local(&bounds, event.position)), cx);
+            }
+        }
+    };
+    let on_up = {
+        let handler = on_action.clone();
+        move |_: &gpui::MouseUpEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            handler(CanvasAction::DragEnd, cx)
+        }
+    };
+    let on_up_out = on_up.clone();
+    let on_scroll = {
+        let (bounds, handler) = (bounds.clone(), on_action.clone());
+        move |event: &gpui::ScrollEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            let delta = event.delta.pixel_delta(px(theme::CANVAS_WHEEL_LINE_PX));
+            handler(
+                CanvasAction::Wheel {
+                    delta_y: f32::from(delta.y),
+                    at: local(&bounds, event.position),
+                },
+                cx,
+            );
+            cx.stop_propagation();
+        }
+    };
+    let on_pinch = {
+        let (bounds, handler) = (bounds.clone(), on_action.clone());
+        move |event: &gpui::PinchEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            handler(
+                CanvasAction::Pinch { delta: event.delta, at: local(&bounds, event.position) },
+                cx,
+            );
+            cx.stop_propagation();
+        }
+    };
+    let on_key = {
+        let handler = on_action.clone();
+        move |event: &gpui::KeyDownEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            let secondary = event.keystroke.modifiers.secondary(cx);
+            if let Some(action) = key_action(event.keystroke.key.as_str(), secondary, &bounds) {
+                handler(action, cx);
+                cx.stop_propagation();
+            }
+        }
+    };
+    div()
+        .debug_selector(|| NODE_CANVAS_SELECTOR.to_owned())
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .track_focus(props.focus)
+        .on_mouse_down(MouseButton::Left, on_down)
+        .on_mouse_move(on_move)
+        .on_mouse_up(MouseButton::Left, on_up)
+        .on_mouse_up_out(MouseButton::Left, on_up_out)
+        .on_scroll(on_scroll)
+        .on_pinch(on_pinch)
+        .on_key_down(on_key)
+        .child(body)
+}

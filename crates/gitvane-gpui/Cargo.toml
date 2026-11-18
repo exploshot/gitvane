@@ -334,3 +334,7 @@ path = "tests/provider_card.rs"
 [[test]]
 name = "graph_seed_filter"
 path = "tests/graph_seed_filter.rs"
+
+[[test]]
+name = "constellation_model"
+path = "tests/constellation_model.rs"

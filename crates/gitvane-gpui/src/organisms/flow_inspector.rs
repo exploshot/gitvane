@@ -46,9 +46,10 @@ fn stepper_rows(
 ) -> Vec<Div> {
     entries
         .iter()
+        .copied()
         .filter_map(|(stepper, label, key)| {
-            let state = stepper_state(*stepper, definition, node)?;
-            Some(flow_stepper_row(*label, *key, *stepper, state, on_action))
+            let state = stepper_state(stepper, definition, node)?;
+            Some(flow_stepper_row(label, key, stepper, state, on_action))
         })
         .collect()
 }
@@ -62,34 +63,35 @@ fn edges(
         .edges
         .iter()
         .filter(|edge| edge.from == node.id)
-        .filter_map(|edge| {
-            let target = edge_target(definition, edge)?;
-            Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .text_sm()
-                    .child(
-                        div().min_w_0().truncate().child(SharedString::from(copy::flow_edge(
-                            &edge.outcome,
-                            &target.label,
-                        ))),
-                    )
-                    .child(text_action(
-                        flow_action_id(&format!("{}-{}", node.id, edge.outcome), DISCONNECT_ACTION),
-                        copy::FLOW_INSPECTOR_DISCONNECT,
-                        true,
-                        action_click(
-                            on_action,
-                            FlowAction::Disconnect {
-                                from: edge.from.clone(),
-                                outcome: edge.outcome.clone(),
-                            },
-                        ),
-                    )),
-            )
+        .map(|edge| {
+            let target = match edge_target(definition, edge) {
+                Some(target) => target.label.as_str(),
+                None => copy::FLOW_EDGE_MISSING_TARGET,
+            };
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .text_sm()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(copy::flow_edge(&edge.outcome, target))),
+                )
+                .child(text_action(
+                    flow_action_id(&format!("{}-{}", node.id, edge.outcome), DISCONNECT_ACTION),
+                    copy::FLOW_INSPECTOR_DISCONNECT,
+                    true,
+                    action_click(
+                        on_action,
+                        FlowAction::Disconnect {
+                            from: edge.from.clone(),
+                            outcome: edge.outcome.clone(),
+                        },
+                    ),
+                ))
         })
         .collect();
     let empty = rows.is_empty().then(|| muted_text(copy::FLOW_INSPECTOR_EDGES_EMPTY));

@@ -145,6 +145,12 @@ pub fn validate_draft(definition: &FlowDefinition) -> Result<()> {
             return Err(rejected(FlowRejection::NodeShape));
         }
     }
+    let dangling = definition.edges.iter().any(|edge| {
+        !nodes.contains_key(edge.from.as_str()) || !nodes.contains_key(edge.to.as_str())
+    });
+    if dangling {
+        return Err(rejected(FlowRejection::UnknownNode));
+    }
     Ok(())
 }
 
@@ -168,13 +174,9 @@ pub fn validate(definition: &FlowDefinition) -> Result<()> {
     for edge in &definition.edges {
         let source =
             nodes.get(edge.from.as_str()).ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
-        if !nodes.contains_key(edge.to.as_str()) {
-            return Err(rejected(FlowRejection::UnknownNode));
-        }
-        if nodes
-            .get(edge.to.as_str())
-            .is_some_and(|node| node.kind == FlowNodeType::PackageReceived)
-        {
+        let target =
+            nodes.get(edge.to.as_str()).ok_or_else(|| rejected(FlowRejection::UnknownNode))?;
+        if target.kind == FlowNodeType::PackageReceived {
             return Err(rejected(FlowRejection::Trigger));
         }
         if !outcomes(source.kind).contains(&edge.outcome.as_str()) {

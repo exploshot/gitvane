@@ -130,15 +130,13 @@ pub fn set_role(definition: &mut FlowDefinition, id: &str, role: &str) -> Result
 
 pub fn cycle_provider(definition: &mut FlowDefinition, id: &str) -> Result<()> {
     let mut settings = node(definition, id)?.settings.clone();
-    let next = match settings.provider.as_deref() {
-        None => FIRST_PROVIDER,
-        Some(current) => {
-            SUPPORTED_PROVIDERS
-                .iter()
-                .position(|provider| *provider == current)
-                .ok_or_else(rejected_settings)?
-                + 1
-        }
+    let current = settings
+        .provider
+        .as_deref()
+        .map(|current| SUPPORTED_PROVIDERS.iter().position(|provider| *provider == current));
+    let next = match current {
+        Some(Some(index)) => index + 1,
+        Some(None) | None => FIRST_PROVIDER,
     };
     let provider =
         SUPPORTED_PROVIDERS.get(next % SUPPORTED_PROVIDERS.len()).ok_or_else(rejected_settings)?;
@@ -147,13 +145,24 @@ pub fn cycle_provider(definition: &mut FlowDefinition, id: &str) -> Result<()> {
 }
 
 fn bounds(stepper: FlowStepper, definition: &FlowDefinition) -> (u32, u32) {
+    let min = match stepper {
+        FlowStepper::MaxParallel => {
+            match definition.nodes.iter().filter_map(|node| node.settings.concurrency).max() {
+                Some(concurrency) => concurrency.max(MIN_STEPPER_VALUE),
+                None => MIN_STEPPER_VALUE,
+            }
+        }
+        FlowStepper::Concurrency | FlowStepper::Attempts | FlowStepper::MaxSteps => {
+            MIN_STEPPER_VALUE
+        }
+    };
     let max = match stepper {
         FlowStepper::Concurrency => definition.limits.max_parallel_agents,
         FlowStepper::Attempts => MAX_FLOW_RETRIES,
         FlowStepper::MaxParallel => MAX_FLOW_AGENTS,
         FlowStepper::MaxSteps => MAX_FLOW_STEPS,
     };
-    (MIN_STEPPER_VALUE, max)
+    (min, max)
 }
 
 fn increment(stepper: FlowStepper) -> u32 {
@@ -169,7 +178,14 @@ fn value(
     node: Option<&FlowNode>,
 ) -> Option<u32> {
     match stepper {
-        FlowStepper::Concurrency => node?.settings.concurrency,
+        FlowStepper::Concurrency => {
+            let node = node?;
+            match (node.settings.concurrency, node.kind) {
+                (Some(concurrency), _) => Some(concurrency),
+                (None, FlowNodeType::AgentsRun) => Some(flow_edit::NEW_NODE_CONCURRENCY),
+                (None, _) => None,
+            }
+        }
         FlowStepper::Attempts => node?.settings.max_attempts,
         FlowStepper::MaxParallel => Some(definition.limits.max_parallel_agents),
         FlowStepper::MaxSteps => Some(definition.limits.max_steps),

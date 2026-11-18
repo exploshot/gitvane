@@ -78,7 +78,7 @@ pub fn flow_ports(definition: &FlowDefinition, scene: &Scene) -> Vec<FlowPort> {
             let outcomes = flows::outcomes(node.kind);
             outcomes.iter().enumerate().map(move |(index, outcome)| FlowPort {
                 slot,
-                outcome: *outcome,
+                outcome,
                 label: copy::flow_outcome_label(outcome),
                 anchor: (
                     rect.right(),

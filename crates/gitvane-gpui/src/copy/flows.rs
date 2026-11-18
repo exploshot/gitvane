@@ -196,6 +196,7 @@ pub const FLOW_INSPECTOR_PROVIDER: &str = "Provider";
 pub const FLOW_INSPECTOR_PROVIDER_NONE: &str = "Not set";
 pub const FLOW_INSPECTOR_PROVIDER_CHANGE: &str = "Change";
 pub const FLOW_INSPECTOR_EDGES_TITLE: &str = "Connections";
+pub const FLOW_EDGE_MISSING_TARGET: &str = "missing step";
 pub const FLOW_INSPECTOR_EDGES_EMPTY: &str = "Drag from an outcome port to connect a step.";
 pub const FLOW_INSPECTOR_DISCONNECT: &str = "Disconnect";
 pub const FLOW_INSPECTOR_LIMITS_TITLE: &str = "Limits";

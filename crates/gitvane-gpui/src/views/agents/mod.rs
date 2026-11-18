@@ -442,6 +442,10 @@ impl AgentsView {
         if !matches!(action, FlowAction::ToggleMore) {
             self.model.close_more();
         }
+        if !matches!(action, FlowAction::Focus(_)) {
+            let committed = self.model.blur_step_text();
+            self.report_edit(committed, cx);
+        }
         if action.replaces_selection()
             && let Some(name) = self.model.unsaved_name()
         {
@@ -459,7 +463,10 @@ impl AgentsView {
             | FlowAction::Duplicate(_)
             | FlowAction::SetArchived { .. }
                 if self.model.pending() => {}
-            FlowAction::Focus(field) => self.model.focus(Some(field)),
+            FlowAction::Focus(field) => {
+                let committed = self.model.focus(Some(field));
+                self.report_edit(committed, cx);
+            }
             FlowAction::OpenNew => self.model.open_new(),
             FlowAction::CloseNew => self.model.close_new(),
             FlowAction::Create => self.submit(cx),
@@ -553,7 +560,7 @@ impl AgentsView {
         match action {
             CanvasAction::Wheel { delta_y, .. } => self.canvas.wheel(delta_y),
             CanvasAction::DragBegin(point) => {
-                self.model.focus(None);
+                edit = self.model.focus(None);
                 self.canvas.begin_drag(point);
             }
             CanvasAction::DragMove(point) => self.canvas.drag_to(point),
@@ -596,14 +603,6 @@ impl AgentsView {
         cx.notify();
     }
 
-    fn set_text(&mut self, field: FlowField, text: String, cx: &mut Context<Self>) {
-        self.model.set_text(field, text);
-        if matches!(field, FlowField::NodeLabel | FlowField::NodeRole) {
-            let result = self.model.commit_text(field);
-            self.report_edit(result, cx);
-        }
-    }
-
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let Some(field) = self.model.focused() else {
             return;
@@ -616,7 +615,7 @@ impl AgentsView {
                 Ok(())
             };
             match admitted {
-                Ok(()) => self.set_text(field, text, cx),
+                Ok(()) => self.model.set_text(field, text),
                 Err(error) => report_to(
                     &self.messages,
                     copy::FLOWS_ACTION_GROUP,
@@ -631,8 +630,16 @@ impl AgentsView {
             return;
         }
         match field_key(self.model.text(field), &event.keystroke, multiline) {
-            FieldKey::Edit(text) => self.set_text(field, text, cx),
-            FieldKey::Submit if field == FlowField::NewName => self.submit(cx),
+            FieldKey::Edit(text) => self.model.set_text(field, text),
+            FieldKey::Submit if field == FlowField::NewName => {
+                self.flow_action(FlowAction::Create, cx)
+            }
+            FieldKey::Submit | FieldKey::Next | FieldKey::Leave
+                if matches!(field, FlowField::NodeLabel | FlowField::NodeRole) =>
+            {
+                let committed = self.model.blur_step_text();
+                self.report_edit(committed, cx);
+            }
             FieldKey::Leave if self.model.run().is_open() => self.model.close_run(),
             FieldKey::Leave if self.model.creating() => self.model.close_new(),
             FieldKey::Leave if self.model.importing() => self.model.close_import(),

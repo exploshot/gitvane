@@ -288,8 +288,10 @@ impl FlowLibraryModel {
         let mut candidate =
             self.working().cloned().ok_or(Error::Flow { reason: FlowRejection::NotFound })?;
         let outcome = op(&mut candidate)?;
-        self.draft = Some(candidate);
-        self.validated = false;
+        if self.working() != Some(&candidate) {
+            self.draft = Some(candidate);
+            self.validated = false;
+        }
         self.reconcile_step();
         Ok(outcome)
     }
@@ -302,7 +304,7 @@ impl FlowLibraryModel {
     }
 
     pub fn delete_selected(&mut self) -> Result<()> {
-        let id = self.step.clone().ok_or(Error::Flow { reason: FlowRejection::UnknownNode })?;
+        let id = self.step_id()?;
         self.edit(|definition| flow_edit::remove_node(definition, &id))
     }
 
@@ -323,7 +325,7 @@ impl FlowLibraryModel {
     }
 
     pub fn cycle_provider(&mut self) -> Result<()> {
-        let id = self.step.clone().ok_or(Error::Flow { reason: FlowRejection::UnknownNode })?;
+        let id = self.step_id()?;
         self.edit(|definition| flow_edits::cycle_provider(definition, &id))
     }
 
@@ -332,14 +334,19 @@ impl FlowLibraryModel {
         self.edit(|definition| flow_edits::adjust(definition, id.as_deref(), stepper, increase))
     }
 
-    pub fn commit_text(&mut self, field: FlowField) -> Result<()> {
-        let id = self.step.clone().ok_or(Error::Flow { reason: FlowRejection::UnknownNode })?;
+    fn step_id(&self) -> Result<String> {
+        self.step.clone().ok_or(Error::Flow { reason: FlowRejection::UnknownNode })
+    }
+
+    fn commit_text(&mut self, field: FlowField) -> Result<()> {
         match field {
             FlowField::NodeLabel => {
+                let id = self.step_id()?;
                 let label = self.node_label.clone();
                 self.edit(|definition| flow_edit::set_label(definition, &id, &label))
             }
             FlowField::NodeRole => {
+                let id = self.step_id()?;
                 let role = self.node_role.clone();
                 self.edit(|definition| flow_edits::set_role(definition, &id, &role))
             }
@@ -414,7 +421,7 @@ impl FlowLibraryModel {
     }
 
     pub fn open_run(&mut self) {
-        if self.record().is_some_and(|record| !record.versions.is_empty()) {
+        if !self.dirty() && self.record().is_some_and(|record| !record.versions.is_empty()) {
             self.run.open();
             self.focus = Some(FlowField::Run(RunField::Title));
         }
@@ -486,8 +493,24 @@ impl FlowLibraryModel {
         self.focus
     }
 
-    pub fn focus(&mut self, field: Option<FlowField>) {
+    pub fn focus(&mut self, field: Option<FlowField>) -> Result<()> {
+        let leaving = self.focus.filter(|current| field != Some(*current));
         self.focus = field;
+        let Some(left) = leaving else {
+            return Ok(());
+        };
+        let committed = self.commit_text(left);
+        if committed.is_err() {
+            self.sync_node_text();
+        }
+        committed
+    }
+
+    pub fn blur_step_text(&mut self) -> Result<()> {
+        match self.focus {
+            Some(FlowField::NodeLabel | FlowField::NodeRole) => self.focus(None),
+            Some(_) | None => Ok(()),
+        }
     }
 
     pub fn text(&self, field: FlowField) -> &str {

@@ -344,7 +344,6 @@ impl Constellation {
         let shelves = self.shelves(level, selected, limit);
         let mut placement = Placement { ids: Vec::new(), nodes: Vec::new(), frames: Vec::new() };
         let mut y = PADDING_PX;
-        let mut spread = 0.0f32;
         let mut justified: Option<f32> = None;
         for (row, shelf) in shelves.iter().enumerate() {
             let gaps = shelf.stacks.len().saturating_sub(1);
@@ -352,8 +351,8 @@ impl Constellation {
             if gaps > 0 && row + 1 < shelves.len() {
                 justified = Some(justified.map_or(fill, |smallest| smallest.min(fill)));
             }
-            spread = if row + 1 == shelves.len() {
-                justified.map_or(fill, |smallest| smallest.min(fill))
+            let spread = if row + 1 == shelves.len() {
+                justified.map_or(0.0, |smallest| smallest.min(fill))
             } else {
                 fill
             };
@@ -396,35 +395,34 @@ impl Constellation {
         nodes: &[Rect],
         selected: Option<usize>,
     ) -> Vec<(SceneEdge, Vec<Point2>)> {
-        let slots: HashMap<usize, usize> =
-            ids.iter().enumerate().map(|(slot, unit)| (*unit, slot)).collect();
-        let mut fans: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (slot, unit) in ids.iter().enumerate() {
-            let parent = self.walk.units.get(*unit).and_then(|node| node.parent);
-            if let Some(from) = parent.and_then(|parent| slots.get(&parent)) {
-                fans.entry(*from).or_default().push(slot);
+        let rects: HashMap<usize, Rect> = ids.iter().copied().zip(nodes.iter().copied()).collect();
+        let mut fans: BTreeMap<usize, (Rect, Vec<(usize, Rect)>)> = BTreeMap::new();
+        for (unit, rect) in ids.iter().copied().zip(nodes.iter().copied()) {
+            let parent = self.walk.units.get(unit).and_then(|node| node.parent);
+            if let Some((from, origin)) =
+                parent.and_then(|parent| Some((parent, rects.get(&parent)?)))
+            {
+                fans.entry(from).or_insert_with(|| (*origin, Vec::new())).1.push((unit, rect));
             }
         }
         let next = step_target(self.order(), selected, 1);
         let focus: Vec<usize> = selected.into_iter().chain(next).collect();
         let mut edges = Vec::new();
-        for (from, children) in fans {
-            let (parent, from_unit) = (&nodes[from], &ids[from]);
+        for (from_unit, (parent, children)) in fans {
             let trunk = parent.x + INDENT_PX * HALF;
             let mut label =
                 Some(copy::relation_fanout(ReviewRelationKind::SymbolDefUse, children.len()));
             let mut start = parent.bottom();
-            for slot in children {
-                let (child, to_unit) = (&nodes[slot], &ids[slot]);
+            for (to_unit, child) in children {
                 let branch = child.y + (child.height * HALF).min(BRANCH_DROP_PX);
-                let lit = focus.contains(to_unit);
+                let lit = focus.contains(&to_unit);
                 let top = if lit { parent.bottom() } else { start };
                 let pinned =
                     label.is_some().then_some((trunk, parent.bottom() + ROW_GAP_PX * HALF));
                 edges.push((
                     SceneEdge {
-                        from: *from_unit,
-                        to: *to_unit,
+                        from: from_unit,
+                        to: to_unit,
                         dash: None,
                         label: label.take(),
                         pinned,
@@ -739,7 +737,7 @@ impl ConstellationSession {
     }
 
     pub fn jump_to(&mut self, world: Point2) {
-        let half = (self.viewport.size.0 * 0.5, self.viewport.size.1 * 0.5);
+        let half = (self.viewport.size.0 * HALF, self.viewport.size.1 * HALF);
         self.viewport.keep_under(half, world);
         self.clamp();
     }

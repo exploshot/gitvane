@@ -52,6 +52,7 @@ pub use pr::{
     link as pr_link, local_repository as pr_local_repository, reverse_link as pr_reverse_link,
     review_tab as pr_review_tab, saved_view_matches as pr_saved_view_matches,
     saved_views as pr_saved_views, stale_remote_url as pr_stale_remote_url,
+    sync_skipped as pr_sync_skipped,
 };
 pub use pr::{pull_request_list, pull_request_show};
 pub use provider_compatibility::render as provider_compatibility;

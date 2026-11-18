@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::contract::{
@@ -22,10 +22,10 @@ pub const MAX_SYNC_CURSOR_HISTORY: usize = 500;
 pub const MAX_SYNC_REVIEWERS: usize = 100;
 pub const MAX_REVIEWER_LOGIN_BYTES: usize = 256;
 const MAX_FULL_DATABASE_ID_DIGITS: usize = 19;
+const TITLE_CONTROL_REPLACEMENT: char = ' ';
 
 const INVALID_FULL_DATABASE_ID: &str = "pull request fullDatabaseId is invalid";
 const INVALID_PR_NUMBER: &str = "pull request number is invalid";
-const INVALID_TITLE: &str = "pull request title is invalid";
 const INVALID_LABEL: &str = "pull request label is invalid";
 const INVALID_LABELS: &str = "pull request labels are invalid";
 const INVALID_REVIEWER: &str = "pull request reviewer is invalid";
@@ -157,11 +157,97 @@ pub fn checked_pr_number(raw: u64) -> Result<u32> {
     Ok(raw as u32)
 }
 
-pub fn bounded_title(raw: &str) -> Result<String> {
-    if raw.is_empty() || raw.len() > MAX_TITLE_BYTES || raw.chars().any(char::is_control) {
-        return Err(invalid(INVALID_TITLE));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipReason {
+    EmptyTitle,
+    OversizedTitle,
+    Label,
+    Reviewer,
+    Number,
+    DatabaseId,
+    Text,
+    DuplicateId,
+}
+
+pub fn bounded_title(raw: &str) -> std::result::Result<String, SkipReason> {
+    let normalised: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { TITLE_CONTROL_REPLACEMENT } else { ch })
+        .collect();
+    let trimmed = normalised.trim();
+    if trimmed.is_empty() {
+        return Err(SkipReason::EmptyTitle);
     }
-    Ok(raw.to_owned())
+    if trimmed.len() > MAX_TITLE_BYTES {
+        return Err(SkipReason::OversizedTitle);
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkippedPullRequest {
+    pub number: Option<u32>,
+    pub reason: SkipReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedPullRequest {
+    Synced(Box<PullRequestSyncItem>),
+    Skipped(SkippedPullRequest),
+}
+
+#[derive(Debug)]
+pub enum ParseFailure {
+    Fatal(Error),
+    Skip(SkippedPullRequest),
+}
+
+impl From<Error> for ParseFailure {
+    fn from(error: Error) -> Self {
+        Self::Fatal(error)
+    }
+}
+
+pub fn skippable<T>(
+    result: Result<T>,
+    number: Option<u32>,
+    reason: SkipReason,
+) -> std::result::Result<T, ParseFailure> {
+    result.map_err(|_| ParseFailure::Skip(SkippedPullRequest { number, reason }))
+}
+
+pub fn resolve_parsed(
+    parsed: std::result::Result<PullRequestSyncItem, ParseFailure>,
+) -> Result<ParsedPullRequest> {
+    match parsed {
+        Ok(item) => Ok(ParsedPullRequest::Synced(Box::new(item))),
+        Err(ParseFailure::Skip(skipped)) => Ok(ParsedPullRequest::Skipped(skipped)),
+        Err(ParseFailure::Fatal(error)) => Err(error),
+    }
+}
+
+pub(crate) type ParsedSyncPage =
+    (Vec<PullRequestSyncItem>, Vec<SkippedPullRequest>, Option<PullRequestSyncCursor>);
+
+pub fn split_parsed(
+    parsed: Vec<ParsedPullRequest>,
+) -> (Vec<PullRequestSyncItem>, Vec<SkippedPullRequest>) {
+    let mut items = Vec::with_capacity(parsed.len());
+    let mut skipped = Vec::new();
+    let mut seen = BTreeSet::new();
+    for entry in parsed {
+        match entry {
+            ParsedPullRequest::Synced(item) if seen.insert(item.full_database_id.as_i64()) => {
+                items.push(*item)
+            }
+            ParsedPullRequest::Synced(item) => skipped.push(SkippedPullRequest {
+                number: Some(item.number),
+                reason: SkipReason::DuplicateId,
+            }),
+            ParsedPullRequest::Skipped(entry) => skipped.push(entry),
+        }
+    }
+    (items, skipped)
 }
 
 pub fn checked_labels(labels: Vec<PullRequestLabel>) -> Result<Vec<PullRequestLabel>> {
@@ -331,6 +417,7 @@ impl PullRequestSyncCursor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSyncPage {
     pub items: Vec<PullRequestSyncItem>,
+    pub skipped: Vec<SkippedPullRequest>,
     pub next: Option<PullRequestSyncCursor>,
     pub rate_limit: RateLimit,
 }

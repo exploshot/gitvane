@@ -48,7 +48,7 @@ pub struct PrFactRefreshEvent {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrFactRefreshOutcome {
-    Succeeded,
+    Succeeded { skipped: usize },
     SyncFailed { error_code: Option<String>, reason: Option<String> },
     TargetListingFailed,
 }
@@ -56,7 +56,9 @@ pub enum PrFactRefreshOutcome {
 impl PrFactRefreshOutcome {
     pub fn from_sync_summary(summary: &PrSyncSummary) -> Self {
         match summary {
-            PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => Self::Succeeded,
+            PrSyncSummary::Synced { status: PrSyncStatus::Complete, skipped, .. } => {
+                Self::Succeeded { skipped: *skipped }
+            }
             PrSyncSummary::Synced { .. } | PrSyncSummary::Unsupported => {
                 Self::SyncFailed { error_code: None, reason: None }
             }

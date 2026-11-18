@@ -206,8 +206,11 @@ impl PullRequestPanel {
     fn on_fact_refresh(&mut self, event: PrFactRefreshEvent, cx: &mut Context<Self>) {
         let account = event.provider_account_id;
         let (kind, code, reason, summary) = match event.outcome {
-            PrFactRefreshOutcome::Succeeded => {
-                self.messages.update(cx, |messages, cx| messages.dismiss_group(&account, cx));
+            PrFactRefreshOutcome::Succeeded { skipped } => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.dismiss_group(&account, cx);
+                    messages.push_skipped_pull_requests(skipped, cx);
+                });
                 self.reload(false, cx);
                 return;
             }

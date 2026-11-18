@@ -72,6 +72,7 @@ pub enum PrSyncSummary {
         provider_account_id: String,
         #[serde(rename = "teamMembership")]
         team_membership: PrTeamMembershipStatus,
+        skipped: usize,
     },
     Unsupported,
 }

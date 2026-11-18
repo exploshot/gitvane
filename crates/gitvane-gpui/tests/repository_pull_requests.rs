@@ -322,6 +322,7 @@ fn sync_outcomes_cover_every_summary_variant() {
         status,
         provider_account_id: "account".to_owned(),
         team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
+        skipped: 0,
     };
     let cases = [
         (synced(PrSyncStatus::Complete), None, true),

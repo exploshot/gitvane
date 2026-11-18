@@ -1569,6 +1569,17 @@ impl TeamMembershipSource for AdapterPageSource<'_> {
 struct CountingPageSource<'a, S: PullRequestPageSource> {
     inner: &'a S,
     pages_walked: AtomicUsize,
+    skipped: AtomicUsize,
+}
+
+impl<'a, S: PullRequestPageSource> CountingPageSource<'a, S> {
+    fn new(inner: &'a S) -> Self {
+        Self { inner, pages_walked: AtomicUsize::new(0), skipped: AtomicUsize::new(0) }
+    }
+
+    fn totals(&self) -> (usize, usize) {
+        (self.pages_walked.load(Ordering::SeqCst), self.skipped.load(Ordering::SeqCst))
+    }
 }
 
 impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, S> {
@@ -1581,7 +1592,11 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
         cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
         self.pages_walked.fetch_add(1, Ordering::SeqCst);
-        self.inner.fetch_page(cursor)
+        Box::pin(async move {
+            let page = self.inner.fetch_page(cursor).await?;
+            self.skipped.fetch_add(page.skipped.len(), Ordering::SeqCst);
+            Ok(page)
+        })
     }
 
     fn take_page_error(&self) -> Result<Option<Error>, Error> {
@@ -1626,10 +1641,10 @@ pub async fn sync_pull_requests_with_source<S: PullRequestPageSource, T: TeamMem
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, teams, clock.unix_seconds()?)
             .await?;
-    let counting = CountingPageSource { inner: source, pages_walked: AtomicUsize::new(0) };
+    let counting = CountingPageSource::new(source);
     let state = pull_request_sync::sync_pull_requests(store, scope, &counting, clock).await?;
-    let pages_walked = counting.pages_walked.load(Ordering::SeqCst);
-    Ok(sync_pull_requests_impl(scope, &state, pages_walked, team_membership))
+    let (pages_walked, skipped) = counting.totals();
+    Ok(sync_pull_requests_impl(scope, &state, pages_walked, skipped, team_membership))
 }
 
 pub async fn sync_pull_requests_for_adapter(
@@ -1678,8 +1693,8 @@ pub async fn sync_pull_requests_for_adapter_full(
     let team_membership =
         refresh_viewer_teams(store, &scope.provider_account_id, &source, clock.unix_seconds()?)
             .await?;
-    let counting = CountingPageSource { inner: &source, pages_walked: AtomicUsize::new(0) };
+    let counting = CountingPageSource::new(&source);
     let state = pull_request_sync::sync_pull_requests_full(store, &scope, &counting, clock).await?;
-    let pages_walked = counting.pages_walked.load(Ordering::SeqCst);
-    Ok(sync_pull_requests_impl(&scope, &state, pages_walked, team_membership))
+    let (pages_walked, skipped) = counting.totals();
+    Ok(sync_pull_requests_impl(&scope, &state, pages_walked, skipped, team_membership))
 }

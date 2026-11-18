@@ -442,6 +442,18 @@ impl MessageCentre {
         }
     }
 
+    pub fn push_skipped_pull_requests(&mut self, skipped: usize, cx: &mut Context<Self>) {
+        if skipped > 0 {
+            self.push_severity(
+                MessageSeverity::Warning,
+                copy::pr_sync_skipped(skipped),
+                None,
+                None,
+                cx,
+            );
+        }
+    }
+
     pub fn push_severity(
         &mut self,
         severity: MessageSeverity,

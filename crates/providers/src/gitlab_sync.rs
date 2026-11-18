@@ -14,10 +14,12 @@ use crate::contract::{
     identity::{ProviderInstance, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
     sync::{
         FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        ParseFailure, ParsedPullRequest, ParsedSyncPage, PullRequestLabel,
+        PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
         PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
-        PullRequestSyncPage, PullRequestSyncState, bounded_title, checked_labels,
-        checked_pr_number, checked_reviewers,
+        PullRequestSyncPage, PullRequestSyncState, SkipReason, SkippedPullRequest, bounded_title,
+        checked_labels, checked_pr_number, checked_reviewers, resolve_parsed, skippable,
+        split_parsed,
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
@@ -405,7 +407,7 @@ impl GitlabAdapter {
 
         let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_ALL);
         let page = self.client().page(&borrow_path(&path), &query, page_cursor).await?;
-        let (mut items, next) =
+        let (mut items, skipped, next) =
             parse_gitlab_sync_page(page.items, page.next, self.scope(), repository, current_page)?;
         let reviewer_iids: Vec<u32> = items
             .iter()
@@ -455,6 +457,7 @@ impl GitlabAdapter {
 
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
+            skipped,
             next,
             rate_limit: page.rate_limit,
         }))
@@ -548,15 +551,16 @@ fn parse_gitlab_sync_page(
     scope: &crate::contract::identity::AccountScope,
     repository: &RepositoryIdentity,
     current_page: u32,
-) -> Result<(Vec<PullRequestSyncItem>, Option<PullRequestSyncCursor>)> {
+) -> Result<ParsedSyncPage> {
     if nodes.len() > MAX_PULL_REQUESTS_PER_PAGE {
         return Err(wire::rejected("merge_requests.nodes"));
     }
-    let mut items = nodes
-        .iter()
-        .map(|node| parse_gitlab_item_for_project(node, repository.remote_id()))
-        .collect::<Result<Vec<_>>>()?;
-    reject_duplicate_items(items.iter())?;
+    let (mut items, skipped) = split_parsed(
+        nodes
+            .iter()
+            .map(|node| parse_gitlab_pull_request(node, repository.remote_id()))
+            .collect::<Result<Vec<_>>>()?,
+    );
     items.sort_unstable_by_key(|item| item.full_database_id.as_i64());
 
     let next = match page_next {
@@ -572,7 +576,7 @@ fn parse_gitlab_sync_page(
         None => None,
     };
 
-    Ok((items, next))
+    Ok((items, skipped, next))
 }
 
 pub(crate) fn reject_duplicate_items<'a>(
@@ -591,25 +595,49 @@ pub(crate) fn parse_gitlab_item_for_project(
     value: &Value,
     repository_id: &RemoteRepositoryId,
 ) -> Result<PullRequestSyncItem> {
+    match parse_gitlab_pull_request(value, repository_id)? {
+        ParsedPullRequest::Synced(item) => Ok(*item),
+        ParsedPullRequest::Skipped(_) => Err(wire::rejected("title")),
+    }
+}
+
+fn parse_gitlab_pull_request(
+    value: &Value,
+    repository_id: &RemoteRepositoryId,
+) -> Result<ParsedPullRequest> {
+    resolve_parsed(parse_gitlab_record(value, repository_id))
+}
+
+fn parse_gitlab_record(
+    value: &Value,
+    repository_id: &RemoteRepositoryId,
+) -> std::result::Result<PullRequestSyncItem, ParseFailure> {
     if !value.is_object() {
-        return Err(wire::rejected("merge_requests.item"));
+        return Err(wire::rejected("merge_requests.item").into());
     }
     let target_id = RemoteRepositoryId::from_number(wire::count(value, "target_project_id")?);
     if &target_id != repository_id {
-        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() }.into());
     }
     let source_id = RemoteRepositoryId::from_number(wire::count(value, "source_project_id")?);
-    let full_database_id = FullDatabaseId::parse(wire::present(value, "id")?)?;
-    let number = checked_pr_number(wire::count(value, "iid")?)?;
+    let number =
+        skippable(wire::count(value, "iid").and_then(checked_pr_number), None, SkipReason::Number)?;
+    let known = Some(number);
+    let full_database_id = skippable(
+        wire::present(value, "id").and_then(FullDatabaseId::parse),
+        known,
+        SkipReason::DatabaseId,
+    )?;
     let title_raw =
         wire::present(value, "title")?.as_str().ok_or_else(|| wire::rejected("title"))?;
-    let title = bounded_title(title_raw)?;
+    let title = bounded_title(title_raw)
+        .map_err(|reason| ParseFailure::Skip(SkippedPullRequest { number: known, reason }))?;
     let state = match wire::text(value, "state")?.as_str() {
         "opened" => PullRequestSyncState::Open,
         "merged" => PullRequestSyncState::Merged,
         "closed" => PullRequestSyncState::Closed,
         "locked" => PullRequestSyncState::Locked,
-        _ => return Err(wire::rejected("state")),
+        _ => return Err(wire::rejected("state").into()),
     };
     let head_oid = wire::commit_oid_field(value, "sha")?;
     let base_oid = wire::optional_object(value, "diff_refs")?
@@ -619,10 +647,14 @@ pub(crate) fn parse_gitlab_item_for_project(
         .map(|diff| wire::optional_commit_oid(diff, "start_sha"))
         .transpose()?
         .flatten();
-    let author = match value.get("author") {
-        None | Some(Value::Null) => None,
-        Some(author) => Some(wire::text(author, "username")?),
-    };
+    let author = skippable(
+        match value.get("author") {
+            None | Some(Value::Null) => Ok(None),
+            Some(author) => wire::text(author, "username").map(Some),
+        },
+        known,
+        SkipReason::Text,
+    )?;
     let review_decision = match value.get("review_decision") {
         None | Some(Value::Null) => None,
         Some(Value::String(raw)) => match raw.as_str() {
@@ -633,56 +665,20 @@ pub(crate) fn parse_gitlab_item_for_project(
             "review_required" | "REVIEW_REQUIRED" => {
                 Some(PullRequestReviewDecision::ReviewRequired)
             }
-            _ => return Err(wire::rejected("review_decision")),
+            _ => return Err(wire::rejected("review_decision").into()),
         },
-        Some(_) => return Err(wire::rejected("review_decision")),
+        Some(_) => return Err(wire::rejected("review_decision").into()),
     };
-    let (labels, label_display) = match value.get("labels") {
-        None | Some(Value::Null) => (Vec::new(), None),
-        Some(Value::Array(nodes)) => {
-            if nodes.len() > MAX_SYNC_LABELS {
-                return Err(wire::rejected("labels"));
-            }
-            let mut parsed = Vec::with_capacity(nodes.len());
-            let mut display = Vec::with_capacity(nodes.len());
-            for node in nodes {
-                let (name, color) = match node {
-                    Value::String(name) => (name.clone(), None),
-                    Value::Object(_) => {
-                        (wire::text(node, "name")?, wire::optional_text(node, "color")?)
-                    }
-                    _ => return Err(wire::rejected("labels.item")),
-                };
-                parsed.push(PullRequestLabel::new(&name)?);
-                display.push(PullRequestLabelDisplay { name, color });
-            }
-            (checked_labels(parsed)?, Some(display))
-        }
-        Some(_) => return Err(wire::rejected("labels")),
-    };
-    let reviewers = parse_gitlab_reviewers(value)?;
-    let reviewer_display = match value.get("reviewers") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => Some(
-            nodes
-                .iter()
-                .map(|node| {
-                    Ok(PullRequestReviewerDisplay {
-                        kind: Some(PullRequestReviewerDisplayKind::User),
-                        login: wire::text(node, "username")?,
-                        avatar_url: wire::optional_text(node, "avatar_url")?,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?,
-        ),
-        _ => return Err(wire::rejected("reviewers")),
-    };
+    let (labels, label_display) = skippable(parse_gitlab_labels(value), known, SkipReason::Label)?;
+    let reviewers = skippable(parse_gitlab_reviewers(value), known, SkipReason::Reviewer)?;
+    let reviewer_display =
+        skippable(parse_gitlab_reviewer_display(value), known, SkipReason::Reviewer)?;
     let assignees = match value.get("assignees") {
         Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => Some(
             nodes.iter().map(|node| wire::text(node, "username")).collect::<Result<Vec<_>>>()?,
         ),
         None | Some(Value::Null) => None,
-        _ => return Err(wire::rejected("assignees")),
+        _ => return Err(wire::rejected("assignees").into()),
     };
     let ci_status = match value.get("head_pipeline") {
         Some(pipeline @ Value::Object(_)) => {
@@ -699,14 +695,18 @@ pub(crate) fn parse_gitlab_item_for_project(
                 | "skipped"
                 | "manual"
                 | "scheduled" => Some(status),
-                _ => return Err(wire::rejected("head_pipeline.status")),
+                _ => return Err(wire::rejected("head_pipeline.status").into()),
             }
         }
         None | Some(Value::Null) => None,
-        _ => return Err(wire::rejected("head_pipeline")),
+        _ => return Err(wire::rejected("head_pipeline").into()),
     };
     let has_conflict = gitlab_has_conflict(value)?;
-    let source_branch = wire::optional_text(value, "source_branch")?;
+    let source_branch =
+        skippable(wire::optional_text(value, "source_branch"), known, SkipReason::Text)?;
+    let target_branch =
+        skippable(wire::optional_text(value, "target_branch"), known, SkipReason::Text)?;
+    let head_branch = if source_id == target_id { source_branch } else { None };
     let facts = PullRequestSyncFacts {
         created_at: Timestamp::optional_from_field(value, "created_at")?
             .map(|time| time.epoch_seconds()),
@@ -746,20 +746,20 @@ pub(crate) fn parse_gitlab_item_for_project(
             Some(Value::String(raw)) => {
                 let count = raw.parse::<i64>().map_err(|_| wire::rejected("changes_count"))?;
                 if count < 0 {
-                    return Err(wire::rejected("changes_count"));
+                    return Err(wire::rejected("changes_count").into());
                 }
                 Some(count)
             }
-            Some(_) => return Err(wire::rejected("changes_count")),
+            Some(_) => return Err(wire::rejected("changes_count").into()),
         },
         changes_count_capped: matches!(value.get("changes_count"),
             Some(Value::String(raw)) if raw == GITLAB_CHANGE_COUNT_CAPPED),
-        head_ref_name: if source_id == target_id { source_branch } else { None },
-        base_ref_name: wire::optional_text(value, "target_branch")?,
+        head_ref_name: head_branch.clone(),
+        base_ref_name: target_branch.clone(),
     };
     let updated_at = Timestamp::from_field(value, "updated_at")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
-        return Err(wire::rejected("updated_at"));
+        return Err(wire::rejected("updated_at").into());
     }
     Ok(PullRequestSyncItem {
         full_database_id,
@@ -776,12 +776,8 @@ pub(crate) fn parse_gitlab_item_for_project(
         updated_at,
         display: PullRequestDisplay {
             draft: wire::optional_flag(value, "draft")?,
-            head_branch: if source_id == target_id {
-                wire::optional_text(value, "source_branch")?
-            } else {
-                None
-            },
-            base_branch: wire::optional_text(value, "target_branch")?,
+            head_branch,
+            base_branch: target_branch,
             ci_rollup: facts.ci_status.clone(),
             ci_success_count: None,
             ci_failure_count: None,
@@ -803,11 +799,57 @@ pub(crate) fn parse_gitlab_item_for_project(
                 Some(Value::String(raw)) => {
                     Some(wire::bounded_prose(raw, "description", MAX_SYNC_DESCRIPTION_BYTES)?)
                 }
-                Some(_) => return Err(wire::rejected("description")),
+                Some(_) => return Err(wire::rejected("description").into()),
             },
             stack_position: None,
         },
     })
+}
+
+fn parse_gitlab_labels(
+    value: &Value,
+) -> Result<(Vec<PullRequestLabel>, Option<Vec<PullRequestLabelDisplay>>)> {
+    match value.get("labels") {
+        None | Some(Value::Null) => Ok((Vec::new(), None)),
+        Some(Value::Array(nodes)) => {
+            if nodes.len() > MAX_SYNC_LABELS {
+                return Err(wire::rejected("labels"));
+            }
+            let mut parsed = Vec::with_capacity(nodes.len());
+            let mut display = Vec::with_capacity(nodes.len());
+            for node in nodes {
+                let (name, color) = match node {
+                    Value::String(name) => (name.clone(), None),
+                    Value::Object(_) => {
+                        (wire::text(node, "name")?, wire::optional_text(node, "color")?)
+                    }
+                    _ => return Err(wire::rejected("labels.item")),
+                };
+                parsed.push(PullRequestLabel::new(&name)?);
+                display.push(PullRequestLabelDisplay { name, color });
+            }
+            Ok((checked_labels(parsed)?, Some(display)))
+        }
+        Some(_) => Err(wire::rejected("labels")),
+    }
+}
+
+fn parse_gitlab_reviewer_display(value: &Value) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
+    match value.get("reviewers") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => nodes
+            .iter()
+            .map(|node| {
+                Ok(PullRequestReviewerDisplay {
+                    kind: Some(PullRequestReviewerDisplayKind::User),
+                    login: wire::text(node, "username")?,
+                    avatar_url: wire::optional_text(node, "avatar_url")?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Some),
+        _ => Err(wire::rejected("reviewers")),
+    }
 }
 
 // see NGG-339, NGG-387

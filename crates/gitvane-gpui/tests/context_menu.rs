@@ -117,19 +117,19 @@ fn tipped_context() -> BranchContext {
         ..context
     }
     .with_tip(Some(TipCommit {
-            parent_labels: vec!["parent-0".to_owned()],
-            summary: String::new(),
-            body: None,
-            inspection: Inspection::Ready(ContextTargetState {
-                rewrite_reachable: true,
-                interactive_rebase_range: false,
-                replay_blocked: false,
-                has_parent: true,
-                has_older_neighbor: true,
-                branch_merged: None,
-                branch_merge_target: None,
-                branch_checked_out: None,
-            }),
+        parent_labels: vec!["parent-0".to_owned()],
+        summary: String::new(),
+        body: None,
+        inspection: Inspection::Ready(ContextTargetState {
+            rewrite_reachable: true,
+            interactive_rebase_range: false,
+            replay_blocked: false,
+            has_parent: true,
+            has_older_neighbor: true,
+            branch_merged: None,
+            branch_merge_target: None,
+            branch_checked_out: None,
+        }),
     }))
 }
 

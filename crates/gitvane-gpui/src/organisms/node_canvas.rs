@@ -77,24 +77,12 @@ fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
 fn edge_layer(
     segments: Vec<(Point2, Point2)>,
     arrows: Vec<(Point2, Point2)>,
-    bounds: &CanvasBounds,
 ) -> impl IntoElement + use<> {
-    let cell = bounds.clone();
     let color = Hsla::from(rgb(theme::palette().text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
     canvas(
         |area, _, _| area,
         move |_, area, window, _| {
-            let next = Rect::new(
-                f32::from(area.origin.x),
-                f32::from(area.origin.y),
-                f32::from(area.size.width),
-                f32::from(area.size.height),
-            );
-            if cell.get() != next {
-                cell.set(next);
-                window.request_animation_frame();
-            }
-            let (ox, oy) = (next.x, next.y);
+            let (ox, oy) = (f32::from(area.origin.x), f32::from(area.origin.y));
             for (a, b) in &segments {
                 if let Some(path) =
                     stroke((a.0 + ox, a.1 + oy), (b.0 + ox, b.1 + oy), theme::CANVAS_EDGE_WIDTH_PX)
@@ -111,6 +99,27 @@ fn edge_layer(
                 ) {
                     window.paint_path(path, color);
                 }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {
+    let cell = bounds.clone();
+    canvas(
+        |area, _, _| area,
+        move |_, area, window, _| {
+            let next = Rect::new(
+                f32::from(area.origin.x),
+                f32::from(area.origin.y),
+                f32::from(area.size.width),
+                f32::from(area.size.height),
+            );
+            if cell.get() != next {
+                cell.set(next);
+                window.request_animation_frame();
             }
         },
     )
@@ -375,7 +384,7 @@ pub fn canvas_layers(
         .absolute()
         .size_full()
         .overflow_hidden()
-        .child(edge_layer(segments, arrows, bounds))
+        .child(edge_layer(segments, arrows))
         .children(titles)
         .children(labels)
         .children(cards)
@@ -489,6 +498,7 @@ pub fn canvas_frame(
     body: Div,
     on_action: &CanvasHandler,
 ) -> Div {
+    let measure = measure_layer(bounds);
     let bounds = bounds.clone();
     let track = focus.clone();
     let on_down = {
@@ -561,5 +571,6 @@ pub fn canvas_frame(
         .on_scroll(on_scroll)
         .on_pinch(on_pinch)
         .on_key_down(on_key)
+        .child(measure)
         .child(body)
 }

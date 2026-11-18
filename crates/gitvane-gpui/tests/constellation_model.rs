@@ -80,6 +80,7 @@ fn chain_constellation() -> Constellation {
         .windows(2)
         .map(|pair| relation(pair[0], pair[1], ReviewRelationKind::SymbolDefUse))
         .collect();
+    relations.push(relation(CHAIN[0], CHAIN[2], ReviewRelationKind::SymbolDefUse));
     relations.push(relation(CHAIN[0], CHAIN[3], ReviewRelationKind::ModuleImport));
     let page = ReviewAnalysisPage {
         generation: "g".to_owned(),

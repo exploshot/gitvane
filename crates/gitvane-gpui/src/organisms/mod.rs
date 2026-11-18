@@ -40,6 +40,7 @@ mod pull_request_browser;
 mod pull_request_card;
 mod pull_request_detail;
 mod pull_request_preview_panel;
+mod pull_request_states;
 mod release;
 mod remote_worker_panel;
 mod repository_commands;
@@ -120,7 +121,7 @@ pub use operations::{
     rebase_panel, recovered_sessions,
 };
 pub use provider_review::{ReviewAction, ReviewHandler, ReviewWorkspace, review_workspace};
-pub use pull_request_browser::{BrowserGroup, pull_request_browser};
+pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
 pub use pull_request_card::{
     DismissHandler, MultiplanSlot, PullRequestCardHandlers, pull_request_card,
 };
@@ -128,6 +129,9 @@ pub use pull_request_detail::{
     PullRequestDetail, pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
 };
 pub use pull_request_preview_panel::pr_preview_panel;
+pub use pull_request_states::{
+    pull_request_detail_loading, pull_request_loading_card, pull_request_no_account,
+};
 pub use release::{ReleaseHandler, release_panel};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 pub use repository_commands::{

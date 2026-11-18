@@ -689,6 +689,11 @@ impl RepositoryPullRequestsModel {
         Some((repository, number))
     }
 
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        self.ci = None;
+    }
+
     pub fn select_adjacent(&mut self, forward: bool) -> Option<(ProviderRepository, u64)> {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;

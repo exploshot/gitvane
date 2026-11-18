@@ -23,15 +23,17 @@ use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
-    FilterChipTarget, MultiplanSection, MultiplanTab, PullRequestBarAction, PullRequestCardState,
-    PullRequestNotice, PullRequestRowView, QuestionAction, RepositoryPullRequestsAction,
-    ReviewTarget, SavedAction, SavedPullRequests, SplitDrag, SplitLayout, SplitSide, filter_chips,
-    is_browsable, pull_request_notices, sync_failure_detail,
+    CardMove, EscapeStep, FilterChipTarget, MultiplanSection, MultiplanTab, PullRequestBarAction,
+    PullRequestCardState, PullRequestKey, PullRequestNotice, PullRequestRowView, QuestionAction,
+    RepositoryPullRequestsAction, ReviewTarget, SavedAction, SavedPullRequests, SplitDrag,
+    SplitLayout, SplitSide, cursor_target, escape_step, filter_chips, is_browsable,
+    pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
-    MultiplanHandlers, MultiplanSlot, PullRequestCardHandlers, PullRequestDetail,
+    BrowserGroup, MultiplanHandlers, MultiplanSlot, PullRequestCardHandlers, PullRequestDetail,
     RepositoryPullRequestsHandler, SavedHandler, filter_popover, multiplan_view, pull_request_card,
-    pull_request_detail, pull_request_detail_empty, pull_request_detail_pane,
+    pull_request_detail, pull_request_detail_empty, pull_request_detail_loading,
+    pull_request_detail_pane, pull_request_loading_card, pull_request_no_account, reveal_row,
     saved_pull_requests_panel,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
@@ -476,6 +478,63 @@ impl PullRequestPanel {
         true
     }
 
+    fn visible_groups(&self) -> Vec<BrowserGroup<'_>> {
+        let PullRequestCardState::Ready(view) = &self.state else {
+            return Vec::new();
+        };
+        view.groups
+            .iter()
+            .map(|group| BrowserGroup {
+                caption: Some(group.heading),
+                rows: group.rows.iter().filter(|row| row.matches(&self.query)).collect(),
+            })
+            .filter(|group| !group.rows.is_empty())
+            .collect()
+    }
+
+    fn move_selection(&mut self, movement: CardMove, cx: &mut Context<Self>) {
+        let keys: Vec<String> = self
+            .visible_groups()
+            .iter()
+            .flat_map(|group| group.rows.iter().map(|row| row.key.clone()))
+            .collect();
+        let current =
+            self.selected.as_deref().and_then(|key| keys.iter().position(|k| k.as_str() == key));
+        let Some(key) =
+            cursor_target(movement, current, keys.len()).and_then(|index| keys.get(index))
+        else {
+            return;
+        };
+        self.select_row(key, cx);
+        reveal_row(&self.visible_groups(), key, &self.scroll);
+    }
+
+    fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(key) = PullRequestKey::of(&event.keystroke) else {
+            return;
+        };
+        match key {
+            PullRequestKey::Move(movement) => self.move_selection(movement, cx),
+            PullRequestKey::Open => {
+                if let Some(row) = self.selected_row() {
+                    self.open_row(&row, cx);
+                }
+            }
+            PullRequestKey::FocusSearch => {
+                self.search_focused = true;
+                cx.notify();
+            }
+            PullRequestKey::Escape => {
+                match escape_step(!self.query.is_empty(), self.selected.is_some()) {
+                    EscapeStep::ClearQuery => self.query.clear(),
+                    EscapeStep::ClearSelection => self.selected = None,
+                    EscapeStep::Leave => return,
+                }
+                cx.notify();
+            }
+        }
+    }
+
     fn begin_drag(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         let side = SplitSide::PullRequest;
         self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), self.detail.width()));
@@ -500,6 +559,10 @@ impl EventEmitter<AccountsRestored> for PullRequestPanel {}
 pub struct ReviewRequested(pub ReviewTarget);
 
 impl EventEmitter<ReviewRequested> for PullRequestPanel {}
+
+pub struct AccountsSettingsRequested;
+
+impl EventEmitter<AccountsSettingsRequested> for PullRequestPanel {}
 
 impl Render for PullRequestPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -621,8 +684,17 @@ impl Render for PullRequestPanel {
                 body: multiplan,
             },
         };
-        let card = pull_request_card(&self.state, self.syncing, handlers);
-        let saved = card.is_some().then(|| saved_pull_requests_panel(&self.saved, &on_action));
+        let loading = matches!(self.state, PullRequestCardState::Loading);
+        let card = match self.state {
+            PullRequestCardState::Loading => Some(pull_request_loading_card()),
+            PullRequestCardState::Hidden => Some(pull_request_no_account(Box::new(
+                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(AccountsSettingsRequested)),
+            ))),
+            _ => pull_request_card(&self.state, self.syncing, handlers),
+        };
+        let saved =
+            (card.is_some() && !loading && !matches!(self.state, PullRequestCardState::Hidden))
+                .then(|| saved_pull_requests_panel(&self.saved, &on_action));
         let entity = cx.entity();
         let on_bar: RepositoryPullRequestsHandler =
             Rc::new(move |action: RepositoryPullRequestsAction, cx: &mut App| {
@@ -641,6 +713,7 @@ impl Render for PullRequestPanel {
                 },
                 &on_bar,
             ),
+            None if loading => pull_request_detail_loading(),
             None => pull_request_detail_empty(),
         };
         let handle = split_handle(
@@ -680,8 +753,13 @@ impl Render for PullRequestPanel {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if !this.search_key(event, cx) && !this.multiplan_key(event, cx) {
+                if this.search_key(event, cx) || this.multiplan_key(event, cx) {
+                    return;
+                }
+                if this.saved.focused().is_some() {
                     this.saved_key(event, cx)
+                } else {
+                    this.list_key(event, cx)
                 }
             }))
             .child(list)

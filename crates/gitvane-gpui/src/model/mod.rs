@@ -58,6 +58,7 @@ mod operations;
 mod ownership_gaps;
 mod provider_card;
 mod provider_review;
+mod pull_request_keys;
 mod pull_request_preview;
 mod pull_requests;
 mod rebase;
@@ -117,7 +118,8 @@ pub use command_palette::{
     PaletteTarget, palette_entries,
 };
 pub use commit_card::{
-    CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, scroll_into_view,
+    CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, reveal_span,
+    scroll_into_view,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use compare_form::{CompareField, CompareForm};
@@ -268,6 +270,7 @@ pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewHeader, ReviewLookup, ReviewRow, ReviewSection,
     ReviewTarget,
 };
+pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
     PillView, PullRequestBarAction, PullRequestCardState, PullRequestCardView,

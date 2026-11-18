@@ -66,11 +66,14 @@ pub fn cursor_target(movement: CardMove, current: Option<usize>, total: usize) -
 }
 
 pub fn scroll_into_view(index: usize, row_px: f32, viewport_px: f32, offset_px: f32) -> f32 {
+    reveal_span(index as f32 * row_px, row_px, viewport_px, offset_px)
+}
+
+pub fn reveal_span(top: f32, height_px: f32, viewport_px: f32, offset_px: f32) -> f32 {
     if viewport_px <= 0.0 {
         return offset_px;
     }
-    let top = index as f32 * row_px;
-    let bottom = top + row_px;
+    let bottom = top + height_px;
     if top < offset_px {
         top
     } else if bottom > offset_px + viewport_px {

@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, action_click, back_action, badge, compact_button, heading,
-    muted_text, progress_bar_indeterminate, text_action,
+    muted_text, progress_bar_indeterminate, skeleton_line, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -261,24 +261,47 @@ fn frame(props: &ReviewWorkspace<'_>) -> Div {
         )
 }
 
-fn pending_body(availability: ReviewAvailability) -> Div {
-    let (line, selector, busy) = match availability {
-        ReviewAvailability::Unavailable => {
-            (copy::REVIEW_UNAVAILABLE, REVIEW_UNAVAILABLE_SELECTOR, false)
-        }
-        ReviewAvailability::Loading | ReviewAvailability::Ready => {
-            (copy::REVIEW_LOADING, REVIEW_LOADING_SELECTOR, true)
-        }
-    };
+fn skeleton_column(lines: usize) -> Div {
+    (0..lines).fold(div().flex().flex_col().gap_2().p_3(), |column, index| {
+        column.child(skeleton_line(
+            theme::REVIEW_SKELETON_WIDTHS[index % theme::REVIEW_SKELETON_WIDTHS.len()],
+        ))
+    })
+}
+
+fn pending_skeleton(selector: &'static str) -> Div {
     div()
+        .debug_selector(|| selector.to_owned())
         .flex()
-        .flex_col()
         .flex_1()
         .min_h_0()
-        .gap_2()
-        .p_3()
-        .child(empty_state(line, None, selector))
-        .children(busy.then(progress_bar_indeterminate))
+        .child(
+            skeleton_column(theme::REVIEW_SKELETON_FILES)
+                .flex_none()
+                .w(px(theme::REVIEW_TREE_WIDTH_PX))
+                .border_r_1()
+                .border_color(rgb(theme::palette().border)),
+        )
+        .child(skeleton_column(theme::REVIEW_SKELETON_DIFF_LINES).flex_1())
+}
+
+fn pending_body(availability: ReviewAvailability) -> Div {
+    match availability {
+        ReviewAvailability::Unavailable => {
+            div().flex().flex_col().flex_1().min_h_0().p_3().child(empty_state(
+                copy::REVIEW_UNAVAILABLE,
+                None,
+                REVIEW_UNAVAILABLE_SELECTOR,
+            ))
+        }
+        ReviewAvailability::Loading | ReviewAvailability::Ready => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(div().px_3().pt_2().child(progress_bar_indeterminate()))
+            .child(pending_skeleton(REVIEW_LOADING_SELECTOR)),
+    }
 }
 
 pub fn review_workspace(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> Div {

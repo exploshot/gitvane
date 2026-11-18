@@ -1,11 +1,11 @@
 use std::ops::Range;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, px};
+use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 
 use crate::atoms::{ClickHandler, caps_title, viewport_rows};
 use crate::element_ids::PR_BROWSER_ID;
-use crate::model::PullRequestRowView;
+use crate::model::{PullRequestRowView, reveal_span};
 use crate::molecules::pull_request_row;
 use crate::theme;
 
@@ -58,14 +58,8 @@ fn caption(text: &'static str) -> Div {
     div().flex().items_end().px_2().h(px(theme::PR_GROUP_CAPTION_HEIGHT_PX)).child(caps_title(text))
 }
 
-pub fn pull_request_browser(
-    groups: &[BrowserGroup<'_>],
-    selected: Option<&str>,
-    shows_repository: bool,
-    scroll: &ScrollHandle,
-    on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
-) -> Stateful<Div> {
-    let entries: Vec<Entry<'_>> = groups
+fn entries<'a>(groups: &[BrowserGroup<'a>]) -> Vec<Entry<'a>> {
+    groups
         .iter()
         .flat_map(|group| {
             group
@@ -74,7 +68,32 @@ pub fn pull_request_browser(
                 .into_iter()
                 .chain(group.rows.iter().map(|row| Entry::Row(row)))
         })
-        .collect();
+        .collect()
+}
+
+pub fn reveal_row(groups: &[BrowserGroup<'_>], key: &str, scroll: &ScrollHandle) {
+    let mut top_px = 0.0;
+    for entry in entries(groups) {
+        if matches!(&entry, Entry::Row(row) if row.key == key) {
+            let viewport_px = viewport_rows(scroll, theme::REPO_PR_ROW_HEIGHT_PX) as f32
+                * theme::REPO_PR_ROW_HEIGHT_PX;
+            let offset_px =
+                reveal_span(top_px, entry.height(), viewport_px, -f32::from(scroll.offset().y));
+            scroll.set_offset(point(px(0.0), px(-offset_px)));
+            return;
+        }
+        top_px += entry.height();
+    }
+}
+
+pub fn pull_request_browser(
+    groups: &[BrowserGroup<'_>],
+    selected: Option<&str>,
+    shows_repository: bool,
+    scroll: &ScrollHandle,
+    on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
+) -> Stateful<Div> {
+    let entries = entries(groups);
     let viewport_px =
         viewport_rows(scroll, theme::REPO_PR_ROW_HEIGHT_PX) as f32 * theme::REPO_PR_ROW_HEIGHT_PX;
     let shown = visible(&entries, -f32::from(scroll.offset().y), viewport_px);

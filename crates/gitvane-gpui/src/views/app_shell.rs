@@ -49,9 +49,9 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    AccountsRestored, AgentsView, DashboardEvent, DashboardView, ProviderAccountsChanged,
-    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
-    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
+    ProviderAccountsChanged, RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent,
+    ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::provider::ProviderKind;
@@ -246,6 +246,10 @@ impl AppShell {
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             cx.subscribe(&panel, |this, _, _: &AccountsRestored, cx| {
                 this.relink_open_repositories(cx)
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, _: &AccountsSettingsRequested, cx| {
+                this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
             })
             .detach();
             cx.subscribe(&panel, |this, _, event: &ReviewRequested, cx| {

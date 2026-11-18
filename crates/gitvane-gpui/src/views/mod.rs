@@ -10,7 +10,9 @@ mod status_footer;
 pub use agents::AgentsView;
 pub use app_shell::AppShell;
 pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
-pub use pull_requests::{AccountsRestored, PullRequestPanel, ReviewRequested};
+pub use pull_requests::{
+    AccountsRestored, AccountsSettingsRequested, PullRequestPanel, ReviewRequested,
+};
 pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};
 pub use settings::{ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView};

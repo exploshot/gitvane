@@ -11,13 +11,14 @@ use shared_types::{BranchRef, CiInsights, RefKind};
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{edited_filter, edited_text};
 use crate::copy;
-use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP};
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, retry_superseded, track, track_classified};
 use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    PullRequestBarAction, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositorySettingsTab, RepositorySubview, ci_unavailable_line, sync_outcome,
+    CardMove, EscapeStep, PullRequestBarAction, PullRequestKey, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ci_unavailable_line,
+    escape_step, sync_outcome,
 };
 use crate::organisms::{
     PullRequestDetail, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
@@ -312,28 +313,7 @@ impl RepositoryView {
             return;
         }
         let Some(field) = self.repository_pull_requests.local_form().focused() else {
-            match event.keystroke.key.as_str() {
-                KEY_ESCAPE if self.repository_pull_requests.local_form().menu().is_some() => {
-                    self.repository_pull_requests.local_form_mut().set_menu(None);
-                    cx.notify();
-                }
-                KEY_ESCAPE => self.show_history(cx),
-                KEY_ENTER => {
-                    if let Some(target) = self.repository_pull_requests.selected_review_target() {
-                        cx.emit(RepositoryEvent::OpenReview(target));
-                    }
-                }
-                KEY_UP | KEY_DOWN => {
-                    let forward = event.keystroke.key == KEY_DOWN;
-                    if let Some((repository, number)) =
-                        self.repository_pull_requests.select_adjacent(forward)
-                    {
-                        self.load_ci_insights(repository, number, cx);
-                    }
-                    cx.notify();
-                }
-                _ => {}
-            }
+            self.list_key(event, cx);
             return;
         };
         match event.keystroke.key.as_str() {
@@ -345,6 +325,46 @@ impl RepositoryView {
                     form.set_text(field, edited);
                 }
             }
+        }
+        cx.notify();
+    }
+
+    fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(key) = PullRequestKey::of(&event.keystroke) else {
+            return;
+        };
+        match key {
+            PullRequestKey::Escape
+                if self.repository_pull_requests.local_form().menu().is_some() =>
+            {
+                self.repository_pull_requests.local_form_mut().set_menu(None);
+            }
+            PullRequestKey::Escape => {
+                let has_query = !self.repository_pull_requests.filter().query.is_empty();
+                let has_selection = self.repository_pull_requests.selected_row().is_some();
+                match escape_step(has_query, has_selection) {
+                    EscapeStep::ClearQuery => {
+                        self.repository_pull_requests.set_query(String::new());
+                        self.walk_repository_pull_request_search(cx);
+                    }
+                    EscapeStep::ClearSelection => self.repository_pull_requests.clear_selection(),
+                    EscapeStep::Leave => self.show_history(cx),
+                }
+            }
+            PullRequestKey::Open => {
+                if let Some(target) = self.repository_pull_requests.selected_review_target() {
+                    cx.emit(RepositoryEvent::OpenReview(target));
+                }
+            }
+            PullRequestKey::Move(movement) => {
+                let forward = movement == CardMove::Next;
+                if let Some((repository, number)) =
+                    self.repository_pull_requests.select_adjacent(forward)
+                {
+                    self.load_ci_insights(repository, number, cx);
+                }
+            }
+            PullRequestKey::FocusSearch => self.repository_pull_requests.focus_search(),
         }
         cx.notify();
     }

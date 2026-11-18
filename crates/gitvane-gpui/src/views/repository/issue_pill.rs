@@ -45,6 +45,9 @@ impl RepositoryView {
     fn load_issue_card(&mut self, key: &str, origin: IssueCardOrigin, cx: &mut Context<Self>) {
         let key = key.to_owned();
         let Some(generation) = self.issue_pill.begin(&key) else {
+            if matches!(origin, IssueCardOrigin::Click) {
+                self.issue_pill.mark_clicked(&key);
+            }
             cx.notify();
             return;
         };
@@ -92,9 +95,9 @@ impl RepositoryView {
                     view.finish_issue_lookup(generation, key, Some(body), origin, cx);
                 }
                 Ok(refused) => {
-                    if view.finish_issue_lookup(generation, key, None, origin, cx)
-                        && matches!(origin, IssueCardOrigin::Click)
-                    {
+                    let clicked = view.issue_pill.take_clicked(&key)
+                        || matches!(origin, IssueCardOrigin::Click);
+                    if view.finish_issue_lookup(generation, key, None, origin, cx) && clicked {
                         view.warn(refusal_line(&refused), None, cx);
                     }
                 }

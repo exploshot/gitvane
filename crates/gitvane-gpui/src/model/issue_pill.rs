@@ -7,6 +7,7 @@ pub struct IssuePill {
     generation: u64,
     resolved: HashMap<String, PillCardBody>,
     pending: HashSet<String>,
+    clicked: HashSet<String>,
 }
 
 impl IssuePill {
@@ -18,6 +19,17 @@ impl IssuePill {
     pub fn clear(&mut self) {
         self.generation += 1;
         self.pending.clear();
+        self.clicked.clear();
+    }
+
+    pub fn mark_clicked(&mut self, key: &str) {
+        if self.pending.contains(key) {
+            self.clicked.insert(key.to_owned());
+        }
+    }
+
+    pub fn take_clicked(&mut self, key: &str) -> bool {
+        self.clicked.remove(key)
     }
 
     pub fn refresh(&mut self) {
@@ -29,6 +41,7 @@ impl IssuePill {
         let current = self.generation == generation;
         if current {
             self.pending.remove(&key);
+            self.clicked.remove(&key);
             self.resolved.insert(key, body);
         }
         current
@@ -38,6 +51,7 @@ impl IssuePill {
         let current = self.generation == generation;
         if current {
             self.pending.remove(key);
+            self.clicked.remove(key);
         }
         current
     }

@@ -195,7 +195,7 @@ impl RepositoryView {
                 }
             }
             ManagementAction::FocusField(field) => self.management.focus_field(field),
-            ManagementAction::ToggleSquash => self.management.toggle_squash(),
+            ManagementAction::ToggleOption => self.management.toggle_option(),
             ManagementAction::OpenWorktree(index) => {
                 match self.management.worktree_path(index).map(PathBuf::from) {
                     Some(path) => cx.emit(RepositoryEvent::Open(path)),
@@ -556,7 +556,7 @@ impl RepositoryView {
             spec,
             drafts: self.management.drafts(),
             focused,
-            squash: self.management.squash(),
+            option_enabled: self.management.option_enabled(),
             focus,
         };
         Some(management_form(form, shell, &self.management_handler(cx)))

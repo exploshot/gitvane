@@ -1168,7 +1168,7 @@ pub fn submodule_inspector_action_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SUBMODULE_INSPECTOR_ACTION_PREFIX}{slug}"))
 }
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
-pub const MANAGEMENT_SQUASH_ID: &str = "management-squash";
+pub const MANAGEMENT_OPTION_ID: &str = "management-option";
 pub const MANAGEMENT_DELETE_ROWS_ID: &str = "management-delete-rows";
 pub const MANAGEMENT_DELETE_CONFIRM_ID: &str = "management-delete-confirm";
 pub const MANAGEMENT_DELETE_SUBMIT_ID: &str = "management-delete-submit";
@@ -2022,3 +2022,4 @@ pub fn flow_run_filter_id(name: &str) -> SharedString {
 pub fn flow_run_row_id(id: &str) -> SharedString {
     SharedString::from(format!("{FLOW_RUN_ROW_PREFIX}{id}"))
 }
+pub const IMAGE_SWIPE_SELECTOR: &str = "image-swipe";

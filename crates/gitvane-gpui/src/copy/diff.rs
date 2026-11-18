@@ -1,3 +1,5 @@
+use shared_types::settings_schema::group_digits;
+
 pub const SOURCE_READ_ONLY_REASON: &str =
     "Only the working-tree comparison of the active checkout can be edited.";
 pub const JOB_LOADING_DIFF: &str = "Loading diff";
@@ -28,6 +30,9 @@ pub const IMAGE_LOADING: &str = "Loading image…";
 pub const IMAGE_TOO_LARGE: &str = "Image too large to preview";
 pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
 pub const IMAGE_UNAVAILABLE: &str = "Image unavailable";
+pub const IMAGE_KEY_SEPARATOR: &str = ":";
+pub const IMAGE_UNREADABLE: &str = "Image unreadable";
+pub const IMAGE_SWIPE_LABEL: &str = "Reveal after image";
 pub const IMAGE_ABSENT: &str = "No image";
 pub const STATUS_ADDED: &str = "Added";
 pub const STATUS_MODIFIED: &str = "Modified";
@@ -69,12 +74,12 @@ pub fn image_dimensions(width: u32, height: u32) -> String {
 }
 
 pub fn image_bytes(bytes: u64) -> String {
-    format!("{bytes} B")
+    format!("{} B", group_digits(bytes))
 }
 
 fn signed(value: i64) -> String {
     let sign = if value >= 0 { '+' } else { '\u{2212}' };
-    format!("{sign}{}", value.unsigned_abs())
+    format!("{sign}{}", group_digits(value.unsigned_abs()))
 }
 
 pub fn image_size_change(bytes: i64) -> String {

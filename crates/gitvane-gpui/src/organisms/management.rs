@@ -15,7 +15,7 @@ use crate::element_ids::{
     DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID,
     MANAGEMENT_DELETE_CONFIRM_ID, MANAGEMENT_DELETE_ROWS_ID, MANAGEMENT_DELETE_SUBMIT_ID,
     MANAGEMENT_HEALTH_BASE_ID, MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_HEALTH_HEADER_SELECTOR,
-    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID,
+    MANAGEMENT_OPTION_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_SUBMIT_ID,
     MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id,
     management_delete_choice_id, management_field_id, management_health_base_item_id,
     management_notice_selector, management_row_id, management_tab_id,
@@ -62,7 +62,7 @@ pub struct ManagementForm<'a> {
     pub spec: ManagementInput,
     pub drafts: &'a [String],
     pub focused: Option<usize>,
-    pub squash: bool,
+    pub option_enabled: bool,
     pub focus: FocusHandle,
 }
 
@@ -320,7 +320,7 @@ pub fn health_base_picker(
 }
 
 pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementHandler) -> Div {
-    let ManagementForm { spec, drafts, focused, squash, focus } = form;
+    let ManagementForm { spec, drafts, focused, option_enabled, focus } = form;
     shell
         .flex()
         .flex_col()
@@ -340,14 +340,14 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
                 },
             )
         }))
-        .children(spec.squash.map(|label| {
+        .children(spec.option_label.map(|label| {
             option_row(
                 label,
                 toggle(
-                    MANAGEMENT_SQUASH_ID,
-                    squash,
+                    MANAGEMENT_OPTION_ID,
+                    option_enabled,
                     true,
-                    action_click(on_action, ManagementAction::ToggleSquash),
+                    action_click(on_action, ManagementAction::ToggleOption),
                 ),
             )
         }))

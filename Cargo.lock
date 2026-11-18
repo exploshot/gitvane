@@ -3366,6 +3366,7 @@ dependencies = [
  "chrono",
  "git-engine",
  "gitvane-core",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",

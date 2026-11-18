@@ -570,7 +570,7 @@ fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
 fn subtree_pull_draft_overrides_the_remote_ref_and_squash() {
     let mut model = subtree_model(None, true);
     fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "v2"]);
-    model.toggle_squash();
+    model.toggle_option();
     assert!(matches!(
         model.subtree_pull_plan(0).map(|plan| plan.operation),
         Ok(MutationOperation::PullSubtree { request })
@@ -583,7 +583,7 @@ fn subtree_pull_draft_overrides_the_remote_ref_and_squash() {
 #[test]
 fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
     let mut model = subtree_model(Some(SUBTREE_REMOTE), true);
-    model.toggle_squash();
+    model.toggle_option();
     for draft in [["vendor/other", SUBTREE_REMOTE, "v2"], ["", "", ""]] {
         fill(&mut model, &draft);
         assert!(
@@ -643,7 +643,7 @@ fn add_subtree_needs_a_prefix_and_a_remote_and_takes_an_optional_ref() {
                 && !request.squash
     ));
     fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "main"]);
-    model.toggle_squash();
+    model.toggle_option();
     assert!(matches!(
         model.add_subtree().map(|plan| plan.operation),
         Ok(MutationOperation::AddSubtree { request })

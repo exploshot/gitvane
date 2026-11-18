@@ -121,14 +121,20 @@ fn pinned_header(text: SharedString) -> Div {
         .child(hunk_header(text, None))
 }
 
-fn image_slice(slice: usize, before: Option<&ImagePreview>, after: Option<&ImagePreview>) -> Div {
+fn image_slice(
+    slice: usize,
+    layout: DiffLayout,
+    key: String,
+    before: Option<&ImagePreview>,
+    after: Option<&ImagePreview>,
+) -> Div {
     div().relative().flex_1().h_full().overflow_hidden().child(
         div()
             .absolute()
             .left_0()
             .right_0()
             .top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX))
-            .child(image_compare(before, after)),
+            .child(image_compare(before, after, layout, key)),
     )
 }
 
@@ -212,8 +218,20 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
             .child(muted_text(copy::DIFF_BINARY))
             .into_any_element(),
         DiffRow::ImageSlice { slice, before, after } => {
-            image_slice(*slice, model.preview(before.as_deref()), model.preview(after.as_deref()))
-                .into_any_element()
+            let key = [before, after]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(copy::IMAGE_KEY_SEPARATOR);
+            image_slice(
+                *slice,
+                model.layout(),
+                key,
+                model.preview(before.as_deref()),
+                model.preview(after.as_deref()),
+            )
+            .into_any_element()
         }
     }
 }

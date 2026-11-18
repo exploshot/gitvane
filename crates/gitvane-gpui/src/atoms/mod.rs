@@ -12,6 +12,7 @@ mod progress_bar;
 mod rail_item;
 mod ref_chip;
 mod search_field;
+mod slider;
 mod split_handle;
 mod status_code;
 mod status_dot;
@@ -51,6 +52,7 @@ pub use search_field::{
     FilterTrailer, counted_search_field, edited_filter, edited_query, placeholder_field,
     search_field, typed_query,
 };
+pub use slider::{percent_slider, slider_percent, slider_state};
 pub use split_handle::{split_gutter, split_handle};
 pub use status_code::status_code;
 pub use status_dot::status_dot;

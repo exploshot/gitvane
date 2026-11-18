@@ -176,7 +176,8 @@ fn a_stale_image_never_lands_on_a_newer_diff() {
     let first = model.begin("first");
     model.apply(first, Ok(vec![image_file()]));
     let second = model.begin("second");
-    let outcome = model.apply_image(first, "old", Ok(ImageBlobRead::Unavailable), |_| None);
+    let outcome =
+        model.apply_image(first, "old", Ok(ImageBlobRead::Unavailable), |_| Err(failure()));
     assert_eq!(outcome, DiffEffect::Stale);
     assert!(model.pending_images().is_empty());
     assert_eq!(second, model.generation());
@@ -192,7 +193,7 @@ fn load_errors_map_to_failed_effects_with_the_detail() {
     assert!(model.is_empty());
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![image_file()]));
-    let effect = model.apply_image(generation, "old", Err(failure()), |_| None);
+    let effect = model.apply_image(generation, "old", Err(failure()), |_| Err(failure()));
     assert_eq!(effect, DiffEffect::Failed(failure().to_string()));
 }
 
@@ -206,9 +207,9 @@ fn image_files_reserve_a_block_of_slice_rows_and_request_both_blobs() {
     pending.sort();
     assert_eq!(pending, vec!["new".to_owned(), "old".to_owned()]);
     let mapped = [
-        image_preview(ImageBlobRead::TooLarge { size: 1 }, |_| None),
-        image_preview(ImageBlobRead::Unsupported { size: 1 }, |_| None),
-        image_preview(ImageBlobRead::Unavailable, |_| None),
+        image_preview(ImageBlobRead::TooLarge { size: 1 }, |_| Err(failure())).0,
+        image_preview(ImageBlobRead::Unsupported { size: 1 }, |_| Err(failure())).0,
+        image_preview(ImageBlobRead::Unavailable, |_| Err(failure())).0,
     ];
     let notices: Vec<_> = mapped
         .iter()
@@ -220,8 +221,8 @@ fn image_files_reserve_a_block_of_slice_rows_and_request_both_blobs() {
     assert_eq!(
         notices,
         vec![
-            Some(ImageNotice::TooLarge),
-            Some(ImageNotice::Unsupported),
+            Some(ImageNotice::TooLarge { bytes: 1 }),
+            Some(ImageNotice::Unsupported { bytes: 1 }),
             Some(ImageNotice::Unavailable)
         ]
     );

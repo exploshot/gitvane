@@ -82,7 +82,7 @@ impl ManagementTab {
     }
 
     pub fn input(self) -> Option<ManagementInput> {
-        let (fields, squash, submit_label, submit) = match self {
+        let (fields, option, submit_label, submit) = match self {
             Self::Worktrees => {
                 (WORKTREE_FIELDS, None, copy::WORKTREE_ADD, ManagementAction::AddWorktree)
             }
@@ -104,7 +104,7 @@ impl ManagementTab {
             }
             Self::Submodules => return None,
         };
-        Some(ManagementInput { fields, squash, hint: None, submit_label, submit })
+        Some(ManagementInput { fields, option_label: option, hint: None, submit_label, submit })
     }
 }
 
@@ -122,7 +122,7 @@ const BRANCH_FIELDS: &[ManagementField] = &[
 ];
 pub const BRANCH_INPUT: ManagementInput = ManagementInput {
     fields: BRANCH_FIELDS,
-    squash: None,
+    option_label: None,
     hint: Some(copy::BRANCH_CREATE_HINT),
     submit_label: copy::BRANCH_CREATE,
     submit: ManagementAction::CreateBranch,
@@ -148,7 +148,7 @@ pub struct ManagementField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ManagementInput {
     pub fields: &'static [ManagementField],
-    pub squash: Option<&'static str>,
+    pub option_label: Option<&'static str>,
     pub hint: Option<&'static str>,
     pub submit_label: &'static str,
     pub submit: ManagementAction,
@@ -159,7 +159,7 @@ pub enum ManagementAction {
     Open(ManagementTab),
     Close,
     FocusField(usize),
-    ToggleSquash,
+    ToggleOption,
     AddWorktree,
     SaveStash,
     CreateBranch,
@@ -429,7 +429,7 @@ pub struct ManagementModel {
     tab: Option<ManagementTab>,
     drafts: [String; MANAGEMENT_FIELD_COUNT],
     focus: FieldFocus<usize>,
-    squash: bool,
+    option_enabled: bool,
     branch_form: bool,
     delete_target: Option<String>,
     delete_confirmed: bool,
@@ -506,12 +506,12 @@ impl ManagementModel {
         self.drafts.get(self.focus.current()?).map(String::as_str)
     }
 
-    pub fn squash(&self) -> bool {
-        self.squash
+    pub fn option_enabled(&self) -> bool {
+        self.option_enabled
     }
 
-    pub fn toggle_squash(&mut self) {
-        self.squash = !self.squash;
+    pub fn toggle_option(&mut self) {
+        self.option_enabled = !self.option_enabled;
     }
 
     pub fn has_pending(&self) -> bool {
@@ -521,7 +521,7 @@ impl ManagementModel {
     pub fn clear_drafts(&mut self) {
         self.drafts = Default::default();
         self.focus = FieldFocus::on(PRIMARY_FIELD);
-        self.squash = false;
+        self.option_enabled = false;
         self.branch_form = false;
         self.delete_target = None;
         self.delete_confirmed = false;
@@ -602,7 +602,7 @@ impl ManagementModel {
                 ..add
             },
             SubtreeDraft::Existing { mode: SubtreeMode::Push, .. } => ManagementInput {
-                squash: None,
+                option_label: None,
                 submit_label: copy::SUBTREE_PUSH,
                 submit: ManagementAction::SubmitSubtree,
                 ..add
@@ -1216,7 +1216,7 @@ impl ManagementModel {
             operation: MutationOperation::SaveStash {
                 request: StashSaveRequest {
                     message: (!message.is_empty()).then(|| message.to_owned()),
-                    include_untracked: self.squash,
+                    include_untracked: self.option_enabled,
                     keep_index: false,
                 },
             },
@@ -1276,7 +1276,7 @@ impl ManagementModel {
             ManagementAction::Open(_)
             | ManagementAction::Close
             | ManagementAction::FocusField(_)
-            | ManagementAction::ToggleSquash
+            | ManagementAction::ToggleOption
             | ManagementAction::OpenWorktree(_)
             | ManagementAction::WorktreeMenu(..)
             | ManagementAction::AddWorktree
@@ -1359,7 +1359,7 @@ impl ManagementModel {
                     prefix: target.prefix,
                     remote_url: target.remote_url,
                     git_ref: target.git_ref,
-                    squash: target.drafted && self.squash,
+                    squash: target.drafted && self.option_enabled,
                     configured_remote: None,
                 },
             },
@@ -1440,7 +1440,7 @@ impl ManagementModel {
             return Err(ManagementRefusal::SubtreeSpec);
         };
         let git_ref = ref_word(&self.drafts[TERTIARY_FIELD])?;
-        let squash = self.squash;
+        let squash = self.option_enabled;
         Ok(ManagementPlan {
             operation: MutationOperation::AddSubtree {
                 request: SubtreeAddRequest {

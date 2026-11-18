@@ -1,16 +1,16 @@
 use gpui::prelude::*;
-use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, meta_text, muted_text, pressable, scrolled_rows,
-    search_field, section_title, status_dot, tab_pill, text_action, text_tooltip, virtual_list,
+    ActionHandler, action_button, action_click, muted_text, pressable, scrolled_rows, search_field,
+    section_title, status_dot, tab_pill, text_action, text_tooltip, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_ASIDE_SELECTOR, REPO_PR_CLOSE_DETAIL_ID, REPO_PR_LIST_ID, REPO_PR_LOAD_MORE_ID,
     REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID,
     REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR,
-    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_OPEN_REVIEW_ID,
+    REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR, REPO_PR_OPEN_REVIEW_ID, REPO_PR_OVERVIEW_ID,
     REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SEARCH_ID, REPO_PR_SHOW_ALL_ID,
     REPO_PR_SORT_ID, REPO_PR_SYNC_ID, local_pull_request_row_id, repo_pr_state_id,
 };
@@ -21,8 +21,8 @@ use crate::model::{
     updated_ago,
 };
 use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, SelectState, author_chip, empty_state, labeled_input, panel_frame,
-    pull_request_detail, pull_request_row, select_row,
+    FIELD_MIN_HEIGHT_PX, SelectState, empty_state, labeled_input, panel_frame,
+    pull_request_overview, pull_request_row, select_row,
 };
 use crate::organisms::{ci_insights_panel, pr_preview_panel};
 use crate::theme;
@@ -33,9 +33,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub body: Option<&'a RepositoryPullRequestsBody>,
     pub syncing: bool,
     pub selected: Option<u64>,
-    pub ci: Option<&'a CiInsightsBody>,
     pub local_form: &'a LocalPullRequestForm,
-    pub preview: Option<&'a PreviewPanelView>,
     pub filter: &'a PullRequestFilter,
     pub scroll: &'a ScrollHandle,
     pub now_seconds: i64,
@@ -57,6 +55,8 @@ fn list(
             pull_request_row(row, false, true, true, action_click(on_action, action))
                 .when(selected == Some(row.number), |row| {
                     row.bg(rgb(theme::palette().surface_raised))
+                        .border_l_2()
+                        .border_color(rgb(theme::palette().accent))
                 })
                 .into_any_element()
         })
@@ -257,53 +257,50 @@ fn filter_toolbar(filter: &PullRequestFilter, on_action: &RepositoryPullRequests
         )
 }
 
-fn aside(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
+fn overview_actions(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
     div()
         .debug_selector(|| REPO_PR_ASIDE_SELECTOR.to_owned())
         .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .child(text_action(
+            REPO_PR_OPEN_REVIEW_ID,
+            copy::REPO_PR_OPEN_REVIEW,
+            true,
+            action_click(
+                on_action,
+                RepositoryPullRequestsAction::OpenReview(ReviewTarget::from_row(row)),
+            ),
+        ))
+        .child(text_action(
+            REPO_PR_CLOSE_DETAIL_ID,
+            copy::REPO_PR_CLOSE_DETAIL,
+            true,
+            action_click(on_action, RepositoryPullRequestsAction::CloseDetail),
+        ))
+}
+
+pub struct PullRequestOverview<'a> {
+    pub row: &'a PullRequestRowView,
+    pub ci: Option<&'a CiInsightsBody>,
+    pub preview: Option<&'a PreviewPanelView>,
+}
+
+pub fn pull_request_overview_body(
+    overview: &PullRequestOverview<'_>,
+    on_action: &RepositoryPullRequestsHandler,
+) -> AnyElement {
+    div()
+        .id(REPO_PR_OVERVIEW_ID)
+        .flex()
         .flex_col()
-        .gap_2()
-        .p_2()
-        .border_t_1()
-        .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(meta_text(copy::pr_number(row.number)))
-                        .child(div().child(SharedString::from(row.title.clone()))),
-                )
-                .child(text_action(
-                    REPO_PR_OPEN_REVIEW_ID,
-                    copy::REPO_PR_OPEN_REVIEW,
-                    true,
-                    action_click(
-                        on_action,
-                        RepositoryPullRequestsAction::OpenReview(ReviewTarget::from_row(row)),
-                    ),
-                ))
-                .child(text_action(
-                    REPO_PR_CLOSE_DETAIL_ID,
-                    copy::REPO_PR_CLOSE_DETAIL,
-                    true,
-                    action_click(on_action, RepositoryPullRequestsAction::CloseDetail),
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .children(row.author.as_deref().map(author_chip))
-                .children(row.updated.clone().map(meta_text)),
-        )
-        .children(pull_request_detail(&row.detail))
+        .size_full()
+        .overflow_y_scroll()
+        .child(pull_request_overview(overview.row, overview_actions(overview.row, on_action)))
+        .children(overview.ci.map(|ci| ci_insights_panel(ci, on_action)))
+        .children(overview.preview.map(|preview| pr_preview_panel(preview, on_action)))
+        .into_any_element()
 }
 
 fn linked(
@@ -358,7 +355,6 @@ fn linked(
                 action_click(on_action, RepositoryPullRequestsAction::LoadMore),
             )
         }))
-        .children(selected.and_then(|number| view.row(number)).map(|row| aside(row, on_action)))
 }
 
 fn unloaded(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
@@ -464,6 +460,4 @@ pub fn repository_pull_requests_panel(
             ),
             None => unloaded(view.filter, on_action),
         })
-        .children(view.selected.and(view.ci).map(|ci| ci_insights_panel(ci, on_action)))
-        .children(view.preview.map(|preview| pr_preview_panel(preview, on_action)))
 }

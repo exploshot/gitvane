@@ -8,14 +8,14 @@ use shared_errors::{Error, Result};
 use shared_types::{BranchRef, LocalPullRequestId};
 
 use super::{DiffSlot, RepositoryView};
-use crate::atoms::{FieldKey, field_key};
+use crate::atoms::{FieldKey, field_key, split_gutter};
 use crate::copy;
-use crate::element_ids::REPO_PR_ROW_PREFIX;
+use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, REPO_PR_ROW_PREFIX};
 use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
-use crate::model::{DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice};
+use crate::model::{DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, SplitSide};
 use crate::molecules::RowContext;
-use crate::organisms::{LocalReviewHandler, local_review_panel};
+use crate::organisms::{LocalReviewHandler, inspector_panel, local_review_panel};
 use crate::runtime::RuntimeFuture;
 
 impl RepositoryView {
@@ -362,11 +362,23 @@ impl RepositoryView {
             && !self.diff_pane.is_closed()
             && self.review_diff.subject().is_some();
         let diff = shown.then(|| self.diff_surface(window, cx));
-        let surface = div().flex().flex_col().flex_1().min_h_0();
-        match diff {
-            Some(diff) if self.diff_pane.is_expanded() => surface.child(diff),
-            Some(diff) => surface.child(panel).child(diff.flex_none().h(px(self.diff_height))),
-            None => surface.child(panel),
-        }
+        let list = div().flex().flex_col().flex_1().min_w_0().min_h_0();
+        let list = match diff {
+            Some(diff) if self.diff_pane.is_expanded() => list.child(diff),
+            Some(diff) => list.child(panel).child(diff.flex_none().h(px(self.diff_height))),
+            None => list.child(panel),
+        };
+        let layout = div().flex().flex_1().min_h_0().child(list);
+        let Some(overview) = self.pull_request_overview_panel(cx) else {
+            return layout;
+        };
+        let handle = (!self.inspector.is_collapsed())
+            .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
+        layout.child(split_gutter(handle)).child(inspector_panel(
+            &self.inspector,
+            copy::REPO_PR_OVERVIEW_TITLE,
+            &self.inspector_intent(cx),
+            overview,
+        ))
     }
 }

@@ -1769,6 +1769,7 @@ pub const REPO_PR_LOCAL_HEAD_ID: &str = "repo-pr-local-head";
 pub const REPO_PR_CLOSE_DETAIL_ID: &str = "repo-pr-close-detail";
 pub const REPO_PR_OPEN_REVIEW_ID: &str = "repo-pr-open-review";
 pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
+pub const REPO_PR_OVERVIEW_ID: &str = "repo-pr-overview";
 const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";

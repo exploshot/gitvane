@@ -3319,6 +3319,13 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn inspector_intent(&self, cx: &mut Context<Self>) -> IntentAction {
+        let entity = cx.entity();
+        Rc::new(move |intent: DetailIntent, cx: &mut App| {
+            entity.update(cx, |view, cx| view.detail_intent(intent, cx));
+        })
+    }
+
     fn split_handle(
         &self,
         id: &'static str,
@@ -4421,12 +4428,7 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_file_menu(index, position, cx));
             })
         };
-        let on_intent: IntentAction = {
-            let entity = entity.clone();
-            Rc::new(move |intent: DetailIntent, cx: &mut App| {
-                entity.update(cx, |view, cx| view.detail_intent(intent, cx));
-            })
-        };
+        let on_intent = self.inspector_intent(cx);
         let preview_layout: LayoutAction = {
             let entity = entity.clone();
             Rc::new(move |layout: DiffLayout, cx: &mut App| {
@@ -4476,10 +4478,16 @@ impl RepositoryView {
             on_layout: &preview_layout,
         });
         let detail = if let Some(inspector) = self.shown_submodule_inspector(data, cx) {
-            inspector_panel(&self.inspector, &on_intent, inspector.into_any_element())
+            inspector_panel(
+                &self.inspector,
+                copy::DETAIL_TITLE,
+                &on_intent,
+                inspector.into_any_element(),
+            )
         } else if self.centre_tab == CentreTab::Commits && self.selected_worktree().is_some() {
             inspector_panel(
                 &self.inspector,
+                copy::DETAIL_TITLE,
                 &on_intent,
                 self.status_column(window, cx).into_any_element(),
             )

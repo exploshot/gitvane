@@ -2,8 +2,8 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::{
-    App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement, WeakEntity,
+    AnyElement, App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, WeakEntity,
 };
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, CiInsights, RefKind};
@@ -20,7 +20,8 @@ use crate::model::{
     RepositorySubview, ci_unavailable_line, sync_outcome,
 };
 use crate::organisms::{
-    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
+    PullRequestOverview, RepositoryPullRequestsHandler, RepositoryPullRequestsView,
+    pull_request_overview_body, repository_pull_requests_panel,
 };
 use crate::pull_requests::now_seconds;
 
@@ -391,16 +392,13 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Div {
         let model = &self.repository_pull_requests;
-        let preview = model.preview_panel();
         let now_seconds = epoch_seconds(SystemTime::now());
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
                 body: model.body(),
                 syncing: model.syncing(),
                 selected: model.selected(),
-                ci: model.ci(),
                 local_form: model.local_form(),
-                preview: preview.as_ref(),
                 filter: model.filter(),
                 scroll: &self.pull_requests_scroll,
                 now_seconds,
@@ -426,6 +424,16 @@ impl RepositoryView {
                 cx.stop_propagation();
             }
         }))
+    }
+
+    pub(super) fn pull_request_overview_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = &self.repository_pull_requests;
+        let preview = model.preview_panel();
+        let row = model.selected_row()?;
+        Some(pull_request_overview_body(
+            &PullRequestOverview { row, ci: model.ci(), preview: preview.as_ref() },
+            &self.pull_requests_handler(cx),
+        ))
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {

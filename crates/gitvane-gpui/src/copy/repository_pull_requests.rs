@@ -126,3 +126,9 @@ pub fn repo_pr_comments(count: i64) -> String {
 pub fn repo_pr_branches(head: &str, base: &str) -> String {
     format!("{head} → {base}")
 }
+pub const REPO_PR_OVERVIEW_TITLE: &str = "Pull request";
+pub const REPO_PR_SECTION_BRANCHES: &str = "Branches";
+pub const REPO_PR_SECTION_REVIEWERS: &str = "Reviewers";
+pub const REPO_PR_SECTION_CHECKS: &str = "Checks";
+pub const REPO_PR_SECTION_LABELS: &str = "Labels";
+pub const REPO_PR_SECTION_DESCRIPTION: &str = "Description";

@@ -19,7 +19,10 @@ use gitvane_core::saved_pr_views::{
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
-use shared_types::multiplan::{Multiplan, MultiplanAnalysis};
+use shared_types::flow::FlowExecution;
+use shared_types::multiplan::{
+    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanQueuedBuild,
+};
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewMatchPreview};
@@ -27,8 +30,9 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
 
+use crate::copy;
 use crate::model::{SavedSnapshot, SavedViewEntry};
-use crate::runtime::{RuntimeFuture, run_on};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
 const POLL_RETRY_MAX_SECONDS: u64 = 60;
@@ -53,6 +57,7 @@ pub struct PullRequestRuntime {
     refreshes: Arc<Mutex<UnboundedReceiver<PrFactRefreshEvent>>>,
     emitter: FactRefreshEmitter,
     poll_wake: Arc<Notify>,
+    repositories: Option<RepositoryRuntime>,
 }
 
 impl PullRequestRuntime {
@@ -67,7 +72,13 @@ impl PullRequestRuntime {
             refreshes: Arc::new(Mutex::new(refreshes)),
             emitter: forward_fact_refreshes(events),
             poll_wake: Arc::new(Notify::new()),
+            repositories: None,
         }
+    }
+
+    pub fn with_repositories(mut self, repositories: RepositoryRuntime) -> Self {
+        self.repositories = Some(repositories);
+        self
     }
 
     pub fn emitter(&self) -> FactRefreshEmitter {
@@ -110,6 +121,49 @@ impl PullRequestRuntime {
             workspace_runtime::multiplan_imports::current_analysis(environment.store(), &id, None)
                 .await
         })
+    }
+
+    pub fn approve_multiplan(
+        &self,
+        id: String,
+        pr_key: String,
+        revision: i64,
+        content_hash: String,
+    ) -> RuntimeFuture<MultiplanApprovalReceipt> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            workspace_runtime::multiplan::approve(
+                environment.store(),
+                &id,
+                &pr_key,
+                revision,
+                &content_hash,
+            )
+        })
+    }
+
+    pub fn queued_multiplan_builds(&self, id: String) -> RuntimeFuture<Vec<MultiplanQueuedBuild>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            workspace_runtime::multiplan::load_queued_builds(environment.store(), &id).await
+        })
+    }
+
+    pub fn start_multiplan_build(
+        &self,
+        id: String,
+        pr_key: String,
+        repository_id: String,
+        target_branch: String,
+    ) -> RuntimeFuture<FlowExecution> {
+        match &self.repositories {
+            Some(repositories) => {
+                repositories.start_multiplan_build(id, pr_key, repository_id, target_branch)
+            }
+            None => Box::pin(async {
+                Err(Error::Validation { reason: copy::MULTIPLAN_BUILD_UNAVAILABLE.to_owned() })
+            }),
+        }
     }
 
     pub fn save_filter(&self, input: SavedPrInboxFilterInput) -> RuntimeFuture<()> {

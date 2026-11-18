@@ -1,19 +1,38 @@
 use gpui::prelude::*;
 use gpui::{Div, div};
 
-use crate::atoms::{ClickHandler, action_button, meta_text, muted_text, section_title};
+use crate::atoms::{
+    ClickHandler, action_button, badge, meta_text, muted_text, section_title, toggle,
+};
 use crate::copy;
 use crate::element_ids::{
-    MULTIPLAN_BOARD_SELECTOR, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GUIDE_ID,
-    MULTIPLAN_GUIDE_SELECTOR, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, multiplan_switch_id,
+    MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
+    MULTIPLAN_CONFIRM_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GUIDE_ID, MULTIPLAN_GUIDE_SELECTOR,
+    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_REFRESH_ID, MULTIPLAN_START_ID,
+    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
+    multiplan_pr_id, multiplan_switch_id,
 };
-use crate::model::{MultiplanAnalysisView, MultiplanLoad, MultiplanTab};
+use crate::model::{
+    MultiplanAnalysisView, MultiplanApprovalView, MultiplanLoad, MultiplanSummaryView, MultiplanTab,
+};
 use crate::molecules::{empty_state, multiplan_row};
 
 pub struct MultiplanHandlers<'a> {
     pub on_select: &'a dyn Fn(&str) -> ClickHandler,
     pub on_guide: ClickHandler,
+    pub on_pick: &'a dyn Fn(&str) -> ClickHandler,
+    pub on_confirm: ClickHandler,
+    pub on_approve: ClickHandler,
+    pub on_start: ClickHandler,
+    pub on_refresh: ClickHandler,
+}
+
+struct ApprovalHandlers<'a> {
+    on_pick: &'a dyn Fn(&str) -> ClickHandler,
+    on_confirm: ClickHandler,
+    on_approve: ClickHandler,
+    on_start: ClickHandler,
+    on_refresh: ClickHandler,
 }
 
 fn guide() -> Div {
@@ -75,6 +94,104 @@ fn analysis(view: &MultiplanAnalysisView) -> Div {
         )
 }
 
+fn summary(view: &MultiplanSummaryView) -> Div {
+    div()
+        .debug_selector(|| MULTIPLAN_SUMMARY_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(meta_text(view.heading.clone()))
+                .child(badge(view.pill.label.clone(), view.pill.tone)),
+        )
+        .child(muted_text(format!("{} {}", copy::MULTIPLAN_REVISION, view.revision)))
+        .child(muted_text(format!("{} {}", copy::MULTIPLAN_CONTENT_HASH, view.content_hash)))
+        .child(meta_text(copy::MULTIPLAN_DECISION_SUMMARY))
+        .children(view.decisions.is_empty().then(|| muted_text(copy::MULTIPLAN_NO_DECISIONS)))
+        .children(view.decisions.iter().map(|decision| {
+            let answer = match &decision.answer {
+                Some(label) => label.as_str(),
+                None => copy::MULTIPLAN_UNANSWERED,
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(muted_text(decision.prompt.clone()))
+                .child(meta_text(answer.to_owned()))
+                .children(decision.note.clone().map(muted_text))
+        }))
+        .child(meta_text(copy::MULTIPLAN_STEPS))
+        .children(view.steps.iter().cloned().map(muted_text))
+        .child(meta_text(copy::MULTIPLAN_VERIFICATION))
+        .children(view.checks.iter().cloned().map(muted_text))
+}
+
+fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers<'_>) -> Div {
+    let ApprovalHandlers { on_pick, on_confirm, on_approve, on_start, on_refresh } = handlers;
+    div()
+        .debug_selector(|| MULTIPLAN_APPROVAL_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(section_title(copy::MULTIPLAN_APPROVAL_TITLE))
+        .child(muted_text(view.counts.clone()))
+        .child(muted_text(copy::MULTIPLAN_APPROVAL_SELECT_PR))
+        .child(div().flex().flex_wrap().gap_2().children(view.choices.iter().map(|choice| {
+            let handler = on_pick(&choice.id);
+            action_button(
+                multiplan_pr_id(&choice.id),
+                choice.title.clone(),
+                !choice.active,
+                move |event, window, cx| handler(event, window, cx),
+            )
+        })))
+        .children(view.summary.as_ref().map(summary))
+        .children(view.show_confirm.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(toggle(
+                    MULTIPLAN_CONFIRM_ID,
+                    view.confirmed,
+                    view.can_confirm,
+                    move |event, window, cx| on_confirm(event, window, cx),
+                ))
+                .child(muted_text(copy::MULTIPLAN_APPROVAL_CONFIRM))
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(action_button(
+                    MULTIPLAN_APPROVE_ID,
+                    copy::MULTIPLAN_APPROVE_ACTION,
+                    view.can_approve,
+                    move |event, window, cx| on_approve(event, window, cx),
+                ))
+                .child(action_button(
+                    MULTIPLAN_START_ID,
+                    copy::MULTIPLAN_START_ACTION,
+                    view.can_start,
+                    move |event, window, cx| on_start(event, window, cx),
+                ))
+                .child(action_button(
+                    MULTIPLAN_REFRESH_ID,
+                    copy::MULTIPLAN_REFRESH_ACTION,
+                    view.can_refresh,
+                    move |event, window, cx| on_refresh(event, window, cx),
+                )),
+        )
+        .children(view.reason.clone().map(|reason| {
+            div().debug_selector(|| MULTIPLAN_HINT_SELECTOR.to_owned()).child(muted_text(reason))
+        }))
+}
+
 pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
     let on_guide = handlers.on_guide;
     let body = match tab.load {
@@ -115,7 +232,19 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     )),
             )
             .children(tab.guide_visible.then(guide))
-            .children(tab.analysis().map(analysis)),
+            .children(tab.analysis().map(analysis))
+            .children(tab.approval().map(|view| {
+                approval(
+                    view,
+                    ApprovalHandlers {
+                        on_pick: handlers.on_pick,
+                        on_confirm: handlers.on_confirm,
+                        on_approve: handlers.on_approve,
+                        on_start: handlers.on_start,
+                        on_refresh: handlers.on_refresh,
+                    },
+                )
+            })),
     };
     div()
         .debug_selector(|| MULTIPLAN_VIEW_SELECTOR.to_owned())

@@ -5,7 +5,7 @@ use shared_types::multiplan::{
 };
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
-use super::PillView;
+use super::{MultiplanApprovalView, PillView};
 use crate::atoms::BadgeTone;
 use crate::copy;
 
@@ -249,6 +249,11 @@ pub struct MultiplanTab {
     multiplans: Vec<Multiplan>,
     current: Option<String>,
     analysis: Option<MultiplanAnalysisView>,
+    snapshot: Option<MultiplanSnapshot>,
+    approval_pr: Option<String>,
+    confirmed: bool,
+    busy: bool,
+    approval: Option<MultiplanApprovalView>,
 }
 
 impl Default for MultiplanTab {
@@ -260,6 +265,11 @@ impl Default for MultiplanTab {
             multiplans: Vec::new(),
             current: None,
             analysis: None,
+            snapshot: None,
+            approval_pr: None,
+            confirmed: false,
+            busy: false,
+            approval: None,
         }
     }
 }
@@ -271,6 +281,42 @@ impl MultiplanTab {
 
     pub fn analysis(&self) -> Option<&MultiplanAnalysisView> {
         self.analysis.as_ref()
+    }
+
+    pub fn approval(&self) -> Option<&MultiplanApprovalView> {
+        self.approval.as_ref()
+    }
+
+    pub fn select_approval_pr(&mut self, id: &str) -> Result<()> {
+        self.approval_pr = Some(id.to_owned());
+        self.confirmed = false;
+        self.rebuild_approval()
+    }
+
+    pub fn toggle_confirmed(&mut self) -> Result<()> {
+        self.confirmed = !self.confirmed;
+        self.rebuild_approval()
+    }
+
+    pub fn set_busy(&mut self, busy: bool) -> Result<()> {
+        self.busy = busy;
+        self.rebuild_approval()
+    }
+
+    fn rebuild_approval(&mut self) -> Result<()> {
+        self.approval = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                MultiplanApprovalView::build(
+                    snapshot,
+                    self.approval_pr.as_deref(),
+                    self.confirmed,
+                    self.busy,
+                )
+            })
+            .transpose()?;
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -296,6 +342,10 @@ impl MultiplanTab {
             .cloned();
         if kept.is_none() {
             self.analysis = None;
+            self.snapshot = None;
+            self.approval = None;
+            self.approval_pr = None;
+            self.confirmed = false;
         }
         self.current = kept.or_else(|| multiplans.first().map(|multiplan| multiplan.id.clone()));
         self.guide_visible = multiplans.is_empty();
@@ -309,6 +359,11 @@ impl MultiplanTab {
         }
         self.current = Some(id.to_owned());
         self.analysis = None;
+        self.snapshot = None;
+        self.approval = None;
+        self.approval_pr = None;
+        self.confirmed = false;
+        self.busy = false;
         Ok(())
     }
 
@@ -318,6 +373,15 @@ impl MultiplanTab {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
         self.analysis = Some(view);
-        Ok(())
+        self.snapshot = Some(analysis.snapshot.clone());
+        if !self
+            .approval_pr
+            .as_ref()
+            .is_some_and(|id| analysis.snapshot.prs.iter().any(|pr| &pr.id == id))
+        {
+            self.approval_pr = None;
+        }
+        self.confirmed = false;
+        self.rebuild_approval()
     }
 }

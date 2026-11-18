@@ -95,3 +95,58 @@ pub fn multiplan_context(cost: u8) -> String {
 pub fn multiplan_rank(rank: usize, bucket: &str) -> String {
     format!("#{rank} {bucket}")
 }
+
+pub const MULTIPLAN_BUILD_UNAVAILABLE: &str = "Starting builds is unavailable here";
+pub const MULTIPLAN_APPROVAL_TITLE: &str = "Multiplan approval";
+pub const MULTIPLAN_APPROVAL_SELECT_PR: &str = "Select a PR";
+pub const MULTIPLAN_APPROVAL_CONFIRM: &str =
+    "I approve this plan, verification checks, and the decisions shown above.";
+pub const MULTIPLAN_APPROVE_ACTION: &str = "Approve PR";
+pub const MULTIPLAN_START_ACTION: &str = "Start approved build";
+pub const MULTIPLAN_REFRESH_ACTION: &str = "Refresh queued builds";
+pub const MULTIPLAN_TARGET_BRANCH: &str = "Target branch";
+pub const MULTIPLAN_REVISION: &str = "Multiplan revision";
+pub const MULTIPLAN_CONTENT_HASH: &str = "Content being approved";
+pub const MULTIPLAN_DECISION_SUMMARY: &str = "Decision summary";
+pub const MULTIPLAN_NO_DECISIONS: &str = "No decisions recorded";
+pub const MULTIPLAN_UNANSWERED: &str = "No current answer";
+pub const MULTIPLAN_STEPS: &str = "Implementation steps";
+pub const MULTIPLAN_VERIFICATION: &str = "Verification checks";
+pub const MULTIPLAN_APPROVAL_PENDING: &str = "Pending approval";
+pub const MULTIPLAN_APPROVAL_CHANGED: &str = "Changed — review and approve again";
+pub const MULTIPLAN_APPROVAL_APPROVED: &str = "Approved";
+pub const MULTIPLAN_APPROVE_BUSY: &str = "Another approval action is in progress";
+pub const MULTIPLAN_APPROVE_NEEDS_PR: &str = "Select a PR to approve";
+pub const MULTIPLAN_APPROVE_MERGED: &str = "This PR is already merged";
+pub const MULTIPLAN_APPROVE_ALREADY: &str = "This PR is already approved";
+pub const MULTIPLAN_APPROVE_UNAVAILABLE: &str = "The repository is unavailable";
+pub const MULTIPLAN_APPROVE_NEEDS_CONFIRMATION: &str = "Tick the confirmation to approve";
+pub const JOB_APPROVING_MULTIPLAN: &str = "Approving multiplan PR";
+pub const JOB_STARTING_MULTIPLAN_BUILD: &str = "Starting multiplan build";
+pub const JOB_REFRESHING_MULTIPLAN_BUILDS: &str = "Refreshing queued builds";
+pub const MULTIPLAN_APPROVE_FAILED: &str = "Could not approve the PR";
+pub const MULTIPLAN_START_FAILED: &str = "Could not start the build";
+pub const MULTIPLAN_REFRESH_FAILED: &str = "Could not refresh queued builds";
+pub const MULTIPLAN_BUILD_FAILED: &str = "Multiplan build failed";
+pub const MULTIPLAN_VERIFY_UNIT: &str = "unit";
+pub const MULTIPLAN_VERIFY_SANDBOX: &str = "sandbox";
+pub const MULTIPLAN_VERIFY_PR_CI: &str = "PR CI";
+pub const MULTIPLAN_VERIFY_REVIEW_ENV: &str = "review env";
+pub const MULTIPLAN_VERIFY_HARDWARE: &str = "hardware";
+pub const MULTIPLAN_VERIFY_UPSTREAM_CI: &str = "upstream CI";
+
+pub fn multiplan_approve_branch(prefix: &str) -> String {
+    format!("Target branch must start with {prefix}")
+}
+
+pub fn multiplan_approval_counts(pending: usize, changed: usize, approved: usize) -> String {
+    format!("{pending} pending · {changed} changed · {approved} approved")
+}
+
+pub fn multiplan_check_line(label: &str, location: &str) -> String {
+    format!("{label} · {location}")
+}
+
+pub fn multiplan_pr_choice(key: &str, title: &str) -> String {
+    format!("{key} · {title}")
+}

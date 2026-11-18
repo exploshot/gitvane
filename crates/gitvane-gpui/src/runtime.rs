@@ -642,6 +642,42 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn start_multiplan_build(
+        &self,
+        multiplan_id: String,
+        pr_key: String,
+        repository_id: String,
+        target_branch: String,
+    ) -> RuntimeFuture<FlowExecution> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let path =
+                workspace_runtime::multiplan::repository_path(&store, &repository_id).await?;
+            session.repository_scope().require_granted_repository_path(Path::new(&path))?;
+            let gate =
+                workspace_runtime::multiplan::ready_build_gate(&store, &multiplan_id, &pr_key)?;
+            let services = resolve_run_services(&cell, &session)?;
+            let guest = flow_start::installed_check_guest()?;
+            let runner = flow_start::live_flow_runner(
+                services,
+                Arc::clone(&store),
+                guest,
+                session.repository_scope(),
+            );
+            workspace_runtime::multiplan::start_ready_build(
+                store,
+                runner,
+                gate,
+                path,
+                target_branch,
+                None,
+            )
+            .await
+        })
+    }
+
     pub fn with_dependency_insights(
         mut self,
         store: Arc<store::SqlStore>,

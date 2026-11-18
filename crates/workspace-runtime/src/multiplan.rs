@@ -717,6 +717,18 @@ pub fn multiplan_local_pr_id(multiplan_id: &str, pr_id: &str) -> Result<String> 
     Ok(format!("{:x}", Sha256::digest(binding)))
 }
 
+pub async fn repository_path(store: &store::SqlStore, repository_id: &str) -> Result<String> {
+    let id = store::RecordId::parse(repository_id)
+        .map_err(|_| rejected(MultiplanRejection::RepositoryUnavailable))?;
+    store
+        .list_worktrees(id)
+        .await?
+        .into_iter()
+        .max_by_key(|worktree| worktree.last_seen_at)
+        .map(|worktree| worktree.last_known_path.as_str().to_owned())
+        .ok_or_else(|| rejected(MultiplanRejection::RepositoryUnavailable))
+}
+
 pub fn ready_build_gate(
     store: &store::SqlStore,
     multiplan_id: &str,

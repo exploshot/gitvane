@@ -127,7 +127,10 @@ fn main() {
         Ok(backend) => backend,
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
-    let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
+    let pull_requests = Arc::new(
+        PullRequestRuntime::new(handle.clone(), environment)
+            .with_repositories(repository_runtime.clone()),
+    );
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
     let lifecycle = runtime.clone();

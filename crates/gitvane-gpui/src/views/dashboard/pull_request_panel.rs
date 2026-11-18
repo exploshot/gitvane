@@ -420,18 +420,40 @@ impl Render for PullRequestPanel {
             let id = id.to_owned();
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.select_multiplan(&id, cx)))
         };
-        let multiplan = self.multiplan.selected.then(|| {
-            multiplan_view(
-                &self.multiplan,
-                MultiplanHandlers {
-                    on_select: &on_select,
-                    on_guide: Box::new(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_multiplan_guide(cx)),
-                    ),
-                },
+        let on_pick = |id: &str| -> ClickHandler {
+            let id = id.to_owned();
+            Box::new(
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_multiplan_pr(&id, cx)),
             )
-            .into_any_element()
-        });
+        };
+        let multiplan =
+            self.multiplan.selected.then(|| {
+                multiplan_view(
+                    &self.multiplan,
+                    MultiplanHandlers {
+                        on_select: &on_select,
+                        on_guide: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.toggle_multiplan_guide(cx)
+                        })),
+                        on_pick: &on_pick,
+                        on_confirm: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.toggle_multiplan_confirm(cx)
+                        })),
+                        on_approve: Box::new(
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.approve_multiplan_pr(cx)
+                            }),
+                        ),
+                        on_start: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.start_multiplan_pr_build(cx)
+                        })),
+                        on_refresh: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.refresh_multiplan_builds(cx)
+                        })),
+                    },
+                )
+                .into_any_element()
+            });
         let handlers = PullRequestCardHandlers {
             on_filter: &on_filter,
             on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),

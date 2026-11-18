@@ -50,6 +50,7 @@ mod menu_highlight;
 mod message_rows;
 mod model_form;
 mod multiplan;
+mod multiplan_approval;
 mod operations;
 mod ownership_gaps;
 mod provider_card;
@@ -230,6 +231,10 @@ pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, M
 pub use multiplan::{
     MultiplanAnalysisView, MultiplanBoardView, MultiplanChoice, MultiplanLoad, MultiplanNextView,
     MultiplanRowView, MultiplanTab,
+};
+pub use multiplan_approval::{
+    MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
+    ensure_build_started,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

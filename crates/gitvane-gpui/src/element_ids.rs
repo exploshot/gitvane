@@ -327,8 +327,20 @@ pub const MULTIPLAN_EMPTY_SELECTOR: &str = "multiplan-empty";
 pub const MULTIPLAN_TOTALS_SELECTOR: &str = "multiplan-totals";
 pub const MULTIPLAN_BOARD_SELECTOR: &str = "multiplan-board";
 pub const MULTIPLAN_NEXT_SELECTOR: &str = "multiplan-next";
+pub const MULTIPLAN_APPROVAL_SELECTOR: &str = "multiplan-approval";
+pub const MULTIPLAN_SUMMARY_SELECTOR: &str = "multiplan-summary";
+pub const MULTIPLAN_HINT_SELECTOR: &str = "multiplan-approve-hint";
+pub const MULTIPLAN_CONFIRM_ID: &str = "multiplan-confirm";
+pub const MULTIPLAN_APPROVE_ID: &str = "multiplan-approve";
+pub const MULTIPLAN_START_ID: &str = "multiplan-start";
+pub const MULTIPLAN_REFRESH_ID: &str = "multiplan-refresh";
+const MULTIPLAN_PR_PREFIX: &str = "multiplan-pr-";
 const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
 const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
+
+pub fn multiplan_pr_id(id: &str) -> SharedString {
+    SharedString::from(format!("{MULTIPLAN_PR_PREFIX}{id}"))
+}
 
 pub fn multiplan_switch_id(id: &str) -> SharedString {
     SharedString::from(format!("{MULTIPLAN_SWITCH_PREFIX}{id}"))

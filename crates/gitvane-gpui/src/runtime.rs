@@ -683,9 +683,12 @@ impl RepositoryRuntime {
     }
 
     pub fn linked_provider(&self, path: PathBuf) -> RuntimeFuture<Option<ProviderRepository>> {
-        let providers = self.providers();
+        let providers = self.providers.clone();
         run_on(&self.handle, async move {
-            resolve_linked_repository(&providers?.environment, path).await
+            match providers {
+                Some(providers) => resolve_linked_repository(&providers.environment, path).await,
+                None => Ok(None),
+            }
         })
     }
 

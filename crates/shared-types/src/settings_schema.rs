@@ -131,7 +131,10 @@ impl NumberUnit {
         match self {
             Self::Count(label) => format!("{} {label}", group_digits(value)).trim_end().to_owned(),
             Self::Bytes => {
-                match BYTE_SUFFIXES.iter().find(|(_, size)| value >= *size && value % size == 0) {
+                match BYTE_SUFFIXES
+                    .iter()
+                    .find(|(_, size)| value >= *size && value.is_multiple_of(*size))
+                {
                     Some((label, size)) => format!("{} {label}", group_digits(value / size)),
                     None => format!("{} {}", group_digits(value), BYTE_SUFFIX.0),
                 }

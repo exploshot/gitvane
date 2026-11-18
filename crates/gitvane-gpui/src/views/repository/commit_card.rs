@@ -10,6 +10,8 @@ use crate::model::{
 };
 use crate::theme;
 
+type CardOpened = fn(&mut RepositoryView, &str, &mut Context<RepositoryView>);
+
 impl RepositoryView {
     pub(super) fn commit_card_view(&self) -> Option<CommitCardView> {
         let sha = self.card.open()?;
@@ -44,6 +46,27 @@ impl RepositoryView {
             self.release_issue_card(pointer, cx);
         }
         self.hover_card(|view| &mut view.card, sha, entered, pointer, cx);
+    }
+
+    pub(super) fn hover_pill_card(
+        &mut self,
+        key: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if entered {
+            self.pill_card.track_pointer(pointer);
+        }
+        let Some(timer) = self.pill_card.hover(key, entered) else {
+            return;
+        };
+        if entered {
+            self.card.dismiss();
+        }
+        let timer = self.pill_card.widen_close(timer, pointer);
+        let opened: CardOpened = Self::begin_issue_card;
+        self.spawn_card_timer(|view| &mut view.pill_card, timer, key.to_owned(), Some(opened), cx);
     }
 
     pub(super) fn hover_issue_card(
@@ -84,7 +107,7 @@ impl RepositoryView {
             return;
         };
         let timer = card.widen_close(timer, pointer);
-        self.spawn_card_timer(slot, timer, key.to_owned(), cx);
+        self.spawn_card_timer(slot, timer, key.to_owned(), None, cx);
     }
 
     fn spawn_card_timer(
@@ -92,6 +115,7 @@ impl RepositoryView {
         slot: fn(&mut Self) -> &mut CommitCard,
         timer: CardTimer,
         sha: String,
+        opened: Option<CardOpened>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -109,6 +133,9 @@ impl RepositoryView {
                     let rest = card.rest_remaining(timer);
                     if rest.is_none() {
                         card.settle(timer, sha.clone());
+                        if let Some(opened) = opened.filter(|_| timer.show) {
+                            opened(view, &sha, cx);
+                        }
                         cx.notify();
                     }
                     rest

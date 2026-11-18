@@ -3,7 +3,10 @@ use std::path::Path;
 use shared_types::{BranchRef, RefKind, Worktree};
 
 use crate::copy;
-use crate::model::{RefRowKind, local_branch_row_id, remote_branch_row_id};
+use crate::copy::BranchLink;
+use crate::model::{
+    RefRowKind, TooltipCard, branch_card, local_branch_row_id, remote_branch_row_id,
+};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +45,7 @@ pub struct GraphRefView {
     pub tone: RefTone,
     pub worktree: Option<String>,
     pub action: GraphRefAction,
+    pub tooltip: TooltipCard,
 }
 
 impl GraphRefView {
@@ -56,6 +60,18 @@ impl GraphRefView {
             RefTone::Head | RefTone::Remote | RefTone::Tag => GraphRefAction::None,
             RefTone::Tracked | RefTone::Untracked => GraphRefAction::Switch,
         };
+        let tooltip = match (&branch.kind, &branch.upstream) {
+            (RefKind::LocalBranch, Some(upstream)) => branch_card(
+                &branch.full_name,
+                BranchLink::Upstream(upstream),
+                branch.ahead,
+                branch.behind,
+            ),
+            (RefKind::LocalBranch, None) => {
+                branch_card(&branch.full_name, BranchLink::Untracked, 0, 0)
+            }
+            _ => TooltipCard::titled(branch.full_name.clone()),
+        };
         Self {
             id: branch.full_name.clone(),
             name: branch.name.clone(),
@@ -63,6 +79,7 @@ impl GraphRefView {
             tone,
             worktree: None,
             action,
+            tooltip,
         }
     }
 

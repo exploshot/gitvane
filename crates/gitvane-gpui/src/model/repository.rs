@@ -537,7 +537,12 @@ pub(super) fn matches_query(label: &str, query: &str) -> bool {
     query.is_empty() || label.to_lowercase().contains(&query.to_lowercase())
 }
 
-fn branch_card(full_name: &str, link: BranchLink, ahead: u32, behind: u32) -> TooltipCard {
+pub(crate) fn branch_card(
+    full_name: &str,
+    link: BranchLink,
+    ahead: u32,
+    behind: u32,
+) -> TooltipCard {
     let card = TooltipCard::titled(full_name);
     let counts = |card: TooltipCard| {
         card.row(copy::BRANCH_TIP_AHEAD, copy::commit_count(ahead))

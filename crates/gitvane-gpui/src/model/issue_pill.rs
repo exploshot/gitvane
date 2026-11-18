@@ -10,7 +10,6 @@ pub struct IssuePill {
 
 impl IssuePill {
     pub fn begin(&mut self, key: &str) -> Option<u64> {
-        self.generation += 1;
         (!self.resolved.contains_key(key)).then_some(self.generation)
     }
 

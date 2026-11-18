@@ -1,7 +1,5 @@
 use gitvane_core::issue_references::parse_issue_references;
-use std::time::Duration;
-
-use gpui::{AsyncApp, Context, Pixels, Point, WeakEntity};
+use gpui::{Context, Pixels, Point};
 use shared_types::TrackerIssueOutcome;
 
 use super::RepositoryView;
@@ -21,25 +19,20 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.load_issue_card(key, pointer, IssueCardOrigin::Click, cx);
+        self.card.dismiss();
+        self.pill_card.dismiss();
+        self.pill_card.track_pointer(pointer);
+        self.pill_card.open_pinned(key.to_owned());
+        self.load_issue_card(key, IssueCardOrigin::Click, cx);
     }
 
-    fn load_issue_card(
-        &mut self,
-        key: &str,
-        pointer: Point<Pixels>,
-        origin: IssueCardOrigin,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(origin, IssueCardOrigin::Click) {
-            self.card.dismiss();
-            self.pill_card.dismiss();
-        }
-        self.pill_card.track_pointer(pointer);
-        let hover_epoch = self.pill_card.epoch();
+    pub(super) fn begin_issue_card(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.load_issue_card(key, IssueCardOrigin::Hover, cx);
+    }
+
+    fn load_issue_card(&mut self, key: &str, origin: IssueCardOrigin, cx: &mut Context<Self>) {
         let key = key.to_owned();
         let Some(generation) = self.issue_pill.begin(&key) else {
-            self.reveal_issue_card(key, origin, hover_epoch);
             cx.notify();
             return;
         };
@@ -52,16 +45,16 @@ impl RepositoryView {
                 cx,
                 move |view, outcome, cx| match outcome {
                     Ok(reference) => match CardView::of(&reference, &key) {
-                        Some(card) => view.show_issue_card(
-                            generation,
-                            key,
-                            PillCardBody::Provider(card),
-                            origin,
-                            hover_epoch,
-                        ),
-                        None => view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx),
+                        Some(card) => {
+                            view.issue_pill.resolve(generation, key, PillCardBody::Provider(card));
+                        }
+                        None => {
+                            view.abandon_issue_card(&key);
+                            view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
+                        }
                     },
                     Err(error) => {
+                        view.abandon_issue_card(&key);
                         view.report_operation_error(copy::PROVIDER_REFERENCE_FAILURE, &error, cx)
                     }
                 },
@@ -75,79 +68,30 @@ impl RepositoryView {
             working,
             cx,
             move |view, outcome, cx| match outcome {
-                Ok(TrackerIssueOutcome::Found { issue }) => view.show_issue_card(
-                    generation,
-                    key,
-                    PillCardBody::Tracker(issue),
-                    origin,
-                    hover_epoch,
-                ),
-                Ok(_) if matches!(origin, IssueCardOrigin::Hover) => {}
+                Ok(TrackerIssueOutcome::Found { issue }) => {
+                    view.issue_pill.resolve(generation, key, PillCardBody::Tracker(issue));
+                }
                 Ok(refused) => {
-                    if view.issue_pill.is_current(generation) {
+                    view.abandon_issue_card(&key);
+                    if matches!(origin, IssueCardOrigin::Click)
+                        && view.issue_pill.is_current(generation)
+                    {
                         view.warn(refusal_line(&refused), None, cx);
                     }
                 }
-                Err(error) => view.report_operation_error(copy::ISSUE_PILL_FAILURE, &error, cx),
+                Err(error) => {
+                    view.abandon_issue_card(&key);
+                    view.report_operation_error(copy::ISSUE_PILL_FAILURE, &error, cx)
+                }
             },
         );
         cx.notify();
     }
 
-    fn show_issue_card(
-        &mut self,
-        generation: u64,
-        key: String,
-        body: PillCardBody,
-        origin: IssueCardOrigin,
-        hover_epoch: u64,
-    ) {
-        if self.issue_pill.resolve(generation, key.clone(), body) {
-            self.reveal_issue_card(key, origin, hover_epoch);
+    fn abandon_issue_card(&mut self, key: &str) {
+        if self.pill_card.open() == Some(key) {
+            self.pill_card.dismiss();
         }
-    }
-
-    fn reveal_issue_card(&mut self, key: String, origin: IssueCardOrigin, hover_epoch: u64) {
-        match origin {
-            IssueCardOrigin::Click => self.pill_card.open_pinned(key),
-            IssueCardOrigin::Hover => {
-                self.pill_card.open_hovered(key, hover_epoch);
-            }
-        }
-    }
-
-    pub(super) fn hover_issue_pill(
-        &mut self,
-        key: &str,
-        entered: bool,
-        pointer: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        if entered {
-            self.card.dismiss();
-        }
-        let Some(timer) = self.pill_card.hover(key, entered) else {
-            return;
-        };
-        let key = key.to_owned();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(Duration::from_millis(timer.delay_ms)).await;
-            let Some(view) = this.upgrade() else {
-                return;
-            };
-            view.update(cx, |view, cx| {
-                if !view.pill_card.confirms(timer) {
-                    return;
-                }
-                if timer.show {
-                    view.load_issue_card(&key, pointer, IssueCardOrigin::Hover, cx);
-                } else {
-                    view.pill_card.settle(timer, key);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     pub(super) fn release_issue_card(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
@@ -155,7 +99,7 @@ impl RepositoryView {
             return;
         }
         match self.pill_card.open().map(str::to_owned) {
-            Some(key) => self.hover_issue_pill(&key, false, pointer, cx),
+            Some(key) => self.hover_pill_card(&key, false, pointer, cx),
             None => {
                 self.pill_card.dismiss();
             }

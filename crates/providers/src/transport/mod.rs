@@ -162,6 +162,10 @@ const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off"
 const TRANSPORT_PROVIDER: &str = "transport";
 const OVERSIZED_RESPONSE: &str = "provider response exceeds its size limit";
 const INVALID_JSON_RESPONSE: &str = "provider response is not valid JSON";
+const JSON_CATEGORY_IO: &str = "io";
+const JSON_CATEGORY_SYNTAX: &str = "syntax";
+const JSON_CATEGORY_DATA: &str = "data";
+const JSON_CATEGORY_EOF: &str = "eof";
 const HEADER_DIAGNOSTICS_PREFIX: &str = "; header diagnostics: ";
 const HEADER_DIAGNOSTICS_JOIN: &str = ", ";
 const READ_POST_COMMIT_FAULT: &str =
@@ -689,8 +693,10 @@ impl HttpTransport for ReqwestTransport {
                 .execute(request)
                 .await
                 .map_err(|error| transport_fault(&error, false))?;
-            if response.content_length().is_some_and(|size| size > MAX_RESPONSE_BYTES as u64) {
-                return Err(oversized_response());
+            if let Some(declared) =
+                response.content_length().filter(|size| *size > MAX_RESPONSE_BYTES as u64)
+            {
+                return Err(oversized_response(declared));
             }
             let status = response.status();
             let headers = response.headers().clone();
@@ -698,8 +704,9 @@ impl HttpTransport for ReqwestTransport {
             while let Some(chunk) =
                 response.chunk().await.map_err(|error| transport_fault(&error, true))?
             {
-                if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
-                    return Err(oversized_response());
+                let received = body.len() + chunk.len();
+                if received > MAX_RESPONSE_BYTES {
+                    return Err(oversized_response(received as u64));
                 }
                 body.extend_from_slice(&chunk);
             }
@@ -999,12 +1006,20 @@ impl ApiClient {
         let context = format!("{} {operation} {}", provider.label(), route.endpoint_template());
         if response.body.len() > MAX_RESPONSE_BYTES {
             return Err(invalid(&format!(
-                "{context}: {OVERSIZED_RESPONSE}; status={}",
+                "{context}: {}; status={}",
+                oversized_detail(response.body.len() as u64),
                 response.status
             )));
         }
-        serde_json::from_slice(&response.body).map_err(|_| {
-            invalid(&format!("{context}: {INVALID_JSON_RESPONSE}; status={}", response.status))
+        serde_json::from_slice(&response.body).map_err(|error| {
+            invalid(&format!(
+                "{context}: {INVALID_JSON_RESPONSE}; status={}; category={}; line={}; column={}; body_bytes={}",
+                response.status,
+                json_error_category(&error),
+                error.line(),
+                error.column(),
+                response.body.len()
+            ))
         })
     }
 
@@ -2067,8 +2082,21 @@ fn provider_error(failure: ConnectionFailure) -> Error {
     }
 }
 
-fn oversized_response() -> TransportFault {
-    TransportFault::with_error(ConnectionFailure::Protocol, invalid(OVERSIZED_RESPONSE))
+fn oversized_detail(bytes_read: u64) -> String {
+    format!("{OVERSIZED_RESPONSE}: cap={MAX_RESPONSE_BYTES} bytes, read={bytes_read} bytes")
+}
+
+fn oversized_response(bytes_read: u64) -> TransportFault {
+    TransportFault::with_error(ConnectionFailure::Protocol, invalid(&oversized_detail(bytes_read)))
+}
+
+fn json_error_category(error: &serde_json::Error) -> &'static str {
+    match error.classify() {
+        serde_json::error::Category::Io => JSON_CATEGORY_IO,
+        serde_json::error::Category::Syntax => JSON_CATEGORY_SYNTAX,
+        serde_json::error::Category::Data => JSON_CATEGORY_DATA,
+        serde_json::error::Category::Eof => JSON_CATEGORY_EOF,
+    }
 }
 
 fn transport_fault(error: &reqwest::Error, response_received: bool) -> TransportFault {

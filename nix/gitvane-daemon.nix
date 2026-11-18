@@ -4,7 +4,7 @@ let
   staticPkgs = pkgs.pkgsStatic;
   target = staticPkgs.stdenv.hostPlatform.rust.rustcTarget;
   toolchainFile = (builtins.fromTOML (builtins.readFile ../rust-toolchain.toml)).toolchain;
-  toolchain = pkgs.rust-bin.fromRustupToolchain (toolchainFile // { targets = [ target ]; });
+  toolchain = staticPkgs.buildPackages.rust-bin.fromRustupToolchain (toolchainFile // { targets = [ target ]; });
   rustPlatform = staticPkgs.makeRustPlatform {
     cargo = toolchain;
     rustc = toolchain;

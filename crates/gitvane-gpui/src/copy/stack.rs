@@ -4,6 +4,7 @@ pub const STACK_EMPTY_TITLE: &str = "No stacks yet";
 pub const STACK_EMPTY_REASON: &str =
     "No native stacks or stacked branches were detected in this repository.";
 pub const STACK_EMPTY_HEADING: &str = "Give related branches a path forward.";
+pub const STACK_EMPTY_EXPLAINER: &str = "A stack connects branches in order from the trunk: review each branch, restack when a parent moves, and submit pull requests from one place.";
 pub const STACK_EMPTY_CANDIDATES_REASON: &str =
     "Local stack candidates are ready to adopt. You can also create or import a stack.";
 pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
@@ -22,6 +23,7 @@ pub const STACK_BUILT_ON: &str = "Built on";
 pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
 pub const STACK_OPERATIONS: &str = "Unfinished operations";
 pub const STACK_OPERATIONS_AND_RESTORE: &str = "Operations and restore points";
+pub const STACK_RESTORE_POINTS_TITLE: &str = "Restore points";
 pub const STACK_LEGEND: &str = "Branch state is measured against the recorded parent and tip.";
 pub const STACK_PREVIEW_TITLE: &str = "Restack preview";
 
@@ -162,7 +164,7 @@ pub const STACK_RESTORE_BRANCHES_SLUG: &str = "branches";
 pub const STACK_RESTORE_EMPTY: &str = "No restore points yet.";
 pub const STACK_RESTORE_SHOW_FEWER: &str = "Show fewer";
 pub const STACK_RESTORE_BRANCH_ARROW: &str = " → ";
-pub const STACK_RESTORE_UNKNOWN_STACK: &str = "Unknown stack";
+pub const STACK_RESTORE_REMOVED_STACK: &str = "a stack that no longer exists";
 pub const STACK_REFUSED_INVALID_REF: &str =
     "A saved restore ref has an invalid name and cannot be used.";
 pub const STACK_REFUSED_OPERATION_UNAVAILABLE: &str =
@@ -248,8 +250,11 @@ pub fn stack_restore_label(stack: &str) -> String {
     format!("Before restack \u{b7} {stack}")
 }
 
-pub fn stack_restore_operation(id: &str) -> String {
-    format!("Operation {id}")
+pub fn stack_restore_removed_stack(first: &str, others: usize) -> String {
+    match others {
+        0 => format!("removed stack with {first}"),
+        _ => format!("removed stack with {first} and {others} more"),
+    }
 }
 
 pub fn stack_restore_show_all(count: usize) -> String {
@@ -334,6 +339,12 @@ pub fn stack_diffstat(files: u32, additions: u64, deletions: u64) -> String {
 
 pub fn stack_ahead_behind(ahead: u32, behind: u32) -> String {
     format!("{ahead} ahead, {behind} behind")
+}
+
+pub fn stack_empty_import_sources() -> String {
+    format!(
+        "Import reads {STACK_TOOL_GRAPHITE}, {STACK_TOOL_GH_STACK} and {STACK_TOOL_GIT_BUTLER} metadata. Chains of local branches are detected automatically."
+    )
 }
 
 pub fn stack_import_label(tool: shared_types::ForeignStackTool) -> String {
@@ -497,6 +508,9 @@ pub fn stack_submission_uncertain_detail(
     }
     parts.join("; ")
 }
+
+pub const STACK_SUBMIT_UNCERTAIN_GUIDANCE: &str =
+    "Check remote branches and pull requests before retrying. Delivery has not been confirmed.";
 
 pub const STACK_PAUSES: &str = "Paused branches";
 pub const STACK_PAUSE_DETAIL: &str = "Pause detail";

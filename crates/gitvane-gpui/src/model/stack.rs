@@ -336,7 +336,6 @@ pub struct StackRestoreRow {
     pub label: String,
     pub count: String,
     pub age: Option<String>,
-    pub operation: String,
     pub disclosure: String,
     pub expanded: bool,
     pub branches: Vec<String>,
@@ -878,9 +877,12 @@ fn restore_label(data: &StackPanelData, point: &StackRestorePoint) -> String {
         .stack_id
         .as_ref()
         .and_then(|id| data.listing.stacks.iter().find(|stack| stack.id == *id));
-    let name = match named {
-        Some(stack) => stack_title(stack),
-        None => copy::STACK_RESTORE_UNKNOWN_STACK.to_owned(),
+    let name = match (named, point.branches.first()) {
+        (Some(stack), _) => stack_title(stack),
+        (None, Some(first)) => {
+            copy::stack_restore_removed_stack(&first.branch_name, point.branches.len() - 1)
+        }
+        (None, None) => copy::STACK_RESTORE_REMOVED_STACK.to_owned(),
     };
     copy::stack_restore_label(&name)
 }
@@ -917,7 +919,6 @@ fn restore_entry(
         age: point
             .written_at_unix_ms
             .map(|written| relative_long(now, written / MILLIS_PER_SECOND)),
-        operation: copy::stack_restore_operation(point.operation_id.as_str()),
         disclosure: copy::stack_restore_show_branches(point.branches.len()),
         expanded,
         branches: if expanded { branches } else { Vec::new() },
@@ -949,6 +950,11 @@ fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
     }
     if has_recoverable_submission(operation) {
         actions.push((StackAction::Recover(index), copy::STACK_ACTION_RECOVER));
+    }
+    if operation.kind == StackOperationKind::Submit
+        && operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
+    {
+        parts.push(copy::STACK_SUBMIT_UNCERTAIN_GUIDANCE.to_owned());
     }
     StackEntry {
         label: operation_kind_label(operation.kind).to_owned(),

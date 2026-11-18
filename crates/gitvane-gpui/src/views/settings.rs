@@ -181,6 +181,7 @@ impl SettingsView {
     pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
         self.backend = Some(backend);
         self.load_signing(cx);
+        self.load_agent_status(cx);
     }
 
     fn load_signing(&mut self, cx: &mut Context<Self>) {
@@ -264,8 +265,7 @@ impl SettingsView {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        if self.agent_status_loading || self.model.page().selected != Some(SettingCategory::Agents)
-        {
+        if self.agent_status_loading {
             return;
         }
         self.agent_status_loading = true;

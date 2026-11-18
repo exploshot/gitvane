@@ -37,12 +37,12 @@ use crate::element_ids::{
     INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE,
     KEY_SPACE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR,
     REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID,
-    REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -93,8 +93,8 @@ use crate::organisms::{
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
     WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
     commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
-    modal_frame, repository_recovery, repository_sidebar, repository_toolbar_actions,
-    source_editor, step_hunk, submodule_inspector, working_tree,
+    modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
+    repository_toolbar_actions, source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -4829,9 +4829,7 @@ impl Render for RepositoryView {
                 let data = data.clone();
                 self.ready(&data, window, cx)
             }
-            RepositoryState::Loading => {
-                div().flex_1().debug_selector(|| REPOSITORY_LOADING_SELECTOR.to_owned())
-            }
+            RepositoryState::Loading => repository_loading_body(),
             RepositoryState::Failed(detail) => self.recovery_body(
                 Some(RecoveryNotice {
                     line: copy::REPOSITORY_LOAD_FAILED,

@@ -19,6 +19,7 @@ use crate::model::{
     RepositoryPullRequestsBody, SyncIndicator, updated_ago,
 };
 use crate::molecules::{SelectState, empty_state, labeled_input, panel_frame, select_row};
+use crate::organisms::pull_request_states::skeleton_rows;
 use crate::organisms::{BrowserGroup, pull_request_browser};
 use crate::theme;
 
@@ -262,7 +263,7 @@ fn linked(
         .children(view.stale_remote.clone().map(|line| muted_text(SharedString::from(line))))
         .child(filter_toolbar(filter, on_action))
         .child(if view.loading && visible.is_empty() {
-            div().into_any_element()
+            skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()
         } else if view.rows.is_empty() {
             empty_state(copy::REPO_PR_EMPTY, None, REPO_PR_NOTICE_SELECTOR)
                 .child(muted_text(SharedString::from(filter.state.empty_detail())))
@@ -302,7 +303,12 @@ fn linked(
 }
 
 fn unloaded(filter: &PullRequestFilter, on_action: &RepositoryPullRequestsHandler) -> Div {
-    div().flex().flex_col().gap_1().child(filter_toolbar(filter, on_action))
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(filter_toolbar(filter, on_action))
+        .child(skeleton_rows(theme::PR_SKELETON_ROWS))
 }
 
 fn body_content(

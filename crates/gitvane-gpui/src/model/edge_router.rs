@@ -80,8 +80,10 @@ struct Plan<'a> {
     into: Side,
 }
 
+type PortSlots = HashMap<(usize, Side), Vec<(f32, usize, bool)>>;
+
 fn fractions(plans: &[Plan<'_>]) -> HashMap<(usize, bool), f32> {
-    let mut groups: HashMap<(usize, Side), Vec<(f32, usize, bool)>> = HashMap::new();
+    let mut groups: PortSlots = HashMap::new();
     for plan in plans {
         let (from, to) = plan.ends;
         groups.entry((from, plan.out)).or_default().push((

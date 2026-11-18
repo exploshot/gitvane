@@ -72,6 +72,7 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
             help: help.into(),
             tag: None,
             modified: false,
+            stacked: false,
         },
         control,
         None,

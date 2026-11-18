@@ -1344,19 +1344,28 @@ const PINNED_REF_PATCH_FIELD: &str = "pinnedRef";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DiffPaneLayoutPatch {
+struct PaneLayoutPatch {
+    explorer_width: u32,
+    inspector_width: u32,
     diff_height: u32,
     diff_closed: bool,
 }
 
 impl WorktreeViewPatch {
-    pub fn diff_pane(
+    pub fn pane_layout(
         worktree_path: String,
         layout: &RepositoryPaneLayout,
     ) -> Result<Self, shared_errors::Error> {
-        let RepositoryPaneLayout { diff_height, diff_closed, .. } = *layout;
-        let layout = serde_json::to_value(DiffPaneLayoutPatch { diff_height, diff_closed })
-            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+        let RepositoryPaneLayout {
+            explorer_width, inspector_width, diff_height, diff_closed, ..
+        } = *layout;
+        let layout = serde_json::to_value(PaneLayoutPatch {
+            explorer_width,
+            inspector_width,
+            diff_height,
+            diff_closed,
+        })
+        .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
         Ok(Self {
             worktree_path,
             changes: std::collections::BTreeMap::from([(LAYOUT_PATCH_FIELD.to_owned(), layout)]),

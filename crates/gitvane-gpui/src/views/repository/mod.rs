@@ -290,8 +290,10 @@ pub struct RepositoryView {
     inspector: SplitLayout,
     diff_height: f32,
     diff_height_saved: f32,
+    sidebar_width_saved: f32,
+    inspector_width_saved: f32,
     diff_pane_touched: bool,
-    diff_pane_save: Rc<RefCell<WriteQueue<(u32, bool)>>>,
+    diff_pane_save: Rc<RefCell<WriteQueue<shared_types::RepositoryPaneLayout>>>,
     pin_save: Rc<RefCell<WriteQueue<Option<String>>>>,
     diff_close_focus: FocusHandle,
     preview: DiffModel,
@@ -481,6 +483,8 @@ impl RepositoryView {
             inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_height_saved: theme::DIFF_DEFAULT_HEIGHT_PX,
+            sidebar_width_saved: theme::SIDEBAR_DEFAULT_WIDTH_PX,
+            inspector_width_saved: theme::INSPECTOR_DEFAULT_WIDTH_PX,
             diff_pane_touched: false,
             diff_pane_save: Rc::default(),
             pin_save: Rc::default(),
@@ -526,7 +530,7 @@ impl RepositoryView {
         if remote {
             return view;
         }
-        view.restore_diff_pane(cx);
+        view.restore_pane_layout(cx);
         view.restore_pin(cx);
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
@@ -3477,11 +3481,9 @@ impl RepositoryView {
             match drag.side() {
                 SplitSide::Sidebar => self.sidebar.set_width(size),
                 SplitSide::Inspector => self.inspector.set_width(size),
-                SplitSide::Diff => {
-                    self.diff_height = size;
-                    self.diff_pane_touched = true;
-                }
+                SplitSide::Diff => self.diff_height = size,
             }
+            self.diff_pane_touched = true;
         } else {
             self.drag = None;
         }
@@ -3490,9 +3492,9 @@ impl RepositoryView {
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
         self.graph_columns.end();
-        if let Some(drag) = self.drag.take() {
-            if drag.side() == SplitSide::Diff && self.diff_height != self.diff_height_saved {
-                self.persist_diff_pane(cx);
+        if self.drag.take().is_some() {
+            if self.pane_layout_changed() {
+                self.persist_pane_layout(cx);
             }
             cx.notify();
         }

@@ -1447,17 +1447,16 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn set_diff_pane(&self, path: PathBuf, height: u32, closed: bool) -> RuntimeFuture<()> {
+    pub fn set_pane_layout(
+        &self,
+        path: PathBuf,
+        layout: shared_types::RepositoryPaneLayout,
+    ) -> RuntimeFuture<()> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let worktree_path = repository_text(&path)?.to_owned();
             let store = session.store();
-            let layout = shared_types::RepositoryPaneLayout {
-                diff_height: height,
-                diff_closed: closed,
-                ..Default::default()
-            };
-            let patch = shared_types::WorktreeViewPatch::diff_pane(worktree_path, &layout)?;
+            let patch = shared_types::WorktreeViewPatch::pane_layout(worktree_path, &layout)?;
             run_blocking(PANE_LAYOUT_OPERATION, move || {
                 store::patch_worktree_view_state(&store, &patch)
             })

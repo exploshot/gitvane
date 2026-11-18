@@ -1,4 +1,5 @@
 use gpui::{AsyncApp, Context, WeakEntity, Window};
+use shared_types::RepositoryPaneLayout;
 
 use super::{RepositoryView, WriteQueue};
 use crate::copy;
@@ -6,7 +7,7 @@ use crate::model::CentreTab;
 use crate::theme;
 
 impl RepositoryView {
-    pub(super) fn restore_diff_pane(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restore_pane_layout(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.pane_layout(self.path.clone());
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -17,9 +18,19 @@ impl RepositoryView {
             view.update(cx, |view, cx| match outcome {
                 Ok(Some(layout)) if !view.diff_pane_touched => {
                     view.diff_pane.set_closed(layout.diff_closed);
+                    view.sidebar.set_width(
+                        (layout.explorer_width as f32)
+                            .clamp(theme::SIDEBAR_MIN_WIDTH_PX, theme::SIDEBAR_MAX_WIDTH_PX),
+                    );
+                    view.inspector.set_width(
+                        (layout.inspector_width as f32)
+                            .clamp(theme::INSPECTOR_MIN_WIDTH_PX, theme::INSPECTOR_MAX_WIDTH_PX),
+                    );
                     view.diff_height = (layout.diff_height as f32)
                         .clamp(theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX);
                     view.diff_height_saved = view.diff_height;
+                    view.sidebar_width_saved = view.sidebar.width();
+                    view.inspector_width_saved = view.inspector.width();
                     cx.notify();
                 }
                 Ok(_) => {}
@@ -31,16 +42,31 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn persist_diff_pane(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pane_layout_changed(&self) -> bool {
+        self.diff_height != self.diff_height_saved
+            || self.sidebar.width() != self.sidebar_width_saved
+            || self.inspector.width() != self.inspector_width_saved
+    }
+
+    pub(super) fn persist_pane_layout(&mut self, cx: &mut Context<Self>) {
         self.diff_height_saved = self.diff_height;
+        self.sidebar_width_saved = self.sidebar.width();
+        self.inspector_width_saved = self.inspector.width();
         let runtime = self.runtime.clone();
         let path = self.path.clone();
+        let layout = RepositoryPaneLayout {
+            explorer_width: self.sidebar.width().round() as u32,
+            inspector_width: self.inspector.width().round() as u32,
+            diff_height: self.diff_height.round() as u32,
+            diff_closed: self.diff_pane.is_closed(),
+            ..Default::default()
+        };
         WriteQueue::spawn(
             &self.diff_pane_save,
-            (self.diff_height.round() as u32, self.diff_pane.is_closed()),
+            layout,
             copy::PANE_LAYOUT_SAVE_FAILED,
             self.messages.clone(),
-            move |(height, closed)| runtime.set_diff_pane(path.clone(), height, closed),
+            move |layout| runtime.set_pane_layout(path.clone(), layout),
             cx,
         );
     }
@@ -65,7 +91,7 @@ impl RepositoryView {
             return;
         }
         self.dismiss_dependency_card();
-        self.persist_diff_pane(cx);
+        self.persist_pane_layout(cx);
         cx.notify();
     }
 }

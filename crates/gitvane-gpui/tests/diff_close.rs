@@ -244,7 +244,7 @@ fn persist_closed(data: &Path, repository: &Path) {
         diff_closed: true,
         ..Default::default()
     };
-    let patch = WorktreeViewPatch::diff_pane(canonical.to_string_lossy().into_owned(), &layout)
+    let patch = WorktreeViewPatch::pane_layout(canonical.to_string_lossy().into_owned(), &layout)
         .expect("patch");
     store::patch_worktree_view_state(&database, &patch).expect("closed layout");
 }

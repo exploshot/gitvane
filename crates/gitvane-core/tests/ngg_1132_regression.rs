@@ -26,8 +26,9 @@ use shared_errors::Error;
 use shared_types::PrReviewDecision;
 use shared_types::provider::{
     ProviderCheck, ProviderCheckPage, ProviderCommentPage, ProviderFilePage, ProviderIssue,
-    ProviderReferenceOutcome, ProviderRepository, ProviderReviewAction,
-    ProviderReviewDiagnosticKind, ProviderReviewReceipt, ProviderReviewSection,
+    ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderReferenceOutcome,
+    ProviderRepository, ProviderReviewAction, ProviderReviewDiagnosticKind, ProviderReviewReceipt,
+    ProviderReviewSection,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1150,6 +1151,15 @@ impl ProviderCommandSource for FakeSource {
         _verdict: providers::contract::dto::ReviewVerdict,
         _body: String,
     ) -> ProviderFuture<'_, ProviderReviewReceipt> {
+        unavailable()
+    }
+    fn pull_request_action(
+        &self,
+        _repository: ProviderRepository,
+        _number: u64,
+        _expected_head: String,
+        _action: ProviderPullRequestAction,
+    ) -> ProviderFuture<'_, ProviderPullRequestActionReceipt> {
         unavailable()
     }
 }

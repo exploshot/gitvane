@@ -58,6 +58,7 @@ mod operations;
 mod ownership_gaps;
 mod provider_card;
 mod provider_review;
+mod pull_request_actions;
 mod pull_request_keys;
 mod pull_request_preview;
 mod pull_requests;
@@ -270,6 +271,11 @@ pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
     ReviewLookup, ReviewRow, ReviewSection, ReviewSideTab, ReviewTarget, ReviewThread,
     ReviewThreadComment, ReviewThreadState,
+};
+pub use pull_request_actions::{
+    MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
+    PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
+    control_block, merge_method_label,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};

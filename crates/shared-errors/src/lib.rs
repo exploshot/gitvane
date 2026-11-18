@@ -419,7 +419,9 @@ pub enum Error {
     CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
     #[error("no gitvane daemon artifact is packaged for this build")]
     RemoteDaemonArtifactUnavailable,
-    #[error("the packaged gitvane daemon artifact for {target} is incompatible with this build")]
+    #[error(
+        "the gitvane daemon bundle packaged for {target} was rejected: it is missing, unreadable, writable by other users, or built for another version; reinstall GitVane or rebuild the package"
+    )]
     RemoteDaemonArtifactIncompatible {
         target: String,
         protocol_mismatch: Option<DaemonArtifactProtocolMismatch>,

@@ -165,7 +165,7 @@ fn cli_resources_follow_only_the_adjacent_linux_bundle() {
     std::fs::create_dir_all(&resources).expect("resources directory");
     assert_eq!(
         packaged_cli_resource_directory(&executable).expect("resource discovery"),
-        Some(executable.parent().expect("bin directory").join("../lib/GitVane"))
+        Some(resources.clone())
     );
     let appdir = directory.path().join("appdir");
     let app_resources = appdir.join("usr/lib/GitVane");
@@ -206,7 +206,7 @@ fn cli_and_gui_resources_do_not_fall_back_to_another_linux_installation() {
     std::fs::create_dir_all(&missing_resources).expect("current resources");
     assert_eq!(
         packaged_gui_resource_directory(&executable).expect("GUI resources present"),
-        Some(executable.parent().expect("relocated bin directory").join("../lib/GitVane"))
+        Some(missing_resources.clone())
     );
     assert_eq!(
         packaged_cli_resource_directory(&executable).expect("CLI resources present"),

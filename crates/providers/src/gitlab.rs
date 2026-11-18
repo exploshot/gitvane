@@ -7,7 +7,7 @@ use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::IssueDetails;
 use shared_types::provider::{
     ProviderCapability, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
-    ProviderIssue, ProviderIssueState,
+    ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
 };
 
 use crate::contract::{
@@ -86,6 +86,35 @@ const GITLAB_REVIEW_LOCK_SUBJECT: &str = "gitlab_review_submissions";
 type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
 type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
 static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
+
+const GITLAB_REBASE_MERGE_UNSUPPORTED: &str =
+    "GitLab applies the merge method from the project settings; a rebase merge cannot be requested";
+const GITLAB_NOT_A_DRAFT: &str = "the merge request is not a draft";
+const GITLAB_DRAFT_MARKER_UNSUPPORTED: &str =
+    "the merge request draft marker cannot be removed from its title";
+const GITLAB_NO_HEAD_PIPELINE: &str = "the merge request has no head pipeline to rerun";
+const GITLAB_REVIEWERS_INVALID: &str = "the reviewer list is empty or exceeds the reviewer limit";
+const GITLAB_REVIEWER_UNRESOLVED: &str =
+    "a requested reviewer does not match exactly one GitLab user";
+const GITLAB_LABEL_INVALID: &str = "a label name is empty, too long or contains a comma";
+const GITLAB_LABELS_EXCEED_LIMIT: &str = "the label list exceeds the label limit";
+const GITLAB_DRAFT_MARKERS: [&str; 3] = ["draft:", "[draft]", "(draft)"];
+const GITLAB_STATE_MERGED: &str = "merged";
+const GITLAB_STATE_CLOSED: &str = "closed";
+const GITLAB_STATE_OPENED: &str = "opened";
+const GITLAB_STATE_EVENT_CLOSE: &str = "close";
+const GITLAB_STATE_EVENT_REOPEN: &str = "reopen";
+const GITLAB_MERGE_SEGMENT: &str = "merge";
+const GITLAB_PIPELINES_SEGMENT: &str = "pipelines";
+const GITLAB_RETRY_SEGMENT: &str = "retry";
+const GITLAB_USERS_SEGMENT: &str = "users";
+const GITLAB_USERNAME_QUERY_KEY: &str = "username";
+const MAX_GITLAB_ACTION_REVIEWERS: usize = 100;
+const MAX_GITLAB_ACTION_LABELS: usize = 100;
+const MAX_GITLAB_LABEL_BYTES: usize = 255;
+const MAX_GITLAB_USERNAME_BYTES: usize = 255;
+const GITLAB_LABEL_SEPARATOR: &str = ",";
+const GITLAB_USERNAME_EXTRA_CHARS: [char; 3] = ['_', '-', '.'];
 
 const GUEST_ACCESS: u64 = 10;
 const REPORTER_ACCESS: u64 = 20;
@@ -1150,6 +1179,259 @@ impl GitlabAdapter {
         )
         .await
     }
+
+    // see NGG-2915
+    pub async fn pull_request_action(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        action: &ProviderPullRequestAction,
+    ) -> Result<WriteOutcome<()>> {
+        let PreparedAction { path, request, confirm } = self
+            .prepare_pull_request_action(repository, number, expected_head, action)
+            .await
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let segments = borrow_path(&path);
+        let outcome = match request {
+            ActionRequest::Put(payload) => self.client.put(&segments, payload).await?,
+            ActionRequest::PostEmpty => self.client.post_empty(&segments).await?,
+        };
+        map_write(outcome, confirm)
+    }
+
+    async fn prepare_pull_request_action(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        action: &ProviderPullRequestAction,
+    ) -> Result<PreparedAction> {
+        if matches!(
+            action,
+            ProviderPullRequestAction::Merge { method: ProviderMergeMethod::Rebase }
+        ) {
+            return Err(Error::Validation { reason: GITLAB_REBASE_MERGE_UNSUPPORTED.to_owned() });
+        }
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let current = self.client.get(&borrow_path(&path)).await?;
+        let change = parse_change_request(&current, self.scope().instance(), repository)?;
+        if change.number != number {
+            return Err(wire::rejected("merge request number"));
+        }
+        if change.head_oid != expected_head {
+            return Err(wire::rejected("review head changed"));
+        }
+        match action {
+            ProviderPullRequestAction::Merge { method } => {
+                path.push(GITLAB_MERGE_SEGMENT.into());
+                let payload = json!({
+                    "sha": expected_head,
+                    "squash": *method == ProviderMergeMethod::Squash,
+                });
+                Ok(put_action(path, payload, state_confirmation(GITLAB_STATE_MERGED)))
+            }
+            ProviderPullRequestAction::Close => Ok(put_action(
+                path,
+                json!({ "state_event": GITLAB_STATE_EVENT_CLOSE }),
+                state_confirmation(GITLAB_STATE_CLOSED),
+            )),
+            ProviderPullRequestAction::Reopen => Ok(put_action(
+                path,
+                json!({ "state_event": GITLAB_STATE_EVENT_REOPEN }),
+                state_confirmation(GITLAB_STATE_OPENED),
+            )),
+            ProviderPullRequestAction::MarkReady => mark_ready_action(path, &current),
+            ProviderPullRequestAction::RerunFailedChecks => {
+                self.rerun_checks_action(repository, &current, &expected_head)
+            }
+            ProviderPullRequestAction::RequestReviewers { reviewers } => {
+                self.request_reviewers_action(path, &current, reviewers).await
+            }
+            ProviderPullRequestAction::SetLabels { labels } => set_labels_action(path, labels),
+        }
+    }
+
+    fn rerun_checks_action(
+        &self,
+        repository: &RepositoryIdentity,
+        current: &Value,
+        expected_head: &str,
+    ) -> Result<PreparedAction> {
+        let pipeline = wire::optional_object(current, "head_pipeline")?
+            .ok_or_else(|| Error::Validation { reason: GITLAB_NO_HEAD_PIPELINE.to_owned() })?;
+        let id = positive_id(wire::count(pipeline, "id")?, "head pipeline id")?;
+        if wire::commit_oid_field(pipeline, "sha")? != expected_head {
+            return Err(wire::rejected("pipeline SHA"));
+        }
+        let mut path = self.repository_path(repository)?;
+        path.extend([GITLAB_PIPELINES_SEGMENT.into(), id.to_string(), GITLAB_RETRY_SEGMENT.into()]);
+        Ok(PreparedAction {
+            path,
+            request: ActionRequest::PostEmpty,
+            confirm: Box::new(move |value| {
+                if wire::count(value, "id")? == id {
+                    Ok(())
+                } else {
+                    Err(wire::rejected("pipeline id"))
+                }
+            }),
+        })
+    }
+
+    async fn request_reviewers_action(
+        &self,
+        path: Vec<String>,
+        current: &Value,
+        reviewers: &[String],
+    ) -> Result<PreparedAction> {
+        if reviewers.is_empty() || reviewers.len() > MAX_GITLAB_ACTION_REVIEWERS {
+            return Err(Error::Validation { reason: GITLAB_REVIEWERS_INVALID.to_owned() });
+        }
+        let mut ids = reviewer_ids(current)?;
+        for username in reviewers {
+            let id = self.resolve_reviewer_id(username).await?;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if ids.len() > MAX_GITLAB_ACTION_REVIEWERS {
+            return Err(Error::Validation { reason: GITLAB_REVIEWERS_INVALID.to_owned() });
+        }
+        let requested = ids.clone();
+        Ok(put_action(path, json!({ "reviewer_ids": ids }), move |value| {
+            let assigned = reviewer_ids(value)?;
+            if requested.iter().all(|id| assigned.contains(id)) {
+                Ok(())
+            } else {
+                Err(wire::rejected("reviewers"))
+            }
+        }))
+    }
+
+    async fn resolve_reviewer_id(&self, username: &str) -> Result<u64> {
+        if username.is_empty()
+            || username.len() > MAX_GITLAB_USERNAME_BYTES
+            || !username
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || GITLAB_USERNAME_EXTRA_CHARS.contains(&c))
+        {
+            return Err(Error::Validation { reason: GITLAB_REVIEWER_UNRESOLVED.to_owned() });
+        }
+        let found = self
+            .client
+            .get_with_query(
+                &[GITLAB_USERS_SEGMENT],
+                &[(GITLAB_USERNAME_QUERY_KEY, username.to_owned())],
+            )
+            .await?;
+        let [user] = wire::root_list(&found, "users")?.as_slice() else {
+            return Err(Error::Validation { reason: GITLAB_REVIEWER_UNRESOLVED.to_owned() });
+        };
+        if !wire::text(user, "username")?.eq_ignore_ascii_case(username) {
+            return Err(wire::rejected("reviewer username"));
+        }
+        positive_id(wire::count(user, "id")?, "reviewer id")
+    }
+}
+
+enum ActionRequest {
+    Put(Value),
+    PostEmpty,
+}
+
+type ActionConfirmation = Box<dyn FnOnce(&Value) -> Result<()> + Send>;
+
+struct PreparedAction {
+    path: Vec<String>,
+    request: ActionRequest,
+    confirm: ActionConfirmation,
+}
+
+fn put_action(
+    path: Vec<String>,
+    payload: Value,
+    confirm: impl FnOnce(&Value) -> Result<()> + Send + 'static,
+) -> PreparedAction {
+    PreparedAction { path, request: ActionRequest::Put(payload), confirm: Box::new(confirm) }
+}
+
+fn state_confirmation(expected: &'static str) -> impl FnOnce(&Value) -> Result<()> + Send {
+    move |value| {
+        if wire::text(value, "state")? == expected {
+            Ok(())
+        } else {
+            Err(wire::rejected("merge request state"))
+        }
+    }
+}
+
+fn positive_id(id: u64, field: &str) -> Result<u64> {
+    if id == 0 {
+        return Err(wire::rejected(field));
+    }
+    Ok(id)
+}
+
+fn reviewer_ids(value: &Value) -> Result<Vec<u64>> {
+    wire::list(value, "reviewers")?
+        .iter()
+        .map(|reviewer| positive_id(wire::count(reviewer, "id")?, "reviewer id"))
+        .collect()
+}
+
+fn strip_draft_marker(title: &str) -> Option<&str> {
+    let lowered = title.to_ascii_lowercase();
+    GITLAB_DRAFT_MARKERS
+        .iter()
+        .find(|marker| lowered.starts_with(**marker))
+        .and_then(|marker| title.get(marker.len()..))
+        .map(str::trim_start)
+        .filter(|stripped| !stripped.is_empty())
+}
+
+fn mark_ready_action(path: Vec<String>, current: &Value) -> Result<PreparedAction> {
+    if !wire::flag(current, "draft")? {
+        return Err(Error::Validation { reason: GITLAB_NOT_A_DRAFT.to_owned() });
+    }
+    let title = wire::text(current, "title")?;
+    let stripped = strip_draft_marker(&title)
+        .ok_or_else(|| Error::Validation { reason: GITLAB_DRAFT_MARKER_UNSUPPORTED.to_owned() })?;
+    Ok(put_action(path, json!({ "title": stripped }), |value| {
+        if wire::flag(value, "draft")? { Err(wire::rejected("draft")) } else { Ok(()) }
+    }))
+}
+
+fn label_names(value: &Value) -> Result<Vec<String>> {
+    wire::list(value, "labels")?
+        .iter()
+        .map(|label| label.as_str().map(str::to_owned).ok_or_else(|| wire::rejected("labels")))
+        .collect()
+}
+
+fn set_labels_action(path: Vec<String>, labels: &[String]) -> Result<PreparedAction> {
+    if labels.len() > MAX_GITLAB_ACTION_LABELS {
+        return Err(Error::Validation { reason: GITLAB_LABELS_EXCEED_LIMIT.to_owned() });
+    }
+    let mut names = labels
+        .iter()
+        .map(|label| {
+            if label.len() > MAX_GITLAB_LABEL_BYTES || label.contains(GITLAB_LABEL_SEPARATOR) {
+                return Err(Error::Validation { reason: GITLAB_LABEL_INVALID.to_owned() });
+            }
+            wire::bounded_text(label, "label")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    names.sort_unstable();
+    names.dedup();
+    let payload = json!({ "labels": names.join(GITLAB_LABEL_SEPARATOR) });
+    Ok(put_action(path, payload, move |value| {
+        let mut assigned = label_names(value)?;
+        assigned.sort_unstable();
+        if assigned == names { Ok(()) } else { Err(wire::rejected("labels")) }
+    }))
 }
 
 pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<RepositorySummary> {

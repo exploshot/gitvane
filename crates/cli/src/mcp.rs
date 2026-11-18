@@ -120,6 +120,14 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "review.analysis.start",
     "pr.browse",
     "pr.start",
+    "pr.merge",
+    "pr.close",
+    "pr.reopen",
+    "pr.ready",
+    "pr.rerun-checks",
+    "pr.request-reviewers",
+    "pr.labels",
+    "pr.checkout",
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];

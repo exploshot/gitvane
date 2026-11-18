@@ -16,6 +16,7 @@ use shared_types::{CiInsights, PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl};
 use super::ci_insights::CiInsightsBody;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::provider_review::{ReviewLookup, ReviewTarget};
+use super::pull_request_actions::PullRequestBarState;
 use super::pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, preview_targets};
 use super::pull_requests::{
     PillView, PullRequestBarAction, PullRequestRowView, author_text, ci_pill, decision_pill,
@@ -331,7 +332,7 @@ pub struct RepositoryPullRequestsModel {
     resync: bool,
     selected: Option<u64>,
     ci: Option<CiInsightsBody>,
-    overflow_open: bool,
+    bar: PullRequestBarState,
     local_form: LocalPullRequestForm,
     preview: PreviewModel,
     filter: PullRequestFilter,
@@ -388,15 +389,15 @@ impl RepositoryPullRequestsModel {
     pub fn deselect(&mut self) {
         self.selected = None;
         self.ci = None;
-        self.overflow_open = false;
+        self.bar.reset();
     }
 
-    pub fn overflow_open(&self) -> bool {
-        self.overflow_open
+    pub fn bar(&self) -> &PullRequestBarState {
+        &self.bar
     }
 
-    pub fn set_overflow(&mut self, open: bool) {
-        self.overflow_open = open;
+    pub fn bar_mut(&mut self) -> &mut PullRequestBarState {
+        &mut self.bar
     }
 
     pub fn preview(&self) -> &PreviewModel {
@@ -684,7 +685,7 @@ impl RepositoryPullRequestsModel {
     pub fn select(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {
         let repository = self.repository.clone()?;
         self.selected = Some(number);
-        self.overflow_open = false;
+        self.bar.reset();
         self.ci = Some(CiInsightsBody::Loading);
         Some((repository, number))
     }

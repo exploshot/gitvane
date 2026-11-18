@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use gitvane_core::cli_provider::LinkedAccount;
 use gitvane_core::inbox_filters::{
     delete_saved_pr_inbox_filter_impl, list_saved_pr_inbox_filters_impl,
@@ -22,6 +22,7 @@ use providers::oauth::secret::OsOAuthCredentialStore;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::provider::{ProviderMergeMethod, ProviderPullRequestAction};
 use shared_types::pull_request_inbox::{
     PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter, PrInboxListRequest, SavedPrInboxFilterInput,
 };
@@ -33,6 +34,10 @@ use workspace_runtime::repository_scope::{
 };
 
 use crate::GlobalArgs;
+use crate::commands::pr_action::{
+    self, CLOSE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs, PullRequestWriteArgs,
+    READY_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES,
+};
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -125,6 +130,52 @@ pub enum PrCommand {
         remote_ref_name: String,
         #[arg(long, value_parser = crate::parse_text, help = "Commit expected at the remote ref")]
         expected_oid: String,
+    },
+    #[command(about = "Merge a pull request after a preview and confirmation")]
+    Merge {
+        #[arg(long, value_enum, help = "Merge method")]
+        method: MergeMethodArg,
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Close a pull request after a preview and confirmation")]
+    Close {
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Reopen a pull request after a preview and confirmation")]
+    Reopen {
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Mark a draft pull request ready after a preview and confirmation")]
+    Ready {
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Rerun failed checks after a preview and confirmation")]
+    RerunChecks {
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Request reviewers after a preview and confirmation")]
+    RequestReviewers {
+        #[arg(long = "reviewer", required = true, value_parser = crate::parse_text, help = "Reviewer login")]
+        reviewers: Vec<String>,
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Replace pull request labels after a preview and confirmation")]
+    Labels {
+        #[arg(long = "label", value_parser = crate::parse_text, help = "Label name; none clears all labels")]
+        labels: Vec<String>,
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(about = "Check out a pull request head as a local branch")]
+    Checkout {
+        #[command(flatten)]
+        args: PullRequestCheckoutArgs,
     },
     #[command(about = "Open the pull request start page in the system browser")]
     Start {
@@ -299,6 +350,23 @@ pub enum LinkCommand {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MergeMethodArg {
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl From<MergeMethodArg> for ProviderMergeMethod {
+    fn from(method: MergeMethodArg) -> Self {
+        match method {
+            MergeMethodArg::Merge => Self::Merge,
+            MergeMethodArg::Squash => Self::Squash,
+            MergeMethodArg::Rebase => Self::Rebase,
+        }
+    }
+}
+
 impl PrCommand {
     pub fn detached(&self) -> bool {
         matches!(
@@ -368,11 +436,11 @@ fn parse_query(query: &str) -> Result<PrQuery, Error> {
     Ok(query)
 }
 
-fn sql_store() -> Result<Arc<store::SqlStore>, Failure> {
+pub(crate) fn sql_store() -> Result<Arc<store::SqlStore>, Failure> {
     Ok(Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?))
 }
 
-fn provider_service(
+pub(crate) fn provider_service(
     sql: &Arc<store::SqlStore>,
 ) -> Result<gitvane_core::provider_service::ProviderService, Failure> {
     Ok(gitvane_core::provider_service::ProviderService::new(Arc::clone(sql), Arc::clone(sql))?)
@@ -807,6 +875,53 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             Output::new(SYNC_COMMAND, &result, text)
         }
         PrCommand::Link { command } => run_link(command, local, &sql).await,
+        PrCommand::Merge { method, write } => {
+            let action = ProviderPullRequestAction::Merge { method: method.into() };
+            pr_action::run_action(local, &sql, write, action, MERGE_NAMES).await
+        }
+        PrCommand::Close { write } => {
+            pr_action::run_action(local, &sql, write, ProviderPullRequestAction::Close, CLOSE_NAMES)
+                .await
+        }
+        PrCommand::Reopen { write } => {
+            pr_action::run_action(
+                local,
+                &sql,
+                write,
+                ProviderPullRequestAction::Reopen,
+                REOPEN_NAMES,
+            )
+            .await
+        }
+        PrCommand::Ready { write } => {
+            pr_action::run_action(
+                local,
+                &sql,
+                write,
+                ProviderPullRequestAction::MarkReady,
+                READY_NAMES,
+            )
+            .await
+        }
+        PrCommand::RerunChecks { write } => {
+            pr_action::run_action(
+                local,
+                &sql,
+                write,
+                ProviderPullRequestAction::RerunFailedChecks,
+                RERUN_CHECKS_NAMES,
+            )
+            .await
+        }
+        PrCommand::RequestReviewers { reviewers, write } => {
+            let action = ProviderPullRequestAction::RequestReviewers { reviewers };
+            pr_action::run_action(local, &sql, write, action, REQUEST_REVIEWERS_NAMES).await
+        }
+        PrCommand::Labels { labels, write } => {
+            let action = ProviderPullRequestAction::SetLabels { labels };
+            pr_action::run_action(local, &sql, write, action, LABELS_NAMES).await
+        }
+        PrCommand::Checkout { args } => pr_action::run_checkout(target, local, &sql, args).await,
         PrCommand::StartCheck { remote_ref_name, expected_oid } => {
             let service = provider_service(&sql)?;
             service.restore().await?;

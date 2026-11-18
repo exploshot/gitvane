@@ -11,11 +11,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_MORE_ID, REPO_PR_OPEN_BROWSER_ID, REPO_PR_OPEN_REVIEW_ID, REPO_PR_VERDICT_PREFIX,
-    choice_id, verdict_id,
+    REPO_PR_ACTION_PREFIX, REPO_PR_MERGE_METHODS_ID, REPO_PR_MORE_ID, REPO_PR_OPEN_BROWSER_ID,
+    REPO_PR_OPEN_REVIEW_ID, REPO_PR_VERDICT_PREFIX, choice_id, verdict_id,
 };
 use crate::model::{
-    PullRequestBarAction, PullRequestRowView, ReviewTarget, ReviewVerdict, verdict_block,
+    MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
+    PullRequestRowView, ReviewTarget, ReviewVerdict, control_block, merge_method_label,
+    verdict_block,
 };
 use crate::theme;
 
@@ -89,9 +91,61 @@ fn overflow_menu<A: Clone + 'static>(
     })
 }
 
+fn merge_methods_menu<A: Clone + 'static>(
+    view: &PullRequestBarView,
+    wrap: fn(PullRequestBarAction) -> A,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    let panel = view.merge_menu_open.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .children(MERGE_METHODS.into_iter().enumerate().map(|(index, method)| {
+                menu_row(
+                    choice_id(REPO_PR_MERGE_METHODS_ID, index),
+                    merge_method_label(method),
+                    true,
+                    false,
+                    action_click(on_action, wrap(PullRequestBarAction::Merge(method))),
+                )
+            }))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_action);
+    let trigger = chevron_action(
+        REPO_PR_MERGE_METHODS_ID,
+        copy::PR_ACTION_MERGE_METHODS,
+        (IconName::ChevronDown, IconSize::Chip, false),
+        true,
+        action_click(on_action, wrap(PullRequestBarAction::SetMergeMenu(!view.merge_menu_open))),
+    )
+    .debug_selector(|| REPO_PR_MERGE_METHODS_ID.to_owned());
+    dropdown_host(trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
+        dismiss(wrap(PullRequestBarAction::SetMergeMenu(false)), cx)
+    })
+}
+
+fn control_button<A: Clone + 'static>(
+    control: PullRequestControl,
+    blocked: Option<&'static str>,
+    wrap: fn(PullRequestBarAction) -> A,
+    on_action: &ActionHandler<A>,
+) -> impl IntoElement {
+    let id = verdict_id(REPO_PR_ACTION_PREFIX, control.slug());
+    let selector = id.to_string();
+    compact_button(
+        id,
+        control.label(),
+        blocked.is_none(),
+        action_click(on_action, wrap(control.bar_action())),
+    )
+    .debug_selector(move || selector.clone())
+    .when_some(blocked, |button, reason| button.tooltip(text_tooltip(reason)))
+}
+
 pub fn pull_request_action_bar<A: Clone + 'static>(
     row: &PullRequestRowView,
-    overflow_open: bool,
+    view: &PullRequestBarView,
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
@@ -100,19 +154,49 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         verdict,
         blocked: verdict_block(verdict, row.is_open(), None),
     });
+    let merge_block = control_block(PullRequestControl::Merge, row, view);
+    let mergeable = PullRequestControl::Merge.applies_to(row) && merge_block.is_none();
+    let open_review_click =
+        action_click(on_action, wrap(PullRequestBarAction::OpenReview(target.clone())));
+    let open_review = (if mergeable {
+        compact_button(REPO_PR_OPEN_REVIEW_ID, copy::REPO_PR_OPEN_REVIEW, true, open_review_click)
+    } else {
+        primary_button(REPO_PR_OPEN_REVIEW_ID, copy::REPO_PR_OPEN_REVIEW, true, open_review_click)
+    })
+    .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned());
+    let merge = mergeable.then(|| {
+        let id = verdict_id(REPO_PR_ACTION_PREFIX, PullRequestControl::Merge.slug());
+        let selector = id.to_string();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                primary_button(
+                    id,
+                    PullRequestControl::Merge.label(),
+                    true,
+                    action_click(on_action, wrap(PullRequestControl::Merge.bar_action())),
+                )
+                .debug_selector(move || selector.clone()),
+            )
+            .child(merge_methods_menu(view, wrap, on_action))
+    });
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_2()
-        .child(
-            primary_button(
-                REPO_PR_OPEN_REVIEW_ID,
-                copy::REPO_PR_OPEN_REVIEW,
-                true,
-                action_click(on_action, wrap(PullRequestBarAction::OpenReview(target.clone()))),
-            )
-            .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned()),
+        .children(merge)
+        .child(open_review)
+        .children(
+            PullRequestControl::ALL
+                .into_iter()
+                .filter(|control| control.applies_to(row))
+                .filter(|control| !(mergeable && *control == PullRequestControl::Merge))
+                .map(|control| {
+                    control_button(control, control_block(control, row, view), wrap, on_action)
+                }),
         )
         .child(
             compact_button(
@@ -129,5 +213,5 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
                 wrap(PullRequestBarAction::OpenReview(target.clone().with_verdict(verdict))),
             ))
         }))
-        .child(overflow_menu(row, overflow_open, wrap, on_action))
+        .child(overflow_menu(row, view.overflow_open, wrap, on_action))
 }

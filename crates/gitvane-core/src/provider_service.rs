@@ -30,8 +30,8 @@ use crate::provider_accounts::persist_pat_profile_with_credential;
 use crate::provider_adapter::{
     Adapter, AdapterCredential, ProviderTransportFactory, RestoredAdapter, ReviewPresence,
     ReviewSubmission, SessionDependencies, SystemProviderTransportFactory, account_registration,
-    reconcile_review, restore_adapter_with_transport, review_permitted, scope_identity,
-    server_clock_seconds, submit_review,
+    pull_request_action, reconcile_review, restore_adapter_with_transport, review_permitted,
+    scope_identity, server_clock_seconds, submit_review,
 };
 use crate::provider_commands::{
     self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture, profile_scope,
@@ -1354,6 +1354,25 @@ pub async fn submit_review_to_provider(
     submit_review(&connection.adapter, connection.can_review(), &repository, submission).await
 }
 
+pub async fn pull_request_action_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    number: u64,
+    expected_head: &str,
+    action: &ProviderPullRequestAction,
+) -> Result<ProviderPullRequestActionReceipt, Error> {
+    let connection = state.connection(&repository.connection_id).await?;
+    pull_request_action(
+        &connection.adapter,
+        connection.can_review(),
+        &repository,
+        number,
+        expected_head,
+        action,
+    )
+    .await
+}
+
 pub async fn reconcile_review_with_provider(
     state: &ProviderService,
     repository: ProviderRepository,
@@ -1444,6 +1463,18 @@ impl ProviderCommandSource for ProviderService {
                 comments: Vec::new(),
             },
         ))
+    }
+
+    fn pull_request_action(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        expected_head: String,
+        action: ProviderPullRequestAction,
+    ) -> ProviderFuture<'_, ProviderPullRequestActionReceipt> {
+        Box::pin(async move {
+            pull_request_action_on_provider(self, repository, number, &expected_head, &action).await
+        })
     }
 }
 

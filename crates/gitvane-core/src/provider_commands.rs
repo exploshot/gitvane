@@ -143,6 +143,13 @@ pub trait ProviderCommandSource: Send + Sync {
         verdict: domain::ReviewVerdict,
         body: String,
     ) -> ProviderFuture<'_, ProviderReviewReceipt>;
+    fn pull_request_action(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        expected_head: String,
+        action: ProviderPullRequestAction,
+    ) -> ProviderFuture<'_, ProviderPullRequestActionReceipt>;
 }
 
 pub trait ProviderIssueListSource: Send + Sync {
@@ -1041,6 +1048,16 @@ pub async fn submit_provider_review_impl(
     let (_, repository) = resolve_current_provider_repository(source, &request.repository).await?;
     source
         .submit_review(repository, request.number, request.expected_head, verdict, request.body)
+        .await
+}
+
+pub async fn run_provider_pull_request_action_impl(
+    source: &impl ProviderCommandSource,
+    request: ProviderPullRequestActionRequest,
+) -> Result<ProviderPullRequestActionReceipt, Error> {
+    let (_, repository) = resolve_current_provider_repository(source, &request.repository).await?;
+    source
+        .pull_request_action(repository, request.number, request.expected_head, request.action)
         .await
 }
 

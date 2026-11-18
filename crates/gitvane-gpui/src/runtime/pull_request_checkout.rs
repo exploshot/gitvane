@@ -1,0 +1,116 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use providers::git_config_credentials::GitConfigCredentials;
+use shared_errors::{Error, Result};
+use shared_types::provider::ProviderKind;
+use shared_types::{
+    BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
+    RefKind,
+};
+use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::pull_request_checkout::{
+    PullRequestCheckoutHost, PullRequestCheckoutInput, plan_pull_request_checkout,
+    run_pull_request_checkout,
+};
+use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::transport::TransportOperation;
+
+use crate::copy;
+use crate::model::{PullRequestCheckoutTarget, default_remote_name};
+
+struct SessionCheckoutHost {
+    session: Arc<DashboardSession>,
+    path: PathBuf,
+}
+
+impl PullRequestCheckoutHost for SessionCheckoutHost {
+    type Failure = Error;
+
+    async fn fetch(&self, request: FetchRequest) -> Result<FetchOutcome> {
+        let settlement = self
+            .session
+            .transport(
+                self.path.clone(),
+                TransportOperation::Fetch { request },
+                Arc::new(GitConfigCredentials),
+                None,
+            )
+            .await;
+        settlement.result?.into_fetch_remote()
+    }
+
+    async fn resolve(&self, revision: String) -> Result<String> {
+        self.session
+            .read(self.path.clone(), ReadOperation::ResolveRevision { revision })
+            .await?
+            .into_resolve_revision()
+    }
+
+    async fn local_branch_tip(&self, branch_name: String) -> Result<Option<String>> {
+        let branches = self
+            .session
+            .read(self.path.clone(), ReadOperation::Branches {})
+            .await?
+            .into_branches()?;
+        Ok(branches
+            .into_iter()
+            .find(|branch| {
+                matches!(branch.kind, RefKind::LocalBranch) && branch.name == branch_name
+            })
+            .map(|branch| branch.target_sha))
+    }
+
+    async fn create_branch(&self, request: BranchCreateRequest) -> Result<()> {
+        self.session
+            .mutate(self.path.clone(), MutationOperation::CreateBranch { request })
+            .await?
+            .into_create_branch()
+    }
+
+    async fn checkout(&self, request: CheckoutRequest) -> Result<()> {
+        let outcome = self
+            .session
+            .mutate(self.path.clone(), MutationOperation::Checkout { request })
+            .await?
+            .into_checkout_branch()?;
+        match outcome.refusal_reason {
+            None => Ok(()),
+            Some(CheckoutRefusalReason::DirtyWorktree) => {
+                Err(Error::Validation { reason: copy::PR_CHECKOUT_DIRTY.to_owned() })
+            }
+        }
+    }
+}
+
+pub(super) async fn check_out_pull_request(
+    session: Arc<DashboardSession>,
+    path: PathBuf,
+    target: PullRequestCheckoutTarget,
+) -> Result<()> {
+    let provider = provider_kind(&session, &target.connection_id).await?;
+    let remotes =
+        session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
+    let remote_name = default_remote_name(&remotes, None)
+        .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_REMOTE.to_owned() })?
+        .to_owned();
+    let plan = plan_pull_request_checkout(PullRequestCheckoutInput {
+        provider,
+        remote_name,
+        number: target.number,
+        head_branch: target.head_branch,
+        expected_head: target.expected_head,
+    })?;
+    run_pull_request_checkout(&SessionCheckoutHost { session, path }, &plan).await
+}
+
+async fn provider_kind(session: &DashboardSession, connection_id: &str) -> Result<ProviderKind> {
+    session
+        .provider_accounts()
+        .await?
+        .into_iter()
+        .find(|account| account.connection_id == connection_id)
+        .map(|account| account.kind)
+        .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_ACCOUNT.to_owned() })
+}

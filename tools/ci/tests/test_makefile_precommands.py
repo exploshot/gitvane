@@ -11,17 +11,17 @@ ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z_0-9]*=')
 MAKE_ASSIGNMENT = re.compile(
     r'^(?:(?:override|export) )?([A-Za-z_][A-Za-z_0-9]*)\s*(?::=|\?=|\+=|=)\s*(.*)$')
 KNOWN_SITES = (
-    (138, 'build-cli', 'xcrun'),
-    (184, 'capture-ipc-bindings-contract', 'git'),
-    (346, 'make-variable', 'python3'),
-    (365, 'guest-image-dev-publish', 'python3'),
-    (368, 'guest-image-dev-install', 'python3'),
-    (506, 'build-daemon', 'xcrun'),
-    (567, 'microvm-measurement-macos-testbin', 'xcrun'),
-    (664, 'TAURI_MACOS_SCRIPT', 'xcrun'),
-    (666, 'TAURI_MACOS_SCRIPT', 'git'),
-    (716, 'tauri-bundle', 'xcrun'),
-    (793, 'GPUI_MACOS_PREPARE', 'xcrun'),
+    (147, 'build-cli', 'xcrun'),
+    (194, 'capture-ipc-bindings-contract', 'git'),
+    (362, 'make-variable', 'python3'),
+    (382, 'guest-image-dev-publish', 'python3'),
+    (385, 'guest-image-dev-install', 'python3'),
+    (541, 'build-daemon', 'xcrun'),
+    (602, 'microvm-measurement-macos-testbin', 'xcrun'),
+    (699, 'TAURI_MACOS_SCRIPT', 'xcrun'),
+    (701, 'TAURI_MACOS_SCRIPT', 'git'),
+    (754, 'tauri-bundle', 'xcrun'),
+    (800, 'GPUI_MACOS_PREPARE', 'xcrun'),
 )
 BUILTINS = {
     ':', '.', '[', 'break', 'cd', 'command', 'continue', 'echo', 'eval',

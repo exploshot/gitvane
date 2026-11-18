@@ -54,12 +54,8 @@ pub const FLOW_DETAIL_ENTRY_NODE: &str = "Entry node";
 pub const FLOW_DETAIL_MAX_PARALLEL: &str = "Max parallel agents";
 pub const FLOW_DETAIL_MAX_STEPS: &str = "Max steps";
 pub const FLOW_DETAIL_ISOLATION: &str = "Isolation";
-pub const FLOW_DETAIL_ROLE: &str = "Role";
-pub const FLOW_DETAIL_RUNNER: &str = "Runner";
 pub const FLOW_DETAIL_CONCURRENCY: &str = "Concurrency";
 pub const FLOW_DETAIL_ATTEMPTS: &str = "Max attempts";
-pub const FLOW_DETAIL_KIND: &str = "Kind";
-pub const FLOW_DETAIL_NEXT: &str = "Next";
 pub const FLOW_COLUMN_STATUS: &str = "Status";
 pub const FLOW_COLUMN_RUN: &str = "Run";
 pub const FLOW_COLUMN_STARTED: &str = "Started";
@@ -67,7 +63,6 @@ pub const FLOW_COLUMN_DURATION: &str = "Duration";
 pub const FLOW_COLUMN_STEP: &str = "Current step";
 pub const FLOW_COLUMN_PACKAGE: &str = "Package";
 pub const FLOW_EDGE_ARROW: &str = " → ";
-pub const FLOW_LIST_SEPARATOR: &str = ", ";
 pub const FLOW_KIND_PACKAGE_RECEIVED: &str = "Package";
 pub const FLOW_KIND_PLAN: &str = "Plan";
 pub const FLOW_KIND_RUN: &str = "Agents";
@@ -176,6 +171,10 @@ pub fn flow_outcome_label(outcome: &str) -> String {
 
 pub fn flow_headline(steps: usize, max_parallel: u32) -> String {
     format!("{steps} steps · up to {max_parallel} parallel agents")
+}
+
+pub fn flow_unsaved_blocks(name: &str) -> String {
+    format!("Save or discard the changes to {name} before switching flows")
 }
 
 pub fn flow_edge(outcome: &str, target: &str) -> String {

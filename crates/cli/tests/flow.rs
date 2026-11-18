@@ -554,6 +554,9 @@ fn flow_mutations_match_gui_flow_actions() {
         .output()
         .expect("reject unknown outcome");
     assert!(!refused.status.success());
+    let reply: serde_json::Value =
+        serde_json::from_slice(&refused.stdout).expect("unknown outcome failure");
+    assert_eq!(reply["code"], "flow_unknown_outcome");
 }
 
 #[test]

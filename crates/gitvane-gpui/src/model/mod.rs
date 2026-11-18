@@ -179,7 +179,9 @@ pub use file_tree::DetailRow;
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, port_rect, step_node,
 };
-pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
+pub use flow_edits::{
+    FLOW_NODE_KINDS, FlowStepper, HALF, StepperState, flow_kind_label, stepper_state,
+};
 pub use flow_library::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label, flow_state_name,
     flow_version_label,
@@ -192,8 +194,8 @@ pub use flow_runs::{
     run_started_label,
 };
 pub use flow_workspace::{
-    FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, flow_detail_rows, step_cards,
-    step_detail_rows,
+    FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
+    step_cards,
 };
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{

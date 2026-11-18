@@ -60,7 +60,8 @@ pub fn flow_header(
     model: &FlowLibraryModel,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
-    let run_enabled = model.record().is_some_and(|record| !record.versions.is_empty());
+    let run_enabled =
+        !model.dirty() && model.record().is_some_and(|record| !record.versions.is_empty());
     let tone = if summary.archived { BadgeTone::Neutral } else { BadgeTone::Success };
     let description = model.working().map(|definition| {
         muted_text(copy::flow_headline(

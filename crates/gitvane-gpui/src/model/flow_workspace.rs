@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
-use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowPackage, FlowRecord};
+use shared_types::flow::{
+    FlowDefinition, FlowEdge, FlowNode, FlowNodeType, FlowPackage, FlowRecord,
+};
 
 use super::flow_edits::flow_kind_label;
 use crate::copy;
@@ -195,27 +197,10 @@ pub struct StepCard {
     pub kind: &'static str,
     pub role: Option<String>,
     pub runner: Option<String>,
-    pub workspace: Option<String>,
-    pub concurrency: Option<u32>,
-    pub attempts: Option<u32>,
-    pub condition: Option<String>,
 }
 
-fn condition(definition: &FlowDefinition, node: &FlowNode) -> Option<String> {
-    let edges: Vec<String> = definition
-        .edges
-        .iter()
-        .filter(|edge| edge.from == node.id)
-        .map(|edge| {
-            let target = definition
-                .nodes
-                .iter()
-                .find(|candidate| candidate.id == edge.to)
-                .map_or(edge.to.as_str(), |candidate| candidate.label.as_str());
-            copy::flow_edge(&edge.outcome, target)
-        })
-        .collect();
-    (!edges.is_empty()).then(|| edges.join(copy::FLOW_LIST_SEPARATOR))
+pub fn edge_target<'a>(definition: &'a FlowDefinition, edge: &FlowEdge) -> Option<&'a FlowNode> {
+    definition.nodes.iter().find(|candidate| candidate.id == edge.to)
 }
 
 pub fn step_cards(definition: &FlowDefinition) -> Vec<StepCard> {
@@ -230,29 +215,6 @@ pub fn step_cards(definition: &FlowDefinition) -> Vec<StepCard> {
             kind: flow_kind_label(node.kind),
             role: node.settings.role.clone(),
             runner: node.settings.provider.clone(),
-            workspace: node.settings.workspace.clone(),
-            concurrency: node.settings.concurrency,
-            attempts: node.settings.max_attempts,
-            condition: condition(definition, node),
         })
         .collect()
-}
-
-pub fn step_detail_rows(card: &StepCard) -> Vec<FlowDetailRow> {
-    let optional = [
-        (copy::FLOW_DETAIL_ROLE, card.role.clone()),
-        (copy::FLOW_DETAIL_RUNNER, card.runner.clone()),
-        (copy::FLOW_DETAIL_ISOLATION, card.workspace.clone()),
-        (copy::FLOW_DETAIL_CONCURRENCY, card.concurrency.map(|value| value.to_string())),
-        (copy::FLOW_DETAIL_ATTEMPTS, card.attempts.map(|value| value.to_string())),
-        (copy::FLOW_DETAIL_NEXT, card.condition.clone()),
-    ];
-    let mut rows =
-        vec![FlowDetailRow { label: copy::FLOW_DETAIL_KIND, value: card.kind.to_owned() }];
-    rows.extend(
-        optional
-            .into_iter()
-            .filter_map(|(label, value)| value.map(|value| FlowDetailRow { label, value })),
-    );
-    rows
 }

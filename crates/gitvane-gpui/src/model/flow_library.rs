@@ -68,6 +68,12 @@ pub enum FlowAction {
     Disconnect { from: String, outcome: String },
 }
 
+impl FlowAction {
+    pub fn replaces_selection(&self) -> bool {
+        matches!(self, Self::Open(_) | Self::Create | Self::SubmitImport | Self::Duplicate(_))
+    }
+}
+
 pub struct FlowListing {
     pub opened: Option<String>,
     pub summaries: Vec<FlowSummary>,
@@ -191,6 +197,15 @@ impl FlowLibraryModel {
         self.panes.toggle_section(section);
     }
 
+    pub fn step_slot(&self) -> Option<usize> {
+        let id = self.step.as_deref()?;
+        self.working()?.nodes.iter().position(|node| node.id == id)
+    }
+
+    pub fn node_id(&self, slot: usize) -> Option<String> {
+        self.working()?.nodes.get(slot).map(|node| node.id.clone())
+    }
+
     pub fn step(&self) -> Option<&str> {
         self.step.as_deref()
     }
@@ -220,6 +235,10 @@ impl FlowLibraryModel {
 
     pub fn working(&self) -> Option<&FlowDefinition> {
         self.draft.as_ref().or_else(|| self.record().map(|record| &record.draft))
+    }
+
+    pub fn unsaved_name(&self) -> Option<&str> {
+        self.draft.as_ref().map(|draft| draft.name.as_str())
     }
 
     pub fn dirty(&self) -> bool {

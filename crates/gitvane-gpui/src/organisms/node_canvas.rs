@@ -393,8 +393,8 @@ pub fn canvas_layers(
         .child(fit_control(on_action))
 }
 
-pub fn wire_layer(wire: (Point2, Point2), bounds: &CanvasBounds) -> Div {
-    div().absolute().size_full().child(edge_layer(vec![wire], Vec::new(), bounds))
+pub fn wire_layer(wire: (Point2, Point2)) -> Div {
+    div().absolute().size_full().child(edge_layer(vec![wire], Vec::new()))
 }
 
 fn card_skeleton() -> Div {

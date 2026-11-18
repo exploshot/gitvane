@@ -11,7 +11,7 @@ use crate::element_ids::{
 use crate::model::{
     FlowAction, FlowDetailRow, FlowLibraryModel, FlowTab, execution_detail_rows,
     execution_output_lines, execution_state_label, execution_step_rows, execution_tone,
-    flow_detail_rows, step_cards, step_detail_rows,
+    flow_detail_rows,
 };
 use crate::molecules::inspector_field_row;
 use crate::organisms::{flow_limits_inspector, flow_step_inspector, side_panel};
@@ -95,17 +95,7 @@ fn subject(
             let (title, body) = match node {
                 Some(node) => (
                     copy::FLOW_PANEL_STEP_TITLE,
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(flow_step_inspector(model, definition, node, on_action))
-                        .children(
-                            step_cards(definition)
-                                .into_iter()
-                                .find(|card| card.id == node.id)
-                                .map(|card| field_rows(step_detail_rows(&card))),
-                        ),
+                    flow_step_inspector(model, definition, node, on_action),
                 ),
                 None => (
                     copy::FLOW_PANEL_FLOW_TITLE,

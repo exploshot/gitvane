@@ -11,9 +11,10 @@ use super::node_canvas::Point2;
 use crate::copy;
 use crate::theme;
 
-const HALF: f32 = 0.5;
+pub const HALF: f32 = 0.5;
 const MAX_STEPS_INCREMENT: u32 = 10;
 const MIN_STEPPER_VALUE: u32 = 1;
+const FIRST_PROVIDER: usize = 0;
 
 pub const FLOW_NODE_KINDS: [FlowNodeType; 9] = [
     FlowNodeType::PackageReceived,
@@ -54,6 +55,10 @@ pub struct StepperState {
     pub value: u32,
     pub can_decrease: bool,
     pub can_increase: bool,
+}
+
+fn rejected_settings() -> Error {
+    Error::Flow { reason: FlowRejection::Settings }
 }
 
 fn unknown_node() -> Error {
@@ -119,19 +124,24 @@ pub fn connect_slots(
 
 pub fn set_role(definition: &mut FlowDefinition, id: &str, role: &str) -> Result<()> {
     let mut settings = node(definition, id)?.settings.clone();
-    settings.role = (!role.trim().is_empty()).then(|| role.to_owned());
+    settings.role = Some(role.to_owned());
     flow_edit::set_settings(definition, id, settings)
 }
 
 pub fn cycle_provider(definition: &mut FlowDefinition, id: &str) -> Result<()> {
     let mut settings = node(definition, id)?.settings.clone();
-    let index = settings
-        .provider
-        .as_deref()
-        .and_then(|current| SUPPORTED_PROVIDERS.iter().position(|provider| *provider == current))
-        .map_or(0, |index| (index + 1) % SUPPORTED_PROVIDERS.len());
+    let next = match settings.provider.as_deref() {
+        None => FIRST_PROVIDER,
+        Some(current) => {
+            SUPPORTED_PROVIDERS
+                .iter()
+                .position(|provider| *provider == current)
+                .ok_or_else(rejected_settings)?
+                + 1
+        }
+    };
     let provider =
-        SUPPORTED_PROVIDERS.get(index).ok_or(Error::Flow { reason: FlowRejection::Settings })?;
+        SUPPORTED_PROVIDERS.get(next % SUPPORTED_PROVIDERS.len()).ok_or_else(rejected_settings)?;
     settings.provider = Some((*provider).to_owned());
     flow_edit::set_settings(definition, id, settings)
 }

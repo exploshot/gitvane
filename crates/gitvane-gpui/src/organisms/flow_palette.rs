@@ -9,7 +9,7 @@ use crate::theme;
 
 const ADD_ACTION: &str = "add";
 
-pub fn flow_palette(enabled: bool, on_action: &ActionHandler<FlowAction>) -> Div {
+pub fn flow_palette(on_action: &ActionHandler<FlowAction>) -> Div {
     div()
         .debug_selector(|| FLOW_PALETTE_SELECTOR.to_owned())
         .flex()
@@ -24,7 +24,7 @@ pub fn flow_palette(enabled: bool, on_action: &ActionHandler<FlowAction>) -> Div
                 ButtonKind::Secondary,
                 flow_action_id(label, ADD_ACTION),
                 label,
-                enabled,
+                true,
                 action_click(on_action, FlowAction::AddNode(kind)),
             )
         }))

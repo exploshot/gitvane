@@ -80,7 +80,7 @@ pub fn flow_designer(
         props.bounds,
         props.on_canvas,
     )
-    .children(props.session.wire_preview().map(|wire| wire_layer(wire, props.bounds)));
+    .children(props.session.wire_preview().map(wire_layer));
     div()
         .debug_selector(|| FLOW_DESIGNER_SELECTOR.to_owned())
         .flex()

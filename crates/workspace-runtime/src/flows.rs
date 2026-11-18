@@ -30,8 +30,18 @@ const BUILTIN_MAX_STEPS: u32 = 100;
 const BUILTIN_MAX_ATTEMPTS: u32 = 2;
 pub const SUPPORTED_PROVIDERS: [&str; 5] = ["auto", "codex", "antigravity", "openrouter", "dsh"];
 
-fn rejected(reason: FlowRejection) -> Error {
+pub(crate) fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
+}
+
+pub(crate) fn valid_limits(limits: &FlowLimits) -> bool {
+    (1..=MAX_FLOW_AGENTS).contains(&limits.max_parallel_agents)
+        && (1..=MAX_FLOW_STEPS).contains(&limits.max_steps)
+}
+
+pub(crate) fn valid_position(position: &FlowPosition) -> bool {
+    let range = 0..=MAX_FLOW_POSITION;
+    range.contains(&position.x) && range.contains(&position.y)
 }
 
 pub fn outcomes(kind: FlowNodeType) -> &'static [&'static str] {
@@ -117,9 +127,7 @@ pub fn validate_draft(definition: &FlowDefinition) -> Result<()> {
     if !valid_id(&definition.id) || !valid_text(&definition.name) {
         return Err(rejected(FlowRejection::Identity));
     }
-    if !(1..=MAX_FLOW_AGENTS).contains(&definition.limits.max_parallel_agents)
-        || !(1..=MAX_FLOW_STEPS).contains(&definition.limits.max_steps)
-    {
+    if !valid_limits(&definition.limits) {
         return Err(rejected(FlowRejection::Limits));
     }
     if definition.nodes.is_empty()
@@ -133,10 +141,7 @@ pub fn validate_draft(definition: &FlowDefinition) -> Result<()> {
         if !valid_id(&node.id) || nodes.insert(node.id.as_str(), node).is_some() {
             return Err(rejected(FlowRejection::NodeId));
         }
-        if !valid_text(&node.label)
-            || !(0..=MAX_FLOW_POSITION).contains(&node.position.x)
-            || !(0..=MAX_FLOW_POSITION).contains(&node.position.y)
-        {
+        if !valid_text(&node.label) || !valid_position(&node.position) {
             return Err(rejected(FlowRejection::NodeShape));
         }
     }

@@ -10,11 +10,13 @@ use crate::element_ids::{
     FLOW_STEPPER_CONCURRENCY_KEY, FLOW_STEPPER_PARALLEL_KEY, FLOW_STEPPER_STEPS_KEY,
     flow_action_id,
 };
-use crate::model::{FlowAction, FlowField, FlowLibraryModel, FlowStepper, stepper_state};
+use crate::model::{
+    FlowAction, FlowField, FlowLibraryModel, FlowStepper, edge_target, stepper_state,
+};
 use crate::molecules::{flow_stepper_row, inspector_field_row, labeled_input};
+use crate::theme;
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType};
 
-const NODE_INPUT_MIN_HEIGHT_PX: f32 = 0.0;
 const DISCONNECT_ACTION: &str = "disconnect";
 
 fn text_field(
@@ -31,7 +33,7 @@ fn text_field(
         model.text(field),
         placeholder,
         model.focused() == Some(field),
-        NODE_INPUT_MIN_HEIGHT_PX,
+        theme::FIELD_MIN_HEIGHT_PX,
         action_click(on_action, FlowAction::Focus(field)),
     )
 }
@@ -60,36 +62,34 @@ fn edges(
         .edges
         .iter()
         .filter(|edge| edge.from == node.id)
-        .map(|edge| {
-            let target = definition
-                .nodes
-                .iter()
-                .find(|candidate| candidate.id == edge.to)
-                .map_or(edge.to.as_str(), |candidate| candidate.label.as_str());
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .text_sm()
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(SharedString::from(copy::flow_edge(&edge.outcome, target))),
-                )
-                .child(text_action(
-                    flow_action_id(&format!("{}-{}", node.id, edge.outcome), DISCONNECT_ACTION),
-                    copy::FLOW_INSPECTOR_DISCONNECT,
-                    true,
-                    action_click(
-                        on_action,
-                        FlowAction::Disconnect {
-                            from: edge.from.clone(),
-                            outcome: edge.outcome.clone(),
-                        },
-                    ),
-                ))
+        .filter_map(|edge| {
+            let target = edge_target(definition, edge)?;
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_sm()
+                    .child(
+                        div().min_w_0().truncate().child(SharedString::from(copy::flow_edge(
+                            &edge.outcome,
+                            &target.label,
+                        ))),
+                    )
+                    .child(text_action(
+                        flow_action_id(&format!("{}-{}", node.id, edge.outcome), DISCONNECT_ACTION),
+                        copy::FLOW_INSPECTOR_DISCONNECT,
+                        true,
+                        action_click(
+                            on_action,
+                            FlowAction::Disconnect {
+                                from: edge.from.clone(),
+                                outcome: edge.outcome.clone(),
+                            },
+                        ),
+                    )),
+            )
         })
         .collect();
     let empty = rows.is_empty().then(|| muted_text(copy::FLOW_INSPECTOR_EDGES_EMPTY));
@@ -109,11 +109,10 @@ pub fn flow_step_inspector(
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
     let runs_agents = node.kind == FlowNodeType::AgentsRun;
-    let provider = node
-        .settings
-        .provider
-        .clone()
-        .map_or_else(|| SharedString::from(copy::FLOW_INSPECTOR_PROVIDER_NONE), SharedString::from);
+    let provider = match node.settings.provider.clone() {
+        Some(provider) => SharedString::from(provider),
+        None => SharedString::from(copy::FLOW_INSPECTOR_PROVIDER_NONE),
+    };
     let provider_row = runs_agents.then(|| {
         inspector_field_row(
             copy::FLOW_INSPECTOR_PROVIDER,

@@ -20,11 +20,11 @@ use crate::copy;
 use crate::element_ids::{AGENTS_VIEW_SELECTOR, INSPECTOR_SPLIT_HANDLE_ID, SPLIT_HANDLE_ID};
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKind};
+use crate::messages::{MessageCentre, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     CanvasBounds, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
-    FlowListing, FlowTab, Rect, RepositoryChoice, RunDraft, SplitSide, step_node,
+    FlowListing, FlowTab, HALF, Rect, RepositoryChoice, RunDraft, SplitSide, step_node,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, flow_rail, flow_run_dialog, flow_side_panel,
@@ -262,11 +262,10 @@ impl AgentsView {
             view.update(cx, |view, cx| {
                 view.model.set_pending(false);
                 match outcome {
-                    Ok(record) => {
+                    Ok(_) => {
                         view.messages.update(cx, |messages, cx| {
                             messages.dismiss_group(copy::FLOW_SAVE_GROUP, cx)
                         });
-                        view.model.set_record(record);
                         view.reload(cx);
                     }
                     Err(error) => report_to(
@@ -443,6 +442,16 @@ impl AgentsView {
         if !matches!(action, FlowAction::ToggleMore) {
             self.model.close_more();
         }
+        if action.replaces_selection()
+            && let Some(name) = self.model.unsaved_name()
+        {
+            let summary = copy::flow_unsaved_blocks(name);
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(MessageSeverity::Warning, summary, None, None, cx)
+            });
+            cx.notify();
+            return;
+        }
         match action {
             FlowAction::OpenImport
             | FlowAction::PickImportFile
@@ -532,14 +541,13 @@ impl AgentsView {
 
     fn canvas_centre(&self) -> (f32, f32) {
         let area = self.canvas_bounds.get();
-        (area.width / 2.0, area.height / 2.0)
+        (area.width * HALF, area.height * HALF)
     }
 
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
-        let Some(nodes) = self.model.working().map(|definition| definition.nodes.clone()) else {
+        let Some(count) = self.model.working().map(|definition| definition.nodes.len()) else {
             return;
         };
-        let current = self.model.step().and_then(|id| nodes.iter().position(|node| node.id == id));
         let mut picked = None;
         let mut edit = Ok(());
         match action {
@@ -562,7 +570,7 @@ impl AgentsView {
             CanvasAction::Jump(world) => self.canvas.jump_to(world),
             CanvasAction::Fit => self.canvas.fit(),
             CanvasAction::Step(delta) => {
-                picked = step_node(nodes.len(), current, delta);
+                picked = step_node(count, self.model.step_slot(), delta);
                 if let Some(index) = picked {
                     self.canvas.reveal(index);
                 }
@@ -581,7 +589,7 @@ impl AgentsView {
             | CanvasAction::ShowMoreStacks => {}
         }
         self.report_edit(edit, cx);
-        let step = picked.and_then(|index| nodes.get(index)).map(|node| node.id.clone());
+        let step = picked.and_then(|slot| self.model.node_id(slot));
         if let Some(id) = step {
             self.model.select_step(id);
         }
@@ -698,8 +706,7 @@ impl Render for AgentsView {
             .debug_selector(|| AGENTS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
             .when(self.model.focused().is_some(), |view| view.key_context(TEXT_FIELD_CONTEXT))
-            .on_mouse_down(
-                MouseButton::Left,
+            .capture_any_mouse_down(
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))

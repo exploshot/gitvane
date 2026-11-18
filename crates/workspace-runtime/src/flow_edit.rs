@@ -1,17 +1,11 @@
-use shared_errors::{Error, FlowRejection, Result};
+use shared_errors::{FlowRejection, Result};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
 };
 
-use crate::flows::{
-    self, MAX_FLOW_AGENTS, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_FLOW_POSITION, MAX_FLOW_STEPS,
-};
+use crate::flows::{self, MAX_FLOW_EDGES, MAX_FLOW_NODES, rejected};
 
 pub const NEW_NODE_CONCURRENCY: u32 = 1;
-
-fn rejected(reason: FlowRejection) -> Error {
-    Error::Flow { reason }
-}
 
 fn id_stem(kind: FlowNodeType) -> &'static str {
     match kind {
@@ -36,8 +30,7 @@ fn node_index(definition: &FlowDefinition, id: &str) -> Result<usize> {
 }
 
 fn checked_position(position: FlowPosition) -> Result<FlowPosition> {
-    let range = 0..=MAX_FLOW_POSITION;
-    if range.contains(&position.x) && range.contains(&position.y) {
+    if flows::valid_position(&position) {
         Ok(position)
     } else {
         Err(rejected(FlowRejection::NodeShape))
@@ -157,9 +150,12 @@ pub fn set_settings(
 }
 
 pub fn set_limits(definition: &mut FlowDefinition, limits: FlowLimits) -> Result<()> {
-    if !(1..=MAX_FLOW_AGENTS).contains(&limits.max_parallel_agents)
-        || !(1..=MAX_FLOW_STEPS).contains(&limits.max_steps)
-    {
+    let over_limit = definition.nodes.iter().any(|node| {
+        node.settings
+            .concurrency
+            .is_some_and(|concurrency| concurrency > limits.max_parallel_agents)
+    });
+    if !flows::valid_limits(&limits) || over_limit {
         return Err(rejected(FlowRejection::Limits));
     }
     definition.limits = limits;

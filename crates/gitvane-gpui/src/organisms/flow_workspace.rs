@@ -50,7 +50,7 @@ fn selected_body(
                 .flex_1()
                 .min_h_0()
                 .gap_3()
-                .child(flow_palette(true, on_action))
+                .child(flow_palette(on_action))
                 .child(flow_designer(designer, definition, model))
                 .into_any_element()
         }),

@@ -129,6 +129,10 @@ fn node_properties_are_validated_before_they_change() {
         set_limits(&mut definition, FlowLimits { max_parallel_agents: 0, max_steps: 10 }),
         FlowRejection::Limits,
     );
+    rejects(
+        set_limits(&mut definition, FlowLimits { max_parallel_agents: 1, max_steps: 10 }),
+        FlowRejection::Limits,
+    );
     let plan = definition.nodes.iter().find(|node| node.id == "plan").expect("plan node");
     assert_eq!(plan.position, FlowPosition { x: 10, y: 20 });
     assert_eq!(plan.label, "Plan work");

@@ -2,10 +2,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use shared_types::{
-    CommitIdentity, CommitRequest, MessageAvailability, MessageInsights, Signature,
+    CommitIdentity, CommitRequest, MessageAvailability, MessageInsights, MessageWarning, Signature,
 };
 use workspace_runtime::message_insights::ticket_key;
 use workspace_runtime::mutations::MutationOperation;
+
+use super::coupling::Notice;
+use crate::copy;
+use crate::messages::MessageSeverity;
 
 const PARAGRAPH_BREAK: &str = "\n\n";
 
@@ -263,6 +267,29 @@ pub fn commit_prefix(insights: &MessageInsights) -> Option<String> {
         Some(scope) => format!("{suggested}({scope}): "),
         None => format!("{suggested}: "),
     })
+}
+
+fn warning_line(insights: &MessageInsights, warning: &MessageWarning) -> String {
+    match warning {
+        MessageWarning::SubjectTooLong => match insights.subject_limit {
+            Some(limit) => copy::message_subject_too_long(limit),
+            None => copy::MESSAGE_SUBJECT_TOO_LONG_GENERIC.to_owned(),
+        },
+        MessageWarning::ExpectedConventional => copy::MESSAGE_EXPECTED_CONVENTIONAL.to_owned(),
+        MessageWarning::ExpectedTicketPrefix => copy::MESSAGE_EXPECTED_TICKET_PREFIX.to_owned(),
+        MessageWarning::ExpectedTicketSuffix => copy::MESSAGE_EXPECTED_TICKET_SUFFIX.to_owned(),
+    }
+}
+
+pub fn message_notices(insights: &MessageInsights) -> Vec<Notice> {
+    if matches!(insights.availability, MessageAvailability::Unavailable) {
+        return vec![Notice::line(MessageSeverity::Warning, copy::MESSAGE_INSIGHTS_UNAVAILABLE)];
+    }
+    insights
+        .warnings
+        .iter()
+        .map(|warning| Notice::line(MessageSeverity::Warning, &warning_line(insights, warning)))
+        .collect()
 }
 
 #[derive(Debug, Default)]

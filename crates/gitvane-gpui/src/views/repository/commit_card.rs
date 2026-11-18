@@ -40,6 +40,9 @@ impl RepositoryView {
         if entered && self.pill_card.open().is_some() {
             return;
         }
+        if !entered {
+            self.release_issue_card(pointer, cx);
+        }
         self.hover_card(|view| &mut view.card, sha, entered, pointer, cx);
     }
 

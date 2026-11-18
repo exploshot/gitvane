@@ -10,6 +10,8 @@ use crate::model::{
 };
 use crate::theme;
 
+pub(super) type CardOpened = fn(&mut RepositoryView, &str, &mut Context<RepositoryView>);
+
 impl RepositoryView {
     pub(super) fn commit_card_view(&self) -> Option<CommitCardView> {
         let sha = self.card.open()?;
@@ -43,7 +45,7 @@ impl RepositoryView {
         if !entered {
             self.release_issue_card(pointer, cx);
         }
-        self.hover_card(|view| &mut view.card, sha, entered, pointer, cx);
+        self.hover_card(|view| &mut view.card, sha, entered, pointer, None, cx);
     }
 
     pub(super) fn hover_issue_card(
@@ -53,7 +55,7 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.hover_card(|view| &mut view.issue_card, key, entered, pointer, cx);
+        self.hover_card(|view| &mut view.issue_card, key, entered, pointer, None, cx);
     }
 
     pub(super) fn hover_dependency_token(
@@ -65,7 +67,7 @@ impl RepositoryView {
         let Some((key, entered)) = self.dependencies_mut(self.shown_slot()).pointer(token) else {
             return;
         };
-        self.hover_card(|view| &mut view.dependency_card, &key, entered, pointer, cx);
+        self.hover_card(|view| &mut view.dependency_card, &key, entered, pointer, None, cx);
     }
 
     pub(super) fn hover_card(
@@ -74,6 +76,7 @@ impl RepositoryView {
         key: &str,
         entered: bool,
         pointer: Point<Pixels>,
+        opened: Option<CardOpened>,
         cx: &mut Context<Self>,
     ) {
         let card = slot(self);
@@ -84,7 +87,10 @@ impl RepositoryView {
             return;
         };
         let timer = card.widen_close(timer, pointer);
-        self.spawn_card_timer(slot, timer, key.to_owned(), cx);
+        if entered && opened.is_some() {
+            self.card.dismiss();
+        }
+        self.spawn_card_timer(slot, timer, key.to_owned(), opened, cx);
     }
 
     fn spawn_card_timer(
@@ -92,6 +98,7 @@ impl RepositoryView {
         slot: fn(&mut Self) -> &mut CommitCard,
         timer: CardTimer,
         sha: String,
+        opened: Option<CardOpened>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -109,6 +116,9 @@ impl RepositoryView {
                     let rest = card.rest_remaining(timer);
                     if rest.is_none() {
                         card.settle(timer, sha.clone());
+                        if let Some(opened) = opened.filter(|_| timer.show) {
+                            opened(view, &sha, cx);
+                        }
                         cx.notify();
                     }
                     rest

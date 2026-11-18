@@ -45,7 +45,8 @@ fn chip(sha: &str, row: &GraphRefView, branch_drop: &BranchDropWiring) -> Statef
     let selector = commit_ref_chip_selector(sha);
     let element = ref_chip(SharedString::from(row.chip_label()), row.tone, row.kind)
         .debug_selector(move || selector)
-        .id(commit_ref_chip_id(sha, &row.id));
+        .id(commit_ref_chip_id(sha, &row.id))
+        .card_hint(row.tooltip.clone());
     let Some(drop_id) = row.drop_id() else {
         return element;
     };

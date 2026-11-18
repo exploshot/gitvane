@@ -63,10 +63,13 @@ pub fn issue_links(
             let next =
                 character.and_then(|at| hover_ranges.iter().position(|range| range.contains(&at)));
             let previous = hovered.replace(next);
+            let pointer = window.mouse_position();
             if previous == next {
+                if let Some(key) = next.and_then(|index| hover_keys.get(index)) {
+                    on_hover(key, true, pointer, cx);
+                }
                 return;
             }
-            let pointer = window.mouse_position();
             for (index, entered) in [(previous, false), (next, true)] {
                 if let Some(key) = index.and_then(|index| hover_keys.get(index)) {
                     on_hover(key, entered, pointer, cx);

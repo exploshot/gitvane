@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, ButtonKind, avatar, badge, button, muted_text, status_dot};
+use crate::atoms::{
+    BadgeTone, ButtonKind, avatar, badge, button, muted_text, skeleton_line, status_dot,
+};
 use crate::copy;
 use crate::element_ids::{ISSUE_CARD_OPEN_ID, ISSUE_CARD_SELECTOR};
 use crate::model::{CardValue, CardView, initials};
@@ -82,5 +84,19 @@ pub fn issue_hovercard(card: &CardView) -> impl IntoElement + use<> {
                         move |_, _, cx| cx.open_url(&url),
                     )
                 })),
+        )
+}
+
+pub fn issue_hovercard_loading() -> impl IntoElement + use<> {
+    hovercard_frame(ISSUE_CARD_SELECTOR)
+        .child(hovercard_header().child(copy::ISSUE_PILL_JOB))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
+                .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
+                .child(skeleton_line(theme::ISSUE_CARD_SKELETON_LONG))
+                .child(skeleton_line(theme::ISSUE_CARD_SKELETON_SHORT)),
         )
 }

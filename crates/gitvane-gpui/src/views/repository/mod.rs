@@ -2573,7 +2573,7 @@ impl RepositoryView {
         local
             .into_iter()
             .map(|branch| {
-                let mut entry = GraphRefView::of(branch);
+                let mut entry = GraphRefView::of(branch, &data.branches);
                 entry.occupy(&self.path, worktrees);
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {
@@ -4351,7 +4351,7 @@ impl RepositoryView {
         let on_issue_hover: IssueHover = {
             let entity = entity.clone();
             Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_issue_pill(key, entered, pointer, cx));
+                entity.update(cx, |view, cx| view.hover_pill_card(key, entered, pointer, cx));
             })
         };
         let on_card_hover: CardHover = {
@@ -4407,8 +4407,10 @@ impl RepositoryView {
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
-                issue_card: self.pill_card.open().zip(pill.as_ref()).map(|(key, body)| {
-                    GraphIssueCard { body, key, anchor: self.pill_card.anchor() }
+                issue_card: self.pill_card.open().map(|key| GraphIssueCard {
+                    body: pill.as_ref(),
+                    key,
+                    anchor: self.pill_card.anchor(),
                 }),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.selected_worktree(),

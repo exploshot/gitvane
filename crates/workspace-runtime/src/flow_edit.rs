@@ -114,12 +114,12 @@ pub fn connect(definition: &mut FlowDefinition, edge: FlowEdge) -> Result<()> {
     if !flows::outcomes(source.kind).contains(&edge.outcome.as_str()) {
         return Err(rejected(FlowRejection::UnknownOutcome));
     }
-    match definition
+    let wired = definition
         .edges
-        .iter_mut()
-        .find(|wired| wired.from == edge.from && wired.outcome == edge.outcome)
-    {
-        Some(wired) => wired.to = edge.to,
+        .iter()
+        .position(|wired| wired.from == edge.from && wired.outcome == edge.outcome);
+    match wired {
+        Some(index) => definition.edges[index].to = edge.to,
         None if definition.edges.len() >= MAX_FLOW_EDGES => {
             return Err(rejected(FlowRejection::Size));
         }

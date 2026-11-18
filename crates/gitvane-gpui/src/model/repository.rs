@@ -33,7 +33,7 @@ pub struct BranchDrag {
 #[derive(Debug, Clone)]
 pub enum DropPlan {
     Integrate { source: String, target: String },
-    Menu(ContextTarget),
+    Menu(Box<ContextTarget>),
 }
 
 pub fn local_branch_row_id(full_name: &str) -> String {
@@ -477,7 +477,8 @@ impl RepositoryData {
                 target: target.full_name.clone(),
             });
         }
-        self.drop_menu_target(&source_id, target_id, busy).map(DropPlan::Menu)
+        self.drop_menu_target(&source_id, target_id, busy)
+            .map(|target| DropPlan::Menu(Box::new(target)))
     }
 
     pub fn drop_menu_target(

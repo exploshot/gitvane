@@ -1,10 +1,12 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div};
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
 
 use super::StackHandler;
 use crate::atoms::{ButtonKind, badge, button, section_title};
 use crate::model::{StackChip, StackEntry};
 use crate::molecules::action_row;
+use crate::organisms::pull_request_states::skeleton_rows;
+use crate::theme;
 
 pub fn pill(chip: &StackChip) -> Div {
     badge(chip.label.clone(), chip.tone)
@@ -22,14 +24,38 @@ pub fn scroll_column(id: &'static str, selector: &'static str) -> Stateful<Div> 
         .overflow_y_scroll()
 }
 
+pub fn kind_button(
+    kind: ButtonKind,
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    button(kind, id, label, enabled, on_click).debug_selector(move || id.to_owned())
+}
+
 pub fn stack_button(
     id: &'static str,
     label: &'static str,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    button(ButtonKind::Secondary, id, label, enabled, on_click)
-        .debug_selector(move || id.to_owned())
+    kind_button(ButtonKind::Secondary, id, label, enabled, on_click)
+}
+
+pub fn loading_body() -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .gap(px(theme::STACK_CENTRE_GAP_PX))
+        .child(
+            div()
+                .flex_none()
+                .w(px(theme::STACK_RAIL_WIDTH_PX))
+                .child(skeleton_rows(theme::STACK_RAIL_SKELETON_ROWS)),
+        )
+        .child(div().flex_1().min_w_0().child(skeleton_rows(theme::STACK_SKELETON_ROWS)))
 }
 
 pub fn entry_section(

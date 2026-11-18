@@ -10,6 +10,7 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
 
 use self::centre::centre_column;
+use self::common::loading_body;
 use self::rail::stack_rail;
 use self::side::side_body;
 use crate::atoms::{
@@ -72,7 +73,7 @@ fn stack_select(select: StackSelect, on_action: &StackHandler) -> Div {
 
 fn body_content(body: &StackBody, side: StackSide<'_>, on_action: &StackHandler) -> Div {
     match body {
-        StackBody::Idle => div(),
+        StackBody::Idle => loading_body(),
         StackBody::Unavailable(_) => div().child(empty_state(
             copy::STACK_EMPTY_TITLE,
             Some(copy::STACK_REPOSITORY_UNAVAILABLE),

@@ -115,6 +115,12 @@ impl ReviewView {
         self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
     }
 
+    fn report_unreadable_hunks(&self, cx: &mut Context<Self>) {
+        for error in self.model.unreadable_hunk_errors() {
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        }
+    }
+
     fn report_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
         if !lines.is_empty() {
             self.messages.update(cx, |messages, cx| {
@@ -146,6 +152,7 @@ impl ReviewView {
                                 .collect();
                             match view.model.apply(generation, detail) {
                                 Ok(true) => {
+                                    view.report_unreadable_hunks(cx);
                                     view.reconcile_constellation_head(cx);
                                     view.load_remaining_files(generation, cx);
                                     view.load_review_marks(cx);
@@ -190,7 +197,8 @@ impl ReviewView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome.and_then(|files| view.model.append_files(generation, files)) {
-                        Ok(_) => {}
+                        Ok(true) => view.report_unreadable_hunks(cx),
+                        Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                     }
                     cx.notify();
@@ -683,9 +691,7 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
-                    hunks: &|unit: &WalkUnit| {
-                        self.model.hunk_lines(&unit.path, unit.lines).and_then(Result::ok)
-                    },
+                    hunks: &|unit: &WalkUnit| self.model.hunk_lines(&unit.path, unit.lines),
                 },
                 &on_canvas,
             )

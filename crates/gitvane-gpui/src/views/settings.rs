@@ -1317,7 +1317,9 @@ impl SettingsView {
                     shortcuts: &self.shortcuts,
                     agent_status: self.agent_status.as_ref(),
                 };
-                let sections = setting_sections(&page.rows, page.searching, |row| {
+                let searching = !page.hits.is_empty();
+                let shown = if searching { &page.hits } else { &page.rows };
+                let sections = setting_sections(shown, searching, |row| {
                     setting_row(row, scope, state(row.descriptor.key), &handlers).into_any_element()
                 });
                 let signing = (!page.signing.is_empty()).then(|| {

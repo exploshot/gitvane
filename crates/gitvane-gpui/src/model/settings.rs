@@ -127,7 +127,7 @@ pub struct SettingsPage<'a> {
     pub categories: Vec<SettingCategory>,
     pub pages: Vec<ManagedPage>,
     pub selected: Option<SettingCategory>,
-    pub searching: bool,
+    pub hits: Vec<&'a SettingRow>,
     pub rows: Vec<&'a SettingRow>,
     pub signing: Vec<&'a SigningRow>,
 }
@@ -349,17 +349,22 @@ impl SettingsModel {
             .find(|category| Some(**category) == self.category)
             .or_else(|| categories.first())
             .copied();
-        let searching = !needle.is_empty();
-        let rows = match &self.state {
-            SettingsState::Loaded(document) => document
-                .rows(self.scope)
-                .filter(|row| {
-                    (searching || Some(row.descriptor.category) == selected)
-                        && matching.iter().any(|descriptor| descriptor.key == row.descriptor.key)
-                })
-                .collect(),
-            SettingsState::Unavailable => Vec::new(),
+        let matching_rows = |category: Option<SettingCategory>| -> Vec<&SettingRow> {
+            match &self.state {
+                SettingsState::Loaded(document) => document
+                    .rows(self.scope)
+                    .filter(|row| {
+                        category.is_none_or(|category| row.descriptor.category == category)
+                            && matching
+                                .iter()
+                                .any(|descriptor| descriptor.key == row.descriptor.key)
+                    })
+                    .collect(),
+                SettingsState::Unavailable => Vec::new(),
+            }
         };
+        let rows = matching_rows(selected);
+        let hits = if needle.is_empty() { Vec::new() } else { matching_rows(None) };
         let signing = if selected == Some(SettingCategory::Git) { signing } else { Vec::new() };
         let pages = ManagedPage::ALL
             .into_iter()
@@ -370,6 +375,6 @@ impl SettingsModel {
                     .contains(&needle)
             })
             .collect();
-        SettingsPage { categories, pages, selected, searching, rows, signing }
+        SettingsPage { categories, pages, selected, hits, rows, signing }
     }
 }

@@ -39,7 +39,7 @@ use shared_types::{
 };
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
-    SettingsDocument,
+    SettingsDocument, SettingsWrite,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
 
@@ -151,6 +151,8 @@ fn search_narrows_categories_and_rows_over_label_key_and_description() {
                 descriptor.label,
                 descriptor.key,
                 descriptor.description,
+                descriptor.keywords,
+                descriptor.section,
                 copy::category_label(descriptor.category),
             ]
             .iter()
@@ -197,16 +199,21 @@ fn unavailable_state_renders_no_rows() {
 }
 
 #[test]
-fn document_refuses_reset_of_a_global_setting() {
+fn global_reset_restores_the_default_and_clears_modified() {
     let document = document(None);
-    assert!(
-        document
-            .change(
-                SettingScope::Global,
-                SettingEdit { key: DENSITY_KEY, change: SettingChange::Reset },
-            )
-            .is_err()
-    );
+    let write = document
+        .change(
+            SettingScope::Global,
+            SettingEdit { key: DENSITY_KEY, change: SettingChange::Reset },
+        )
+        .expect("global reset");
+    let SettingsWrite::App(app) = write else { panic!("global write") };
+    assert_eq!(app.appearance.density, AppSettings::default().appearance.density);
+    let row = document
+        .rows(SettingScope::Global)
+        .find(|row| row.descriptor.key == DENSITY_KEY)
+        .expect("density row");
+    assert!(!row.modified);
 }
 
 struct RowHost {
@@ -459,6 +466,8 @@ fn cached_matches_follow_scope_and_query_changes() {
                         descriptor.label,
                         descriptor.key,
                         descriptor.description,
+                        descriptor.keywords,
+                        descriptor.section,
                         copy::category_label(descriptor.category),
                     ]
                     .iter()

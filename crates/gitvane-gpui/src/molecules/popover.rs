@@ -4,10 +4,10 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     Anchor, AnyElement, App, Bounds, Deferred, Div, MouseDownEvent, Pixels, Point, Stateful,
-    Window, anchored, canvas, deferred, div, point, px, rgb,
+    Window, anchored, canvas, deferred, div, point, px,
 };
 
-use crate::atoms::{SurfaceVariant, surface};
+use crate::atoms::{SurfaceVariant, opaque_surface};
 use crate::element_ids::{KEY_DOWN, KEY_ESCAPE, KEY_UP};
 use crate::theme;
 
@@ -160,13 +160,4 @@ fn floating(
         ),
     )
     .with_priority(1)
-}
-
-fn opaque_surface(variant: SurfaceVariant) -> Div {
-    let palette = theme::palette();
-    match variant {
-        SurfaceVariant::Island => surface(variant)
-            .bg(rgb(theme::composite(palette.background, palette.island_background))),
-        SurfaceVariant::Standard | SurfaceVariant::Menu => surface(variant),
-    }
 }

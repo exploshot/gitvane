@@ -196,7 +196,7 @@ pub fn remote_host(host: &str, port: Option<u16>, path: &str) -> String {
     }
 }
 
-fn commit_count(count: u32) -> String {
+pub fn commit_count(count: u32) -> String {
     match count {
         1 => "1 commit".to_owned(),
         _ => format!("{count} commits"),
@@ -210,18 +210,10 @@ pub enum BranchLink<'a> {
     TrackedBy(&'a str),
 }
 
-pub fn branch_tooltip(full_name: &str, link: BranchLink, ahead: u32, behind: u32) -> String {
-    let (ahead, behind) = (commit_count(ahead), commit_count(behind));
-    match link {
-        BranchLink::Untracked => format!("{full_name} · {BRANCH_NO_UPSTREAM}"),
-        BranchLink::Upstream(upstream) => format!(
-            "{full_name} · Tracks {upstream}. {ahead} ahead, {behind} behind the last fetched upstream."
-        ),
-        BranchLink::TrackedBy(tracker) => {
-            format!("{full_name} · Tracked by {tracker}, {ahead} ahead, {behind} behind.")
-        }
-    }
-}
+pub const BRANCH_TIP_UPSTREAM: &str = "Upstream";
+pub const BRANCH_TIP_TRACKED_BY: &str = "Tracked by";
+pub const BRANCH_TIP_AHEAD: &str = "Ahead";
+pub const BRANCH_TIP_BEHIND: &str = "Behind";
 
 pub const REPOSITORY_SEARCH_PLACEHOLDER: &str = "Search recent repositories…";
 pub const BRANCH_SEARCH_PLACEHOLDER: &str = "Search local branches…";

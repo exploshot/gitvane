@@ -11,7 +11,7 @@ use crate::jobs::is_superseded;
 use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
-    ManagementAction, ManagementModel, OperationsModel, RefView, describe_worktree,
+    ManagementAction, ManagementModel, OperationsModel, RefView, TooltipCard, describe_worktree,
     worktree_tooltip, worktree_unavailable_line,
 };
 
@@ -64,7 +64,7 @@ pub struct RefRowView {
     pub current: bool,
     pub ahead: u32,
     pub behind: u32,
-    pub tooltip: Option<String>,
+    pub tooltip: Option<TooltipCard>,
     pub meta: Option<String>,
 }
 
@@ -537,21 +537,29 @@ pub(super) fn matches_query(label: &str, query: &str) -> bool {
     query.is_empty() || label.to_lowercase().contains(&query.to_lowercase())
 }
 
-fn branch_tracking(data: &RepositoryData, branch: &BranchRef) -> (u32, u32, String) {
+fn branch_card(full_name: &str, link: BranchLink, ahead: u32, behind: u32) -> TooltipCard {
+    let card = TooltipCard::titled(full_name);
+    let counts = |card: TooltipCard| {
+        card.row(copy::BRANCH_TIP_AHEAD, copy::commit_count(ahead))
+            .row(copy::BRANCH_TIP_BEHIND, copy::commit_count(behind))
+    };
+    match link {
+        BranchLink::Untracked => card.row(copy::BRANCH_TIP_UPSTREAM, copy::BRANCH_NO_UPSTREAM),
+        BranchLink::Upstream(upstream) => counts(card.row(copy::BRANCH_TIP_UPSTREAM, upstream)),
+        BranchLink::TrackedBy(tracker) => counts(card.row(copy::BRANCH_TIP_TRACKED_BY, tracker)),
+    }
+}
+
+fn branch_tracking(data: &RepositoryData, branch: &BranchRef) -> (u32, u32, TooltipCard) {
     let full_name = &branch.full_name;
     if matches!(branch.kind, RefKind::LocalBranch) {
         return match &branch.upstream {
             Some(upstream) => (
                 branch.ahead,
                 branch.behind,
-                copy::branch_tooltip(
-                    full_name,
-                    BranchLink::Upstream(upstream),
-                    branch.ahead,
-                    branch.behind,
-                ),
+                branch_card(full_name, BranchLink::Upstream(upstream), branch.ahead, branch.behind),
             ),
-            None => (0, 0, copy::branch_tooltip(full_name, BranchLink::Untracked, 0, 0)),
+            None => (0, 0, branch_card(full_name, BranchLink::Untracked, 0, 0)),
         };
     }
     let tracker = data.branches.iter().find(|local| {
@@ -562,14 +570,9 @@ fn branch_tracking(data: &RepositoryData, branch: &BranchRef) -> (u32, u32, Stri
         Some(local) => (
             local.ahead,
             local.behind,
-            copy::branch_tooltip(
-                full_name,
-                BranchLink::TrackedBy(&local.name),
-                local.ahead,
-                local.behind,
-            ),
+            branch_card(full_name, BranchLink::TrackedBy(&local.name), local.ahead, local.behind),
         ),
-        None => (0, 0, full_name.clone()),
+        None => (0, 0, TooltipCard::titled(full_name)),
     }
 }
 
@@ -709,11 +712,11 @@ fn stash_row_label(stash: &StashEntry) -> String {
     if stash.message.is_empty() { copy::STASH_NO_MESSAGE.to_owned() } else { stash.message.clone() }
 }
 
-fn stash_tooltip(stash: &StashEntry) -> String {
+fn stash_tooltip(stash: &StashEntry) -> TooltipCard {
     let label = stash_row_label(stash);
     match stash.branch_name.as_deref() {
-        Some(branch) => copy::stash_tooltip(&label, branch),
-        None => label,
+        Some(branch) => TooltipCard::titled(copy::stash_tooltip(&label, branch)),
+        None => TooltipCard::titled(label),
     }
 }
 
@@ -773,7 +776,10 @@ fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
                         .is_some_and(|branch| matches_query(branch, query))
             })
             .map(|worktree| RefRowView {
-                tooltip: Some(worktree_tooltip(&worktree.path, worktree.unavailable_reason)),
+                tooltip: Some(TooltipCard::titled(worktree_tooltip(
+                    &worktree.path,
+                    worktree.unavailable_reason,
+                ))),
                 ..plain_row(
                     format!("{WORKTREE_ID_PREFIX}{}", worktree.path),
                     RefRowKind::Worktree,

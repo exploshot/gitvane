@@ -1,0 +1,106 @@
+use std::ops::Range;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, px};
+
+use crate::atoms::{ClickHandler, caps_title, viewport_rows};
+use crate::element_ids::PR_BROWSER_ID;
+use crate::model::PullRequestRowView;
+use crate::molecules::pull_request_row;
+use crate::theme;
+
+pub struct BrowserGroup<'a> {
+    pub caption: Option<&'static str>,
+    pub rows: Vec<&'a PullRequestRowView>,
+}
+
+enum Entry<'a> {
+    Caption(&'static str),
+    Row(&'a PullRequestRowView),
+}
+
+impl Entry<'_> {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Caption(_) => theme::PR_GROUP_CAPTION_HEIGHT_PX,
+            Self::Row(_) => theme::REPO_PR_ROW_HEIGHT_PX,
+        }
+    }
+}
+
+struct Visible {
+    range: Range<usize>,
+    before_px: f32,
+    after_px: f32,
+}
+
+fn visible(entries: &[Entry<'_>], offset_px: f32, viewport_px: f32) -> Visible {
+    let overscan_px = theme::COMMIT_OVERSCAN_ROWS as f32 * theme::REPO_PR_ROW_HEIGHT_PX;
+    let (low, high) = (offset_px - overscan_px, offset_px + viewport_px + overscan_px);
+    let mut range = 0..0;
+    let (mut before_px, mut shown_bottom_px, mut cursor_px) = (0.0, 0.0, 0.0);
+    for (index, entry) in entries.iter().enumerate() {
+        let bottom_px = cursor_px + entry.height();
+        if bottom_px > low && cursor_px < high {
+            if range.is_empty() {
+                range.start = index;
+                before_px = cursor_px;
+            }
+            range.end = index + 1;
+            shown_bottom_px = bottom_px;
+        }
+        cursor_px = bottom_px;
+    }
+    Visible { range, before_px, after_px: cursor_px - shown_bottom_px }
+}
+
+fn caption(text: &'static str) -> Div {
+    div().flex().items_end().px_2().h(px(theme::PR_GROUP_CAPTION_HEIGHT_PX)).child(caps_title(text))
+}
+
+pub fn pull_request_browser(
+    groups: &[BrowserGroup<'_>],
+    selected: Option<&str>,
+    shows_repository: bool,
+    scroll: &ScrollHandle,
+    on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
+) -> Stateful<Div> {
+    let entries: Vec<Entry<'_>> = groups
+        .iter()
+        .flat_map(|group| {
+            group
+                .caption
+                .map(Entry::Caption)
+                .into_iter()
+                .chain(group.rows.iter().map(|row| Entry::Row(row)))
+        })
+        .collect();
+    let viewport_px =
+        viewport_rows(scroll, theme::REPO_PR_ROW_HEIGHT_PX) as f32 * theme::REPO_PR_ROW_HEIGHT_PX;
+    let shown = visible(&entries, -f32::from(scroll.offset().y), viewport_px);
+    div()
+        .id(PR_BROWSER_ID)
+        .track_scroll(scroll)
+        .overflow_y_scroll()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(div().flex_none().h(px(shown.before_px)))
+        .children(entries[shown.range].iter().map(|entry| -> AnyElement {
+            match entry {
+                Entry::Caption(text) => caption(text).into_any_element(),
+                Entry::Row(row) => {
+                    let handler = on_row(row);
+                    pull_request_row(
+                        row,
+                        shows_repository,
+                        selected == Some(row.key.as_str()),
+                        move |event, window, cx| handler(event, window, cx),
+                    )
+                    .into_any_element()
+                }
+            }
+        }))
+        .child(div().flex_none().h(px(shown.after_px)))
+}

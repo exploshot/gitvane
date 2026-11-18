@@ -169,6 +169,14 @@ pub struct PullRequestRowView {
 }
 
 impl PullRequestRowView {
+    pub fn matches(&self, query: &str) -> bool {
+        let needle = query.to_lowercase();
+        [self.title.clone(), self.repository.clone(), self.reference.clone()]
+            .into_iter()
+            .chain(self.author.clone())
+            .any(|haystack| haystack.to_lowercase().contains(&needle))
+    }
+
     pub fn is_open(&self) -> bool {
         self.detail.state == Some(PrQueryState::Open)
     }

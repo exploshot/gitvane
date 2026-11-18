@@ -594,6 +594,9 @@ pub const COMMIT_MIN_VISIBLE_ROWS: usize = 12;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
 pub const REPO_PR_ROW_HEIGHT_PX: f32 = 56.0;
 pub const REPO_PR_LIST_ROWS: usize = 10;
+pub const PR_GROUP_CAPTION_HEIGHT_PX: f32 = 24.0;
+pub const PR_SAVED_MAX_HEIGHT_PX: f32 = 240.0;
+pub const PR_SEARCH_WIDTH_PX: f32 = 240.0;
 
 pub const CENTRE_TAB_HEIGHT_PX: f32 = 24.0;
 

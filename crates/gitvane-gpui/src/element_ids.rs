@@ -62,6 +62,7 @@ pub const SUMMARY_TABS_SELECTOR: &str = "summary-tabs";
 pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
 pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
+pub const RAIL_PULL_REQUESTS_ID: &str = "rail-pull-requests";
 pub const RAIL_REPOSITORY_ID: &str = "rail-repository";
 pub const RAIL_ACCOUNT_ID: &str = "rail-account";
 pub const ACCOUNT_MANAGE_ID: &str = "account-manage";
@@ -291,7 +292,15 @@ pub fn summary_tab_id(filter: ViewFilter) -> SharedString {
     SharedString::from(summary_tab_selector(filter))
 }
 
-pub const PR_CARD_SELECTOR: &str = "pull-request-card";
+pub const PR_EMPTY_SELECTOR: &str = "pull-request-empty";
+pub const PR_VIEW_SELECTOR: &str = "pull-request-view";
+pub const PR_BROWSER_ID: &str = "pull-request-browser";
+pub const PR_SEARCH_ID: &str = "pull-request-search";
+pub const PR_SAVED_SCROLL_ID: &str = "pull-request-saved-scroll";
+pub const PR_MULTIPLAN_SCROLL_ID: &str = "pull-request-multiplan-scroll";
+pub const PR_DETAIL_SPLIT_HANDLE_ID: &str = "pull-request-detail-split-handle";
+pub const PR_SUMMARY_SELECTOR: &str = "pull-request-summary";
+pub const PR_SUMMARY_OPEN_ID: &str = "pull-request-summary-open";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
 pub const PR_FILTERS_ID: &str = "pull-request-filters";
 pub const PR_FILTER_POPOVER_SELECTOR: &str = "pull-request-filter-popover";
@@ -1780,7 +1789,6 @@ pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_SORT_ID: &str = "repo-pr-sort";
-pub const REPO_PR_LIST_ID: &str = "repo-pr-list";
 pub const REPO_PR_LOAD_MORE_ID: &str = "repo-pr-load-more";
 pub const REPO_PR_SHOW_ALL_ID: &str = "repo-pr-show-all";
 pub const REPO_PR_LOCAL_TITLE_ID: &str = "repo-pr-local-title";

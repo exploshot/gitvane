@@ -27,6 +27,7 @@ pub fn setting_enabled(key: &str, status: Option<&AgentSettingsStatus>) -> bool 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPage {
     Dashboard,
+    PullRequests,
     Workspace,
     Agents,
     Settings,

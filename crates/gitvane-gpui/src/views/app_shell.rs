@@ -307,9 +307,12 @@ impl AppShell {
         let store_handle = Arc::clone(&store);
         let shared_backend = backend.clone();
         let flow_backend = backend.flow_backend();
+        let agent_run_backend = backend.agent_run_backend();
         let agents_messages = messages.clone();
         let agents_jobs = jobs.clone();
-        let agents = cx.new(|cx| AgentsView::new(flow_backend, agents_messages, agents_jobs, cx));
+        let agents = cx.new(|cx| {
+            AgentsView::new(flow_backend, agent_run_backend, agents_messages, agents_jobs, cx)
+        });
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);

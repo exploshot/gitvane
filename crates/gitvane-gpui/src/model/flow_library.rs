@@ -8,7 +8,7 @@ use workspace_runtime::{flow_edit, flows};
 
 use super::flow_edits::{self, FlowStepper};
 use super::flow_panes::{FlowPanes, FlowSection};
-use super::flow_runs::{FlowRunsModel, FlowTab, RunFilter};
+use super::flow_runs::{DecisionRequest, FlowDecision, FlowRunsModel, FlowTab, RunFilter};
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
 use super::node_canvas::Point2;
 use crate::copy;
@@ -66,6 +66,9 @@ pub enum FlowAction {
     CycleProvider,
     Adjust { stepper: FlowStepper, increase: bool },
     Disconnect { from: String, outcome: String },
+    Decide(FlowDecision),
+    ConfirmDecision,
+    DismissDecision,
 }
 
 impl FlowAction {
@@ -179,6 +182,18 @@ impl FlowLibraryModel {
 
     pub fn select_tab(&mut self, tab: FlowTab) {
         self.runs.select_tab(tab);
+    }
+
+    pub fn request_decision(&mut self, decision: FlowDecision) -> Option<DecisionRequest> {
+        self.runs.request_decision(decision)
+    }
+
+    pub fn confirm_decision(&mut self) -> Option<DecisionRequest> {
+        self.runs.confirm_decision()
+    }
+
+    pub fn cancel_decision(&mut self) {
+        self.runs.cancel_decision();
     }
 
     pub fn select_execution(&mut self, id: &str) {
@@ -389,6 +404,12 @@ impl FlowLibraryModel {
     pub fn apply_executions(&mut self, flow_id: &str, executions: Vec<FlowExecution>) {
         if self.selected.as_deref() == Some(flow_id) {
             self.runs.set_executions(executions);
+        }
+    }
+
+    pub fn apply_execution(&mut self, execution: FlowExecution) {
+        if self.selected.as_deref() == Some(execution.flow_id.as_str()) {
+            self.runs.apply_execution(execution);
         }
     }
 

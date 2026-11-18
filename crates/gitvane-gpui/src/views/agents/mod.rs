@@ -1,13 +1,13 @@
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, Stateful, WeakEntity,
-    Window, div,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Render, ScrollHandle,
+    Stateful, WeakEntity, Window, div,
 };
 
 use super::settings::report_to;
@@ -16,26 +16,39 @@ use crate::atoms::{
 };
 use workspace_runtime::flows;
 
+use crate::agent_run_backend::AgentRunBackend;
 use crate::copy;
-use crate::element_ids::{AGENTS_VIEW_SELECTOR, INSPECTOR_SPLIT_HANDLE_ID, SPLIT_HANDLE_ID};
+use crate::element_ids::{
+    AGENTS_VIEW_SELECTOR, INSPECTOR_SPLIT_HANDLE_ID, KEY_ESCAPE, SPLIT_HANDLE_ID,
+};
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CanvasBounds, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
-    FlowListing, FlowTab, HALF, Rect, RepositoryChoice, RunDraft, SplitSide, step_node,
+    AgentRunAction, AgentRunsModel, AgentsMode, CanvasBounds, DecisionRequest, DragOutcome,
+    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, HALF, Rect,
+    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, Selection, SplitSide, step_node,
 };
 use crate::organisms::{
-    CanvasAction, CanvasHandler, FlowDesigner, flow_rail, flow_run_dialog, flow_side_panel,
-    flow_workspace,
+    CanvasAction, CanvasHandler, FlowDesigner, agent_mode_header, agent_run_confirmation,
+    agent_run_inspector, agent_run_list, flow_decision_confirmation, flow_rail, flow_run_dialog,
+    flow_side_panel, flow_workspace,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use crate::theme;
+use shared_types::AgentRunId;
 use shared_types::flow::FlowRecord;
 
 pub struct AgentsView {
     backend: FlowBackend,
+    runs_backend: AgentRunBackend,
+    runs: AgentRunsModel,
+    console_scroll: ScrollHandle,
+    repository: Option<PathBuf>,
+    poll_in_flight: bool,
+    epoch: u64,
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     focus: FocusHandle,
@@ -48,12 +61,22 @@ pub struct AgentsView {
 impl AgentsView {
     pub fn new(
         backend: FlowBackend,
+        runs_backend: AgentRunBackend,
         messages: Entity<MessageCentre>,
         jobs: Entity<BackgroundJobs>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut runs = AgentRunsModel::default();
+        runs.set_unavailable(true);
+        Self::start_polling(cx);
         Self {
             backend,
+            runs_backend,
+            runs,
+            console_scroll: ScrollHandle::new(),
+            repository: None,
+            poll_in_flight: false,
+            epoch: 0,
             messages,
             jobs,
             focus: cx.focus_handle(),
@@ -75,6 +98,334 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         self.model.set_repositories(choices, active);
+        if self.repository.as_deref() != active {
+            self.repository = active.map(Path::to_path_buf);
+            self.epoch += 1;
+            self.poll_in_flight = false;
+            self.runs.reset();
+            self.runs.set_unavailable(self.repository.is_none());
+            self.reload_runs(cx);
+        }
+        cx.notify();
+    }
+
+    fn start_polling(cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(theme::AGENT_RUN_POLL_INTERVAL).await;
+                if this.update(cx, |view, cx| view.poll(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn repository_key(&self) -> Option<String> {
+        self.repository.as_ref().map(|path| path.to_string_lossy().into_owned())
+    }
+
+    fn selected_run_id(&self) -> Option<AgentRunId> {
+        match self.runs.selection() {
+            Selection::Run(run_id) => Some(run_id),
+            Selection::Nothing | Selection::Missing(_) => None,
+        }
+    }
+
+    fn runs_job<T: 'static>(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        group: &'static str,
+        work: RuntimeFuture<T>,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let (jobs, messages, epoch) = (self.jobs.clone(), self.messages.clone(), self.epoch);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, label, work, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                if view.epoch == epoch {
+                    match outcome {
+                        Ok(value) => {
+                            view.messages
+                                .update(cx, |messages, cx| messages.dismiss_group(group, cx));
+                            apply(view, value, cx);
+                        }
+                        Err(error) => report_to(
+                            &view.messages,
+                            group,
+                            MessageKind::AgentRunFailed,
+                            None,
+                            failure,
+                            error.to_string(),
+                            cx,
+                        ),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn reload_runs(&mut self, cx: &mut Context<Self>) {
+        let (Some(key), Some(path)) = (self.repository_key(), self.repository.clone()) else {
+            return;
+        };
+        let backend = self.runs_backend.clone();
+        let work: RuntimeFuture<_> = Box::pin(async move {
+            let page = backend.list(key.clone()).await?;
+            let leases = backend.leases(path).await?;
+            let stats = backend.stats(key).await?;
+            Ok((page, leases, stats))
+        });
+        self.runs_job(
+            copy::JOB_LOADING_AGENT_RUNS,
+            copy::AGENT_RUNS_LOAD_FAILED,
+            copy::AGENT_RUNS_LOAD_GROUP,
+            work,
+            |view, (page, leases, stats), cx| {
+                view.runs.apply_page(page);
+                view.runs.apply_leases(leases);
+                view.runs.apply_stats(stats);
+                if let Some(run_id) = view.selected_run_id() {
+                    view.load_detail(run_id, false, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
+        let work = self.runs_backend.detail(run_id);
+        let (jobs, messages, epoch) = (self.jobs.clone(), self.messages.clone(), self.epoch);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = if tracked {
+                track(&jobs, &messages, copy::JOB_LOADING_AGENT_RUN_DETAIL, work, cx).await
+            } else {
+                work.await
+            };
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                if view.epoch == epoch {
+                    match outcome {
+                        Ok(detail) => {
+                            view.messages.update(cx, |messages, cx| {
+                                messages.dismiss_group(copy::AGENT_RUNS_LOAD_GROUP, cx)
+                            });
+                            view.runs.apply_detail(detail);
+                            view.load_output_if_wanted(cx);
+                            view.follow_console();
+                        }
+                        Err(error) => report_to(
+                            &view.messages,
+                            copy::AGENT_RUNS_LOAD_GROUP,
+                            MessageKind::AgentRunFailed,
+                            None,
+                            copy::AGENT_RUNS_LOAD_FAILED,
+                            error.to_string(),
+                            cx,
+                        ),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_output_if_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some(run_id) = self.runs.output_wanted() else {
+            return;
+        };
+        let work = self.runs_backend.output(run_id);
+        self.runs_job(
+            copy::JOB_LOADING_AGENT_RUN_OUTPUT,
+            copy::AGENT_RUNS_LOAD_FAILED,
+            copy::AGENT_RUNS_LOAD_GROUP,
+            work,
+            move |view, output, _| {
+                view.runs.apply_output(run_id, &output);
+                view.follow_console();
+            },
+            cx,
+        );
+    }
+
+    fn load_artifact_chunk(&mut self, cx: &mut Context<Self>) {
+        let (Some(run_id), Some((artifact_id, offset))) =
+            (self.selected_run_id(), self.runs.next_artifact_request())
+        else {
+            return;
+        };
+        let work = self.runs_backend.artifact_chunk(run_id, artifact_id, offset);
+        self.runs_job(
+            copy::JOB_LOADING_AGENT_RUN_ARTIFACT,
+            copy::AGENT_RUNS_LOAD_FAILED,
+            copy::AGENT_RUNS_LOAD_GROUP,
+            work,
+            |view, chunk, cx| {
+                if let Err(error) = view.runs.apply_artifact_chunk(&chunk) {
+                    report_to(
+                        &view.messages,
+                        copy::AGENT_RUNS_LOAD_GROUP,
+                        MessageKind::AgentRunFailed,
+                        None,
+                        copy::AGENT_RUNS_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    );
+                }
+                view.follow_console();
+            },
+            cx,
+        );
+    }
+
+    fn follow_console(&self) {
+        if self.runs.console().follow {
+            self.console_scroll.scroll_to_bottom();
+        }
+    }
+
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.repository_key() else {
+            return;
+        };
+        if self.runs.mode() != AgentsMode::Runs || !self.runs.loaded() || self.poll_in_flight {
+            return;
+        }
+        self.poll_in_flight = true;
+        let work = self.runs_backend.replay(key, self.runs.last_sequence());
+        let epoch = self.epoch;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = work.await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                if view.epoch != epoch {
+                    return;
+                }
+                view.poll_in_flight = false;
+                match outcome {
+                    Ok(replay) => {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(copy::AGENT_RUNS_POLL_GROUP, cx)
+                        });
+                        match view.runs.apply_replay(&replay) {
+                            ReplayOutcome::Reload => view.reload_runs(cx),
+                            ReplayOutcome::Refresh(ids) => {
+                                if let Some(run_id) = view.selected_run_id()
+                                    && ids.contains(&run_id)
+                                {
+                                    view.load_detail(run_id, false, cx);
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        copy::AGENT_RUNS_POLL_GROUP,
+                        MessageKind::AgentRunFailed,
+                        None,
+                        copy::AGENT_RUNS_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn run_control(
+        &mut self,
+        run_id: AgentRunId,
+        revision: u64,
+        control: RunControl,
+        cx: &mut Context<Self>,
+    ) {
+        let work = match control {
+            RunControl::Pause => self.runs_backend.pause(run_id, revision),
+            RunControl::Resume | RunControl::CheckInbox => {
+                self.runs_backend.resume(run_id, revision)
+            }
+            RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
+        };
+        self.runs_job(
+            control.job_label(),
+            copy::AGENT_RUNS_CONTROL_FAILED,
+            copy::AGENT_RUNS_CONTROL_GROUP,
+            work,
+            |view, run, cx| {
+                let run_id = run.run_id;
+                view.runs.apply_run(run);
+                if view.selected_run_id() == Some(run_id) {
+                    view.load_detail(run_id, false, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn decide(&mut self, request: DecisionRequest, cx: &mut Context<Self>) {
+        let work = self.backend.decide(request.execution_id, request.revision, request.decision);
+        self.runs_job(
+            copy::JOB_DECIDING_FLOW,
+            copy::AGENT_RUNS_FLOW_DECISION_FAILED,
+            copy::AGENT_RUNS_DECIDE_GROUP,
+            work,
+            |view, execution, _| view.model.apply_execution(execution),
+            cx,
+        );
+    }
+
+    fn run_action(&mut self, action: AgentRunAction, cx: &mut Context<Self>) {
+        match action {
+            AgentRunAction::SetMode(mode) => {
+                self.runs.set_mode(mode);
+                if mode == AgentsMode::Runs && !self.runs.loaded() {
+                    self.reload_runs(cx);
+                }
+            }
+            AgentRunAction::Select(run_id) => {
+                self.runs.select(run_id);
+                self.load_detail(run_id, true, cx);
+            }
+            AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
+            AgentRunAction::Control(run_id, control) => {
+                if let Some(request) = self.runs.request(run_id, control) {
+                    self.run_control(request.run_id, request.revision, request.control, cx);
+                }
+            }
+            AgentRunAction::ConfirmControl => {
+                if let Some(request) = self.runs.confirm() {
+                    self.run_control(request.run_id, request.revision, request.control, cx);
+                }
+            }
+            AgentRunAction::DismissConfirm => self.runs.cancel_confirm(),
+            AgentRunAction::SetTab(tab) => {
+                self.runs.set_tab(tab);
+                self.load_output_if_wanted(cx);
+            }
+            AgentRunAction::ToggleFollow => {
+                self.runs.toggle_follow();
+                self.follow_console();
+            }
+            AgentRunAction::OpenArtifact(artifact_id) => {
+                self.runs.begin_artifact(artifact_id);
+                self.load_artifact_chunk(cx);
+            }
+            AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
+        }
         cx.notify();
     }
 
@@ -536,6 +887,17 @@ impl AgentsView {
                     self.refresh_runs(cx);
                 }
             }
+            FlowAction::Decide(decision) => {
+                if let Some(request) = self.model.request_decision(decision) {
+                    self.decide(request, cx);
+                }
+            }
+            FlowAction::ConfirmDecision => {
+                if let Some(request) = self.model.confirm_decision() {
+                    self.decide(request, cx);
+                }
+            }
+            FlowAction::DismissDecision => self.model.cancel_decision(),
             FlowAction::SelectExecution(id) => self.model.select_execution(&id),
             FlowAction::SetRunFilter(filter) => self.model.set_run_filter(filter),
             FlowAction::RefreshRuns => self.refresh_runs(cx),
@@ -620,6 +982,18 @@ impl AgentsView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key == KEY_ESCAPE {
+            if self.runs.pending_confirmation().is_some() {
+                self.runs.cancel_confirm();
+                cx.notify();
+                return;
+            }
+            if self.model.runs().pending_decision().is_some() {
+                self.model.cancel_decision();
+                cx.notify();
+                return;
+            }
+        }
         let Some(field) = self.model.focused() else {
             return;
         };
@@ -719,10 +1093,11 @@ impl Render for AgentsView {
         let on_action: ActionHandler<FlowAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.flow_action(action, cx)));
         let now = epoch_seconds(SystemTime::now());
-        let panel = flow_side_panel(&self.model, now, &on_action);
+        let runs_entity = cx.entity();
+        let on_run_action: ActionHandler<AgentRunAction> = Rc::new(move |action, cx| {
+            runs_entity.update(cx, |view, cx| view.run_action(action, cx))
+        });
         let rail_handle = self.split(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
-        let panel_handle = (panel.is_some() && !self.model.panes().inspector().is_collapsed())
-            .then(|| self.split(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         let layout = div()
             .flex()
             .size_full()
@@ -739,16 +1114,50 @@ impl Render for AgentsView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
-            )
-            .child(flow_rail(&self.model, now, &on_action))
-            .child(split_gutter(Some(rail_handle)))
-            .child(flow_workspace(&self.model, now, &designer, &on_action))
-            .children(
-                panel
-                    .map(|panel| [split_gutter(panel_handle), panel.into_any_element()])
-                    .into_iter()
-                    .flatten(),
             );
-        div().size_full().child(layout).children(flow_run_dialog(&self.model, &on_action))
+        match self.runs.mode() {
+            AgentsMode::Runs => {
+                let width = self.model.panes().rail().rendered_width();
+                div()
+                    .size_full()
+                    .child(
+                        layout
+                            .child(agent_run_list(&self.runs, now, &on_run_action, width))
+                            .child(split_gutter(Some(rail_handle)))
+                            .child(agent_run_inspector(
+                                &self.runs,
+                                now,
+                                &self.console_scroll,
+                                &on_run_action,
+                            )),
+                    )
+                    .children(agent_run_confirmation(&self.runs, &on_run_action))
+            }
+            AgentsMode::Flows => {
+                let header = agent_mode_header(&self.runs, &on_run_action);
+                let panel = flow_side_panel(&self.model, now, &on_action);
+                let panel_handle = (panel.is_some()
+                    && !self.model.panes().inspector().is_collapsed())
+                .then(|| self.split(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
+                div()
+                    .size_full()
+                    .child(
+                        layout
+                            .child(flow_rail(&self.model, now, header, &on_action))
+                            .child(split_gutter(Some(rail_handle)))
+                            .child(flow_workspace(&self.model, now, &designer, &on_action))
+                            .children(
+                                panel
+                                    .map(|panel| {
+                                        [split_gutter(panel_handle), panel.into_any_element()]
+                                    })
+                                    .into_iter()
+                                    .flatten(),
+                            ),
+                    )
+                    .children(flow_run_dialog(&self.model, &on_action))
+                    .children(flow_decision_confirmation(&self.model, &on_action))
+            }
+        }
     }
 }

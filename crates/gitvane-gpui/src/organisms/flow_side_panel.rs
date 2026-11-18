@@ -2,16 +2,18 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, action_click, badge, meta_text, muted_text, section_title, text_action,
+    ActionHandler, ButtonKind, action_click, badge, button, meta_text, muted_text, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     FLOW_PANEL_SELECTOR, FLOW_PANEL_TOGGLE_ID, FLOW_RUNS_DETAILS_SELECTOR, FLOW_RUNS_REFRESH_ID,
+    flow_decision_id,
 };
 use crate::model::{
-    FlowAction, FlowDetailRow, FlowLibraryModel, FlowTab, execution_detail_rows,
-    execution_output_lines, execution_state_label, execution_step_rows, execution_tone,
-    flow_detail_rows,
+    FlowAction, FlowDetailRow, FlowLibraryModel, FlowTab, allowed_flow_decisions,
+    execution_detail_rows, execution_output_lines, execution_state_label, execution_step_rows,
+    execution_tone, flow_detail_rows,
 };
 use crate::molecules::inspector_field_row;
 use crate::organisms::{flow_limits_inspector, flow_step_inspector, side_panel};
@@ -31,6 +33,15 @@ fn run_body(
     now_seconds: i64,
     on_action: &ActionHandler<FlowAction>,
 ) -> Div {
+    let decisions = allowed_flow_decisions(execution.state).into_iter().map(|decision| {
+        button(
+            if decision.destructive() { ButtonKind::Danger } else { ButtonKind::Secondary },
+            flow_decision_id(&execution.id, decision),
+            decision.label(),
+            true,
+            action_click(on_action, FlowAction::Decide(decision)),
+        )
+    });
     let timeline = execution_step_rows(execution, now_seconds).into_iter().map(|step| {
         div()
             .flex()
@@ -66,11 +77,13 @@ fn run_body(
         .child(div().flex().flex_col().gap(px(theme::FLOW_TIMELINE_GAP_PX)).children(timeline))
         .child(section_title(copy::FLOW_RUN_EVENTS_TITLE))
         .children(execution_output_lines(execution, now_seconds).into_iter().map(muted_text))
-        .child(text_action(
-            FLOW_RUNS_REFRESH_ID,
-            copy::FLOW_RUNS_REFRESH,
-            true,
-            action_click(on_action, FlowAction::RefreshRuns),
+        .child(div().flex().items_center().flex_wrap().gap_2().children(decisions).child(
+            text_action(
+                FLOW_RUNS_REFRESH_ID,
+                copy::FLOW_RUNS_REFRESH,
+                true,
+                action_click(on_action, FlowAction::RefreshRuns),
+            ),
         ))
 }
 

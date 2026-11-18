@@ -1,7 +1,11 @@
 use crate::messages::MessageSeverity;
-use crate::model::{ContextDirection, ContextIntent, LineAnchor, StashRowAction};
+use crate::model::{
+    ConsoleTab, ContextDirection, ContextIntent, FlowDecision, LineAnchor, RunControl, RunGroup,
+    StashRowAction,
+};
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
+use shared_types::AgentRunId;
 use shared_types::RebaseAction;
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::dashboard_actions::RecentAction;
@@ -2256,4 +2260,63 @@ pub fn feedback_kind_id(index: usize) -> SharedString {
 
 pub fn feedback_remove_id(index: usize) -> SharedString {
     SharedString::from(format!("{FEEDBACK_REMOVE_ID_PREFIX}-{index}"))
+}
+
+pub const AGENT_RUNS_LIST_ID: &str = "agent-runs-list";
+pub const AGENT_RUNS_LIST_SELECTOR: &str = "agent-runs-list";
+pub const AGENT_RUNS_EMPTY_SELECTOR: &str = "agent-runs-empty";
+pub const AGENT_RUN_INSPECTOR_SELECTOR: &str = "agent-run-inspector";
+pub const AGENT_RUN_INSPECTOR_ID: &str = "agent-run-inspector-scroll";
+pub const AGENT_RUN_MISSING_SELECTOR: &str = "agent-run-missing";
+pub const AGENT_RUN_BANNER_SELECTOR: &str = "agent-run-banner";
+pub const AGENT_RUN_ARTIFACT_LOAD_MORE_ID: &str = "agent-run-artifact-load-more";
+const AGENT_RUN_ARTIFACT_PREFIX: &str = "agent-run-artifact-";
+
+pub fn agent_run_artifact_id(artifact_id: &str) -> SharedString {
+    SharedString::from(format!("{AGENT_RUN_ARTIFACT_PREFIX}{artifact_id}"))
+}
+pub const AGENT_RUN_CONSOLE_ID: &str = "agent-run-console";
+pub const AGENT_RUN_CONSOLE_SELECTOR: &str = "agent-run-console";
+pub const AGENT_RUN_FOLLOW_ID: &str = "agent-run-follow";
+pub const AGENT_MODE_RUNS_ID: &str = "agent-mode-runs";
+pub const AGENT_MODE_FLOWS_ID: &str = "agent-mode-flows";
+pub const AGENT_RUN_CONFIRM_ID: &str = "agent-run-confirm";
+pub const AGENT_RUN_CONFIRM_CANCEL_ID: &str = "agent-run-confirm-cancel";
+pub const AGENT_RUN_CONFIRM_SELECTOR: &str = "agent-run-confirmation";
+pub const AGENT_RUN_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: AGENT_RUN_CONFIRM_ID,
+    cancel_id: AGENT_RUN_CONFIRM_CANCEL_ID,
+    selector: AGENT_RUN_CONFIRM_SELECTOR,
+};
+pub const AGENT_RUN_GROUP_PREFIX: &str = "agent-run-group-";
+const AGENT_RUN_ROW_PREFIX: &str = "agent-run-row-";
+const AGENT_RUN_CONTROL_PREFIX: &str = "agent-run-control-";
+const AGENT_RUN_TOOLBAR_PREFIX: &str = "agent-run-toolbar-";
+const AGENT_RUN_CONSOLE_TAB_PREFIX: &str = "agent-run-console-tab-";
+const FLOW_DECISION_PREFIX: &str = "flow-decision-";
+
+pub fn agent_run_row_id(run_id: &AgentRunId) -> SharedString {
+    SharedString::from(format!("{AGENT_RUN_ROW_PREFIX}{run_id}"))
+}
+
+pub fn agent_run_control_id(run_id: &AgentRunId, control: RunControl) -> SharedString {
+    SharedString::from(format!("{AGENT_RUN_CONTROL_PREFIX}{}-{run_id}", control.slug()))
+}
+
+pub fn agent_run_toolbar_id(run_id: &AgentRunId, control: RunControl) -> SharedString {
+    SharedString::from(format!("{AGENT_RUN_TOOLBAR_PREFIX}{}-{run_id}", control.slug()))
+}
+
+pub fn agent_run_console_tab_id(tab: ConsoleTab) -> SharedString {
+    SharedString::from(format!("{AGENT_RUN_CONSOLE_TAB_PREFIX}{}", tab.slug()))
+}
+
+pub fn flow_decision_id(execution_id: &str, decision: FlowDecision) -> SharedString {
+    let slug = match decision {
+        FlowDecision::Approve => "approve",
+        FlowDecision::Reject => "reject",
+        FlowDecision::Resume => "resume",
+        FlowDecision::Stop => "stop",
+    };
+    SharedString::from(format!("{FLOW_DECISION_PREFIX}{slug}-{execution_id}"))
 }

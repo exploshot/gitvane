@@ -1,4 +1,5 @@
 mod account_form;
+mod agent_runs;
 mod attention;
 mod centre_tab;
 mod ci_insights;
@@ -115,6 +116,10 @@ pub use account_form::{
     IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
     deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
 };
+pub use agent_runs::{
+    AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
+    RunControl, RunCounts, RunFact, RunGroup, RunGroupView, RunRow, Selection, TimelineRow,
+};
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use centre_tab::CentreTab;
 pub use ci_insights::{
@@ -188,10 +193,10 @@ pub use flow_library::{
 };
 pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{
-    ExecutionRow, FlowRunsModel, FlowTab, RunFilter, StepTimelineRow, execution_detail_rows,
-    execution_event_lines, execution_output_lines, execution_state_label, execution_step_rows,
-    execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label,
-    run_started_label,
+    DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter,
+    StepTimelineRow, allowed_flow_decisions, execution_detail_rows, execution_event_lines,
+    execution_output_lines, execution_state_label, execution_step_rows, execution_tone, is_failure,
+    node_state_label, node_state_tone, run_duration_label, run_started_label,
 };
 pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,

@@ -1,0 +1,1033 @@
+use std::collections::{HashSet, VecDeque};
+
+use shared_errors::{Error, Result};
+use shared_types::agent_history::{
+    AgentArtifactChunk, AgentHistoryWorktreeAvailability, AgentRunDetail,
+};
+use shared_types::agent_runtime::AgentRunReplay;
+use shared_types::microvm::EgressDenyReason;
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use shared_types::{
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, IsolationClass,
+    RunFailure, RunKind, RunState, RunStepKind, RunStepState,
+};
+
+use super::flow_runs::{MILLIS_PER_SECOND, elapsed_label, run_started_label};
+use crate::atoms::BadgeTone;
+use crate::copy;
+use crate::messages::escape_control;
+
+pub const CONSOLE_MAX_LINES: usize = 2000;
+const SHORT_RUN_ID_CHARS: usize = 8;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentsMode {
+    #[default]
+    Runs,
+    Flows,
+}
+
+impl AgentsMode {
+    pub const EVERY: [Self; 2] = [Self::Runs, Self::Flows];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Runs => copy::AGENT_RUNS_MODE_RUNS,
+            Self::Flows => copy::AGENT_RUNS_MODE_FLOWS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RunGroup {
+    NeedsYou,
+    Active,
+    Queued,
+    Finished,
+}
+
+impl RunGroup {
+    pub const EVERY: [Self; 4] = [Self::NeedsYou, Self::Active, Self::Queued, Self::Finished];
+
+    pub fn of(state: RunState) -> Self {
+        match state {
+            RunState::Idle
+            | RunState::WaitingForAccount
+            | RunState::Paused
+            | RunState::Failed
+            | RunState::RecoveryBlocked => Self::NeedsYou,
+            RunState::Preparing | RunState::Running | RunState::Pausing | RunState::Cancelling => {
+                Self::Active
+            }
+            RunState::Queued => Self::Queued,
+            RunState::Completed | RunState::Cancelled => Self::Finished,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::NeedsYou => copy::AGENT_RUN_GROUP_NEEDS_YOU,
+            Self::Active => copy::AGENT_RUN_GROUP_ACTIVE,
+            Self::Queued => copy::AGENT_RUN_GROUP_QUEUED,
+            Self::Finished => copy::AGENT_RUN_GROUP_FINISHED,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "needs-you",
+            Self::Active => "active",
+            Self::Queued => "queued",
+            Self::Finished => "finished",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunControl {
+    Pause,
+    Resume,
+    CheckInbox,
+    Cancel,
+}
+
+impl RunControl {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pause => copy::AGENT_RUN_CONTROL_PAUSE,
+            Self::Resume => copy::AGENT_RUN_CONTROL_RESUME,
+            Self::CheckInbox => copy::AGENT_RUN_CONTROL_CHECK_INBOX,
+            Self::Cancel => copy::AGENT_RUN_CONTROL_CANCEL,
+        }
+    }
+
+    pub fn job_label(self) -> &'static str {
+        match self {
+            Self::Pause => copy::JOB_PAUSING_AGENT_RUN,
+            Self::Resume => copy::JOB_RESUMING_AGENT_RUN,
+            Self::CheckInbox => copy::JOB_CHECKING_AGENT_RUN_INBOX,
+            Self::Cancel => copy::JOB_CANCELLING_AGENT_RUN,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::CheckInbox => "check-inbox",
+            Self::Cancel => "cancel",
+        }
+    }
+
+    pub fn destructive(self) -> bool {
+        matches!(self, Self::Cancel)
+    }
+}
+
+pub fn run_controls(state: RunState) -> Vec<RunControl> {
+    match state {
+        RunState::Running => vec![RunControl::Pause, RunControl::Cancel],
+        RunState::Paused => vec![RunControl::Resume, RunControl::Cancel],
+        RunState::Idle => vec![RunControl::CheckInbox, RunControl::Cancel],
+        RunState::Queued
+        | RunState::WaitingForAccount
+        | RunState::Preparing
+        | RunState::Pausing
+        | RunState::RecoveryBlocked => vec![RunControl::Cancel],
+        RunState::Cancelling | RunState::Completed | RunState::Failed | RunState::Cancelled => {
+            Vec::new()
+        }
+    }
+}
+
+pub fn run_state_label(state: RunState) -> &'static str {
+    match state {
+        RunState::Queued => copy::AGENT_RUN_STATE_QUEUED,
+        RunState::WaitingForAccount => copy::AGENT_RUN_STATE_WAITING_FOR_ACCOUNT,
+        RunState::Preparing => copy::AGENT_RUN_STATE_PREPARING,
+        RunState::Running => copy::AGENT_RUN_STATE_RUNNING,
+        RunState::Idle => copy::AGENT_RUN_STATE_IDLE,
+        RunState::Pausing => copy::AGENT_RUN_STATE_PAUSING,
+        RunState::Paused => copy::AGENT_RUN_STATE_PAUSED,
+        RunState::Cancelling => copy::AGENT_RUN_STATE_CANCELLING,
+        RunState::Completed => copy::AGENT_RUN_STATE_COMPLETED,
+        RunState::Failed => copy::AGENT_RUN_STATE_FAILED,
+        RunState::Cancelled => copy::AGENT_RUN_STATE_CANCELLED,
+        RunState::RecoveryBlocked => copy::AGENT_RUN_STATE_RECOVERY_BLOCKED,
+    }
+}
+
+pub fn run_state_tone(state: RunState) -> BadgeTone {
+    match state {
+        RunState::Queued | RunState::Cancelled => BadgeTone::Neutral,
+        RunState::Preparing => BadgeTone::Info,
+        RunState::Running => BadgeTone::Accent,
+        RunState::Completed => BadgeTone::Success,
+        RunState::WaitingForAccount
+        | RunState::Idle
+        | RunState::Pausing
+        | RunState::Paused
+        | RunState::Cancelling => BadgeTone::Warning,
+        RunState::Failed | RunState::RecoveryBlocked => BadgeTone::Danger,
+    }
+}
+
+pub fn run_kind_label(kind: RunKind) -> &'static str {
+    match kind {
+        RunKind::LocalTask => copy::AGENT_RUN_KIND_LOCAL_TASK,
+        RunKind::Author => copy::AGENT_RUN_KIND_AUTHOR,
+        RunKind::Reviewer => copy::AGENT_RUN_KIND_REVIEWER,
+        RunKind::Conflict => copy::AGENT_RUN_KIND_CONFLICT,
+        RunKind::UserLayerBuild => copy::AGENT_RUN_KIND_USER_LAYER_BUILD,
+    }
+}
+
+pub fn isolation_label(isolation: IsolationClass) -> &'static str {
+    match isolation {
+        IsolationClass::DirectProcess => copy::AGENT_RUN_ISOLATION_DIRECT_PROCESS,
+        IsolationClass::MicroVm => copy::AGENT_RUN_ISOLATION_MICRO_VM,
+        IsolationClass::OsSandbox => copy::AGENT_RUN_ISOLATION_OS_SANDBOX,
+    }
+}
+
+pub fn step_kind_label(kind: RunStepKind) -> &'static str {
+    match kind {
+        RunStepKind::Admission => copy::AGENT_RUN_STEP_ADMISSION,
+        RunStepKind::WorktreeCreate => copy::AGENT_RUN_STEP_WORKTREE_CREATE,
+        RunStepKind::RunnerStart => copy::AGENT_RUN_STEP_RUNNER_START,
+        RunStepKind::Execution => copy::AGENT_RUN_STEP_EXECUTION,
+        RunStepKind::EgressDenied => copy::AGENT_RUN_STEP_EGRESS_DENIED,
+        RunStepKind::GuestExit => copy::AGENT_RUN_STEP_GUEST_EXIT,
+        RunStepKind::OutputArtifact => copy::AGENT_RUN_STEP_OUTPUT_ARTIFACT,
+        RunStepKind::Pause => copy::AGENT_RUN_STEP_PAUSE,
+        RunStepKind::Stop => copy::AGENT_RUN_STEP_STOP,
+        RunStepKind::Reconcile => copy::AGENT_RUN_STEP_RECONCILE,
+        RunStepKind::WorktreeCleanup => copy::AGENT_RUN_STEP_WORKTREE_CLEANUP,
+    }
+}
+
+fn step_state_label(state: RunStepState) -> &'static str {
+    match state {
+        RunStepState::Started => copy::AGENT_RUN_STEP_STATE_STARTED,
+        RunStepState::Succeeded => copy::AGENT_RUN_STEP_STATE_SUCCEEDED,
+        RunStepState::Failed => copy::AGENT_RUN_STEP_STATE_FAILED,
+    }
+}
+
+fn step_state_tone(state: RunStepState) -> BadgeTone {
+    match state {
+        RunStepState::Started => BadgeTone::Info,
+        RunStepState::Succeeded => BadgeTone::Success,
+        RunStepState::Failed => BadgeTone::Danger,
+    }
+}
+
+fn worktree_availability_label(availability: AgentHistoryWorktreeAvailability) -> &'static str {
+    match availability {
+        AgentHistoryWorktreeAvailability::None => copy::AGENT_RUN_WORKTREE_NONE,
+        AgentHistoryWorktreeAvailability::Available => copy::AGENT_RUN_WORKTREE_AVAILABLE,
+        AgentHistoryWorktreeAvailability::Removed => copy::AGENT_RUN_WORKTREE_REMOVED,
+        AgentHistoryWorktreeAvailability::Missing => copy::AGENT_RUN_WORKTREE_MISSING,
+        AgentHistoryWorktreeAvailability::Unavailable => copy::AGENT_RUN_WORKTREE_UNAVAILABLE,
+    }
+}
+
+pub fn failure_line(failure: &RunFailure) -> String {
+    let label = match failure {
+        RunFailure::Admission => copy::AGENT_RUN_FAILURE_ADMISSION,
+        RunFailure::ModelRequired
+        | RunFailure::SubscriptionRefreshFailed
+        | RunFailure::ModelUnavailable => copy::AGENT_RUN_FAILURE_MODEL_UNAVAILABLE,
+        RunFailure::ModelRejected => copy::AGENT_RUN_FAILURE_MODEL_REJECTED,
+        RunFailure::ToolDenied | RunFailure::ToolStaleGrant => copy::AGENT_RUN_FAILURE_TOOL_DENIED,
+        RunFailure::ToolTimedOut | RunFailure::ToolCancelled | RunFailure::ToolLimitExceeded => {
+            copy::AGENT_RUN_FAILURE_TOOL_STOPPED
+        }
+        RunFailure::ToolResultRejected
+        | RunFailure::ToolPathRejected
+        | RunFailure::ToolProtocolRejected
+        | RunFailure::ToolStreamRejected => copy::AGENT_RUN_FAILURE_TOOL_REJECTED,
+        RunFailure::ToolServerActivationRejected | RunFailure::ToolServerLaunchRejected => {
+            copy::AGENT_RUN_FAILURE_TOOL_SERVER
+        }
+        RunFailure::InvalidRequest | RunFailure::InvalidRequestAt(_) => {
+            copy::AGENT_RUN_FAILURE_INVALID_REQUEST
+        }
+        RunFailure::Validation { reason } => {
+            return copy::agent_runs_failure_with_detail(
+                copy::AGENT_RUN_FAILURE_VALIDATION,
+                &escape_control(reason),
+            );
+        }
+        RunFailure::OutputUnread => copy::AGENT_RUN_FAILURE_OUTPUT_UNREAD,
+        RunFailure::OutputInvalid { .. } => copy::AGENT_RUN_FAILURE_OUTPUT_INVALID,
+        RunFailure::EnvironmentConfigurationInvalid
+        | RunFailure::EnvironmentConfigurationVersion => {
+            copy::AGENT_RUN_FAILURE_ENVIRONMENT_CONFIGURATION
+        }
+        RunFailure::EnvironmentSetupUnsupported
+        | RunFailure::EnvironmentSetupFailed
+        | RunFailure::EnvironmentSetupTimedOut
+        | RunFailure::EnvironmentNetworkUnavailable => copy::AGENT_RUN_FAILURE_ENVIRONMENT_SETUP,
+        RunFailure::EnvironmentRepositoryUnavailable
+        | RunFailure::EnvironmentLayerUnavailable
+        | RunFailure::EnvironmentRestoreUnavailable
+        | RunFailure::EnvironmentOverlayUnavailable => copy::AGENT_RUN_FAILURE_ENVIRONMENT_LAYER,
+        RunFailure::IsolationUnavailable => copy::AGENT_RUN_FAILURE_ISOLATION_UNAVAILABLE,
+        RunFailure::LeaseOccupied => copy::AGENT_RUN_FAILURE_LEASE_OCCUPIED,
+        RunFailure::LeaseFenced => copy::AGENT_RUN_FAILURE_LEASE_FENCED,
+        RunFailure::WorktreeChanged => copy::AGENT_RUN_FAILURE_WORKTREE_CHANGED,
+        RunFailure::SourceUnavailable => copy::AGENT_RUN_FAILURE_SOURCE_UNAVAILABLE,
+        RunFailure::ParentFlowEnded => copy::AGENT_RUN_FAILURE_PARENT_FLOW_ENDED,
+        RunFailure::SessionUnavailable => copy::AGENT_RUN_FAILURE_SESSION_UNAVAILABLE,
+        RunFailure::InboxDeliveryFailed
+        | RunFailure::InboxRelayUnavailable
+        | RunFailure::InboxRelayExited { .. }
+        | RunFailure::InboxProtocolRejected => copy::AGENT_RUN_FAILURE_INBOX,
+        RunFailure::AgentCliExited { code, .. } => return copy::agent_runs_cli_exit(*code),
+        RunFailure::UserLayerBaseIncompatible => copy::AGENT_RUN_FAILURE_USER_LAYER,
+        RunFailure::StagedBundleMismatch { .. } => copy::AGENT_RUN_FAILURE_BUNDLE_MISMATCH,
+        RunFailure::RunnerLost
+        | RunFailure::RunnerHostRejected { .. }
+        | RunFailure::RunnerStageFailed { .. }
+        | RunFailure::RunnerFailed => copy::AGENT_RUN_FAILURE_RUNNER,
+        RunFailure::RunnerExitCode { code } => return copy::agent_runs_runner_exit(*code),
+        RunFailure::EgressSocketStalled => copy::AGENT_RUN_FAILURE_EGRESS_STALLED,
+        RunFailure::LimitAttemptsExhausted => copy::AGENT_RUN_FAILURE_ATTEMPTS_EXHAUSTED,
+        RunFailure::StopUnconfirmed => copy::AGENT_RUN_FAILURE_STOP_UNCONFIRMED,
+        RunFailure::Persistence => copy::AGENT_RUN_FAILURE_PERSISTENCE,
+    };
+    label.to_owned()
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ConsoleTab {
+    #[default]
+    Output,
+    Artifacts,
+    Egress,
+}
+
+impl ConsoleTab {
+    pub const EVERY: [Self; 3] = [Self::Output, Self::Artifacts, Self::Egress];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Output => copy::AGENT_RUN_TAB_OUTPUT,
+            Self::Artifacts => copy::AGENT_RUN_TAB_ARTIFACTS,
+            Self::Egress => copy::AGENT_RUN_TAB_EGRESS,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Output => "output",
+            Self::Artifacts => "artifacts",
+            Self::Egress => "egress",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LineBuffer {
+    lines: VecDeque<String>,
+    dropped: usize,
+}
+
+impl LineBuffer {
+    pub fn push_text(&mut self, text: &str) {
+        for line in text.lines() {
+            self.lines.push_back(escape_control(line));
+        }
+        while self.lines.len() > CONSOLE_MAX_LINES {
+            self.lines.pop_front();
+            self.dropped += 1;
+        }
+    }
+
+    pub fn lines(&self) -> &VecDeque<String> {
+        &self.lines
+    }
+
+    pub fn dropped(&self) -> usize {
+        self.dropped
+    }
+
+    fn clear(&mut self) {
+        self.lines.clear();
+        self.dropped = 0;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactCursor {
+    pub artifact_id: String,
+    pub next_offset: u64,
+    pub eof: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConsoleState {
+    pub tab: ConsoleTab,
+    pub follow: bool,
+    pub output: LineBuffer,
+    pub artifact_text: LineBuffer,
+    pub output_loaded_for: Option<AgentRunId>,
+    pub artifact: Option<ArtifactCursor>,
+}
+
+impl Default for ConsoleState {
+    fn default() -> Self {
+        Self {
+            tab: ConsoleTab::default(),
+            follow: true,
+            output: LineBuffer::default(),
+            artifact_text: LineBuffer::default(),
+            output_loaded_for: None,
+            artifact: None,
+        }
+    }
+}
+
+impl ConsoleState {
+    fn reset_content(&mut self) {
+        self.output.clear();
+        self.artifact_text.clear();
+        self.output_loaded_for = None;
+        self.artifact = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    Nothing,
+    Run(AgentRunId),
+    Missing(AgentRunId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplayOutcome {
+    Refresh(Vec<AgentRunId>),
+    Reload,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRunAction {
+    SetMode(AgentsMode),
+    Select(AgentRunId),
+    ToggleGroup(RunGroup),
+    Control(AgentRunId, RunControl),
+    ConfirmControl,
+    DismissConfirm,
+    SetTab(ConsoleTab),
+    ToggleFollow,
+    OpenArtifact(String),
+    LoadMoreArtifact,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArtifactRow {
+    pub id: String,
+    pub kind: String,
+    pub meta: String,
+    pub selected: bool,
+}
+
+fn egress_reason_label(reason: EgressDenyReason) -> &'static str {
+    match reason {
+        EgressDenyReason::HostNotAllowed => copy::AGENT_RUN_EGRESS_HOST_NOT_ALLOWED,
+        EgressDenyReason::HostApprovalRequired => copy::AGENT_RUN_EGRESS_HOST_APPROVAL_REQUIRED,
+        EgressDenyReason::FlowLimit => copy::AGENT_RUN_EGRESS_FLOW_LIMIT,
+        EgressDenyReason::SocketStalled => copy::AGENT_RUN_EGRESS_SOCKET_STALLED,
+        EgressDenyReason::ResolutionTimedOut => copy::AGENT_RUN_EGRESS_RESOLUTION_TIMED_OUT,
+        EgressDenyReason::AddressForbidden => copy::AGENT_RUN_EGRESS_ADDRESS_FORBIDDEN,
+        EgressDenyReason::InvalidRequest => copy::AGENT_RUN_EGRESS_INVALID_REQUEST,
+        EgressDenyReason::RedirectNotAllowed => copy::AGENT_RUN_EGRESS_REDIRECT_NOT_ALLOWED,
+        EgressDenyReason::ResolutionChanged => copy::AGENT_RUN_EGRESS_RESOLUTION_CHANGED,
+        EgressDenyReason::CredentialUnavailable => copy::AGENT_RUN_EGRESS_CREDENTIAL_UNAVAILABLE,
+        EgressDenyReason::TransportFailed => copy::AGENT_RUN_EGRESS_TRANSPORT_FAILED,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlRequest {
+    pub run_id: AgentRunId,
+    pub revision: u64,
+    pub control: RunControl,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingConfirmation {
+    pub run_id: AgentRunId,
+    pub control: RunControl,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RunRow {
+    pub id: AgentRunId,
+    pub title: String,
+    pub subtitle: String,
+    pub state_label: &'static str,
+    pub tone: BadgeTone,
+    pub group: RunGroup,
+    pub selected: bool,
+    pub controls: Vec<RunControl>,
+    pub age: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RunGroupView {
+    pub group: RunGroup,
+    pub title: &'static str,
+    pub rows: Vec<RunRow>,
+    pub folded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunFact {
+    pub label: &'static str,
+    pub value: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct TimelineRow {
+    pub label: &'static str,
+    pub state: &'static str,
+    pub tone: BadgeTone,
+    pub started: String,
+    pub duration: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunCounts {
+    pub needs_you: usize,
+    pub active: usize,
+    pub queued: usize,
+    pub finished: usize,
+    pub failed: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentRunsModel {
+    mode: AgentsMode,
+    runs: Vec<AgentRun>,
+    selected: Option<AgentRunId>,
+    detail: Option<AgentRunDetail>,
+    last_sequence: u64,
+    folded: HashSet<RunGroup>,
+    console: ConsoleState,
+    confirm: Option<(AgentRunId, RunControl)>,
+    leases: Vec<AgentWorktreeLease>,
+    stats: Option<RepositoryAgentRunStatsOutcome>,
+    loaded: bool,
+    unavailable: bool,
+}
+
+impl Default for AgentRunsModel {
+    fn default() -> Self {
+        Self {
+            mode: AgentsMode::default(),
+            runs: Vec::new(),
+            selected: None,
+            detail: None,
+            last_sequence: 0,
+            folded: HashSet::from([RunGroup::Finished]),
+            console: ConsoleState::default(),
+            confirm: None,
+            leases: Vec::new(),
+            stats: None,
+            loaded: false,
+            unavailable: false,
+        }
+    }
+}
+
+fn short_id(run_id: AgentRunId) -> String {
+    run_id.to_hex().chars().take(SHORT_RUN_ID_CHARS).collect()
+}
+
+fn run_title(run: &AgentRun) -> String {
+    match &run.display_name {
+        Some(name) => escape_control(name),
+        None => copy::agent_runs_short_title(run_kind_label(run.kind), &short_id(run.run_id)),
+    }
+}
+
+fn optional_text(value: Option<&String>) -> String {
+    value.map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), |text| escape_control(text))
+}
+
+fn sum_reported(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
+    values.flatten().reduce(u64::saturating_add)
+}
+
+impl AgentRunsModel {
+    pub fn mode(&self) -> AgentsMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: AgentsMode) {
+        self.mode = mode;
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn unavailable(&self) -> bool {
+        self.unavailable
+    }
+
+    pub fn set_unavailable(&mut self, unavailable: bool) {
+        self.unavailable = unavailable;
+    }
+
+    pub fn reset(&mut self) {
+        let mode = self.mode;
+        *self = Self::default();
+        self.mode = mode;
+    }
+
+    pub fn attention(&self) -> Option<String> {
+        let run = self.selected_run()?;
+        let flagged = run.failure.is_some() || RunGroup::of(run.state) == RunGroup::NeedsYou;
+        flagged.then(|| {
+            run.failure.as_ref().map_or_else(|| run_state_label(run.state).to_owned(), failure_line)
+        })
+    }
+
+    pub fn output_wanted(&self) -> Option<AgentRunId> {
+        let run = self.selected_run()?;
+        (self.console.tab == ConsoleTab::Output
+            && RunGroup::of(run.state) == RunGroup::Finished
+            && self.console.output_loaded_for != Some(run.run_id))
+        .then_some(run.run_id)
+    }
+
+    pub fn output_pending(&self) -> bool {
+        self.selected_run().is_some_and(|run| RunGroup::of(run.state) != RunGroup::Finished)
+    }
+
+    pub fn artifact_rows(&self, now_seconds: i64) -> Vec<ArtifactRow> {
+        let Some(detail) =
+            self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
+        else {
+            return Vec::new();
+        };
+        let open = self.console.artifact.as_ref().map(|cursor| cursor.artifact_id.as_str());
+        detail
+            .artifacts
+            .iter()
+            .map(|artifact| ArtifactRow {
+                id: artifact.id.clone(),
+                kind: escape_control(&artifact.kind),
+                meta: copy::agent_runs_artifact_meta(
+                    artifact.size_bytes,
+                    &run_started_label(artifact.created_at_ms, now_seconds),
+                ),
+                selected: open == Some(artifact.id.as_str()),
+            })
+            .collect()
+    }
+
+    pub fn egress_lines(&self) -> Vec<String> {
+        let Some(detail) =
+            self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
+        else {
+            return Vec::new();
+        };
+        let denied = detail.egress_denials.iter().map(|denial| {
+            copy::agent_runs_egress_denial(
+                &escape_control(&denial.host),
+                denial.port,
+                egress_reason_label(denial.reason),
+                denial.count,
+            )
+        });
+        let allowed = detail.egress_allowed.iter().map(|allowed| {
+            copy::agent_runs_egress_allowed(
+                &escape_control(&allowed.host),
+                allowed.status,
+                allowed.elapsed_ms,
+            )
+        });
+        let overflow = [detail.egress_denial_overflow, detail.egress_allowed_overflow]
+            .into_iter()
+            .filter(|count| *count > 0)
+            .map(copy::agent_runs_egress_overflow);
+        denied.chain(allowed).chain(overflow).collect()
+    }
+
+    pub fn runs(&self) -> &[AgentRun] {
+        &self.runs
+    }
+
+    pub fn last_sequence(&self) -> u64 {
+        self.last_sequence
+    }
+
+    pub fn console(&self) -> &ConsoleState {
+        &self.console
+    }
+
+    pub fn detail(&self) -> Option<&AgentRunDetail> {
+        self.detail.as_ref()
+    }
+
+    pub fn leases(&self) -> &[AgentWorktreeLease] {
+        &self.leases
+    }
+
+    pub fn is_folded(&self, group: RunGroup) -> bool {
+        self.folded.contains(&group)
+    }
+
+    pub fn selection(&self) -> Selection {
+        match self.selected {
+            None => Selection::Nothing,
+            Some(run_id) if self.run(run_id).is_some() => Selection::Run(run_id),
+            Some(run_id) => Selection::Missing(run_id),
+        }
+    }
+
+    pub fn selected_run(&self) -> Option<&AgentRun> {
+        self.selected.and_then(|run_id| self.run(run_id))
+    }
+
+    pub fn selected_row(&self, now_seconds: i64) -> Option<RunRow> {
+        self.selected_run().map(|run| self.row(run, now_seconds))
+    }
+
+    fn run(&self, run_id: AgentRunId) -> Option<&AgentRun> {
+        self.runs.iter().find(|run| run.run_id == run_id)
+    }
+
+    fn sort(&mut self) {
+        self.runs.sort_by(|left, right| {
+            right
+                .updated_at_ms
+                .cmp(&left.updated_at_ms)
+                .then_with(|| left.run_id.cmp(&right.run_id))
+        });
+    }
+
+    fn upsert(&mut self, run: AgentRun) {
+        if let Some(detail) = self.detail.as_mut().filter(|detail| detail.run.run_id == run.run_id)
+            && run.revision >= detail.run.revision
+        {
+            detail.run = run.clone();
+        }
+        match self.runs.iter_mut().find(|known| known.run_id == run.run_id) {
+            Some(known) if run.revision >= known.revision => *known = run,
+            Some(_) => {}
+            None => self.runs.push(run),
+        }
+        self.sort();
+    }
+
+    pub fn apply_page(&mut self, page: AgentRunPage) {
+        self.runs = page.into_parts().0;
+        self.sort();
+        self.loaded = true;
+        self.unavailable = false;
+    }
+
+    pub fn apply_run(&mut self, run: AgentRun) {
+        self.upsert(run);
+    }
+
+    pub fn apply_detail(&mut self, detail: AgentRunDetail) {
+        if self.selected != Some(detail.run.run_id) {
+            return;
+        }
+        self.upsert(detail.run.clone());
+        self.detail = Some(detail);
+    }
+
+    pub fn apply_replay(&mut self, replay: &AgentRunReplay) -> ReplayOutcome {
+        self.last_sequence = self.last_sequence.max(replay.next_sequence);
+        if replay.gap_after_sequence.is_some() {
+            return ReplayOutcome::Reload;
+        }
+        let mut changed = Vec::new();
+        for event in &replay.events {
+            let Some(run) = self.runs.iter_mut().find(|run| run.run_id == event.run_id) else {
+                return ReplayOutcome::Reload;
+            };
+            if event.revision > run.revision {
+                run.state = event.state;
+                run.revision = event.revision;
+                run.failure = event.failure.clone();
+                if !changed.contains(&event.run_id) {
+                    changed.push(event.run_id);
+                }
+            }
+        }
+        ReplayOutcome::Refresh(changed)
+    }
+
+    pub fn select(&mut self, run_id: AgentRunId) {
+        if self.selected != Some(run_id) {
+            self.detail = None;
+            self.console.reset_content();
+            self.confirm = None;
+        }
+        self.selected = Some(run_id);
+    }
+
+    pub fn toggle_group(&mut self, group: RunGroup) {
+        if !self.folded.remove(&group) {
+            self.folded.insert(group);
+        }
+    }
+
+    pub fn set_tab(&mut self, tab: ConsoleTab) {
+        self.console.tab = tab;
+    }
+
+    pub fn toggle_follow(&mut self) {
+        self.console.follow = !self.console.follow;
+    }
+
+    fn control_request(&self, run_id: AgentRunId, control: RunControl) -> Option<ControlRequest> {
+        let run = self.run(run_id)?;
+        run_controls(run.state).contains(&control).then_some(ControlRequest {
+            run_id,
+            revision: run.revision,
+            control,
+        })
+    }
+
+    pub fn request(&mut self, run_id: AgentRunId, control: RunControl) -> Option<ControlRequest> {
+        let request = self.control_request(run_id, control)?;
+        if control.destructive() {
+            self.confirm = Some((run_id, control));
+            return None;
+        }
+        Some(request)
+    }
+
+    pub fn confirm(&mut self) -> Option<ControlRequest> {
+        let (run_id, control) = self.confirm.take()?;
+        self.control_request(run_id, control)
+    }
+
+    pub fn cancel_confirm(&mut self) {
+        self.confirm = None;
+    }
+
+    pub fn pending_confirmation(&self) -> Option<PendingConfirmation> {
+        let (run_id, control) = self.confirm?;
+        let run = self.run(run_id)?;
+        Some(PendingConfirmation { run_id, control, subject: run_title(run) })
+    }
+
+    pub fn apply_leases(&mut self, leases: Vec<AgentWorktreeLease>) {
+        self.leases = leases;
+    }
+
+    pub fn apply_stats(&mut self, stats: RepositoryAgentRunStatsOutcome) {
+        self.stats = Some(stats);
+    }
+
+    pub fn apply_output(&mut self, run_id: AgentRunId, output: &AgentRunOutput) {
+        if self.selected != Some(run_id) {
+            return;
+        }
+        self.console.output.clear();
+        self.console.output.push_text(output.text().as_str());
+        self.console.output_loaded_for = Some(run_id);
+    }
+
+    pub fn begin_artifact(&mut self, artifact_id: String) {
+        self.console.artifact_text.clear();
+        self.console.artifact = Some(ArtifactCursor { artifact_id, next_offset: 0, eof: false });
+    }
+
+    pub fn next_artifact_request(&self) -> Option<(String, u64)> {
+        self.console
+            .artifact
+            .as_ref()
+            .filter(|cursor| !cursor.eof)
+            .map(|cursor| (cursor.artifact_id.clone(), cursor.next_offset))
+    }
+
+    pub fn apply_artifact_chunk(&mut self, chunk: &AgentArtifactChunk) -> Result<()> {
+        let stale = || Error::Validation { reason: copy::AGENT_RUNS_ARTIFACT_STALE.to_owned() };
+        let cursor = self.console.artifact.as_mut().ok_or_else(stale)?;
+        if cursor.artifact_id != chunk.artifact_id || cursor.next_offset != chunk.offset {
+            return Err(stale());
+        }
+        let text = std::str::from_utf8(&chunk.bytes).map_err(|_| Error::Validation {
+            reason: copy::AGENT_RUNS_ARTIFACT_NOT_TEXT.to_owned(),
+        })?;
+        let length = u64::try_from(chunk.bytes.len()).map_err(|_| stale())?;
+        cursor.next_offset = cursor.next_offset.saturating_add(length);
+        cursor.eof = chunk.eof;
+        self.console.artifact_text.push_text(text);
+        Ok(())
+    }
+
+    fn row(&self, run: &AgentRun, now_seconds: i64) -> RunRow {
+        let step = self
+            .detail
+            .as_ref()
+            .filter(|detail| detail.run.run_id == run.run_id)
+            .and_then(|detail| detail.steps.last())
+            .map(|step| step_kind_label(step.kind).to_owned());
+        let parts: Vec<String> = [
+            Some(run_state_label(run.state).to_owned()),
+            step,
+            run.failure.as_ref().map(failure_line),
+            run.ticket_ref.as_deref().map(escape_control),
+            run.provider.as_deref().map(escape_control),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        RunRow {
+            id: run.run_id,
+            title: run_title(run),
+            subtitle: parts.join(copy::AGENT_RUNS_SEPARATOR),
+            state_label: run_state_label(run.state),
+            tone: run_state_tone(run.state),
+            group: RunGroup::of(run.state),
+            selected: self.selected == Some(run.run_id),
+            controls: run_controls(run.state),
+            age: run_started_label(run.updated_at_ms, now_seconds),
+        }
+    }
+
+    pub fn groups(&self, now_seconds: i64) -> Vec<RunGroupView> {
+        RunGroup::EVERY
+            .into_iter()
+            .filter_map(|group| {
+                let rows: Vec<RunRow> = self
+                    .runs
+                    .iter()
+                    .filter(|run| RunGroup::of(run.state) == group)
+                    .map(|run| self.row(run, now_seconds))
+                    .collect();
+                (!rows.is_empty()).then(|| RunGroupView {
+                    group,
+                    title: group.title(),
+                    rows,
+                    folded: self.is_folded(group),
+                })
+            })
+            .collect()
+    }
+
+    pub fn facts(&self, now_seconds: i64) -> Vec<RunFact> {
+        let Some(run) = self.selected_run() else {
+            return Vec::new();
+        };
+        let availability = self
+            .detail
+            .as_ref()
+            .filter(|detail| detail.run.run_id == run.run_id)
+            .map(|detail| worktree_availability_label(detail.worktree_availability));
+        let worktree = match (&run.worktree_path, availability) {
+            (Some(path), Some(label)) => {
+                copy::agent_runs_worktree_fact(&escape_control(path), label)
+            }
+            (Some(path), None) => escape_control(path),
+            (None, _) => copy::AGENT_RUN_WORKTREE_NONE.to_owned(),
+        };
+        let lease = self
+            .leases
+            .iter()
+            .find(|lease| Some(&lease.worktree_path) == run.worktree_path.as_ref())
+            .map_or_else(
+                || copy::AGENT_RUN_NO_LEASE.to_owned(),
+                |lease| {
+                    copy::agent_runs_lease_holder(
+                        &escape_control(&lease.owner),
+                        &escape_control(&lease.task_id),
+                    )
+                },
+            );
+        let actual = run.actual_isolation.map_or(copy::AGENT_RUNS_NOT_REPORTED, isolation_label);
+        let fact = |label: &'static str, value: String| RunFact { label, value };
+        vec![
+            fact(copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
+            fact(copy::AGENT_RUN_FACT_STATE, run_state_label(run.state).to_owned()),
+            fact(copy::AGENT_RUN_FACT_PROVIDER, optional_text(run.provider.as_ref())),
+            fact(copy::AGENT_RUN_FACT_TICKET, optional_text(run.ticket_ref.as_ref())),
+            fact(copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
+            fact(copy::AGENT_RUN_FACT_WORKTREE, worktree),
+            fact(copy::AGENT_RUN_FACT_LEASE, lease),
+            fact(
+                copy::AGENT_RUN_FACT_ISOLATION,
+                copy::agent_runs_isolation_pair(isolation_label(run.required_isolation), actual),
+            ),
+            fact(copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
+            fact(copy::AGENT_RUN_FACT_REVISION, run.revision.to_string()),
+            fact(copy::AGENT_RUN_FACT_CREATED, run_started_label(run.created_at_ms, now_seconds)),
+            fact(copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
+        ]
+    }
+
+    pub fn timeline(&self, now_seconds: i64) -> Vec<TimelineRow> {
+        let Some(detail) =
+            self.detail.as_ref().filter(|detail| self.selected == Some(detail.run.run_id))
+        else {
+            return Vec::new();
+        };
+        detail
+            .steps
+            .iter()
+            .map(|step| {
+                let started = step.started_at_ms / MILLIS_PER_SECOND;
+                let end = step.finished_at_ms.map_or(now_seconds, |at| at / MILLIS_PER_SECOND);
+                TimelineRow {
+                    label: step_kind_label(step.kind),
+                    state: step_state_label(step.state),
+                    tone: step_state_tone(step.state),
+                    started: run_started_label(step.started_at_ms, now_seconds),
+                    duration: elapsed_label(end.saturating_sub(started).max(0)),
+                }
+            })
+            .collect()
+    }
+
+    pub fn counts(&self) -> RunCounts {
+        let mut counts = RunCounts::default();
+        for run in &self.runs {
+            match RunGroup::of(run.state) {
+                RunGroup::NeedsYou => counts.needs_you += 1,
+                RunGroup::Active => counts.active += 1,
+                RunGroup::Queued => counts.queued += 1,
+                RunGroup::Finished => counts.finished += 1,
+            }
+            if run.state == RunState::Failed {
+                counts.failed += 1;
+            }
+        }
+        counts
+    }
+
+    pub fn active_count(&self) -> usize {
+        let counts = self.counts();
+        counts.needs_you + counts.active + counts.queued
+    }
+
+    pub fn tokens_text(&self) -> String {
+        let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = &self.stats else {
+            return copy::AGENT_RUNS_NOT_REPORTED.to_owned();
+        };
+        sum_reported(
+            stats.by_agent_type.iter().flat_map(|kind| [kind.input_tokens, kind.output_tokens]),
+        )
+        .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), |tokens| tokens.to_string())
+    }
+
+    pub fn cost_text(&self) -> String {
+        let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = &self.stats else {
+            return copy::AGENT_RUNS_NOT_REPORTED.to_owned();
+        };
+        sum_reported(stats.by_agent_type.iter().map(|kind| kind.cost_micros_usd))
+            .map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), copy::agent_runs_cost_usd)
+    }
+}

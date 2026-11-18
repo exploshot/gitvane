@@ -60,6 +60,7 @@ pub enum MessageKind {
     FlowLibraryFailed,
     FlowEditRejected,
     CompareRevisionTooLong,
+    AgentRunFailed,
 }
 
 impl MessageKind {
@@ -84,7 +85,8 @@ impl MessageKind {
             | Self::PreviewUnavailable
             | Self::FlowLibraryFailed
             | Self::FlowEditRejected
-            | Self::CompareRevisionTooLong => copy::MESSAGE_SOURCE_OPERATION,
+            | Self::CompareRevisionTooLong
+            | Self::AgentRunFailed => copy::MESSAGE_SOURCE_OPERATION,
             Self::ProfileWriterRefreshFailed
             | Self::ProfileWriterTransition
             | Self::CopyUnavailable
@@ -114,7 +116,7 @@ fn needs_escape(character: char) -> bool {
     character.is_control() || INVISIBLE_FORMAT_RANGES.iter().any(|range| range.contains(&character))
 }
 
-fn escape_control(text: &str) -> String {
+pub(crate) fn escape_control(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         if needs_escape(character) {

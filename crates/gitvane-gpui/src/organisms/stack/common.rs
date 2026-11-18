@@ -58,8 +58,7 @@ pub fn loading_body() -> Div {
         .child(div().flex_1().min_w_0().child(skeleton_rows(theme::STACK_SKELETON_ROWS)))
 }
 
-pub fn entry_section(
-    title: &'static str,
+pub fn entry_rows(
     entries: &[StackEntry],
     row_id: fn(usize) -> String,
     action_id: fn(usize, &str) -> SharedString,
@@ -68,8 +67,8 @@ pub fn entry_section(
     if entries.is_empty() {
         return None;
     }
-    Some(div().flex().flex_col().gap_1().child(section_title(title)).children(
-        entries.iter().enumerate().map(|(index, entry)| {
+    Some(div().flex().flex_col().gap_1().children(entries.iter().enumerate().map(
+        |(index, entry)| {
             action_row(
                 row_id(index),
                 &entry.label,
@@ -79,6 +78,17 @@ pub fn entry_section(
                 on_action,
                 false,
             )
-        }),
-    ))
+        },
+    )))
+}
+
+pub fn entry_section(
+    title: &'static str,
+    entries: &[StackEntry],
+    row_id: fn(usize) -> String,
+    action_id: fn(usize, &str) -> SharedString,
+    on_action: &StackHandler,
+) -> Option<Div> {
+    let rows = entry_rows(entries, row_id, action_id, on_action)?;
+    Some(div().flex().flex_col().gap_1().child(section_title(title)).child(rows))
 }

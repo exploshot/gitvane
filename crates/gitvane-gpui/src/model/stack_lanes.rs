@@ -1,15 +1,15 @@
-use shared_types::Stack;
+use shared_types::{StackEdge, StackNode};
 use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle, RowRail};
 
-fn primary_parent(stack: &Stack, index: usize) -> Option<usize> {
-    let name = &stack.nodes[index].branch_name;
-    let edge = stack.edges.iter().find(|edge| edge.primary && &edge.child_branch == name)?;
-    stack.nodes.iter().position(|node| node.branch_name == edge.parent_branch)
+fn primary_parent(nodes: &[StackNode], edges: &[StackEdge], index: usize) -> Option<usize> {
+    let name = &nodes[index].branch_name;
+    let edge = edges.iter().find(|edge| edge.primary && &edge.child_branch == name)?;
+    nodes.iter().position(|node| node.branch_name == edge.parent_branch)
 }
 
-fn preorder(stack: &Stack) -> Vec<usize> {
+fn preorder(nodes: &[StackNode], edges: &[StackEdge]) -> Vec<usize> {
     let parents: Vec<Option<usize>> =
-        (0..stack.nodes.len()).map(|index| primary_parent(stack, index)).collect();
+        (0..nodes.len()).map(|index| primary_parent(nodes, edges, index)).collect();
     let mut order = Vec::with_capacity(parents.len());
     let mut pending: Vec<usize> =
         (0..parents.len()).rev().filter(|index| parents[*index].is_none()).collect();
@@ -49,8 +49,8 @@ fn segment(
     }
 }
 
-pub fn stack_rails(stack: &Stack) -> Vec<(usize, RowRail)> {
-    let order = preorder(stack);
+pub fn stack_rails(nodes: &[StackNode], edges: &[StackEdge]) -> Vec<(usize, RowRail)> {
+    let order = preorder(nodes, edges);
     let mut waiting: Vec<Option<usize>> = Vec::new();
     let mut rows: Vec<(usize, RowRail)> = Vec::with_capacity(order.len());
     for (position, &index) in order.iter().rev().enumerate() {
@@ -89,7 +89,7 @@ pub fn stack_rails(stack: &Stack) -> Vec<(usize, RowRail)> {
             }
             waiting[lane] = None;
         }
-        if let Some(parent) = primary_parent(stack, index) {
+        if let Some(parent) = primary_parent(nodes, edges, index) {
             waiting[node_lane] = Some(parent);
             segments.push(segment(
                 row,

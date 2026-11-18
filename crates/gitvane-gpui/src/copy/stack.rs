@@ -509,6 +509,9 @@ pub fn stack_submission_uncertain_detail(
     parts.join("; ")
 }
 
+pub const STACK_SUBMIT_UNCERTAIN_GUIDANCE: &str =
+    "Check remote branches and pull requests before retrying. Delivery has not been confirmed.";
+
 pub const STACK_PAUSES: &str = "Paused branches";
 pub const STACK_PAUSE_DETAIL: &str = "Pause detail";
 pub const STACK_STEPS: &str = "Last operation steps";

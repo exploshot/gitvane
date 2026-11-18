@@ -951,6 +951,11 @@ fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
     if has_recoverable_submission(operation) {
         actions.push((StackAction::Recover(index), copy::STACK_ACTION_RECOVER));
     }
+    if operation.kind == StackOperationKind::Submit
+        && operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
+    {
+        parts.push(copy::STACK_SUBMIT_UNCERTAIN_GUIDANCE.to_owned());
+    }
     StackEntry {
         label: operation_kind_label(operation.kind).to_owned(),
         detail: joined(parts),

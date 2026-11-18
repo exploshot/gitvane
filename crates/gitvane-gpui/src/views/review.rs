@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -14,17 +15,19 @@ use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_I
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{
-    DiffLayout, ProviderReviewModel, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, is_browsable,
+    AnalysisState, CanvasBounds, ConstellationSession, DiffLayout, ProviderReviewModel, Rect,
+    ReviewMode, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, is_browsable,
 };
 use crate::molecules::{GapAction, VerdictControl};
 use crate::organisms::{
-    CloseAction, DiffViewer, FocusAction, HunkStepAction, LayoutAction, ReviewAction,
-    ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, diff_viewer,
-    review_submit_dialog, review_workspace, step_hunk,
+    CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
+    LayoutAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
+    ReviewSubmitDialog, ReviewWorkspace, diff_viewer, node_canvas, review_submit_dialog,
+    review_workspace, step_hunk,
 };
 use crate::runtime::RepositoryRuntime;
 use crate::theme;
+use shared_types::WorkspaceReview;
 
 pub enum ReviewEvent {
     Closed,
@@ -45,6 +48,11 @@ pub struct ReviewView {
     drag: Option<SplitDrag>,
     loading: bool,
     overflow_open: bool,
+    mode: ReviewMode,
+    constellation: ConstellationSession,
+    constellation_generation: u64,
+    canvas_bounds: CanvasBounds,
+    canvas_focus: FocusHandle,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -73,6 +81,11 @@ impl ReviewView {
             drag: None,
             loading: false,
             overflow_open: false,
+            mode: ReviewMode::Files,
+            constellation: ConstellationSession::default(),
+            constellation_generation: 0,
+            canvas_bounds: Rc::new(Cell::new(Rect::default())),
+            canvas_focus: cx.focus_handle(),
         };
         view.load(cx);
         view
@@ -136,6 +149,94 @@ impl ReviewView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn load_constellation(&mut self, cx: &mut Context<Self>) {
+        self.constellation_generation += 1;
+        let generation = self.constellation_generation;
+        self.constellation.begin_load();
+        let target = self.model.target();
+        let loading = self.runtime.review_analysis_pages(WorkspaceReview {
+            connection_id: target.connection_id.clone(),
+            remote_id: target.remote_id.clone(),
+            full_path: target.full_path.clone(),
+            number: target.number,
+        });
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_CONSTELLATION, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.constellation_generation == generation {
+                        match outcome {
+                            Ok(pages) => view.constellation.settle_load(pages),
+                            Err(error) => {
+                                view.constellation.fail_load();
+                                view.report(copy::CONSTELLATION_LOAD_FAILED, &error, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
+        self.mode = mode;
+        if mode == ReviewMode::Constellation && !self.constellation.requested() {
+            self.load_constellation(cx);
+        }
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.load(cx);
+        if self.mode == ReviewMode::Constellation {
+            self.load_constellation(cx);
+        }
+    }
+
+    fn step_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        match self.mode {
+            ReviewMode::Files => self.step(delta, cx),
+            ReviewMode::Constellation => self.constellation.step(delta),
+        }
+    }
+
+    fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
+        match action {
+            CanvasAction::Wheel { delta_y, at } => self.constellation.wheel(delta_y, at),
+            CanvasAction::Pinch { delta, at } => self.constellation.pinch(delta, at),
+            CanvasAction::Zoom { direction, at } => self.constellation.zoom_step(direction, at),
+            CanvasAction::DragBegin(point) => self.constellation.begin_drag(point),
+            CanvasAction::DragMove(point) => self.constellation.drag_to(point),
+            CanvasAction::DragEnd => self.constellation.end_drag(),
+            CanvasAction::Jump(world) => self.constellation.jump_to(world),
+            CanvasAction::Fit => self.constellation.fit(),
+            CanvasAction::Step(delta) => self.constellation.step(delta),
+        }
+        cx.notify();
+    }
+
+    fn mode_status(&self) -> Option<SharedString> {
+        if self.mode != ReviewMode::Constellation {
+            return None;
+        }
+        let text = match self.constellation.state() {
+            AnalysisState::Idle | AnalysisState::Loading => copy::CONSTELLATION_LOADING.to_owned(),
+            AnalysisState::Absent => copy::CONSTELLATION_ABSENT.to_owned(),
+            AnalysisState::Failed => copy::CONSTELLATION_FAILED.to_owned(),
+            AnalysisState::Ready(constellation) => copy::constellation_status(
+                constellation.reviewed_nodes(),
+                constellation.order().len(),
+                constellation.stacks().len(),
+            ),
+        };
+        Some(SharedString::from(text))
     }
 
     fn open_pending_verdict(&mut self) {
@@ -283,7 +384,7 @@ impl ReviewView {
     pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
-            ReviewAction::Refresh => self.load(cx),
+            ReviewAction::Refresh => self.refresh(cx),
             ReviewAction::OpenProvider => self.open_provider(cx),
             ReviewAction::CopyOid => {
                 self.overflow_open = false;
@@ -304,8 +405,9 @@ impl ReviewView {
                     self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
                 }
             }
-            ReviewAction::PreviousFile => self.step(-1, cx),
-            ReviewAction::NextFile => self.step(1, cx),
+            ReviewAction::PreviousFile => self.step_selection(-1, cx),
+            ReviewAction::NextFile => self.step_selection(1, cx),
+            ReviewAction::SetMode(mode) => self.set_mode(mode, cx),
             ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
             ReviewAction::OpenSubmit(verdict) => {
                 if self.model.verdict_block(verdict).is_none() {
@@ -406,6 +508,26 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
+        let canvas_size = self.canvas_bounds.get();
+        self.constellation.settle((canvas_size.width, canvas_size.height));
+        let on_canvas: CanvasHandler = {
+            let entity = entity.clone();
+            Rc::new(move |action, cx: &mut App| {
+                entity.update(cx, |view, cx| view.canvas_action(action, cx))
+            })
+        };
+        let canvas = (self.mode == ReviewMode::Constellation).then(|| {
+            node_canvas(
+                &NodeCanvas {
+                    session: &self.constellation,
+                    bounds: &self.canvas_bounds,
+                    focus: &self.canvas_focus,
+                },
+                &on_canvas,
+            )
+        });
+        let (step_selected, step_count) = self.constellation.step_position();
+        let mode_status = self.mode_status();
         let dragging = self.drag.is_some();
         let tree_handle = split_pane_handle(
             REVIEW_TREE_HANDLE_ID,
@@ -441,6 +563,10 @@ impl Render for ReviewView {
                 file_count: self.model.file_count(),
                 files_empty: self.model.files_empty(),
                 selected: self.model.selected(),
+                mode: self.mode,
+                step_selected,
+                step_count,
+                mode_status,
                 truncated: self.model.truncated(),
                 notice: self.model.file_notice(),
                 diff_focused: self.diff_focused,
@@ -455,6 +581,7 @@ impl Render for ReviewView {
             },
             diff,
             ReviewGutters { tree: tree_handle, side: side_handle },
+            canvas,
             &on_action,
         )
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))

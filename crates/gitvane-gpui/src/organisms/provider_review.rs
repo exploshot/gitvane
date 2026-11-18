@@ -12,18 +12,20 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID, REVIEW_COPY_OID_MENU_ID,
-    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MORE_ID,
-    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
+    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR,
+    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
+    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
     REVIEW_STATUS_SELECTOR, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewRow, ReviewSideTab, ReviewVerdict,
+    LineCounts, PillView, ReviewAvailability, ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab,
+    ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, VerdictControl, changed_file_row, directory_row, dropdown_host, empty_state,
-    menu_row,
+    menu_row, mode_pill,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
@@ -47,6 +49,7 @@ pub enum ReviewAction {
     SelectSideTab(ReviewSideTab),
     RevealThread(usize),
     OpenCheck(usize),
+    SetMode(ReviewMode),
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;
@@ -70,6 +73,10 @@ pub struct ReviewWorkspace<'a> {
     pub file_count: usize,
     pub files_empty: bool,
     pub selected: Option<usize>,
+    pub mode: ReviewMode,
+    pub step_selected: Option<usize>,
+    pub step_count: usize,
+    pub mode_status: Option<SharedString>,
     pub truncated: bool,
     pub notice: Option<&'static str>,
     pub diff_focused: bool,
@@ -176,6 +183,27 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
     })
 }
 
+fn step_bounds(props: &ReviewWorkspace<'_>) -> (bool, bool) {
+    match props.mode {
+        ReviewMode::Files => (
+            props.selected.is_none_or(|index| index == 0),
+            props.selected.is_none_or(|index| index + 1 >= props.file_count),
+        ),
+        ReviewMode::Constellation => (
+            props.step_count == 0 || props.step_selected == Some(0),
+            props.step_count == 0
+                || props.step_selected.is_some_and(|index| index + 1 >= props.step_count),
+        ),
+    }
+}
+
+fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
+    match mode {
+        ReviewMode::Files => (copy::REVIEW_PREVIOUS_FILE, copy::REVIEW_NEXT_FILE),
+        ReviewMode::Constellation => (copy::CONSTELLATION_PREVIOUS, copy::CONSTELLATION_NEXT),
+    }
+}
+
 fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let review = props.verdicts.iter().map(|control| {
         let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
@@ -187,19 +215,10 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             action_click(on_action, ReviewAction::OpenSubmit(control.verdict)),
         )
     });
-    let previous = gated_tooltip(
-        props,
-        copy::REVIEW_PREVIOUS_FILE,
-        props.selected.is_none_or(|index| index == 0).then_some(copy::REVIEW_PREVIOUS_FILE),
-    );
-    let next = gated_tooltip(
-        props,
-        copy::REVIEW_NEXT_FILE,
-        props
-            .selected
-            .is_none_or(|index| index + 1 >= props.file_count)
-            .then_some(copy::REVIEW_NEXT_FILE),
-    );
+    let (at_start, at_end) = step_bounds(props);
+    let (previous_label, next_label) = step_labels(props.mode);
+    let previous = gated_tooltip(props, previous_label, at_start.then_some(previous_label));
+    let next = gated_tooltip(props, next_label, at_end.then_some(next_label));
     let has_link = props.header.is_some_and(|header| !header.web_url.is_empty());
     let browser = gated_tooltip(
         props,
@@ -214,14 +233,14 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
             action_button(
                 REVIEW_PREVIOUS_FILE_ID,
                 IconName::ChevronUp,
-                copy::REVIEW_PREVIOUS_FILE,
+                previous_label,
                 previous,
                 action_click(on_action, ReviewAction::PreviousFile),
             ),
             action_button(
                 REVIEW_NEXT_FILE_ID,
                 IconName::ChevronDown,
-                copy::REVIEW_NEXT_FILE,
+                next_label,
                 next,
                 action_click(on_action, ReviewAction::NextFile),
             ),
@@ -246,8 +265,35 @@ fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     ])
 }
 
-fn pills(props: &ReviewWorkspace<'_>) -> Div {
-    let row = div().flex().flex_none().items_center().gap_2();
+fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
+    let pill = |id: &'static str, label: &'static str, mode: ReviewMode| {
+        mode_pill(
+            id,
+            label,
+            props.mode == mode,
+            action_click(on_action, ReviewAction::SetMode(mode)),
+        )
+        .debug_selector(|| id.to_owned())
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(pill(REVIEW_MODE_FILES_ID, copy::REVIEW_MODE_FILES, ReviewMode::Files))
+        .child(pill(
+            REVIEW_MODE_CONSTELLATION_ID,
+            copy::REVIEW_MODE_CONSTELLATION,
+            ReviewMode::Constellation,
+        ))
+}
+
+fn pills(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
+    let row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .children(ready(props).then(|| mode_switch(props, on_action)));
     match props.header {
         Some(header) => row
             .child(badge(header.state, header.state_tone))
@@ -290,7 +336,7 @@ fn header(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     review_header(
         props.title.clone(),
         action_click(on_action, ReviewAction::Back),
-        pills(props),
+        pills(props, on_action),
         actions(props, on_action),
         meta_row(props, on_action),
     )
@@ -453,6 +499,9 @@ fn centre(props: &ReviewWorkspace<'_>, diff: Div) -> Div {
 }
 
 fn status_text(props: &ReviewWorkspace<'_>) -> SharedString {
+    if let Some(status) = &props.mode_status {
+        return status.clone();
+    }
     match (props.availability, props.loading) {
         (ReviewAvailability::Loading, _) => SharedString::from(copy::REVIEW_LOADING),
         (ReviewAvailability::Unavailable, _) => SharedString::from(copy::REVIEW_STATUS_UNAVAILABLE),
@@ -549,12 +598,15 @@ pub fn review_workspace(
     props: &ReviewWorkspace<'_>,
     diff: Div,
     gutters: ReviewGutters,
+    constellation: Option<Div>,
     on_action: &ReviewHandler,
 ) -> Div {
-    let body = if props.availability == ReviewAvailability::Unavailable {
-        unavailable_body()
-    } else {
-        panes(props, diff, gutters, on_action)
+    let body = match constellation {
+        Some(canvas) if props.availability != ReviewAvailability::Unavailable => {
+            div().flex().flex_1().min_h_0().child(canvas)
+        }
+        _ if props.availability == ReviewAvailability::Unavailable => unavailable_body(),
+        _ => panes(props, diff, gutters, on_action),
     };
     review_frame(
         header(props, on_action),

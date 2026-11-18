@@ -22,8 +22,8 @@ use gitvane_gpui::model::{
     RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates,
     ShellEntryKind, ShellHistory, ShellPage, SidebarFocus, SidebarKey, SidebarStep, SidebarTarget,
     SplitDrag, SplitLayout, SplitSide, StashDropStep, StickySection, coupling_notices,
-    remote_host_section, repository_tab_label, shell_entries, sidebar_sections, sidebar_stops,
-    sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
+    message_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
+    sidebar_stops, sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -31,7 +31,8 @@ use shared_types::repository_insights::{
     CouplingRelation, CouplingReport, CouplingUnavailableReason,
 };
 use shared_types::{
-    BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
+    BranchRef, MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning,
+    RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
     SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
     SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
@@ -744,6 +745,37 @@ fn coupling_notices_say_unavailable_when_a_staged_path_is_not_covered() {
     assert_eq!(uncovered.len(), 1);
     assert_eq!(uncovered, failed);
     assert_eq!(uncovered[0].summary, "File coupling is unavailable for this repository.");
+}
+
+fn available_insights(warnings: Vec<MessageWarning>, limit: Option<usize>) -> MessageInsights {
+    MessageInsights {
+        availability: MessageAvailability::Available,
+        unavailable_reason: None,
+        subject_limit: limit,
+        warnings,
+        ..MessageInsights::unavailable(MessageUnavailableReason::Repository)
+    }
+}
+
+#[test]
+fn message_notices_map_each_warning_and_the_unavailable_state() {
+    let warnings = vec![
+        MessageWarning::SubjectTooLong,
+        MessageWarning::ExpectedConventional,
+        MessageWarning::ExpectedTicketPrefix,
+        MessageWarning::ExpectedTicketSuffix,
+    ];
+    let expected = warnings.len();
+    let limited = message_notices(&available_insights(warnings.clone(), Some(72)));
+    assert_eq!(limited.len(), expected);
+    assert_eq!(limited[0].summary, copy::message_subject_too_long(72));
+    let generic = message_notices(&available_insights(warnings, None));
+    assert_eq!(generic[0].summary, copy::MESSAGE_SUBJECT_TOO_LONG_GENERIC);
+    assert!(message_notices(&available_insights(Vec::new(), None)).is_empty());
+    let unavailable =
+        message_notices(&MessageInsights::unavailable(MessageUnavailableReason::ReadFailure));
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(unavailable[0].summary, copy::MESSAGE_INSIGHTS_UNAVAILABLE);
 }
 
 #[test]

@@ -69,9 +69,9 @@ use crate::model::{
     SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction,
     ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, commit_prefix, remote_host_label, reorder_block, row_scroll_offset_px,
-    short_oid, sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
+    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, unavailable_line,
+    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
@@ -143,7 +143,7 @@ mod worktree_inspection;
 mod write_queue;
 
 use self::write_queue::WriteQueue;
-use amend_notices::NoticedComposer;
+use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
 
 enum RepositoryState {
     Loading,
@@ -2185,8 +2185,22 @@ impl RepositoryView {
         match outcome {
             Ok(insights) => {
                 self.commit_prefix = commit_prefix(&insights);
+                self.sync_notices(
+                    MESSAGE_INSIGHTS_NOTICE_GROUP,
+                    MessageKind::MessageInsightsNotice,
+                    &message_notices(&insights),
+                    cx,
+                );
             }
-            Err(error) => self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx),
+            Err(error) => {
+                self.sync_notices(
+                    MESSAGE_INSIGHTS_NOTICE_GROUP,
+                    MessageKind::MessageInsightsNotice,
+                    &[],
+                    cx,
+                );
+                self.report_operation_error(copy::MESSAGE_INSIGHTS_FAILED, &error, cx);
+            }
         }
         cx.notify();
     }

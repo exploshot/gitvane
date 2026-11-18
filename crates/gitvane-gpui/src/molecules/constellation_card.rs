@@ -116,6 +116,7 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
             div()
                 .id(constellation_diff_id(props.index))
                 .flex_none()
+                .w(px(inner_width(props)))
                 .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
                 .overflow_x_scroll()
                 .bg(rgb(theme::palette().surface))

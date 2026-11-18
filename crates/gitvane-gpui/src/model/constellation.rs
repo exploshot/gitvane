@@ -1,13 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
 use crate::copy;
-use crate::model::edge_router::{route_edges, route_trunks};
+use crate::model::edge_router::{CORNER_RADIUS_PX, route_edges};
 use crate::model::node_canvas::{
-    Anchor, CanvasInteraction, Dash, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport,
-    hit_test, step_target,
+    Anchor, CanvasInteraction, Dash, FIT_PADDING_PX, MINIMAP_MARGIN_PX, MINIMAP_WIDTH_PX, Point2,
+    Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
 };
 use crate::theme;
 
@@ -24,7 +24,6 @@ pub const INDENT_PX: f32 = 56.0;
 pub const PADDING_PX: f32 = 32.0;
 pub const FRAME_HEADER_PX: f32 = 28.0;
 pub const FRAME_PAD_PX: f32 = 10.0;
-pub const SHELF_WIDTH_PX: f32 = 1280.0;
 pub const OPEN_UNFOLDED_MAX_UNITS: usize = 40;
 pub const NEAR_DIFF_LINES: usize = 16;
 pub const STACK_PAGE_SIZE: usize = 40;
@@ -39,6 +38,10 @@ pub const NEAR_HEADER_PX: f32 = theme::CANVAS_CARD_PADDING_PX * 2.0
     + theme::CANVAS_CARD_BORDER_PX * 2.0;
 const CARD_META_ROWS: f32 = 2.0;
 const CARD_BODY_GAPS: f32 = 3.0;
+const HALF: f32 = 0.5;
+const SHELF_RESERVE_PX: f32 = FIT_PADDING_PX + MINIMAP_WIDTH_PX + MINIMAP_MARGIN_PX * 2.0;
+const BRANCH_DROP_PX: f32 = CARD_FAR.1 * HALF;
+const RELAYOUT_EPSILON_PX: f32 = 1.0;
 
 const DASH_IMPORT: Dash = (8.0, 4.0);
 const DASH_TEST: Dash = (3.0, 3.0);
@@ -135,13 +138,25 @@ fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
 struct Placement {
     ids: Vec<usize>,
     nodes: Vec<Rect>,
-    spans: Vec<std::ops::Range<usize>>,
     frames: Vec<SceneFrame>,
 }
 
 struct StackLayout {
+    hunks: usize,
     shown: Vec<(usize, Point2, Point2)>,
     size: Point2,
+}
+
+impl StackLayout {
+    fn frame(&self) -> Point2 {
+        (self.size.0 + FRAME_PAD_PX * 2.0, FRAME_HEADER_PX + self.size.1 + FRAME_PAD_PX)
+    }
+}
+
+struct Shelf {
+    stacks: Vec<StackLayout>,
+    used: f32,
+    height: f32,
 }
 
 impl Constellation {
@@ -285,7 +300,7 @@ impl Constellation {
         selected: Option<usize>,
     ) -> StackLayout {
         let Some(stack) = self.walk.stacks.get(index) else {
-            return StackLayout { shown: Vec::new(), size: (0.0, 0.0) };
+            return StackLayout { hunks: 0, shown: Vec::new(), size: (0.0, 0.0) };
         };
         let open = self.expanded.get(index).is_some_and(|open| *open);
         let count = if open { stack.units.len() } else { stack.units.len().min(1) };
@@ -302,46 +317,59 @@ impl Constellation {
             shown.push((*unit, (left, top), (width, height)));
             top += height + ROW_GAP_PX;
         }
-        StackLayout { size: (right, (top - ROW_GAP_PX).max(0.0)), shown }
+        StackLayout { hunks: stack.units.len(), size: (right, (top - ROW_GAP_PX).max(0.0)), shown }
     }
 
-    fn place(&self, level: DetailLevel, selected: Option<usize>) -> Placement {
-        let mut ids = Vec::new();
-        let mut nodes = Vec::new();
-        let mut spans = Vec::new();
-        let mut frames = Vec::with_capacity(self.shown_stacks());
-        let (mut x, mut y, mut shelf_height) = (PADDING_PX, PADDING_PX, 0.0f32);
-        for (index, stack) in self.walk.stacks.iter().enumerate().take(self.visible_stacks) {
+    fn shelves(&self, level: DetailLevel, selected: Option<usize>, limit: f32) -> Vec<Shelf> {
+        let mut shelves: Vec<Shelf> = Vec::new();
+        for index in 0..self.walk.stacks.len().min(self.visible_stacks) {
             let layout = self.stack_layout(index, level, selected);
             if layout.shown.is_empty() {
                 continue;
             }
-            let frame_width = layout.size.0 + FRAME_PAD_PX * 2.0;
-            let frame_height = FRAME_HEADER_PX + layout.size.1 + FRAME_PAD_PX;
-            if x > PADDING_PX && x + frame_width > PADDING_PX + SHELF_WIDTH_PX {
-                x = PADDING_PX;
-                y += shelf_height + STACK_GAP_PX;
-                shelf_height = 0.0;
+            let (width, height) = layout.frame();
+            match shelves.last_mut() {
+                Some(shelf) if shelf.used + STACK_GAP_PX + width <= limit => {
+                    shelf.used += STACK_GAP_PX + width;
+                    shelf.height = shelf.height.max(height);
+                    shelf.stacks.push(layout);
+                }
+                _ => shelves.push(Shelf { stacks: vec![layout], used: width, height }),
             }
-            let first = ids.len();
-            for (unit, offset, (width, height)) in &layout.shown {
-                ids.push(*unit);
-                nodes.push(Rect::new(
-                    x + FRAME_PAD_PX + offset.0,
-                    y + FRAME_HEADER_PX + offset.1,
-                    *width,
-                    *height,
-                ));
-            }
-            spans.push(first..ids.len());
-            frames.push(SceneFrame {
-                rect: Rect::new(x, y, frame_width, frame_height),
-                title: copy::constellation_stack_caption(stack.units.len()),
-            });
-            x += frame_width + STACK_GAP_PX;
-            shelf_height = shelf_height.max(frame_height);
         }
-        Placement { ids, nodes, spans, frames }
+        shelves
+    }
+
+    fn place(&self, level: DetailLevel, selected: Option<usize>, width: f32) -> Placement {
+        let limit = width - SHELF_RESERVE_PX;
+        let shelves = self.shelves(level, selected, limit);
+        let mut placement = Placement { ids: Vec::new(), nodes: Vec::new(), frames: Vec::new() };
+        let (mut y, mut spread) = (PADDING_PX, 0.0f32);
+        for (row, shelf) in shelves.iter().enumerate() {
+            let gaps = shelf.stacks.len().saturating_sub(1);
+            let fill = if gaps == 0 { 0.0 } else { ((limit - shelf.used) / gaps as f32).max(0.0) };
+            spread = if row + 1 == shelves.len() { spread.min(fill) } else { fill };
+            let mut x = PADDING_PX;
+            for layout in &shelf.stacks {
+                for (unit, offset, (card_width, card_height)) in &layout.shown {
+                    placement.ids.push(*unit);
+                    placement.nodes.push(Rect::new(
+                        x + FRAME_PAD_PX + offset.0,
+                        y + FRAME_HEADER_PX + offset.1,
+                        *card_width,
+                        *card_height,
+                    ));
+                }
+                let (frame_width, frame_height) = layout.frame();
+                placement.frames.push(SceneFrame {
+                    rect: Rect::new(x, y, frame_width, frame_height),
+                    title: copy::constellation_stack_caption(layout.hunks),
+                });
+                x += frame_width + STACK_GAP_PX + spread;
+            }
+            y += shelf.height + STACK_GAP_PX;
+        }
+        placement
     }
 
     fn is_tree_edge(&self, edge: &WalkEdge) -> bool {
@@ -349,43 +377,70 @@ impl Constellation {
             && self.walk.units.get(edge.to).is_some_and(|node| node.parent == Some(edge.from))
     }
 
-    fn bounds(&self, level: DetailLevel, selected: Option<usize>) -> Option<Rect> {
-        let Placement { ids, nodes, frames, .. } = self.place(level, selected);
+    fn bounds(&self, level: DetailLevel, selected: Option<usize>, width: f32) -> Option<Rect> {
+        let Placement { ids, nodes, frames } = self.place(level, selected, width);
         Scene::new(ids, nodes, Vec::new(), frames).bounds
     }
 
-    pub fn scene(&self, level: DetailLevel, selected: Option<usize>) -> Scene {
-        let Placement { ids, nodes, spans, frames } = self.place(level, selected);
-        let mut edges = Vec::new();
-        let mut routes = Vec::new();
-        for span in spans {
-            let members = &ids[span.clone()];
-            let pairs: Vec<(usize, usize)> = members
-                .iter()
-                .enumerate()
-                .filter_map(|(slot, unit)| {
-                    let parent = self.walk.units.get(*unit)?.parent?;
-                    Some((members.iter().position(|member| *member == parent)?, slot))
-                })
-                .collect();
-            let mut fanout: HashMap<usize, usize> = HashMap::new();
-            for (from, _) in &pairs {
-                *fanout.entry(*from).or_default() += 1;
+    fn tree_edges(
+        &self,
+        ids: &[usize],
+        nodes: &[Rect],
+        selected: Option<usize>,
+    ) -> Vec<(SceneEdge, Vec<Point2>)> {
+        let slots: HashMap<usize, usize> =
+            ids.iter().enumerate().map(|(slot, unit)| (*unit, slot)).collect();
+        let mut fans: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (slot, unit) in ids.iter().enumerate() {
+            let parent = self.walk.units.get(*unit).and_then(|node| node.parent);
+            if let Some(from) = parent.and_then(|parent| slots.get(&parent)) {
+                fans.entry(*from).or_default().push(slot);
             }
-            routes.extend(route_trunks(&nodes[span], &pairs));
-            edges.extend(pairs.iter().filter_map(|(from, to)| {
-                Some(SceneEdge {
-                    from: *members.get(*from)?,
-                    to: *members.get(*to)?,
-                    dash: None,
-                    label: Some(copy::relation_fanout(
-                        ReviewRelationKind::SymbolDefUse,
-                        *fanout.get(from)?,
-                    )),
-                    trunk: true,
-                })
-            }));
         }
+        let next = step_target(self.order(), selected, 1);
+        let focus: Vec<usize> = selected.into_iter().chain(next).collect();
+        let mut edges = Vec::new();
+        for (from, children) in fans {
+            let (Some(parent), Some(from_unit)) = (nodes.get(from), ids.get(from)) else {
+                continue;
+            };
+            let trunk = parent.x + INDENT_PX * HALF;
+            let mut label =
+                Some(copy::relation_fanout(ReviewRelationKind::SymbolDefUse, children.len()));
+            let mut start = parent.bottom();
+            for slot in children {
+                let (Some(child), Some(to_unit)) = (nodes.get(slot), ids.get(slot)) else {
+                    continue;
+                };
+                let branch = child.y + (child.height * HALF).min(BRANCH_DROP_PX);
+                let lit = focus.contains(to_unit);
+                let top = if lit { parent.bottom() } else { start };
+                let pinned =
+                    label.is_some().then_some((trunk, parent.bottom() + ROW_GAP_PX * HALF));
+                edges.push((
+                    SceneEdge {
+                        from: *from_unit,
+                        to: *to_unit,
+                        dash: None,
+                        label: label.take(),
+                        pinned,
+                        lit,
+                    },
+                    vec![(trunk, top), (trunk, branch), (child.x, branch)],
+                ));
+                start = branch - CORNER_RADIUS_PX;
+            }
+        }
+        edges
+    }
+
+    pub fn scene(&self, level: DetailLevel, selected: Option<usize>, width: f32) -> Scene {
+        let Placement { ids, nodes, frames } = self.place(level, selected, width);
+        let (mut edges, mut routes): (Vec<SceneEdge>, Vec<Option<Vec<Point2>>>) = self
+            .tree_edges(&ids, &nodes, selected)
+            .into_iter()
+            .map(|(edge, route)| (edge, Some(route)))
+            .unzip();
         let slots: HashMap<usize, usize> =
             ids.iter().enumerate().map(|(slot, unit)| (*unit, slot)).collect();
         let cross: Vec<&WalkEdge> = selected
@@ -409,14 +464,15 @@ impl Constellation {
             to: edge.to,
             dash: dash_for(edge.kind),
             label: Some(copy::relation_label(edge.kind).to_owned()),
-            trunk: false,
+            pinned: None,
+            lit: false,
         }));
         Scene::new(ids, nodes, edges, frames).with_routes(routes)
     }
 
     pub fn fit_level(&self, viewport: Point2, selected: Option<usize>) -> DetailLevel {
         let fits = |level: DetailLevel| {
-            self.bounds(level, selected).is_some_and(|bounds| {
+            self.bounds(level, selected, viewport.0).is_some_and(|bounds| {
                 bounds.width + PADDING_PX * 2.0 <= viewport.0
                     && bounds.height + PADDING_PX * 2.0 <= viewport.1
             })
@@ -478,9 +534,9 @@ impl ConstellationSession {
     }
 
     fn rebuild(&mut self) {
-        self.scene = self
-            .constellation()
-            .map(|constellation| constellation.scene(self.level(), self.selected));
+        self.scene = self.constellation().map(|constellation| {
+            constellation.scene(self.level(), self.selected, self.viewport.size.0)
+        });
     }
 
     pub fn begin_load(&mut self) {
@@ -556,9 +612,13 @@ impl ConstellationSession {
     }
 
     pub fn settle(&mut self, size: Point2) {
+        let resized = (size.0 - self.viewport.size.0).abs() > RELAYOUT_EPSILON_PX;
         self.viewport.size = size;
         if self.fit_pending && size.0 > 0.0 && size.1 > 0.0 && self.constellation().is_some() {
             self.fit();
+        } else if resized && self.scene.is_some() {
+            self.rebuild();
+            self.clamp();
         }
     }
 
@@ -566,12 +626,8 @@ impl ConstellationSession {
         let Some(constellation) = self.constellation() else {
             return;
         };
-        let level = constellation.fit_level(self.viewport.size, self.selected);
-        let changed = level != self.level();
-        self.zoom = level.zoom();
-        if changed || self.scene.is_none() {
-            self.rebuild();
-        }
+        self.zoom = constellation.fit_level(self.viewport.size, self.selected).zoom();
+        self.rebuild();
         self.fit_pending = false;
         if let Some(bounds) = self.scene.as_ref().and_then(|scene| scene.bounds) {
             self.viewport.fit(bounds);

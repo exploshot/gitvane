@@ -75,30 +75,36 @@ fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
     )
 }
 
-fn edge_layer(
-    segments: Vec<(Point2, Point2)>,
-    arrows: Vec<(Point2, Point2)>,
-) -> impl IntoElement + use<> {
-    let color = Hsla::from(rgb(theme::palette().text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
+type Stroke = (Point2, Point2, bool);
+
+fn edge_layer(segments: Vec<Stroke>, arrows: Vec<Stroke>) -> impl IntoElement + use<> {
+    let palette = theme::palette();
+    let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
+    let accent = Hsla::from(rgb(palette.accent));
     canvas(
         |area, _, _| area,
         move |_, area, window, _| {
             let (ox, oy) = (f32::from(area.origin.x), f32::from(area.origin.y));
-            for (a, b) in &segments {
-                if let Some(path) =
-                    stroke((a.0 + ox, a.1 + oy), (b.0 + ox, b.1 + oy), theme::CANVAS_EDGE_WIDTH_PX)
-                {
-                    window.paint_path(path, color);
+            for pass in [false, true] {
+                let color = if pass { accent } else { faint };
+                for (a, b, _) in segments.iter().filter(|segment| segment.2 == pass) {
+                    if let Some(path) = stroke(
+                        (a.0 + ox, a.1 + oy),
+                        (b.0 + ox, b.1 + oy),
+                        theme::CANVAS_EDGE_WIDTH_PX,
+                    ) {
+                        window.paint_path(path, color);
+                    }
                 }
-            }
-            for (tail, tip) in &arrows {
-                if let Some(path) = arrowhead(
-                    (tip.0 + ox, tip.1 + oy),
-                    (tail.0 + ox, tail.1 + oy),
-                    theme::CANVAS_ARROW_LENGTH_PX,
-                    theme::CANVAS_ARROW_HALF_WIDTH_PX,
-                ) {
-                    window.paint_path(path, color);
+                for (tail, tip, _) in arrows.iter().filter(|arrow| arrow.2 == pass) {
+                    if let Some(path) = arrowhead(
+                        (tip.0 + ox, tip.1 + oy),
+                        (tail.0 + ox, tail.1 + oy),
+                        theme::CANVAS_ARROW_LENGTH_PX,
+                        theme::CANVAS_ARROW_HALF_WIDTH_PX,
+                    ) {
+                        window.paint_path(path, color);
+                    }
                 }
             }
         },
@@ -342,7 +348,8 @@ pub fn canvas_layers(
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
-    let mut routed: Vec<(Vec<Point2>, &str, Option<usize>)> = Vec::new();
+    let mut routed: Vec<(Vec<Point2>, &str)> = Vec::new();
+    let mut pinned: Vec<Div> = Vec::new();
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
@@ -354,25 +361,29 @@ pub fn canvas_layers(
         let smooth = rounded_polyline(&screen, CORNER_RADIUS_PX * viewport.scale);
         for pair in smooth.windows(2) {
             if let [a, b] = pair {
-                segments.extend(dashed(*a, *b, edge.dash));
+                segments
+                    .extend(dashed(*a, *b, edge.dash).into_iter().map(|(a, b)| (a, b, edge.lit)));
             }
         }
         if let [.., tail, tip] = smooth.as_slice() {
-            arrows.push((*tail, *tip));
+            arrows.push((*tail, *tip, edge.lit));
         }
-        if let (Some(label), true) = (edge.label.as_deref(), labelled) {
-            routed.push((screen, label, edge.trunk.then_some(edge.from)));
+        match (edge.label.as_deref(), edge.pinned, labelled) {
+            (Some(label), Some(at), true) => {
+                pinned.push(edge_label(label, viewport.to_screen(at)));
+            }
+            (Some(label), None, true) => routed.push((screen, label)),
+            _ => {}
         }
     }
     let obstacles: Vec<Rect> = scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
-    let widths: Vec<(&[Point2], f32, Option<usize>)> = routed
+    let widths: Vec<(&[Point2], f32)> = routed
         .iter()
-        .map(|(route, label, trunk)| {
+        .map(|(route, label)| {
             (
                 route.as_slice(),
                 label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
                     + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX,
-                *trunk,
             )
         })
         .collect();
@@ -380,7 +391,7 @@ pub fn canvas_layers(
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)
-        .filter_map(|((_, label, _), at)| Some(edge_label(label, at?)))
+        .filter_map(|((_, label), at)| Some(edge_label(label, at?)))
         .collect();
     div()
         .absolute()
@@ -389,13 +400,14 @@ pub fn canvas_layers(
         .child(edge_layer(segments, arrows))
         .children(titles)
         .children(labels)
+        .children(pinned)
         .children(cards)
         .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
         .child(fit_control(on_action))
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {
-    div().absolute().size_full().child(edge_layer(vec![wire], Vec::new()))
+    div().absolute().size_full().child(edge_layer(vec![(wire.0, wire.1, false)], Vec::new()))
 }
 
 fn card_skeleton() -> Div {

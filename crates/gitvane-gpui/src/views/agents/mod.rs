@@ -459,8 +459,8 @@ impl Render for AgentsView {
         let on_action: ActionHandler<FlowAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.flow_action(action, cx)));
         let bar = centre_bar(vec![tab_track(vec![self.flows_tab(cx)]).into_any_element()], vec![]);
-        surface(SurfaceVariant::Island)
-            .flex_1()
+        let island = surface(SurfaceVariant::Island)
+            .size_full()
             .debug_selector(|| AGENTS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
             .when(self.model.focused().is_some(), |view| view.key_context(TEXT_FIELD_CONTEXT))
@@ -471,7 +471,7 @@ impl Render for AgentsView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
             .child(self.header(&on_action))
             .child(bar)
-            .child(flow_library(&self.model, epoch_seconds(SystemTime::now()), &on_action))
-            .children(flow_run_dialog(&self.model, &on_action))
+            .child(flow_library(&self.model, epoch_seconds(SystemTime::now()), &on_action));
+        div().size_full().child(island).children(flow_run_dialog(&self.model, &on_action))
     }
 }

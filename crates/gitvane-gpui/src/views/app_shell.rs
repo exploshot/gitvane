@@ -460,7 +460,11 @@ impl AppShell {
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let view = cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, cx));
-        cx.subscribe(&view, |this, _, _: &ReviewEvent, cx| this.close_review(cx)).detach();
+        cx.subscribe(&view, |this, _, event: &ReviewEvent, cx| match event {
+            ReviewEvent::Closed => this.close_review(cx),
+            ReviewEvent::OpenRepository => this.open_repository_picker(cx),
+        })
+        .detach();
         self.review = Some(view);
         self.select_page(ShellPage::Review, cx);
     }
@@ -717,16 +721,11 @@ impl AppShell {
             .map(|settings| settings.general.restore_session_on_launch)
             .and_then(|enabled| if enabled { get_workspace_session(&store) } else { Ok(None) });
         match restore {
-            Ok(Some(session)) => {
-                self.adopt_session(session, cx);
-                if self.tabs.tabs().iter().any(|open| matches!(open.content, TabContent::Restoring))
-                {
-                    self.restore_grants(runtime, cx);
-                }
-            }
+            Ok(Some(session)) => self.adopt_session(session, cx),
             Ok(None) => {}
             Err(error) => self.report(copy::TAB_SESSION_RESTORE_FAILED, error, cx),
         }
+        self.restore_grants(runtime, cx);
     }
 
     fn restore_grants(&mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) {

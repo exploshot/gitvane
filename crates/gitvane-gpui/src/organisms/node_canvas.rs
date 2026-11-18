@@ -34,6 +34,7 @@ pub enum CanvasAction {
     Jump(Point2),
     Fit,
     Analyse,
+    OpenRepository,
     Step(isize),
 }
 
@@ -271,14 +272,14 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
 }
 
 fn placeholder((line, detail, action): StateLine, on_action: &CanvasHandler) -> Div {
-    let action = action.map(|label| {
+    let action = action.map(|(label, canvas_action)| {
         div().pt_2().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
             button(
                 ButtonKind::Secondary,
                 NODE_CANVAS_ANALYSE_ID,
                 label,
                 true,
-                action_click(on_action, CanvasAction::Analyse),
+                action_click(on_action, canvas_action),
             ),
         )
     });
@@ -289,20 +290,27 @@ fn placeholder((line, detail, action): StateLine, on_action: &CanvasHandler) -> 
         .child(empty_state(line, detail, NODE_CANVAS_STATE_SELECTOR).children(action))
 }
 
-type StateLine = (&'static str, Option<&'static str>, Option<&'static str>);
+type StateLine = (&'static str, Option<&'static str>, Option<(&'static str, CanvasAction)>);
 
 fn state_line(state: &AnalysisState) -> Option<StateLine> {
     match state {
         AnalysisState::Idle | AnalysisState::Loading => {
             Some((copy::CONSTELLATION_LOADING, None, None))
         }
-        AnalysisState::Absent => {
-            Some((copy::CONSTELLATION_ABSENT, None, Some(copy::CONSTELLATION_ANALYSE)))
-        }
+        AnalysisState::Absent => Some((
+            copy::CONSTELLATION_ABSENT,
+            None,
+            Some((copy::CONSTELLATION_ANALYSE, CanvasAction::Analyse)),
+        )),
         AnalysisState::Failed => Some((
             copy::CONSTELLATION_FAILED,
             Some(copy::CONSTELLATION_FAILED_DETAIL),
-            Some(copy::CONSTELLATION_RETRY),
+            Some((copy::CONSTELLATION_RETRY, CanvasAction::Analyse)),
+        )),
+        AnalysisState::Unlinked => Some((
+            copy::CONSTELLATION_UNLINKED,
+            Some(copy::CONSTELLATION_UNLINKED_DETAIL),
+            Some((copy::CONSTELLATION_OPEN_REPOSITORY, CanvasAction::OpenRepository)),
         )),
         AnalysisState::Ready(_) => None,
     }
@@ -325,7 +333,11 @@ pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
         (Some(scene), None) => content(props, &scene, on_action),
         (_, Some(line)) => placeholder(line, on_action),
         (None, None) => placeholder(
-            (copy::CONSTELLATION_ABSENT, None, Some(copy::CONSTELLATION_ANALYSE)),
+            (
+                copy::CONSTELLATION_ABSENT,
+                None,
+                Some((copy::CONSTELLATION_ANALYSE, CanvasAction::Analyse)),
+            ),
             on_action,
         ),
     };

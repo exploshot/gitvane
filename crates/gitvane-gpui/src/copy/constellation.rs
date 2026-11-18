@@ -11,6 +11,11 @@ pub const CONSTELLATION_LOADING: &str = "Loading the review analysis";
 pub const CONSTELLATION_ABSENT: &str = "No review analysis is available for this pull request";
 pub const CONSTELLATION_FAILED: &str = "The review analysis could not be prepared";
 pub const CONSTELLATION_ANALYSE: &str = "Analyse";
+pub const CONSTELLATION_UNLINKED: &str =
+    "No local repository is linked to this pull request's repository";
+pub const CONSTELLATION_UNLINKED_DETAIL: &str =
+    "Open the repository once so it can be linked, then analyse again";
+pub const CONSTELLATION_OPEN_REPOSITORY: &str = "Open repository";
 pub const CONSTELLATION_RETRY: &str = "Try again";
 pub const CONSTELLATION_FAILED_DETAIL: &str = "Refresh the review to try again";
 

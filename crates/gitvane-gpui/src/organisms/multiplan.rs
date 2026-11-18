@@ -7,15 +7,18 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
-    MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GUIDE_ID,
-    MULTIPLAN_GUIDE_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_REFRESH_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_pr_id, multiplan_switch_id,
+    MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
+    MULTIPLAN_GUIDE_ID, MULTIPLAN_GUIDE_SELECTOR, MULTIPLAN_HINT_SELECTOR,
+    MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_REFRESH_ID,
+    MULTIPLAN_SECTION_DEPENDENCIES_ID, MULTIPLAN_SECTION_OVERVIEW_ID, MULTIPLAN_START_ID,
+    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_pr_id,
+    multiplan_switch_id,
 };
 use crate::model::{
-    MultiplanAnalysisView, MultiplanApprovalView, MultiplanLoad, MultiplanNearbyView,
-    MultiplanSummaryView, MultiplanTab, QuestionAction,
+    MultiplanAnalysisView, MultiplanApprovalView, MultiplanGraphNodeView, MultiplanGraphView,
+    MultiplanLoad, MultiplanNearbyView, MultiplanSection, MultiplanSummaryView, MultiplanTab,
+    QuestionAction,
 };
 use crate::molecules::{empty_state, multiplan_row};
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
@@ -24,6 +27,7 @@ use crate::theme::MULTIPLAN_TITLE_MIN_HEIGHT_PX;
 pub struct MultiplanHandlers<'a> {
     pub on_select: &'a dyn Fn(&str) -> ClickHandler,
     pub on_guide: ClickHandler,
+    pub on_section: &'a dyn Fn(MultiplanSection) -> ClickHandler,
     pub on_pick: &'a dyn Fn(&str) -> ClickHandler,
     pub on_confirm: ClickHandler,
     pub on_approve: ClickHandler,
@@ -102,6 +106,51 @@ fn analysis(view: &MultiplanAnalysisView) -> Div {
                         .child(muted_text(next.reasons.join(" · ")))
                 })),
         )
+}
+
+fn graph_node(node: &MultiplanGraphNodeView) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(multiplan_row(&node.row))
+        .children(node.on_path.then(|| meta_text(copy::MULTIPLAN_ON_CRITICAL_PATH)))
+        .children(
+            (!node.depends_on.is_empty())
+                .then(|| muted_text(copy::multiplan_depends_on(&node.depends_on.join(", ")))),
+        )
+}
+
+fn dependencies(view: &MultiplanGraphView) -> Div {
+    div()
+        .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .children((!view.linked).then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
+        .children(view.path_line.clone().map(muted_text))
+        .children(view.cycle_line.clone().map(muted_text))
+        .children(view.nodes.iter().map(graph_node))
+}
+
+fn section_tabs(tab: &MultiplanTab, on_section: &dyn Fn(MultiplanSection) -> ClickHandler) -> Div {
+    let sections = [
+        (
+            MultiplanSection::Overview,
+            MULTIPLAN_SECTION_OVERVIEW_ID,
+            copy::MULTIPLAN_SECTION_OVERVIEW,
+        ),
+        (
+            MultiplanSection::Dependencies,
+            MULTIPLAN_SECTION_DEPENDENCIES_ID,
+            copy::MULTIPLAN_SECTION_DEPENDENCIES,
+        ),
+    ];
+    div().flex().gap_2().children(sections.into_iter().map(|(section, id, label)| {
+        let handler = on_section(section);
+        action_button(id, label, tab.section != section, move |event, window, cx| {
+            handler(event, window, cx)
+        })
+    }))
 }
 
 fn summary(view: &MultiplanSummaryView) -> Div {
@@ -276,6 +325,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
     let on_guide = handlers.on_guide;
     let on_title = handlers.on_title;
     let on_create = handlers.on_create;
+    let overview = tab.section == MultiplanSection::Overview;
     let body = match tab.load {
         MultiplanLoad::Idle | MultiplanLoad::Failed => div(),
         MultiplanLoad::Loading => div().child(muted_text(copy::MULTIPLAN_LOADING)),
@@ -315,10 +365,12 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
             )
             .children(tab.is_empty().then(|| create_form(tab, on_title, on_create)))
             .children(tab.guide_visible.then(guide))
-            .children(tab.analysis().map(analysis))
-            .children(tab.analysis().map(|_| window_line(tab)))
-            .children(tab.analysis().map(|_| nearby(tab, handlers.on_add)))
-            .children(tab.approval().map(|view| {
+            .children(tab.analysis().map(|_| section_tabs(tab, handlers.on_section)))
+            .children(tab.analysis().filter(|_| !overview).map(|view| dependencies(&view.graph)))
+            .children(tab.analysis().filter(|_| overview).map(analysis))
+            .children(tab.analysis().filter(|_| overview).map(|_| window_line(tab)))
+            .children(tab.analysis().filter(|_| overview).map(|_| nearby(tab, handlers.on_add)))
+            .children(tab.approval().filter(|_| overview).map(|view| {
                 approval(
                     view,
                     ApprovalHandlers {
@@ -330,7 +382,7 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                     },
                 )
             }))
-            .children(tab.panel().map(|view| {
+            .children(tab.panel().filter(|_| overview).map(|view| {
                 multiplan_panel(
                     &view,
                     PanelHandlers {

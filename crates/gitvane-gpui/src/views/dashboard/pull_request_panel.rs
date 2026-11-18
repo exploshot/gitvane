@@ -20,8 +20,8 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
-    FilterChipTarget, MultiplanTab, PullRequestCardState, PullRequestNotice, PullRequestRowView,
-    QuestionAction, ReviewTarget, SavedAction, SavedPullRequests, filter_chips,
+    FilterChipTarget, MultiplanSection, MultiplanTab, PullRequestCardState, PullRequestNotice,
+    PullRequestRowView, QuestionAction, ReviewTarget, SavedAction, SavedPullRequests, filter_chips,
     pull_request_notices, sync_failure_detail,
 };
 use crate::organisms::{
@@ -420,6 +420,12 @@ impl Render for PullRequestPanel {
             let id = id.to_owned();
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.select_multiplan(&id, cx)))
         };
+        let on_section = |section: MultiplanSection| -> ClickHandler {
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.multiplan.section = section;
+                cx.notify()
+            }))
+        };
         let on_pick = |id: &str| -> ClickHandler {
             let id = id.to_owned();
             Box::new(
@@ -441,6 +447,7 @@ impl Render for PullRequestPanel {
                     &self.multiplan,
                     MultiplanHandlers {
                         on_select: &on_select,
+                        on_section: &on_section,
                         on_guide: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.toggle_multiplan_guide(cx)
                         })),

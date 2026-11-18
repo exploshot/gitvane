@@ -198,3 +198,21 @@ pub fn multiplan_window(start: &str, zone: &str, enabled: bool) -> String {
     let state = if enabled { "on" } else { "off" };
     format!("Build window {start} {zone} · {state}")
 }
+
+pub const MULTIPLAN_SECTION_OVERVIEW: &str = "Overview";
+pub const MULTIPLAN_SECTION_DEPENDENCIES: &str = "Dependencies";
+pub const MULTIPLAN_GRAPH_EMPTY: &str = "No dependencies yet";
+pub const MULTIPLAN_GRAPH_ARROW: &str = " → ";
+pub const MULTIPLAN_ON_CRITICAL_PATH: &str = "Critical path";
+
+pub fn multiplan_critical_path(keys: &str, minutes: i64) -> String {
+    format!("Critical path {keys} · {minutes} min")
+}
+
+pub fn multiplan_cycle(edges: &str) -> String {
+    format!("Blocking cycle {edges}")
+}
+
+pub fn multiplan_depends_on(keys: &str) -> String {
+    format!("Depends on {keys}")
+}

@@ -1,8 +1,9 @@
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
-    MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionState, MultiplanRankedPr,
-    MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
+    MultiplanGraphSnapshot, MultiplanPr, MultiplanPrSource, MultiplanPrStatus,
+    MultiplanQuestionState, MultiplanRankedPr, MultiplanSize, MultiplanSnapshot,
+    ProviderPrIdentity,
 };
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
@@ -41,10 +42,32 @@ pub struct MultiplanNextView {
     pub reasons: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiplanSection {
+    Overview,
+    Dependencies,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanGraphNodeView {
+    pub row: MultiplanRowView,
+    pub depends_on: Vec<String>,
+    pub on_path: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanGraphView {
+    pub nodes: Vec<MultiplanGraphNodeView>,
+    pub linked: bool,
+    pub path_line: Option<String>,
+    pub cycle_line: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultiplanAnalysisView {
     pub id: String,
     pub totals: String,
+    pub graph: MultiplanGraphView,
     pub board: Vec<MultiplanBoardView>,
     pub next: Vec<MultiplanNextView>,
 }
@@ -215,6 +238,77 @@ fn approved_count(snapshot: &MultiplanSnapshot) -> usize {
         .count()
 }
 
+impl MultiplanGraphView {
+    fn build(snapshot: &MultiplanSnapshot, graph: &MultiplanGraphSnapshot) -> Result<Self> {
+        let key_of = |id: &str| {
+            graph
+                .nodes
+                .iter()
+                .find(|pr| pr.id == id)
+                .map(|pr| pr.key.clone())
+                .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))
+        };
+        let nodes = graph
+            .nodes
+            .iter()
+            .map(|pr| {
+                let depends_on = graph
+                    .blocking_edges
+                    .iter()
+                    .filter(|edge| edge.to_pr_id == pr.id)
+                    .map(|edge| key_of(&edge.from_pr_id))
+                    .collect::<Result<Vec<_>>>()?;
+                let on_path = graph
+                    .critical_path
+                    .as_ref()
+                    .is_some_and(|path| path.pr_ids.iter().any(|id| id == &pr.id));
+                Ok(MultiplanGraphNodeView { row: row_view(snapshot, &pr.id)?, depends_on, on_path })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let path_line = graph
+            .critical_path
+            .as_ref()
+            .map(|path| {
+                let keys = path.pr_ids.iter().map(|id| key_of(id)).collect::<Result<Vec<_>>>()?;
+                Ok(copy::multiplan_critical_path(
+                    &keys.join(copy::MULTIPLAN_GRAPH_ARROW),
+                    path.minutes,
+                ))
+            })
+            .transpose()?;
+        let cycle_line = graph
+            .blocking_cycle
+            .as_ref()
+            .map(|cycle| {
+                let edges = cycle
+                    .edge_ids
+                    .iter()
+                    .map(|id| {
+                        let edge = graph
+                            .blocking_edges
+                            .iter()
+                            .find(|edge| &edge.id == id)
+                            .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+                        Ok(format!(
+                            "{}{}{}",
+                            key_of(&edge.from_pr_id)?,
+                            copy::MULTIPLAN_GRAPH_ARROW,
+                            key_of(&edge.to_pr_id)?
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(copy::multiplan_cycle(&edges.join(", ")))
+            })
+            .transpose()?;
+        Ok(Self {
+            nodes,
+            linked: !graph.blocking_edges.is_empty() || !graph.relates_edges.is_empty(),
+            path_line,
+            cycle_line,
+        })
+    }
+}
+
 impl MultiplanAnalysisView {
     pub fn build(analysis: &MultiplanAnalysis) -> Result<Self> {
         let snapshot = &analysis.snapshot;
@@ -239,6 +333,7 @@ impl MultiplanAnalysisView {
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             id: snapshot.multiplan.id.clone(),
+            graph: MultiplanGraphView::build(snapshot, &analysis.graph)?,
             totals: copy::multiplan_totals(
                 snapshot.prs.len(),
                 snapshot.multiplan.repository_ids.len(),
@@ -255,6 +350,7 @@ pub struct MultiplanTab {
     pub selected: bool,
     pub load: MultiplanLoad,
     pub guide_visible: bool,
+    pub section: MultiplanSection,
     multiplans: Vec<Multiplan>,
     current: Option<String>,
     analysis: Option<MultiplanAnalysisView>,
@@ -276,6 +372,7 @@ impl Default for MultiplanTab {
             selected: false,
             load: MultiplanLoad::Idle,
             guide_visible: false,
+            section: MultiplanSection::Overview,
             multiplans: Vec::new(),
             current: None,
             analysis: None,

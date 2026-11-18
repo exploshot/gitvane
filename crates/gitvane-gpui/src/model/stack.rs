@@ -86,6 +86,9 @@ pub enum StackAction {
     ToggleRestore(usize),
     RefreshCheckout(usize),
     ToggleRestoreOverflow,
+    ToggleRecoveries,
+    ToggleOperation(usize),
+    ToggleLane(usize),
     History(usize),
     HistoryCommit(usize, usize),
     Confirm,
@@ -202,6 +205,15 @@ pub enum StackPlan {
 impl StackPlan {
     pub fn closes_form(&self) -> bool {
         matches!(self, Self::Rename(..) | Self::Create { .. })
+    }
+
+    pub fn done_line(&self) -> Option<String> {
+        match self {
+            Self::Reparent(plan) => {
+                Some(copy::stack_reparented(&plan.edge.child_branch, &plan.upstream_branch))
+            }
+            _ => None,
+        }
     }
 
     pub fn job(&self) -> &'static str {
@@ -407,6 +419,14 @@ pub struct StackTableRow {
     pub focused: bool,
     pub paused: bool,
     pub select: StackAction,
+    pub fold: Option<StackFold>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackFold {
+    pub collapsed: bool,
+    pub toggle: StackAction,
+    pub hidden: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,6 +469,7 @@ pub struct StackPreviewGraph {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackInspector {
     pub branch: String,
+    pub gate: Option<StackChip>,
     pub fields: Vec<InspectorField>,
     pub position: String,
     pub can_previous: bool,
@@ -492,6 +513,9 @@ pub struct StackSections {
     pub import_review: Vec<StackEntry>,
     pub restore_points: Vec<StackRestoreRow>,
     pub restore_overflow: Option<String>,
+    pub recovery: Option<String>,
+    pub recoveries: Vec<StackEntry>,
+    pub show_recoveries: bool,
     pub can_preview: bool,
     pub can_apply: bool,
     pub can_submit: bool,
@@ -543,7 +567,10 @@ pub struct StackModel {
     pending: Option<Pending>,
     expanded: Vec<String>,
     expanded_restores: Vec<String>,
+    expanded_operations: Vec<String>,
+    collapsed: Vec<String>,
     all_restores: bool,
+    show_recoveries: bool,
     mode: StackMode,
     focus: Option<String>,
     pause_choice: Option<(String, String)>,
@@ -926,7 +953,11 @@ fn restore_entry(
     }
 }
 
-fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
+fn operation_entry(
+    index: usize,
+    operation: &StackOperation,
+    expanded: Option<Option<String>>,
+) -> StackEntry {
     let mut parts = vec![operation_state_label(&operation.state).to_owned()];
     let mut actions = Vec::new();
     match &operation.state {
@@ -956,11 +987,105 @@ fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
     {
         parts.push(copy::STACK_SUBMIT_UNCERTAIN_GUIDANCE.to_owned());
     }
+    let branches = operation_branches(operation);
+    if !branches.is_empty() {
+        let label = match expanded {
+            Some(_) => copy::STACK_HIDE_BRANCHES,
+            None => copy::STACK_SHOW_BRANCHES,
+        };
+        actions.push((StackAction::ToggleOperation(index), label));
+    }
+    if let Some(restore) = expanded {
+        parts.push(branches.join(copy::STACK_BRANCH_SEPARATOR));
+        parts.extend(restore);
+    }
     StackEntry {
         label: operation_kind_label(operation.kind).to_owned(),
         detail: joined(parts),
         actions,
     }
+}
+
+fn operation_branches(operation: &StackOperation) -> Vec<&str> {
+    let mut names: Vec<&str> = Vec::new();
+    for step in &operation.steps {
+        if matches!(step.action, StackStepAction::RefUpdate { .. })
+            && !names.contains(&step.branch_name.as_str())
+        {
+            names.push(&step.branch_name);
+        }
+    }
+    names
+}
+
+fn completed_restack(data: &StackPanelData) -> Option<StackEntry> {
+    let operation = data.latest_operation.as_ref().filter(|operation| {
+        operation.kind == StackOperationKind::Restack
+            && matches!(operation.state, StackOperationState::Completed)
+    })?;
+    let restore =
+        data.restore_points.iter().position(|point| point.operation_id == operation.id)?;
+    Some(StackEntry {
+        label: copy::stack_restack_completed(operation_branches(operation).len()),
+        detail: restore_label(data, &data.restore_points[restore]),
+        actions: vec![(StackAction::Restore(restore), copy::STACK_ACTION_RESTORE)],
+    })
+}
+
+fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
+    let unfinished =
+        data.operations.iter().map(|operation| (copy::STACK_RECOVERY_UNFINISHED, operation));
+    let recoverable = data
+        .recoverable_operations
+        .iter()
+        .map(|operation| (copy::STACK_RECOVERY_NEEDED, operation));
+    unfinished
+        .chain(recoverable)
+        .map(|(group, operation)| {
+            let position =
+                data.listing.stacks.iter().position(|stack| stack.id == operation.stack_id);
+            let label = match position {
+                Some(index) => stack_label(&data.listing.stacks[index]),
+                None => operation.stack_id.as_str().to_owned(),
+            };
+            StackEntry {
+                label,
+                detail: joined(vec![
+                    group.to_owned(),
+                    operation_kind_label(operation.kind).to_owned(),
+                ]),
+                actions: position
+                    .map(|index| (StackAction::Select(index), copy::STACK_ACTION_OPEN))
+                    .into_iter()
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+fn join_gate(stack: &Stack, branch: &str, outcome: Option<&StackNodeOutcome>) -> Option<StackChip> {
+    if !stack.edges.iter().any(|edge| edge.child_branch == branch && !edge.primary) {
+        return None;
+    }
+    match outcome? {
+        StackNodeOutcome::Orphaned => None,
+        StackNodeOutcome::JoinBlocked { .. } => {
+            Some(chip(copy::STACK_OUTCOME_JOIN_BLOCKED, BadgeTone::Danger))
+        }
+        _ => Some(chip(copy::STACK_JOIN_READY, BadgeTone::Success)),
+    }
+}
+
+fn pruned(stack: &Stack, hidden: &[String]) -> (Stack, Vec<usize>) {
+    let kept: Vec<usize> = (0..stack.nodes.len())
+        .filter(|index| !hidden.contains(&stack.nodes[*index].branch_name))
+        .collect();
+    let mut visible = stack.clone();
+    visible.nodes = kept.iter().map(|index| stack.nodes[*index].clone()).collect();
+    visible.edges.retain(|edge| {
+        !hidden.contains(&edge.child_branch) && !hidden.contains(&edge.parent_branch)
+    });
+    (visible, kept)
 }
 
 fn has_recoverable_submission(operation: &StackOperation) -> bool {
@@ -1062,7 +1187,7 @@ fn child_count(stack: &Stack, branch: &str) -> usize {
     stack.edges.iter().filter(|edge| edge.primary && edge.parent_branch == branch).count()
 }
 
-fn descendant_count(stack: &Stack, branch: &str) -> usize {
+fn descendants(stack: &Stack, branch: &str) -> Vec<String> {
     let mut pending = vec![branch.to_owned()];
     let mut seen: Vec<String> = Vec::new();
     while let Some(parent) = pending.pop() {
@@ -1073,7 +1198,7 @@ fn descendant_count(stack: &Stack, branch: &str) -> usize {
             }
         }
     }
-    seen.len()
+    seen
 }
 
 fn walk_order(stack: &Stack) -> Vec<usize> {
@@ -2327,7 +2452,19 @@ impl StackModel {
             operations: all_operations(data)
                 .enumerate()
                 .filter(|(_, operation)| !awaiting_clean_up(operation))
-                .map(|(index, operation)| operation_entry(index, operation))
+                .map(|(index, operation)| {
+                    let expanded =
+                        self.expanded_operations.iter().any(|id| id == operation.id.as_str()).then(
+                            || {
+                                data.restore_points
+                                    .iter()
+                                    .find(|point| point.operation_id == operation.id)
+                                    .map(|point| restore_label(data, point))
+                            },
+                        );
+                    operation_entry(index, operation, expanded)
+                })
+                .chain(completed_restack(data))
                 .collect(),
             pauses: paused
                 .into_iter()
@@ -2387,6 +2524,11 @@ impl StackModel {
                 })
                 .collect(),
             restore_overflow: self.restore_overflow(data),
+            recovery: Some(data.operations.len() + data.recoverable_operations.len())
+                .filter(|count| *count > 0)
+                .map(copy::stack_recovery_count),
+            recoveries: if self.show_recoveries { recovery_entries(data) } else { Vec::new() },
+            show_recoveries: self.show_recoveries,
             ..StackSections::default()
         };
         if let Some(selected) = &data.selected {
@@ -2465,11 +2607,16 @@ impl StackModel {
             .flat_map(paused_pauses)
             .map(|pause| pause.branch_name.as_str())
             .collect();
-        stack_rails(selected)
+        let hidden: Vec<String> =
+            self.collapsed.iter().flat_map(|branch| descendants(selected, branch)).collect();
+        let (visible, kept) = pruned(selected, &hidden);
+        stack_rails(&visible)
             .into_iter()
             .enumerate()
-            .map(|(position, (index, rail))| {
+            .map(|(position, (visible_index, rail))| {
+                let index = kept[visible_index];
                 let node = &selected.nodes[index];
+                let below = descendants(selected, &node.branch_name).len();
                 let outcome = data
                     .reconciliations
                     .iter()
@@ -2500,6 +2647,11 @@ impl StackModel {
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
                     select: StackAction::SelectBranch(index),
+                    fold: (below > 0).then(|| StackFold {
+                        collapsed: self.collapsed.contains(&node.branch_name),
+                        toggle: StackAction::ToggleLane(index),
+                        hidden: copy::stack_folded(below),
+                    }),
                 }
             })
             .collect()
@@ -2511,11 +2663,15 @@ impl StackModel {
         let order = walk_order(selected);
         let position = order.iter().position(|candidate| *candidate == index)?;
         let summary = data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
-        let outcome = data
+        let reconciled = data
             .reconciliations
             .iter()
             .find(|row| row.branch_name == node.branch_name)
-            .map_or(copy::STACK_OUTCOME_UNKNOWN, |row| outcome_label(&row.outcome));
+            .map(|row| &row.outcome);
+        let outcome = match reconciled {
+            Some(outcome) => outcome_label(outcome),
+            None => copy::STACK_OUTCOME_UNKNOWN,
+        };
         let mut fields = vec![InspectorField {
             label: copy::STACK_FIELD_STATE,
             value: outcome.to_owned(),
@@ -2539,7 +2695,7 @@ impl StackModel {
         );
         push(
             copy::STACK_FIELD_DESCENDANTS,
-            Some(descendant_count(selected, &node.branch_name).to_string()),
+            Some(descendants(selected, &node.branch_name).len().to_string()),
         );
         push(
             copy::STACK_FIELD_PULL_REQUEST,
@@ -2557,6 +2713,7 @@ impl StackModel {
         );
         Some(StackInspector {
             branch: node.branch_name.clone(),
+            gate: join_gate(selected, &node.branch_name, reconciled),
             fields,
             position: copy::stack_walk(position + 1, order.len()),
             can_previous: position > 0,
@@ -2691,6 +2848,23 @@ impl StackModel {
 
     pub fn toggle_restore_overflow(&mut self) {
         self.all_restores = !self.all_restores;
+    }
+
+    pub fn toggle_recoveries(&mut self) {
+        self.show_recoveries = !self.show_recoveries;
+    }
+
+    pub fn toggle_operation(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let id = self.operation(index)?.id.as_str().to_owned();
+        toggle_member(&mut self.expanded_operations, id);
+        Ok(())
+    }
+
+    pub fn toggle_lane(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let name =
+            self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
+        toggle_member(&mut self.collapsed, name);
+        Ok(())
     }
 
     fn visible_restores(&self, data: &StackPanelData) -> usize {

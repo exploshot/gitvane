@@ -577,7 +577,8 @@ impl AgentsView {
             | CanvasAction::Analyse
             | CanvasAction::OpenRepository
             | CanvasAction::ToggleFold(_)
-            | CanvasAction::ToggleHunk(_) => {}
+            | CanvasAction::ToggleHunk(_)
+            | CanvasAction::ShowMoreStacks => {}
         }
         self.report_edit(edit, cx);
         let step = picked.and_then(|index| nodes.get(index)).map(|node| node.id.clone());

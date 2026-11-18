@@ -7,21 +7,22 @@ use super::common::{entry_section, kind_button, pill, scroll_column, stack_butto
 use super::sections::{branch_section, candidate_section, lines_block, preview_section, titled};
 use super::table::branch_table;
 use crate::atoms::{
-    ButtonKind, IconName, IconSize, SurfaceVariant, action_click, button, compact_tab, icon_sized,
-    meta_text, muted_text, pressable, surface,
+    ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, button, compact_tab,
+    icon_button, meta_text, muted_text, pressable, surface,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
-    STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_PREVIEW_ID,
-    STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_SUBMISSION_ACTIONS_SELECTOR,
-    STACK_SUBMISSION_GRID_SELECTOR, STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID,
-    STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR,
+    STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_MORE_ID,
+    STACK_NO_SELECTION_SELECTOR, STACK_PREVIEW_ID, STACK_PREVIEW_SUBMISSION_ID,
+    STACK_PROVENANCE_SELECTOR, STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
+    STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
+    STACK_SUMMARY_SELECTOR, STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR,
     stack_import_review_action_id, stack_import_review_id, stack_mode_id, stack_rejected_action_id,
     stack_rejected_id,
 };
 use crate::model::{StackAction, StackEmpty, StackMode, StackModeTab, StackSections, StackTitle};
-use crate::molecules::stack_grid;
+use crate::molecules::{centred_empty_state, stack_grid};
 use crate::theme;
 
 const PREVIEW_ACTIONS: [(&str, &str, StackAction); 3] = [
@@ -106,22 +107,18 @@ fn status_strip(title: &StackTitle, sections: &StackSections, on_action: &StackH
         )
         .child(div().flex_1())
         .child(restack_actions(sections, on_action))
+        .child(icon_button(
+            STACK_MORE_ID,
+            IconName::Ellipsis,
+            copy::STACK_MORE_ACTIONS,
+            IconButtonKind::Toggle { pressed: sections.show_recoveries },
+            action_click(on_action, StackAction::ToggleRecoveries),
+        ))
 }
 
 fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
-    let palette = theme::palette();
-    surface(SurfaceVariant::Standard)
-        .debug_selector(|| STACK_EMPTY_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .p_6()
-        .min_h(px(theme::STACK_EMPTY_HERO_MIN_HEIGHT_PX))
-        .child(icon_sized(IconName::Layers, IconSize::Card, palette.text_muted))
-        .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(empty.title))
-        .child(muted_text(empty.detail))
+    centred_empty_state(IconName::Layers, empty.title, empty.detail, STACK_EMPTY_SELECTOR)
+        .flex_1()
         .child(
             div()
                 .max_w(px(theme::STACK_EMPTY_HERO_TEXT_MAX_PX))
@@ -208,6 +205,15 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
         .min_w_0()
         .children(import_banner(&sections.imports, on_action))
         .children(sections.stacks.is_empty().then(|| empty_hero(&sections.empty, on_action)))
+        .children((!sections.stacks.is_empty() && sections.title.is_none()).then(|| {
+            centred_empty_state(
+                IconName::Layers,
+                copy::STACK_NO_SELECTION_TITLE,
+                copy::STACK_NO_SELECTION_DETAIL,
+                STACK_NO_SELECTION_SELECTOR,
+            )
+            .flex_1()
+        }))
         .children(sections.title.as_ref().map(|title| title_block(title, on_action)))
         .children(sections.title.as_ref().map(|title| status_strip(title, sections, on_action)))
         .children(sections.upstream.as_ref().map(|notice| upstream_banner(notice, on_action)))

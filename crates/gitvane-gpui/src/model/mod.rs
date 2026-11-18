@@ -279,8 +279,8 @@ pub use multiplan_panel::{
 };
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_FIT_RESERVE_PX, MINIMAP_MIN_MARK_PX, Minimap,
-    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, edge_route, hit_test,
-    label_point, merged_segments, minimap_frame, step_target, visible_indices,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, hit_test, minimap_frame,
+    route_bounds, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
@@ -379,8 +379,8 @@ pub use source_dialog::{
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCandidateRow, StackCard, StackChip,
-    StackCommitLine, StackEmpty, StackEntry, StackField, StackFormKind, StackGraphRow, StackGrid,
-    StackInspector, StackMode, StackModeTab, StackModel, StackOutcome, StackPlan,
+    StackCommitLine, StackEmpty, StackEntry, StackField, StackFold, StackFormKind, StackGraphRow,
+    StackGrid, StackInspector, StackMode, StackModeTab, StackModel, StackOutcome, StackPlan,
     StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections, StackSelect, StackTableRow,
     StackTitle, StackTrunkRow, StackUpstreamNotice, import_issues, submission_notice,
 };

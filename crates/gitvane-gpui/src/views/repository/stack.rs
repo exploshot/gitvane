@@ -197,6 +197,17 @@ impl RepositoryView {
                 }
             }
             StackAction::ToggleRestoreOverflow => self.stack.toggle_restore_overflow(),
+            StackAction::ToggleRecoveries => self.stack.toggle_recoveries(),
+            StackAction::ToggleOperation(index) => {
+                if let Err(refusal) = self.stack.toggle_operation(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::ToggleLane(index) => {
+                if let Err(refusal) = self.stack.toggle_lane(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
             StackAction::History(index) => self.reveal_stack_history(index, None, cx),
             StackAction::HistoryCommit(index, commit) => {
                 self.reveal_stack_history(index, Some(commit), cx);
@@ -397,6 +408,7 @@ impl RepositoryView {
         let failure = plan.failure();
         let generation = self.stack.generation();
         let closes_form = plan.closes_form();
+        let done_line = plan.done_line();
         let reloads_on_failure =
             matches!(plan, StackPlan::Submit(_) | StackPlan::RecoverSubmission(_));
         let (sink, warnings) = credential_warning_sink();
@@ -472,7 +484,10 @@ impl RepositoryView {
                             view.reload(cx);
                         }
                         Ok(StackOutcome::Done) => {
-                            view.announce(copy::STACK_DONE, cx);
+                            match done_line {
+                                Some(line) => view.announce(line, cx),
+                                None => view.announce(copy::STACK_DONE, cx),
+                            }
                             view.stack.clear_preview();
                             if closes_form {
                                 view.stack.close_form();

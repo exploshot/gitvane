@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    Stateful, WeakEntity, Window,
+    SharedString, Stateful, WeakEntity, Window,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -452,7 +452,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn announce(&mut self, line: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn announce(&mut self, line: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(MessageSeverity::Info, line, None, None, cx)
         });

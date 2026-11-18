@@ -3,10 +3,14 @@ use gpui::{Div, div, px};
 
 use super::StackHandler;
 use super::common::pill;
-use crate::atoms::{action_click, lane_canvas, meta_text, muted_text, pressable};
+use crate::atoms::{
+    IconButtonKind, IconName, action_click, icon_button, lane_canvas, meta_text, muted_text,
+    pressable,
+};
 use crate::copy;
 use crate::element_ids::{
-    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_table_cell_id, stack_table_row_id,
+    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_table_cell_id,
+    stack_table_row_id,
 };
 use crate::model::{StackTableRow, StackTrunkRow};
 use crate::molecules::grow_cell;
@@ -59,7 +63,32 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
             index,
             None,
         )))
-        .child(marked("branch", grow_cell()).child(row.branch.clone()))
+        .child(
+            marked("branch", grow_cell())
+                .flex()
+                .items_center()
+                .gap_1()
+                .children(row.fold.as_ref().map(|fold| {
+                    let (glyph, label) = match fold.collapsed {
+                        true => (IconName::ChevronRight, copy::STACK_LANE_EXPAND),
+                        false => (IconName::ChevronDown, copy::STACK_LANE_COLLAPSE),
+                    };
+                    icon_button(
+                        stack_lane_toggle_id(index),
+                        glyph,
+                        label,
+                        IconButtonKind::Compact { enabled: true },
+                        action_click(on_action, fold.toggle),
+                    )
+                }))
+                .child(div().min_w_0().truncate().child(row.branch.clone()))
+                .children(
+                    row.fold
+                        .as_ref()
+                        .filter(|fold| fold.collapsed)
+                        .map(|fold| meta_text(fold.hidden.clone())),
+                ),
+        )
         .child(marked("state", cell(theme::STACK_STATE_COLUMN_PX)).child(pill(&row.state)))
         .child(
             marked("parent", cell(theme::STACK_PARENT_COLUMN_PX))

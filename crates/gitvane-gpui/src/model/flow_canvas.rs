@@ -56,7 +56,7 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
     let ends: Vec<(usize, usize)> = wired.iter().map(|(from, to, _)| (*from, *to)).collect();
     let edges = wired
         .into_iter()
-        .map(|(from, to, label)| SceneEdge { from, to, dash: None, label, elbow: false })
+        .map(|(from, to, label)| SceneEdge { from, to, dash: None, label })
         .collect();
     Scene::new(ids, nodes.clone(), edges, Vec::new()).with_routes(route_edges(&nodes, &ends))
 }

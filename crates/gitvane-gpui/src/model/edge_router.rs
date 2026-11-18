@@ -252,6 +252,22 @@ fn search(obstacles: &[Rect], start: &Waypoint, goal: &Waypoint) -> Option<Vec<P
     Some(points)
 }
 
+fn obstacles_around(nodes: &[Rect], stubs: &[Point2]) -> Vec<Rect> {
+    nodes
+        .iter()
+        .map(|rect| {
+            let inflated = rect.inflated(ROUTE_CLEARANCE_PX);
+            let swallows = stubs.iter().any(|stub| {
+                stub.0 > inflated.x
+                    && stub.0 < inflated.right()
+                    && stub.1 > inflated.y
+                    && stub.1 < inflated.bottom()
+            });
+            if swallows { *rect } else { inflated }
+        })
+        .collect()
+}
+
 pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<Point2>>> {
     let plans: Vec<Plan<'_>> = edges
         .iter()
@@ -264,7 +280,6 @@ pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<P
         })
         .collect();
     let slots = fractions(&plans);
-    let obstacles: Vec<Rect> = nodes.iter().map(|rect| rect.inflated(ROUTE_CLEARANCE_PX)).collect();
     let mut routes = vec![None; edges.len()];
     for plan in &plans {
         let (Some(&leaving), Some(&arriving)) =
@@ -278,6 +293,7 @@ pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<P
         let first = (exit.0 + leave.0 * ROUTE_CLEARANCE_PX, exit.1 + leave.1 * ROUTE_CLEARANCE_PX);
         let last =
             (entry.0 + arrive.0 * ROUTE_CLEARANCE_PX, entry.1 + arrive.1 * ROUTE_CLEARANCE_PX);
+        let obstacles = obstacles_around(nodes, &[first, last]);
         let Some(inner) = search(
             &obstacles,
             &Waypoint { point: first, heading: plan.out.heading() },

@@ -567,6 +567,7 @@ impl ReviewView {
             CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
             CanvasAction::ToggleHunk(unit) => self.constellation.toggle_hunk(unit),
             CanvasAction::Delete => {}
+            CanvasAction::ShowMoreStacks => self.constellation.show_more_stacks(),
         }
         cx.notify();
     }
@@ -583,6 +584,7 @@ impl ReviewView {
             AnalysisState::Ready(constellation) => copy::constellation_status(
                 constellation.reviewed_nodes(),
                 constellation.order().len(),
+                constellation.shown_stacks(),
                 constellation.stacks().len(),
             ),
         };

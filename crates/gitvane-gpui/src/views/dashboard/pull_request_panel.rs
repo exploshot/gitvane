@@ -426,6 +426,10 @@ impl Render for PullRequestPanel {
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_multiplan_pr(&id, cx)),
             )
         };
+        let on_add = |id: &str| -> ClickHandler {
+            let id = id.to_owned();
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.add_multiplan_pr(&id, cx)))
+        };
         let on_action = |action: QuestionAction| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.multiplan_question_action(action.clone(), cx)
@@ -464,6 +468,13 @@ impl Render for PullRequestPanel {
                         on_mark_read: Box::new(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.mark_multiplan_read(cx)),
                         ),
+                        on_title: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.focus_multiplan_title(cx)
+                        })),
+                        on_create: Box::new(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.create_multiplan(cx)),
+                        ),
+                        on_add: &on_add,
                     },
                 )
                 .into_any_element()

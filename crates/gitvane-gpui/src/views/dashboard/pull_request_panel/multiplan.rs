@@ -51,6 +51,57 @@ impl PullRequestPanel {
                 }
             },
         );
+        let nearby = self.runtime.multiplan_nearby(id.to_owned());
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN_NEARBY,
+            copy::MULTIPLAN_NEARBY_FAILED,
+            generation,
+            nearby,
+            cx,
+            |panel, nearby, _| panel.multiplan.set_nearby(nearby),
+        );
+        cx.notify();
+    }
+
+    pub(super) fn add_multiplan_pr(&mut self, pr_id: &str, cx: &mut Context<Self>) {
+        match self.multiplan.add_request(pr_id) {
+            Ok((id, identity, revision)) => {
+                let work = self.runtime.add_multiplan_provider(id, identity, revision);
+                self.run_multiplan_action(
+                    copy::JOB_ADDING_MULTIPLAN_PR,
+                    copy::MULTIPLAN_ADD_FAILED,
+                    work,
+                    cx,
+                );
+            }
+            Err(error) => self.report_multiplan(copy::MULTIPLAN_ADD_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn create_multiplan(&mut self, cx: &mut Context<Self>) {
+        let title = self.multiplan.title().trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        let creating = self.runtime.create_multiplan(title);
+        let generation = self.multiplan_generation;
+        self.spawn_multiplan(
+            copy::JOB_CREATING_MULTIPLAN,
+            copy::MULTIPLAN_CREATE_FAILED,
+            generation,
+            creating,
+            cx,
+            |panel, created, cx| {
+                let multiplan = created.snapshot.multiplan;
+                let id = multiplan.id.clone();
+                panel.multiplan.add_created(multiplan);
+                panel.select_multiplan(&id, cx);
+            },
+        );
+    }
+
+    pub(super) fn focus_multiplan_title(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.focus_title(true);
         cx.notify();
     }
 
@@ -187,6 +238,16 @@ impl PullRequestPanel {
     }
 
     pub(super) fn multiplan_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.multiplan.title_focused() {
+            match field_key(self.multiplan.title(), &event.keystroke, false) {
+                FieldKey::Leave => self.multiplan.focus_title(false),
+                FieldKey::Edit(title) => self.multiplan.set_title(title),
+                FieldKey::Submit => self.create_multiplan(cx),
+                FieldKey::Next | FieldKey::Idle => {}
+            }
+            cx.notify();
+            return true;
+        }
         if !self.multiplan.note_focused() {
             return false;
         }

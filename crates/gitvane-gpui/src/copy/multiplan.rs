@@ -180,3 +180,21 @@ pub const MULTIPLAN_READ_FAILED: &str = "Could not mark the PR read";
 pub fn multiplan_recommended_option(label: &str) -> String {
     format!("{label} (recommended)")
 }
+
+pub const MULTIPLAN_NEARBY: &str = "Nearby pull requests";
+pub const MULTIPLAN_NEARBY_EMPTY: &str = "No nearby pull requests";
+pub const MULTIPLAN_ADD_ACTION: &str = "Add";
+pub const MULTIPLAN_NAME_PLACEHOLDER: &str = "Multiplan name";
+pub const MULTIPLAN_CREATE_ACTION: &str = "Create multiplan";
+pub const MULTIPLAN_NO_WINDOW: &str = "No build window";
+pub const JOB_LOADING_MULTIPLAN_NEARBY: &str = "Loading nearby pull requests";
+pub const JOB_ADDING_MULTIPLAN_PR: &str = "Adding pull request to multiplan";
+pub const JOB_CREATING_MULTIPLAN: &str = "Creating multiplan";
+pub const MULTIPLAN_NEARBY_FAILED: &str = "Could not load nearby pull requests";
+pub const MULTIPLAN_ADD_FAILED: &str = "Could not add the pull request";
+pub const MULTIPLAN_CREATE_FAILED: &str = "Could not create the multiplan";
+
+pub fn multiplan_window(start: &str, zone: &str, enabled: bool) -> String {
+    let state = if enabled { "on" } else { "off" };
+    format!("Build window {start} {zone} · {state}")
+}

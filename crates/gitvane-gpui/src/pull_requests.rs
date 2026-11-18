@@ -21,8 +21,8 @@ use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanQuestionTransitionRequest,
-    MultiplanQueuedBuild,
+    Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanPr,
+    MultiplanQuestionTransitionRequest, MultiplanQueuedBuild, ProviderPrIdentity,
 };
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
@@ -30,9 +30,11 @@ use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewMatchPreview}
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
+use workspace_runtime::multiplan::now_ms;
 use workspace_runtime::multiplan_actions::{
-    QuestionCommand, apply_question_command, mark_read_now,
+    QuestionCommand, apply_question_command, create, mark_read_now,
 };
+use workspace_runtime::multiplan_imports::{add_provider, nearby};
 
 use crate::copy;
 use crate::model::{SavedSnapshot, SavedViewEntry};
@@ -125,6 +127,28 @@ impl PullRequestRuntime {
             workspace_runtime::multiplan_imports::current_analysis(environment.store(), &id, None)
                 .await
         })
+    }
+
+    pub fn multiplan_nearby(&self, id: String) -> RuntimeFuture<Vec<MultiplanPr>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { nearby(environment.store(), &id).await })
+    }
+
+    pub fn add_multiplan_provider(
+        &self,
+        id: String,
+        identity: ProviderPrIdentity,
+        revision: i64,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            add_provider(environment.store(), &id, identity, revision, now_ms()?).await
+        })
+    }
+
+    pub fn create_multiplan(&self, title: String) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { create(environment.store(), title, now_ms()?) })
     }
 
     pub fn approve_multiplan(

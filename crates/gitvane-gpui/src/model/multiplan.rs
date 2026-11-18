@@ -1,7 +1,8 @@
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
-    Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanCiStatus, MultiplanPr,
-    MultiplanPrStatus, MultiplanQuestionState, MultiplanRankedPr, MultiplanSize, MultiplanSnapshot,
+    Multiplan, MultiplanAnalysis, MultiplanBucket, MultiplanBuildWindow, MultiplanCiStatus,
+    MultiplanPr, MultiplanPrSource, MultiplanPrStatus, MultiplanQuestionState, MultiplanRankedPr,
+    MultiplanSize, MultiplanSnapshot, ProviderPrIdentity,
 };
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
 
@@ -46,6 +47,14 @@ pub struct MultiplanAnalysisView {
     pub totals: String,
     pub board: Vec<MultiplanBoardView>,
     pub next: Vec<MultiplanNextView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanNearbyView {
+    pub id: String,
+    pub key: String,
+    pub title: String,
+    pub repository: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +264,10 @@ pub struct MultiplanTab {
     pub(super) busy: bool,
     approval: Option<MultiplanApprovalView>,
     pub(super) panel: MultiplanPanelInput,
+    nearby: Vec<MultiplanPr>,
+    nearby_loaded: bool,
+    title: String,
+    title_focused: bool,
 }
 
 impl Default for MultiplanTab {
@@ -272,6 +285,10 @@ impl Default for MultiplanTab {
             busy: false,
             approval: None,
             panel: MultiplanPanelInput::default(),
+            nearby: Vec::new(),
+            nearby_loaded: false,
+            title: String::new(),
+            title_focused: false,
         }
     }
 }
@@ -287,6 +304,81 @@ impl MultiplanTab {
 
     pub fn approval(&self) -> Option<&MultiplanApprovalView> {
         self.approval.as_ref()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn nearby_loaded(&self) -> bool {
+        self.nearby_loaded
+    }
+
+    pub fn nearby(&self) -> Vec<MultiplanNearbyView> {
+        self.nearby
+            .iter()
+            .map(|pr| MultiplanNearbyView {
+                id: pr.id.clone(),
+                key: pr.key.clone(),
+                title: pr.title.clone(),
+                repository: repository_label(pr),
+            })
+            .collect()
+    }
+
+    pub fn set_nearby(&mut self, nearby: Vec<MultiplanPr>) {
+        self.nearby = nearby;
+        self.nearby_loaded = true;
+        self.prune_nearby();
+    }
+
+    fn prune_nearby(&mut self) {
+        if let Some(snapshot) = &self.snapshot {
+            self.nearby.retain(|pr| !snapshot.prs.iter().any(|included| included.id == pr.id));
+        }
+    }
+
+    pub fn add_request(&self, pr_id: &str) -> Result<(String, ProviderPrIdentity, i64)> {
+        let snapshot =
+            self.snapshot.as_ref().ok_or_else(|| invalid(copy::MULTIPLAN_LOAD_FAILED))?;
+        let candidate = self
+            .nearby
+            .iter()
+            .find(|pr| pr.id == pr_id)
+            .ok_or_else(|| invalid(copy::MULTIPLAN_MISSING_PR))?;
+        match &candidate.source {
+            MultiplanPrSource::Provider { identity } => {
+                Ok((snapshot.multiplan.id.clone(), identity.clone(), snapshot.multiplan.revision))
+            }
+            MultiplanPrSource::Local { .. } => Err(invalid(copy::MULTIPLAN_MISSING_PR)),
+        }
+    }
+
+    pub fn window(&self) -> Option<&MultiplanBuildWindow> {
+        self.snapshot.as_ref().and_then(|snapshot| snapshot.build_window.as_ref())
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn set_title(&mut self, title: String) {
+        self.title = title;
+    }
+
+    pub fn title_focused(&self) -> bool {
+        self.title_focused
+    }
+
+    pub fn focus_title(&mut self, focused: bool) {
+        self.title_focused = focused;
+    }
+
+    pub fn add_created(&mut self, multiplan: Multiplan) {
+        self.multiplans.push(multiplan);
+        self.guide_visible = false;
+        self.title.clear();
+        self.title_focused = false;
     }
 
     pub fn select_approval_pr(&mut self, id: &str) -> Result<()> {
@@ -349,6 +441,8 @@ impl MultiplanTab {
             self.approval = None;
             self.approval_pr = None;
             self.confirmed = false;
+            self.nearby.clear();
+            self.nearby_loaded = false;
             self.reset_panel();
         }
         self.current = kept.or_else(|| multiplans.first().map(|multiplan| multiplan.id.clone()));
@@ -368,6 +462,8 @@ impl MultiplanTab {
         self.approval_pr = None;
         self.confirmed = false;
         self.busy = false;
+        self.nearby.clear();
+        self.nearby_loaded = false;
         self.reset_panel();
         Ok(())
     }
@@ -387,6 +483,7 @@ impl MultiplanTab {
             self.approval_pr = None;
         }
         self.confirmed = false;
+        self.prune_nearby();
         self.reset_panel();
         self.rebuild_approval()
     }

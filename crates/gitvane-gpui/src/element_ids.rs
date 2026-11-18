@@ -334,12 +334,21 @@ pub const MULTIPLAN_CONFIRM_ID: &str = "multiplan-confirm";
 pub const MULTIPLAN_APPROVE_ID: &str = "multiplan-approve";
 pub const MULTIPLAN_START_ID: &str = "multiplan-start";
 pub const MULTIPLAN_REFRESH_ID: &str = "multiplan-refresh";
+pub const MULTIPLAN_NEARBY_SELECTOR: &str = "multiplan-nearby";
+pub const MULTIPLAN_TITLE_ID: &str = "multiplan-title";
+pub const MULTIPLAN_CREATE_ID: &str = "multiplan-create";
+pub const MULTIPLAN_WINDOW_SELECTOR: &str = "multiplan-window";
+const MULTIPLAN_ADD_PREFIX: &str = "multiplan-add-";
 const MULTIPLAN_PR_PREFIX: &str = "multiplan-pr-";
 const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
 const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
 
 pub fn multiplan_pr_id(id: &str) -> SharedString {
     SharedString::from(format!("{MULTIPLAN_PR_PREFIX}{id}"))
+}
+
+pub fn multiplan_add_id(id: &str) -> SharedString {
+    SharedString::from(format!("{MULTIPLAN_ADD_PREFIX}{id}"))
 }
 
 pub fn multiplan_switch_id(id: &str) -> SharedString {

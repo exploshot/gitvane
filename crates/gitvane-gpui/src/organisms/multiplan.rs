@@ -1,23 +1,25 @@
 use gpui::prelude::*;
-use gpui::{Div, div};
+use gpui::{Div, SharedString, div};
 
 use crate::atoms::{
-    ClickHandler, action_button, badge, meta_text, muted_text, section_title, toggle,
+    ClickHandler, action_button, badge, meta_text, muted_text, section_title, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_APPROVAL_SELECTOR, MULTIPLAN_APPROVE_ID, MULTIPLAN_BOARD_SELECTOR,
-    MULTIPLAN_CONFIRM_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GUIDE_ID, MULTIPLAN_GUIDE_SELECTOR,
-    MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_REFRESH_ID, MULTIPLAN_START_ID,
-    MULTIPLAN_SUMMARY_SELECTOR, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    multiplan_pr_id, multiplan_switch_id,
+    MULTIPLAN_CONFIRM_ID, MULTIPLAN_CREATE_ID, MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GUIDE_ID,
+    MULTIPLAN_GUIDE_SELECTOR, MULTIPLAN_HINT_SELECTOR, MULTIPLAN_NEARBY_SELECTOR,
+    MULTIPLAN_NEXT_SELECTOR, MULTIPLAN_REFRESH_ID, MULTIPLAN_START_ID, MULTIPLAN_SUMMARY_SELECTOR,
+    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
+    MULTIPLAN_WINDOW_SELECTOR, multiplan_add_id, multiplan_pr_id, multiplan_switch_id,
 };
 use crate::model::{
-    MultiplanAnalysisView, MultiplanApprovalView, MultiplanLoad, MultiplanSummaryView,
-    MultiplanTab, QuestionAction,
+    MultiplanAnalysisView, MultiplanApprovalView, MultiplanLoad, MultiplanNearbyView,
+    MultiplanSummaryView, MultiplanTab, QuestionAction,
 };
 use crate::molecules::{empty_state, multiplan_row};
 use crate::organisms::multiplan_panel::{PanelHandlers, multiplan_panel};
+use crate::theme::MULTIPLAN_TITLE_MIN_HEIGHT_PX;
 
 pub struct MultiplanHandlers<'a> {
     pub on_select: &'a dyn Fn(&str) -> ClickHandler,
@@ -30,6 +32,9 @@ pub struct MultiplanHandlers<'a> {
     pub on_action: &'a dyn Fn(QuestionAction) -> ClickHandler,
     pub on_note: ClickHandler,
     pub on_mark_read: ClickHandler,
+    pub on_title: ClickHandler,
+    pub on_create: ClickHandler,
+    pub on_add: &'a dyn Fn(&str) -> ClickHandler,
 }
 
 struct ApprovalHandlers<'a> {
@@ -197,8 +202,80 @@ fn approval(view: &MultiplanApprovalView, handlers: ApprovalHandlers<'_>) -> Div
         }))
 }
 
+fn create_form(tab: &MultiplanTab, on_title: ClickHandler, on_create: ClickHandler) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div().flex_1().min_w_0().child(
+                text_input(
+                    MULTIPLAN_TITLE_ID,
+                    tab.title(),
+                    copy::MULTIPLAN_NAME_PLACEHOLDER,
+                    tab.title_focused(),
+                    MULTIPLAN_TITLE_MIN_HEIGHT_PX,
+                )
+                .cursor_text()
+                .on_click(move |event, window, cx| on_title(event, window, cx)),
+            ),
+        )
+        .child(action_button(
+            MULTIPLAN_CREATE_ID,
+            copy::MULTIPLAN_CREATE_ACTION,
+            !tab.title().trim().is_empty(),
+            move |event, window, cx| on_create(event, window, cx),
+        ))
+}
+
+fn window_line(tab: &MultiplanTab) -> Div {
+    let line = match tab.window() {
+        Some(window) => copy::multiplan_window(&window.local_start, &window.zone, window.enabled),
+        None => copy::MULTIPLAN_NO_WINDOW.to_owned(),
+    };
+    div().debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned()).child(muted_text(line))
+}
+
+fn nearby_row(
+    view: &MultiplanNearbyView,
+    enabled: bool,
+    on_add: &dyn Fn(&str) -> ClickHandler,
+) -> Div {
+    let handler = on_add(&view.id);
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(meta_text(view.key.clone()))
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(view.title.clone())))
+        .child(meta_text(view.repository.clone()))
+        .child(action_button(
+            multiplan_add_id(&view.id),
+            copy::MULTIPLAN_ADD_ACTION,
+            enabled,
+            move |event, window, cx| handler(event, window, cx),
+        ))
+}
+
+fn nearby(tab: &MultiplanTab, on_add: &dyn Fn(&str) -> ClickHandler) -> Div {
+    let rows = tab.nearby();
+    div()
+        .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(section_title(copy::MULTIPLAN_NEARBY))
+        .children(
+            (tab.nearby_loaded() && rows.is_empty())
+                .then(|| muted_text(copy::MULTIPLAN_NEARBY_EMPTY)),
+        )
+        .children(rows.iter().map(|row| nearby_row(row, !tab.busy(), on_add)))
+}
+
 pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
     let on_guide = handlers.on_guide;
+    let on_title = handlers.on_title;
+    let on_create = handlers.on_create;
     let body = match tab.load {
         MultiplanLoad::Idle | MultiplanLoad::Failed => div(),
         MultiplanLoad::Loading => div().child(muted_text(copy::MULTIPLAN_LOADING)),
@@ -236,8 +313,11 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                         move |event, window, cx| on_guide(event, window, cx),
                     )),
             )
+            .children(tab.is_empty().then(|| create_form(tab, on_title, on_create)))
             .children(tab.guide_visible.then(guide))
             .children(tab.analysis().map(analysis))
+            .children(tab.analysis().map(|_| window_line(tab)))
+            .children(tab.analysis().map(|_| nearby(tab, handlers.on_add)))
             .children(tab.approval().map(|view| {
                 approval(
                     view,

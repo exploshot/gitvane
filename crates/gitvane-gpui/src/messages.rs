@@ -439,8 +439,24 @@ impl MessageCentre {
         error: &Error,
         cx: &mut Context<Self>,
     ) {
+        self.push_error_with_action(summary, error, None, cx);
+    }
+
+    pub fn push_error_with_action(
+        &mut self,
+        summary: impl Into<SharedString>,
+        error: &Error,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
         if !is_superseded(error) {
-            self.push(summary, Some(error.to_string()), cx);
+            self.push_severity(
+                MessageSeverity::Error,
+                summary,
+                Some(error.to_string()),
+                action,
+                cx,
+            );
         }
     }
 

@@ -80,6 +80,8 @@ pub fn stash_tooltip(message: &str, branch: &str) -> String {
 pub const STASH_EMPTY: &str = "There are no stashes";
 
 pub const SUBMODULE_INSPECT: &str = "Inspect";
+pub const SUBMODULE_RETRY: &str = "Retry";
+pub const SUBMODULE_RETRY_UNAVAILABLE: &str = "The repository closed before the retry could run";
 pub const SUBMODULE_INIT: &str = "Init";
 pub const SUBMODULE_SYNC_URL: &str = "Sync URL";
 pub const SUBMODULE_UPDATE: &str = "Update";
@@ -291,6 +293,16 @@ pub fn health_stale_after(days: u32) -> String {
 
 pub fn health_eligible(count: usize) -> String {
     format!("{count} eligible")
+}
+
+pub const HEALTH_NOTHING_TO_CLEAN: &str = "Nothing to clean up";
+pub const HEALTH_NOTHING_TO_CLEAN_HINT: &str =
+    "Protected and checked out branches remain visible below.";
+pub const HEALTH_BLOCKER_LEASE: &str = "repository mutation lease held by another operation";
+pub const HEALTH_BLOCKER_LOCKED: &str = "worktree locked by an agent";
+
+pub fn health_skipped_busy(name: &str, blocker: &str) -> String {
+    format!("Skipped {name}: {blocker}")
 }
 
 pub fn health_selected(count: usize) -> String {

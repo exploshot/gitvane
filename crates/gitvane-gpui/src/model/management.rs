@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use gpui::{Pixels, Point};
+use shared_errors::Error;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchDeleteRequest, BranchHealthReason, BranchHealthRow, BranchHygieneEntry,
@@ -360,13 +361,19 @@ pub struct ManagementPlan {
 #[derive(Debug, Clone)]
 pub struct ManagementBatch {
     pub operations: Vec<MutationOperation>,
+    pub skip_labels: Vec<String>,
     pub job: &'static str,
     pub failure: &'static str,
 }
 
 impl From<ManagementPlan> for ManagementBatch {
     fn from(plan: ManagementPlan) -> Self {
-        Self { operations: vec![plan.operation], job: plan.job, failure: plan.failure }
+        Self {
+            operations: vec![plan.operation],
+            skip_labels: Vec::new(),
+            job: plan.job,
+            failure: plan.failure,
+        }
     }
 }
 
@@ -803,15 +810,18 @@ impl ManagementModel {
 
     fn selected_removal_batch(&self) -> Result<ManagementBatch, ManagementRefusal> {
         let report = self.hygiene.as_ref().ok_or(ManagementRefusal::NoRemovableSelection)?;
-        let operations = self
+        let (skip_labels, operations): (Vec<_>, Vec<_>) = self
             .selected_entries(report)
-            .filter_map(|entry| removal_operation(report, entry))
-            .collect::<Vec<_>>();
+            .filter_map(|entry| {
+                Some((entry.branch_name.clone(), removal_operation(report, entry)?))
+            })
+            .unzip();
         if operations.is_empty() {
             return Err(ManagementRefusal::NoRemovableSelection);
         }
         Ok(ManagementBatch {
             operations,
+            skip_labels,
             job: copy::JOB_REMOVING_BRANCH,
             failure: copy::BRANCH_REMOVE_FAILED,
         })
@@ -1534,11 +1544,16 @@ impl ManagementModel {
         let selected = self.health.selected.len();
         ManagementRow {
             label: copy::HEALTH_CONTROLS.to_owned(),
-            detail: join([
-                copy::health_stale_after(self.health.stale_days),
-                copy::health_eligible(eligible),
-                copy::health_selected(selected),
-            ]),
+            detail: join(
+                [
+                    copy::health_stale_after(self.health.stale_days),
+                    copy::health_eligible(eligible),
+                    copy::health_selected(selected),
+                ]
+                .into_iter()
+                .chain((eligible == 0).then(|| copy::HEALTH_NOTHING_TO_CLEAN.to_owned()))
+                .chain((eligible == 0).then(|| copy::HEALTH_NOTHING_TO_CLEAN_HINT.to_owned())),
+            ),
             actions: [
                 Some((
                     ManagementAction::Open(ManagementTab::BranchHealth),
@@ -1639,6 +1654,15 @@ fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {
 
 pub fn stash_label(stash: &StashEntry) -> String {
     copy::stash_label(stash.index, &stash.message)
+}
+
+pub fn branch_busy_blocker(error: &Error) -> Option<String> {
+    match error {
+        Error::WorktreeOccupiedByAgent { .. } => Some(error.to_string()),
+        Error::RepositoryLeaseBusy => Some(copy::HEALTH_BLOCKER_LEASE.to_owned()),
+        Error::WorktreeLockedByAgent { .. } => Some(copy::HEALTH_BLOCKER_LOCKED.to_owned()),
+        _ => None,
+    }
 }
 
 fn join(parts: impl IntoIterator<Item = String>) -> String {

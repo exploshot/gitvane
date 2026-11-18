@@ -16,7 +16,7 @@ use crate::atoms::{ActionHandler, edited_text, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
 use crate::jobs::track;
-use crate::messages::MessageSeverity;
+use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
     OperationAction, OperationContext, OperationKind, OperationOutcome, OperationPlan,
@@ -434,10 +434,21 @@ impl RepositoryView {
         error: &Error,
         cx: &mut Context<Self>,
     ) {
+        self.report_operation_error_with_action(summary, error, None, cx);
+    }
+
+    pub(super) fn report_operation_error_with_action(
+        &mut self,
+        summary: &'static str,
+        error: &Error,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(reason) = mutation_unavailable_reason(error) {
             self.mark_unavailable(reason, cx);
         }
-        self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+        self.messages
+            .update(cx, |messages, cx| messages.push_error_with_action(summary, error, action, cx));
         cx.notify();
     }
 

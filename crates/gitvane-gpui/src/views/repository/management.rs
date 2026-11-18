@@ -10,11 +10,11 @@ use workspace_runtime::mutations::MutationResult;
 use super::{LEASES_MESSAGE_GROUP, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
 use crate::copy;
-use crate::messages::{MessageKind, MessageSeverity};
+use crate::messages::{MessageKind, MessageSeverity, ToastAction};
 use crate::model::{
     BRANCH_INPUT, BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementTab, RepositorySettingsTab, RepositorySubview, SubtreeMode,
+    ManagementTab, RepositorySettingsTab, RepositorySubview, SubtreeMode, branch_busy_blocker,
 };
 use crate::organisms::{
     BranchDeleteForm, ManagementForm, ManagementHandler, branch_delete_form, health_base_picker,
@@ -121,14 +121,7 @@ impl RepositoryView {
             }
             ManagementAction::InspectSubmodule(index) => {
                 if let Some(path) = self.management.submodule_path(index) {
-                    let reading = self.runtime.inspect_submodule(self.path.clone(), path);
-                    self.spawn_management_read(
-                        copy::JOB_INSPECTING_SUBMODULE,
-                        copy::SUBMODULE_INSPECT_FAILED,
-                        reading,
-                        ManagementModel::set_inspection,
-                        cx,
-                    );
+                    self.inspect_submodule(path, cx);
                 }
             }
             ManagementAction::InitSubmodule(_)
@@ -365,6 +358,39 @@ impl RepositoryView {
         });
     }
 
+    fn inspect_submodule(&mut self, path: String, cx: &mut Context<Self>) {
+        let reading = self.runtime.inspect_submodule(self.path.clone(), path.clone());
+        let view = cx.entity().downgrade();
+        let messages = self.messages.clone();
+        self.spawn_tracked(
+            copy::JOB_INSPECTING_SUBMODULE,
+            reading,
+            cx,
+            move |this, outcome, cx| match outcome {
+                Ok(inspection) => this.management.set_inspection(inspection),
+                Err(error) => {
+                    let retry = ToastAction::new(copy::SUBMODULE_RETRY, move |_, cx| {
+                        let path = path.clone();
+                        if view.update(cx, |view, cx| view.inspect_submodule(path, cx)).is_err() {
+                            let messages = messages.clone();
+                            cx.defer(move |cx| {
+                                messages.update(cx, |messages, cx| {
+                                    messages.push(copy::SUBMODULE_RETRY_UNAVAILABLE, None, cx)
+                                })
+                            });
+                        }
+                    });
+                    this.report_operation_error_with_action(
+                        copy::SUBMODULE_INSPECT_FAILED,
+                        &error,
+                        Some(retry),
+                        cx,
+                    );
+                }
+            },
+        );
+    }
+
     fn load_consequence(&mut self, request: ConsequenceRequest, cx: &mut Context<Self>) {
         let ConsequenceRequest { operation, worktree_path, generation } = request;
         let reading = self.runtime.preview_destructive(self.path.clone(), operation);
@@ -442,7 +468,7 @@ impl RepositoryView {
     }
 
     fn spawn_management_batch(&mut self, batch: ManagementBatch, cx: &mut Context<Self>) {
-        let ManagementBatch { operations, job, failure } = batch;
+        let ManagementBatch { operations, skip_labels, job, failure } = batch;
         self.release_shown_stash(&operations);
         let working = self.runtime.mutate_each(self.path.clone(), operations);
         self.ref_mutations += 1;
@@ -453,9 +479,26 @@ impl RepositoryView {
                 Err(error) => vec![Err(error)],
             };
             let mut failed = false;
-            for error in results.iter().filter_map(|result| result.as_ref().err()) {
-                failed = true;
-                view.report_operation_error(failure, error, cx);
+            for (index, error) in results
+                .iter()
+                .enumerate()
+                .filter_map(|(i, result)| result.as_ref().err().map(|e| (i, e)))
+            {
+                match skip_labels.get(index).zip(branch_busy_blocker(error)) {
+                    Some((name, blocker)) => view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Warning,
+                            copy::health_skipped_busy(name, &blocker),
+                            None,
+                            None,
+                            cx,
+                        )
+                    }),
+                    None => {
+                        failed = true;
+                        view.report_operation_error(failure, error, cx);
+                    }
+                }
             }
             if !failed {
                 let attention =

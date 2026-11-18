@@ -10,7 +10,7 @@ pub const WHEEL_ZOOM_STEP_PX: f32 = 80.0;
 pub const MINIMAP_WIDTH_PX: f32 = 200.0;
 pub const MINIMAP_HEIGHT_PX: f32 = 140.0;
 pub const MINIMAP_MARGIN_PX: f32 = 16.0;
-pub const MINIMAP_MIN_MARK_PX: f32 = 1.0;
+pub const MINIMAP_MIN_MARK_PX: f32 = 3.0;
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
 
 const HALF: f32 = 0.5;
@@ -223,6 +223,36 @@ fn edge_endpoints(from: &Rect, to: &Rect) -> Option<(Point2, Point2)> {
     let start = exit(from);
     let end = exit(to);
     Some(((ax + dx * start, ay + dy * start), (bx - dx * end, by - dy * end)))
+}
+
+pub fn merged_segments(segments: Vec<(Point2, Point2)>) -> Vec<(Point2, Point2)> {
+    let mut columns: HashMap<u32, Vec<(f32, f32)>> = HashMap::new();
+    let mut merged = Vec::new();
+    for (a, b) in segments {
+        if a.0 == b.0 {
+            columns.entry(a.0.to_bits()).or_default().push((a.1.min(b.1), a.1.max(b.1)));
+        } else {
+            merged.push((a, b));
+        }
+    }
+    for (bits, mut spans) in columns {
+        let x = f32::from_bits(bits);
+        spans.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let mut spans = spans.into_iter();
+        let Some(mut open) = spans.next() else {
+            continue;
+        };
+        for span in spans {
+            if span.0 <= open.1 {
+                open.1 = open.1.max(span.1);
+            } else {
+                merged.push(((x, open.0), (x, open.1)));
+                open = span;
+            }
+        }
+        merged.push(((x, open.0), (x, open.1)));
+    }
+    merged
 }
 
 pub fn edge_route(from: &Rect, to: &Rect, elbow: bool) -> Option<Vec<Point2>> {

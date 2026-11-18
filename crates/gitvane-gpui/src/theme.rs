@@ -766,6 +766,7 @@ pub const DIFF_GUTTER_WIDTH_PX: f32 = 56.0;
 pub const DIFF_GUTTER_PADDING_PX: f32 = 6.0;
 pub const DIFF_MARKER_WIDTH_PX: f32 = 20.0;
 pub const DIFF_BAR_WIDTH_PX: f32 = 2.0;
+pub const DIFF_CHAR_ADVANCE_RATIO: f32 = 0.62;
 pub const DIFF_HEADER_PADDING_X_PX: f32 = 12.0;
 pub const DIFF_WORD_CHANGE_PERCENT: u32 = 22;
 pub const DIFF_WORD_CHANGE_UNDERLINE_PX: f32 = 1.0;
@@ -991,6 +992,13 @@ pub const CANVAS_CARD_PADDING_PX: f32 = 8.0;
 pub const CANVAS_CARD_GAP_PX: f32 = 4.0;
 pub const CANVAS_CARD_RADIUS_PX: f32 = RADIUS_MD_PX;
 pub const CANVAS_TITLE_MAX_LINES: usize = 2;
+pub const CANVAS_SKELETON_MARGIN_PX: f32 = 32.0;
+pub const CANVAS_SKELETON_CARD_WIDTH_PX: f32 = 240.0;
+pub const CANVAS_SKELETON_CARD_HEIGHT_PX: f32 = 72.0;
+pub const CANVAS_SKELETON_CARDS: [(f32, f32); 4] =
+    [(0.0, 0.0), (56.0, 96.0), (56.0, 192.0), (112.0, 288.0)];
+pub const CANVAS_SKELETON_TRUNKS: [(f32, f32, f32); 2] =
+    [(28.0, 72.0, 156.0), (84.0, 168.0, 156.0)];
 pub const CANVAS_PROGRESS_HEIGHT_PX: f32 = 3.0;
 pub const CANVAS_LABEL_TEXT_PX: f32 = 10.0;
 pub const CANVAS_LABEL_PADDING_X_PX: f32 = 4.0;

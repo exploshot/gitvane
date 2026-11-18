@@ -814,14 +814,15 @@ fn stats_reason_of(file: &ProviderChangedFile) -> Option<SharedString> {
 }
 
 fn overlapping_lines(file: &DiffFile, range: Option<(u32, u32)>) -> Vec<DiffLine> {
+    let overlaps = |hunk: &shared_types::DiffHunk| {
+        range.is_none_or(|(start, end)| {
+            hunk.new_start <= end && start < hunk.new_start.saturating_add(hunk.new_lines.max(1))
+        })
+    };
+    let any_overlap = file.hunks.iter().any(overlaps);
     file.hunks
         .iter()
-        .filter(|hunk| {
-            range.is_none_or(|(start, end)| {
-                hunk.new_start <= end
-                    && start < hunk.new_start.saturating_add(hunk.new_lines.max(1))
-            })
-        })
+        .filter(|hunk| !any_overlap || overlaps(hunk))
         .flat_map(|hunk| hunk.lines.iter().cloned())
         .collect()
 }

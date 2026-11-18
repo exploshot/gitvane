@@ -1266,10 +1266,9 @@ impl AppShell {
     fn show_page(&mut self, cx: &mut Context<Self>) {
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.focus_agents = self.navigation.page() == ShellPage::Agents;
-        if self.focus_agents
-            && let Some(agents) = &self.agents
-        {
-            agents.update(cx, |view, cx| view.reload(cx));
+        if let Some(agents) = &self.agents {
+            let shown = self.focus_agents;
+            agents.update(cx, |view, cx| view.set_shown(shown, cx));
         }
         cx.notify();
     }

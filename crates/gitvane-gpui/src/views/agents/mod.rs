@@ -50,6 +50,7 @@ pub struct AgentsView {
     runs: AgentRunsModel,
     console_scroll: ScrollHandle,
     repository: Option<PathBuf>,
+    shown: bool,
     poll_in_flight: bool,
     reload: ReloadState,
     epoch: u64,
@@ -79,6 +80,7 @@ impl AgentsView {
             runs,
             console_scroll: ScrollHandle::new(),
             repository: None,
+            shown: false,
             poll_in_flight: false,
             reload: ReloadState::default(),
             epoch: 0,
@@ -110,7 +112,9 @@ impl AgentsView {
             self.reload = ReloadState::default();
             self.runs.reset();
             self.runs.set_unavailable(self.repository.is_none());
-            self.reload_runs(cx);
+            if self.shown {
+                self.reload_runs(cx);
+            }
         }
         cx.notify();
     }
@@ -288,7 +292,8 @@ impl AgentsView {
         let Some(key) = self.repository_key() else {
             return;
         };
-        if self.runs.mode() != AgentsMode::Runs
+        if !self.shown
+            || self.runs.mode() != AgentsMode::Runs
             || self.poll_in_flight
             || !self.reload.due(Instant::now())
         {
@@ -440,7 +445,18 @@ impl AgentsView {
         cx.notify();
     }
 
-    pub fn reload(&mut self, cx: &mut Context<Self>) {
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.shown = shown;
+        if !shown {
+            return;
+        }
+        self.reload(cx);
+        if self.runs.mode() == AgentsMode::Runs && !self.runs.loaded() {
+            self.reload_runs(cx);
+        }
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
         if self.model.pending() {
             return;
         }

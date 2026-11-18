@@ -181,3 +181,30 @@ pub fn flow_headline(steps: usize, max_parallel: u32) -> String {
 pub fn flow_edge(outcome: &str, target: &str) -> String {
     format!("{}{FLOW_EDGE_ARROW}{target}", flow_outcome_label(outcome))
 }
+pub const FLOW_PALETTE_TITLE: &str = "Add step";
+pub const FLOW_SAVE_DRAFT: &str = "Save draft";
+pub const FLOW_SAVE_VERSION: &str = "Save version";
+pub const FLOW_VALIDATE: &str = "Validate";
+pub const FLOW_DISCARD: &str = "Discard";
+pub const FLOW_UNSAVED: &str = "Unsaved changes";
+pub const FLOW_VALID: &str = "Valid";
+pub const FLOW_DELETE_STEP: &str = "Delete step";
+pub const FLOW_INSPECTOR_LABEL: &str = "Step label";
+pub const FLOW_INSPECTOR_LABEL_PLACEHOLDER: &str = "Name this step";
+pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";
+pub const FLOW_INSPECTOR_ROLE_PLACEHOLDER: &str = "Describe the agent role";
+pub const FLOW_INSPECTOR_PROVIDER: &str = "Provider";
+pub const FLOW_INSPECTOR_PROVIDER_NONE: &str = "Not set";
+pub const FLOW_INSPECTOR_PROVIDER_CHANGE: &str = "Change";
+pub const FLOW_INSPECTOR_EDGES_TITLE: &str = "Connections";
+pub const FLOW_INSPECTOR_EDGES_EMPTY: &str = "Drag from an outcome port to connect a step.";
+pub const FLOW_INSPECTOR_DISCONNECT: &str = "Disconnect";
+pub const FLOW_INSPECTOR_LIMITS_TITLE: &str = "Limits";
+pub const FLOW_EDIT_GROUP: &str = "flows-edit";
+pub const FLOW_EDIT_REJECTED: &str = "Flow edit rejected";
+pub const FLOW_VALIDATE_REJECTED: &str = "Flow is not valid";
+pub const FLOW_SAVE_DRAFT_FAILED: &str = "Draft could not be saved";
+pub const FLOW_SAVE_VERSION_FAILED: &str = "Version could not be saved";
+pub const FLOW_SAVE_GROUP: &str = "flows-save";
+pub const JOB_SAVING_DRAFT: &str = "Saving flow draft";
+pub const JOB_SAVING_VERSION: &str = "Saving flow version";

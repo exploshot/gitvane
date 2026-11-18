@@ -25,6 +25,7 @@ mod engine;
 mod feedback;
 mod file_tree;
 mod flow_canvas;
+mod flow_edits;
 mod flow_library;
 mod flow_panes;
 mod flow_runs;
@@ -175,7 +176,10 @@ pub use edge_router::{CORNER_RADIUS_PX, place_labels, rounded_polyline};
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
-pub use flow_canvas::{FlowCanvasSession, flow_scene, step_node};
+pub use flow_canvas::{
+    DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, port_rect, step_node,
+};
+pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label, flow_state_name,
     flow_version_label,

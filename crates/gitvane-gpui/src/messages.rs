@@ -58,6 +58,7 @@ pub enum MessageKind {
     PullRequestNotice,
     PreviewUnavailable,
     FlowLibraryFailed,
+    FlowEditRejected,
     CompareRevisionTooLong,
 }
 
@@ -82,6 +83,7 @@ impl MessageKind {
             | Self::PullRequestNotice
             | Self::PreviewUnavailable
             | Self::FlowLibraryFailed
+            | Self::FlowEditRejected
             | Self::CompareRevisionTooLong => copy::MESSAGE_SOURCE_OPERATION,
             Self::ProfileWriterRefreshFailed
             | Self::ProfileWriterTransition

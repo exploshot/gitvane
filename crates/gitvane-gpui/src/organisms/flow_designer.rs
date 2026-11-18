@@ -6,13 +6,13 @@ use gpui::{AnyElement, Div, FocusHandle, div, rgb};
 use crate::atoms::BadgeTone;
 use crate::element_ids::FLOW_DESIGNER_SELECTOR;
 use crate::model::{
-    CULL_MARGIN_PX, CanvasBounds, FlowCanvasSession, FlowLibraryModel, RunFilter, node_state_label,
-    node_state_tone, step_cards, visible_indices,
+    CULL_MARGIN_PX, CanvasBounds, FlowCanvasSession, FlowLibraryModel, RunFilter, flow_ports,
+    node_state_label, node_state_tone, port_rect, step_cards, visible_indices,
 };
-use crate::molecules::{FlowNodeCard, flow_node_card};
-use crate::organisms::{CanvasHandler, canvas_frame, canvas_layers};
+use crate::molecules::{FlowNodeCard, FlowPortChip, flow_node_card, flow_port_chip};
+use crate::organisms::{CanvasHandler, canvas_frame, canvas_layers, wire_layer};
 use crate::theme;
-use shared_types::flow::FlowRecord;
+use shared_types::flow::FlowDefinition;
 
 pub struct FlowDesigner<'a> {
     pub session: &'a FlowCanvasSession,
@@ -23,11 +23,11 @@ pub struct FlowDesigner<'a> {
 
 pub fn flow_designer(
     props: &FlowDesigner<'_>,
-    record: &FlowRecord,
+    definition: &FlowDefinition,
     model: &FlowLibraryModel,
 ) -> Div {
     let scene = props.session.scene();
-    let steps = step_cards(record);
+    let steps = step_cards(definition);
     let viewport = props.session.viewport();
     let states: HashMap<&str, (BadgeTone, &'static str)> = model
         .runs()
@@ -56,7 +56,31 @@ pub fn flow_designer(
             )
         })
         .collect();
-    let body = canvas_layers(viewport, scene, true, cards, props.bounds, props.on_canvas);
+    let ports: Vec<AnyElement> = flow_ports(definition, scene)
+        .iter()
+        .filter_map(|port| {
+            let node = definition.nodes.get(port.slot)?;
+            let rect = port_rect(viewport, port);
+            Some(
+                flow_port_chip(&FlowPortChip {
+                    node: &node.id,
+                    port,
+                    rect,
+                    armed: props.session.wire_origin() == Some((port.slot, port.outcome)),
+                })
+                .into_any_element(),
+            )
+        })
+        .collect();
+    let body = canvas_layers(
+        viewport,
+        scene,
+        true,
+        cards.into_iter().chain(ports).collect(),
+        props.bounds,
+        props.on_canvas,
+    )
+    .children(props.session.wire_preview().map(|wire| wire_layer(wire, props.bounds)));
     div()
         .debug_selector(|| FLOW_DESIGNER_SELECTOR.to_owned())
         .flex()

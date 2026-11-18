@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use shared_errors::{Error, FlowRejection};
-use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage, FlowRecord};
 use store::SqlStore;
 use tokio::runtime::Handle;
 use workspace_runtime::{flow_library, flow_service};
@@ -61,7 +61,20 @@ impl FlowBackend {
 
     pub fn record(&self, id: String) -> RuntimeFuture<FlowRecord> {
         let store = Arc::clone(&self.store);
-        run_on(&self.handle, async move { store.get_flow(id).await })
+        run_on(&self.handle, async move { flow_library::get(&store, id).await })
+    }
+
+    pub fn save_draft(&self, definition: FlowDefinition) -> RuntimeFuture<FlowRecord> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move { flow_library::save_draft(&store, definition).await })
+    }
+
+    pub fn save_version(&self, id: String) -> RuntimeFuture<FlowRecord> {
+        let store = Arc::clone(&self.store);
+        run_on(&self.handle, async move {
+            flow_library::save_version(&store, id.clone()).await?;
+            flow_library::get(&store, id).await
+        })
     }
 
     pub fn create(&self, name: String) -> RuntimeFuture<FlowListing> {

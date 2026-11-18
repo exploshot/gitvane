@@ -8,7 +8,11 @@ use crate::atoms::{
     heading, icon_button, muted_text,
 };
 use crate::copy;
-use crate::element_ids::{FLOW_MORE_ID, FLOW_RUN_ID, FLOW_SELECTED_SELECTOR, flow_action_id};
+use crate::element_ids::{
+    FLOW_DISCARD_ID, FLOW_MORE_ID, FLOW_RUN_ID, FLOW_SAVE_DRAFT_ID, FLOW_SAVE_VERSION_ID,
+    FLOW_SELECTED_SELECTOR, FLOW_UNSAVED_SELECTOR, FLOW_VALID_SELECTOR, FLOW_VALIDATE_ID,
+    flow_action_id,
+};
 use crate::model::{FlowAction, FlowLibraryModel, flow_state_name, flow_version_label};
 use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
 use crate::theme;
@@ -58,12 +62,13 @@ pub fn flow_header(
 ) -> Div {
     let run_enabled = model.record().is_some_and(|record| !record.versions.is_empty());
     let tone = if summary.archived { BadgeTone::Neutral } else { BadgeTone::Success };
-    let description = model.record().map(|record| {
+    let description = model.working().map(|definition| {
         muted_text(copy::flow_headline(
-            record.draft.nodes.len(),
-            record.draft.limits.max_parallel_agents,
+            definition.nodes.len(),
+            definition.limits.max_parallel_agents,
         ))
     });
+    let edit_enabled = model.record().is_some() && !model.pending();
     div()
         .debug_selector(|| FLOW_SELECTED_SELECTOR.to_owned())
         .flex()
@@ -92,7 +97,17 @@ pub fn flow_header(
                         .child(badge(
                             flow_version_label(summary.latest_version),
                             BadgeTone::Neutral,
-                        )),
+                        ))
+                        .children(model.dirty().then(|| {
+                            div()
+                                .debug_selector(|| FLOW_UNSAVED_SELECTOR.to_owned())
+                                .child(badge(copy::FLOW_UNSAVED, BadgeTone::Warning))
+                        }))
+                        .children(model.validated().then(|| {
+                            div()
+                                .debug_selector(|| FLOW_VALID_SELECTOR.to_owned())
+                                .child(badge(copy::FLOW_VALID, BadgeTone::Success))
+                        })),
                 )
                 .children(description),
         )
@@ -102,6 +117,34 @@ pub fn flow_header(
                 .flex_none()
                 .items_center()
                 .gap(px(theme::FLOW_HEADER_GAP_PX))
+                .child(button(
+                    ButtonKind::Secondary,
+                    FLOW_DISCARD_ID,
+                    copy::FLOW_DISCARD,
+                    edit_enabled && model.dirty(),
+                    action_click(on_action, FlowAction::Discard),
+                ))
+                .child(button(
+                    ButtonKind::Secondary,
+                    FLOW_VALIDATE_ID,
+                    copy::FLOW_VALIDATE,
+                    edit_enabled,
+                    action_click(on_action, FlowAction::Validate),
+                ))
+                .child(button(
+                    ButtonKind::Secondary,
+                    FLOW_SAVE_DRAFT_ID,
+                    copy::FLOW_SAVE_DRAFT,
+                    model.can_save_draft(),
+                    action_click(on_action, FlowAction::SaveDraft),
+                ))
+                .child(button(
+                    ButtonKind::Secondary,
+                    FLOW_SAVE_VERSION_ID,
+                    copy::FLOW_SAVE_VERSION,
+                    model.can_save_version(),
+                    action_click(on_action, FlowAction::SaveVersion),
+                ))
                 .child(button(
                     ButtonKind::Primary,
                     FLOW_RUN_ID,

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use shared_errors::{Error, Result};
 use shared_types::flow::{FlowDefinition, FlowNode, FlowNodeType, FlowPackage, FlowRecord};
 
+use super::flow_edits::flow_kind_label;
 use crate::copy;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,8 +154,7 @@ pub struct FlowDetailRow {
     pub value: String,
 }
 
-pub fn flow_detail_rows(record: &FlowRecord) -> Vec<FlowDetailRow> {
-    let definition = &record.draft;
+pub fn flow_detail_rows(record: &FlowRecord, definition: &FlowDefinition) -> Vec<FlowDetailRow> {
     let entry = definition.nodes.iter().find(|node| node.kind == FlowNodeType::PackageReceived);
     let mut rows = vec![
         FlowDetailRow {
@@ -201,20 +201,6 @@ pub struct StepCard {
     pub condition: Option<String>,
 }
 
-fn flow_kind_label(kind: FlowNodeType) -> &'static str {
-    match kind {
-        FlowNodeType::PackageReceived => copy::FLOW_KIND_PACKAGE_RECEIVED,
-        FlowNodeType::AgentsPlan => copy::FLOW_KIND_PLAN,
-        FlowNodeType::AgentsRun => copy::FLOW_KIND_RUN,
-        FlowNodeType::AgentsReview => copy::FLOW_KIND_REVIEW,
-        FlowNodeType::ControlRetry => copy::FLOW_KIND_RETRY,
-        FlowNodeType::ControlAttention => copy::FLOW_KIND_ATTENTION,
-        FlowNodeType::DeliveryHarvest => copy::FLOW_KIND_HARVEST,
-        FlowNodeType::DeliveryIntegrate => copy::FLOW_KIND_INTEGRATE,
-        FlowNodeType::DeliveryCleanup => copy::FLOW_KIND_CLEANUP,
-    }
-}
-
 fn condition(definition: &FlowDefinition, node: &FlowNode) -> Option<String> {
     let edges: Vec<String> = definition
         .edges
@@ -232,8 +218,7 @@ fn condition(definition: &FlowDefinition, node: &FlowNode) -> Option<String> {
     (!edges.is_empty()).then(|| edges.join(copy::FLOW_LIST_SEPARATOR))
 }
 
-pub fn step_cards(record: &FlowRecord) -> Vec<StepCard> {
-    let definition = &record.draft;
+pub fn step_cards(definition: &FlowDefinition) -> Vec<StepCard> {
     definition
         .nodes
         .iter()

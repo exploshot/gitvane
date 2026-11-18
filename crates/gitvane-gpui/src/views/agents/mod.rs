@@ -23,8 +23,8 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CanvasBounds, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab,
-    Rect, RepositoryChoice, RunDraft, SplitSide, step_node,
+    CanvasBounds, DragOutcome, FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel,
+    FlowListing, FlowTab, Rect, RepositoryChoice, RunDraft, SplitSide, step_node,
 };
 use crate::organisms::{
     CanvasAction, CanvasHandler, FlowDesigner, flow_rail, flow_run_dialog, flow_side_panel,
@@ -32,6 +32,7 @@ use crate::organisms::{
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
+use shared_types::flow::FlowRecord;
 
 pub struct AgentsView {
     backend: FlowBackend,
@@ -212,6 +213,98 @@ impl AgentsView {
         .detach();
     }
 
+    fn report_edit(&self, result: shared_errors::Result<()>, cx: &mut Context<Self>) {
+        if let Err(error) = result {
+            report_to(
+                &self.messages,
+                copy::FLOW_EDIT_GROUP,
+                MessageKind::FlowEditRejected,
+                None,
+                copy::FLOW_EDIT_REJECTED,
+                error.to_string(),
+                cx,
+            );
+        }
+    }
+
+    fn validate(&mut self, cx: &mut Context<Self>) {
+        match self.model.validate() {
+            Ok(()) => self
+                .messages
+                .update(cx, |messages, cx| messages.dismiss_group(copy::FLOW_EDIT_GROUP, cx)),
+            Err(error) => report_to(
+                &self.messages,
+                copy::FLOW_EDIT_GROUP,
+                MessageKind::FlowEditRejected,
+                None,
+                copy::FLOW_VALIDATE_REJECTED,
+                error.to_string(),
+                cx,
+            ),
+        }
+    }
+
+    fn persist(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        work: RuntimeFuture<FlowRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        self.model.set_pending(true);
+        cx.notify();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, label, work, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.model.set_pending(false);
+                match outcome {
+                    Ok(record) => {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(copy::FLOW_SAVE_GROUP, cx)
+                        });
+                        view.model.set_record(record);
+                        view.reload(cx);
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        copy::FLOW_SAVE_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        failure,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn save_draft(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_save_draft() {
+            return;
+        }
+        if let Some(definition) = self.model.draft_request() {
+            let work = self.backend.save_draft(definition);
+            self.persist(copy::JOB_SAVING_DRAFT, copy::FLOW_SAVE_DRAFT_FAILED, work, cx);
+        }
+    }
+
+    fn save_version(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_save_version() {
+            return;
+        }
+        if let Some(id) = self.model.selected_id().map(str::to_owned) {
+            let work = self.backend.save_version(id);
+            self.persist(copy::JOB_SAVING_VERSION, copy::FLOW_SAVE_VERSION_FAILED, work, cx);
+        }
+    }
+
     fn start_run(&mut self, cx: &mut Context<Self>) {
         if !self.model.can_start() {
             return;
@@ -370,6 +463,31 @@ impl AgentsView {
                 self.open_flow(id, cx);
             }
             FlowAction::SelectStep(id) => self.model.select_step(id),
+            FlowAction::AddNode(kind) => {
+                let centre = self.canvas.viewport().to_world(self.canvas_centre());
+                let result = self.model.add_node(kind, centre);
+                self.report_edit(result, cx);
+            }
+            FlowAction::DeleteSelected => {
+                let result = self.model.delete_selected();
+                self.report_edit(result, cx);
+            }
+            FlowAction::SaveDraft => self.save_draft(cx),
+            FlowAction::SaveVersion => self.save_version(cx),
+            FlowAction::Validate => self.validate(cx),
+            FlowAction::Discard => self.model.discard(),
+            FlowAction::CycleProvider => {
+                let result = self.model.cycle_provider();
+                self.report_edit(result, cx);
+            }
+            FlowAction::Adjust { stepper, increase } => {
+                let result = self.model.adjust(stepper, increase);
+                self.report_edit(result, cx);
+            }
+            FlowAction::Disconnect { from, outcome } => {
+                let result = self.model.disconnect(&from, &outcome);
+                self.report_edit(result, cx);
+            }
             FlowAction::ShowRun(id) => self.model.show_run(&id),
             FlowAction::ToggleInspector => self.model.panes_mut().toggle_inspector(),
             FlowAction::ToggleMore => self.model.toggle_more(),
@@ -412,24 +530,46 @@ impl AgentsView {
         cx.notify();
     }
 
+    fn canvas_centre(&self) -> (f32, f32) {
+        let area = self.canvas_bounds.get();
+        (area.width / 2.0, area.height / 2.0)
+    }
+
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
-        let Some(record) = self.model.record() else {
+        let Some(nodes) = self.model.working().map(|definition| definition.nodes.clone()) else {
             return;
         };
-        let nodes = &record.draft.nodes;
         let current = self.model.step().and_then(|id| nodes.iter().position(|node| node.id == id));
         let mut picked = None;
+        let mut edit = Ok(());
         match action {
             CanvasAction::Wheel { delta_y, .. } => self.canvas.wheel(delta_y),
-            CanvasAction::DragBegin(point) => self.canvas.begin_drag(point),
+            CanvasAction::DragBegin(point) => {
+                self.model.focus(None);
+                self.canvas.begin_drag(point);
+            }
             CanvasAction::DragMove(point) => self.canvas.drag_to(point),
-            CanvasAction::DragEnd => picked = self.canvas.end_drag(),
+            CanvasAction::DragEnd => match self.canvas.end_drag() {
+                DragOutcome::Idle => {}
+                DragOutcome::Selected(slot) => picked = Some(slot),
+                DragOutcome::Moved { slot, position } => {
+                    edit = self.model.move_node(slot, position)
+                }
+                DragOutcome::Connected { from, outcome, to } => {
+                    edit = self.model.connect(from, outcome, to)
+                }
+            },
             CanvasAction::Jump(world) => self.canvas.jump_to(world),
             CanvasAction::Fit => self.canvas.fit(),
             CanvasAction::Step(delta) => {
                 picked = step_node(nodes.len(), current, delta);
                 if let Some(index) = picked {
                     self.canvas.reveal(index);
+                }
+            }
+            CanvasAction::Delete => {
+                if self.model.focused().is_none() {
+                    edit = self.model.delete_selected();
                 }
             }
             CanvasAction::Pinch { .. }
@@ -439,11 +579,20 @@ impl AgentsView {
             | CanvasAction::ToggleFold(_)
             | CanvasAction::ToggleHunk(_) => {}
         }
+        self.report_edit(edit, cx);
         let step = picked.and_then(|index| nodes.get(index)).map(|node| node.id.clone());
         if let Some(id) = step {
             self.model.select_step(id);
         }
         cx.notify();
+    }
+
+    fn set_text(&mut self, field: FlowField, text: String, cx: &mut Context<Self>) {
+        self.model.set_text(field, text);
+        if matches!(field, FlowField::NodeLabel | FlowField::NodeRole) {
+            let result = self.model.commit_text(field);
+            self.report_edit(result, cx);
+        }
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -458,7 +607,7 @@ impl AgentsView {
                 Ok(())
             };
             match admitted {
-                Ok(()) => self.model.set_text(field, text),
+                Ok(()) => self.set_text(field, text, cx),
                 Err(error) => report_to(
                     &self.messages,
                     copy::FLOWS_ACTION_GROUP,
@@ -473,7 +622,7 @@ impl AgentsView {
             return;
         }
         match field_key(self.model.text(field), &event.keystroke, multiline) {
-            FieldKey::Edit(text) => self.model.set_text(field, text),
+            FieldKey::Edit(text) => self.set_text(field, text, cx),
             FieldKey::Submit if field == FlowField::NewName => self.submit(cx),
             FieldKey::Leave if self.model.run().is_open() => self.model.close_run(),
             FieldKey::Leave if self.model.creating() => self.model.close_new(),
@@ -520,9 +669,9 @@ impl AgentsView {
 
 impl Render for AgentsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(record) = self.model.record() {
+        if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
             let area = self.canvas_bounds.get();
-            self.canvas.settle(&record.summary.id, (area.width, area.height), &record.draft);
+            self.canvas.settle(&record.summary.id, (area.width, area.height), definition);
         }
         let canvas_entity = cx.entity();
         let on_canvas: CanvasHandler = Rc::new(move |action, cx: &mut App| {

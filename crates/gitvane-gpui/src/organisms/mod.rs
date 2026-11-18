@@ -18,6 +18,8 @@ mod feedback_dialog;
 mod flow_designer;
 mod flow_forms;
 mod flow_header;
+mod flow_inspector;
+mod flow_palette;
 mod flow_rail;
 mod flow_run_dialog;
 mod flow_runs;
@@ -101,6 +103,8 @@ pub use discard_confirmation::{
 };
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_designer::{FlowDesigner, flow_designer};
+pub use flow_inspector::{flow_limits_inspector, flow_step_inspector};
+pub use flow_palette::flow_palette;
 pub use flow_rail::flow_rail;
 pub use flow_run_dialog::flow_run_dialog;
 pub use flow_side_panel::flow_side_panel;
@@ -124,6 +128,7 @@ pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
 pub use multiplan_panel::PanelHandlers;
 pub use node_canvas::{
     CanvasAction, CanvasHandler, HunkSource, NodeCanvas, canvas_frame, canvas_layers, node_canvas,
+    wire_layer,
 };
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,

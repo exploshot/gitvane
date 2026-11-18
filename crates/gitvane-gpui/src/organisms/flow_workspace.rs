@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, px};
+use gpui::{AnyElement, Div, div, px};
 
 use crate::atoms::{ActionHandler, SurfaceVariant, action_click, surface};
 use crate::copy;
@@ -11,6 +11,7 @@ use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state, tab_t
 use crate::organisms::flow_designer::{FlowDesigner, flow_designer};
 use crate::organisms::flow_forms::flow_forms;
 use crate::organisms::flow_header::flow_header;
+use crate::organisms::flow_palette::flow_palette;
 use crate::organisms::flow_runs::flow_runs;
 use crate::theme;
 use shared_types::flow::FlowSummary;
@@ -42,9 +43,17 @@ fn selected_body(
 ) -> Vec<AnyElement> {
     let tab = model.runs().tab();
     let body = match tab {
-        FlowTab::Designer => {
-            model.record().map(|record| flow_designer(designer, record, model).into_any_element())
-        }
+        FlowTab::Designer => model.working().map(|definition| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap_3()
+                .child(flow_palette(true, on_action))
+                .child(flow_designer(designer, definition, model))
+                .into_any_element()
+        }),
         FlowTab::Runs => Some(flow_runs(model, now_seconds, on_action).into_any_element()),
     };
     [

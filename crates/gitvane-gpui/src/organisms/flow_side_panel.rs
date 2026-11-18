@@ -14,7 +14,7 @@ use crate::model::{
     flow_detail_rows, step_cards, step_detail_rows,
 };
 use crate::molecules::inspector_field_row;
-use crate::organisms::side_panel;
+use crate::organisms::{flow_limits_inspector, flow_step_inspector, side_panel};
 use crate::theme;
 use shared_types::flow::FlowExecution;
 
@@ -88,20 +88,34 @@ fn subject(
         }),
         FlowTab::Designer => {
             let record = model.record()?;
-            let card = model
+            let definition = model.working()?;
+            let node = model
                 .step()
-                .and_then(|id| step_cards(record).into_iter().find(|card| card.id == id));
-            let (title, body) = match card {
-                Some(card) => (
+                .and_then(|id| definition.nodes.iter().find(|candidate| candidate.id == id));
+            let (title, body) = match node {
+                Some(node) => (
                     copy::FLOW_PANEL_STEP_TITLE,
                     div()
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(section_title(SharedString::from(card.label.clone())))
-                        .child(field_rows(step_detail_rows(&card))),
+                        .child(flow_step_inspector(model, definition, node, on_action))
+                        .children(
+                            step_cards(definition)
+                                .into_iter()
+                                .find(|card| card.id == node.id)
+                                .map(|card| field_rows(step_detail_rows(&card))),
+                        ),
                 ),
-                None => (copy::FLOW_PANEL_FLOW_TITLE, field_rows(flow_detail_rows(record))),
+                None => (
+                    copy::FLOW_PANEL_FLOW_TITLE,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(field_rows(flow_detail_rows(record, definition)))
+                        .child(flow_limits_inspector(definition, on_action)),
+                ),
             };
             Some((title, body.into_any_element()))
         }

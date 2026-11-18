@@ -12,8 +12,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO, NODE_CANVAS_ANALYSE_ID,
-    NODE_CANVAS_FIT_ID, NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR,
+    KEY_BACKSPACE, KEY_DELETE, KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO,
+    NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR,
     NODE_CANVAS_STATE_SELECTOR,
 };
 use crate::model::{
@@ -44,6 +44,7 @@ pub enum CanvasAction {
     Step(isize),
     ToggleFold(usize),
     ToggleHunk(usize),
+    Delete,
 }
 
 pub type CanvasHandler = ActionHandler<CanvasAction>;
@@ -384,6 +385,10 @@ pub fn canvas_layers(
         .child(fit_control(on_action))
 }
 
+pub fn wire_layer(wire: (Point2, Point2), bounds: &CanvasBounds) -> Div {
+    div().absolute().size_full().child(edge_layer(vec![wire], Vec::new(), bounds))
+}
+
 fn card_skeleton() -> Div {
     let palette = theme::palette();
     let origin = theme::CANVAS_SKELETON_MARGIN_PX;
@@ -467,6 +472,7 @@ fn key_action(key: &str, secondary: bool, bounds: &CanvasBounds) -> Option<Canva
         (true, KEY_ZERO) => Some(CanvasAction::Fit),
         (false, KEY_RIGHT) => Some(CanvasAction::Step(1)),
         (false, KEY_LEFT) => Some(CanvasAction::Step(-1)),
+        (false, KEY_DELETE | KEY_BACKSPACE) => Some(CanvasAction::Delete),
         _ => None,
     }
 }

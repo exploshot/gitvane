@@ -1,11 +1,16 @@
 use std::path::Path;
 
 use shared_errors::{Error, FlowRejection, Result};
-use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord, FlowSummary};
+use shared_types::flow::{
+    FlowDefinition, FlowExecution, FlowNodeType, FlowPackage, FlowRecord, FlowSummary,
+};
+use workspace_runtime::{flow_edit, flows};
 
+use super::flow_edits::{self, FlowStepper};
 use super::flow_panes::{FlowPanes, FlowSection};
 use super::flow_runs::{FlowRunsModel, FlowTab, RunFilter};
 use super::flow_workspace::{FlowRunForm, RepositoryChoice, RunDraft, RunField};
+use super::node_canvas::Point2;
 use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +19,8 @@ pub enum FlowField {
     NewName,
     ImportText,
     Run(RunField),
+    NodeLabel,
+    NodeRole,
 }
 
 impl FlowField {
@@ -50,6 +57,15 @@ pub enum FlowAction {
     ToggleSection(FlowSection),
     Duplicate(String),
     SetArchived { id: String, archived: bool },
+    AddNode(FlowNodeType),
+    DeleteSelected,
+    SaveDraft,
+    SaveVersion,
+    Validate,
+    Discard,
+    CycleProvider,
+    Adjust { stepper: FlowStepper, increase: bool },
+    Disconnect { from: String, outcome: String },
 }
 
 pub struct FlowListing {
@@ -77,6 +93,10 @@ pub struct FlowLibraryModel {
     step: Option<String>,
     more_open: bool,
     repositories: Vec<RepositoryChoice>,
+    draft: Option<FlowDefinition>,
+    validated: bool,
+    node_label: String,
+    node_role: String,
 }
 
 impl FlowLibraryModel {
@@ -100,6 +120,9 @@ impl FlowLibraryModel {
         self.runs = FlowRunsModel::default();
         self.step = None;
         self.more_open = false;
+        self.draft = None;
+        self.validated = false;
+        self.sync_node_text();
     }
 
     pub fn visible(&self) -> Vec<&FlowSummary> {
@@ -174,6 +197,137 @@ impl FlowLibraryModel {
 
     pub fn select_step(&mut self, id: String) {
         self.step = if self.step.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+        self.sync_node_text();
+    }
+
+    fn sync_node_text(&mut self) {
+        let texts = self
+            .step
+            .as_deref()
+            .and_then(|id| {
+                self.working().and_then(|definition| definition.nodes.iter().find(|n| n.id == id))
+            })
+            .map(|node| (node.label.clone(), node.settings.role.clone()));
+        self.node_label.clear();
+        self.node_role.clear();
+        if let Some((label, role)) = texts {
+            self.node_label.push_str(&label);
+            if let Some(role) = role {
+                self.node_role.push_str(&role);
+            }
+        }
+    }
+
+    pub fn working(&self) -> Option<&FlowDefinition> {
+        self.draft.as_ref().or_else(|| self.record().map(|record| &record.draft))
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    pub fn validated(&self) -> bool {
+        self.validated
+    }
+
+    pub fn can_save_draft(&self) -> bool {
+        !self.pending && self.dirty()
+    }
+
+    pub fn can_save_version(&self) -> bool {
+        !self.pending && !self.dirty() && self.record().is_some()
+    }
+
+    pub fn draft_request(&self) -> Option<FlowDefinition> {
+        self.draft.clone()
+    }
+
+    pub fn discard(&mut self) {
+        self.draft = None;
+        self.validated = false;
+        self.reconcile_step();
+    }
+
+    pub fn validate(&mut self) -> Result<()> {
+        let definition = self.working().ok_or(Error::Flow { reason: FlowRejection::NotFound })?;
+        flows::validate(definition)?;
+        self.validated = true;
+        Ok(())
+    }
+
+    fn reconcile_step(&mut self) {
+        let missing = self.step.as_deref().is_some_and(|id| {
+            self.working().is_none_or(|definition| definition.nodes.iter().all(|n| n.id != id))
+        });
+        if missing {
+            self.step = None;
+        }
+        self.sync_node_text();
+    }
+
+    fn edit<T>(&mut self, op: impl FnOnce(&mut FlowDefinition) -> Result<T>) -> Result<T> {
+        let mut candidate =
+            self.working().cloned().ok_or(Error::Flow { reason: FlowRejection::NotFound })?;
+        let outcome = op(&mut candidate)?;
+        self.draft = Some(candidate);
+        self.validated = false;
+        self.reconcile_step();
+        Ok(outcome)
+    }
+
+    pub fn add_node(&mut self, kind: FlowNodeType, center: Point2) -> Result<()> {
+        let id = self.edit(|definition| flow_edits::add_at(definition, kind, center))?;
+        self.step = Some(id);
+        self.sync_node_text();
+        Ok(())
+    }
+
+    pub fn delete_selected(&mut self) -> Result<()> {
+        let id = self.step.clone().ok_or(Error::Flow { reason: FlowRejection::UnknownNode })?;
+        self.edit(|definition| flow_edit::remove_node(definition, &id))
+    }
+
+    pub fn move_node(
+        &mut self,
+        slot: usize,
+        position: shared_types::flow::FlowPosition,
+    ) -> Result<()> {
+        self.edit(|definition| flow_edits::move_slot(definition, slot, position))
+    }
+
+    pub fn connect(&mut self, from: usize, outcome: &str, to: usize) -> Result<()> {
+        self.edit(|definition| flow_edits::connect_slots(definition, from, outcome, to))
+    }
+
+    pub fn disconnect(&mut self, from: &str, outcome: &str) -> Result<()> {
+        self.edit(|definition| flow_edit::disconnect(definition, from, outcome))
+    }
+
+    pub fn cycle_provider(&mut self) -> Result<()> {
+        let id = self.step.clone().ok_or(Error::Flow { reason: FlowRejection::UnknownNode })?;
+        self.edit(|definition| flow_edits::cycle_provider(definition, &id))
+    }
+
+    pub fn adjust(&mut self, stepper: FlowStepper, increase: bool) -> Result<()> {
+        let id = self.step.clone();
+        self.edit(|definition| flow_edits::adjust(definition, id.as_deref(), stepper, increase))
+    }
+
+    pub fn commit_text(&mut self, field: FlowField) -> Result<()> {
+        let id = self.step.clone().ok_or(Error::Flow { reason: FlowRejection::UnknownNode })?;
+        match field {
+            FlowField::NodeLabel => {
+                let label = self.node_label.clone();
+                self.edit(|definition| flow_edit::set_label(definition, &id, &label))
+            }
+            FlowField::NodeRole => {
+                let role = self.node_role.clone();
+                self.edit(|definition| flow_edits::set_role(definition, &id, &role))
+            }
+            FlowField::Search | FlowField::NewName | FlowField::ImportText | FlowField::Run(_) => {
+                Ok(())
+            }
+        }
     }
 
     pub fn more_open(&self) -> bool {
@@ -209,7 +363,11 @@ impl FlowLibraryModel {
     }
 
     pub fn set_record(&mut self, record: FlowRecord) {
+        if self.draft.as_ref() == Some(&record.draft) {
+            self.draft = None;
+        }
         self.record = Some(record);
+        self.reconcile_step();
         self.apply_prepared();
     }
 
@@ -319,6 +477,8 @@ impl FlowLibraryModel {
             FlowField::NewName => &self.new_name,
             FlowField::ImportText => &self.import_text,
             FlowField::Run(field) => self.run.text(field),
+            FlowField::NodeLabel => &self.node_label,
+            FlowField::NodeRole => &self.node_role,
         }
     }
 
@@ -328,6 +488,8 @@ impl FlowLibraryModel {
             FlowField::NewName => self.new_name = text,
             FlowField::ImportText => self.import_text = text,
             FlowField::Run(field) => self.run.set_text(field, text),
+            FlowField::NodeLabel => self.node_label = text,
+            FlowField::NodeRole => self.node_role = text,
         }
     }
 

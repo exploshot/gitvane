@@ -1792,6 +1792,8 @@ pub const KEY_EQUALS: &str = "=";
 pub const KEY_MINUS: &str = "-";
 pub const KEY_ZERO: &str = "0";
 pub const KEY_LEFT: &str = "left";
+pub const KEY_DELETE: &str = "delete";
+pub const KEY_BACKSPACE: &str = "backspace";
 pub const KEY_RIGHT: &str = "right";
 const REVIEW_FILE_PREFIX: &str = "review-file-";
 const REVIEW_DIRECTORY_PREFIX: &str = "review-directory-";
@@ -2160,6 +2162,26 @@ pub fn flow_action_id(id: &str, action: &str) -> SharedString {
 pub const SWITCHER_SEARCH_ID: &str = "switcher-search";
 
 pub const FLOW_RUN_ID: &str = "flow-run";
+pub const FLOW_SAVE_DRAFT_ID: &str = "flow-save-draft";
+pub const FLOW_SAVE_VERSION_ID: &str = "flow-save-version";
+pub const FLOW_VALIDATE_ID: &str = "flow-validate";
+pub const FLOW_DISCARD_ID: &str = "flow-discard";
+pub const FLOW_UNSAVED_SELECTOR: &str = "flow-unsaved";
+pub const FLOW_VALID_SELECTOR: &str = "flow-valid";
+pub const FLOW_PALETTE_SELECTOR: &str = "flow-palette";
+pub const FLOW_DELETE_STEP_ID: &str = "flow-delete-step";
+pub const FLOW_LABEL_ID: &str = "flow-step-label";
+pub const FLOW_ROLE_ID: &str = "flow-step-role";
+pub const FLOW_PROVIDER_ID: &str = "flow-step-provider";
+pub const FLOW_STEPPER_CONCURRENCY_KEY: &str = "flow-concurrency";
+pub const FLOW_STEPPER_ATTEMPTS_KEY: &str = "flow-attempts";
+pub const FLOW_STEPPER_PARALLEL_KEY: &str = "flow-max-parallel";
+pub const FLOW_STEPPER_STEPS_KEY: &str = "flow-max-steps";
+const FLOW_PORT_PREFIX: &str = "flow-port-";
+
+pub fn flow_port_id(node: &str, outcome: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_PORT_PREFIX}{node}-{outcome}"))
+}
 pub const FLOW_TAB_DESIGNER_ID: &str = "flow-tab-designer";
 pub const FLOW_WORKSPACE_SELECTOR: &str = "flow-workspace";
 pub const FLOW_WORKSPACE_EMPTY_SELECTOR: &str = "flow-workspace-empty";

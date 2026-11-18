@@ -27,7 +27,7 @@ fn group_card(
         .rounded_md()
         .border_1()
         .border_color(rgb(border))
-        .bg(rgb(theme::solid(palette.panel_background)))
+        .bg(rgb(palette.panel_background))
         .child(header)
         .children(
             rows.into_iter()

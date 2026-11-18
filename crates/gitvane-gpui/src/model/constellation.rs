@@ -269,6 +269,7 @@ pub enum AnalysisState {
     Loading,
     Absent,
     Failed,
+    Unlinked,
     Ready(Box<Constellation>),
 }
 
@@ -319,6 +320,10 @@ impl ConstellationSession {
 
     pub fn fail_load(&mut self) {
         self.state = AnalysisState::Failed;
+    }
+
+    pub fn unlink_load(&mut self) {
+        self.state = AnalysisState::Unlinked;
     }
 
     pub fn constellation(&self) -> Option<&Constellation> {

@@ -7,7 +7,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle,
     SharedString, WeakEntity, Window, point, px,
 };
-use shared_errors::Error;
+use shared_errors::{Error, ReviewCaptureRejection};
 
 use crate::atoms::{edited_text, pasted_text, split_pane_handle};
 use crate::copy;
@@ -32,6 +32,15 @@ use tokio::sync::watch;
 
 pub enum ReviewEvent {
     Closed,
+    OpenRepository,
+}
+
+fn requires_linked_repository(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::RepositoryNotInSession { .. }
+            | Error::ReviewCapture { reason: ReviewCaptureRejection::LocalRepositoryRequired }
+    )
 }
 
 pub struct ReviewView {
@@ -207,7 +216,11 @@ impl ReviewView {
                         match outcome {
                             Ok(pages) => view.constellation.settle_load(Some(pages)),
                             Err(error) => {
-                                view.constellation.fail_load();
+                                if requires_linked_repository(&error) {
+                                    view.constellation.unlink_load();
+                                } else {
+                                    view.constellation.fail_load();
+                                }
                                 view.report(copy::CONSTELLATION_LOAD_FAILED, &error, cx);
                             }
                         }
@@ -280,6 +293,7 @@ impl ReviewView {
             CanvasAction::Jump(world) => self.constellation.jump_to(world),
             CanvasAction::Fit => self.constellation.fit(),
             CanvasAction::Analyse => self.load_constellation(cx),
+            CanvasAction::OpenRepository => cx.emit(ReviewEvent::OpenRepository),
             CanvasAction::Step(delta) => self.constellation.step(delta),
         }
         cx.notify();
@@ -293,6 +307,7 @@ impl ReviewView {
             AnalysisState::Idle | AnalysisState::Loading => copy::CONSTELLATION_LOADING.to_owned(),
             AnalysisState::Absent => copy::CONSTELLATION_ABSENT.to_owned(),
             AnalysisState::Failed => copy::CONSTELLATION_FAILED.to_owned(),
+            AnalysisState::Unlinked => copy::CONSTELLATION_UNLINKED.to_owned(),
             AnalysisState::Ready(constellation) => copy::constellation_status(
                 constellation.reviewed_nodes(),
                 constellation.order().len(),

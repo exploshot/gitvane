@@ -20,15 +20,17 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
-    FilterChipTarget, PullRequestCardState, PullRequestNotice, PullRequestRowView, ReviewTarget,
-    SavedAction, SavedPullRequests, filter_chips, pull_request_notices, sync_failure_detail,
+    FilterChipTarget, MultiplanTab, PullRequestCardState, PullRequestNotice, PullRequestRowView,
+    ReviewTarget, SavedAction, SavedPullRequests, filter_chips, pull_request_notices,
+    sync_failure_detail,
 };
 use crate::organisms::{
-    PullRequestCardHandlers, SavedHandler, filter_popover, pull_request_card,
-    saved_pull_requests_panel,
+    MultiplanHandlers, MultiplanSlot, PullRequestCardHandlers, SavedHandler, filter_popover,
+    multiplan_view, pull_request_card, saved_pull_requests_panel,
 };
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 
+mod multiplan;
 mod saved;
 
 pub struct AccountsRestored;
@@ -72,6 +74,8 @@ pub struct PullRequestPanel {
     generation: u64,
     sweep_pending: bool,
     announced_notices: Vec<MessageKey>,
+    multiplan: MultiplanTab,
+    multiplan_generation: u64,
 }
 
 impl PullRequestPanel {
@@ -95,6 +99,8 @@ impl PullRequestPanel {
             generation: 0,
             sweep_pending: false,
             announced_notices: Vec::new(),
+            multiplan: MultiplanTab::default(),
+            multiplan_generation: 0,
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -199,6 +205,7 @@ impl PullRequestPanel {
 
     fn set_filter(&mut self, filter: DashboardPullRequestFilter, cx: &mut Context<Self>) {
         self.filter = filter;
+        self.multiplan.selected = false;
         self.rebuild();
         cx.notify();
     }
@@ -409,6 +416,22 @@ impl Render for PullRequestPanel {
         let on_action: SavedHandler = Rc::new(move |action, cx: &mut App| {
             entity.update(cx, |panel, cx| panel.saved_action(action, cx))
         });
+        let on_select = |id: &str| -> ClickHandler {
+            let id = id.to_owned();
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.select_multiplan(&id, cx)))
+        };
+        let multiplan = self.multiplan.selected.then(|| {
+            multiplan_view(
+                &self.multiplan,
+                MultiplanHandlers {
+                    on_select: &on_select,
+                    on_guide: Box::new(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_multiplan_guide(cx)),
+                    ),
+                },
+            )
+            .into_any_element()
+        });
         let handlers = PullRequestCardHandlers {
             on_filter: &on_filter,
             on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),
@@ -425,6 +448,13 @@ impl Render for PullRequestPanel {
                 &on_action,
             ),
             on_row: &on_row,
+            multiplan: MultiplanSlot {
+                on_select: Box::new(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_multiplan(cx)),
+                ),
+                selected: self.multiplan.selected,
+                body: multiplan,
+            },
         };
         let card = pull_request_card(&self.state, self.syncing, handlers);
         let saved = card.is_some().then(|| saved_pull_requests_panel(&self.saved, &on_action));

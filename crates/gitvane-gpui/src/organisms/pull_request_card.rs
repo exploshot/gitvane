@@ -8,8 +8,9 @@ use crate::atoms::ClickHandler;
 use crate::atoms::{action_button, count_badge, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
-    PR_CARD_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID,
-    pull_request_filter_chip_id, pull_request_filter_id, pull_request_filter_selector,
+    MULTIPLAN_TAB_ID, PR_CARD_SELECTOR, PR_FILTERS_ID, PR_HIDDEN_COUNT_SELECTOR, PR_SHOW_ALL_ID,
+    PR_SYNC_ACTION_ID, pull_request_filter_chip_id, pull_request_filter_id,
+    pull_request_filter_selector,
 };
 use crate::model::{
     FilterChipTarget, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
@@ -22,6 +23,12 @@ const FILTER_POPOVER_WIDTH_PX: f32 = 520.0;
 
 pub type DismissHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
+pub struct MultiplanSlot {
+    pub on_select: ClickHandler,
+    pub selected: bool,
+    pub body: Option<AnyElement>,
+}
+
 pub struct PullRequestCardHandlers<'a> {
     pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
     pub on_sync: ClickHandler,
@@ -30,6 +37,7 @@ pub struct PullRequestCardHandlers<'a> {
     pub on_chip: &'a dyn Fn(FilterChipTarget) -> ClickHandler,
     pub filters_panel: Option<AnyElement>,
     pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
+    pub multiplan: MultiplanSlot,
 }
 
 fn group(
@@ -51,26 +59,37 @@ fn group(
 }
 
 fn filter_tabs(
-    active: DashboardPullRequestFilter,
+    active: Option<DashboardPullRequestFilter>,
     counts: DashboardPullRequestCounts,
     on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+    on_multiplan: ClickHandler,
+    multiplan_selected: bool,
 ) -> Div {
-    div().flex().gap_2().children(DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
-        let selector = pull_request_filter_selector(filter);
-        let handler = on_filter(filter);
-        div()
-            .debug_selector(move || selector)
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(action_button(
-                pull_request_filter_id(filter),
-                filter_label(filter),
-                filter != active,
-                move |event, window, cx| handler(event, window, cx),
-            ))
-            .child(count_badge(counts.of(filter).to_string()))
-    }))
+    div()
+        .flex()
+        .gap_2()
+        .children(DashboardPullRequestFilter::ORDERED.into_iter().map(|filter| {
+            let selector = pull_request_filter_selector(filter);
+            let handler = on_filter(filter);
+            div()
+                .debug_selector(move || selector)
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(action_button(
+                    pull_request_filter_id(filter),
+                    filter_label(filter),
+                    Some(filter) != active,
+                    move |event, window, cx| handler(event, window, cx),
+                ))
+                .child(count_badge(counts.of(filter).to_string()))
+        }))
+        .child(action_button(
+            MULTIPLAN_TAB_ID,
+            copy::MULTIPLAN_TAB,
+            !multiplan_selected,
+            move |event, window, cx| on_multiplan(event, window, cx),
+        ))
 }
 
 fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> ClickHandler) -> Div {
@@ -95,23 +114,36 @@ fn chips(view: &PullRequestCardView, on_chip: &dyn Fn(FilterChipTarget) -> Click
         }))
 }
 
-fn ready(view: &PullRequestCardView, handlers: &PullRequestCardHandlers<'_>) -> Div {
+fn ready(
+    view: &PullRequestCardView,
+    on_filter: &dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
+    on_chip: &dyn Fn(FilterChipTarget) -> ClickHandler,
+    on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
+    slot: MultiplanSlot,
+) -> Div {
     let filtered_empty = view.filter != DashboardPullRequestFilter::All
         && view.groups.iter().all(|group| group.rows.is_empty());
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(filter_tabs(view.filter, view.counts, handlers.on_filter))
-        .children((!view.chips.is_empty()).then(|| chips(view, handlers.on_chip)))
+    let tabs = filter_tabs(
+        (!slot.selected).then_some(view.filter),
+        view.counts,
+        on_filter,
+        slot.on_select,
+        slot.selected,
+    );
+    let frame = div().flex().flex_col().gap_3().child(tabs);
+    if let Some(body) = slot.body {
+        return frame.child(body);
+    }
+    frame
+        .children((!view.chips.is_empty()).then(|| chips(view, on_chip)))
         .children(view.team_lines.iter().map(muted_text))
-        .children(view.groups.iter().map(|view| group(view, handlers.on_row)))
+        .children(view.groups.iter().map(|view| group(view, on_row)))
         .children(filtered_empty.then(|| {
             action_button(
                 PR_SHOW_ALL_ID,
                 copy::PR_SHOW_ALL,
                 true,
-                (handlers.on_filter)(DashboardPullRequestFilter::All),
+                on_filter(DashboardPullRequestFilter::All),
             )
         }))
 }
@@ -138,10 +170,13 @@ pub fn pull_request_card(
     syncing: bool,
     handlers: PullRequestCardHandlers<'_>,
 ) -> Option<Div> {
+    let slot = handlers.multiplan;
     let body = match state {
         PullRequestCardState::Hidden => return None,
         PullRequestCardState::Loading | PullRequestCardState::Unavailable => div(),
-        PullRequestCardState::Ready(view) => ready(view, &handlers),
+        PullRequestCardState::Ready(view) => {
+            ready(view, handlers.on_filter, handlers.on_chip, handlers.on_row, slot)
+        }
     };
     let active = match state {
         PullRequestCardState::Ready(view) => view.chips.len(),

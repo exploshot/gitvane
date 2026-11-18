@@ -319,6 +319,25 @@ pub const CONSENT_APPROVE_SELECTOR: &str = "consent-approve";
 pub const CONSENT_DECLINE_ID: &str = "consent-decline";
 pub const CONSENT_DECLINE_SELECTOR: &str = "consent-decline";
 
+pub const MULTIPLAN_TAB_ID: &str = "multiplan-tab";
+pub const MULTIPLAN_VIEW_SELECTOR: &str = "multiplan-view";
+pub const MULTIPLAN_GUIDE_ID: &str = "multiplan-guide-toggle";
+pub const MULTIPLAN_GUIDE_SELECTOR: &str = "multiplan-guide";
+pub const MULTIPLAN_EMPTY_SELECTOR: &str = "multiplan-empty";
+pub const MULTIPLAN_TOTALS_SELECTOR: &str = "multiplan-totals";
+pub const MULTIPLAN_BOARD_SELECTOR: &str = "multiplan-board";
+pub const MULTIPLAN_NEXT_SELECTOR: &str = "multiplan-next";
+const MULTIPLAN_SWITCH_PREFIX: &str = "multiplan-switch-";
+const MULTIPLAN_ROW_PREFIX: &str = "multiplan-row-";
+
+pub fn multiplan_switch_id(id: &str) -> SharedString {
+    SharedString::from(format!("{MULTIPLAN_SWITCH_PREFIX}{id}"))
+}
+
+pub fn multiplan_row_selector(key: &str) -> String {
+    format!("{MULTIPLAN_ROW_PREFIX}{key}")
+}
+
 const PR_FILTER_PREFIX: &str = "pull-request-filter-";
 const PR_ROW_PREFIX: &str = "pull-request-row-";
 

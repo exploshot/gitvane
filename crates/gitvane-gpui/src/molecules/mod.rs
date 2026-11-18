@@ -40,6 +40,7 @@ mod menu_row;
 mod message_card;
 mod messages_trigger;
 mod mode_pill;
+mod multiplan_row;
 mod option_row;
 mod panel_header;
 mod popover;
@@ -121,6 +122,7 @@ pub use message_card::{
 };
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
+pub use multiplan_row::multiplan_row;
 pub use option_row::{muted_row, option_row, recovery_row};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub use popover::{DropdownAlign, dropdown_host, hovercard_host, open_on_arrows, popover_host};

@@ -19,6 +19,7 @@ use gitvane_core::saved_pr_views::{
 };
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
+use shared_types::multiplan::{Multiplan, MultiplanAnalysis};
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewMatchPreview};
@@ -96,6 +97,19 @@ impl PullRequestRuntime {
     pub fn saved(&self) -> RuntimeFuture<SavedSnapshot> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { load_saved(environment.store()).await })
+    }
+
+    pub fn multiplans(&self) -> RuntimeFuture<Vec<Multiplan>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { workspace_runtime::multiplan::list(environment.store()) })
+    }
+
+    pub fn multiplan_analysis(&self, id: String) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            workspace_runtime::multiplan_imports::current_analysis(environment.store(), &id, None)
+                .await
+        })
     }
 
     pub fn save_filter(&self, input: SavedPrInboxFilterInput) -> RuntimeFuture<()> {

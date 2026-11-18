@@ -511,6 +511,9 @@ pub enum Error {
     #[error("rebase plan illegally reorders commits around merge: {merge_oid}")]
     RebasePlanIllegalReorder { merge_oid: String },
 
+    #[error("the selected commit range contains no commits")]
+    RebaseRangeEmpty,
+
     #[error("rebase range contains merge commit {merge_oid}, which cannot be replayed")]
     RebaseRangeContainsMerge { merge_oid: String },
 

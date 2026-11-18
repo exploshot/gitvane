@@ -53,6 +53,7 @@ pub const INTEGRATION_FAILED: &str = "Could not integrate the branches";
 pub const MERGE_FAILED: &str = "Could not merge";
 pub const CHERRY_PICK_FAILED: &str = "Could not cherry-pick";
 pub const REBASE_BUILD_FAILED: &str = "Could not build the rebase plan";
+pub const REBASE_NOTHING_TO_REBASE: &str = "Nothing to rebase: the selected commit range is empty";
 pub const REBASE_FAILED: &str = "Could not rebase";
 pub const CONTINUE_FAILED: &str = "Could not continue the operation";
 pub const SKIP_FAILED: &str = "Could not skip the step";

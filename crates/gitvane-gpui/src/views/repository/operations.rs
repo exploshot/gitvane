@@ -717,6 +717,9 @@ impl RepositoryView {
                             Ok(draft) => view.operations.rebase = Some(draft),
                             Err(refusal) => view.refuse_operation(refusal, cx),
                         },
+                        Err(Error::RebaseRangeEmpty) => {
+                            view.announce(copy::REBASE_NOTHING_TO_REBASE, cx)
+                        }
                         Err(error) => {
                             view.report_operation_error(copy::REBASE_BUILD_FAILED, &error, cx)
                         }

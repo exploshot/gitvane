@@ -44,7 +44,7 @@ export const IPC_ERROR_CODES = [
   'repo', 'cli_output_closed', 'repository_not_found', 'git',
   'merge_cleanup_validation', 'merge_cleanup_recovery',
   'branch_removal_backup_ref_malformed', 'structural_helper_unavailable', 'structural_helper_cleanup', 'diff', 'staging', 'stale_hunk_selection', 'stage_pathspec_unmatched', 'rebase',
-  'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_range_contains_merge', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',
+  'rebase_plan_empty', 'rebase_plan_commit_outside_range', 'rebase_plan_duplicate_commit', 'rebase_plan_missing_commit', 'rebase_plan_illegal_reorder', 'rebase_range_empty', 'rebase_range_contains_merge', 'rebase_conflict', 'conflict', 'worktree', 'worktree_rollback_failed',
   'repository_path_unavailable', 'repository_not_in_session', 'repository_scope_busy',
   'repository_checkout_coordination_busy',
   'advisory_corpus_sync_busy',

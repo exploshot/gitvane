@@ -45,7 +45,6 @@ const SEQUENCER_GIT_DIRECTORY: &str = ".git";
 const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
-const EMPTY_RANGE_DETAIL: &str = "the selected commit range contains no commits";
 const DETACHED_HEAD_DETAIL: &str = "rebasing detached HEAD is unsupported";
 const SOURCE_CHANGED_DETAIL: &str = "the source branch or tip changed during rebase";
 const DIRTY_SOURCE_DETAIL: &str = "the source index or worktree has local changes";
@@ -2201,7 +2200,7 @@ fn commit_range(
         range.push(RangeCommit { oid, subject, author, timestamp, offset_minutes });
     }
     if range.is_empty() {
-        return Err(rebase_error(operation, EMPTY_RANGE_DETAIL));
+        return Err(Error::RebaseRangeEmpty);
     }
     Ok(range)
 }

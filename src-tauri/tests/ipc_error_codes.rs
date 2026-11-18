@@ -514,6 +514,7 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
             Error::RebasePlanIllegalReorder { merge_oid: "merge".into() },
             IpcErrorCode::RebasePlanIllegalReorder,
         ),
+        (Error::RebaseRangeEmpty, IpcErrorCode::RebaseRangeEmpty),
         (
             Error::RebaseRangeContainsMerge { merge_oid: "merge".into() },
             IpcErrorCode::RebaseRangeContainsMerge,

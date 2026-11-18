@@ -14,10 +14,13 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::{JobOutcome, retry_superseded};
-use crate::model::{DiffSlot, InsightsAction, InsightsModel, InsightsSection, POLL_INTERVAL, RepositorySubview, epoch_day};
+use crate::model::{
+    DiffSlot, InsightsAction, InsightsModel, InsightsSection, POLL_INTERVAL, RepositorySubview,
+    epoch_day,
+};
 use crate::molecules::InsightsHandler;
-use crate::theme;
 use crate::organisms::{InsightsDashboard, InsightsSections, insights_panel};
+use crate::theme;
 
 struct FieldSpec {
     id: &'static str,

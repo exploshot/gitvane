@@ -4316,6 +4316,7 @@ impl RepositoryView {
         } else {
             None
         };
+        let branch_drop = self.branch_drop_wiring(&entity);
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -4357,6 +4358,7 @@ impl RepositoryView {
                 on_act: &on_ref_act,
                 on_focus: &on_commit_focus,
                 on_reorder: &on_commit_reorder,
+                branch_drop: &branch_drop,
             },
         );
         let rows = commit_rows_scope(history, &self.rows_focus)
@@ -4503,7 +4505,7 @@ impl RepositoryView {
             fetch_all: handlers.fetch_all,
             open_menu: handlers.open_menu,
             section_action: handlers.section_action,
-            drop_branch: handlers.drop_branch,
+            branch_drop: handlers.branch_drop,
         };
         let chip = HeadChip::of(data, self.working.change_count());
         let name = self.path.file_name().map(|name| name.to_string_lossy());

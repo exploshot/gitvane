@@ -14,6 +14,7 @@ use crate::model::{
     Listing, ManagementAction, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide,
     StashDropStep,
 };
+use crate::molecules::BranchDropWiring;
 use crate::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
 use crate::remote::RemoteRuntime;
 
@@ -93,7 +94,10 @@ impl RepositoryView {
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
-            drop_branch: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
+            branch_drop: BranchDropWiring {
+                can_drop: Rc::new(|_: &str, _: &str, _: &App| false),
+                on_drop: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
+            },
             toggle_section: Rc::new({
                 let entity = entity.clone();
                 move |kind: RefSectionKind, cx: &mut App| {

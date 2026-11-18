@@ -8,6 +8,7 @@ use gitvane_gpui::element_ids::{
     SIDEBAR_HEAD_CHIP_ID, SIDEBAR_HEADER_SELECTOR, SIDEBAR_NEW_BRANCH_ID, SIDEBAR_SECTION_PREFIX,
     SIDEBAR_STICKY_SECTION_PREFIX, ref_row_selector, section_selector,
 };
+use gitvane_gpui::molecules::BranchDropWiring;
 use gitvane_gpui::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
 use gitvane_gpui::theme;
 use gpui::prelude::*;
@@ -890,7 +891,10 @@ impl Render for SidebarHost {
             fetch_all: Rc::new(|_: &mut App| {}),
             open_menu: Rc::new(|_: Point<Pixels>, _: &mut App| {}),
             section_action: Rc::new(|_: ManagementAction, _: &mut App| {}),
-            drop_branch: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
+            branch_drop: BranchDropWiring {
+                can_drop: Rc::new(|_: &str, _: &str, _: &App| false),
+                on_drop: Rc::new(|_: &str, _: &str, _: Point<Pixels>, _: &mut App| {}),
+            },
         };
         let collapsed_folders = HashSet::new();
         div().size_full().child(repository_sidebar(

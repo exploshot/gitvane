@@ -28,8 +28,8 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
-const FEATURE_ID: &str = "branch:feature";
-const MAIN_ID: &str = "branch:main";
+const FEATURE_ID: &str = "branch:refs/heads/feature";
+const MAIN_ID: &str = "branch:refs/heads/main";
 const WORKTREE: &str = "/worktrees/integration";
 const EXPECTED_STEPS: usize = 3;
 const EXPECTED_FILES: usize = 2;

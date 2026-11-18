@@ -1,5 +1,7 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Pixels, Point, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, count_badge, icon_sized, pressable, text_tooltip};
 use crate::copy;
@@ -44,12 +46,32 @@ pub fn branch_drag_source(row: Stateful<Div>, id: &str, label: &str) -> Stateful
     })
 }
 
-pub fn branch_drop_target(
-    row: Stateful<Div>,
-    on_drop: impl Fn(&BranchDrag, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    row.drag_over::<BranchDrag>(|style, _, _, _| style.bg(theme::palette().accent_bg.rgba()))
-        .on_drop::<BranchDrag>(on_drop)
+pub type BranchDropValidator = Rc<dyn Fn(&str, &str, &App) -> bool>;
+pub type BranchDropHandler = Rc<dyn Fn(&str, &str, Point<Pixels>, &mut App)>;
+
+#[derive(Clone)]
+pub struct BranchDropWiring {
+    pub can_drop: BranchDropValidator,
+    pub on_drop: BranchDropHandler,
+}
+
+impl BranchDropWiring {
+    pub fn target(&self, row: Stateful<Div>, target_id: &str) -> Stateful<Div> {
+        let can_drop = Rc::clone(&self.can_drop);
+        let on_drop = Rc::clone(&self.on_drop);
+        let highlight_id = target_id.to_owned();
+        let drop_id = target_id.to_owned();
+        row.drag_over::<BranchDrag>(move |style, drag, _, cx| {
+            if can_drop(&drag.id, &highlight_id, cx) {
+                style.bg(theme::palette().accent_bg.rgba())
+            } else {
+                style
+            }
+        })
+        .on_drop::<BranchDrag>(move |drag, window, cx| {
+            on_drop(&drag.id, &drop_id, window.mouse_position(), cx)
+        })
+    }
 }
 
 pub fn remote_fetch_button(

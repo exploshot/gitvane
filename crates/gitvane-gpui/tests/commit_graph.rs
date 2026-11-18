@@ -32,8 +32,8 @@ use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
 };
 use gitvane_gpui::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, HashAction, IssueHover, IssueOpen, centre_bar,
-    centre_tab, ref_menu_title,
+    BranchDropWiring, CentreTabView, ColumnDragStart, ContextRequest, HashAction, IssueHover,
+    IssueOpen, centre_bar, centre_tab, ref_menu_title,
 };
 use gitvane_gpui::organisms::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
@@ -1140,6 +1140,10 @@ impl Render for GraphHost {
         });
         let reorder_model = HistoryReorder::default();
         let on_reorder: CommitReorder = Rc::new(|_, _, _| {});
+        let branch_drop = BranchDropWiring {
+            can_drop: Rc::new(|_, _, _| false),
+            on_drop: Rc::new(|_, _, _, _| {}),
+        };
         let props = CommitGraph {
             model: &self.model,
             query: self.query,
@@ -1180,6 +1184,7 @@ impl Render for GraphHost {
                 on_act: &act,
                 on_focus: &focus,
                 on_reorder: &on_reorder,
+                branch_drop: &branch_drop,
             },
         ))
     }

@@ -1,8 +1,9 @@
 use shared_types::{
-    BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
-    BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus, RebaseAction,
-    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
+    BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
+    BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
+    BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings, BranchRef,
+    MergeRecoveryToken, MergeStatus, RebaseAction, RebaseRecovery, RebaseRecoveryEntry,
+    RebaseRecoveryPhase,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -338,6 +339,25 @@ impl IntegrationDialog {
             enabled: self.disabled_reason(operation).is_none(),
         })
         .collect()
+    }
+
+    pub fn default_choice(
+        &self,
+        settings: &BranchIntegrationSettings,
+    ) -> Option<BranchIntegrationOperation> {
+        if settings.show_choice_menu {
+            return None;
+        }
+        let candidate = self.candidate()?;
+        let operation = match settings.default_operation {
+            BranchIntegrationDefault::Merge => BranchIntegrationOperation::Merge,
+            BranchIntegrationDefault::Rebase => BranchIntegrationOperation::Rebase,
+            BranchIntegrationDefault::FastForwardOrMerge if candidate.fast_forward => {
+                BranchIntegrationOperation::FastForward
+            }
+            BranchIntegrationDefault::FastForwardOrMerge => BranchIntegrationOperation::Merge,
+        };
+        self.disabled_reason(operation).is_none().then_some(operation)
     }
 
     pub fn choose(&mut self, operation: BranchIntegrationOperation) -> bool {

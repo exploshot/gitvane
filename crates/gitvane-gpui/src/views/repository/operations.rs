@@ -6,7 +6,10 @@ use gpui::{
     Stateful, WeakEntity, Window,
 };
 use shared_errors::Error;
-use shared_types::{BranchIntegrationRequest, BranchIntegrationSession, CommitMoveDirection};
+use shared_types::{
+    BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings,
+    CommitMoveDirection,
+};
 
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, edited_text, text_input};
@@ -387,7 +390,7 @@ impl RepositoryView {
                 Ok(refs) => {
                     let (source, target) = (refs.source.to_owned(), refs.target.to_owned());
                     self.close_panels();
-                    self.spawn_preview(source, target, cx);
+                    self.spawn_preview(source, target, false, cx);
                 }
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
@@ -537,18 +540,53 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn spawn_preview(&mut self, source: String, target: String, cx: &mut Context<Self>) {
+    pub(super) fn spawn_preview(
+        &mut self,
+        source: String,
+        target: String,
+        honour_defaults: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let settings_loading = honour_defaults.then(|| self.runtime.branch_integration_settings());
         let loading = self.runtime.integration_preview(self.path.clone(), source, Some(target));
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let settings = match settings_loading {
+                Some(loading) => {
+                    match track(
+                        &jobs,
+                        &messages,
+                        copy::JOB_LOADING_INTEGRATION_SETTINGS,
+                        loading,
+                        cx,
+                    )
+                    .await
+                    {
+                        Ok(settings) => Some(settings),
+                        Err(error) => {
+                            if let Some(view) = this.upgrade() {
+                                view.update(cx, |view, cx| {
+                                    view.report_operation_error(
+                                        copy::INTEGRATION_SETTINGS_FAILED,
+                                        &error,
+                                        cx,
+                                    )
+                                });
+                            }
+                            return;
+                        }
+                    }
+                }
+                None => None,
+            };
             let outcome =
                 track(&jobs, &messages, copy::JOB_PREVIEWING_INTEGRATION, loading, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
                         Ok(preview) => match IntegrationDialog::new(preview) {
-                            Ok(dialog) => view.operations.dialog = Some(dialog),
+                            Ok(dialog) => view.present_integration(dialog, settings, cx),
                             Err(refusal) => view.refuse_operation(refusal, cx),
                         },
                         Err(error) => view.report_operation_error(
@@ -562,6 +600,24 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    fn present_integration(
+        &mut self,
+        mut dialog: IntegrationDialog,
+        settings: Option<BranchIntegrationSettings>,
+        cx: &mut Context<Self>,
+    ) {
+        let chosen = settings.as_ref().and_then(|settings| dialog.default_choice(settings));
+        let Some(operation) = chosen else {
+            self.operations.dialog = Some(dialog);
+            return;
+        };
+        dialog.choose(operation);
+        match dialog.confirm() {
+            Ok(request) => self.spawn_integrate(request, cx),
+            Err(refusal) => self.refuse_operation(refusal, cx),
+        }
     }
 
     fn spawn_integrate(&mut self, request: BranchIntegrationRequest, cx: &mut Context<Self>) {

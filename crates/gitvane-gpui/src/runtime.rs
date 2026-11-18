@@ -113,6 +113,7 @@ mod local_review;
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
@@ -1449,6 +1450,20 @@ impl RepositoryRuntime {
                 run_blocking(PANE_LAYOUT_OPERATION, move || saved_view_state(&store, &path))
                     .await?;
             Ok(state.map(|state| state.layout))
+        })
+    }
+
+    pub fn branch_integration_settings(
+        &self,
+    ) -> RuntimeFuture<shared_types::BranchIntegrationSettings> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let settings = run_blocking(BRANCH_INTEGRATION_SETTINGS_OPERATION, move || {
+                workspace_runtime::operational_settings::app_settings(&store)
+            })
+            .await?;
+            Ok(settings.branch_integration)
         })
     }
 

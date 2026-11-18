@@ -1,16 +1,17 @@
 use std::rc::Rc;
 
-use gpui::{App, Context, KeyDownEvent, Pixels, Point, point, px};
+use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::model::{
-    ManagementAction, ManagementModel, ManagementRefusal, SidebarKey, SidebarStep, SidebarStop,
-    SidebarTarget, StashDropStep, sidebar_sections, sidebar_stops, stash_index,
+    DropPlan, ManagementAction, ManagementModel, ManagementRefusal, SidebarKey, SidebarStep,
+    SidebarStop, SidebarTarget, StashDropStep, sidebar_sections, sidebar_stops, stash_index,
 };
+use crate::molecules::BranchDropWiring;
 use crate::organisms::{
-    BranchDropHandler, FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler,
-    SidebarCursorHandler, SidebarKeyHandler, StashDropHandler, ToggleFolder,
+    FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, SidebarCursorHandler,
+    SidebarKeyHandler, StashDropHandler, ToggleFolder,
 };
 use crate::theme;
 
@@ -24,7 +25,7 @@ pub(super) struct SidebarHandlers {
     pub fetch_all: Rc<dyn Fn(&mut App)>,
     pub open_menu: OpenHeaderMenu,
     pub section_action: SectionActionHandler,
-    pub drop_branch: BranchDropHandler,
+    pub branch_drop: BranchDropWiring,
 }
 
 impl RepositoryView {
@@ -86,9 +87,20 @@ impl RepositoryView {
                     entity.update(cx, |view, cx| view.management_action(action, cx))
                 }
             }),
-            drop_branch: Rc::new(
+            branch_drop: self.branch_drop_wiring(&entity),
+        }
+    }
+
+    pub(super) fn branch_drop_wiring(&self, entity: &Entity<Self>) -> BranchDropWiring {
+        let validator = entity.clone();
+        let dropper = entity.clone();
+        BranchDropWiring {
+            can_drop: Rc::new(move |source: &str, target: &str, cx: &App| {
+                validator.read(cx).can_drop_branch(source, target)
+            }),
+            on_drop: Rc::new(
                 move |source: &str, target: &str, position: Point<Pixels>, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.drop_branch(source, target, position, cx))
+                    dropper.update(cx, |view, cx| view.drop_branch(source, target, position, cx))
                 },
             ),
         }
@@ -101,23 +113,30 @@ impl RepositoryView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if let RepositoryState::Ready(data) = &self.state
-            && self.commands.running().is_none()
-            && let Some((source, target)) = data.neither_current_pair(source, target)
-        {
-            self.spawn_preview(source, target, cx);
-            return;
-        }
         let resolved = match &self.state {
             RepositoryState::Ready(data) => {
-                data.drop_menu_target(source, target, self.commands.running().is_some())
+                data.resolve_drop(source, target, self.commands.running().is_some())
             }
             _ => Err(copy::REFUSAL_TARGET_CHANGED),
         };
-        let opened = resolved.is_ok();
-        self.open_context_menu(resolved, position, cx);
-        if opened {
-            self.inspect_rebase_target(cx);
+        match resolved {
+            Ok(DropPlan::Integrate { source, target }) => {
+                self.spawn_preview(source, target, true, cx)
+            }
+            Ok(DropPlan::Menu(target)) => {
+                self.open_context_menu(Ok(target), position, cx);
+                self.inspect_rebase_target(cx);
+            }
+            Err(reason) => self.open_context_menu(Err(reason), position, cx),
+        }
+    }
+
+    pub(super) fn can_drop_branch(&self, source: &str, target: &str) -> bool {
+        match &self.state {
+            RepositoryState::Ready(data) => {
+                data.resolve_drop(source, target, self.commands.running().is_some()).is_ok()
+            }
+            _ => false,
         }
     }
 

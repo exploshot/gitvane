@@ -249,6 +249,7 @@ pub enum ContextCommand {
     CopyName,
     CopySha,
     Revert,
+    ResetCurrent,
     ResetSoft,
     ResetMixed,
     ResetHard,
@@ -327,6 +328,7 @@ impl ContextCommand {
             Self::CopyName => copy::MENU_COPY_NAME,
             Self::CopySha => copy::MENU_COPY_SHA,
             Self::Revert => copy::MENU_REVERT,
+            Self::ResetCurrent => copy::MENU_RESET_CURRENT,
             Self::ResetSoft => copy::MENU_RESET_SOFT,
             Self::ResetMixed => copy::MENU_RESET_MIXED,
             Self::ResetHard => copy::MENU_RESET_HARD,
@@ -398,6 +400,7 @@ impl ContextCommand {
             Self::CopyName => ids::CONTEXT_SLUG_COPY_NAME,
             Self::CopySha => ids::CONTEXT_SLUG_COPY_SHA,
             Self::Revert => ids::CONTEXT_SLUG_REVERT,
+            Self::ResetCurrent => ids::CONTEXT_SLUG_RESET_CURRENT,
             Self::ResetSoft => ids::CONTEXT_SLUG_RESET_SOFT,
             Self::ResetMixed => ids::CONTEXT_SLUG_RESET_MIXED,
             Self::ResetHard => ids::CONTEXT_SLUG_RESET_HARD,
@@ -456,7 +459,16 @@ impl ContextCommand {
     }
 
     pub fn danger(self) -> bool {
-        self.destructive() || self == Self::PurgeHistory
+        (self.destructive() && self != Self::Revert) || self == Self::PurgeHistory
+    }
+
+    pub fn mode_label(self) -> &'static str {
+        match self {
+            Self::ResetSoft => copy::MENU_RESET_MODE_SOFT,
+            Self::ResetMixed => copy::MENU_RESET_MODE_MIXED,
+            Self::ResetHard => copy::MENU_RESET_MODE_HARD,
+            _ => self.label(),
+        }
     }
 
     pub fn reset_mode(self) -> Option<ResetMode> {
@@ -621,12 +633,6 @@ fn linear(
 
 type Group = &'static [ContextCommand];
 
-const TIP_GROUPS: &[Group] = &[
-    &[C::CreateBranch, C::CreateWorktree, C::ResetSoft, C::ResetMixed, C::ResetHard],
-    &[C::EditMessage, C::Revert, C::DropCommit, C::MoveDown, C::ApplyPatch],
-    &[C::CreateTag, C::CreateAnnotatedTag],
-    &[C::CopyName, C::CopySha],
-];
 const REF_VIEW_GROUP: Group = &[
     C::HideRef,
     C::ShowRef,
@@ -636,54 +642,60 @@ const REF_VIEW_GROUP: Group = &[
     C::UnsoloRef,
     C::CompareWorkdir,
 ];
-const LINKED_WORKTREE_GROUP: Group = &[C::OpenWorktreeTab, C::RemoveWorktreeWithBranch];
+const TAG_GROUP: Group = &[C::CreateTag, C::CreateAnnotatedTag];
+const COPY_SHA_GROUP: Group = &[C::CopySha];
+const TIP_HISTORY_GROUP: Group = &[C::EditMessage, C::MoveDown, C::Revert, C::DropCommit];
+const RESET_MODES: &[ContextCommand] = &[C::ResetSoft, C::ResetMixed, C::ResetHard];
 const BRANCH_GROUPS: &[Group] = &[
-    &[C::Checkout, C::Merge, C::Rebase],
-    &[C::Rename, C::Delete, C::SetUpstream],
+    &[
+        C::SelectCommit,
+        C::Checkout,
+        C::CreateWorktree,
+        C::Merge,
+        C::Rebase,
+        C::CopyName,
+        C::OpenWorktreeTab,
+        C::SetUpstream,
+        C::CreateBranch,
+        C::ResetCurrent,
+    ],
     &[C::Push, C::Pull],
+    TIP_HISTORY_GROUP,
     &[
         C::StartPullRequest,
         C::ViewPullRequest,
         C::ViewPullRequestChanges,
         C::OpenPullRequestInBrowser,
-        C::SelectCommit,
+        C::ApplyPatch,
+        C::Rename,
+        C::RemoveWorktreeWithBranch,
+        C::Delete,
     ],
-    LINKED_WORKTREE_GROUP,
+    COPY_SHA_GROUP,
     REF_VIEW_GROUP,
+    TAG_GROUP,
 ];
 const REMOTE_GROUPS: &[Group] = &[
+    &[C::Checkout, C::CreateWorktree, C::CreateBranch, C::ResetCurrent],
+    &[C::CopyName],
+    TIP_HISTORY_GROUP,
     &[
-        C::Checkout,
         C::StartPullRequest,
         C::ViewPullRequest,
         C::ViewPullRequestChanges,
         C::OpenPullRequestInBrowser,
+        C::ApplyPatch,
+        C::DeleteRemote,
     ],
-    &[C::DeleteRemote],
+    COPY_SHA_GROUP,
     REF_VIEW_GROUP,
+    TAG_GROUP,
 ];
 const COMMIT_GROUPS: &[Group] = &[
     &[C::SelectCommit, C::CopySha],
-    &[
-        C::CreateBranch,
-        C::CheckoutCommit,
-        C::CreateWorktree,
-        C::ResetSoft,
-        C::ResetMixed,
-        C::ResetHard,
-    ],
-    &[
-        C::EditMessage,
-        C::CherryPick,
-        C::Revert,
-        C::DropCommit,
-        C::MoveDown,
-        C::RebaseFromHere,
-        C::StartPullRequest,
-        C::ApplyPatch,
-        C::PastePatch,
-        C::CreatePatch,
-    ],
+    &[C::CreateBranch, C::CheckoutCommit, C::CreateWorktree, C::ResetCurrent],
+    &[C::EditMessage, C::CherryPick, C::MoveDown, C::RebaseFromHere, C::Revert, C::DropCommit],
+    &[C::StartPullRequest, C::ApplyPatch, C::PastePatch, C::CreatePatch],
     &[
         C::CompareWorkdir,
         C::PinToLeft,
@@ -692,27 +704,27 @@ const COMMIT_GROUPS: &[Group] = &[
         C::ShowRef,
         C::SoloRef,
         C::UnsoloRef,
-        C::CreateTag,
-        C::CreateAnnotatedTag,
     ],
+    TAG_GROUP,
 ];
 const WORKING_FILE_GROUPS: &[Group] = &[
-    &[C::OpenDiff, C::CopyPath, C::PurgeHistory, C::StageFile, C::UnstageFile],
+    &[C::OpenDiff, C::CopyPath, C::StageFile, C::UnstageFile],
     &[C::IgnoreFile, C::OpenDefault, C::RevealFile],
+    &[C::PurgeHistory],
 ];
 const FILE_GROUPS: &[&[Group]] =
-    &[&[&[C::OpenDiff, C::CopyPath, C::PurgeHistory], &[C::OpenDefault, C::RevealFile]]];
+    &[&[&[C::OpenDiff, C::CopyPath], &[C::OpenDefault, C::RevealFile], &[C::PurgeHistory]]];
 const WORKTREE_GROUPS: &[Group] = &[
     &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree],
-    &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
     &[C::LockWorktree, C::UnlockWorktree],
+    &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
 ];
 
 fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
     match target {
-        ContextTarget::Branch(..) => &[BRANCH_GROUPS, TIP_GROUPS],
-        ContextTarget::Remote(..) => &[REMOTE_GROUPS, TIP_GROUPS],
-        ContextTarget::Tag(_) => &[&[&[C::DeleteTag], &[C::CopyName]]],
+        ContextTarget::Branch(..) => &[BRANCH_GROUPS],
+        ContextTarget::Remote(..) => &[REMOTE_GROUPS],
+        ContextTarget::Tag(_) => &[&[&[C::CopyName], &[C::DeleteTag]]],
         ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
         ContextTarget::File { .. } => FILE_GROUPS,
         ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
@@ -762,7 +774,7 @@ fn blocked(
     head: Option<&BranchRef>,
 ) -> Option<&'static str> {
     match (target, command) {
-        (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => headed(head),
+        (_, C::ResetCurrent | C::ResetSoft | C::ResetMixed | C::ResetHard) => headed(head),
         (
             ContextTarget::Branch(branch, context),
             C::Checkout | C::Delete | C::Merge | C::Rebase,
@@ -861,19 +873,28 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
     layout(target)
         .iter()
         .flat_map(|part| part.iter())
-        .enumerate()
-        .flat_map(|(group, commands)| {
-            commands.iter().filter(|command| !hidden(target, **command)).enumerate().map(
-                move |(position, command)| {
+        .map(|commands| {
+            commands
+                .iter()
+                .filter(|command| !hidden(target, **command))
+                .map(|command| {
                     let reason = blocked(target, *command, head);
                     ContextItem {
                         command: *command,
                         enabled: reason.is_none(),
                         reason,
-                        separated: group > 0 && position == 0,
+                        separated: false,
                     }
-                },
-            )
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|group| !group.is_empty())
+        .enumerate()
+        .flat_map(|(group, listed)| {
+            listed.into_iter().enumerate().map(move |(position, item)| ContextItem {
+                separated: group > 0 && position == 0,
+                ..item
+            })
         })
         .collect()
 }
@@ -1334,6 +1355,7 @@ struct Open {
     target: ContextTarget,
     confirm: Option<Confirmation>,
     choosing_mainline: bool,
+    choosing_reset: bool,
     prompt: Option<Prompt>,
     highlight: MenuHighlight,
 }
@@ -1426,6 +1448,7 @@ impl ContextMenu {
             target,
             confirm: None,
             choosing_mainline: false,
+            choosing_reset: false,
             prompt: None,
             highlight: MenuHighlight::default(),
         });
@@ -1480,9 +1503,12 @@ impl ContextMenu {
         })
     }
 
-    pub fn mainline_choices(&self) -> Option<&[String]> {
-        let open = self.open.as_ref().filter(|open| open.choosing_mainline)?;
-        tip(&open.target).map(|tip| tip.parent_labels)
+    pub fn picker(&self) -> Option<Picker<'_>> {
+        let open = self.open.as_ref()?;
+        if open.choosing_mainline {
+            return tip(&open.target).map(|tip| Picker::Mainline(tip.parent_labels));
+        }
+        open.choosing_reset.then_some(Picker::ResetMode(RESET_MODES))
     }
 
     pub fn awaiting_input(&self) -> bool {
@@ -1531,6 +1557,11 @@ impl ContextMenu {
         if !command.prompt_stages().is_empty() {
             let text = initial_text(&open.target, command, 0);
             open.prompt = Some(Prompt { command, answers: Vec::new(), text });
+            return Ok(None);
+        }
+        if command == ContextCommand::ResetCurrent {
+            open.choosing_reset = true;
+            open.highlight = MenuHighlight::default();
             return Ok(None);
         }
         if command == ContextCommand::Revert && is_merge(&open.target) {
@@ -1606,6 +1637,21 @@ impl ContextMenu {
         let outcome = submit(&open.target, command, &answers)?;
         self.close();
         Ok(Some(outcome))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Picker<'a> {
+    Mainline(&'a [String]),
+    ResetMode(&'static [ContextCommand]),
+}
+
+impl Picker<'_> {
+    pub fn entry_count(&self) -> usize {
+        match self {
+            Self::Mainline(parents) => parents.len(),
+            Self::ResetMode(modes) => modes.len(),
+        }
     }
 }
 

@@ -14,7 +14,7 @@ use crate::element_ids::{
     CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE,
     KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
 };
-use crate::model::{ContextAction, ContextItem, HighlightStep, ManagementConfirmation};
+use crate::model::{ContextAction, ContextItem, HighlightStep, ManagementConfirmation, Picker};
 use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
@@ -23,19 +23,53 @@ pub type ContextHandler = ActionHandler<ContextAction>;
 
 pub struct ContextMenuView<'a> {
     pub items: &'a [(ContextItem, Option<SharedString>)],
-    pub mainlines: Option<&'a [String]>,
+    pub picker: Option<Picker<'a>>,
     pub position: Point<Pixels>,
+    pub max_height: Pixels,
     pub highlight: Option<usize>,
     pub focus: &'a FocusHandle,
 }
 
+struct PickerEntry {
+    id: SharedString,
+    label: SharedString,
+    danger: bool,
+    action: ContextAction,
+}
+
+fn picker_entries(picker: Picker) -> (&'static str, Vec<PickerEntry>) {
+    match picker {
+        Picker::Mainline(parents) => (
+            copy::MAINLINE_HEADING,
+            (1u32..)
+                .zip(parents)
+                .map(|(number, label)| PickerEntry {
+                    id: context_mainline_id(number),
+                    label: SharedString::from(label.clone()),
+                    danger: false,
+                    action: ContextAction::ChooseMainline(number),
+                })
+                .collect(),
+        ),
+        Picker::ResetMode(modes) => (
+            copy::RESET_MODE_HEADING,
+            modes
+                .iter()
+                .map(|command| PickerEntry {
+                    id: context_item_id(command.slug()),
+                    label: SharedString::from(command.mode_label()),
+                    danger: command.danger(),
+                    action: ContextAction::Activate(*command),
+                })
+                .collect(),
+        ),
+    }
+}
+
 fn highlighted_action(props: &ContextMenuView) -> Option<ContextAction> {
     let index = props.highlight?;
-    match props.mainlines {
-        Some(parents) => (1u32..)
-            .zip(parents)
-            .nth(index)
-            .map(|(number, _)| ContextAction::ChooseMainline(number)),
+    match props.picker {
+        Some(picker) => picker_entries(picker).1.get(index).map(|entry| entry.action),
         None => props
             .items
             .get(index)
@@ -75,16 +109,17 @@ fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
     ))
 }
 
-fn mainline_rows(parents: &[String], highlight: Option<usize>, on_action: &ContextHandler) -> Div {
-    div().flex().flex_col().child(section_title(copy::MAINLINE_HEADING)).children(
-        (1u32..).zip(parents.iter().enumerate()).map(|(number, (index, label))| {
+fn picker_rows(picker: Picker, highlight: Option<usize>, on_action: &ContextHandler) -> Div {
+    let (heading, entries) = picker_entries(picker);
+    div().flex().flex_col().child(section_title(heading)).children(
+        entries.into_iter().enumerate().map(|(index, entry)| {
             menu_highlight(
                 menu_row(
-                    context_mainline_id(number),
-                    SharedString::from(label.clone()),
+                    entry.id,
+                    entry.label,
                     true,
-                    false,
-                    action_click(on_action, ContextAction::ChooseMainline(number)),
+                    entry.danger,
+                    action_click(on_action, entry.action),
                 ),
                 highlight == Some(index),
             )
@@ -128,18 +163,20 @@ pub fn context_menu(
     let navigable = prompt_field.is_none();
     let enter = highlighted_action(props);
     let keyed = Rc::clone(on_action);
-    let body = match (prompt_field, props.mainlines) {
+    let body = match (prompt_field, props.picker) {
         (Some(field), _) => prompt(field, on_action),
-        (None, Some(parents)) => mainline_rows(parents, props.highlight, on_action),
+        (None, Some(picker)) => picker_rows(picker, props.highlight, on_action),
         (None, None) => rows(props, on_action),
     };
     deferred(
-        anchored().position(props.position).anchor(Anchor::TopLeft).snap_to_window().child(
+        anchored().position(props.position).anchor(Anchor::TopLeft).switch_vertically().child(
             surface(SurfaceVariant::Menu)
                 .id(CONTEXT_MENU_ID)
                 .debug_selector(|| CONTEXT_MENU_SELECTOR.to_owned())
                 .occlude()
                 .w(px(theme::CONTEXT_MENU_WIDTH_PX))
+                .max_h(props.max_height)
+                .overflow_y_scroll()
                 .on_mouse_down_out(move |_, _, cx| dismiss(ContextAction::Dismiss, cx))
                 .when(navigable, |menu| {
                     menu.track_focus(props.focus).on_key_down(move |event, _, cx| {

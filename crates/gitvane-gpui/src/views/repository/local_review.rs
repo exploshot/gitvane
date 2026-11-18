@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AsyncApp, Context, Div, KeyDownEvent, ParentElement, Pixels, Point, SharedString, Styled,
-    WeakEntity, Window, div, px,
+    WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::{BranchRef, LocalPullRequestId};
@@ -10,7 +10,10 @@ use shared_types::{BranchRef, LocalPullRequestId};
 use super::{DiffSlot, RepositoryView};
 use crate::atoms::{FieldKey, field_key, split_gutter};
 use crate::copy;
-use crate::element_ids::{REPO_PR_DETAIL_SPLIT_HANDLE_ID, REPO_PR_ROW_PREFIX};
+use crate::element_ids::{
+    REPO_PR_DETAIL_SPLIT_HANDLE_ID, REPO_PR_ROW_PREFIX, REVIEW_SIDE_HANDLE_ID,
+    REVIEW_TREE_HANDLE_ID,
+};
 use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
 use crate::model::{
@@ -18,7 +21,9 @@ use crate::model::{
     SplitSide,
 };
 use crate::molecules::RowContext;
-use crate::organisms::{LocalReviewHandler, local_review_panel};
+use crate::organisms::{
+    LocalReviewHandler, LocalReviewWorkspace, ReviewGutters, local_review_workspace,
+};
 use crate::runtime::RuntimeFuture;
 
 impl RepositoryView {
@@ -106,7 +111,6 @@ impl RepositoryView {
                 self.refresh_coupling(cx);
             }
             LocalReviewAction::SelectTab(tab) => self.local_review.select_tab(tab),
-            LocalReviewAction::SetLayout(layout) => self.set_layout(layout, cx),
             LocalReviewAction::Focus(field) => {
                 self.repository_pull_requests.local_form_mut().focus(None);
                 self.local_review.focus(Some(field));
@@ -335,16 +339,35 @@ impl RepositoryView {
         true
     }
 
-    pub(super) fn local_review_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn local_review_workspace(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let files = (self.review_diff.status() == DiffStatus::Ready)
             .then(|| self.review_diff.file_titles().cloned().collect());
-        let view = self.local_review.view(files, self.review_diff.layout())?;
+        let view = self.local_review.view(files);
         let entity = cx.entity();
         let on_file_context: RowContext =
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
                 entity.update(cx, |view, cx| view.open_review_file_menu(index, position, cx))
             });
-        Some(local_review_panel(&view, &self.local_review_handler(cx), &on_file_context))
+        let shown =
+            view.is_some() && !self.diff_pane.is_closed() && self.review_diff.subject().is_some();
+        let diff = shown.then(|| self.diff_surface(window, cx));
+        let gutters = ReviewGutters {
+            tree: self.split_handle(REVIEW_TREE_HANDLE_ID, SplitSide::ReviewTree, cx),
+            side: self.split_handle(REVIEW_SIDE_HANDLE_ID, SplitSide::ReviewSide, cx),
+        };
+        local_review_workspace(
+            LocalReviewWorkspace {
+                view: view.as_ref(),
+                availability: self.local_review.availability(),
+                tree_width: self.review_tree.width(),
+                side_width: self.review_side.width(),
+                diff,
+                diff_focused: self.diff_pane.is_expanded(),
+            },
+            gutters,
+            &self.local_review_handler(cx),
+            &on_file_context,
+        )
     }
 
     fn local_review_handler(&self, cx: &mut Context<Self>) -> LocalReviewHandler {
@@ -360,17 +383,11 @@ impl RepositoryView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        if self.local_review.is_open() {
+            return self.local_review_workspace(window, cx);
+        }
         let panel = Self::subview_body(self.subview, self.pull_requests_panel(branches, cx));
-        let shown = self.local_review.is_open()
-            && !self.diff_pane.is_closed()
-            && self.review_diff.subject().is_some();
-        let diff = shown.then(|| self.diff_surface(window, cx));
-        let list = div().flex().flex_col().flex_1().min_w_0().min_h_0();
-        let list = match diff {
-            Some(diff) if self.diff_pane.is_expanded() => list.child(diff),
-            Some(diff) => list.child(panel).child(diff.flex_none().h(px(self.diff_height))),
-            None => list.child(panel),
-        };
+        let list = div().flex().flex_col().flex_1().min_w_0().min_h_0().child(panel);
         let layout = div().flex().flex_1().min_h_0().child(list);
         if !matches!(self.pull_requests_body(), Some(RepositoryPullRequestsBody::Linked(_))) {
             return layout;

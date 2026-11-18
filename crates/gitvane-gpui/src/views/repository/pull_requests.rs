@@ -428,7 +428,6 @@ impl RepositoryView {
             },
             &self.pull_requests_handler(cx),
         )
-        .children(self.local_review_panel(cx))
         .track_focus(&self.pull_requests_focus)
         .on_mouse_down(
             MouseButton::Left,

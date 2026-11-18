@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, InteractiveElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, WeakEntity,
+    MouseDownEvent, WeakEntity,
 };
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, CiInsights, RefKind};

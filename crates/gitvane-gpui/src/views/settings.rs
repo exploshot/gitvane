@@ -47,12 +47,12 @@ use crate::model::{
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
-    settings_group, settings_groups, settings_rows,
+    settings_group, settings_groups,
 };
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsPageHeader, SettingsTreeHead,
-    setting_row, settings_live_effect, settings_page, settings_shell, settings_tree,
-    signing_effective_group, signing_row,
+    setting_row, setting_sections, settings_live_effect, settings_page, settings_shell,
+    settings_tree, signing_effective_group, signing_row,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;

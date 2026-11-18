@@ -52,6 +52,7 @@ impl Render for CardTooltip {
                 )
         });
         opaque_surface(SurfaceVariant::Island)
+            .min_w(px(theme::TOOLTIP_MIN_WIDTH_PX))
             .max_w(px(theme::TOOLTIP_MAX_WIDTH_PX))
             .px(px(theme::TOOLTIP_PADDING_X_PX))
             .py(px(theme::TOOLTIP_PADDING_Y_PX))

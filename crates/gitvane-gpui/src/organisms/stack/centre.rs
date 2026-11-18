@@ -3,22 +3,24 @@ use gpui::{Div, Stateful, div};
 
 use super::StackHandler;
 use super::banner::{import_banner, upstream_banner};
-use super::common::{entry_section, pill, scroll_column, stack_button};
+use super::common::{entry_section, kind_button, pill, scroll_column, stack_button};
 use super::sections::{branch_section, candidate_section, lines_block, preview_section, titled};
 use super::table::branch_table;
-use crate::atoms::{ButtonKind, action_click, button, compact_tab, muted_text, pressable};
+use crate::atoms::{
+    ButtonKind, SurfaceVariant, action_click, button, compact_tab, muted_text, pressable, surface,
+};
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
-    STACK_DISCARD_ID, STACK_PREVIEW_ID, STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR,
-    STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
-    STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
-    STACK_SUMMARY_SELECTOR, STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR,
+    STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_PREVIEW_ID,
+    STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_SUBMISSION_ACTIONS_SELECTOR,
+    STACK_SUBMISSION_GRID_SELECTOR, STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID,
+    STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR,
     stack_import_review_action_id, stack_import_review_id, stack_mode_id, stack_rejected_action_id,
     stack_rejected_id,
 };
-use crate::model::{StackAction, StackMode, StackModeTab, StackSections, StackTitle};
-use crate::molecules::stack_grid;
+use crate::model::{StackAction, StackEmpty, StackMode, StackModeTab, StackSections, StackTitle};
+use crate::molecules::{empty_state, stack_grid};
 use crate::theme;
 
 const PREVIEW_ACTIONS: [(&str, &str, StackAction); 3] = [
@@ -76,27 +78,66 @@ fn title_block(title: &StackTitle, on_action: &StackHandler) -> Div {
                 .debug_selector(|| STACK_SUBTITLE_SELECTOR.to_owned())
                 .child(muted_text(title.subtitle.clone())),
         )
+}
+
+fn status_strip(title: &StackTitle, sections: &StackSections, on_action: &StackHandler) -> Div {
+    surface(SurfaceVariant::Standard)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_2()
         .child(
             div()
+                .debug_selector(|| STACK_SUMMARY_SELECTOR.to_owned())
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .debug_selector(|| STACK_SUMMARY_SELECTOR.to_owned())
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1()
-                        .children(title.summary.iter().map(pill)),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| STACK_UPDATED_SELECTOR.to_owned())
-                        .child(muted_text(title.updated.clone())),
-                ),
+                .gap_1()
+                .children(title.summary.iter().map(pill)),
         )
+        .child(
+            div()
+                .debug_selector(|| STACK_UPDATED_SELECTOR.to_owned())
+                .child(muted_text(title.updated.clone())),
+        )
+        .child(div().flex_1())
+        .child(restack_actions(sections, on_action))
+}
+
+fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(empty_state(empty.title, Some(empty.detail), STACK_EMPTY_SELECTOR))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(kind_button(
+                    ButtonKind::Primary,
+                    STACK_CREATE_ID,
+                    copy::STACK_ACTION_CREATE,
+                    true,
+                    action_click(on_action, StackAction::OpenCreate),
+                ))
+                .children(empty.can_import.then(|| {
+                    stack_button(
+                        STACK_IMPORT_ID,
+                        copy::STACK_ACTION_IMPORT,
+                        true,
+                        action_click(on_action, StackAction::OpenImport),
+                    )
+                })),
+        )
+}
+
+fn primary_kind(primary: bool) -> ButtonKind {
+    if primary { ButtonKind::Primary } else { ButtonKind::Secondary }
 }
 
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
@@ -106,10 +147,17 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
         .items_center()
         .gap_2()
         .children(sections.can_preview.then_some(PREVIEW_ACTIONS).into_iter().flatten().map(
-            |(id, label, action)| stack_button(id, label, true, action_click(on_action, action)),
+            |(id, label, action)| {
+                let primary = matches!(action, StackAction::Preview)
+                    && sections.restack_needed
+                    && !sections.can_apply
+                    && !sections.can_submit;
+                kind_button(primary_kind(primary), id, label, true, action_click(on_action, action))
+            },
         ))
         .children(sections.can_submit.then(|| {
-            stack_button(
+            kind_button(
+                ButtonKind::Primary,
                 STACK_SUBMIT_ID,
                 copy::STACK_ACTION_SUBMIT,
                 true,
@@ -117,7 +165,8 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
             )
         }))
         .children(sections.can_apply.then(|| {
-            stack_button(
+            kind_button(
+                ButtonKind::Primary,
                 STACK_APPLY_ID,
                 copy::STACK_ACTION_APPLY,
                 true,
@@ -142,9 +191,9 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
         .flex_1()
         .min_w_0()
         .children(import_banner(&sections.imports, on_action))
-        .children(sections.stacks.is_empty().then(|| muted_text(sections.empty.title)))
+        .children(sections.stacks.is_empty().then(|| empty_hero(&sections.empty, on_action)))
         .children(sections.title.as_ref().map(|title| title_block(title, on_action)))
-        .children(sections.title.as_ref().map(|_| restack_actions(sections, on_action)))
+        .children(sections.title.as_ref().map(|title| status_strip(title, sections, on_action)))
         .children(sections.upstream.as_ref().map(|notice| upstream_banner(notice, on_action)))
         .children(
             table

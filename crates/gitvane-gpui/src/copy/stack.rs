@@ -16,7 +16,7 @@ pub const STACK_IMPORT_HANDOFF_BANNER: &str = "Import keeps the recorded branch 
 pub const STACK_IMPORT_FROZEN_EXPLANATION: &str =
     "Import keeps the source tool’s Frozen label and leaves these branch refs unchanged.";
 pub const STACK_CHAIN_SEPARATOR: &str = " → ";
-pub const STACK_RAIL_TITLE: &str = "Stacked PRs";
+pub const STACK_RAIL_TITLE: &str = "Stacks";
 pub const STACK_UNNAMED: &str = "Unnamed stack";
 pub const STACK_BUILT_ON: &str = "Built on";
 pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
@@ -413,6 +413,7 @@ pub const STACK_COLUMN_NUMBER: &str = "#";
 pub const STACK_COLUMN_BRANCH: &str = "Branch";
 pub const STACK_COLUMN_STATE: &str = "State";
 pub const STACK_COLUMN_PARENT_BASE: &str = "Parent / PR base";
+pub const STACK_COLUMN_PILLS: &str = "PR / CI / review";
 pub const STACK_DETAILS_TITLE: &str = "Branch details";
 pub const STACK_FIELD_STATE: &str = "State";
 pub const STACK_FIELD_PARENT: &str = "Parent";

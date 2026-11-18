@@ -40,6 +40,7 @@ fn table_header() -> Div {
         .child(
             cell(theme::STACK_PARENT_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_PARENT_BASE)),
         )
+        .child(cell(theme::STACK_PILLS_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_PILLS)))
 }
 
 fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div {
@@ -63,6 +64,13 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
         .child(
             marked("parent", cell(theme::STACK_PARENT_COLUMN_PX))
                 .child(muted_text(row.parent_base.clone())),
+        )
+        .child(
+            marked("pills", cell(theme::STACK_PILLS_COLUMN_PX))
+                .flex()
+                .items_center()
+                .gap_1()
+                .children(row.pills.iter().map(pill)),
         );
     let selector = stack_table_row_id(index);
     div().debug_selector(move || selector).child(pressable(

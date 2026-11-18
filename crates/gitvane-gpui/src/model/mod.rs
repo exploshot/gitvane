@@ -141,8 +141,8 @@ pub use detail::{
 };
 pub use diff::{
     ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus,
-    DiscardTarget, FileHeader, FileLocation, GapRow, ImageNotice, ImagePreview, LineAnchor,
-    flatten, image_preview,
+    DiscardTarget, FileHeader, FileLocation, GapRow, ImageDimensions, ImageNotice, ImagePreview,
+    LineAnchor, ReadyImage, flatten, image_change_line, image_preview,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;

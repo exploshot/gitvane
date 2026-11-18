@@ -62,3 +62,25 @@ pub const JOB_LOADING_CONTEXT: &str = "Loading context";
 pub fn diff_context_count(count: u32) -> String {
     format!("{count} {DIFF_CONTEXT_UNCHANGED}")
 }
+pub const IMAGE_MISSING: &str = "\u{2014}";
+
+pub fn image_dimensions(width: u32, height: u32) -> String {
+    format!("{width} \u{d7} {height} px")
+}
+
+pub fn image_bytes(bytes: u64) -> String {
+    format!("{bytes} B")
+}
+
+fn signed(value: i64) -> String {
+    let sign = if value >= 0 { '+' } else { '\u{2212}' };
+    format!("{sign}{}", value.unsigned_abs())
+}
+
+pub fn image_size_change(bytes: i64) -> String {
+    format!("Size \u{394} {} B", signed(bytes))
+}
+
+pub fn image_dimension_change(width: i64, height: i64) -> String {
+    format!("Dimensions \u{394} {} \u{d7} {} px", signed(width), signed(height))
+}

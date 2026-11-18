@@ -31,6 +31,7 @@ const HOST_FIELDS: [SourceField; 1] = [SourceField::Search];
 const DETAIL_FIELDS: [SourceField; 2] = [SourceField::Path, SourceField::Label];
 const ROOT_PATH: &str = "/";
 const HOME_PREFIX: &str = "~/";
+const LABEL_MAX_CHARACTERS: usize = 256;
 const CLONE_FIELDS: [SourceField; 2] = [SourceField::Url, SourceField::Destination];
 const REMOTE_FIELDS: [SourceField; 5] = [
     SourceField::Host,
@@ -183,6 +184,7 @@ pub struct SourceForm {
     completion_parent: Option<String>,
     completing: Option<u64>,
     invalid: Option<SourceField>,
+    label_touched: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -196,7 +198,7 @@ struct RemoteDraft<'a> {
     port: Option<u16>,
     path: &'a str,
     user: Option<&'a str>,
-    label: &'a str,
+    label: String,
 }
 
 fn split_browsable(path: &str) -> Option<(&str, &str)> {
@@ -240,6 +242,18 @@ fn last_segment(path: &str) -> Option<&str> {
     path.rsplit(URL_PATH_SEPARATORS).find(|segment| !segment.is_empty())
 }
 
+pub fn derived_label(path: &str) -> String {
+    let trimmed = path.trim_end_matches(PATH_SEPARATOR);
+    if trimmed == REMOTE_HOME_ALIAS {
+        return String::new();
+    }
+    let mut label: String = trimmed.rsplit(PATH_SEPARATOR).take(1).map(str::trim).collect();
+    if label.ends_with(GIT_SUFFIX) {
+        label.truncate(label.len() - GIT_SUFFIX.len());
+    }
+    label.chars().take(LABEL_MAX_CHARACTERS).collect()
+}
+
 pub fn clone_directory_name(url: &str) -> Option<String> {
     let segment = last_segment(url.trim())?;
     let name = segment.trim_end_matches(GIT_SUFFIX);
@@ -265,6 +279,7 @@ impl SourceForm {
             completion_parent: None,
             completing: None,
             invalid: None,
+            label_touched: false,
         };
         form.focus.set(form.fields().first().copied());
         form
@@ -504,6 +519,13 @@ impl SourceForm {
     }
 
     pub fn set_text(&mut self, field: SourceField, text: String) {
+        match field {
+            SourceField::Label => self.label_touched = !text.trim().is_empty(),
+            SourceField::Path if !self.label_touched => {
+                self.texts[SourceField::Label as usize] = derived_label(&text);
+            }
+            _ => {}
+        }
         self.texts[field as usize] = text;
         if self.invalid == Some(field) {
             self.invalid = None;
@@ -560,11 +582,11 @@ impl SourceForm {
             return Err(violation(SourceField::Path, copy::REMOTE_PATH_INVALID));
         }
         let typed = self.text(SourceField::Label).trim();
-        let label = match (typed, last_segment(path)) {
-            ("", Some(derived)) => derived,
-            (typed, _) => typed,
+        let label = match typed {
+            "" => derived_label(path),
+            typed => typed.to_owned(),
         };
-        if ProtocolText::try_from(label.to_owned()).is_err() {
+        if ProtocolText::try_from(label.clone()).is_err() {
             return Err(violation(SourceField::Label, copy::REMOTE_LABEL_INVALID));
         }
         Ok(RemoteDraft { host, port, path, user: (!user.is_empty()).then_some(user), label })
@@ -572,7 +594,7 @@ impl SourceForm {
 
     pub fn remote_uri(&self) -> Result<String> {
         let draft = self.check_remote().map_err(|violation| validation(violation.message))?;
-        remote_open_uri(draft.host, draft.port, draft.path, draft.user, draft.label)
+        remote_open_uri(draft.host, draft.port, draft.path, draft.user, &draft.label)
     }
 }
 

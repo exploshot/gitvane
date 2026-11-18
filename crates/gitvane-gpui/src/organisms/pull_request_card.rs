@@ -104,6 +104,7 @@ fn ready(view: &PullRequestCardView, handlers: &PullRequestCardHandlers<'_>) -> 
         .gap_3()
         .child(filter_tabs(view.filter, view.counts, handlers.on_filter))
         .children((!view.chips.is_empty()).then(|| chips(view, handlers.on_chip)))
+        .children(view.team_lines.iter().map(muted_text))
         .children(view.groups.iter().map(|view| group(view, handlers.on_row)))
         .children(filtered_empty.then(|| {
             action_button(

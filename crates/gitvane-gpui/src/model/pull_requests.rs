@@ -63,9 +63,12 @@ impl PullRequestNotice {
     }
 }
 
-pub fn pull_request_notices(pull_requests: &DashboardPullRequests) -> Vec<PullRequestNotice> {
+fn collect_notices<'a>(
+    groups: impl Iterator<Item = &'a DashboardPullRequestGroup>,
+    informational: bool,
+) -> Vec<PullRequestNotice> {
     let mut notices = Vec::new();
-    for group in &pull_requests.groups {
+    for group in groups {
         let group_notice = group.notice.map(|notice| PullRequestNotice {
             text: notice_text(notice),
             login: None,
@@ -77,12 +80,26 @@ pub fn pull_request_notices(pull_requests: &DashboardPullRequests) -> Vec<PullRe
             informational: account.notice.is_informational(),
         });
         for notice in group_notice.into_iter().chain(account_notices) {
-            if !notices.contains(&notice) {
+            if notice.informational == informational && !notices.contains(&notice) {
                 notices.push(notice);
             }
         }
     }
     notices
+}
+
+pub fn pull_request_notices(pull_requests: &DashboardPullRequests) -> Vec<PullRequestNotice> {
+    collect_notices(pull_requests.groups.iter(), false)
+}
+
+fn team_lines(
+    pull_requests: &DashboardPullRequests,
+    filter: DashboardPullRequestFilter,
+) -> Vec<String> {
+    collect_notices(pull_requests.groups_for(filter), true)
+        .iter()
+        .map(PullRequestNotice::identity)
+        .collect()
 }
 
 pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
@@ -170,6 +187,7 @@ pub struct PullRequestCardView {
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
     pub hidden: Option<u32>,
+    pub team_lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,6 +299,7 @@ impl PullRequestCardState {
                 .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
                 .collect(),
             chips: Vec::new(),
+            team_lines: team_lines(pull_requests, filter),
             hidden: match pull_requests.hidden_by_filter {
                 HiddenByFilter::Count(count) => Some(count),
                 HiddenByFilter::NotFiltered | HiddenByFilter::Unavailable(_) => None,

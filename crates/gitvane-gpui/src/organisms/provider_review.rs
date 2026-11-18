@@ -7,14 +7,14 @@ use gpui::{
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, action_click, back_action, badge, control_button, heading,
-    muted_text, section_title, skeleton_line,
+    markdown_text, muted_text, section_title, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
     REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID, REVIEW_COPY_OID_MENU_ID,
-    REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR,
-    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
-    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
+    REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR,
+    REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
+    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
     REVIEW_STATUS_SELECTOR, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
@@ -446,7 +446,7 @@ fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Div {
         div().flex().flex_col().gap_1().child(section_title(title)).child(body)
     };
     let description = match &header.description {
-        Some(text) => div().text_sm().child(SharedString::from(text.clone())),
+        Some(text) => div().text_sm().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
         None => muted_text(copy::REVIEW_NO_DESCRIPTION),
     };
     div()

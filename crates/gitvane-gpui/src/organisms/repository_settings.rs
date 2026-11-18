@@ -230,7 +230,7 @@ pub fn repository_settings_panel(
         ),
         tree(tab, on_action),
         settings_page(Some(header), groups),
-        div(),
+        None::<Div>,
     )
     .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())
 }

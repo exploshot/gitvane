@@ -21,6 +21,8 @@ pub fn danger_panel() -> Div {
 pub fn modal_frame(content: Div) -> Div {
     div()
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
         .occlude()
         .flex()

@@ -371,10 +371,13 @@ fn failure_line(failure: &TrackerIssueListFailure) -> String {
 }
 
 fn source_failure_line(failure: &SourceFailure, connections: &[TrackerConnection]) -> String {
-    let source = connections
+    let source = match connections
         .iter()
         .find(|connection| connection.connection_id == failure.connection_id)
-        .map_or(failure.connection_id.as_str(), |connection| connection.label.as_str());
+    {
+        Some(connection) => connection.label.as_str(),
+        None => copy::ISSUES_FAILURE_UNKNOWN_SOURCE,
+    };
     let reason = match &failure.reason {
         SourceFailureReason::Tracker(reason) => failure_line(reason),
         SourceFailureReason::Read(cause) => copy::issues_failure_read(cause),

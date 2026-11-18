@@ -50,6 +50,7 @@ pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
 pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";
 pub const ISSUES_LINKED: &str = "Issue tracker linked.";
 pub const ISSUES_LIST_FAILURE: &str = "Some issues could not be listed";
+pub const ISSUES_FAILURE_UNKNOWN_SOURCE: &str = "An unknown tracker connection";
 pub const ISSUES_FAILURE_SEPARATOR: &str = "; ";
 pub const ISSUES_FAILURE_SIGN_IN: &str = "Sign in to the tracker";
 pub const ISSUES_FAILURE_PERMISSION: &str = "The tracker denied access";

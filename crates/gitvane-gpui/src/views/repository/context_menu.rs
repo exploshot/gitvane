@@ -281,7 +281,7 @@ impl RepositoryView {
             let deleting = async {
                 let settlement = runtime
                     .transport(path, TransportOperation::DeleteRemoteBranch { request }, None)
-                    .await??;
+                    .await?;
                 match settlement.result? {
                     TransportResult::DeleteRemoteBranch(outcome) => Ok(outcome),
                     _ => {

@@ -75,8 +75,6 @@ pub use repository_insights::{
     DurationSample, PrInsightsUnavailableReason, PrSizeBand, RepositoryPrInsights,
     RepositoryPrInsightsState, SizeReviewRounds,
 };
-#[cfg(unix)]
-pub mod resource_trust;
 pub mod remote_catalog;
 pub mod remote_clone;
 pub mod remote_codec;
@@ -88,6 +86,8 @@ pub mod remote_leases;
 pub mod remote_path;
 pub mod remote_protocol;
 pub mod remote_workers;
+#[cfg(unix)]
+pub mod resource_trust;
 mod validated_string;
 #[cfg(test)]
 #[path = "../tests/unit/validation_helpers.rs"]

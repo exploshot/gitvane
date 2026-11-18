@@ -300,10 +300,6 @@ impl ConstellationSession {
         &self.state
     }
 
-    pub fn requested(&self) -> bool {
-        self.state != AnalysisState::Idle
-    }
-
     pub fn loading(&self) -> bool {
         self.state == AnalysisState::Loading
     }

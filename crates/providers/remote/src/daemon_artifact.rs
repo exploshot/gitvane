@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,6 +12,7 @@ use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DaemonArtifactManifest, DaemonArtifactTarget,
     MAX_DAEMON_ARTIFACT_MANIFEST_BYTES, decode_daemon_artifact_manifest,
 };
+use shared_types::resource_trust::unwritable_by_others_file;
 
 const MANIFEST_FILENAME: &str = "manifest.json";
 const REJECTED_TARGET_SEPARATOR: &str = ", ";
@@ -235,7 +235,7 @@ fn regular_file(directory: &File, name: &str) -> Result<File, DaemonArtifactErro
         .map_err(|error| io("open_resource", error.into()))?,
     );
     let metadata = file.metadata().map_err(|source| io("inspect_resource", source))?;
-    if !metadata.is_file() || metadata.nlink() != 1 {
+    if !unwritable_by_others_file(&metadata, rustix::process::geteuid().as_raw()) {
         return Err(DaemonArtifactError::UnsafeResource);
     }
     Ok(file)

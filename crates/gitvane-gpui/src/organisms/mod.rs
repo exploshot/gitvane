@@ -127,8 +127,7 @@ pub use repository_pull_requests::{
 pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
-    RepositorySettingsHandler, repository_settings_panel, settings_card, settings_card_with_action,
-    tracker_group,
+    RepositorySettingsHandler, repository_settings_panel, tracker_group,
 };
 pub use repository_sidebar::{
     FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, SelectRef, SidebarActions,
@@ -142,7 +141,9 @@ pub use setting_row::{
 };
 pub use settings_live_effect::settings_live_effect;
 pub use settings_shell::{settings_page, settings_section, settings_shell};
-pub use settings_tree::{settings_tree, settings_tree_frame, settings_tree_row};
+pub use settings_tree::{
+    SettingsTreeHead, settings_nav_group, settings_tree, settings_tree_frame, settings_tree_row,
+};
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceEditor, source_editor};

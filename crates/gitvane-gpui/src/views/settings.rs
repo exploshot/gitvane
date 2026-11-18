@@ -50,9 +50,9 @@ use crate::molecules::{
     settings_group, settings_groups,
 };
 use crate::organisms::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_live_effect,
-    settings_page, settings_section, settings_shell, settings_tree, signing_effective_group,
-    signing_row,
+    BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsTreeHead, setting_row,
+    settings_live_effect, settings_page, settings_section, settings_shell, settings_tree,
+    signing_effective_group, signing_row,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
@@ -1109,6 +1109,7 @@ impl SettingsView {
         div()
             .flex()
             .gap_2()
+            .w_full()
             .children(
                 [
                     (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
@@ -1121,6 +1122,7 @@ impl SettingsView {
                         true,
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
                     )
+                    .flex_1()
                 }),
             )
             .into_any_element()
@@ -1370,8 +1372,10 @@ impl Render for SettingsView {
         let on_managed: ActionHandler<ManagedPage> = Rc::new(move |page, cx| {
             managed_entity.update(cx, |view, cx| view.select_managed(page, cx))
         });
+        let scope = (self.repository.is_some() || self.model.scope() == SettingScope::Repository)
+            .then(|| self.scope_switch(cx));
         let tree = settings_tree(
-            search,
+            SettingsTreeHead { scope, search: search.into_any_element() },
             &page.categories,
             page.selected,
             &on_select,
@@ -1387,16 +1391,13 @@ impl Render for SettingsView {
             cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
         ));
         let controls = self.managed.is_none().then(|| {
-            [
-                self.scope_switch(cx),
-                text_action(
-                    SETTINGS_OPEN_FILE_ID,
-                    copy::SETTINGS_OPEN_AS_FILE,
-                    true,
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
-                )
-                .into_any_element(),
-            ]
+            [text_action(
+                SETTINGS_OPEN_FILE_ID,
+                copy::SETTINGS_OPEN_AS_FILE,
+                true,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
+            )
+            .into_any_element()]
         });
         settings_shell(
             copy::SETTINGS_TITLE,

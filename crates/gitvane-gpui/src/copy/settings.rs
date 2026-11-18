@@ -7,8 +7,8 @@ use crate::model::{ManagedPage, SavedSession, SettingsGroup};
 
 pub const SETTINGS_TITLE: &str = "Settings";
 pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
-pub const SETTINGS_SCOPE_GLOBAL: &str = "Global";
-pub const SETTINGS_SCOPE_REPOSITORY: &str = "Repository";
+pub const SETTINGS_SCOPE_GLOBAL: &str = "Application";
+pub const SETTINGS_SCOPE_REPOSITORY: &str = "This repository";
 pub const SETTINGS_CLOSE: &str = "Close";
 pub const SETTINGS_OPEN_AS_FILE: &str = "Open as file";
 pub const SETTINGS_RESET: &str = "Reset to inherited";

@@ -26,9 +26,9 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, action_cells, action_row, dropdown_host, empty_state, field_row, menu_row,
-    muted_row, option_row, panel_frame,
+    muted_row, option_row, panel_frame, settings_group,
 };
-use crate::organisms::{consequence_confirmation, settings_card_with_action};
+use crate::organisms::consequence_confirmation;
 use crate::theme;
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
@@ -461,8 +461,13 @@ pub fn management_page(
         .gap_3()
         .children(confirmation.map(|text| management_confirmation(&text, consequence, on_action)))
         .children(sections.into_iter().map(|(tab, body, form)| {
-            settings_card_with_action(tab.label(), section_action(tab, form.is_some(), on_action))
-                .children(form)
-                .child(management_rows(tab, &body, on_action))
+            settings_group(
+                tab.label(),
+                None,
+                section_action(tab, form.is_some(), on_action).map(IntoElement::into_any_element),
+                form.map(IntoElement::into_any_element)
+                    .into_iter()
+                    .chain([management_rows(tab, &body, on_action).into_any_element()]),
+            )
         }))
 }

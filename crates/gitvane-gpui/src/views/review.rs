@@ -20,10 +20,11 @@ use crate::model::{
 use crate::molecules::{GapAction, VerdictControl};
 use crate::organisms::{
     CloseAction, DiffViewer, FocusAction, HunkStepAction, LayoutAction, ReviewAction,
-    ReviewGutters, ReviewHandler, ReviewSubmitDialog, ReviewWorkspace, diff_viewer,
+    ReviewGutters, ReviewHandler, ReviewSide, ReviewSubmitDialog, ReviewWorkspace, diff_viewer,
     review_submit_dialog, review_workspace, step_hunk,
 };
 use crate::runtime::RepositoryRuntime;
+use crate::theme;
 
 const DOUBLE_CLICK_COUNT: usize = 2;
 
@@ -217,6 +218,30 @@ impl ReviewView {
         cx.notify();
     }
 
+    fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
+        match self.model.reveal_thread(index) {
+            Ok(Some(row)) => self
+                .scroll
+                .set_offset(point(px(0.0), px(-(row as f32) * theme::DIFF_ROW_HEIGHT_PX))),
+            Ok(None) => {}
+            Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED, &error, cx),
+        }
+    }
+
+    fn open_check(&self, index: usize, cx: &mut Context<Self>) {
+        match self.model.check_url(index) {
+            Some(url) if is_browsable(url) => cx.open_url(url),
+            _ => self.messages.update(cx, |messages, cx| {
+                messages.push(
+                    copy::REVIEW_CHECK_OPEN_FAILED,
+                    Some(self.model.target().tab_title()),
+                    cx,
+                )
+            }),
+        }
+    }
+
     fn open_provider(&self, cx: &mut Context<Self>) {
         match self.model.request().map(|request| request.web_url.as_str()) {
             Some(url) if is_browsable(url) => cx.open_url(url),
@@ -293,6 +318,9 @@ impl ReviewView {
             }
             ReviewAction::SubmitReview => self.submit(cx),
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
+            ReviewAction::SelectSideTab(tab) => self.model.set_side_tab(tab),
+            ReviewAction::RevealThread(index) => self.reveal_thread(index, cx),
+            ReviewAction::OpenCheck(index) => self.open_check(index, cx),
         }
         cx.notify();
     }
@@ -425,6 +453,13 @@ impl Render for ReviewView {
                 notice: self.model.file_notice(),
                 diff_focused: self.diff_focused,
                 verdicts: &verdicts,
+                side: ReviewSide {
+                    tab: self.model.side_tab(),
+                    threads: self.model.threads(),
+                    comments_unavailable: self.model.comments_unavailable(),
+                    checks: self.model.checks(),
+                    checks_unavailable: self.model.checks_unavailable(),
+                },
             },
             diff,
             ReviewGutters { tree: tree_handle, side: side_handle },

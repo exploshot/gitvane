@@ -1782,6 +1782,23 @@ pub fn review_directory_id(path: &str) -> SharedString {
     SharedString::from(format!("{REVIEW_DIRECTORY_PREFIX}{path}"))
 }
 
+pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";
+pub const REVIEW_SIDE_TAB_OVERVIEW_ID: &str = "review-side-tab-overview";
+pub const REVIEW_SIDE_TAB_THREADS_ID: &str = "review-side-tab-threads";
+pub const REVIEW_SIDE_TAB_CHECKS_ID: &str = "review-side-tab-checks";
+pub const REVIEW_THREADS_EMPTY_SELECTOR: &str = "review-threads-empty";
+pub const REVIEW_CHECKS_EMPTY_SELECTOR: &str = "review-checks-empty";
+const REVIEW_THREAD_PREFIX: &str = "review-thread-";
+const REVIEW_CHECK_PREFIX: &str = "review-check-";
+
+pub fn review_thread_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_THREAD_PREFIX}{index}"))
+}
+
+pub fn review_check_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_CHECK_PREFIX}{index}"))
+}
+
 pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
 pub const REPO_PR_VERDICT_PREFIX: &str = "repo-pr-verdict-";
 pub const REVIEW_SUBMIT_BODY_ID: &str = "review-submit-body";
@@ -1824,12 +1841,8 @@ pub const PR_NO_ACCOUNT_SELECTOR: &str = "pr-no-account";
 pub const PR_LOADING_SELECTOR: &str = "pr-loading";
 pub const REPO_PR_DETAIL_LOADING_SELECTOR: &str = "repo-pr-detail-loading";
 const REPO_PR_LOCAL_ROW_PREFIX: &str = "repo-pr-local-row-";
-pub const LOCAL_REVIEW_PANEL_SELECTOR: &str = "local-review-panel";
 pub const LOCAL_REVIEW_CHECK_SELECTOR: &str = "local-review-check";
-pub const LOCAL_REVIEW_CLOSE_ID: &str = "local-review-close";
-pub const LOCAL_REVIEW_LAYOUT_ID: &str = "local-review-layout";
 pub const LOCAL_REVIEW_META_SELECTOR: &str = "local-review-meta";
-pub const LOCAL_REVIEW_TAB_FILES_ID: &str = "local-review-tab-files";
 pub const LOCAL_REVIEW_TAB_COMMENTS_ID: &str = "local-review-tab-comments";
 pub const LOCAL_REVIEW_TAB_AGENT_ID: &str = "local-review-tab-agent";
 pub const LOCAL_REVIEW_TAB_CHECKS_ID: &str = "local-review-tab-checks";

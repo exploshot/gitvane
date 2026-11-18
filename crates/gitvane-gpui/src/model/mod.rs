@@ -267,8 +267,9 @@ pub use operations::{
 pub use ownership_gaps::{OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows};
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference};
 pub use provider_review::{
-    ProviderReviewModel, ReviewAvailability, ReviewHeader, ReviewLookup, ReviewRow, ReviewSection,
-    ReviewTarget,
+    ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
+    ReviewLookup, ReviewRow, ReviewSection, ReviewSideTab, ReviewTarget, ReviewThread,
+    ReviewThreadComment, ReviewThreadState,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};

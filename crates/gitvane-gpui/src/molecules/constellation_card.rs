@@ -1,14 +1,15 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
+use review_analysis::WalkUnit;
 
 use crate::copy;
 use crate::element_ids::constellation_card_id;
-use crate::model::{ConstellationNode, DetailLevel, NodeProgress, Rect};
+use crate::model::{DetailLevel, NodeProgress, Rect};
 use crate::theme;
 
 pub struct ConstellationCard<'a> {
     pub index: usize,
-    pub node: &'a ConstellationNode,
+    pub node: &'a WalkUnit,
     pub level: DetailLevel,
     pub progress: Option<NodeProgress>,
     pub selected: bool,
@@ -32,42 +33,40 @@ fn progress_bar(progress: Option<NodeProgress>) -> Div {
 
 fn body(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
-    let name = div()
+    let node = props.node;
+    let title = div()
         .min_w_0()
         .truncate()
         .text_sm()
         .text_color(rgb(palette.text))
-        .child(SharedString::from(props.node.name().to_owned()));
-    let counts = || {
-        div().text_xs().text_color(rgb(palette.text_muted)).child(SharedString::from(
-            copy::constellation_counts(props.node.sections, props.node.hunks),
-        ))
-    };
-    let path = || {
+        .child(SharedString::from(copy::constellation_step_title(node.step, &node.title)));
+    let location = div()
+        .min_w_0()
+        .truncate()
+        .text_xs()
+        .text_color(rgb(palette.text_faint))
+        .child(SharedString::from(copy::constellation_location(&node.path, node.lines)));
+    let changes = div()
+        .text_xs()
+        .text_color(rgb(palette.text_muted))
+        .child(SharedString::from(copy::constellation_changes(node.additions, node.deletions)));
+    let linked = (node.sections > 1).then(|| {
         div()
-            .min_w_0()
-            .truncate()
             .text_xs()
-            .text_color(rgb(palette.text_faint))
-            .child(SharedString::from(props.node.path.clone()))
-    };
+            .text_color(rgb(palette.text_muted))
+            .child(SharedString::from(copy::constellation_linked(node.sections)))
+    });
     match props.level {
-        DetailLevel::Far => div().flex().flex_col().justify_center().flex_1().child(name),
-        DetailLevel::Mid => div()
+        DetailLevel::Far => div().flex().flex_col().justify_center().flex_1().child(title),
+        DetailLevel::Mid | DetailLevel::Near => div()
             .flex()
             .flex_col()
             .gap(px(theme::CANVAS_CARD_GAP_PX))
             .flex_1()
-            .child(name)
-            .child(path())
-            .child(counts()),
-        DetailLevel::Near => div()
-            .flex()
-            .flex_col()
-            .gap(px(theme::CANVAS_CARD_GAP_PX))
-            .flex_1()
-            .child(name)
-            .child(counts()),
+            .child(title)
+            .child(location)
+            .child(changes)
+            .children(linked),
     }
 }
 

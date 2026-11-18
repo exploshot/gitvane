@@ -1,9 +1,5 @@
-use std::collections::{HashMap, HashSet};
-
-use shared_types::{
-    ReviewAnalysisPage, ReviewFile, ReviewNodeId, ReviewPriority, ReviewRelation,
-    ReviewRelationKind,
-};
+use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit, derive_hunk_walk};
+use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
 use crate::copy;
 use crate::model::node_canvas::{
@@ -22,7 +18,6 @@ pub const COLUMN_GAP_PX: f32 = 28.0;
 pub const ROW_GAP_PX: f32 = 20.0;
 pub const PADDING_PX: f32 = 32.0;
 pub const FRAME_HEADER_PX: f32 = 28.0;
-pub const RELATION_EDGE_CAP: usize = 400;
 pub const CARD_FAR: (f32, f32) = (168.0, 40.0);
 pub const CARD_MID: (f32, f32) = (280.0, 132.0);
 pub const CARD_NEAR: (f32, f32) = (400.0, 220.0);
@@ -84,40 +79,6 @@ pub enum ReviewMode {
     Constellation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConstellationNode {
-    pub id: String,
-    pub path: String,
-    pub previous_path: Option<String>,
-    pub stack: usize,
-    pub priority: ReviewPriority,
-    pub sections: usize,
-    pub hunks: usize,
-}
-
-impl ConstellationNode {
-    pub fn name(&self) -> &str {
-        match self.path.rsplit_once('/') {
-            Some((_, name)) => name,
-            None => &self.path,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConstellationStack {
-    pub id: String,
-    pub title: String,
-    pub nodes: Vec<usize>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConstellationRelation {
-    pub from: usize,
-    pub to: usize,
-    pub kind: ReviewRelationKind,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeProgress {
     pub reviewed: usize,
@@ -136,55 +97,8 @@ impl NodeProgress {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Constellation {
-    nodes: Vec<ConstellationNode>,
-    stacks: Vec<ConstellationStack>,
-    relations: Vec<ConstellationRelation>,
-    order: Vec<usize>,
+    walk: HunkWalk,
     progress: Vec<NodeProgress>,
-}
-
-fn relation_file(node: &ReviewNodeId) -> &str {
-    match node {
-        ReviewNodeId::File { file_id } | ReviewNodeId::Section { file_id, .. } => file_id,
-    }
-}
-
-fn walk_order(page: &ReviewAnalysisPage) -> Vec<&ReviewFile> {
-    let mut files: Vec<&ReviewFile> = page.files.iter().collect();
-    files.sort_by(|a, b| a.ranking.order_rank.cmp(&b.ranking.order_rank).then(a.id.cmp(&b.id)));
-    let by_id: HashMap<&str, &ReviewFile> =
-        page.files.iter().map(|file| (file.id.as_str(), file)).collect();
-    let mut children: HashMap<&str, Vec<(u32, &str)>> = HashMap::new();
-    for branch in &page.file_tree.tree.branches {
-        children
-            .entry(branch.parent_id.as_str())
-            .or_default()
-            .push((branch.order, branch.child_id.as_str()));
-    }
-    for siblings in children.values_mut() {
-        siblings.sort();
-    }
-    let child_ids: HashSet<&str> =
-        page.file_tree.tree.branches.iter().map(|branch| branch.child_id.as_str()).collect();
-    let roots =
-        files.iter().filter(|file| !child_ids.contains(file.id.as_str())).chain(files.iter());
-    let mut visited: HashSet<&str> = HashSet::new();
-    let mut walked = Vec::with_capacity(files.len());
-    for root in roots {
-        let mut pending = vec![root.id.as_str()];
-        while let Some(id) = pending.pop() {
-            if !visited.insert(id) {
-                continue;
-            }
-            if let Some(file) = by_id.get(id) {
-                walked.push(*file);
-            }
-            if let Some(siblings) = children.get(id) {
-                pending.extend(siblings.iter().rev().map(|(_, child)| *child));
-            }
-        }
-    }
-    walked
 }
 
 fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
@@ -198,79 +112,45 @@ fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
     }
 }
 
+struct Slot {
+    column: usize,
+    row: usize,
+}
+
+struct StackLayout {
+    slots: Vec<(usize, Slot)>,
+    columns: usize,
+    rows: usize,
+}
+
 impl Constellation {
     pub fn build(pages: &[ReviewAnalysisPage]) -> Option<Self> {
-        let mut ordered: Vec<&ReviewAnalysisPage> = pages.iter().collect();
-        ordered.sort_by_key(|page| page.ordinal);
-        let mut nodes: Vec<ConstellationNode> = Vec::new();
-        let mut stacks: Vec<ConstellationStack> = Vec::new();
-        let mut index: HashMap<String, usize> = HashMap::new();
-        for page in ordered.iter() {
-            let stack = stacks.len();
-            let mut members = Vec::new();
-            for file in walk_order(page) {
-                if index.contains_key(&file.id) {
-                    continue;
-                }
-                let sections = match &file.section_tree {
-                    Some(tree) => tree.sections.as_slice(),
-                    None => &[],
-                };
-                index.insert(file.id.clone(), nodes.len());
-                members.push(nodes.len());
-                nodes.push(ConstellationNode {
-                    id: file.id.clone(),
-                    path: file.path.clone(),
-                    previous_path: file.previous_path.clone(),
-                    stack,
-                    priority: file.review_priority,
-                    sections: sections.len(),
-                    hunks: sections.iter().map(|section| section.changed_line_ranges.len()).sum(),
-                });
-            }
-            stacks.push(ConstellationStack {
-                id: page.stack.id.clone(),
-                title: page.stack.title.clone(),
-                nodes: members,
-            });
-        }
-        if nodes.is_empty() {
+        let walk = derive_hunk_walk(pages);
+        if walk.units.is_empty() {
             return None;
         }
-        let order = stacks.iter().flat_map(|stack| stack.nodes.iter().copied()).collect();
-        let progress =
-            nodes.iter().map(|node| NodeProgress { reviewed: 0, total: node.hunks }).collect();
-        let mut related: Vec<&ReviewRelation> =
-            ordered.iter().flat_map(|page| page.relations.iter()).collect();
-        related.sort_by_key(|relation| std::cmp::Reverse(relation.weight));
-        let mut seen = HashSet::new();
-        let relations = related
-            .into_iter()
-            .filter_map(|relation| {
-                let from = *index.get(relation_file(&relation.from_node_id))?;
-                let to = *index.get(relation_file(&relation.to_node_id))?;
-                (from != to && seen.insert((from, to, relation.kind)))
-                    .then_some(ConstellationRelation { from, to, kind: relation.kind })
-            })
-            .take(RELATION_EDGE_CAP)
+        let progress = walk
+            .units
+            .iter()
+            .map(|unit| NodeProgress { reviewed: 0, total: unit.sections.max(1) })
             .collect();
-        Some(Self { nodes, stacks, relations, order, progress })
+        Some(Self { walk, progress })
     }
 
-    pub fn nodes(&self) -> &[ConstellationNode] {
-        &self.nodes
+    pub fn nodes(&self) -> &[WalkUnit] {
+        &self.walk.units
     }
 
-    pub fn stacks(&self) -> &[ConstellationStack] {
-        &self.stacks
+    pub fn stacks(&self) -> &[WalkStack] {
+        &self.walk.stacks
     }
 
-    pub fn relations(&self) -> &[ConstellationRelation] {
-        &self.relations
+    pub fn edges(&self) -> &[WalkEdge] {
+        &self.walk.edges
     }
 
     pub fn order(&self) -> &[usize] {
-        &self.order
+        &self.walk.order
     }
 
     pub fn progress(&self, node: usize) -> Option<NodeProgress> {
@@ -287,37 +167,80 @@ impl Constellation {
         }
     }
 
+    fn stack_layout(&self, stack: &WalkStack) -> StackLayout {
+        let mut slots = Vec::with_capacity(stack.units.len());
+        let mut columns = 0;
+        let mut rows = 0;
+        let mut shared: Option<(usize, usize)> = None;
+        let mut index = 0;
+        while index < stack.units.len() {
+            let tree = self.walk.units[stack.units[index]].tree;
+            let group: Vec<usize> = stack.units[index..]
+                .iter()
+                .copied()
+                .take_while(|unit| self.walk.units[*unit].tree == tree)
+                .collect();
+            index += group.len();
+            if let (&[unit], Some((column, row))) = (group.as_slice(), shared) {
+                slots.push((unit, Slot { column, row }));
+                shared = Some((column, row + 1));
+                rows = rows.max(row + 1);
+                continue;
+            }
+            let width =
+                group.iter().fold(0, |widest, unit| widest.max(self.walk.units[*unit].depth)) + 1;
+            for (row, unit) in group.iter().enumerate() {
+                let column = columns + self.walk.units[*unit].depth;
+                slots.push((*unit, Slot { column, row }));
+            }
+            shared = (group.len() == 1).then_some((columns, 1));
+            columns += width;
+            rows = rows.max(group.len());
+        }
+        StackLayout { slots, columns, rows }
+    }
+
     pub fn scene(&self, level: DetailLevel) -> Scene {
         let (width, height) = level.card_size();
-        let mut rects = vec![Rect::default(); self.nodes.len()];
-        let mut frames = Vec::with_capacity(self.stacks.len());
-        for (column, stack) in self.stacks.iter().enumerate() {
-            let x = PADDING_PX + column as f32 * (width + COLUMN_GAP_PX);
-            let top = PADDING_PX + FRAME_HEADER_PX;
-            for (row, node) in stack.nodes.iter().enumerate() {
-                if let Some(rect) = rects.get_mut(*node) {
-                    *rect = Rect::new(x, top + row as f32 * (height + ROW_GAP_PX), width, height);
+        let mut rects = vec![Rect::default(); self.walk.units.len()];
+        let mut frames = Vec::with_capacity(self.walk.stacks.len());
+        let top = PADDING_PX + FRAME_HEADER_PX;
+        let mut left = PADDING_PX;
+        for stack in &self.walk.stacks {
+            let layout = self.stack_layout(stack);
+            for (unit, slot) in &layout.slots {
+                if let Some(rect) = rects.get_mut(*unit) {
+                    *rect = Rect::new(
+                        left + slot.column as f32 * (width + COLUMN_GAP_PX),
+                        top + slot.row as f32 * (height + ROW_GAP_PX),
+                        width,
+                        height,
+                    );
                 }
             }
-            let rows = stack.nodes.len() as f32;
+            let columns = layout.columns as f32;
+            let rows = layout.rows as f32;
+            let frame_width = columns * width + (columns - 1.0).max(0.0) * COLUMN_GAP_PX;
             frames.push(SceneFrame {
                 rect: Rect::new(
-                    x,
+                    left,
                     PADDING_PX,
-                    width,
+                    frame_width,
                     FRAME_HEADER_PX + rows * height + (rows - 1.0).max(0.0) * ROW_GAP_PX,
                 ),
                 title: stack.title.clone(),
             });
+            left += frame_width + COLUMN_GAP_PX;
         }
         let edges = self
-            .relations
+            .walk
+            .edges
             .iter()
-            .map(|relation| SceneEdge {
-                from: relation.from,
-                to: relation.to,
-                dash: dash_for(relation.kind),
-                label: Some(copy::relation_label(relation.kind)),
+            .map(|edge| SceneEdge {
+                from: edge.from,
+                to: edge.to,
+                dash: dash_for(edge.kind),
+                label: Some(copy::relation_label(edge.kind)),
             })
             .collect();
         Scene::new(rects, edges, frames)

@@ -137,8 +137,8 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
-    AnalysisState, Constellation, ConstellationNode, ConstellationSession, DetailLevel,
-    FRAME_HEADER_PX, NodeProgress, ReviewMode,
+    AnalysisState, Constellation, ConstellationSession, DetailLevel, FRAME_HEADER_PX, NodeProgress,
+    ReviewMode,
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,

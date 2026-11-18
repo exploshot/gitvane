@@ -26,6 +26,21 @@ pub fn constellation_status(reviewed: usize, total: usize, stacks: usize) -> Str
     format!("{reviewed} of {total} reviewed \u{b7} {stacks} stacks")
 }
 
-pub fn constellation_counts(sections: usize, hunks: usize) -> String {
-    format!("{sections} sections \u{b7} {hunks} hunks")
+pub fn constellation_step_title(step: usize, title: &str) -> String {
+    format!("{step}. {title}")
+}
+
+pub fn constellation_location(path: &str, lines: Option<(u32, u32)>) -> String {
+    match lines {
+        Some((start, end)) => format!("{path}:{start}\u{2013}{end}"),
+        None => path.to_owned(),
+    }
+}
+
+pub fn constellation_changes(additions: u32, deletions: u32) -> String {
+    format!("+{additions} \u{2212}{deletions}")
+}
+
+pub fn constellation_linked(hunks: usize) -> String {
+    format!("{hunks} linked hunks")
 }

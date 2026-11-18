@@ -1,4 +1,6 @@
-use gitvane_gpui::model::{Anchor, DetailLevel, Rect, Viewport, hit_test, step_target};
+use gitvane_gpui::model::{
+    Anchor, Constellation, DetailLevel, Rect, Viewport, hit_test, step_target,
+};
 
 const ZOOM_SAMPLES: [(f32, DetailLevel); 6] = [
     (0.2, DetailLevel::Far),
@@ -60,4 +62,9 @@ fn hit_test_prefers_the_topmost_node() {
     assert_eq!(hit_test(&rects, (30.0, 30.0)), Some(1));
     assert_eq!(hit_test(&rects, (5.0, 5.0)), Some(0));
     assert_eq!(hit_test(&rects, (500.0, 5.0)), None);
+}
+
+#[test]
+fn empty_analysis_builds_no_constellation() {
+    assert!(Constellation::build(&[]).is_none());
 }

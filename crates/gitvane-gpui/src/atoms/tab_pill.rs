@@ -1,10 +1,11 @@
 use gpui::prelude::*;
 use gpui::{FontWeight, Rgba, px, rgb};
 
+use crate::atoms::selected_wash;
 use crate::theme;
 
 pub fn tab_pill<E: Styled>(element: E, selected: bool) -> E {
-    element
+    let element = element
         .px_3()
         .py_1()
         .rounded_md()
@@ -14,7 +15,8 @@ pub fn tab_pill<E: Styled>(element: E, selected: bool) -> E {
         } else {
             theme::palette().border
         }))
-        .bg(rgb(if selected { theme::palette().surface_raised } else { theme::palette().surface }))
+        .bg(rgb(theme::palette().surface));
+    selected_wash(element, selected)
 }
 
 fn tab_frame<E: Styled>(element: E, text_px: f32) -> E {

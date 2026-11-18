@@ -54,5 +54,5 @@ pub fn icon_button(
     )
     .debug_selector(move || id.to_string())
     .tooltip(text_tooltip(label))
-    .when(hoverable, |button| button.hover(|hover| hover.bg(rgb(palette.surface_raised))))
+    .when(hoverable, |button| button.hover(|hover| hover.bg(rgb(palette.wash_hover))))
 }

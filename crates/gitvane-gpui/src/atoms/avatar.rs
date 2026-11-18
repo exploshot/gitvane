@@ -5,7 +5,6 @@ use crate::theme;
 
 pub fn avatar(initials: impl Into<SharedString>, size_px: f32) -> Div {
     let palette = theme::palette();
-    let on_accent = if palette.is_dark { palette.background } else { theme::ON_ACCENT_LIGHT };
     div()
         .flex()
         .flex_none()
@@ -20,6 +19,6 @@ pub fn avatar(initials: impl Into<SharedString>, size_px: f32) -> Div {
         ))
         .text_size(px(theme::AVATAR_TEXT_PX))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(on_accent))
+        .text_color(rgb(palette.on_accent))
         .child(initials.into())
 }

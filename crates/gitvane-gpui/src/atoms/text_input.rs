@@ -75,7 +75,7 @@ pub fn text_input_flagged(
     let border = match (invalid, focused) {
         (true, _) => palette.danger,
         (false, true) => palette.text_muted,
-        (false, false) => palette.border,
+        (false, false) => palette.control_border,
     };
     let shown = if text.is_empty() {
         div().text_color(rgb(theme::palette().text_muted)).child(placeholder)
@@ -94,7 +94,7 @@ pub fn text_input_flagged(
         .rounded_md()
         .border_1()
         .border_color(rgb(border))
-        .bg(rgb(theme::palette().surface))
+        .bg(rgb(palette.surface_sunken))
         .text_sm()
         .child(shown)
 }

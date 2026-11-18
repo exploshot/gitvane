@@ -124,7 +124,7 @@ pub fn toast_card(
     .border_1()
     .border_color(rgb(props.kind.border()))
     .bg(rgb(palette.panel_background))
-    .shadow_lg()
+    .shadow(vec![theme::elevation_shadow()])
     .text_size(px(theme::TOAST_TEXT_PX))
     .text_color(rgb(palette.text))
 }
@@ -140,5 +140,5 @@ pub fn toast_overflow(
         .justify_end()
         .w_full()
         .text_color(rgb(theme::palette().accent))
-        .shadow_lg()
+        .shadow(vec![theme::elevation_shadow()])
 }

@@ -76,7 +76,7 @@ pub fn reason_menu_row(
 }
 
 pub fn menu_highlight(row: Stateful<Div>, highlighted: bool) -> Stateful<Div> {
-    row.when(highlighted, |row| row.bg(rgb(theme::palette().surface_raised)))
+    row.when(highlighted, |row| row.bg(theme::palette().accent_bg.rgba()))
 }
 
 pub fn menu_separator() -> Div {

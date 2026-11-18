@@ -123,7 +123,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             .py_1()
             .text_sm()
             .text_color(rgb(palette.text))
-            .when(highlighted, |row| row.bg(rgb(palette.surface_raised)))
+            .when(highlighted, |row| row.bg(palette.accent_bg.rgba()))
             .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, palette.text_muted)))
             .child(
                 div()

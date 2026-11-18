@@ -135,9 +135,9 @@ pub fn workspace_tab(
         } else {
             transparent_black()
         })
-        .bg(rgb(if props.current { palette.surface_raised } else { palette.surface }))
+        .bg(if props.current { palette.accent_bg.rgba() } else { rgb(palette.surface) })
         .when(!props.current, |tab| {
-            tab.group_hover(GROUP, |hover| hover.bg(rgb(palette.surface_raised)))
+            tab.group_hover(GROUP, |hover| hover.bg(rgb(palette.wash_hover)))
         })
         .child(member)
         .when_some(props.repository, |tab, repository| {

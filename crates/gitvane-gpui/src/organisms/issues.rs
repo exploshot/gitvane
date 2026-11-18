@@ -112,7 +112,7 @@ fn issue_table(
                 let context = Rc::clone(on_context);
                 let row = issue_row(index, issue, entry.source, now, on_action, on_context)
                     .id(SharedString::from(issue_row_id(index)))
-                    .when(entry.cursor, |row| row.bg(rgb(theme::palette().surface_raised)))
+                    .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
                     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                         context(index, event.position, cx)
                     })

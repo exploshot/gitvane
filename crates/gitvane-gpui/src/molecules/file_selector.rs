@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use std::rc::Rc;
 
-use gpui::{App, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div, rgb};
+use gpui::{App, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div};
 
 use crate::atoms::{ActionHandler, action_click, pressable};
 use crate::copy;
@@ -29,7 +29,7 @@ pub fn file_selector<'a, A: Clone + 'static>(
             let selector_id = id.clone();
             let context = on_context.cloned();
             div()
-                .when(selected == Some(index), |row| row.bg(rgb(theme::palette().surface_raised)))
+                .when(selected == Some(index), |row| row.bg(theme::palette().accent_bg.rgba()))
                 .child(
                     pressable(
                         div().truncate().child(title.clone()),

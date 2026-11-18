@@ -19,7 +19,7 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
     let selector = SharedString::from(palette_row_selector(&entry.key));
     let debug = selector.clone();
     let background =
-        if active { theme::palette().surface } else { theme::palette().surface_raised };
+        if active { theme::palette().accent_bg.rgba() } else { rgb(theme::palette().surface) };
     let enabled = entry.disabled_reason.is_none();
     pressable(
         div()
@@ -31,7 +31,7 @@ fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> imp
             .px_2()
             .py_1()
             .rounded_md()
-            .bg(rgb(background))
+            .bg(background)
             .child(
                 div()
                     .flex()

@@ -95,7 +95,7 @@ pub fn remote_fetch_button(
     )
     .debug_selector(move || selector)
     .tooltip(text_tooltip(copy::sidebar_fetch_remote(remote)))
-    .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)))
+    .hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
 }
 
 fn row_button(
@@ -120,7 +120,7 @@ fn row_button(
     )
     .debug_selector(move || selector)
     .tooltip(text_tooltip(tooltip))
-    .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)))
+    .hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
 }
 
 pub fn subtree_pull_button(

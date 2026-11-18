@@ -40,7 +40,7 @@ pub fn control_chrome(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
     let palette = theme::palette();
     button.when(enabled, |button| {
         button
-            .hover(|hover| hover.bg(rgb(palette.surface_raised)))
+            .hover(|hover| hover.bg(rgb(palette.wash_hover)))
             .active(|pressed| pressed.bg(palette.accent_bg.rgba()))
     })
 }

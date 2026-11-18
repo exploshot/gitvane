@@ -30,8 +30,8 @@ pub fn pull_request_row(
         .overflow_hidden()
         .border_l_2()
         .border_color(edge)
-        .when(selected, |body| body.bg(rgb(palette.surface_raised)))
-        .hover(|hover| hover.bg(rgb(palette.surface_raised)))
+        .when(selected, |body| body.bg(palette.accent_bg.rgba()))
+        .hover(|hover| hover.bg(rgb(palette.wash_hover)))
         .cursor_pointer()
         .on_click(on_click)
         .child(

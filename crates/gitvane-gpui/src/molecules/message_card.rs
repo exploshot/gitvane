@@ -76,7 +76,7 @@ pub fn message_dismiss(
         true,
         on_dismiss,
     )
-    .hover(|hover| hover.bg(rgb(palette.surface_raised)))
+    .hover(|hover| hover.bg(rgb(palette.wash_hover)))
     .tooltip(text_tooltip(tooltip))
     .child(icon_sized(IconName::X, IconSize::Tiny, palette.text_muted))
     .into_any_element()

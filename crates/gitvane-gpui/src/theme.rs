@@ -556,6 +556,20 @@ pub fn island_shadow() -> BoxShadow {
         inset: false,
     }
 }
+const ELEVATION_SHADOW_COLOR: u32 = 0x0000_0040;
+const ELEVATION_OFFSET_Y_PX: f32 = 4.0;
+const ELEVATION_BLUR_PX: f32 = 12.0;
+
+pub fn elevation_shadow() -> BoxShadow {
+    BoxShadow {
+        color: rgba(ELEVATION_SHADOW_COLOR).into(),
+        offset: point(px(0.0), px(ELEVATION_OFFSET_Y_PX)),
+        blur_radius: px(ELEVATION_BLUR_PX),
+        spread_radius: px(0.0),
+        inset: false,
+    }
+}
+
 pub fn focus_ring_shadow() -> BoxShadow {
     BoxShadow {
         color: rgb(palette().accent).into(),
@@ -816,7 +830,6 @@ pub const DETAIL_BODY_LINE_HEIGHT: f32 = TYPE_BODY_LINE;
 pub const AVATAR_DETAIL_PX: f32 = 26.0;
 pub const AVATAR_TEXT_PX: f32 = 10.0;
 pub const AVATAR_GRADIENT_ANGLE_DEG: f32 = 135.0;
-pub const ON_ACCENT_LIGHT: u32 = 0xffffff;
 pub const CONFLICT_ROW_HEIGHT_PX: f32 = ROW_H_DENSE_PX;
 pub const CONFLICT_PANE_MAX_LINES: usize = 500;
 pub const CONFLICT_PANES_HEIGHT_PX: f32 = 260.0;

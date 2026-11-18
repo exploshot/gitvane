@@ -12,9 +12,9 @@ pub fn summary_tab(
 ) -> Div {
     let selector = summary_tab_selector(tab.filter);
     let background = if tab.selected {
-        theme::palette().surface_raised
+        theme::palette().accent_bg.rgba()
     } else {
-        theme::palette().panel_background
+        rgb(theme::palette().panel_background)
     };
     let content = div()
         .flex()
@@ -22,7 +22,7 @@ pub fn summary_tab(
         .px_3()
         .py_1()
         .rounded_md()
-        .bg(rgb(background))
+        .bg(background)
         .child(
             div()
                 .flex()

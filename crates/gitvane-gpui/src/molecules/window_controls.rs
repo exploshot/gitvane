@@ -38,7 +38,7 @@ fn control(
     )
     .debug_selector(move || id.to_owned())
     .tooltip(text_tooltip(label))
-    .hover(|hover| hover.bg(rgb(palette.surface_raised)).border_color(rgb(palette.accent)))
+    .hover(|hover| hover.bg(rgb(palette.wash_hover)).border_color(rgb(palette.accent)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

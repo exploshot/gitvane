@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px};
 
 use super::provider_review::{
     ReviewGutters, action_button as header_action, action_group, grouped_actions, loading_panes,
@@ -50,7 +50,7 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
         .flex_col()
         .gap_1()
         .py_1()
-        .when(view.selected, |row| row.bg(rgb(theme::palette().surface_raised)))
+        .when(view.selected, |row| row.bg(theme::palette().accent_bg.rgba()))
         .child(
             div()
                 .flex()

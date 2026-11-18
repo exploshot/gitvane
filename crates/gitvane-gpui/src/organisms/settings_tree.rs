@@ -48,7 +48,7 @@ pub fn settings_tree_row(label: &'static str, active: bool, icon: Option<IconNam
         .py_1()
         .rounded_md()
         .text_sm()
-        .bg(rgb(if active { theme::palette().surface_raised } else { theme::palette().surface }))
+        .bg(if active { theme::palette().accent_bg.rgba() } else { rgb(theme::palette().surface) })
         .children(icon.map(|name| icon_sized(name, IconSize::Control, theme::palette().text_muted)))
         .child(div().min_w_0().truncate().child(label))
 }

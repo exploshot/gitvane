@@ -11,6 +11,7 @@ mod pressable;
 mod progress_bar;
 mod rail_item;
 mod ref_chip;
+mod row_state;
 mod search_field;
 mod skeleton;
 mod slider;
@@ -49,6 +50,7 @@ pub use pressable::{
 pub use progress_bar::{progress_bar, progress_bar_indeterminate};
 pub use rail_item::rail_item;
 pub use ref_chip::{ChipColors, ref_chip, ref_count_pill, ref_glyph, tone_colors};
+pub use row_state::{hover_wash, selected_row, selected_wash};
 pub use search_field::{
     FilterTrailer, counted_search_field, edited_filter, edited_query, placeholder_field,
     search_field, typed_query,

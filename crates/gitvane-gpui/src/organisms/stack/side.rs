@@ -170,7 +170,6 @@ pub fn side_body(sections: &StackSections, on_action: &StackHandler) -> Stateful
     scroll_column(STACK_SIDE_COLUMN_ID, STACK_TIMELINE_SELECTOR)
         .p_2()
         .children(sections.inspector.as_ref().map(|inspector| branch_details(inspector, on_action)))
-        .child(caps_title(copy::STACK_OPERATIONS_AND_RESTORE))
         .children(entry_section(
             copy::STACK_OPERATIONS,
             &sections.operations,
@@ -206,5 +205,6 @@ pub fn side_body(sections: &StackSections, on_action: &StackHandler) -> Stateful
             stack_clean_up_action_id,
             on_action,
         ))
+        .child(caps_title(copy::STACK_RESTORE_POINTS_TITLE))
         .child(restore_section(sections, on_action))
 }

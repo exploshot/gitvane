@@ -96,7 +96,10 @@ fn body_content(body: &StackBody, side: StackSide<'_>, on_action: &StackHandler)
             .child(split_gutter(side.handle))
             .child(inspector_panel(
                 side.layout,
-                copy::STACK_DETAILS_TITLE,
+                match sections.inspector {
+                    Some(_) => copy::STACK_DETAILS_TITLE,
+                    None => copy::STACK_OPERATIONS_AND_RESTORE,
+                },
                 &side.on_intent,
                 side_body(sections, on_action).into_any_element(),
             )),

@@ -22,6 +22,7 @@ pub const STACK_BUILT_ON: &str = "Built on";
 pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
 pub const STACK_OPERATIONS: &str = "Unfinished operations";
 pub const STACK_OPERATIONS_AND_RESTORE: &str = "Operations and restore points";
+pub const STACK_RESTORE_POINTS_TITLE: &str = "Restore points";
 pub const STACK_LEGEND: &str = "Branch state is measured against the recorded parent and tip.";
 pub const STACK_PREVIEW_TITLE: &str = "Restack preview";
 

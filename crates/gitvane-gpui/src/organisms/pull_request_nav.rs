@@ -2,7 +2,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestCounts, DashboardPullRequestFilter,
 };
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Svg, Window, div, px};
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Svg, Window, div, px, rgb};
 
 use crate::atoms::{
     ClickHandler, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click, control_chrome,
@@ -39,6 +39,7 @@ struct Node {
     label: SharedString,
     count: Option<String>,
     selected: bool,
+    cursor: bool,
     enabled: bool,
     leading: Option<Svg>,
 }
@@ -47,7 +48,7 @@ fn node(
     spec: Node,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let Node { id, label, count, selected, enabled, leading } = spec;
+    let Node { id, label, count, selected, cursor, enabled, leading } = spec;
     let palette = theme::palette();
     let selector = id.to_string();
     let frame = div()
@@ -60,6 +61,7 @@ fn node(
         .px(px(theme::PR_NAV_NODE_PADDING_X_PX))
         .rounded_md()
         .text_sm()
+        .when(cursor, |frame| frame.bg(rgb(palette.wash_hover)))
         .when(selected, |frame| frame.bg(palette.accent_bg.rgba()))
         .children(leading)
         .child(div().flex_1().min_w_0().truncate().child(label))
@@ -69,8 +71,7 @@ fn node(
 }
 
 fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) -> Div {
-    let active =
-        (!view.multiplan_selected && view.saved.applied().is_none()).then_some(view.filter);
+    let active = (!view.multiplan_selected).then_some(view.filter);
     let on_multiplan = handlers.on_multiplan;
     div()
         .flex()
@@ -84,6 +85,7 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) ->
                     label: SharedString::from(filter_label(filter)),
                     count: view.counts.map(|counts| counts.of(filter).to_string()),
                     selected: active == Some(filter),
+                    cursor: false,
                     enabled: true,
                     leading: None,
                 },
@@ -96,6 +98,7 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) ->
                 label: SharedString::from(copy::MULTIPLAN_TAB),
                 count: None,
                 selected: view.multiplan_selected,
+                cursor: false,
                 enabled: true,
                 leading: None,
             },
@@ -103,7 +106,13 @@ fn inbox(view: &PullRequestNavView<'_>, handlers: PullRequestNavHandlers<'_>) ->
         ))
 }
 
-fn saved_node(kind: SavedKind, row: &SavedRow, selected: bool, on_action: &SavedHandler) -> Div {
+fn saved_node(
+    kind: SavedKind,
+    row: &SavedRow,
+    marks: (bool, bool),
+    on_action: &SavedHandler,
+) -> Div {
+    let (selected, cursor) = marks;
     let slug = kind.slug();
     let mut actions = Vec::new();
     if row.can_move_up {
@@ -142,6 +151,7 @@ fn saved_node(kind: SavedKind, row: &SavedRow, selected: bool, on_action: &Saved
             label: SharedString::from(row.name.clone()),
             count: row.count.clone(),
             selected,
+            cursor,
             enabled: row.applicable,
             leading,
         },
@@ -165,9 +175,9 @@ fn saved_section(
     let list_focused = kind == SavedKind::View && saved.focused() == Some(SavedField::List);
     Some(div().flex().flex_col().child(group_heading(title, add)).children(
         rows.iter().enumerate().map(|(index, row)| {
-            let marked = applied.is_some_and(|(_, id)| *id == row.id)
-                || (list_focused && index == saved.active_index());
-            saved_node(kind, row, marked, on_action)
+            let selected = applied.is_some_and(|(_, id)| *id == row.id);
+            let cursor = list_focused && index == saved.active_index();
+            saved_node(kind, row, (selected, cursor), on_action)
         }),
     ))
 }

@@ -41,6 +41,7 @@ pub const PR_FILTER_AUTHORED: &str = "My pull requests";
 pub const PR_GROUP_REVIEW: &str = "Review requested";
 pub const PR_GROUP_AUTHORED: &str = "Authored";
 pub const PR_SHOW_ALL: &str = "Show all";
+pub const PR_FILTER_EMPTY: &str = "No pull requests match this view";
 pub const PR_NO_ACCOUNT: &str = "No provider account connected";
 pub const PR_NO_ACCOUNT_DETAIL: &str =
     "Connect a GitHub or GitLab account to see your pull requests.";

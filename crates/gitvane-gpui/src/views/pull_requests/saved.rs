@@ -229,6 +229,7 @@ impl PullRequestPanel {
                 self.multiplan.selected = false;
                 self.saved.set_applied(Some((kind, id.to_owned())));
                 if kind == SavedKind::View {
+                    self.saved.move_cursor_to(id);
                     self.saved.focus(Some(SavedField::List));
                 }
                 self.reload(false, cx);

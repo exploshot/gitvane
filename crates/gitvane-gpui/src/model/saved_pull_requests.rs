@@ -818,6 +818,12 @@ impl SavedPullRequests {
         self.active
     }
 
+    pub fn move_cursor_to(&mut self, id: &str) {
+        if let Some(index) = self.view_rows().iter().position(|row| row.id == id) {
+            self.active = index;
+        }
+    }
+
     pub fn step_active(&mut self, direction: ViewMove) {
         let last = self.view_count().saturating_sub(1);
         self.active = match direction {

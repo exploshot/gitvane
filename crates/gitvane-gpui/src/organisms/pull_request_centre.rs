@@ -87,14 +87,15 @@ fn list(
         return empty_state(copy::PR_SEARCH_EMPTY, None, PR_EMPTY_SELECTOR).into_any_element();
     }
     if view.filter != DashboardPullRequestFilter::All {
-        return button(
-            ButtonKind::Secondary,
-            PR_SHOW_ALL_ID,
-            copy::PR_SHOW_ALL,
-            true,
-            on_filter(DashboardPullRequestFilter::All),
-        )
-        .into_any_element();
+        return empty_state(copy::PR_FILTER_EMPTY, None, PR_EMPTY_SELECTOR)
+            .child(button(
+                ButtonKind::Secondary,
+                PR_SHOW_ALL_ID,
+                copy::PR_SHOW_ALL,
+                true,
+                on_filter(DashboardPullRequestFilter::All),
+            ))
+            .into_any_element();
     }
     empty_state(copy::PR_VIEW_EMPTY, Some(copy::PR_VIEW_EMPTY_DETAIL), PR_EMPTY_SELECTOR)
         .into_any_element()

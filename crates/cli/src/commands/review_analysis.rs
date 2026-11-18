@@ -134,6 +134,7 @@ pub async fn run_with_context(
                 repository_scope,
                 Arc::new(|_| Ok(())),
                 None,
+                None,
             )
             .await?;
             let text = format!(

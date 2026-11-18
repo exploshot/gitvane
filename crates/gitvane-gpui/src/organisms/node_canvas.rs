@@ -127,7 +127,7 @@ fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {
     .size_full()
 }
 
-fn edge_label(label: &'static str, at: Point2) -> Div {
+fn edge_label(label: &str, at: Point2) -> Div {
     let palette = theme::palette();
     div()
         .absolute()
@@ -146,7 +146,7 @@ fn edge_label(label: &'static str, at: Point2) -> Div {
                 .bg(rgb(palette.surface))
                 .text_size(px(theme::CANVAS_LABEL_TEXT_PX))
                 .text_color(rgb(palette.text_muted))
-                .child(SharedString::from(label)),
+                .child(SharedString::from(label.to_owned())),
         )
 }
 
@@ -341,7 +341,7 @@ pub fn canvas_layers(
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
-    let mut routed: Vec<(Vec<Point2>, &'static str)> = Vec::new();
+    let mut routed: Vec<(Vec<Point2>, &str)> = Vec::new();
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
@@ -359,7 +359,7 @@ pub fn canvas_layers(
         if let [.., tail, tip] = smooth.as_slice() {
             arrows.push((*tail, *tip));
         }
-        if let (Some(label), true) = (edge.label, labelled) {
+        if let (Some(label), true) = (edge.label.as_deref(), labelled) {
             routed.push((screen, label));
         }
     }

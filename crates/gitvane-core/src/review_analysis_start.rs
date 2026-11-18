@@ -57,6 +57,9 @@ const REVIEW_CACHE_HEAL_RETRIES: usize = 1;
 pub type ReviewProgressSink =
     Arc<dyn Fn(ReviewRepositoryProgress) -> Result<(), Error> + Send + Sync>;
 
+pub type ReviewPageSink =
+    Arc<dyn Fn(&shared_types::ReviewAnalysisPage) -> Result<(), Error> + Send + Sync>;
+
 struct ReviewTarget {
     account: store::ProviderAccountRecord,
     repository: store::ProviderRepositoryRecord,
@@ -468,6 +471,7 @@ struct ReviewPublication<'a> {
     store: &'a Arc<store::SqlStore>,
     provider: &'a ProviderService,
     sink: &'a ReviewProgressSink,
+    pages: Option<&'a ReviewPageSink>,
     cancellation: Option<&'a ReviewPrecomputeCancellation>,
 }
 
@@ -485,6 +489,7 @@ async fn publish(
         store,
         provider,
         sink,
+        pages,
         cancellation,
     } = publication;
     let expected_link = match &repository {
@@ -505,6 +510,7 @@ async fn publish(
     let store_worker = Arc::clone(store);
     let handle = tokio::runtime::Handle::current();
     let sink_worker = Arc::clone(sink);
+    let page_worker = pages.cloned();
     let worker_cancellation = cancellation.cloned();
     checkpoint(cancellation)?;
     let (scope, generation, reconciliation_digest) = tokio::task::spawn_blocking(move || {
@@ -587,9 +593,11 @@ async fn publish(
                 checkpoint(worker_cancellation.as_ref())?;
                 let file_count = u32::try_from(inventory.files.len())
                     .map_err(|_| invalid(REVIEW_FILE_COUNT_OUT_OF_RANGE))?;
+                let tapped = page_worker.as_ref().map(|tap| (Arc::clone(tap), page.clone()));
                 let published = publish_handle.block_on(
                     publish_store.publish_review_analysis_stack(inventory.scope.clone(), page),
                 )?;
+                tapped.map(|(tap, page)| tap(&page)).transpose()?;
                 let stack_count = u32::try_from(published.stack_ids.len())
                     .map_err(|_| invalid(REVIEW_STACK_COUNT_OUT_OF_RANGE))?;
                 let pending = u32::try_from(published.pending_stack_ids.len())
@@ -844,6 +852,7 @@ pub async fn start_review_analysis(
     provider: &ProviderService,
     repository_scope: Arc<RepositoryScope>,
     sink: ReviewProgressSink,
+    pages: Option<ReviewPageSink>,
     cancellation: Option<&ReviewPrecomputeCancellation>,
 ) -> Result<ReviewAnalysisManifest, Error> {
     checkpoint(cancellation)?;
@@ -1053,6 +1062,7 @@ pub async fn start_review_analysis(
             store,
             provider,
             sink: &sink,
+            pages: pages.as_ref(),
             cancellation,
         },
         repository,

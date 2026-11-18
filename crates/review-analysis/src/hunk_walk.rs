@@ -315,12 +315,19 @@ fn extend_page(walk_out: &mut HunkWalk, page: &ReviewAnalysisPage, stack: usize)
     });
 }
 
+impl HunkWalk {
+    pub fn extend(&mut self, page: &ReviewAnalysisPage) {
+        let stack = self.stacks.len();
+        extend_page(self, page, stack);
+    }
+}
+
 pub fn derive_hunk_walk(pages: &[ReviewAnalysisPage]) -> HunkWalk {
     let mut ordered: Vec<&ReviewAnalysisPage> = pages.iter().collect();
     ordered.sort_by_key(|page| page.ordinal);
     let mut result = HunkWalk::default();
-    for (stack, page) in ordered.into_iter().enumerate() {
-        extend_page(&mut result, page, stack);
+    for page in ordered {
+        result.extend(page);
     }
     result
 }

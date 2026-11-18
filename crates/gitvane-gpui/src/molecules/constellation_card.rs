@@ -131,8 +131,7 @@ fn fold_chip(fold: &CardFold) -> Div {
     } else {
         copy::constellation_fold_closed(fold.view.hunks)
     };
-    div()
-        .text_xs()
+    meta_text(div())
         .text_color(rgb(theme::palette().accent))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             toggle(cx);
@@ -141,32 +140,37 @@ fn fold_chip(fold: &CardFold) -> Div {
         .child(SharedString::from(label))
 }
 
+fn meta_text(text: Div) -> Div {
+    text.text_size(px(theme::CANVAS_META_TEXT_PX)).line_height(px(theme::CANVAS_META_LINE_PX))
+}
+
 fn body(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
     let node = props.node;
     let far = props.level == DetailLevel::Far && !props.detailed;
     let title = div()
+        .flex_none()
         .min_w_0()
         .line_clamp(theme::CANVAS_TITLE_MAX_LINES)
-        .when(far, |title| title.text_xs())
-        .when(!far, |title| title.text_sm())
+        .when(far, meta_text)
+        .when(!far, |title| {
+            title
+                .text_size(px(theme::CANVAS_TITLE_TEXT_PX))
+                .line_height(px(theme::CANVAS_TITLE_LINE_PX))
+        })
         .text_color(rgb(palette.text))
         .child(SharedString::from(copy::constellation_step_title(node.step, &node.title)));
     if far {
         return div().flex().flex_col().justify_center().flex_1().child(title);
     }
-    let location = div()
-        .min_w_0()
-        .truncate()
-        .text_xs()
+    let location = meta_text(div().flex_none().min_w_0().truncate())
         .text_color(rgb(palette.text_faint))
         .child(SharedString::from(copy::constellation_location(&node.path, node.lines)));
-    let footer = div()
+    let footer = meta_text(div())
         .flex()
         .flex_none()
         .items_center()
         .gap(px(theme::CANVAS_CARD_GAP_PX))
-        .text_xs()
         .text_color(rgb(palette.text_muted))
         .child(SharedString::from(copy::constellation_changes(node.additions, node.deletions)))
         .children(

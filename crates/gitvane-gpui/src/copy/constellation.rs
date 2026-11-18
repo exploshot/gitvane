@@ -46,6 +46,14 @@ pub fn relation_label(kind: ReviewRelationKind) -> &'static str {
     }
 }
 
+pub fn relation_fanout(kind: ReviewRelationKind, count: usize) -> String {
+    if count > 1 {
+        format!("{} \u{d7}{count}", relation_label(kind))
+    } else {
+        relation_label(kind).to_owned()
+    }
+}
+
 pub fn constellation_status(reviewed: usize, total: usize, shown: usize, stacks: usize) -> String {
     if shown < stacks {
         format!("{reviewed} of {total} reviewed \u{b7} showing {shown} of {stacks} stacks")

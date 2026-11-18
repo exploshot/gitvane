@@ -1040,6 +1040,7 @@ pub(crate) async fn review_precompute_work(
             &provider,
             crate::ipc::dispatch::repository_scope_handle(),
             progress,
+            None,
             Some(&cancellation),
         )
         .await

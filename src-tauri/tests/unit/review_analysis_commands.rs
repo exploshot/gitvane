@@ -2196,6 +2196,7 @@ async fn shared_start_publishes_cached_review_without_analysis() {
         crate::ipc::dispatch::repository_scope_handle(),
         Arc::new(|_| Ok(())),
         None,
+        None,
     )
     .await
     .expect("shared analysis start");
@@ -2235,6 +2236,7 @@ async fn shared_start_uses_complete_provider_inventory_when_linked_head_cannot_b
         &fixture.provider,
         crate::ipc::dispatch::repository_scope_handle(),
         Arc::new(|_| Ok(())),
+        None,
         None,
     )
     .await
@@ -2289,6 +2291,7 @@ async fn shared_start_retries_complete_provider_inventory_when_linked_base_canno
         &fixture.provider,
         crate::ipc::dispatch::repository_scope_handle(),
         Arc::new(|_| Ok(())),
+        None,
         None,
     )
     .await
@@ -2349,6 +2352,7 @@ async fn shared_start_uses_current_local_head_when_cached_head_is_stale() {
         &provider,
         crate::ipc::dispatch::repository_scope_handle(),
         Arc::new(|_| Ok(())),
+        None,
         None,
     )
     .await

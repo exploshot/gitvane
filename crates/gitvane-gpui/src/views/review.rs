@@ -52,6 +52,7 @@ pub struct ReviewView {
     mode: ReviewMode,
     constellation: ConstellationSession,
     constellation_generation: u64,
+    constellation_head: Option<String>,
     canvas_bounds: CanvasBounds,
     canvas_focus: FocusHandle,
 }
@@ -85,10 +86,12 @@ impl ReviewView {
             mode: ReviewMode::Files,
             constellation: ConstellationSession::default(),
             constellation_generation: 0,
+            constellation_head: None,
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             canvas_focus: cx.focus_handle(),
         };
         view.load(cx);
+        view.load_constellation(cx);
         view
     }
 
@@ -131,6 +134,7 @@ impl ReviewView {
                                 .collect();
                             match view.model.apply(generation, detail) {
                                 Ok(true) => {
+                                    view.reconcile_constellation_head(cx);
                                     view.report_diagnostics(&diagnostics, cx);
                                     view.open_pending_verdict();
                                 }
@@ -152,7 +156,27 @@ impl ReviewView {
         cx.notify();
     }
 
+    fn current_head(&self) -> Option<String> {
+        self.model.request().map(|request| request.head_oid.clone())
+    }
+
+    fn reconcile_constellation_head(&mut self, cx: &mut Context<Self>) {
+        let head = self.current_head();
+        match &self.constellation_head {
+            Some(started) if Some(started) != head.as_ref() => self.start_constellation(cx),
+            Some(_) => {}
+            None => self.constellation_head = head,
+        }
+    }
+
     fn load_constellation(&mut self, cx: &mut Context<Self>) {
+        if !self.constellation.loading() {
+            self.start_constellation(cx);
+        }
+    }
+
+    fn start_constellation(&mut self, cx: &mut Context<Self>) {
+        self.constellation_head = self.current_head();
         self.constellation_generation += 1;
         let generation = self.constellation_generation;
         self.constellation.begin_load();
@@ -230,16 +254,12 @@ impl ReviewView {
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
         self.mode = mode;
-        if mode == ReviewMode::Constellation && !self.constellation.requested() {
-            self.load_constellation(cx);
-        }
+        cx.notify();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
-        if self.mode == ReviewMode::Constellation {
-            self.load_constellation(cx);
-        }
+        self.load_constellation(cx);
     }
 
     fn step_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -259,6 +279,7 @@ impl ReviewView {
             CanvasAction::DragEnd => self.constellation.end_drag(),
             CanvasAction::Jump(world) => self.constellation.jump_to(world),
             CanvasAction::Fit => self.constellation.fit(),
+            CanvasAction::Analyse => self.load_constellation(cx),
             CanvasAction::Step(delta) => self.constellation.step(delta),
         }
         cx.notify();

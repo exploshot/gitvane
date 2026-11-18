@@ -4,11 +4,14 @@ use gpui::{
     fill, outline, point, px, rgb, size,
 };
 
-use crate::atoms::{ActionHandler, IconName, action_click, control_button, stroke};
+use crate::atoms::{
+    ActionHandler, ButtonKind, IconName, action_click, button, control_button, stroke,
+};
 use crate::copy;
 use crate::element_ids::{
-    KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO, NODE_CANVAS_FIT_ID,
-    NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
+    KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO, NODE_CANVAS_ANALYSE_ID,
+    NODE_CANVAS_FIT_ID, NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR,
+    NODE_CANVAS_STATE_SELECTOR,
 };
 use crate::model::{
     AnalysisState, CULL_MARGIN_PX, CanvasBounds, ConstellationSession, DetailLevel,
@@ -30,6 +33,7 @@ pub enum CanvasAction {
     DragEnd,
     Jump(Point2),
     Fit,
+    Analyse,
     Step(isize),
 }
 
@@ -266,19 +270,40 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
         .child(fit_control(on_action))
 }
 
-fn placeholder((line, detail): StateLine) -> Div {
-    div().absolute().size_full().p_3().child(empty_state(line, detail, NODE_CANVAS_STATE_SELECTOR))
+fn placeholder((line, detail, action): StateLine, on_action: &CanvasHandler) -> Div {
+    let action = action.map(|label| {
+        div().pt_2().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+            button(
+                ButtonKind::Secondary,
+                NODE_CANVAS_ANALYSE_ID,
+                label,
+                true,
+                action_click(on_action, CanvasAction::Analyse),
+            ),
+        )
+    });
+    div()
+        .absolute()
+        .size_full()
+        .p_3()
+        .child(empty_state(line, detail, NODE_CANVAS_STATE_SELECTOR).children(action))
 }
 
-type StateLine = (&'static str, Option<&'static str>);
+type StateLine = (&'static str, Option<&'static str>, Option<&'static str>);
 
 fn state_line(state: &AnalysisState) -> Option<StateLine> {
     match state {
-        AnalysisState::Idle | AnalysisState::Loading => Some((copy::CONSTELLATION_LOADING, None)),
-        AnalysisState::Absent => Some((copy::CONSTELLATION_ABSENT, None)),
-        AnalysisState::Failed => {
-            Some((copy::CONSTELLATION_FAILED, Some(copy::CONSTELLATION_FAILED_DETAIL)))
+        AnalysisState::Idle | AnalysisState::Loading => {
+            Some((copy::CONSTELLATION_LOADING, None, None))
         }
+        AnalysisState::Absent => {
+            Some((copy::CONSTELLATION_ABSENT, None, Some(copy::CONSTELLATION_ANALYSE)))
+        }
+        AnalysisState::Failed => Some((
+            copy::CONSTELLATION_FAILED,
+            Some(copy::CONSTELLATION_FAILED_DETAIL),
+            Some(copy::CONSTELLATION_RETRY),
+        )),
         AnalysisState::Ready(_) => None,
     }
 }
@@ -298,8 +323,11 @@ fn key_action(key: &str, secondary: bool, bounds: &CanvasBounds) -> Option<Canva
 pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
     let body = match (props.session.scene(), state_line(props.session.state())) {
         (Some(scene), None) => content(props, &scene, on_action),
-        (_, Some(line)) => placeholder(line),
-        (None, None) => placeholder((copy::CONSTELLATION_ABSENT, None)),
+        (_, Some(line)) => placeholder(line, on_action),
+        (None, None) => placeholder(
+            (copy::CONSTELLATION_ABSENT, None, Some(copy::CONSTELLATION_ANALYSE)),
+            on_action,
+        ),
     };
     let bounds = props.bounds.clone();
     let focus = props.focus.clone();

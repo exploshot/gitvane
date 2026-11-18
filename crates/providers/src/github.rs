@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use shared_errors::{DispatchPhase, Error, Result};
-use shared_types::provider::{ProviderIssue, ProviderIssueState};
+use shared_types::provider::{
+    ProviderIssue, ProviderIssueState, ProviderMergeMethod, ProviderPullRequestAction,
+};
 use shared_types::{
     IssueDetails, MAX_VIEWER_TEAMS, PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams,
     ViewerTeamsOutcome,

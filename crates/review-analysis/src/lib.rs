@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 mod graph;
+mod hunk_walk;
 mod ordering;
 mod patch_header;
 mod phase;
@@ -10,6 +11,7 @@ mod reconciliation;
 mod stacks;
 mod titles;
 mod tokens;
+pub use hunk_walk::{HunkWalk, WALK_EDGE_CAP, WalkEdge, WalkStack, WalkUnit, derive_hunk_walk};
 pub use patch_header::parse_hunk_header;
 pub use reconciliation::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,

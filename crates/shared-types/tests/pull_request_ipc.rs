@@ -4,7 +4,8 @@ use shared_types::{
     NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrQueryState, PrReviewDecision,
     PrStaleReason, PrSyncStatus, PrSyncSummary, PrTeamMembershipStatus,
     PrTeamMembershipUnavailableReason, PullRequestDisplay, PullRequestLabelDisplay,
-    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
+    PullRequestMergeability, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
+    PullRequestReviewerDisplayState,
 };
 
 fn sample_normalized_pr(number: i32) -> NormalizedPullRequest {
@@ -209,6 +210,7 @@ fn provider_display_fields_and_unavailable_values_round_trip_through_ipc() {
             kind: Some(PullRequestReviewerDisplayKind::User),
             login: "reviewer".to_owned(),
             avatar_url: Some("https://example.com/reviewer.png".to_owned()),
+            state: Some(PullRequestReviewerDisplayState::Approved),
         }]),
         comment_count: Some(4),
         additions: Some(12),
@@ -220,6 +222,8 @@ fn provider_display_fields_and_unavailable_values_round_trip_through_ipc() {
         }]),
         description: Some("Review this change".to_owned()),
         stack_position: Some(2),
+        created_at: Some(1_700_000_000),
+        mergeability: Some(PullRequestMergeability::Conflicting),
     };
     let unavailable = sample_normalized_pr(2);
     let population = [populated.clone(), unavailable.clone()];
@@ -240,11 +244,13 @@ fn reviewer_display_kind_round_trips_and_old_cached_identity_is_unavailable() {
             kind: Some(PullRequestReviewerDisplayKind::User),
             login: "platform".to_owned(),
             avatar_url: None,
+            state: None,
         },
         PullRequestReviewerDisplay {
             kind: Some(PullRequestReviewerDisplayKind::Team),
             login: "platform".to_owned(),
             avatar_url: None,
+            state: None,
         },
     ];
     let encoded = serde_json::to_value(&reviewers).expect("reviewer display wire value");

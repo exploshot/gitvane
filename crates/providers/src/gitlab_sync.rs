@@ -5,8 +5,8 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 use shared_types::{
-    PullRequestDisplay, PullRequestLabelDisplay, PullRequestReviewerDisplay,
-    PullRequestReviewerDisplayKind,
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
 };
 
 use crate::contract::{
@@ -435,6 +435,14 @@ impl GitlabAdapter {
                     if rest_logins != graphql_logins {
                         return Err(wire::rejected("mergeRequests.reviewers.nodes"));
                     }
+                    if let Some(display) = &mut item.display.reviewers {
+                        for shown in display.iter_mut() {
+                            shown.state = graphql_reviewers
+                                .iter()
+                                .find(|reviewer| reviewer.login == shown.login)
+                                .map(|reviewer| reviewer.state.into());
+                        }
+                    }
                     *reviewers = graphql_reviewers;
                 }
             }
@@ -802,6 +810,8 @@ fn parse_gitlab_record(
                 Some(_) => return Err(wire::rejected("description").into()),
             },
             stack_position: None,
+            created_at: facts.created_at,
+            mergeability: PullRequestMergeability::from_conflict(facts.has_conflict),
         },
     })
 }
@@ -844,6 +854,7 @@ fn parse_gitlab_reviewer_display(value: &Value) -> Result<Option<Vec<PullRequest
                     kind: Some(PullRequestReviewerDisplayKind::User),
                     login: wire::text(node, "username")?,
                     avatar_url: wire::optional_text(node, "avatar_url")?,
+                    state: Some(PullRequestReviewerState::Requested.into()),
                 })
             })
             .collect::<Result<Vec<_>>>()

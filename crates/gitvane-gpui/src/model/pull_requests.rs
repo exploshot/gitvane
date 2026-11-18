@@ -7,7 +7,10 @@ use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderMergeMethod;
 use shared_types::pull_request_inbox::PrInboxBucket;
-use shared_types::pull_request_ipc::{NormalizedPullRequest, PrReviewDecision};
+use shared_types::pull_request_ipc::{
+    NormalizedPullRequest, PrReviewDecision, PullRequestMergeability, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayState,
+};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -119,6 +122,12 @@ fn bucket_heading(bucket: PrInboxBucket) -> &'static str {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewerView {
+    pub login: String,
+    pub state: Option<PillView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PillView {
     pub label: String,
     pub tone: BadgeTone,
@@ -199,7 +208,9 @@ pub struct PullRequestRowDetail {
     pub comments: Option<String>,
     pub branches: Option<String>,
     pub labels: Option<Vec<String>>,
-    pub reviewers: Option<Vec<String>>,
+    pub reviewers: Option<Vec<ReviewerView>>,
+    pub created: Option<String>,
+    pub mergeability: PillView,
     pub decision: Option<PillView>,
     pub description: Option<String>,
     pub draft: bool,
@@ -296,11 +307,14 @@ fn row_view(
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url,
         head: row_head(&inbox.pull_request),
-        detail: row_detail(&inbox.pull_request),
+        detail: row_detail(&inbox.pull_request, now_seconds),
     }
 }
 
-pub(super) fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRowDetail {
+pub(super) fn row_detail(
+    pull_request: &NormalizedPullRequest,
+    now_seconds: i64,
+) -> PullRequestRowDetail {
     let display = &pull_request.display;
     let checks = display
         .ci_success_count
@@ -316,11 +330,11 @@ pub(super) fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRow
         .labels
         .as_ref()
         .map(|labels| labels.iter().map(|label| label.name.clone()).collect());
-    let reviewers = display
-        .reviewers
-        .as_ref()
-        .map(|reviewers| reviewers.iter().map(|reviewer| reviewer.login.clone()).collect());
+    let reviewers =
+        display.reviewers.as_ref().map(|reviewers| reviewers.iter().map(reviewer_view).collect());
     PullRequestRowDetail {
+        created: display.created_at.map(|created| updated_ago(now_seconds, created)),
+        mergeability: mergeability_pill(display.mergeability),
         state: Some(pull_request.state.clone()),
         checks,
         comments: display.comment_count.map(copy::repo_pr_comments),
@@ -333,6 +347,44 @@ pub(super) fn row_detail(pull_request: &NormalizedPullRequest) -> PullRequestRow
         failed_checks: display.ci_failure_count,
         stack_position: display.stack_position,
     }
+}
+
+fn mergeability_pill(mergeability: Option<PullRequestMergeability>) -> PillView {
+    let (label, tone) = match mergeability {
+        Some(PullRequestMergeability::Mergeable) => (copy::REPO_PR_MERGEABLE, BadgeTone::Success),
+        Some(PullRequestMergeability::Conflicting) => {
+            (copy::REPO_PR_CONFLICTING, BadgeTone::Danger)
+        }
+        None => (copy::REPO_PR_MERGEABILITY_UNKNOWN, BadgeTone::Neutral),
+    };
+    PillView { label: label.to_owned(), tone }
+}
+
+fn reviewer_view(reviewer: &PullRequestReviewerDisplay) -> ReviewerView {
+    let state = reviewer.state.map(|state| {
+        let (label, tone) = match state {
+            PullRequestReviewerDisplayState::Requested => {
+                (copy::REPO_PR_REVIEWER_REQUESTED, BadgeTone::Neutral)
+            }
+            PullRequestReviewerDisplayState::Pending => {
+                (copy::REPO_PR_REVIEWER_PENDING, BadgeTone::Warning)
+            }
+            PullRequestReviewerDisplayState::Commented => {
+                (copy::REPO_PR_REVIEWER_COMMENTED, BadgeTone::Info)
+            }
+            PullRequestReviewerDisplayState::Approved => {
+                (copy::REPO_PR_REVIEWER_APPROVED, BadgeTone::Success)
+            }
+            PullRequestReviewerDisplayState::ChangesRequested => {
+                (copy::REPO_PR_REVIEWER_CHANGES_REQUESTED, BadgeTone::Danger)
+            }
+            PullRequestReviewerDisplayState::Dismissed => {
+                (copy::REPO_PR_REVIEWER_DISMISSED, BadgeTone::Neutral)
+            }
+        };
+        PillView { label: label.to_owned(), tone }
+    });
+    ReviewerView { login: reviewer.login.clone(), state }
 }
 
 pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullRequestHead> {

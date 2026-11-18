@@ -171,7 +171,8 @@ pub use pull_request_ipc::{
     MAX_PULL_REQUEST_PAGE_SIZE, MIN_PULL_REQUEST_PAGE_SIZE, NormalizedPullRequest,
     PULL_REQUEST_LIST_LIMIT, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
     PrSyncStatus, PrSyncSummary, PullRequestDisplay, PullRequestLabelDisplay,
-    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
+    PullRequestMergeability, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
+    PullRequestReviewerDisplayState,
 };
 pub use review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,

@@ -75,6 +75,11 @@ pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPul
             additions: record.facts.additions.or(record.display.additions),
             deletions: record.facts.deletions.or(record.display.deletions),
             changed_file_count: record.facts.changes_count.or(record.display.changed_file_count),
+            created_at: record.facts.created_at.or(record.display.created_at),
+            mergeability: shared_types::PullRequestMergeability::from_conflict(
+                record.facts.has_conflict,
+            )
+            .or(record.display.mergeability),
             ..record.display
         },
     }

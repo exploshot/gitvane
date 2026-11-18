@@ -12,15 +12,17 @@ use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
-use crate::element_ids::STACK_INPUT_ID;
+use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::jobs::track;
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, StackAction, StackField, StackOutcome, StackPlan, StackRefusal, import_issues,
-    submission_notice,
+    ConflictScope, SplitSide, StackAction, StackField, StackOutcome, StackPlan, StackRefusal,
+    import_issues, submission_notice,
 };
-use crate::organisms::{StackFormView, StackHandler, stack_panel};
+use crate::organisms::{
+    DetailIntent, IntentAction, StackFormView, StackHandler, StackSide, stack_panel,
+};
 use crate::runtime::{credential_warning_sink, drain_warnings};
 
 impl RepositoryView {
@@ -540,6 +542,7 @@ impl RepositoryView {
             form,
             self.stack.can_rename(),
             self.stack.confirmation(),
+            self.stack_side(cx),
             &self.stack_handler(cx),
         )
     }
@@ -569,6 +572,16 @@ impl RepositoryView {
                 cx.notify();
             }
         }))
+    }
+
+    fn stack_side(&self, cx: &mut Context<Self>) -> StackSide<'_> {
+        let entity = cx.entity();
+        let on_intent: IntentAction = Rc::new(move |intent: DetailIntent, cx: &mut App| {
+            entity.update(cx, |view, cx| view.detail_intent(intent, cx));
+        });
+        let handle = (!self.inspector.is_collapsed())
+            .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
+        StackSide { layout: &self.inspector, on_intent, handle }
     }
 
     fn stack_handler(&self, cx: &mut Context<Self>) -> StackHandler {

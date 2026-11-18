@@ -402,10 +402,7 @@ pub struct StackTableRow {
     pub rail: RowRail,
     pub branch: String,
     pub state: StackChip,
-    pub pull_request: StackChip,
     pub parent_base: String,
-    pub tip: Option<String>,
-    pub ahead_behind: Option<String>,
     pub focused: bool,
     pub paused: bool,
     pub select: StackAction,
@@ -741,9 +738,9 @@ fn outcome_tone(outcome: Option<&StackNodeOutcome>) -> BadgeTone {
     match outcome {
         None => BadgeTone::Neutral,
         Some(StackNodeOutcome::InSync) => BadgeTone::Success,
+        Some(StackNodeOutcome::TipMovedExternally) => BadgeTone::Info,
         Some(
             StackNodeOutcome::ParentMoved { .. }
-            | StackNodeOutcome::TipMovedExternally
             | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
             | StackNodeOutcome::ParentMerged { .. },
         ) => BadgeTone::Warning,
@@ -2480,8 +2477,6 @@ impl StackModel {
             .enumerate()
             .map(|(position, (index, rail))| {
                 let node = &selected.nodes[index];
-                let summary =
-                    data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
                 let outcome = data
                     .reconciliations
                     .iter()
@@ -2500,18 +2495,12 @@ impl StackModel {
                     Some(outcome) => chip(outcome_label(outcome), outcome_tone(Some(outcome))),
                     None => chip(copy::STACK_OUTCOME_UNKNOWN, BadgeTone::Neutral),
                 };
-                let pull_request = pull_request_pill(node, summary);
                 StackTableRow {
                     number: (position + 1).to_string(),
                     rail,
                     branch: node.branch_name.clone(),
                     state,
-                    pull_request,
                     parent_base,
-                    tip: summary.and_then(|summary| summary.tip_oid.as_deref()).map(short_oid),
-                    ahead_behind: summary.map(|summary| {
-                        copy::stack_ahead_behind_compact(summary.ahead, summary.behind)
-                    }),
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
                     select: StackAction::SelectBranch(index),

@@ -21,7 +21,8 @@ pub const STACK_UNNAMED: &str = "Unnamed stack";
 pub const STACK_BUILT_ON: &str = "Built on";
 pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
 pub const STACK_OPERATIONS: &str = "Unfinished operations";
-pub const STACK_RESTORE_POINTS: &str = "Restore points";
+pub const STACK_OPERATIONS_AND_RESTORE: &str = "Operations and restore points";
+pub const STACK_LEGEND: &str = "Branch state is measured against the recorded parent and tip.";
 pub const STACK_PREVIEW_TITLE: &str = "Restack preview";
 
 pub const STACK_ACTION_PREVIEW: &str = "Preview restack";
@@ -407,15 +408,11 @@ pub const STACK_PROVENANCE_IMPORTED: &str = "Imported";
 pub const STACK_SHAPE_LINEAR: &str = "Linear";
 pub const STACK_SHAPE_TREE: &str = "Tree";
 pub const STACK_NEVER_REFRESHED: &str = "Waiting for first refresh";
-pub const STACK_BRANCHES_TITLE: &str = "Branches";
 pub const STACK_COLUMN_LANE: &str = "Graph";
 pub const STACK_COLUMN_NUMBER: &str = "#";
 pub const STACK_COLUMN_BRANCH: &str = "Branch";
 pub const STACK_COLUMN_STATE: &str = "State";
-pub const STACK_COLUMN_PULL_REQUEST: &str = "PR";
 pub const STACK_COLUMN_PARENT_BASE: &str = "Parent / PR base";
-pub const STACK_COLUMN_TIP: &str = "Tip";
-pub const STACK_COLUMN_AHEAD_BEHIND: &str = "Ahead / behind";
 pub const STACK_DETAILS_TITLE: &str = "Branch details";
 pub const STACK_FIELD_STATE: &str = "State";
 pub const STACK_FIELD_PARENT: &str = "Parent";
@@ -429,7 +426,6 @@ pub const STACK_FIELD_AHEAD_BEHIND: &str = "Ahead / behind";
 pub const STACK_ACTION_RESTACK_SUBTREE: &str = "Restack subtree";
 pub const STACK_WALK_PREVIOUS: &str = "Previous";
 pub const STACK_WALK_NEXT: &str = "Next";
-pub const STACK_TIMELINE_TITLE: &str = "Timeline";
 pub const JOB_PREVIEWING_SUBTREE_RESTACK: &str = "Previewing subtree restack";
 
 pub fn stack_import_subject(label: &str, imported: usize, moved: &[&str]) -> String {

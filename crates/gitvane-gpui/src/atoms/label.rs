@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, rgb};
+use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::theme;
 
@@ -9,6 +9,14 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
 
 pub fn section_title(text: impl Into<SharedString>) -> Div {
     div().text_sm().font_weight(FontWeight::SEMIBOLD).child(text.into())
+}
+
+pub fn caps_title(text: &str) -> Div {
+    div()
+        .text_size(px(theme::SECTION_HEADER_TEXT_PX))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::palette().text_muted))
+        .child(SharedString::from(text.to_uppercase()))
 }
 
 pub fn muted_text(text: impl Into<SharedString>) -> Div {

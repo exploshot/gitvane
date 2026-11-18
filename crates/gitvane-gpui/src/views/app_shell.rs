@@ -40,11 +40,12 @@ use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
-    APP_SHELL_CONTEXT, CloseTab, CommitStaged, FetchRepository, MoveCommitDown, MoveCommitUp,
-    MoveTabLeft, MoveTabRight, NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings,
-    OpenShortcuts, Platform, PullRepository, PushRepository, RefreshRepositories, ReviewNextFile,
-    ReviewPreviousFile, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
-    StageSelected, TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
+    MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight, NewTab, OPEN_COMMAND_PALETTE_ID,
+    OpenCommandPalette, OpenSettings, OpenShortcuts, Platform, PullRepository, PushRepository,
+    RefreshRepositories, ReviewNextFile, ReviewPreviousFile, ShortcutRegistry, ShowAgents,
+    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn,
+    ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -1384,6 +1385,13 @@ impl AppShell {
         }
     }
 
+    fn diff_hunk_shortcut(&mut self, forward: bool, cx: &mut Context<Self>) {
+        match self.navigation.page() {
+            ShellPage::Review => self.review_shortcut(ReviewAction::DiffHunk { forward }, cx),
+            _ => self.repository_shortcut(RepositoryShortcut::DiffHunk { forward }, cx),
+        }
+    }
+
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = !self.palette_open;
         self.palette.clear();
@@ -1854,6 +1862,12 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &ReviewPreviousFile, _, cx| {
                 this.review_shortcut(ReviewAction::PreviousFile, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &DiffPreviousHunk, _, cx| this.diff_hunk_shortcut(false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &DiffNextHunk, _, cx| this.diff_hunk_shortcut(true, cx)),
+            )
             .on_action(cx.listener(|this, _: &NewTab, _, cx| this.open_repository_picker(cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_active_tab(cx)))
             .on_action(cx.listener(|this, _: &MoveTabLeft, _, cx| this.move_active_tab(-1, cx)))

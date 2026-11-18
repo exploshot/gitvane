@@ -13,8 +13,8 @@ use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{DiffLayout, ProviderReviewModel, ReviewTarget, is_browsable};
 use crate::molecules::GapAction;
 use crate::organisms::{
-    CloseAction, DiffViewer, FocusAction, LayoutAction, ReviewAction, ReviewHandler,
-    ReviewWorkspace, diff_viewer, review_workspace,
+    CloseAction, DiffViewer, FocusAction, HunkStepAction, LayoutAction, ReviewAction,
+    ReviewHandler, ReviewWorkspace, diff_viewer, review_workspace, step_hunk,
 };
 use crate::runtime::RepositoryRuntime;
 
@@ -122,6 +122,11 @@ impl ReviewView {
         }
     }
 
+    fn step_hunk(&mut self, forward: bool, cx: &mut Context<Self>) {
+        step_hunk(self.model.diff(), &self.scroll, forward);
+        cx.notify();
+    }
+
     fn open_provider(&self, cx: &mut Context<Self>) {
         match self.model.request().map(|request| request.web_url.as_str()) {
             Some(url) if is_browsable(url) => cx.open_url(url),
@@ -150,6 +155,7 @@ impl ReviewView {
             }
             ReviewAction::PreviousFile => self.step(-1, cx),
             ReviewAction::NextFile => self.step(1, cx),
+            ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
         }
         cx.notify();
     }
@@ -193,6 +199,12 @@ impl Render for ReviewView {
         };
         let no_context: GapAction = Rc::new(|_, _, _, _| {});
         let no_less: FocusAction = Rc::new(|_| {});
+        let on_hunk_step: HunkStepAction = {
+            let entity = entity.clone();
+            Rc::new(move |forward: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| view.step_hunk(forward, cx))
+            })
+        };
         let diff = diff_viewer(
             &DiffViewer {
                 model: self.model.diff(),
@@ -206,6 +218,7 @@ impl Render for ReviewView {
                 on_edit: None,
                 on_context: &no_context,
                 on_less_all: &no_less,
+                on_hunk_step: &on_hunk_step,
                 dependencies: None,
                 agent_markers: None,
             },

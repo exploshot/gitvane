@@ -6,12 +6,14 @@ pub const SHORTCUTS_INVALID_CHORD: &str = "invalid keyboard shortcut binding";
 pub const SHORTCUT_GROUP_REPO_ACTIONS: &str = "Repo actions";
 pub const SHORTCUT_GROUP_NAVIGATION: &str = "Navigation";
 pub const SHORTCUT_GROUP_REVIEW: &str = "Review";
+pub const SHORTCUT_GROUP_DIFF: &str = "Diff";
 pub const SHORTCUT_GROUP_ISSUES: &str = "Issues";
 pub const SHORTCUT_GROUP_ORDER: &[&str] = &[
     SHORTCUT_GROUP_NAVIGATION,
     SHORTCUT_GROUP_WORKSPACE,
     SHORTCUT_GROUP_REPO_ACTIONS,
     SHORTCUT_GROUP_REVIEW,
+    SHORTCUT_GROUP_DIFF,
     SHORTCUT_GROUP_ISSUES,
 ];
 pub const SHORTCUT_CLOSE_TAB_LABEL: &str = "Close the active tab";
@@ -57,5 +59,7 @@ pub const SHORTCUT_ZOOM_RESET_LABEL: &str = "Reset interface zoom";
 pub const SHORTCUT_SHOW_AGENTS_LABEL: &str = "Go to Agents";
 pub const SHORTCUT_REVIEW_NEXT_FILE_LABEL: &str = "Go to the next reviewed file";
 pub const SHORTCUT_REVIEW_PREVIOUS_FILE_LABEL: &str = "Go to the previous reviewed file";
+pub const SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL: &str = "Go to the previous hunk";
+pub const SHORTCUT_DIFF_NEXT_HUNK_LABEL: &str = "Go to the next hunk";
 pub const SHORTCUT_ISSUE_START_WORK_LABEL: &str = "Start work on the selected issue";
 pub const SHORTCUT_ISSUE_OPEN_LABEL: &str = "Open the selected issue in the provider";

@@ -162,7 +162,7 @@ pub const STACK_RESTORE_BRANCHES_SLUG: &str = "branches";
 pub const STACK_RESTORE_EMPTY: &str = "No restore points yet.";
 pub const STACK_RESTORE_SHOW_FEWER: &str = "Show fewer";
 pub const STACK_RESTORE_BRANCH_ARROW: &str = " → ";
-pub const STACK_RESTORE_UNKNOWN_STACK: &str = "Unknown stack";
+pub const STACK_RESTORE_REMOVED_STACK: &str = "a stack that no longer exists";
 pub const STACK_REFUSED_INVALID_REF: &str =
     "A saved restore ref has an invalid name and cannot be used.";
 pub const STACK_REFUSED_OPERATION_UNAVAILABLE: &str =
@@ -248,8 +248,11 @@ pub fn stack_restore_label(stack: &str) -> String {
     format!("Before restack \u{b7} {stack}")
 }
 
-pub fn stack_restore_operation(id: &str) -> String {
-    format!("Operation {id}")
+pub fn stack_restore_removed_stack(first: &str, others: usize) -> String {
+    match others {
+        0 => format!("removed stack with {first}"),
+        _ => format!("removed stack with {first} and {others} more"),
+    }
 }
 
 pub fn stack_restore_show_all(count: usize) -> String {

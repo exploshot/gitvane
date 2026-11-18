@@ -97,7 +97,6 @@ fn restore_row(index: usize, row: &StackRestoreRow, on_action: &StackHandler) ->
                 .child(div().min_w_0().child(SharedString::from(row.label.clone())))
                 .child(badge(row.count.clone(), BadgeTone::Neutral)),
         )
-        .child(meta_text(row.operation.clone()).min_w_0())
         .children(row.age.as_ref().map(|age| meta_text(age.clone())));
     let actions = div().flex().flex_none().items_start().gap_2().children(row.actions.iter().map(
         |(action, label)| {

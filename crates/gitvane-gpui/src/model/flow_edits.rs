@@ -52,7 +52,7 @@ pub enum FlowStepper {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepperState {
-    pub value: u32,
+    pub value: Option<u32>,
     pub can_decrease: bool,
     pub can_increase: bool,
 }
@@ -176,19 +176,19 @@ fn value(
     stepper: FlowStepper,
     definition: &FlowDefinition,
     node: Option<&FlowNode>,
-) -> Option<u32> {
+) -> Option<Option<u32>> {
     match stepper {
         FlowStepper::Concurrency => {
             let node = node?;
             match (node.settings.concurrency, node.kind) {
-                (Some(concurrency), _) => Some(concurrency),
-                (None, FlowNodeType::AgentsRun) => Some(flow_edit::NEW_NODE_CONCURRENCY),
+                (Some(concurrency), _) => Some(Some(concurrency)),
+                (None, FlowNodeType::AgentsRun) => Some(None),
                 (None, _) => None,
             }
         }
-        FlowStepper::Attempts => node?.settings.max_attempts,
-        FlowStepper::MaxParallel => Some(definition.limits.max_parallel_agents),
-        FlowStepper::MaxSteps => Some(definition.limits.max_steps),
+        FlowStepper::Attempts => node?.settings.max_attempts.map(Some),
+        FlowStepper::MaxParallel => Some(Some(definition.limits.max_parallel_agents)),
+        FlowStepper::MaxSteps => Some(Some(definition.limits.max_steps)),
     }
 }
 
@@ -197,9 +197,15 @@ pub fn stepper_state(
     definition: &FlowDefinition,
     node: Option<&FlowNode>,
 ) -> Option<StepperState> {
-    let value = value(stepper, definition, node)?;
     let (min, max) = bounds(stepper, definition);
-    Some(StepperState { value, can_decrease: value > min, can_increase: value < max })
+    Some(match value(stepper, definition, node)? {
+        Some(value) => StepperState {
+            value: Some(value),
+            can_decrease: value > min,
+            can_increase: value < max,
+        },
+        None => StepperState { value: None, can_decrease: false, can_increase: true },
+    })
 }
 
 pub fn adjust(
@@ -212,10 +218,11 @@ pub fn adjust(
     let current = value(stepper, definition, selected).ok_or_else(unknown_node)?;
     let (min, max) = bounds(stepper, definition);
     let step = increment(stepper);
-    let next = if increase {
-        current.saturating_add(step).min(max)
-    } else {
-        current.saturating_sub(step).max(min)
+    let next = match (current, increase) {
+        (Some(current), true) => current.saturating_add(step).min(max),
+        (Some(current), false) => current.saturating_sub(step).max(min),
+        (None, true) => min,
+        (None, false) => return Err(rejected_settings()),
     };
     let limits = FlowLimits {
         max_parallel_agents: definition.limits.max_parallel_agents,

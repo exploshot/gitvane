@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
 use crate::atoms::{ActionHandler, muted_text, stepper};
+use crate::copy;
 use crate::model::{FlowAction, FlowStepper, StepperState};
 
 pub fn flow_stepper_row(
@@ -17,10 +18,14 @@ pub fn flow_stepper_row(
             handler(FlowAction::Adjust { stepper: stepper_kind, increase }, cx)
         }
     };
+    let value = match state.value {
+        Some(value) => SharedString::from(value.to_string()),
+        None => SharedString::from(copy::FLOW_STEPPER_UNSET),
+    };
     div().flex().items_center().justify_between().gap_2().text_sm().child(muted_text(label)).child(
         stepper(
             key,
-            div().child(SharedString::from(state.value.to_string())),
+            div().child(value),
             state.can_decrease,
             state.can_increase,
             adjust(false),

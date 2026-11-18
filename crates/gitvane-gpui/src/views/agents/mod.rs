@@ -79,7 +79,12 @@ impl AgentsView {
     }
 
     pub fn prepare_run(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
-        self.model.prepare_run(draft);
+        let prepared = self.model.prepare_run(draft);
+        self.report_edit(prepared, cx);
+        if let Some(name) = self.model.held_run() {
+            let summary = copy::flow_unsaved_blocks(name);
+            self.warn(summary, cx);
+        }
         cx.notify();
     }
 
@@ -195,7 +200,8 @@ impl AgentsView {
                         view.messages.update(cx, |messages, cx| {
                             messages.dismiss_group(copy::FLOWS_OPEN_GROUP, cx)
                         });
-                        view.model.set_record(record);
+                        let reconciled = view.model.set_record(record);
+                        view.report_edit(reconciled, cx);
                     }
                     Err(error) => report_to(
                         &view.messages,
@@ -211,6 +217,12 @@ impl AgentsView {
             });
         })
         .detach();
+    }
+
+    fn warn(&self, summary: String, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, summary, None, None, cx)
+        });
     }
 
     fn report_edit(&self, result: shared_errors::Result<()>, cx: &mut Context<Self>) {
@@ -446,13 +458,11 @@ impl AgentsView {
             let committed = self.model.blur_step_text();
             self.report_edit(committed, cx);
         }
-        if action.replaces_selection()
+        if action.needs_saved_draft()
             && let Some(name) = self.model.unsaved_name()
         {
             let summary = copy::flow_unsaved_blocks(name);
-            self.messages.update(cx, |messages, cx| {
-                messages.push_severity(MessageSeverity::Warning, summary, None, None, cx)
-            });
+            self.warn(summary, cx);
             cx.notify();
             return;
         }
@@ -491,7 +501,10 @@ impl AgentsView {
             FlowAction::SaveDraft => self.save_draft(cx),
             FlowAction::SaveVersion => self.save_version(cx),
             FlowAction::Validate => self.validate(cx),
-            FlowAction::Discard => self.model.discard(),
+            FlowAction::Discard => {
+                let discarded = self.model.discard();
+                self.report_edit(discarded, cx);
+            }
             FlowAction::CycleProvider => {
                 let result = self.model.cycle_provider();
                 self.report_edit(result, cx);
@@ -509,7 +522,10 @@ impl AgentsView {
             FlowAction::ToggleMore => self.model.toggle_more(),
             FlowAction::CloseMore => self.model.close_more(),
             FlowAction::ToggleSection(section) => self.model.toggle_section(section),
-            FlowAction::OpenRun => self.model.open_run(),
+            FlowAction::OpenRun => {
+                let opened = self.model.open_run();
+                self.report_edit(opened, cx);
+            }
             FlowAction::CloseRun => self.model.close_run(),
             FlowAction::TogglePlan => self.model.toggle_plan(),
             FlowAction::SelectRepository(index) => self.model.select_repository(index),

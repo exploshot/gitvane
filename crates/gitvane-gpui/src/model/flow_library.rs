@@ -69,8 +69,11 @@ pub enum FlowAction {
 }
 
 impl FlowAction {
-    pub fn replaces_selection(&self) -> bool {
-        matches!(self, Self::Open(_) | Self::Create | Self::SubmitImport | Self::Duplicate(_))
+    pub fn needs_saved_draft(&self) -> bool {
+        matches!(
+            self,
+            Self::Open(_) | Self::Create | Self::SubmitImport | Self::Duplicate(_) | Self::OpenRun
+        )
     }
 }
 
@@ -261,10 +264,10 @@ impl FlowLibraryModel {
         self.draft.clone()
     }
 
-    pub fn discard(&mut self) {
+    pub fn discard(&mut self) -> Result<()> {
         self.draft = None;
         self.validated = false;
-        self.reconcile_step();
+        self.reconcile_step()
     }
 
     pub fn validate(&mut self) -> Result<()> {
@@ -274,14 +277,22 @@ impl FlowLibraryModel {
         Ok(())
     }
 
-    fn reconcile_step(&mut self) {
+    fn reconcile_step(&mut self) -> Result<()> {
         let missing = self.step.as_deref().is_some_and(|id| {
             self.working().is_none_or(|definition| definition.nodes.iter().all(|n| n.id != id))
         });
+        let editing = matches!(self.focus, Some(FlowField::NodeLabel | FlowField::NodeRole));
         if missing {
             self.step = None;
         }
-        self.sync_node_text();
+        if missing || !editing {
+            self.sync_node_text();
+        }
+        if missing && editing {
+            self.focus = None;
+            return Err(Error::Flow { reason: FlowRejection::UnknownNode });
+        }
+        Ok(())
     }
 
     fn edit<T>(&mut self, op: impl FnOnce(&mut FlowDefinition) -> Result<T>) -> Result<T> {
@@ -292,7 +303,7 @@ impl FlowLibraryModel {
             self.draft = Some(candidate);
             self.validated = false;
         }
-        self.reconcile_step();
+        self.reconcile_step()?;
         Ok(outcome)
     }
 
@@ -388,27 +399,43 @@ impl FlowLibraryModel {
         self.selected.as_deref()
     }
 
-    pub fn set_record(&mut self, record: FlowRecord) {
+    pub fn set_record(&mut self, record: FlowRecord) -> Result<()> {
         if self.draft.as_ref() == Some(&record.draft) {
             self.draft = None;
         }
         self.record = Some(record);
-        self.reconcile_step();
-        self.apply_prepared();
+        let reconciled = self.reconcile_step();
+        let prepared = self.apply_prepared();
+        reconciled.and(prepared)
     }
 
-    pub fn prepare_run(&mut self, draft: RunDraft) {
+    pub fn prepare_run(&mut self, draft: RunDraft) -> Result<()> {
         self.prepared = Some(draft);
-        self.apply_prepared();
+        self.apply_prepared()
     }
 
-    fn apply_prepared(&mut self) {
-        if self.record().is_some_and(|record| !record.versions.is_empty())
-            && let Some(draft) = self.prepared.take()
-        {
-            self.run.apply_draft(draft);
-            self.focus = Some(FlowField::Run(RunField::Title));
+    pub fn held_run(&self) -> Option<&str> {
+        self.prepared.as_ref().and(self.unsaved_name())
+    }
+
+    fn apply_prepared(&mut self) -> Result<()> {
+        if self.prepared.is_some() {
+            self.blur_step_text()?;
         }
+        if !self.can_open_run() {
+            return Ok(());
+        }
+        match self.prepared.take() {
+            Some(draft) => {
+                self.run.apply_draft(draft);
+                self.focus(Some(FlowField::Run(RunField::Title)))
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn can_open_run(&self) -> bool {
+        !self.dirty() && self.record().is_some_and(|record| !record.versions.is_empty())
     }
 
     pub fn record(&self) -> Option<&FlowRecord> {
@@ -420,11 +447,12 @@ impl FlowLibraryModel {
         &self.run
     }
 
-    pub fn open_run(&mut self) {
-        if !self.dirty() && self.record().is_some_and(|record| !record.versions.is_empty()) {
-            self.run.open();
-            self.focus = Some(FlowField::Run(RunField::Title));
+    pub fn open_run(&mut self) -> Result<()> {
+        if !self.can_open_run() {
+            return Ok(());
         }
+        self.run.open();
+        self.focus(Some(FlowField::Run(RunField::Title)))
     }
 
     pub fn close_run(&mut self) {
@@ -437,6 +465,9 @@ impl FlowLibraryModel {
     }
 
     pub fn start_blocker(&self) -> Option<&'static str> {
+        if self.dirty() {
+            return Some(copy::FLOW_RUN_NEEDS_SAVED_DRAFT);
+        }
         self.run.start_blocker(self.record().is_some_and(|record| !record.versions.is_empty()))
     }
 

@@ -382,7 +382,7 @@ fn changing_the_state_pill_keeps_rows_while_loading_and_clears_selection() {
         model.body(),
         Some(RepositoryPullRequestsBody::Linked(view)) if !view.rows.is_empty() && view.loading
     ));
-    assert_eq!(model.selected(), None);
+    assert!(model.selected_row().is_none());
     let generation = model.begin_reload();
     assert!(model.fail_load(generation));
     assert!(matches!(

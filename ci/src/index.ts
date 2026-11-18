@@ -1,6 +1,7 @@
 import { CacheSharingMode, Container, Directory, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { guestImage } from './guest_image.js'
+import { nixPackage } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
@@ -322,6 +323,14 @@ export class Ci {
   @func()
   async sidecarBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = ''): Promise<Directory> {
     return sidecarBundle(source, arch)
+  }
+
+  /**
+   * Builds one flake package for Linux in the pinned nix container and returns its output listing.
+   */
+  @func()
+  async nixPackage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, packageName: string, arch: string = ''): Promise<string> {
+    return nixPackage(source, packageName, arch)
   }
 
   private e2eDockerContainer(source: Directory): Container {

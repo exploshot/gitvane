@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit, derive_hunk_walk};
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
@@ -6,8 +6,8 @@ use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 use crate::copy;
 use crate::model::edge_router::route_edges;
 use crate::model::node_canvas::{
-    Anchor, CanvasInteraction, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test,
-    step_target,
+    Anchor, CanvasInteraction, Dash, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport,
+    hit_test, step_target,
 };
 use crate::theme;
 
@@ -32,6 +32,12 @@ pub const CARD_FAR: (f32, f32) = (240.0, 72.0);
 pub const CARD_MID: (f32, f32) = (300.0, 128.0);
 pub const CARD_NEAR_WIDTH_PX: f32 = 560.0;
 pub const NEAR_HEADER_PX: f32 = 112.0;
+
+const DASH_IMPORT: Dash = (8.0, 4.0);
+const DASH_TEST: Dash = (3.0, 3.0);
+const DASH_GENERATED: Dash = (12.0, 4.0);
+const DASH_CONFIG: Dash = (2.0, 4.0);
+const DASH_SIBLING: Dash = (2.0, 2.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DetailLevel {
@@ -107,6 +113,24 @@ pub struct FoldView {
     pub hunks: usize,
 }
 
+fn dash_for(kind: ReviewRelationKind) -> Option<Dash> {
+    match kind {
+        ReviewRelationKind::SymbolDefUse => None,
+        ReviewRelationKind::ModuleImport => Some(DASH_IMPORT),
+        ReviewRelationKind::TestSubject => Some(DASH_TEST),
+        ReviewRelationKind::GeneratedFrom => Some(DASH_GENERATED),
+        ReviewRelationKind::ConfigConsumer => Some(DASH_CONFIG),
+        ReviewRelationKind::SiblingPath => Some(DASH_SIBLING),
+    }
+}
+
+struct Placement {
+    ids: Vec<usize>,
+    nodes: Vec<Rect>,
+    spans: Vec<std::ops::Range<usize>>,
+    frames: Vec<SceneFrame>,
+}
+
 struct StackLayout {
     shown: Vec<(usize, Point2, Point2)>,
     size: Point2,
@@ -139,10 +163,6 @@ impl Constellation {
 
     pub fn stacks(&self) -> &[WalkStack] {
         &self.walk.stacks
-    }
-
-    pub fn edges(&self) -> &[WalkEdge] {
-        &self.walk.edges
     }
 
     pub fn order(&self) -> &[usize] {
@@ -265,7 +285,7 @@ impl Constellation {
         StackLayout { size: (right, (top - ROW_GAP_PX).max(0.0)), shown }
     }
 
-    pub fn scene(&self, level: DetailLevel, selected: Option<usize>) -> Scene {
+    fn place(&self, level: DetailLevel, selected: Option<usize>) -> Placement {
         let mut ids = Vec::new();
         let mut nodes = Vec::new();
         let mut spans = Vec::new();
@@ -301,6 +321,21 @@ impl Constellation {
             x += frame_width + STACK_GAP_PX;
             shelf_height = shelf_height.max(frame_height);
         }
+        Placement { ids, nodes, spans, frames }
+    }
+
+    fn is_tree_edge(&self, edge: &WalkEdge) -> bool {
+        edge.kind == ReviewRelationKind::SymbolDefUse
+            && self.walk.units.get(edge.to).is_some_and(|node| node.parent == Some(edge.from))
+    }
+
+    pub fn bounds(&self, level: DetailLevel) -> Option<Rect> {
+        let Placement { ids, nodes, frames, .. } = self.place(level, None);
+        Scene::new(ids, nodes, Vec::new(), frames).bounds
+    }
+
+    pub fn scene(&self, level: DetailLevel, selected: Option<usize>) -> Scene {
+        let Placement { ids, nodes, spans, frames } = self.place(level, selected);
         let mut edges = Vec::new();
         let mut routes = Vec::new();
         for span in spans {
@@ -320,16 +355,39 @@ impl Constellation {
                     to: *members.get(*to)?,
                     dash: None,
                     label: Some(copy::relation_label(ReviewRelationKind::SymbolDefUse)),
-                    elbow: false,
                 })
             }));
         }
+        let slots: HashMap<usize, usize> =
+            ids.iter().enumerate().map(|(slot, unit)| (*unit, slot)).collect();
+        let cross: Vec<&WalkEdge> = selected
+            .into_iter()
+            .flat_map(|chosen| {
+                self.walk.edges.iter().filter(move |edge| edge.from == chosen || edge.to == chosen)
+            })
+            .filter(|edge| {
+                slots.contains_key(&edge.from)
+                    && slots.contains_key(&edge.to)
+                    && !self.is_tree_edge(edge)
+            })
+            .collect();
+        let pairs: Vec<(usize, usize)> = cross
+            .iter()
+            .filter_map(|edge| Some((*slots.get(&edge.from)?, *slots.get(&edge.to)?)))
+            .collect();
+        routes.extend(route_edges(&nodes, &pairs));
+        edges.extend(cross.iter().map(|edge| SceneEdge {
+            from: edge.from,
+            to: edge.to,
+            dash: dash_for(edge.kind),
+            label: Some(copy::relation_label(edge.kind)),
+        }));
         Scene::new(ids, nodes, edges, frames).with_routes(routes)
     }
 
     pub fn fit_level(&self, viewport: Point2) -> DetailLevel {
         let fits = |level: DetailLevel| {
-            self.scene(level, None).bounds.is_some_and(|bounds| {
+            self.bounds(level).is_some_and(|bounds| {
                 bounds.width + PADDING_PX * 2.0 <= viewport.0
                     && bounds.height + PADDING_PX * 2.0 <= viewport.1
             })
@@ -362,6 +420,7 @@ pub struct ConstellationSession {
     interaction: CanvasInteraction,
     selected: Option<usize>,
     fit_pending: bool,
+    scene: Option<Scene>,
 }
 
 impl Default for ConstellationSession {
@@ -373,6 +432,7 @@ impl Default for ConstellationSession {
             interaction: CanvasInteraction::default(),
             selected: None,
             fit_pending: false,
+            scene: None,
         }
     }
 }
@@ -386,8 +446,15 @@ impl ConstellationSession {
         self.state == AnalysisState::Loading
     }
 
+    fn rebuild(&mut self) {
+        self.scene = self
+            .constellation()
+            .map(|constellation| constellation.scene(self.level(), self.selected));
+    }
+
     pub fn begin_load(&mut self) {
         self.state = AnalysisState::Loading;
+        self.scene = None;
     }
 
     pub fn settle_load(&mut self, pages: Option<Vec<ReviewAnalysisPage>>) {
@@ -397,14 +464,17 @@ impl ConstellationSession {
             Some(constellation) => AnalysisState::Ready(Box::new(constellation)),
             None => AnalysisState::Absent,
         };
+        self.rebuild();
     }
 
     pub fn fail_load(&mut self) {
         self.state = AnalysisState::Failed;
+        self.scene = None;
     }
 
     pub fn unlink_load(&mut self) {
         self.state = AnalysisState::Unlinked;
+        self.scene = None;
     }
 
     pub fn constellation(&self) -> Option<&Constellation> {
@@ -426,8 +496,8 @@ impl ConstellationSession {
         self.selected
     }
 
-    pub fn scene(&self) -> Option<Scene> {
-        self.constellation().map(|constellation| constellation.scene(self.level(), self.selected))
+    pub fn scene(&self) -> Option<&Scene> {
+        self.scene.as_ref()
     }
 
     pub fn settle(&mut self, size: Point2) {
@@ -442,8 +512,9 @@ impl ConstellationSession {
             return;
         };
         let level = constellation.fit_level(self.viewport.size);
-        let bounds = constellation.scene(level, None).bounds;
+        let bounds = constellation.bounds(level);
         self.zoom = level.zoom();
+        self.rebuild();
         self.fit_pending = false;
         if let Some(bounds) = bounds {
             self.viewport.fit(bounds);
@@ -456,18 +527,22 @@ impl ConstellationSession {
     }
 
     fn clamp(&mut self) {
-        if let Some(bounds) = self.scene().and_then(|scene| scene.bounds) {
+        if let Some(bounds) = self.scene.as_ref().and_then(|scene| scene.bounds) {
             self.viewport.clamp(bounds);
         }
     }
 
     fn zoom_to(&mut self, zoom: f32, pointer: Point2) {
-        let Some(before) = self.scene() else {
+        let Some(before) = self.scene.as_ref() else {
             return;
         };
         let anchor = Anchor::at(&before.nodes, self.viewport.to_world(pointer));
+        let previous = self.level();
         self.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
-        if let (Some(anchor), Some(after)) = (anchor, self.scene())
+        if self.level() != previous {
+            self.rebuild();
+        }
+        if let (Some(anchor), Some(after)) = (anchor, self.scene.as_ref())
             && let Some(world) = anchor.world_point(&after.nodes)
         {
             self.viewport.keep_under(pointer, world);
@@ -503,7 +578,7 @@ impl ConstellationSession {
         let Some(click) = self.interaction.end() else {
             return;
         };
-        let hit = self.scene().and_then(|scene| {
+        let hit = self.scene.as_ref().and_then(|scene| {
             hit_test(&scene.nodes, self.viewport.to_world(click))
                 .and_then(|slot| scene.ids.get(slot).copied())
         });
@@ -517,12 +592,14 @@ impl ConstellationSession {
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.reveal(unit);
         }
+        self.rebuild();
     }
 
     pub fn toggle_fold(&mut self, unit: usize) {
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.toggle_fold(unit);
         }
+        self.rebuild();
         self.clamp();
     }
 
@@ -530,6 +607,7 @@ impl ConstellationSession {
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.toggle_hunk(unit);
         }
+        self.rebuild();
         self.clamp();
     }
 
@@ -537,6 +615,7 @@ impl ConstellationSession {
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.show_more_stacks();
         }
+        self.rebuild();
     }
 
     pub fn jump_to(&mut self, world: Point2) {
@@ -554,7 +633,7 @@ impl ConstellationSession {
         };
         self.zoom = self.zoom.max(ZOOM_MID);
         self.select(target);
-        if let Some(rect) = self.scene().and_then(|scene| scene.rect_of(target).copied()) {
+        if let Some(rect) = self.scene.as_ref().and_then(|scene| scene.rect_of(target).copied()) {
             self.viewport.center_on(rect);
             self.clamp();
         }

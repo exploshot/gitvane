@@ -19,8 +19,7 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
     DetailLevel, FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport,
-    dashed, edge_route, label_point, merged_segments, minimap_frame, place_labels,
-    rounded_polyline, visible_indices,
+    dashed, minimap_frame, place_labels, rounded_polyline, visible_indices,
 };
 use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
 use crate::theme;
@@ -329,47 +328,25 @@ pub fn canvas_layers(
         .iter()
         .filter(|frame| frame.rect.intersects(&window))
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
-    let mut solid = Vec::new();
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
     let mut routed: Vec<(Vec<Point2>, &'static str)> = Vec::new();
-    let mut labels = Vec::new();
     for (index, edge) in scene.edges.iter().enumerate() {
-        if let Some(route) = scene.route(index) {
-            let screen: Vec<Point2> =
-                route.iter().map(|point| viewport.to_screen(*point)).collect();
-            let smooth = rounded_polyline(&screen, CORNER_RADIUS_PX * viewport.scale);
-            segments.extend(smooth.windows(2).filter_map(|pair| match pair {
-                [a, b] => Some((*a, *b)),
-                _ => None,
-            }));
-            if let [.., tail, tip] = smooth.as_slice() {
-                arrows.push((*tail, *tip));
-            }
-            if let (Some(label), true) = (edge.label, labelled) {
-                routed.push((screen, label));
-            }
-            continue;
-        }
-        let (Some(from), Some(to)) = (scene.rect_of(edge.from), scene.rect_of(edge.to)) else {
-            continue;
-        };
-        if !from.union(to).intersects(&window) {
-            continue;
-        }
-        let Some(route) = edge_route(from, to, edge.elbow) else {
+        let Some(route) = scene.route(index) else {
             continue;
         };
         let screen: Vec<Point2> = route.iter().map(|point| viewport.to_screen(*point)).collect();
-        for (world, pair) in route.windows(2).zip(screen.windows(2)) {
-            match (edge.dash, world, pair) {
-                (None, [a, b], _) => solid.push((*a, *b)),
-                (Some(_), _, [a, b]) => segments.extend(dashed(*a, *b, edge.dash)),
-                _ => {}
+        let smooth = rounded_polyline(&screen, CORNER_RADIUS_PX * viewport.scale);
+        for pair in smooth.windows(2) {
+            if let [a, b] = pair {
+                segments.extend(dashed(*a, *b, edge.dash));
             }
         }
-        if let (Some(label), true, Some(at)) = (edge.label, labelled, label_point(&screen)) {
-            labels.push(edge_label(label, at));
+        if let [.., tail, tip] = smooth.as_slice() {
+            arrows.push((*tail, *tip));
+        }
+        if let (Some(label), true) = (edge.label, labelled) {
+            routed.push((screen, label));
         }
     }
     let obstacles: Vec<Rect> = scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
@@ -384,14 +361,11 @@ pub fn canvas_layers(
         })
         .collect();
     let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX);
-    labels.extend(
-        routed.iter().zip(placements).filter_map(|((_, label), at)| Some(edge_label(label, at?))),
-    );
-    segments.extend(
-        merged_segments(solid)
-            .into_iter()
-            .map(|(a, b)| (viewport.to_screen(a), viewport.to_screen(b))),
-    );
+    let labels: Vec<Div> = routed
+        .iter()
+        .zip(placements)
+        .filter_map(|((_, label), at)| Some(edge_label(label, at?)))
+        .collect();
     div()
         .absolute()
         .size_full()
@@ -493,7 +467,7 @@ fn key_action(key: &str, secondary: bool, bounds: &CanvasBounds) -> Option<Canva
 
 pub fn node_canvas(props: &NodeCanvas<'_>, on_action: &CanvasHandler) -> Div {
     let body = match (props.session.scene(), state_line(props.session.state())) {
-        (Some(scene), None) => content(props, &scene, on_action),
+        (Some(scene), None) => content(props, scene, on_action),
         (_, Some(line)) => placeholder(line, on_action),
         (None, None) => div()
             .debug_selector(|| NODE_CANVAS_STATE_SELECTOR.to_owned())

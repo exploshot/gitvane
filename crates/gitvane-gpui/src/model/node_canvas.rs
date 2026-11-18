@@ -244,69 +244,6 @@ pub fn step_target(order: &[usize], current: Option<usize>, delta: isize) -> Opt
     order.get(target).copied()
 }
 
-fn edge_endpoints(from: &Rect, to: &Rect) -> Option<(Point2, Point2)> {
-    let (ax, ay) = from.center();
-    let (bx, by) = to.center();
-    let (dx, dy) = (bx - ax, by - ay);
-    if dx == 0.0 && dy == 0.0 {
-        return None;
-    }
-    let exit = |rect: &Rect| {
-        let scale_x = if dx == 0.0 { f32::INFINITY } else { rect.width * HALF / dx.abs() };
-        let scale_y = if dy == 0.0 { f32::INFINITY } else { rect.height * HALF / dy.abs() };
-        scale_x.min(scale_y)
-    };
-    let start = exit(from);
-    let end = exit(to);
-    Some(((ax + dx * start, ay + dy * start), (bx - dx * end, by - dy * end)))
-}
-
-pub fn merged_segments(segments: Vec<(Point2, Point2)>) -> Vec<(Point2, Point2)> {
-    let mut columns: HashMap<u32, Vec<(f32, f32)>> = HashMap::new();
-    let mut merged = Vec::new();
-    for (a, b) in segments {
-        if a.0 == b.0 {
-            columns.entry(a.0.to_bits()).or_default().push((a.1.min(b.1), a.1.max(b.1)));
-        } else {
-            merged.push((a, b));
-        }
-    }
-    for (bits, mut spans) in columns {
-        let x = f32::from_bits(bits);
-        spans.sort_by(|left, right| left.0.total_cmp(&right.0));
-        let mut spans = spans.into_iter();
-        let Some(mut open) = spans.next() else {
-            continue;
-        };
-        for span in spans {
-            if span.0 <= open.1 {
-                open.1 = open.1.max(span.1);
-            } else {
-                merged.push(((x, open.0), (x, open.1)));
-                open = span;
-            }
-        }
-        merged.push(((x, open.0), (x, open.1)));
-    }
-    merged
-}
-
-pub fn edge_route(from: &Rect, to: &Rect, elbow: bool) -> Option<Vec<Point2>> {
-    if elbow && to.x > from.x && to.y > from.bottom() {
-        let trunk = from.x + (to.x - from.x) * HALF;
-        let row = to.center().1;
-        return Some(vec![(trunk, from.bottom()), (trunk, row), (to.x, row)]);
-    }
-    edge_endpoints(from, to).map(|(start, end)| vec![start, end])
-}
-
-pub fn label_point(route: &[Point2]) -> Option<Point2> {
-    let [.., a, b] = route else {
-        return None;
-    };
-    Some(((a.0 + b.0) * HALF, (a.1 + b.1) * HALF))
-}
-
 pub fn dashed(from: Point2, to: Point2, pattern: Option<Dash>) -> Vec<(Point2, Point2)> {
     let Some((dash, gap)) = pattern else {
         return vec![(from, to)];
@@ -334,7 +271,6 @@ pub struct SceneEdge {
     pub to: usize,
     pub dash: Option<Dash>,
     pub label: Option<&'static str>,
-    pub elbow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

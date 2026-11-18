@@ -275,8 +275,8 @@ pub use multiplan_panel::{
 };
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_FIT_RESERVE_PX, MINIMAP_MIN_MARK_PX, Minimap,
-    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, edge_route, hit_test,
-    label_point, merged_segments, minimap_frame, step_target, visible_indices,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, hit_test, minimap_frame,
+    step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

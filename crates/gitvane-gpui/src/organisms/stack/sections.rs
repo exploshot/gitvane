@@ -106,7 +106,11 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                                 )
                                 .children(row.actions.iter().map(|(action, label)| {
                                     let id = stack_branch_action_id(index, label);
-                                    text_action(id, *label, true, action_click(on_action, *action))
+                                    let click = action_click(on_action, *action);
+                                    text_action(id, *label, true, move |event, window, cx| {
+                                        cx.stop_propagation();
+                                        click(event, window, cx)
+                                    })
                                 })),
                         ),
                     stack_branch_row_id(index),

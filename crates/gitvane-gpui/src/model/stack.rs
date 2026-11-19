@@ -32,9 +32,9 @@ use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, 
 
 const MILLIS_PER_SECOND: i64 = 1000;
 const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
-const PIPELINE_RUNNING_STATES: [&str; 4] =
-    ["running", "preparing", "waiting_for_resource", "expected"];
-const PIPELINE_PENDING_STATES: [&str; 2] = ["pending", "queued"];
+const PIPELINE_RUNNING_STATES: [&str; 5] =
+    ["running", "preparing", "waiting_for_resource", "expected", "pending"];
+const PIPELINE_PENDING_STATES: [&str; 3] = ["created", "manual", "scheduled"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
@@ -1327,6 +1327,9 @@ fn tally(chips: impl Iterator<Item = StackChip>) -> Vec<StackChip> {
 }
 
 fn overview_groups(rows: &[StackTableRow]) -> Vec<StackOverviewGroup> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
     let group = |title, pick: fn(&StackTableRow) -> &StackChip| StackOverviewGroup {
         title,
         chips: tally(rows.iter().map(|row| pick(row).clone())),
@@ -2672,8 +2675,8 @@ impl StackModel {
         if let Some(selected) = &data.selected {
             sections.mode = self.mode;
             sections.title = Some(self.title(selected, now));
-            sections.table = self.table_rows(data, selected);
-            sections.overview = overview_groups(&sections.table);
+            sections.table = self.table_rows(data, selected, &self.collapsed);
+            sections.overview = overview_groups(&self.table_rows(data, selected, &[]));
             sections.inspector = self.inspector(data, selected);
             sections.branches = self.branch_entries(data, selected);
             sections.can_preview = !selected.nodes.is_empty();
@@ -2728,7 +2731,12 @@ impl StackModel {
         }
     }
 
-    fn table_rows(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackTableRow> {
+    fn table_rows(
+        &self,
+        data: &StackPanelData,
+        selected: &Stack,
+        collapsed: &[String],
+    ) -> Vec<StackTableRow> {
         let focused = self.focused_index(selected);
         let paused: Vec<&str> = data
             .operations
@@ -2738,7 +2746,7 @@ impl StackModel {
             .map(|pause| pause.branch_name.as_str())
             .collect();
         let children = primary_children(selected);
-        let hidden = hidden_branches(selected, &self.collapsed);
+        let hidden = hidden_branches(selected, collapsed);
         let (nodes, edges, kept) = pruned(selected, &hidden);
         stack_rails(&nodes, &edges)
             .into_iter()

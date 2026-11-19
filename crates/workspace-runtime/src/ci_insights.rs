@@ -176,9 +176,6 @@ fn validate(attempt: &CiCheckAttempt) -> Result<()> {
         || attempt.name.chars().any(char::is_control)
         || !matches!(oid.len(), SHA1_OID_HEX_BYTES | SHA256_OID_HEX_BYTES)
         || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || attempt.started_at_seconds.zip(attempt.completed_at_seconds).is_some_and(
-            |(start, end)| end < start && attempt.conclusion.as_deref() != Some(SKIPPED),
-        )
     {
         return Err(Error::Validation { reason: INVALID_ATTEMPT.to_owned() });
     }
@@ -189,8 +186,7 @@ fn duration(attempt: &CiCheckAttempt) -> Option<(i64, u64)> {
     if attempt.conclusion.as_deref() == Some(SKIPPED) {
         return None;
     }
-    attempt
-        .started_at_seconds
-        .zip(attempt.completed_at_seconds)
-        .and_then(|(start, end)| end.checked_sub(start).map(|value| (end, value as u64)))
+    attempt.started_at_seconds.zip(attempt.completed_at_seconds).and_then(|(start, end)| {
+        u64::try_from(end.checked_sub(start)?).ok().map(|span| (end, span))
+    })
 }

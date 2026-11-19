@@ -46,6 +46,8 @@ pub const LAYER_FLAKE: &str = "Flake reference";
 pub const LAYER_FLAKE_PLACEHOLDER: &str = "nixpkgs#ripgrep";
 pub const LAYER_FLAKE_HINT: &str =
     "Use a nixpkgs flake attribute. The base revision is pinned automatically.";
+pub const LAYER_NEW: &str = "New layer";
+pub const LAYERS_GROUP: &str = "Layers";
 pub const LAYER_BUILD: &str = "Build layer";
 pub const LAYER_REFRESH: &str = "Refresh layers";
 pub const LAYER_BUILD_FAILED: &str = "The guest layer could not be built";
@@ -168,23 +170,34 @@ pub fn guest_layer_bytes(bytes: u64) -> String {
     format!("{bytes} B")
 }
 
+const DIGEST_ALGORITHM_PREFIX: &str = "sha256:";
+const SHORT_DIGEST_LEN: usize = 12;
+
+pub fn short_digest(value: &str) -> String {
+    match value.strip_prefix(DIGEST_ALGORITHM_PREFIX) {
+        Some(hex) => hex.chars().take(SHORT_DIGEST_LEN).collect(),
+        None => value.to_owned(),
+    }
+}
+
 pub fn guest_layer_detail(
-    state: &str,
     version: Option<&str>,
     shipped: Option<u64>,
     installed: Option<u64>,
     digest: &str,
 ) -> String {
-    let fields = [
+    let digest = short_digest(digest);
+    let version = version.map(short_digest).filter(|version| *version != digest);
+    [
         version.map(|version| format!("version {version}")),
         shipped.map(|bytes| format!("shipped {}", guest_layer_bytes(bytes))),
         installed.map(|bytes| format!("installed {}", guest_layer_bytes(bytes))),
-    ];
-    std::iter::once(state.to_owned())
-        .chain(fields.into_iter().flatten())
-        .chain(std::iter::once(digest.to_owned()))
-        .collect::<Vec<_>>()
-        .join(GUEST_LAYER_DETAIL_SEPARATOR)
+        Some(digest),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(GUEST_LAYER_DETAIL_SEPARATOR)
 }
 
 pub fn layer_detail(

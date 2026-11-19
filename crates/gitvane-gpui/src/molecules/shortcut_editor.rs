@@ -96,5 +96,4 @@ pub fn shortcut_editor(
             any_changed,
             action_click(handler, ShortcutCommand::ResetAll),
         ))
-        .child(muted_text(copy::SETTINGS_SHORTCUT_HINT))
 }

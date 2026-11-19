@@ -15,6 +15,7 @@ use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{AgentSettingsStatus, StoreIdentity, TrackerConnection, TrackerSource};
 use workspace_runtime::guest_layers::GuestLayerStatus;
 
+use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids;
 use crate::model::times::message_label;
@@ -255,6 +256,8 @@ pub struct ManagedRow {
     pub menu: bool,
     pub tracker: bool,
     pub failure: Option<String>,
+    pub badge: Option<(&'static str, BadgeTone)>,
+    pub hint: Option<String>,
 }
 
 pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
@@ -284,6 +287,8 @@ pub(super) fn row(
         menu: false,
         tracker: false,
         failure: None,
+        badge: None,
+        hint: None,
     }
 }
 
@@ -721,12 +726,12 @@ pub fn about_rows(
     rows
 }
 
-fn guest_layer_state(layer: &GuestLayerStatus) -> &'static str {
+fn guest_layer_state(layer: &GuestLayerStatus) -> (&'static str, BadgeTone) {
     match (layer.corrupt, layer.fetching, layer.installed) {
-        (true, _, _) => copy::GUEST_LAYER_DIGEST_MISMATCH,
-        (_, true, _) => copy::GUEST_LAYER_FETCHING,
-        (_, _, true) => copy::GUEST_LAYER_INSTALLED,
-        _ => copy::GUEST_LAYER_ABSENT,
+        (true, _, _) => (copy::GUEST_LAYER_DIGEST_MISMATCH, BadgeTone::Danger),
+        (_, true, _) => (copy::GUEST_LAYER_FETCHING, BadgeTone::Info),
+        (_, _, true) => (copy::GUEST_LAYER_INSTALLED, BadgeTone::Success),
+        _ => (copy::GUEST_LAYER_ABSENT, BadgeTone::Neutral),
     }
 }
 
@@ -742,13 +747,16 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
         ));
     }
     let detail = copy::guest_layer_detail(
-        guest_layer_state(layer),
         layer.version.as_deref(),
         layer.shipped_bytes,
         layer.installed_bytes,
         &layer.pinned_digest,
     );
-    row(&layer.name, label, detail, actions)
+    ManagedRow {
+        badge: Some(guest_layer_state(layer)),
+        hint: Some(layer.pinned_digest.clone()),
+        ..row(&layer.name, label, detail, actions)
+    }
 }
 
 pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {

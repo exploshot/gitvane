@@ -1,5 +1,6 @@
 use shared_types::SourcedSigningValue;
-use shared_types::settings_schema::{SettingCategory, SettingGroup, SettingScope};
+use shared_types::settings_schema::{NumberUnit, SettingCategory, SettingGroup, SettingScope};
+use workspace_runtime::settings_document::NumberBounds;
 use workspace_runtime::signing_rows::SigningKey;
 
 use super::VALUE_UNSET;
@@ -15,6 +16,7 @@ pub const SETTINGS_RESET_INHERITED: &str = "Reset to inherited";
 pub const SETTINGS_RESET_DEFAULT: &str = "Reset to default";
 pub const SETTINGS_OVERRIDDEN: &str = "Overridden";
 pub const SETTINGS_INHERITED: &str = "Inherited";
+pub const SETTINGS_OVERRIDE: &str = "Override";
 pub const SETTINGS_SHORTCUT_RECORD: &str = "Record";
 pub const SETTINGS_SHORTCUT_RECORDING: &str = "Press a chord";
 pub const SETTINGS_SHORTCUT_DEFAULT: &str = "Default";
@@ -227,6 +229,29 @@ pub fn effect_session_tabs(session: SavedSession) -> String {
     }
 }
 
+const PLURAL_SUFFIX: char = 's';
+const SINGULAR_COUNT: u64 = 1;
+
+pub fn number_value(unit: NumberUnit, value: u64) -> String {
+    let singular = match unit {
+        NumberUnit::Count(label) if value == SINGULAR_COUNT => label.strip_suffix(PLURAL_SUFFIX),
+        _ => None,
+    };
+    match singular {
+        Some(singular) => format!("{value} {singular}"),
+        None => unit.format(value),
+    }
+}
+
+pub fn number_range(bounds: &NumberBounds) -> String {
+    format!(
+        "{} - {} · default {}",
+        number_value(bounds.unit, bounds.min),
+        number_value(bounds.unit, bounds.max),
+        number_value(bounds.unit, bounds.default)
+    )
+}
+
 pub fn effect_line(label: &str, value: &str) -> String {
     format!("{label}{EFFECT_LINE_SEPARATOR}{value}")
 }
@@ -248,6 +273,11 @@ pub fn breadcrumb(root: &str, group: &str, page: &str) -> String {
 
 pub fn search_caption(category: SettingCategory, section: &str) -> String {
     [category_label(category), section].join(SETTINGS_BREADCRUMB_SEPARATOR)
+}
+
+pub fn inherited_toggle(on: bool) -> String {
+    let value = if on { EFFECT_ENABLED } else { EFFECT_DISABLED };
+    format!("{SETTINGS_INHERITED} from {SETTINGS_SCOPE_GLOBAL}: {value}")
 }
 
 pub const fn reset_label(scope: SettingScope) -> &'static str {

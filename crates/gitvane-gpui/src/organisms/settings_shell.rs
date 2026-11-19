@@ -68,10 +68,10 @@ pub fn settings_shell(
             div().flex().flex_col().child(heading(title)).children(subtitle.map(muted_text)),
         ))
         .child(div().flex().items_center().gap_2().children(controls.into_iter().flatten()));
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(header)
-        .child(div().flex().flex_1().min_h_0().child(tree).child(page).children(aside))
+    div().flex().flex_col().size_full().child(header).child(
+        div().flex().flex_1().min_h_0().child(tree).child(page).child(match aside {
+            Some(aside) => aside.into_any_element(),
+            None => div().flex_none().w(px(theme::SETTINGS_ASIDE_WIDTH_PX)).into_any_element(),
+        }),
+    )
 }

@@ -3,8 +3,8 @@ use std::path::Path;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
-use shared_types::settings_schema::{SettingCategory, option_label};
-use workspace_runtime::settings_document::SettingDisplay;
+use shared_types::settings_schema::{NumberUnit, SettingCategory, option_label};
+use workspace_runtime::settings_document::{NumberBounds, SettingDisplay};
 use workspace_runtime::signing_rows::SigningKey;
 
 use crate::copy;
@@ -83,7 +83,7 @@ fn display_text(key: &'static str, display: &SettingDisplay) -> Result<String> {
         SettingDisplay::Choice { options, current } => {
             option_label(options, current).map(str::to_owned).ok_or(mismatch(key))
         }
-        SettingDisplay::Number { value, bounds } => Ok(bounds.unit.format(*value)),
+        SettingDisplay::Number { value, bounds } => Ok(copy::number_value(bounds.unit, *value)),
         SettingDisplay::Text(text) => Ok(text.clone()),
         SettingDisplay::UnsetText => Ok(copy::VALUE_UNSET.to_owned()),
         _ => Err(mismatch(key)),
@@ -94,8 +94,13 @@ fn category_lines(model: &SettingsModel, category: SettingCategory) -> Result<Ve
     model
         .global_rows(category)
         .map(|row| {
-            display_text(row.descriptor.key, &row.display)
-                .map(|text| copy::effect_line(row.descriptor.label, &text))
+            display_text(row.descriptor.key, &row.display).map(|text| match row.display {
+                SettingDisplay::Number {
+                    bounds: NumberBounds { unit: NumberUnit::Count(unit), .. },
+                    ..
+                } if unit == row.descriptor.label => text,
+                _ => copy::effect_line(row.descriptor.label, &text),
+            })
         })
         .collect()
 }

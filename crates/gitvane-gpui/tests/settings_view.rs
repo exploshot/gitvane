@@ -238,6 +238,7 @@ impl Render for RowHost {
                     recording: None,
                     shortcuts: &shortcuts,
                     agent_status: None,
+                    inherited: None,
                 },
                 &handlers,
             )

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{Context, Div, KeyDownEvent};
+use gpui::{AnyElement, Context, Div, KeyDownEvent};
 
 use super::SettingsView;
 use crate::atoms::{ActionHandler, edited_text};
@@ -20,11 +20,11 @@ impl LayersState {
 }
 
 impl SettingsView {
-    pub(super) fn layers_section(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn layers_section(&self, layers: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_action: ActionHandler<LayerAction> =
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.layer_action(action, cx)));
-        layer_build(&self.layers.form, &on_action)
+        layer_build(&self.layers.form, &on_action, layers)
     }
 
     pub fn layer_action(&mut self, action: LayerAction, cx: &mut Context<Self>) {

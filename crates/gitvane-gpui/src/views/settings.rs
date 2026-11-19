@@ -52,7 +52,7 @@ use crate::molecules::{
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, SettingsPageHeader, SettingsTreeHead,
     setting_row, setting_sections, settings_live_effect, settings_page, settings_shell,
-    settings_tree, signing_effective_group, signing_row,
+    settings_tree, signing_effective_group, signing_row, skeleton_rows,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
@@ -972,7 +972,7 @@ impl SettingsView {
                         copy::number_rejection(
                             &Error::SettingsEdit { key, reason }.to_string(),
                             &text,
-                            &bounds.range_label(),
+                            &copy::number_range(&bounds),
                         ),
                         cx,
                     )
@@ -1164,17 +1164,6 @@ impl SettingsView {
             .collect()
     }
 
-    fn managed_list(
-        rows: &[ManagedRow],
-        extra: &[ManagedRow],
-        busy: &ModelBusy,
-        open_menu: Option<&str>,
-        cx: &mut Context<Self>,
-        title: &'static str,
-    ) -> Div {
-        settings_group(title, None, None, Self::managed_rows(rows, extra, busy, open_menu, cx))
-    }
-
     fn retry_button(page: ManagedPage, cx: &mut Context<Self>) -> impl IntoElement {
         button(
             ButtonKind::Secondary,
@@ -1186,32 +1175,36 @@ impl SettingsView {
     }
 
     fn managed_body(&self, page: ManagedPage, state: &ManagedState, cx: &mut Context<Self>) -> Div {
-        let body = match state {
-            ManagedState::Loading => div(),
-            ManagedState::Failed => div().child(Self::retry_button(page, cx)),
-            ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
-            ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => div(),
-            ManagedState::Loaded(rows) => Self::managed_list(
-                rows,
-                &self.outcome,
-                &self.models.busy,
-                self.models.menu(),
-                cx,
-                copy::SETTINGS_GROUP_CONFIGURED,
-            ),
+        let entries = match state {
+            ManagedState::Loading => {
+                vec![skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element()]
+            }
+            ManagedState::Failed => vec![Self::retry_button(page, cx).into_any_element()],
+            ManagedState::Loaded(rows) if rows.is_empty() => {
+                vec![muted_row(self.empty_line()).into_any_element()]
+            }
+            ManagedState::Loaded(_) if page == ManagedPage::GitAccounts => Vec::new(),
+            ManagedState::Loaded(rows) => {
+                Self::managed_rows(rows, &self.outcome, &self.models.busy, self.models.menu(), cx)
+            }
         };
         let section = match page {
             ManagedPage::GitAccounts => Some(self.accounts_section(cx)),
             ManagedPage::ModelProviders => Some(self.model_providers_section(cx)),
-            ManagedPage::UserLayers => Some(self.layers_section(cx)),
             ManagedPage::EngineRemotes => Some(self.engine_section(cx)),
             _ => None,
         };
+        let body = match page {
+            ManagedPage::UserLayers => self.layers_section(entries, cx),
+            ManagedPage::GitAccounts => div().children(entries),
+            _ => settings_group(copy::SETTINGS_GROUP_CONFIGURED, None, None, entries),
+        };
         div()
+            .debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
             .flex()
             .flex_col()
             .children(section)
-            .child(body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned()))
+            .child(body)
     }
 
     fn empty_line(&self) -> &'static str {
@@ -1226,13 +1219,17 @@ impl SettingsView {
             return None;
         }
         self.agent_status.as_ref().map(|status| {
-            Self::managed_list(
-                &agent_status_rows(status),
-                &[],
-                &ModelBusy::default(),
-                None,
-                cx,
+            settings_group(
                 copy::SETTINGS_GROUP_AGENT_STATUS,
+                None,
+                None,
+                Self::managed_rows(
+                    &agent_status_rows(status),
+                    &[],
+                    &ModelBusy::default(),
+                    None,
+                    cx,
+                ),
             )
         })
     }
@@ -1322,6 +1319,7 @@ impl SettingsView {
                     recording: self.recording,
                     shortcuts: &self.shortcuts,
                     agent_status: self.agent_status.as_ref(),
+                    inherited: self.model.inherited_toggle(key),
                 };
                 let searching = !page.hits.is_empty();
                 let shown = if searching { &page.hits } else { &page.rows };

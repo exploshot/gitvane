@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
 
 use crate::atoms::{
-    ActionHandler, IconButtonKind, IconName, TooltipExt, icon_button, muted_text, provider_icon,
-    section_title, text_action,
+    ActionHandler, IconButtonKind, IconName, TooltipExt, badge, icon_button, muted_text,
+    provider_icon, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_menu_id, managed_row_selector};
@@ -89,10 +89,21 @@ pub fn managed_row(
         )
         .when_some(reason, |button, reason| button.hint(reason))
     });
-    let text = [
-        section_title(row.title.clone()).into_any_element(),
-        muted_text(detail).into_any_element(),
-    ];
+    let title = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(section_title(row.title.clone()))
+        .children(row.badge.map(|(label, tone)| badge(label, tone)));
+    let detail = match &row.hint {
+        Some(hint) => div()
+            .id(SharedString::from(selector.clone()))
+            .child(muted_text(detail))
+            .hint(hint.clone())
+            .into_any_element(),
+        None => muted_text(detail).into_any_element(),
+    };
+    let text = [title.into_any_element(), detail];
     let details = [div()
         .flex()
         .items_center()

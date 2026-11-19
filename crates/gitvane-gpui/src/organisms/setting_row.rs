@@ -38,6 +38,7 @@ pub struct SettingRowState<'a> {
     pub recording: Option<&'a str>,
     pub shortcuts: &'a ShortcutRegistry,
     pub agent_status: Option<&'a AgentSettingsStatus>,
+    pub inherited: Option<bool>,
 }
 
 fn set_click(
@@ -126,7 +127,7 @@ fn number_control(
 ) -> Div {
     let widest = [bounds.min, bounds.max, value]
         .into_iter()
-        .map(|candidate| bounds.unit.format(candidate).chars().count())
+        .map(|candidate| copy::number_value(bounds.unit, candidate).chars().count())
         .fold(0, usize::max);
     let field_width = (widest as f32 * theme::SETTINGS_NUMBER_CHAR_PX
         + theme::SETTINGS_NUMBER_FIELD_PADDING_PX)
@@ -139,7 +140,7 @@ fn number_control(
             key,
             div().w(px(field_width)).whitespace_nowrap().overflow_hidden().child(editable_field(
                 key,
-                &bounds.unit.format(value),
+                &copy::number_value(bounds.unit, value),
                 editing,
                 enabled,
                 handlers,
@@ -149,15 +150,23 @@ fn number_control(
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
             set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
         ))
-        .child(meta_text(bounds.range_label()))
+        .child(meta_text(copy::number_range(&bounds)))
 }
 
-fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
-    div().flex().items_center().gap_2().child(muted_text(copy::VALUE_UNSET)).child(text_action(
-        setting_control_id(key, copy::ACTION_ENABLE),
-        copy::ACTION_ENABLE,
+fn unset_toggle_control(
+    key: &'static str,
+    inherited: Option<bool>,
+    handlers: &SettingRowHandlers,
+) -> Div {
+    let (value, label, on) = match inherited {
+        Some(on) => (copy::inherited_toggle(on), copy::SETTINGS_OVERRIDE, on),
+        None => (copy::VALUE_UNSET.to_owned(), copy::ACTION_ENABLE, true),
+    };
+    div().flex().items_center().gap_2().child(muted_text(value)).child(text_action(
+        setting_control_id(key, label),
+        label,
         true,
-        set_click(&handlers.edit, key, SettingValue::Toggle(true)),
+        set_click(&handlers.edit, key, SettingValue::Toggle(on)),
     ))
 }
 
@@ -187,7 +196,7 @@ fn control(
             true,
             set_click(&handlers.edit, key, SettingValue::Toggle(!on)),
         )),
-        SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
+        SettingDisplay::UnsetToggle => unset_toggle_control(key, state.inherited, handlers),
         SettingDisplay::Choice { options, current } => {
             choice_control(key, options, current, state.agent_status, enabled, handlers)
         }
@@ -248,7 +257,10 @@ pub fn setting_row(
         setting_row_selector(key),
         SettingRowMeta {
             label: row.descriptor.label.into(),
-            help: row.descriptor.description.into(),
+            help: match row.display {
+                SettingDisplay::Bindings(_) => copy::SETTINGS_SHORTCUT_HINT.into(),
+                _ => row.descriptor.description.into(),
+            },
             tag: origin_tag(row, scope),
             modified: row.modified,
             stacked: is_wide(&row.display),

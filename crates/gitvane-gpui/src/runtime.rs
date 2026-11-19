@@ -340,19 +340,48 @@ pub fn run_on<T: Send + 'static>(
     })
 }
 
+async fn read_superseding(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    operation: ReadOperation,
+) -> Result<ReadResult> {
+    retry_superseded(|| {
+        let session = Arc::clone(session);
+        let path = path.clone();
+        let operation = operation.clone();
+        Box::pin(async move { session.read(path, operation).await })
+    })
+    .await
+}
+
+trait Load {
+    async fn load(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult>;
+}
+
+impl Load for Arc<DashboardSession> {
+    async fn load(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {
+        let mut failures = 0;
+        loop {
+            match read_superseding(self, path.clone(), operation.clone()).await {
+                Err(Error::Git { .. } | Error::RepositoryScopeBusy)
+                    if failures < crate::theme::READ_FAILURE_RETRIES =>
+                {
+                    failures += 1;
+                    tokio::time::sleep(crate::theme::READ_FAILURE_RETRY_DELAY).await;
+                }
+                result => return result,
+            }
+        }
+    }
+}
+
 async fn read_retried<T: Send + 'static>(
     session: &Arc<DashboardSession>,
     path: &Path,
     operation: ReadOperation,
     extract: fn(ReadResult) -> Result<T>,
 ) -> Result<T> {
-    retry_superseded(|| {
-        let session = Arc::clone(session);
-        let path = path.to_path_buf();
-        let operation = operation.clone();
-        Box::pin(async move { extract(session.read(path, operation).await?) })
-    })
-    .await
+    extract(session.load(path.to_path_buf(), operation).await?)
 }
 
 async fn read_listing<T: Send + 'static>(
@@ -1371,7 +1400,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::ContextTarget { commit_oid, branch_name: None })
+                .load(path, ReadOperation::ContextTarget { commit_oid, branch_name: None })
                 .await?
                 .into_context_target()
         })
@@ -1386,7 +1415,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::RebaseAvailability { upstream_oid, head_oid })
+                .load(path, ReadOperation::RebaseAvailability { upstream_oid, head_oid })
                 .await?
                 .into_rebase_availability()
         })
@@ -1421,7 +1450,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::CommitPatch { commit_oid })
+                .load(path, ReadOperation::CommitPatch { commit_oid })
                 .await?
                 .into_create_patch_from_commit()
         })
@@ -1531,9 +1560,9 @@ impl RepositoryRuntime {
                     ReadResult::into_list_subtrees
                 ),
             );
-            let status =
-                read_retried(&session, &path, ReadOperation::Status {}, ReadResult::into_status)
-                    .await?;
+            let status = read_superseding(&session, path.clone(), ReadOperation::Status {})
+                .await?
+                .into_status()?;
             let rebasing = read_retried(
                 &session,
                 &path,
@@ -1566,7 +1595,7 @@ impl RepositoryRuntime {
     pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Remotes {}).await?.into_list_remotes()
+            session.load(path, ReadOperation::Remotes {}).await?.into_list_remotes()
         })
     }
 
@@ -1957,7 +1986,7 @@ impl RepositoryRuntime {
     pub fn graph_page(&self, path: PathBuf, request: PageRequest) -> RuntimeFuture<GraphPage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let read = |operation| session.read(path.clone(), operation);
+            let read = |operation| session.load(path.clone(), operation);
             index_page(
                 &read,
                 request.cursor.as_ref(),
@@ -1976,7 +2005,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<HistoryReorderPreflight> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let read = |operation| session.read(path.clone(), operation);
+            let read = |operation| session.load(path.clone(), operation);
             history_reorder_preflight(&read, branch_name).await
         })
     }
@@ -1991,7 +2020,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<(String, RevealOutcome)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let read = |operation| session.read(path.clone(), operation);
+            let read = |operation| session.load(path.clone(), operation);
             reveal_window(
                 &read,
                 snapshot.as_deref(),
@@ -2011,7 +2040,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<String>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let read = |operation| session.read(path.clone(), operation);
+            let read = |operation| session.load(path.clone(), operation);
             unreachable_commits(&read, &shas, seed_filter.as_ref()).await
         })
     }
@@ -2025,7 +2054,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let target = commit_diff_target(&sha, &parents);
-            session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+            session.load(path, ReadOperation::Diff { target }).await?.into_diff()
         })
     }
 
@@ -2038,12 +2067,12 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let resolve = |revision: String| {
-                session.read(path.clone(), ReadOperation::ResolveRevision { revision })
+                session.load(path.clone(), ReadOperation::ResolveRevision { revision })
             };
             let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
             let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
-            session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+            session.load(path, ReadOperation::Diff { target }).await?.into_diff()
         })
     }
 
@@ -2055,7 +2084,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::HistorySearch { request })
+                .load(path, ReadOperation::HistorySearch { request })
                 .await?
                 .into_history_search()
         })
@@ -2071,7 +2100,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let target = commit_diff_target(&sha, &parents);
             session
-                .read(path, ReadOperation::DiffFiles { target, tracked_only: false })
+                .load(path, ReadOperation::DiffFiles { target, tracked_only: false })
                 .await?
                 .into_diff_files()
         })
@@ -2087,7 +2116,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let target = commit_diff_target(&sha, &parents);
             session
-                .read(
+                .load(
                     path,
                     ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only: false },
                 )
@@ -2107,12 +2136,12 @@ impl RepositoryRuntime {
             let revision = Some(revision);
             match mode {
                 InspectionMode::History => session
-                    .read(path, ReadOperation::FileHistory { path: file, revision })
+                    .load(path, ReadOperation::FileHistory { path: file, revision })
                     .await?
                     .into_file_history()
                     .map(FileInspection::History),
                 InspectionMode::Blame => session
-                    .read(path, ReadOperation::FileBlame { path: file, revision })
+                    .load(path, ReadOperation::FileBlame { path: file, revision })
                     .await?
                     .into_file_blame()
                     .map(FileInspection::Blame),
@@ -2123,14 +2152,14 @@ impl RepositoryRuntime {
     pub fn status(&self, path: PathBuf) -> RuntimeFuture<RepositoryStatus> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Status {}).await?.into_status()
+            read_superseding(&session, path, ReadOperation::Status {}).await?.into_status()
         })
     }
 
     pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+            session.load(path, ReadOperation::Diff { target }).await?.into_diff()
         })
     }
 
@@ -2141,7 +2170,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::WorktreeWipDiff { target_ref }).await?.into_diff()
+            session.load(path, ReadOperation::WorktreeWipDiff { target_ref }).await?.into_diff()
         })
     }
 
@@ -2166,7 +2195,7 @@ impl RepositoryRuntime {
     pub fn commit_identity(&self, path: PathBuf) -> RuntimeFuture<Option<CommitIdentity>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::CommitIdentity {}).await?.into_get_commit_identity()
+            session.load(path, ReadOperation::CommitIdentity {}).await?.into_get_commit_identity()
         })
     }
 
@@ -2179,7 +2208,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::PreviewBranchIntegration { source_ref, target_ref })
+                .load(path, ReadOperation::PreviewBranchIntegration { source_ref, target_ref })
                 .await?
                 .into_preview_branch_integration()
         })
@@ -2192,7 +2221,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::BranchIntegrationSessions {})
+                .load(path, ReadOperation::BranchIntegrationSessions {})
                 .await?
                 .into_branch_integration_sessions()
         })
@@ -2209,7 +2238,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(
+                .load(
                     path,
                     ReadOperation::BranchIntegrationMovedCommits {
                         source_oid,
@@ -2227,7 +2256,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let listing = session
-                .read(path, ReadOperation::RebaseRecoveries {})
+                .load(path, ReadOperation::RebaseRecoveries {})
                 .await?
                 .into_list_rebase_recoveries()?;
             Ok(listing.entries)
@@ -2257,7 +2286,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::BuildRebase { upstream_oid, head_oid })
+                .load(path, ReadOperation::BuildRebase { upstream_oid, head_oid })
                 .await?
                 .into_build_rebase_plan()
         })
@@ -2266,7 +2295,7 @@ impl RepositoryRuntime {
     pub fn merge_conflicts(&self, path: PathBuf) -> RuntimeFuture<Vec<MergeConflict>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::MergeConflicts {}).await?.into_get_merge_conflicts()
+            session.load(path, ReadOperation::MergeConflicts {}).await?.into_get_merge_conflicts()
         })
     }
 
@@ -2278,7 +2307,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(
+                .load(
                     path,
                     ReadOperation::BranchIntegrationConflicts {
                         source_worktree_path: integration.source_worktree_path,
@@ -2296,7 +2325,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let state =
-                session.read(path, ReadOperation::MergeRecovery {}).await?.into_merge_recovery()?;
+                session.load(path, ReadOperation::MergeRecovery {}).await?.into_merge_recovery()?;
             Ok(state.session().cloned())
         })
     }
@@ -2309,7 +2338,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::SubmoduleInspection { submodule_path })
+                .load(path, ReadOperation::SubmoduleInspection { submodule_path })
                 .await?
                 .into_inspect_submodule()
         })
@@ -2323,7 +2352,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::DestructivePreview { operation })
+                .load(path, ReadOperation::DestructivePreview { operation })
                 .await?
                 .into_preview_destructive_operation()
         })
@@ -2338,7 +2367,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::BranchHygiene { base_ref, stale_after_days })
+                .load(path, ReadOperation::BranchHygiene { base_ref, stale_after_days })
                 .await?
                 .into_branch_hygiene()
         })
@@ -2352,7 +2381,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::Coupling { paths: paths.clone() })
+                .load(path, ReadOperation::Coupling { paths: paths.clone() })
                 .await?
                 .coupling_report(&paths)
         })
@@ -2367,7 +2396,7 @@ impl RepositoryRuntime {
         let source = self.dependencies.clone();
         run_on(&self.handle, async move {
             let remotes = session
-                .read(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
+                .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
                 .await?
                 .into_resolve_repository_provider_link()?;
             let provider_kind = match source {
@@ -2375,7 +2404,7 @@ impl RepositoryRuntime {
                 None => None,
             };
             session
-                .read(path, ReadOperation::CurrentOwnershipGaps { since, provider_kind })
+                .load(path, ReadOperation::CurrentOwnershipGaps { since, provider_kind })
                 .await?
                 .into_ownership_gaps()
         })
@@ -2389,23 +2418,11 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let mut attempt = 0;
-            let mut failures = 0;
             loop {
-                let read = session
-                    .read(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
+                let insights = session
+                    .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
                     .await
-                    .and_then(|output| output.into_message_insights());
-                let insights = match read {
-                    Ok(insights) => insights,
-                    Err(error) if failures >= crate::theme::MESSAGE_INSIGHTS_READ_RETRIES => {
-                        return Err(error);
-                    }
-                    Err(_) => {
-                        failures += 1;
-                        tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
-                        continue;
-                    }
-                };
+                    .and_then(|output| output.into_message_insights())?;
                 if insights.availability != shared_types::MessageAvailability::Indexing
                     || attempt >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
                 {
@@ -2426,7 +2443,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::Changelog { from_ref, to_ref })
+                .load(path, ReadOperation::Changelog { from_ref, to_ref })
                 .await?
                 .into_changelog()
         })
@@ -2435,7 +2452,7 @@ impl RepositoryRuntime {
     pub fn history_purges(&self, path: PathBuf) -> RuntimeFuture<Vec<PurgeManifest>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::HistoryPurges {}).await?.into_list_history_purges()
+            session.load(path, ReadOperation::HistoryPurges {}).await?.into_list_history_purges()
         })
     }
 
@@ -2446,7 +2463,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<HistorySizeOutcome> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::HistorySize { scope }).await?.into_history_size()
+            session.load(path, ReadOperation::HistorySize { scope }).await?.into_history_size()
         })
     }
 
@@ -2581,14 +2598,14 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let status = session
-                .read(
+                .load(
                     path.clone(),
                     ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false },
                 )
                 .await?
                 .into_commit_index_status()?;
             session
-                .read(path, ReadOperation::RepositoryActivity { snapshot: status.snapshot, query })
+                .load(path, ReadOperation::RepositoryActivity { snapshot: status.snapshot, query })
                 .await?
                 .into_repository_activity()
         })
@@ -2598,7 +2615,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session
-                .read(path, ReadOperation::GraphDateMap { snapshot })
+                .load(path, ReadOperation::GraphDateMap { snapshot })
                 .await?
                 .into_graph_date_map()
         })
@@ -2614,7 +2631,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let selection = session
-                .read(
+                .load(
                     path.clone(),
                     ReadOperation::GraphDateSelection {
                         snapshot: snapshot.clone(),
@@ -2628,7 +2645,7 @@ impl RepositoryRuntime {
                 return Ok((selection, None));
             };
             let range = session
-                .read(
+                .load(
                     path,
                     ReadOperation::CommitRange { snapshot, start, count: 1, pinned_sha: None },
                 )
@@ -2685,7 +2702,7 @@ impl RepositoryRuntime {
     pub fn working_file(&self, path: PathBuf, file: String) -> RuntimeFuture<WorkingFileRead> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::WorkingFile { path: file }).await?.into_working_file()
+            session.load(path, ReadOperation::WorkingFile { path: file }).await?.into_working_file()
         })
     }
 
@@ -2710,14 +2727,14 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffLine>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::DiffContext { request }).await?.into_diff_context()
+            session.load(path, ReadOperation::DiffContext { request }).await?.into_diff_context()
         })
     }
 
     pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.read(path, ReadOperation::ImageBlob { oid }).await?.into_image_blob()
+            session.load(path, ReadOperation::ImageBlob { oid }).await?.into_image_blob()
         })
     }
 

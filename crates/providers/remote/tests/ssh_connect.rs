@@ -707,6 +707,8 @@ async fn dropping_authenticated_owner_keeps_joined_background_cleanup() {
 #[tokio::test]
 async fn launch_timeout_fills_phase_host_elapsed_budget_and_emits_phase_events() {
     let capture = trace_capture::TraceCapture::default();
+    let _second_dispatcher_keeps_callsite_interest_per_dispatcher =
+        tracing::dispatcher::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _subscriber = tracing::subscriber::set_default(capture.clone());
     let invalid_ready = bootstrap::Fixture::new("normal", HELPER);
     fs::write(invalid_ready.root.path().join("test-mode"), INVALID_READY_MODE).unwrap();
@@ -751,10 +753,7 @@ async fn launch_timeout_fills_phase_host_elapsed_budget_and_emits_phase_events()
         assert!(for_phase(phase, "remote connect phase started") >= 1, "{phase} start");
     }
     for phase in ["Capability", "Upload"] {
-        assert!(
-            for_phase(phase, "remote connect phase finished") >= 1,
-            "{phase} end; host {host}; events {events:?}"
-        );
+        assert!(for_phase(phase, "remote connect phase finished") >= 1, "{phase} end");
     }
     assert_eq!(for_phase("Launch", "remote connect phase timed out"), 1);
     assert_eq!(for_phase("Preparation", "remote connect phase timed out"), 0);

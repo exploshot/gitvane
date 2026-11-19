@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{AnyView, App, FontWeight, SharedString, Window, div, px, rgb};
+use gpui::{AnyView, App, FontWeight, Pixels, SharedString, Window, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, opaque_surface};
 use crate::model::TooltipCard;
@@ -28,8 +28,22 @@ fn open_delay() -> Duration {
 
 struct CardTooltip(TooltipCard);
 
+fn title_overflows(window: &Window, title: &SharedString, weight: FontWeight) -> bool {
+    let content_width: Pixels = px(theme::TOOLTIP_MAX_WIDTH_PX - 2.0 * theme::TOOLTIP_PADDING_X_PX);
+    let mut style = window.text_style();
+    style.font_weight = weight;
+    let shaped = window.text_system().shape_text(
+        title.clone(),
+        px(theme::TOOLTIP_TEXT_PX),
+        &[style.to_run(title.len())],
+        None,
+        None,
+    );
+    !shaped.is_ok_and(|lines| lines.iter().all(|line| line.width() <= content_width))
+}
+
 impl Render for CardTooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette();
         let structured = !self.0.rows.is_empty();
         let rows = self.0.rows.iter().map(|row| {
@@ -51,7 +65,11 @@ impl Render for CardTooltip {
                         .child(SharedString::from(row.value.clone())),
                 )
         });
+        let title = SharedString::from(self.0.title.clone());
+        let title_weight = if structured { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+        let wrapped = title_overflows(window, &title, title_weight);
         opaque_surface(SurfaceVariant::Island)
+            .when(wrapped, |root| root.w(px(theme::TOOLTIP_MAX_WIDTH_PX)))
             .min_w(px(theme::TOOLTIP_MIN_WIDTH_PX))
             .max_w(px(theme::TOOLTIP_MAX_WIDTH_PX))
             .px(px(theme::TOOLTIP_PADDING_X_PX))
@@ -59,11 +77,7 @@ impl Render for CardTooltip {
             .gap(px(theme::TOOLTIP_ROW_GAP_PX))
             .text_size(px(theme::TOOLTIP_TEXT_PX))
             .text_color(rgb(palette.text))
-            .child(
-                div()
-                    .when(structured, |title| title.font_weight(FontWeight::SEMIBOLD))
-                    .child(SharedString::from(self.0.title.clone())),
-            )
+            .child(div().font_weight(title_weight).child(title))
             .children(rows)
     }
 }

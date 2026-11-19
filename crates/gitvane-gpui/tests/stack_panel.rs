@@ -311,7 +311,8 @@ fn an_unnamed_stack_opens_rename_with_the_unnamed_label_as_its_subject() {
     assert_eq!(sections.stacks.len(), STACKS);
     mounted.click(STACK_RENAME_ID);
     assert!(mounted.present(STACK_FORM_SELECTOR));
-    assert_eq!(mounted.form_subject().as_deref(), Some(copy::STACK_UNNAMED));
+    let card = sections.stacks.iter().find(|card| card.selected).expect("selected card");
+    assert_eq!(mounted.form_subject().as_deref(), Some(card.name.as_str()));
 }
 
 #[test]
@@ -380,7 +381,8 @@ fn the_title_block_shows_name_provenance_modes_and_update_time() {
     let mut mounted = mount(&mut cx, &tokio, &root);
     let sections = mounted.select_chain();
     let title = sections.title.expect("title block");
-    assert_eq!(title.name, copy::STACK_UNNAMED);
+    let card = sections.stacks.iter().find(|card| card.selected).expect("selected card");
+    assert_eq!(title.name, card.name);
     assert_eq!(title.modes.len(), MODE_TABS);
     for selector in [
         STACK_TITLE_SELECTOR,

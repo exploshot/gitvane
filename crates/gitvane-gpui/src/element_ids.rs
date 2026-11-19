@@ -1714,6 +1714,7 @@ pub const STACK_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 const STACK_ROW_PREFIX: &str = "stack-row-";
 const STACK_BRANCH_PREFIX: &str = "stack-branch-";
+const STACK_BRANCH_ROW_PREFIX: &str = "stack-branch-row-";
 const STACK_OPERATION_PREFIX: &str = "stack-operation-";
 const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
@@ -1756,6 +1757,9 @@ indexed_stack_ids! {
     stack_step_id, stack_step_action_id, STACK_STEP_PREFIX;
     stack_clean_up_id, stack_clean_up_action_id, STACK_CLEAN_UP_PREFIX;
     stack_recovery_id, stack_recovery_action_id, STACK_RECOVERY_PREFIX;
+}
+pub fn stack_branch_row_id(index: usize) -> String {
+    format!("{STACK_BRANCH_ROW_PREFIX}{index}")
 }
 pub fn stack_lane_toggle_id(index: usize) -> SharedString {
     SharedString::from(format!("{STACK_LANE_PREFIX}{index}"))

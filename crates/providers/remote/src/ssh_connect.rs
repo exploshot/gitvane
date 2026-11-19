@@ -401,7 +401,7 @@ where
     outcome = merge(
         outcome,
         match joined {
-            Ok(result) => result.map_err(Error::Protocol),
+            Ok(result) => settle_closed_peer(result),
             Err(_) => Err(Error::Timeout { phase: Phase::Shutdown, budget: CLIENT_GRACE }),
         },
     );
@@ -419,8 +419,14 @@ where
 {
     tokio::time::timeout(limit, retry)
         .await
-        .map_err(|_| Error::Timeout { phase: Phase::Shutdown, budget: limit })?
-        .map_err(Error::Protocol)
+        .map_err(|_| Error::Timeout { phase: Phase::Shutdown, budget: limit })
+        .and_then(settle_closed_peer)
+}
+fn settle_closed_peer(result: shared_errors::Result<()>) -> Result<()> {
+    match result {
+        Err(shared_errors::Error::RemotePeerClosed) => Ok(()),
+        other => other.map_err(Error::Protocol),
+    }
 }
 fn merge(primary: Result<()>, next: Result<()>) -> Result<()> {
     match (primary, next) {

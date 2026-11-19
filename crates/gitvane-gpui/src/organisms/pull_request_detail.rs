@@ -4,16 +4,18 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, deferred, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, SurfaceVariant, avatar, badge, caps_title, meta_text, muted_text, surface,
+    BadgeTone, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge, caps_title,
+    icon_button, meta_text, muted_text, surface,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DETAIL_EMPTY_SELECTOR,
-    REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
+    REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID, REPO_PR_OPEN_BROWSER_ID,
 };
 use crate::model::{
     CiInsightsBody, ManagementConfirmation, PreviewPanelView, PullRequestBarAction,
-    PullRequestBarView, PullRequestRowView, RepositoryPullRequestsAction, initials, state_pill,
+    PullRequestBarView, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget, initials,
+    state_pill,
 };
 use crate::molecules::{empty_state, pull_request_action_bar};
 use crate::organisms::{
@@ -42,7 +44,7 @@ fn body_text(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-fn header(row: &PullRequestRowView) -> Div {
+fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
     let state = row.detail.state.as_ref().map(state_pill);
     div()
         .flex()
@@ -55,6 +57,18 @@ fn header(row: &PullRequestRowView) -> Div {
                 .items_center()
                 .gap_2()
                 .child(meta_text(copy::pr_number(row.number)))
+                .child(icon_button(
+                    REPO_PR_OPEN_BROWSER_ID,
+                    IconName::ExternalLink,
+                    copy::REPO_PR_OPEN_BROWSER,
+                    IconButtonKind::Compact { enabled: true },
+                    action_click(
+                        on_action,
+                        RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenInBrowser(
+                            ReviewTarget::from_row(row),
+                        )),
+                    ),
+                ))
                 .children(state.map(|pill| badge(pill.label, pill.tone)))
                 .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))
                 .children(
@@ -190,7 +204,7 @@ pub fn pull_request_detail(
                 .p(px(theme::DETAIL_PADDING_PX))
                 .border_b_1()
                 .border_color(rgb(palette.border))
-                .child(header(row))
+                .child(header(row, on_action))
                 .children(person_row(row))
                 .child(pull_request_action_bar(
                     row,

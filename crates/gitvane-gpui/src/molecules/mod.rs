@@ -154,7 +154,7 @@ pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub use popover::{DropdownAlign, dropdown_host, hovercard_host, open_on_arrows, popover_host};
 pub use profile_writer_badge::profile_writer_badge;
-pub use pull_request_action_bar::{VerdictControl, pull_request_action_bar, review_actions};
+pub use pull_request_action_bar::pull_request_action_bar;
 pub use pull_request_row::{author_chip, pull_request_row};
 pub use pull_request_summary::{PullRequestSummaryState, pull_request_summary};
 pub use rebase_step_row::{

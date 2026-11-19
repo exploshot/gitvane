@@ -754,7 +754,7 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
     );
     ManagedRow {
         badge: Some(guest_layer_state(layer)),
-        hint: Some(layer.pinned_digest.clone()),
+        hint: (!layer.pinned_digest.is_empty()).then(|| layer.pinned_digest.clone()),
         ..row(&layer.name, label, detail, actions)
     }
 }

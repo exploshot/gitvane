@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Div, Window, div, px};
 use shared_types::AgentSettingsStatus;
-use shared_types::settings_schema::{SettingOption, SettingScope};
+use shared_types::settings_schema::{SettingDescriptor, SettingOption, SettingScope};
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
 };
@@ -38,7 +38,6 @@ pub struct SettingRowState<'a> {
     pub recording: Option<&'a str>,
     pub shortcuts: &'a ShortcutRegistry,
     pub agent_status: Option<&'a AgentSettingsStatus>,
-    pub inherited: Option<bool>,
 }
 
 fn set_click(
@@ -153,13 +152,9 @@ fn number_control(
         .child(meta_text(copy::number_range(&bounds)))
 }
 
-fn unset_toggle_control(
-    key: &'static str,
-    inherited: Option<bool>,
-    handlers: &SettingRowHandlers,
-) -> Div {
-    let (value, label, on) = match inherited {
-        Some(on) => (copy::inherited_toggle(on), copy::SETTINGS_OVERRIDE, on),
+fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
+    let (value, label, on) = match SettingDescriptor::repository_toggle_default(key) {
+        Some(on) => (copy::default_toggle(on), copy::SETTINGS_OVERRIDE, on),
         None => (copy::VALUE_UNSET.to_owned(), copy::ACTION_ENABLE, true),
     };
     div().flex().items_center().gap_2().child(muted_text(value)).child(text_action(
@@ -196,7 +191,7 @@ fn control(
             true,
             set_click(&handlers.edit, key, SettingValue::Toggle(!on)),
         )),
-        SettingDisplay::UnsetToggle => unset_toggle_control(key, state.inherited, handlers),
+        SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
         SettingDisplay::Choice { options, current } => {
             choice_control(key, options, current, state.agent_status, enabled, handlers)
         }

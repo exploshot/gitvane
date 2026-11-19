@@ -286,19 +286,6 @@ impl SettingsModel {
         }
     }
 
-    pub fn inherited_toggle(&self, key: &str) -> Option<bool> {
-        match &self.state {
-            SettingsState::Loaded(document) if self.scope == SettingScope::Repository => document
-                .rows(SettingScope::Global)
-                .find(|row| row.descriptor.key == key)
-                .and_then(|row| match row.display {
-                    SettingDisplay::Toggle(on) => Some(on),
-                    _ => None,
-                }),
-            _ => None,
-        }
-    }
-
     pub fn overridden_keys(&self) -> Vec<&'static str> {
         match &self.state {
             SettingsState::Loaded(document) => document

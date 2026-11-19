@@ -19,7 +19,7 @@ pub const SETTINGS_INHERITED: &str = "Inherited";
 pub const SETTINGS_OVERRIDE: &str = "Override";
 pub const SETTINGS_SHORTCUT_RECORD: &str = "Record";
 pub const SETTINGS_SHORTCUT_RECORDING: &str = "Press a chord";
-pub const SETTINGS_SHORTCUT_DEFAULT: &str = "Default";
+pub const SETTINGS_DEFAULT: &str = "Default";
 pub const SETTINGS_SHORTCUT_CLEAR: &str = "Clear";
 pub const SETTINGS_SHORTCUT_CHANGED: &str = "Changed";
 pub const SETTINGS_SHORTCUT_RESET_ALL: &str = "Reset all shortcuts";
@@ -275,9 +275,9 @@ pub fn search_caption(category: SettingCategory, section: &str) -> String {
     [category_label(category), section].join(SETTINGS_BREADCRUMB_SEPARATOR)
 }
 
-pub fn inherited_toggle(on: bool) -> String {
+pub fn default_toggle(on: bool) -> String {
     let value = if on { EFFECT_ENABLED } else { EFFECT_DISABLED };
-    format!("{SETTINGS_INHERITED} from {SETTINGS_SCOPE_GLOBAL}: {value}")
+    format!("{SETTINGS_DEFAULT}: {value}")
 }
 
 pub const fn reset_label(scope: SettingScope) -> &'static str {

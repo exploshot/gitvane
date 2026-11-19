@@ -74,5 +74,4 @@ fn the_node_limit_is_typed_in_one_step_and_formatted_with_grouping() {
     assert_eq!(bounds.parse("50,000"), Ok(50_000));
     assert_eq!(bounds.parse("50000 commits"), Ok(50_000));
     assert_eq!(bounds.unit.format(value), "200,000 commits");
-    assert!(bounds.range_label().contains("10,000 commits"));
 }

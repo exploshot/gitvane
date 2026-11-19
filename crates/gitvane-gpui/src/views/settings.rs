@@ -1319,7 +1319,6 @@ impl SettingsView {
                     recording: self.recording,
                     shortcuts: &self.shortcuts,
                     agent_status: self.agent_status.as_ref(),
-                    inherited: self.model.inherited_toggle(key),
                 };
                 let searching = !page.hits.is_empty();
                 let shown = if searching { &page.hits } else { &page.rows };

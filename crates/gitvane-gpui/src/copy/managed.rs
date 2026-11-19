@@ -173,11 +173,8 @@ pub fn guest_layer_bytes(bytes: u64) -> String {
 const DIGEST_ALGORITHM_PREFIX: &str = "sha256:";
 const SHORT_DIGEST_LEN: usize = 12;
 
-pub fn short_digest(value: &str) -> String {
-    match value.strip_prefix(DIGEST_ALGORITHM_PREFIX) {
-        Some(hex) => hex.chars().take(SHORT_DIGEST_LEN).collect(),
-        None => value.to_owned(),
-    }
+fn bare_digest(value: &str) -> &str {
+    value.trim_start_matches(DIGEST_ALGORITHM_PREFIX)
 }
 
 pub fn guest_layer_detail(
@@ -186,13 +183,13 @@ pub fn guest_layer_detail(
     installed: Option<u64>,
     digest: &str,
 ) -> String {
-    let digest = short_digest(digest);
-    let version = version.map(short_digest).filter(|version| *version != digest);
+    let digest = bare_digest(digest);
+    let version = version.filter(|version| bare_digest(version) != digest);
     [
         version.map(|version| format!("version {version}")),
         shipped.map(|bytes| format!("shipped {}", guest_layer_bytes(bytes))),
         installed.map(|bytes| format!("installed {}", guest_layer_bytes(bytes))),
-        Some(digest),
+        (!digest.is_empty()).then(|| digest.chars().take(SHORT_DIGEST_LEN).collect()),
     ]
     .into_iter()
     .flatten()

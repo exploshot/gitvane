@@ -109,15 +109,6 @@ impl NumberBounds {
             .then_some(value)
             .ok_or(SettingsEditRejection::NumberOutOfRange)
     }
-
-    pub fn range_label(&self) -> String {
-        format!(
-            "{} - {} · default {}",
-            self.unit.format(self.min),
-            self.unit.format(self.max),
-            self.unit.format(self.default)
-        )
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

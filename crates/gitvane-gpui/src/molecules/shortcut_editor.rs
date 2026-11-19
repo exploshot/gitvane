@@ -58,7 +58,7 @@ fn shortcut_row(
             )),
             Some(action(
                 entry,
-                copy::SETTINGS_SHORTCUT_DEFAULT,
+                copy::SETTINGS_DEFAULT,
                 ShortcutCommand::Rebind(entry.id, Rebinding::Reset),
                 handler,
             )),

@@ -32,9 +32,9 @@ fn title_overflows(window: &Window, title: &str, weight: FontWeight) -> bool {
     let content_width = px(theme::TOOLTIP_CONTENT_WIDTH_PX);
     let mut style = window.text_style();
     style.font_weight = weight;
-    title.lines().any(|line| {
+    title.split('\n').any(|line| {
         let shaped = window.text_system().shape_line(
-            SharedString::from(line.to_owned()),
+            SharedString::from(line),
             px(theme::TOOLTIP_TEXT_PX),
             &[style.to_run(line.len())],
             None,

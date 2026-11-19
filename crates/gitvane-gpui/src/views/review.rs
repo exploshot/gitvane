@@ -188,7 +188,7 @@ impl ReviewView {
                                     view.absorb_files(cx);
                                     view.reconcile_constellation_head(cx);
                                     view.load_remaining_files(generation, cx);
-                                    view.load_review_marks(cx);
+                                    view.load_review_marks(false, cx);
                                     view.load_linked_repository(cx);
                                     view.report_diagnostics(&diagnostics, cx);
                                     view.open_pending_verdict();
@@ -624,13 +624,16 @@ impl ReviewView {
         .detach();
     }
 
-    fn load_review_marks(&mut self, cx: &mut Context<Self>) {
+    fn load_review_marks(&mut self, release_saving: bool, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let loading = self.runtime.review_marks_snapshot(self.model.target().workspace_review());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    if release_saving {
+                        view.saving_marks = false;
+                    }
                     if view.model.admits(generation) {
                         match outcome.and_then(|snapshot| view.model.apply_marks_snapshot(snapshot))
                         {
@@ -697,16 +700,18 @@ impl ReviewView {
             let outcome = track(&jobs, &messages, copy::JOB_SAVING_REVIEW_MARK, saving, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.saving_marks = false;
+                    let mut reloading = false;
                     if view.model.admits(generation) {
                         match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
                             Ok(()) => view.advance_after_mark(advance),
                             Err(error) => {
                                 view.report(copy::REVIEW_MARK_FAILED, &error, cx);
-                                view.load_review_marks(cx);
+                                view.load_review_marks(true, cx);
+                                reloading = true;
                             }
                         }
                     }
+                    view.saving_marks = reloading;
                     cx.notify();
                 });
             }
@@ -791,7 +796,7 @@ impl ReviewView {
                             Ok(manifest) => {
                                 view.analysis = Some(ReviewIntent::from_manifest(&manifest));
                                 view.constellation.finish_load();
-                                view.load_review_marks(cx);
+                                view.load_review_marks(false, cx);
                             }
                             Err(error) => {
                                 if requires_linked_repository(&error) {

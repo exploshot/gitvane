@@ -8,12 +8,14 @@ pub enum InsightUnavailability {
 
 impl InsightUnavailability {
     pub fn from_error(error: &Error) -> Option<Self> {
+        let error = error.root_cause();
         match error {
             Error::Transport { cause: TransportCause::RepositoryNotFound, .. } => {
                 Some(Self::Repository)
             }
             _ if error.is_repository_unavailable() => Some(Self::Repository),
             Error::RemotePeerClosed | Error::RemoteSessionUnavailable => Some(Self::RemoteSession),
+            Error::RemoteCall { code, .. } => Self::from_remote_code(code),
             Error::Dispatch { source, .. } => Self::from_error(source),
             _ => None,
         }

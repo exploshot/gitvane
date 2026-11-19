@@ -1,5 +1,6 @@
 use crate::remote_consent::DaemonDeploymentConsent;
 use crate::ssh_connect_trace::ConnectTrace;
+use crate::ssh_tail::loss_tail;
 use crate::{
     Cancellation, OwnedRemoteDaemon, RejectedDaemonArtifact, RemoteClient, SshStagingConfig,
     SshTunnel, SshTunnelConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
@@ -22,6 +23,7 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 const NONCE_BYTES: usize = 16;
+const EXIT_CODE_UNKNOWN: &str = "unknown";
 pub(crate) const ATTEMPT_LIMIT: Duration = Duration::from_secs(1800);
 pub(crate) const TUNNEL_START: Duration = Duration::from_secs(30);
 pub(crate) const AUTH_LIMIT: Duration = Duration::from_secs(30);
@@ -63,6 +65,20 @@ where
     }
     pub fn connected_destination(&self) -> &RemoteDeploymentTarget {
         &self.connected_destination
+    }
+    pub fn daemon_exit_report(&self) -> Result<String> {
+        let daemon = &self.parts.as_ref().ok_or(Error::SupervisorStopped)?.daemon;
+        let tail = daemon.stderr_tail();
+        let exit_code = match daemon.exit_code() {
+            Some(code) => code.to_string(),
+            None => EXIT_CODE_UNKNOWN.to_owned(),
+        };
+        let mut report = format!("daemon running: {}, exit code: {exit_code}", daemon.is_running());
+        if let Some(sanitized) = loss_tail(&tail) {
+            report.push_str(", stderr: ");
+            report.push_str(sanitized.text.trim());
+        }
+        Ok(report)
     }
     pub fn client(&self) -> Result<&RemoteClient<P, R>> {
         Ok(&self.parts.as_ref().ok_or(Error::SupervisorStopped)?.client)
@@ -401,7 +417,7 @@ where
     outcome = merge(
         outcome,
         match joined {
-            Ok(result) => result.map_err(Error::Protocol),
+            Ok(result) => settle_closed_peer(result),
             Err(_) => Err(Error::Timeout { phase: Phase::Shutdown, budget: CLIENT_GRACE }),
         },
     );
@@ -419,8 +435,14 @@ where
 {
     tokio::time::timeout(limit, retry)
         .await
-        .map_err(|_| Error::Timeout { phase: Phase::Shutdown, budget: limit })?
-        .map_err(Error::Protocol)
+        .map_err(|_| Error::Timeout { phase: Phase::Shutdown, budget: limit })
+        .and_then(settle_closed_peer)
+}
+fn settle_closed_peer(result: shared_errors::Result<()>) -> Result<()> {
+    match result {
+        Err(shared_errors::Error::RemotePeerClosed) => Ok(()),
+        other => other.map_err(Error::Protocol),
+    }
 }
 fn merge(primary: Result<()>, next: Result<()>) -> Result<()> {
     match (primary, next) {

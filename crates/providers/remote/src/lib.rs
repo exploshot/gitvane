@@ -23,7 +23,7 @@ pub use events::{
 };
 
 mod ssh_tail;
-pub use ssh_tail::SshStderrTail;
+pub use ssh_tail::{SshStderrTail, TAIL_TEXT_BYTES, loss_tail};
 
 mod ssh_tunnel;
 pub use ssh_tunnel::{SshTunnel, SshTunnelConfig, SshTunnelExit};

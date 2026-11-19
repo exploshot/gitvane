@@ -71,9 +71,12 @@ async fn exchange(
 }
 
 fn transport_failure(error: Error, target: LiveTarget) -> Failure {
-    match error {
+    match error.root_cause() {
         Error::RemotePeerClosed | Error::RemoteSessionUnavailable => session_unavailable(target),
-        other => other.into(),
+        Error::RemoteCall { code, .. } if *code == Error::RemotePeerClosed.code() => {
+            session_unavailable(target)
+        }
+        _ => error.into(),
     }
 }
 

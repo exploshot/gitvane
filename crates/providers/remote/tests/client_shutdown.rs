@@ -24,6 +24,12 @@ async fn second_client_shutdown_wait_has_a_deadline() {
     ));
 }
 
+#[tokio::test]
+async fn shutdown_retry_over_an_already_closed_peer_is_not_a_cleanup_failure() {
+    let result = bounded_shutdown_retry(async { Err(Error::RemotePeerClosed) }, WAIT).await;
+    assert!(result.is_ok(), "{result:?}");
+}
+
 fn held_driver() -> HeldDriver {
     let (sender, mut commands) = mpsc::channel(2);
     let (entered, received) = oneshot::channel();

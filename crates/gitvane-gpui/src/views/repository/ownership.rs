@@ -19,6 +19,20 @@ impl RepositoryView {
         });
     }
 
+    fn poll_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
+        let reading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = reading.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.apply_ownership_gaps(generation, path, outcome, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn apply_ownership_gaps(
         &mut self,
         generation: u64,
@@ -44,7 +58,7 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.ownership.admits(generation) && view.path == path {
-                        view.load_ownership_gaps(cx);
+                        view.poll_ownership_gaps(generation, path, cx);
                     }
                 });
             }

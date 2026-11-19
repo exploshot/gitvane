@@ -447,11 +447,25 @@ impl ReviewView {
 
     fn load_ownership_gaps(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.ownership.begin();
+        self.read_ownership_gaps(generation, path, true, cx);
+    }
+
+    fn read_ownership_gaps(
+        &mut self,
+        generation: u64,
+        path: PathBuf,
+        tracked: bool,
+        cx: &mut Context<Self>,
+    ) {
         let loading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_OWNERSHIP, loading, cx).await;
+            let outcome = if tracked {
+                track(&jobs, &messages, copy::JOB_LOADING_OWNERSHIP, loading, cx).await
+            } else {
+                loading.await
+            };
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match view.ownership.apply(generation, outcome) {
@@ -476,7 +490,7 @@ impl ReviewView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.ownership.admits(generation) {
-                        view.load_ownership_gaps(path, cx);
+                        view.read_ownership_gaps(generation, path, false, cx);
                     }
                 });
             }

@@ -73,6 +73,9 @@ pub trait RemoteSession: Send + Sync {
     fn catalog(&self) -> Option<RemoteConnectionCatalog> {
         None
     }
+    fn closed_peer_report(&self) -> SessionFuture<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 pub struct SessionClone {
@@ -432,6 +435,15 @@ impl RemoteSession for HeadlessSession {
             match connection.as_ref() {
                 Some(connection) => connection.request_repository(&endpoint, operation).await,
                 None => Err(Error::RemotePeerClosed),
+            }
+        })
+    }
+
+    fn closed_peer_report(&self) -> SessionFuture<'_, Option<String>> {
+        Box::pin(async move {
+            match self.connection.read().await.as_ref() {
+                Some(connection) => connection.daemon_exit_report().map(Some),
+                None => Ok(None),
             }
         })
     }
@@ -879,16 +891,31 @@ impl SessionRemoteReopener {
         match session.request(endpoint.clone(), probe).await {
             Ok(RpcResponse::Success(_)) => Ok(()),
             Ok(RpcResponse::Failure(failure)) => Err(crate::live_jobs::rpc_failure(failure)),
-            Err(Error::RemotePeerClosed) => match self.evict_unreachable(&endpoint)? {
-                Some(closed) => match closed.shutdown().await {
-                    Ok(()) => Err(Error::RemotePeerClosed),
-                    Err(cleanup) => Err(Error::RemotePeerClosed
-                        .with_cleanup(crate::live_jobs::connection_failure(cleanup))),
-                },
-                None => Err(Error::RemotePeerClosed),
-            },
+            Err(Error::RemotePeerClosed) => {
+                let primary = closed_peer_failure(session.closed_peer_report().await);
+                match self.evict_unreachable(&endpoint)? {
+                    Some(closed) => match closed.shutdown().await {
+                        Ok(()) => Err(primary),
+                        Err(cleanup) => {
+                            Err(primary.with_cleanup(crate::live_jobs::connection_failure(cleanup)))
+                        }
+                    },
+                    None => Err(primary),
+                }
+            }
             Err(error) => Err(error),
         }
+    }
+}
+
+fn closed_peer_failure(report: std::result::Result<Option<String>, RemoteConnectError>) -> Error {
+    match report {
+        Ok(Some(message)) => Error::RemoteCall {
+            code: Error::RemotePeerClosed.code(),
+            class: Error::RemotePeerClosed.class(),
+            message: format!("{}; {message}", Error::RemotePeerClosed),
+        },
+        Ok(None) | Err(_) => Error::RemotePeerClosed,
     }
 }
 

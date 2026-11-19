@@ -332,6 +332,10 @@ impl HeadlessRemoteConnection {
         matched(response, &operation)
     }
 
+    pub fn daemon_exit_report(&self) -> Result<String, RemoteConnectError> {
+        self.owned.daemon_exit_report()
+    }
+
     pub async fn request_host(
         &self,
         operation: RepositoryOperation,

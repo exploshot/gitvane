@@ -64,6 +64,17 @@ where
     pub fn connected_destination(&self) -> &RemoteDeploymentTarget {
         &self.connected_destination
     }
+    pub fn daemon_exit_report(&self) -> Result<String> {
+        let daemon = &self.parts.as_ref().ok_or(Error::SupervisorStopped)?.daemon;
+        let tail = daemon.stderr_tail();
+        let stderr = String::from_utf8_lossy(&tail.bytes);
+        Ok(format!(
+            "daemon running: {}, exit code: {:?}, stderr: {}",
+            daemon.is_running(),
+            daemon.exit_code(),
+            stderr.trim()
+        ))
+    }
     pub fn client(&self) -> Result<&RemoteClient<P, R>> {
         Ok(&self.parts.as_ref().ok_or(Error::SupervisorStopped)?.client)
     }

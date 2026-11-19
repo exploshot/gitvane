@@ -67,6 +67,8 @@ enum Probe {
 
 type Gate = Box<dyn Fn(usize) -> Result<(), RemoteConnectError> + Send + Sync>;
 
+const DAEMON_REPORT: &str = "daemon running: false, exit code: Some(1), stderr: boom";
+
 struct FakeSession {
     endpoints: Vec<String>,
     probe: Probe,
@@ -144,6 +146,10 @@ impl RemoteSession for FakeSession {
         Box::pin(async move {
             if failing { Err(RemoteConnectError::SupervisorStopped) } else { Ok(()) }
         })
+    }
+
+    fn closed_peer_report(&self) -> SessionFuture<'_, Option<String>> {
+        Box::pin(async { Ok(Some(DAEMON_REPORT.to_owned())) })
     }
 
     fn worker_origin(&self, _endpoint: &str) -> Result<RemoteWorkerOrigin, Error> {
@@ -542,6 +548,16 @@ async fn closed_peer_evicts_shuts_down_and_marks_the_location_unreachable() {
     assert!(closed.live_endpoints.is_empty());
     assert_eq!(closed.unreachable_locations, HashSet::from([location_of(RECENT)]));
     assert!(reopener.session(&session_endpoint(0)).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn closed_peer_failure_carries_the_daemon_exit_report_under_the_same_code() {
+    let connector = FakeConnector::open(Probe::PeerClosed);
+    let (reopener, _reopen) = reopen_over(&connector);
+    let endpoint = reopener.connect(RECENT.to_owned()).await.unwrap();
+    let error = reopener.open(endpoint).await.unwrap_err();
+    assert_eq!(error.code(), Error::RemotePeerClosed.code());
+    assert!(error.to_string().contains(DAEMON_REPORT), "{error}");
 }
 
 #[tokio::test]

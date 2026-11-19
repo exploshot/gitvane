@@ -305,11 +305,7 @@ impl Target {
         match self {
             Self::Local(local) => {
                 let data_dir = data_dir::app_data_dir()?;
-                let Ok(store) = store::open_peer_sql_store(&data_dir) else {
-                    return Ok(PreviewMappingOutcome::Unavailable(
-                        PreviewMappingUnavailable::Storage,
-                    ));
-                };
+                let store = store::open_peer_sql_store(&data_dir)?;
                 Ok(workspace_runtime::preview_mapping::read_repository(&store, local.path()))
             }
             Self::Remote(remote) => match remote.request(RepositoryOperation::PreviewMapping).await

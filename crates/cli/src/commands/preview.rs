@@ -310,15 +310,7 @@ pub async fn run_foreground_start(
         return Ok(code);
     };
     let directory = crate::data_dir::app_data_dir()?;
-    let store = match store::open_peer_sql_store(&directory) {
-        Ok(store) => Arc::new(store),
-        Err(_) => {
-            let output = unavailable_for(START, PreviewUnavailable::Storage)?;
-            let code = output.exit_code();
-            emit(output)?;
-            return Ok(code);
-        }
-    };
+    let store = Arc::new(store::open_peer_sql_store(&directory)?);
     if let PreviewStartOutcome::Unavailable(reason) = PreviewService::peer(Arc::clone(&store))
         .with_repository_scope(scoped_repository(&repository_path)?)
         .start(StartPreviewRequest {
@@ -614,14 +606,8 @@ async fn run_identity(
     let Some((_, common)) = repository_location(global) else {
         return unavailable_for(IDENTITY, PreviewUnavailable::Repository);
     };
-    let directory = match crate::data_dir::app_data_dir() {
-        Ok(directory) => directory,
-        Err(_) => return unavailable_for(IDENTITY, PreviewUnavailable::Storage),
-    };
-    let store = match store::open_peer_sql_store(&directory) {
-        Ok(store) => Arc::new(store),
-        Err(_) => return unavailable_for(IDENTITY, PreviewUnavailable::Storage),
-    };
+    let directory = crate::data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&directory)?);
     let outcome =
         PreviewService::peer(store).resolve_identity(&common, pull_request_id, revision).await;
     match outcome {
@@ -685,14 +671,8 @@ async fn run_pr_configuration(
     let Some((path, common)) = repository_location(global) else {
         return unavailable_for(name, PreviewUnavailable::Repository);
     };
-    let directory = match crate::data_dir::app_data_dir() {
-        Ok(directory) => directory,
-        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
-    };
-    let sql = match store::open_peer_sql_store(&directory) {
-        Ok(sql) => Arc::new(sql),
-        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
-    };
+    let directory = crate::data_dir::app_data_dir()?;
+    let sql = Arc::new(store::open_peer_sql_store(&directory)?);
     let service =
         PreviewService::from_resources(Arc::clone(&sql), &directory, resource_dir().as_deref())
             .with_repository_scope(scoped_repository(&path)?);
@@ -870,14 +850,8 @@ pub async fn run(command: PreviewCommand, global: &GlobalArgs) -> Result<Output,
     let Some(repository_path) = selected_repository(global, &identity) else {
         return unavailable_for(name, PreviewUnavailable::Repository);
     };
-    let directory = match crate::data_dir::app_data_dir() {
-        Ok(directory) => directory,
-        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
-    };
-    let store = match store::open_peer_sql_store(&directory) {
-        Ok(store) => Arc::new(store),
-        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
-    };
+    let directory = crate::data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&directory)?);
     let service = PreviewService::peer(Arc::clone(&store));
     match command {
         PreviewCommand::Mapping => {
@@ -977,17 +951,11 @@ async fn run_session_command(
     if global.remote.is_some() {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
-    let directory = match crate::data_dir::app_data_dir() {
-        Ok(directory) => directory,
-        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
-    };
+    let directory = crate::data_dir::app_data_dir()?;
     if !store::durable_engine_path(&directory).exists() && repository_location(global).is_none() {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
-    let store = match store::open_peer_sql_store(&directory) {
-        Ok(store) => Arc::new(store),
-        Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
-    };
+    let store = Arc::new(store::open_peer_sql_store(&directory)?);
     let record = match store.get_durable_preview_session_by_id(session_id.to_owned()) {
         Ok(Some(record)) => record,
         Ok(None) => return unavailable_for(name, PreviewUnavailable::Session),
@@ -1482,15 +1450,9 @@ async fn prepare_comparison(
     }
     let directory = match data_directory {
         Some(directory) => directory.to_path_buf(),
-        None => match crate::data_dir::app_data_dir() {
-            Ok(directory) => directory,
-            Err(_) => return Ok((unavailable_for(COMPARE, PreviewUnavailable::Storage)?, None)),
-        },
+        None => crate::data_dir::app_data_dir()?,
     };
-    let store = match store::open_peer_sql_store(&directory) {
-        Ok(store) => Arc::new(store),
-        Err(_) => return Ok((unavailable_for(COMPARE, PreviewUnavailable::Storage)?, None)),
-    };
+    let store = Arc::new(store::open_peer_sql_store(&directory)?);
     let peer = PreviewService::peer(Arc::clone(&store));
     let identities = match peer.resolve_comparison(&common, pull_request_id).await {
         PreviewComparisonIdentityOutcome::Comparison(identities) => identities,
@@ -1680,14 +1642,8 @@ async fn run_route(
         Some(other) => vec![session_id, other],
         None => vec![session_id],
     };
-    let directory = match crate::data_dir::app_data_dir() {
-        Ok(directory) => directory,
-        Err(_) => return unavailable_route_output(path, &session_ids),
-    };
-    let store = match store::open_peer_sql_store(&directory) {
-        Ok(store) => Arc::new(store),
-        Err(_) => return unavailable_route_output(path, &session_ids),
-    };
+    let directory = crate::data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&directory)?);
     for id in &session_ids {
         if let Some(record) = store.get_durable_preview_session_by_id((*id).to_owned())? {
             authorize_recorded_session(global, record.repository_path.as_deref())?;

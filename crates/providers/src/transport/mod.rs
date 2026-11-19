@@ -74,7 +74,7 @@ const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
-pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 1;
+pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 2;
 const CACHED_GITHUB_PULLS: usize = 3;
 pub const MAX_CACHED_GITHUB_FILE_PAGES: usize = CACHED_GITHUB_PULLS
     * crate::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING.div_ceil(DEFAULT_PAGE_SIZE as usize);
@@ -465,7 +465,7 @@ const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $curso
 const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId
-    pullRequests(first: $pageSize, states: [OPEN, MERGED, CLOSED], after: $cursor) {
+    pullRequests(first: $pageSize, states: [OPEN, MERGED, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
       nodes {
         fullDatabaseId
         number

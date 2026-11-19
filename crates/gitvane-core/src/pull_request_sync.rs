@@ -20,6 +20,7 @@ use store::{
     PullRequestSyncState as StoreSyncState, SqlStore,
 };
 
+const SYNC_HIGH_WATER_MARGIN_SECONDS: i64 = 300;
 pub const MAX_SYNC_PAGE_COUNT: usize = MAX_SYNC_CURSOR_HISTORY;
 pub const MAX_SYNC_REVISION_RESTARTS: usize = 3;
 const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
@@ -240,6 +241,10 @@ pub trait PullRequestPageSource: Send + Sync {
     fn take_page_error(&self) -> Result<Option<Error>> {
         Ok(None)
     }
+
+    fn orders_by_recent_update(&self) -> bool {
+        false
+    }
 }
 
 pub async fn sync_pull_requests<S: PullRequestPageSource>(
@@ -318,6 +323,10 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
     let mut expected_revision = initial_state.revision;
     let mut current_checkpoint = initial_state.next_cursor;
     let started_from_stored_cursor = current_checkpoint.is_some();
+    let high_water = initial_state
+        .last_complete_at
+        .filter(|_| !full_refresh && source.orders_by_recent_update())
+        .map(|completed_at| completed_at.saturating_sub(SYNC_HIGH_WATER_MARGIN_SECONDS));
     let mut page_count: usize = 0;
     let mut last_valid_timestamp = started_at;
     let mut pending_page_error = None;
@@ -408,6 +417,9 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             }
         };
 
+        let reached_high_water = high_water.is_some_and(|mark| {
+            page.items.iter().any(|item| item.updated_at.epoch_seconds() <= mark)
+        });
         let mut observations = Vec::with_capacity(page.items.len());
         for item in page.items {
             match map_observation(item) {
@@ -440,6 +452,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
 
         pending_page_error = pending_page_error.or(source.take_page_error()?);
         let next_checkpoint = match page.next.as_ref() {
+            Some(_) if reached_high_water => None,
             Some(cursor) => match cursor.checkpoint() {
                 Some(checkpoint) => Some(checkpoint.to_owned()),
                 None => {

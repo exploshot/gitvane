@@ -29,7 +29,9 @@ pub fn validation_reason(error: &Error) -> Option<String> {
     match error {
         Error::Dispatch { source, .. } => validation_reason(source),
         Error::Validation { reason } => Some(bounded_reason(reason)),
-        Error::Provider { detail, .. } => Some(bounded_reason(detail)),
+        Error::Provider { detail, .. } | Error::RateLimited { detail, .. } => {
+            Some(bounded_reason(detail))
+        }
         _ => None,
     }
 }

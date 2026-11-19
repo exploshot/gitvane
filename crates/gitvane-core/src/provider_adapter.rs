@@ -1397,6 +1397,10 @@ impl<'a> AdapterPageSource<'a> {
 }
 
 impl PullRequestPageSource for AdapterPageSource<'_> {
+    fn orders_by_recent_update(&self) -> bool {
+        matches!(self.adapter, Adapter::GitHub(_))
+    }
+
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
         match checkpoint {
             Some(cursor) => {
@@ -1664,6 +1668,10 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
 
     fn take_page_error(&self) -> Result<Option<Error>, Error> {
         self.inner.take_page_error()
+    }
+
+    fn orders_by_recent_update(&self) -> bool {
+        self.inner.orders_by_recent_update()
     }
 }
 

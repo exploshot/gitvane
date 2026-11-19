@@ -62,6 +62,9 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        if entered && self.graph_menu.is_some() {
+            return;
+        }
         if entered {
             self.card.dismiss();
         }

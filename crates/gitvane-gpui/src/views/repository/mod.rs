@@ -649,6 +649,9 @@ impl RepositoryView {
                     self.persist_seed_filter(cx);
                 }
                 self.graph_menu_highlight = MenuHighlight::default();
+                if self.branch_card.open().is_some() && self.branch_card_view().is_none() {
+                    self.branch_card.dismiss();
+                }
                 if let Listing::Listed(worktrees) = &data.worktrees {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
@@ -882,6 +885,7 @@ impl RepositoryView {
 
     fn close_panels(&mut self) {
         self.card.dismiss();
+        self.branch_card.dismiss();
         self.dismiss_dependency_card();
         self.toolbar_menu = None;
         RepositorySurfaces {

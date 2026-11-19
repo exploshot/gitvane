@@ -1501,8 +1501,9 @@ fn a_ref_menu_row_shows_the_short_ref_name() {
     let titles: Vec<String> =
         row.refs.iter().map(|entry| ref_menu_title(entry).to_string()).collect();
     assert_eq!(titles.len(), action_refs().len());
-    assert!(titles.contains(&"origin/main".to_owned()));
-    assert!(titles.contains(&"main".to_owned()));
+    let expected: Vec<String> = action_refs().iter().map(|entry| entry.name.clone()).collect();
+    assert_eq!(titles, expected);
+    assert!(titles.iter().all(|title| !title.starts_with("refs/")));
 }
 
 fn open_chain() -> GraphRows {

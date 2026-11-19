@@ -37,7 +37,7 @@ pub enum GraphRefAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefTracking {
-    Detached,
+    NoRelation,
     Untracked,
     Relation { local: String, upstream: String, ahead: u32, behind: u32 },
 }
@@ -45,7 +45,7 @@ pub enum RefTracking {
 impl RefTracking {
     pub fn of(branch: &BranchRef, trackers: &TrackerIndex) -> Self {
         match branch.kind {
-            RefKind::Tag => Self::Detached,
+            RefKind::Tag => Self::NoRelation,
             RefKind::LocalBranch => match &branch.upstream {
                 Some(upstream) => Self::Relation {
                     local: branch.name.clone(),
@@ -62,14 +62,14 @@ impl RefTracking {
                     ahead: local.ahead,
                     behind: local.behind,
                 },
-                None => Self::Detached,
+                None => Self::NoRelation,
             },
         }
     }
 
     pub fn sentence(&self) -> Option<String> {
         match self {
-            Self::Detached => None,
+            Self::NoRelation => None,
             Self::Untracked => Some(copy::BRANCH_CARD_UNTRACKED.to_owned()),
             Self::Relation { local, upstream, ahead, behind } => {
                 Some(copy::branch_card_relation(local, upstream, *ahead, *behind))

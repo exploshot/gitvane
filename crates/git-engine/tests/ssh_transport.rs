@@ -1750,9 +1750,10 @@ fn credential_source_can_veto_ssh_before_the_cli_runs() {
 }
 
 #[test]
-fn agent_policy_pins_the_socket_and_ignores_user_ssh_command() {
-    if isolated_ssh_test("ssh_transport::agent_policy_pins_the_socket_and_ignores_user_ssh_command")
-    {
+fn agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_command() {
+    if isolated_ssh_test(
+        "ssh_transport::agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_command",
+    ) {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
@@ -2666,7 +2667,7 @@ fn ssh_failures_keep_distinct_causes() {
         "authentication",
     );
     assert_ssh_transport_cause(
-        "#!/bin/sh\nprintf 'fatal: protocol error\\n' >&2\nexit 1\n",
+        "#!/bin/sh\nprintf 'fatal: Could not read from remote repository.\\n' >&2\nexit 1\n",
         "transport_protocol",
     );
 }

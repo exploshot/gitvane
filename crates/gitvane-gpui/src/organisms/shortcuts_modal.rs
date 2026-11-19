@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Window, div, px, relative, rgb};
+use gpui::{App, ClickEvent, Div, Pixels, Window, div, px, rgb};
 
 use crate::atoms::{BadgeTone, ButtonKind, badge, button, search_field, section_title};
 use crate::copy;
@@ -52,6 +52,7 @@ fn shortcut_section(group: &'static str, rows: Vec<&ShortcutEntry>, platform: Pl
 pub fn shortcuts_modal(
     registry: &ShortcutRegistry,
     query: &str,
+    max_height: Pixels,
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let sections = registry.sections(query);
@@ -64,7 +65,7 @@ pub fn shortcuts_modal(
         .flex_col()
         .gap_2()
         .w(px(theme::SHORTCUTS_MODAL_WIDTH_PX))
-        .max_h(relative(theme::SHORTCUTS_MODAL_MAX_HEIGHT_FRACTION))
+        .max_h(max_height)
         .p_3()
         .rounded_md()
         .border_1()

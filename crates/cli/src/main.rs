@@ -55,7 +55,6 @@ async fn run() -> Result<ExitCode, Error> {
     }
     cli.global.interactive_credentials =
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
-    gitvane_cli::legacy_state::announce()?;
     let json = cli.global.json;
     if let commands::Command::Clone {
         command: commands::clone::CloneCommand::Local { url, destination, yes },

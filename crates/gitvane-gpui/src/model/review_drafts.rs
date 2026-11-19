@@ -109,17 +109,15 @@ enum ComposerSubject {
 
 #[derive(Debug)]
 pub struct DraftComposer {
+    title: String,
     subject: ComposerSubject,
     body: String,
     saving: bool,
 }
 
 impl DraftComposer {
-    pub fn title(&self) -> &'static str {
-        match self.subject {
-            ComposerSubject::New(_) => copy::REVIEW_DRAFT_COMPOSER_NEW,
-            ComposerSubject::Existing(_) => copy::REVIEW_DRAFT_COMPOSER_EDIT,
-        }
+    pub fn title(&self) -> &str {
+        &self.title
     }
 
     pub fn body(&self) -> &str {
@@ -323,6 +321,10 @@ impl ReviewDrafts {
     pub fn compose(&mut self, target: CommentTarget) {
         if self.can_comment() && self.composer.is_none() {
             self.composer = Some(DraftComposer {
+                title: copy::review_draft_composer_title(
+                    copy::REVIEW_DRAFT_COMPOSER_NEW,
+                    &copy::review_pending_location(&target.path, target.line),
+                ),
                 subject: ComposerSubject::New(target),
                 body: String::new(),
                 saving: false,
@@ -338,6 +340,10 @@ impl ReviewDrafts {
             return;
         };
         self.composer = Some(DraftComposer {
+            title: copy::review_draft_composer_title(
+                copy::REVIEW_DRAFT_COMPOSER_EDIT,
+                &copy::review_pending_location(&comment.path, comment.line_end),
+            ),
             subject: ComposerSubject::Existing(comment.id.clone()),
             body: comment.body.clone(),
             saving: false,

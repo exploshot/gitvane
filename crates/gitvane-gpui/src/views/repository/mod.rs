@@ -2170,7 +2170,14 @@ impl RepositoryView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(delay).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.read_commit_prefix(generation, message, cx));
+                view.update(cx, |view, cx| {
+                    view.read_commit_prefix(
+                        generation,
+                        message,
+                        theme::MESSAGE_INSIGHTS_READ_RETRIES,
+                        cx,
+                    )
+                });
             }
         })
         .detach();
@@ -2180,27 +2187,36 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         message: Option<String>,
+        retries_left: u8,
         cx: &mut Context<Self>,
     ) {
         if !self.insight_loads.admits(generation) {
             return;
         }
-        let loading = self.runtime.message_insights(self.path.clone(), message);
+        let loading = self.runtime.message_insights(self.path.clone(), message.clone());
         self.spawn_tracked(
             copy::JOB_LOADING_MESSAGE_INSIGHTS,
             loading,
             cx,
-            move |view, outcome, cx| view.apply_commit_prefix(generation, outcome, cx),
+            move |view, outcome, cx| {
+                view.apply_commit_prefix(generation, message, retries_left, outcome, cx)
+            },
         );
     }
 
     fn apply_commit_prefix(
         &mut self,
         generation: u64,
+        message: Option<String>,
+        retries_left: u8,
         outcome: Result<MessageInsights>,
         cx: &mut Context<Self>,
     ) {
         if !self.insight_loads.admits(generation) {
+            return;
+        }
+        if outcome.is_err() && retries_left > 0 {
+            self.read_commit_prefix(generation, message, retries_left - 1, cx);
             return;
         }
         self.commit_prefix = None;

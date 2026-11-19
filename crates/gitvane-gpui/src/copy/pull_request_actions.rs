@@ -44,7 +44,7 @@ pub const PR_CHECKOUT_DIRTY: &str =
     "Pull request checkout refused: the working tree has local changes";
 pub const PR_CHECKOUT_NO_REMOTE: &str =
     "This repository has no remote to fetch the pull request from";
-pub const PR_CHECKOUT_NO_ACCOUNT: &str =
+pub const PROVIDER_ACCOUNT_NOT_CONNECTED: &str =
     "The provider account for this pull request is not connected";
 pub const PR_ACTION_NO_REPOSITORY: &str = "No local repository is open for this pull request";
 

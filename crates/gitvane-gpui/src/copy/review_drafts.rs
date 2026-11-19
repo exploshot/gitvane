@@ -25,8 +25,12 @@ pub const REVIEW_DRAFT_NOT_FOUND: &str = "The pending comment no longer exists";
 pub const REVIEW_DRAFT_COMPOSER_NEW: &str = "Add a pending comment";
 pub const REVIEW_DRAFT_COMPOSER_EDIT: &str = "Edit the pending comment";
 
-pub fn review_pending_location(path: &str, line: i32) -> String {
+pub fn review_pending_location(path: &str, line: impl std::fmt::Display) -> String {
     format!("{path}:{line}")
+}
+
+pub fn review_draft_composer_title(heading: &str, location: &str) -> String {
+    format!("{heading}: {location}")
 }
 pub const REVIEW_DRAFT_RECONCILED: &str = "Checked the submission with the provider";
 pub const REVIEW_DRAFT_RECOVERY_FAILED: &str = "Could not update the pending review comments";

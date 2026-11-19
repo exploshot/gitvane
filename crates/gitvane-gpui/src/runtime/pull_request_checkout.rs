@@ -115,5 +115,7 @@ pub(super) async fn provider_kind(
         .into_iter()
         .find(|account| account.connection_id == connection_id)
         .map(|account| account.kind)
-        .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_ACCOUNT.to_owned() })
+        .ok_or_else(|| Error::Validation {
+            reason: copy::PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
+        })
 }

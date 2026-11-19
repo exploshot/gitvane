@@ -1,4 +1,3 @@
-use shared_errors::Error;
 use shared_types::{CiCheckAttempt, CiInsights, CiInsightsUnavailableReason};
 use workspace_runtime::ci_insights::{analyze, observe};
 

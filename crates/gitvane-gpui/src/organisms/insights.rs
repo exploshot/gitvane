@@ -23,7 +23,7 @@ use crate::model::{
 use crate::molecules::{
     BarKind, InsightsHandler, PanelHeader, PanelState, bar_chart, centred_empty_state,
     churn_legend, ci_check_rows, ci_slow_rows, commit_lines, dashboard_panel, dashboard_row,
-    heat_calendar, heat_legend, punch_grid, stat_panel, tab_track,
+    heat_calendar, heat_legend, panel, panel_title, punch_grid, stat_panel, tab_track,
 };
 use crate::organisms::dependency_row;
 use crate::theme;
@@ -39,9 +39,11 @@ pub struct InsightsDashboard<'a> {
     pub updated: Option<String>,
     pub ci: Option<&'a CiInsightsBody>,
     pub dependencies: &'a [DependencyRowView],
+    pub dependencies_loading: bool,
 }
 
 struct Frame<'a> {
+    dependencies_loading: bool,
     range: &'a str,
     stacked: bool,
     paired: bool,
@@ -273,6 +275,17 @@ fn ci_checks_panel(frame: &Frame, ci: Option<&CiInsightsBody>) -> Div {
     })
 }
 
+fn ci_compact_panel() -> Div {
+    panel(
+        INSIGHTS_CI_SELECTOR,
+        panel_title(
+            copy::INSIGHTS_CI_CHECKS,
+            vec![meta_text(copy::INSIGHTS_CI_EMPTY).into_any_element()],
+        ),
+        None,
+    )
+}
+
 fn ci_slowest_panel(frame: &Frame, ci: Option<&CiInsightsBody>) -> Div {
     ci_panel(frame, ci, INSIGHTS_CI_SLOW_SELECTOR, copy::INSIGHTS_CI_SLOWEST, |view| {
         (!view.slowest.is_empty()).then(|| ci_slow_rows(&view.slowest).into_any_element())
@@ -319,7 +332,9 @@ fn largest_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
 
 fn dependencies_panel(frame: &Frame, rows: &[DependencyRowView]) -> Div {
     let extras = vec![meta_text(rows.len().to_string()).into_any_element()];
-    let state = if rows.is_empty() {
+    let state = if rows.is_empty() && frame.dependencies_loading {
+        PanelState::Loading
+    } else if rows.is_empty() {
         PanelState::Empty(copy::INSIGHTS_DEPENDENCIES_EMPTY)
     } else {
         PanelState::Ready(
@@ -395,7 +410,7 @@ fn grid_rows(
             vec![cell(half, ci_checks_panel(frame, ci)), cell(half, ci_slowest_panel(frame, ci))]
         }
         Some(CiInsightsBody::Unavailable) | None => {
-            vec![cell(theme::INSIGHTS_SPAN_FULL, ci_checks_panel(frame, ci))]
+            vec![cell(theme::INSIGHTS_SPAN_FULL, ci_compact_panel())]
         }
     }));
     rows.push(row(vec![
@@ -434,8 +449,9 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
         updated,
         ci,
         dependencies,
+        dependencies_loading,
     } = props;
-    let frame = Frame { range: &range, stacked, paired, on_action };
+    let frame = Frame { dependencies_loading, range: &range, stacked, paired, on_action };
     let rows = match body {
         InsightsBody::Loading => grid_rows(&frame, None, grouping, ci, dependencies),
         InsightsBody::Unavailable => notice(

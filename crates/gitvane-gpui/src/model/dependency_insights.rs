@@ -106,6 +106,7 @@ pub struct DependencyInsightsModel {
     scope: Option<(String, Option<String>)>,
     generation: u64,
     summary: Option<DependencyDiffSummary>,
+    loading: bool,
     failure_reported: bool,
     detail_generation: u64,
     detail_for: Option<(String, String)>,
@@ -372,6 +373,7 @@ impl DependencyInsightsModel {
         self.generation += 1;
         self.scope = Some((head.to_owned(), parents.first().cloned()));
         self.summary = None;
+        self.loading = false;
         self.failure_reported = false;
         self.reset_detail();
     }
@@ -380,6 +382,7 @@ impl DependencyInsightsModel {
         self.generation += 1;
         self.scope = None;
         self.summary = None;
+        self.loading = false;
         self.failure_reported = false;
         self.reset_detail();
     }
@@ -499,6 +502,7 @@ impl DependencyInsightsModel {
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
         self.summary = None;
+        self.loading = false;
         self.failure_reported = false;
         let (head, base) = self.scope.clone()?;
         self.generation += 1;
@@ -509,6 +513,7 @@ impl DependencyInsightsModel {
         if paths.is_empty() {
             return None;
         }
+        self.loading = true;
         Some(DependencyLoad { generation: self.generation, head, base, paths })
     }
 
@@ -517,6 +522,7 @@ impl DependencyInsightsModel {
             return false;
         }
         self.summary = Some(summary);
+        self.loading = false;
         true
     }
 
@@ -525,7 +531,12 @@ impl DependencyInsightsModel {
             return false;
         }
         self.summary = None;
+        self.loading = false;
         true
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
     }
 
     pub fn take_failure_report(&mut self) -> Option<Vec<String>> {

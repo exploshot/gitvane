@@ -187,7 +187,9 @@ impl RepositoryView {
             self.insights_field(&THROUGH_FIELD, &self.insights_through_focus, window, cx),
         );
         let body = self.insights.body(epoch_day(SystemTime::now()));
-        let dependencies = self.dependencies_in(DiffSlot::History).changed_rows();
+        let dependency_model = self.dependencies_in(DiffSlot::History);
+        let dependencies = dependency_model.changed_rows();
+        let dependencies_loading = dependency_model.is_loading();
         let width = window.viewport_size().width;
         let props = InsightsDashboard {
             preset: self.insights.preset(),
@@ -200,6 +202,7 @@ impl RepositoryView {
             updated: self.insights.updated_label(),
             ci: self.repository_pull_requests.ci(),
             dependencies: &dependencies,
+            dependencies_loading,
         };
         insights_panel(props, &handler)
     }

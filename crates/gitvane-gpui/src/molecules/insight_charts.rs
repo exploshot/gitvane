@@ -398,12 +398,12 @@ fn commit_row(
             .child(div().text_color(rgb(theme::palette().success)).child(format!(
                 "{}{}",
                 copy::INSIGHTS_LINES_ADDED_SIGN,
-                line.additions
+                group_thousands(line.additions)
             )))
             .child(div().text_color(rgb(theme::palette().danger)).child(format!(
                 "{}{}",
                 copy::INSIGHTS_LINES_DELETED_SIGN,
-                line.deletions
+                group_thousands(line.deletions)
             ))),
         insights_commit_id(section, &line.oid),
         true,

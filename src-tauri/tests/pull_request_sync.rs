@@ -930,12 +930,12 @@ async fn a_stale_generation_page_is_refused() {
 
     let source =
         StaleGenerationPageSource::new(provider_scope, repo_id, Arc::clone(&store), scope.clone());
-    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
-    assert!(sync_result.is_err());
+    let returned = sync_pull_requests(&store, &scope, &source, &clock).await.unwrap();
+    assert_eq!(returned.status, PullRequestSyncStatus::Partial);
+    assert_eq!(returned.generation, 2);
 
     let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
-    assert_eq!(state.status, PullRequestSyncStatus::Partial);
-    assert_eq!(state.generation, 2);
+    assert_eq!(state, returned);
 }
 
 #[tokio::test]

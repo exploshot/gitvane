@@ -191,6 +191,7 @@ async fn fail_refresh_or_compose(
         .await
     {
         Ok(_) => original,
+        Err(superseded @ Error::PullRequestSyncSuperseded { .. }) => superseded,
         Err(fail_err) => Error::Store {
             operation: PULL_REQUEST_SYNC_FAIL_OPERATION,
             table: PULL_REQUEST_SYNC_STATE_TABLE.to_owned(),
@@ -287,6 +288,12 @@ async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
             }
             Err(Error::Validation { .. }) if stored_cursor_rejected && !stored_cursor_discarded => {
                 stored_cursor_discarded = true;
+            }
+            Err(superseded @ Error::PullRequestSyncSuperseded { .. }) => {
+                return match store.find_pull_request_sync_state(scope.clone()).await? {
+                    Some(state) => Ok(state),
+                    None => Err(superseded),
+                };
             }
             outcome => return outcome,
         }
@@ -483,7 +490,10 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
 
         let outcome = match store.ingest_pull_request_page(ingest_page).await {
             Ok(outcome) => outcome,
-            Err(err @ Error::PullRequestSyncRevisionFenced { .. }) => return Err(err),
+            Err(
+                err @ (Error::PullRequestSyncRevisionFenced { .. }
+                | Error::PullRequestSyncSuperseded { .. }),
+            ) => return Err(err),
             Err(err) => {
                 let failure = classify_error_to_sync_failure(&err);
                 let failed_at = clock_or_fail_refresh(

@@ -1340,7 +1340,10 @@ async fn ingest_page_failure_leaves_rows_and_revision_unchanged() {
         observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 2,
         ..first_page
     };
-    assert!(matches!(store.ingest_pull_request_page(replay).await, Err(Error::Validation { .. })));
+    assert!(matches!(
+        store.ingest_pull_request_page(replay).await,
+        Err(Error::PullRequestSyncRevisionFenced { .. })
+    ));
 
     let rows_after = store
         .list_pull_requests(scope.provider_repository_id.clone())
@@ -1637,8 +1640,8 @@ async fn stale_generation_revision_replay_and_terminal_refusal() {
         observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 2,
     };
     match store.ingest_pull_request_page(replay_page.clone()).await {
-        Err(Error::Validation { .. }) => (),
-        other => panic!("expected validation refusal on replayed page: {other:?}"),
+        Err(Error::PullRequestSyncRevisionFenced { .. }) => (),
+        other => panic!("expected revision fence on replayed page: {other:?}"),
     }
 
     let completed_page = PullRequestPage {
@@ -1682,8 +1685,8 @@ async fn stale_generation_revision_replay_and_terminal_refusal() {
         observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 5,
     };
     match store.ingest_pull_request_page(delayed_gen1_page.clone()).await {
-        Err(Error::Validation { .. }) => (),
-        other => panic!("expected validation refusal on delayed gen page: {other:?}"),
+        Err(Error::PullRequestSyncSuperseded { .. }) => (),
+        other => panic!("expected supersede refusal on delayed gen page: {other:?}"),
     }
 
     match store
@@ -1696,8 +1699,8 @@ async fn stale_generation_revision_replay_and_terminal_refusal() {
         )
         .await
     {
-        Err(Error::Validation { .. }) => (),
-        other => panic!("expected validation refusal on delayed gen fail: {other:?}"),
+        Err(Error::PullRequestSyncSuperseded { .. }) => (),
+        other => panic!("expected supersede refusal on delayed gen fail: {other:?}"),
     }
 
     let wrong_rev_page = PullRequestPage {
@@ -1709,8 +1712,8 @@ async fn stale_generation_revision_replay_and_terminal_refusal() {
         observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 6,
     };
     match store.ingest_pull_request_page(wrong_rev_page.clone()).await {
-        Err(Error::Validation { .. }) => (),
-        other => panic!("expected validation refusal on wrong revision: {other:?}"),
+        Err(Error::PullRequestSyncRevisionFenced { .. }) => (),
+        other => panic!("expected revision fence on wrong revision: {other:?}"),
     }
 
     store
@@ -3294,12 +3297,7 @@ async fn a_stale_generation_page_is_still_refused_after_a_resume() {
         .await
         .expect_err("stale generation page must be refused");
 
-    match err {
-        Error::Validation { reason } => {
-            assert!(reason.contains("generation fence mismatch"));
-        }
-        other => panic!("expected Validation error, got {other:?}"),
-    }
+    assert!(matches!(err, Error::PullRequestSyncSuperseded { current: 2, expected: 1 }), "{err}");
 
     let current =
         store.find_pull_request_sync_state(scope.clone()).await.expect("find").expect("exists");
@@ -3384,4 +3382,37 @@ async fn a_resumed_walk_does_not_remove_pull_requests_ingested_before_the_interr
     for id in &initial_ids {
         assert!(final_ids.contains(id));
     }
+}
+
+#[tokio::test]
+async fn a_superseded_refresh_failure_is_typed_and_records_nothing() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&store, &head).await;
+    let scope = primary_sync_scope();
+
+    let stale =
+        store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.expect("begin 1");
+    let newer = store
+        .begin_pull_request_full_refresh(scope.clone(), BASE_TIMESTAMP + TIME_STEP_SECONDS)
+        .await
+        .expect("begin 2");
+    assert!(newer.generation > stale.generation);
+
+    let err = store
+        .fail_pull_request_refresh(
+            scope.clone(),
+            stale.generation,
+            stale.revision,
+            PullRequestSyncFailure::Offline,
+            BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2),
+        )
+        .await
+        .expect_err("superseded failure must be refused");
+    assert!(matches!(err, Error::PullRequestSyncSuperseded { .. }), "{err}");
+
+    let after =
+        store.find_pull_request_sync_state(scope.clone()).await.expect("find").expect("exists");
+    assert_eq!(after, newer);
 }

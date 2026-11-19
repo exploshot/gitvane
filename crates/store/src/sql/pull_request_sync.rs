@@ -35,7 +35,6 @@ const REVISION_OVERFLOW: &str = "revision counter overflow";
 const REPOSITORY_NOT_FOUND: &str = "provider repository not found";
 const REPOSITORY_OWNERSHIP_MISMATCH: &str = "provider repository not owned by account";
 const SYNC_NOT_BEGUN: &str = "pull request sync refresh was not begun";
-const GENERATION_MISMATCH: &str = "generation fence mismatch";
 const INVALID_STATUS_FOR_OPERATION: &str = "sync state status does not permit this operation";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,11 +212,9 @@ fn fenced_state(
     let current = find_stored_state(snapshot, &scope.provider_repository_id)?
         .ok_or_else(|| Error::Validation { reason: SYNC_NOT_BEGUN.to_owned() })?;
     if current.record.generation != generation {
-        return Err(Error::Validation {
-            reason: format!(
-                "{GENERATION_MISMATCH}: current {}, expected {generation}",
-                current.record.generation
-            ),
+        return Err(Error::PullRequestSyncSuperseded {
+            current: current.record.generation,
+            expected: generation,
         });
     }
     if current.record.revision != expected_revision {

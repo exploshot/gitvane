@@ -3294,12 +3294,7 @@ async fn a_stale_generation_page_is_still_refused_after_a_resume() {
         .await
         .expect_err("stale generation page must be refused");
 
-    match err {
-        Error::Validation { reason } => {
-            assert!(reason.contains("generation fence mismatch"));
-        }
-        other => panic!("expected Validation error, got {other:?}"),
-    }
+    assert!(matches!(err, Error::PullRequestSyncSuperseded { current: 2, expected: 1 }), "{err}");
 
     let current =
         store.find_pull_request_sync_state(scope.clone()).await.expect("find").expect("exists");
@@ -3384,4 +3379,37 @@ async fn a_resumed_walk_does_not_remove_pull_requests_ingested_before_the_interr
     for id in &initial_ids {
         assert!(final_ids.contains(id));
     }
+}
+
+#[tokio::test]
+async fn a_superseded_refresh_failure_is_typed_and_records_nothing() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    seed_chain(&store, &head).await;
+    let scope = primary_sync_scope();
+
+    let stale =
+        store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.expect("begin 1");
+    let newer = store
+        .begin_pull_request_full_refresh(scope.clone(), BASE_TIMESTAMP + TIME_STEP_SECONDS)
+        .await
+        .expect("begin 2");
+    assert!(newer.generation > stale.generation);
+
+    let err = store
+        .fail_pull_request_refresh(
+            scope.clone(),
+            stale.generation,
+            stale.revision,
+            PullRequestSyncFailure::Offline,
+            BASE_TIMESTAMP + (TIME_STEP_SECONDS * 2),
+        )
+        .await
+        .expect_err("superseded failure must be refused");
+    assert!(matches!(err, Error::PullRequestSyncSuperseded { .. }), "{err}");
+
+    let after =
+        store.find_pull_request_sync_state(scope.clone()).await.expect("find").expect("exists");
+    assert_eq!(after, newer);
 }

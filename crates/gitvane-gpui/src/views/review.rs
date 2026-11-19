@@ -21,7 +21,7 @@ use crate::model::{
     ProviderReviewModel, Rect, ReviewDrafts, ReviewMode, ReviewTarget, ReviewVerdict, SplitDrag,
     SplitLayout, SplitSide, SubmitRoute, is_browsable,
 };
-use crate::molecules::{GapAction, VerdictControl};
+use crate::molecules::{DiffScrolls, GapAction, VerdictControl};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
     LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,

@@ -30,8 +30,9 @@ use crate::organisms::{
     ReviewSubmitDialog, ReviewWorkspace, diff_viewer, node_canvas, review_submit_dialog,
     review_workspace, step_hunk,
 };
-use crate::runtime::{REVIEW_FILES_LIMIT, RepositoryRuntime, RuntimeFuture};
+use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
+use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::ReviewRepositoryProgress;
 use tokio::sync::{mpsc, watch};
@@ -373,57 +374,52 @@ impl ReviewView {
             self.model.file_count(),
             pages,
         );
-        let total = self
-            .model
-            .unloaded_file_total()
-            .and_then(|total| u32::try_from(total.min(REVIEW_FILES_LIMIT as u64)).ok());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_REVIEW_FILES, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut append_failed = false;
             while let Some(mut batch) = arrivals.recv().await {
                 while let Ok(page) = arrivals.try_recv() {
                     batch.extend(page);
                 }
                 let Some(view) = this.upgrade() else { break };
-                let current = view.update(cx, |view, cx| {
+                let (current, failed) = view.update(cx, |view, cx| {
                     let from = view.model.file_count();
-                    let current = match view.model.append_files(generation, batch) {
-                        Ok(appended) => appended,
-                        Err(error) => {
-                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
-                            false
-                        }
-                    };
+                    let outcome = view.model.append_files(generation, batch);
+                    let current = matches!(outcome, Ok(true));
                     if current {
                         view.absorb_appended_files(from, cx);
-                        let loaded = u32::try_from(view.model.file_count()).ok();
-                        let progress = loaded.map(|loaded| {
-                            view.jobs.update(cx, |jobs, cx| jobs.report(job, loaded, total, cx))
-                        });
-                        if let Some(Err(error)) = progress {
-                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
-                        }
+                        view.report_files_progress(job, cx);
                     }
+                    let failed = match outcome {
+                        Ok(_) => false,
+                        Err(error) => {
+                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                            true
+                        }
+                    };
                     cx.notify();
-                    current
+                    (current, failed)
                 });
                 if !current {
+                    append_failed = failed;
                     break;
                 }
             }
             drop(arrivals);
             let outcome = loading.await;
             let finished = match &outcome {
-                Ok(()) => JobOutcome::Finished,
-                Err(_) => JobOutcome::Failed,
+                Ok(_) if !append_failed => JobOutcome::Finished,
+                _ => JobOutcome::Failed,
             };
             settle(&jobs, &messages, job, finished, cx);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    if view.model.admits(generation) {
+                    if view.model.admits(generation) && !append_failed {
                         match outcome {
-                            Ok(()) => view.report_files_capped(cx),
+                            Ok(true) => view.report_files_capped(cx),
+                            Ok(false) => {}
                             Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                         }
                     }
@@ -434,12 +430,23 @@ impl ReviewView {
         .detach();
     }
 
-    fn report_files_capped(&self, cx: &mut Context<Self>) {
-        if let Some(total) = self.model.unloaded_file_total() {
-            let missing = total.saturating_sub(self.model.file_count() as u64);
-            let line = copy::review_files_capped(missing, REVIEW_FILES_LIMIT);
-            self.report_diagnostics(&[line], cx);
+    fn report_files_progress(&self, job: u64, cx: &mut Context<Self>) {
+        let reported = self.model.files_progress().and_then(|(loaded, total)| {
+            self.jobs.update(cx, |jobs, cx| jobs.report(job, loaded, total, cx))
+        });
+        if let Err(error) = reported {
+            self.report(copy::REVIEW_FILES_FAILED, &error, cx);
         }
+    }
+
+    fn report_files_capped(&self, cx: &mut Context<Self>) {
+        let loaded = self.model.file_count() as u64;
+        let missing = match self.model.changed_file_total() {
+            Some(total) if total <= loaded => return,
+            total => total.map(|total| total - loaded),
+        };
+        let line = copy::review_files_capped(missing, GITHUB_REVIEW_FILES_PAGE_CEILING);
+        self.report_diagnostics(&[line], cx);
     }
 
     fn load_linked_repository(&mut self, cx: &mut Context<Self>) {

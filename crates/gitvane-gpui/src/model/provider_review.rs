@@ -459,9 +459,22 @@ impl ProviderReviewModel {
         self.files.len()
     }
 
+    pub fn changed_file_total(&self) -> Option<u64> {
+        self.request.as_ref()?.changed_files
+    }
+
     pub fn unloaded_file_total(&self) -> Option<u64> {
         let loaded = self.files.len() as u64;
-        self.request.as_ref()?.changed_files.filter(|total| *total > loaded)
+        self.changed_file_total().filter(|total| *total > loaded)
+    }
+
+    pub fn files_progress(&self) -> Result<(u32, Option<u32>)> {
+        let count = |value: u64| {
+            u32::try_from(value).map_err(|_| Error::Validation {
+                reason: copy::REVIEW_FILE_COUNT_INVALID.to_owned(),
+            })
+        };
+        Ok((count(self.files.len() as u64)?, self.changed_file_total().map(count).transpose()?))
     }
 
     pub fn begin(&mut self) -> u64 {

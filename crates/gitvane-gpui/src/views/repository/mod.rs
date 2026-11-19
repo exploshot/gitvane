@@ -566,6 +566,21 @@ impl RepositoryView {
         });
     }
 
+    fn load_divergence(&mut self, cx: &mut Context<Self>) {
+        let counting = self.runtime.branch_divergence(self.path.clone());
+        self.spawn_tracked(copy::JOB_COUNTING_DIVERGENCE, counting, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(counted) => {
+                    if let RepositoryState::Ready(data) = &mut view.state {
+                        data.adopt_divergence(&counted);
+                        view.graph.set_refs(&data.branches);
+                    }
+                }
+                Err(error) => view.report_operation_error(copy::DIVERGENCE_LOAD_FAILED, &error, cx),
+            }
+        });
+    }
+
     fn apply_load(
         &mut self,
         generation: u64,
@@ -619,6 +634,7 @@ impl RepositoryView {
                 });
                 if let RepositoryState::Ready(previous) = &self.state {
                     data.keep_superseded_listings(previous);
+                    data.adopt_divergence(&previous.branches);
                 }
                 self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
@@ -641,6 +657,7 @@ impl RepositoryView {
                 self.load_commit_prefix(cx);
                 self.load_history_reorder(data.current_branch().map(str::to_owned), cx);
                 self.load_command_options(cx);
+                self.load_divergence(cx);
                 let pin = self.graph.set_refs(&data.branches);
                 if pin.cleared {
                     self.persist_pin(None, cx);

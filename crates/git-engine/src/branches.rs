@@ -6,11 +6,43 @@ use shared_types::{BranchRef, RefKind};
 
 use crate::repository::{git_err, open_repository};
 
+#[derive(Clone, Copy)]
+enum Divergence<'a> {
+    Skip,
+    All,
+    Branch(&'a str),
+}
+
+impl Divergence<'_> {
+    fn wants(self, branch_name: &str) -> bool {
+        match self {
+            Self::Skip => false,
+            Self::All => true,
+            Self::Branch(wanted) => wanted == branch_name,
+        }
+    }
+}
+
 pub fn list_branches(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
+    list_refs(repo_path, Divergence::All)
+}
+
+pub fn list_branch_refs(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
+    list_refs(repo_path, Divergence::Skip)
+}
+
+pub fn list_branches_with_divergence_of(
+    repo_path: &str,
+    branch_name: &str,
+) -> Result<Vec<BranchRef>, Error> {
+    list_refs(repo_path, Divergence::Branch(branch_name))
+}
+
+fn list_refs(repo_path: &str, divergence: Divergence) -> Result<Vec<BranchRef>, Error> {
     let repo = open_repository(repo_path)?;
 
     let mut refs = Vec::new();
-    collect_local_branches(&repo, &mut refs)?;
+    collect_local_branches(&repo, &mut refs, divergence)?;
     collect_remote_branches(&repo, &mut refs)?;
     collect_tags(&repo, &mut refs)?;
     Ok(refs)
@@ -93,7 +125,11 @@ fn collect_remote_branch_refs(
     Ok(())
 }
 
-fn collect_local_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error> {
+fn collect_local_branches(
+    repo: &Repository,
+    out: &mut Vec<BranchRef>,
+    divergence: Divergence,
+) -> Result<(), Error> {
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;
     let mut upstream_pairs = Vec::new();
@@ -105,7 +141,9 @@ fn collect_local_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Result
         };
 
         let (upstream, upstream_target) = local_branch_upstream_info(&branch)?;
-        if let Some(upstream_target) = upstream_target {
+        if let Some(upstream_target) = upstream_target
+            && divergence.wants(&name)
+        {
             upstream_pairs.push((out.len(), target, upstream_target));
         }
 

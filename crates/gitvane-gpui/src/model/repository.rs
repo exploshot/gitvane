@@ -260,6 +260,27 @@ impl RepositoryData {
         self.subtrees.keep_previous_when_superseded(&previous.subtrees);
     }
 
+    pub fn adopt_divergence(&mut self, counted: &[BranchRef]) {
+        let known: HashMap<_, _> = counted
+            .iter()
+            .filter(|branch| branch.upstream.is_some())
+            .map(|branch| {
+                (
+                    (branch.full_name.as_str(), branch.target_sha.as_str()),
+                    (branch.ahead, branch.behind),
+                )
+            })
+            .collect();
+        for branch in &mut self.branches {
+            if let Some(&(ahead, behind)) =
+                known.get(&(branch.full_name.as_str(), branch.target_sha.as_str()))
+            {
+                branch.ahead = ahead;
+                branch.behind = behind;
+            }
+        }
+    }
+
     pub fn moves_graph(&self, previous: &Self) -> bool {
         self.graph_seeds() != previous.graph_seeds()
     }

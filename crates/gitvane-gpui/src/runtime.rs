@@ -82,8 +82,8 @@ use shared_types::{
     WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
-    AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
-    TrackerIssueOutcome,
+    AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
+    RepositoryTrackerBinding, TrackerIssueOutcome,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -92,6 +92,7 @@ use workspace_runtime::agent_leases::parse_agent_lease_id;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::branch_refs::branch_refs;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
@@ -1517,13 +1518,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();
         run_on(&self.handle, async move {
-            let branches = read_retried(
-                &session,
-                &path,
-                ReadOperation::Branches {},
-                ReadResult::into_branches,
-            )
-            .await?;
+            let branches = branch_refs(&|operation| session.load(path.clone(), operation)).await?;
             let tags =
                 read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags).await;
             let remotes = read_retried(
@@ -1589,6 +1584,13 @@ impl RepositoryRuntime {
                 rebasing,
                 cherry_picking,
             })
+        })
+    }
+
+    pub fn branch_divergence(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::Branches {}).await?.into_branches()
         })
     }
 

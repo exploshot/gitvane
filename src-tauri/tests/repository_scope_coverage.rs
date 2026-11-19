@@ -188,7 +188,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 79;
+const READ_REGISTRY_COMMANDS: usize = 80;
 const TYPED_READ_COMMANDS: usize = 42;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
@@ -238,7 +238,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
 const CLI_TYPED_READ_COMMANDS: usize = 21;
-const RUNTIME_ONLY_READ_COMMANDS: usize = 4;
+const RUNTIME_ONLY_READ_COMMANDS: usize = 5;
 const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_COMMANDS] = [
     (
         "RevealCommit",
@@ -263,6 +263,12 @@ const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_CO
         "get_history_reorder_preflight",
         "../crates/workspace-runtime/src/history_reorder.rs",
         "history_reorder_preflight",
+    ),
+    (
+        "BranchRefs",
+        "list_branch_refs",
+        "../crates/workspace-runtime/src/branch_refs.rs",
+        "branch_refs",
     ),
 ];
 const CLI_LOG_PAGE_VARIANT: &str = "LogPage";

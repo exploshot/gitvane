@@ -10,7 +10,7 @@ use shared_types::{
 };
 
 use crate::{
-    branches::list_branches,
+    branches::list_branches_with_divergence_of,
     rebase::{build_rebase_plan, rebase_availability},
     repository::{git_err, open_repository},
     validation::validated_oid,
@@ -23,7 +23,7 @@ pub fn history_reorder_preflight(
     repo_path: &str,
     branch_name: &str,
 ) -> Result<HistoryReorderPreflight, Error> {
-    let branches = list_branches(repo_path)?;
+    let branches = list_branches_with_divergence_of(repo_path, branch_name)?;
     let branch = branches
         .iter()
         .find(|candidate| {

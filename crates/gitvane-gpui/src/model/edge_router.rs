@@ -386,7 +386,6 @@ pub fn place_labels(
                     let rect = pill(**at);
                     !obstacles.iter().chain(placed.iter()).any(|other| other.intersects(&rect))
                 })
-                .or_else(|| candidates.first())
                 .copied();
             if let Some(at) = chosen {
                 placed.push(pill(at));

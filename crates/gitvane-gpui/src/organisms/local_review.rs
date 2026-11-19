@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px};
 
 use super::provider_review::{
     ReviewGutters, action_button as header_action, action_group, grouped_actions, loading_panes,
-    pane, review_frame, review_header, skeleton_column, unavailable_body,
+    pane, review_frame, review_header, skeleton_column, status_bar, unavailable_body,
 };
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, action_click, badge, button,
@@ -554,5 +554,5 @@ pub fn local_review_workspace(
             .child(side(view, props.side_width, on_action)),
         (_, None) => loading_panes(props.tree_width, props.side_width, gutters),
     };
-    review_frame(header, active, body, status)
+    review_frame(header, active, body, status_bar(status))
 }

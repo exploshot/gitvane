@@ -586,13 +586,13 @@ impl ReviewView {
             CanvasAction::DragEnd => self.constellation.end_drag(),
             CanvasAction::Jump(world) => self.constellation.jump_to(world),
             CanvasAction::Fit => self.constellation.fit(),
+            CanvasAction::FitWidth => self.constellation.fit_width(),
             CanvasAction::Analyse => self.load_constellation(cx),
             CanvasAction::OpenRepository => cx.emit(ReviewEvent::OpenRepository),
             CanvasAction::Step(delta) => self.constellation.step(delta),
             CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
             CanvasAction::ToggleHunk(unit) => self.constellation.toggle_hunk(unit),
             CanvasAction::Delete => {}
-            CanvasAction::ShowMoreStacks => self.constellation.show_more_stacks(),
         }
         cx.notify();
     }
@@ -841,6 +841,7 @@ impl ReviewView {
             ReviewAction::EditDraftComment(index) => self.edit_draft_comment(index),
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
+            ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
         }
         cx.notify();
     }
@@ -1018,6 +1019,11 @@ impl Render for ReviewView {
                 step_selected,
                 step_count,
                 mode_status,
+                hidden_stacks: self
+                    .constellation
+                    .constellation()
+                    .filter(|_| self.mode == ReviewMode::Constellation)
+                    .map(|constellation| constellation.hidden_stacks()),
                 tree_scroll: &self.tree_scroll,
                 marks_available: self.model.marks_available(),
                 selected_reviewed: self.model.selected_reviewed(),

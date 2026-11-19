@@ -1772,7 +1772,7 @@ fn agent_policy_pins_the_socket_and_ignores_user_ssh_command() {
     script(
         &temp.path().join("ssh"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in *'IdentityAgent='*) ;; *) exit 1 ;; esac\n[ \"$SSH_AUTH_SOCK\" = '{}' ] || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
+            "#!/bin/sh\n[ \"$SSH_AUTH_SOCK\" = '{}' ] || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
             socket.display(),
             used.display(),
             fixture.remote.path().display()
@@ -1811,7 +1811,7 @@ fn agent_policy_preserves_required_host_configuration() {
     script(
         &temp.path().join("ssh"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; *'IdentityAgent='*) ;; *) exit 1 ;; esac\n/usr/bin/ssh -G -F '{}' \"$@\" > '{}' || exit 1\ngrep -Fqx 'hostname required.example.test' '{}' || exit 1\ngrep -Fqx 'identityfile {}' '{}' || exit 1\ngrep -Fqx 'identitiesonly yes' '{}' || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
+            "#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; esac\n/usr/bin/ssh -G -F '{}' \"$@\" > '{}' || exit 1\ngrep -Fqx 'hostname required.example.test' '{}' || exit 1\ngrep -Fqx 'identityfile {}' '{}' || exit 1\ngrep -Fqx 'identitiesonly yes' '{}' || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
             config.display(),
             resolved.display(),
             resolved.display(),

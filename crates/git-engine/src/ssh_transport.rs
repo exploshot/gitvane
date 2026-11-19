@@ -148,8 +148,11 @@ const SSH_IDENTITY_KEY: &str = "identityfile ";
 const MAX_SSH_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_ADVERTISEMENT_BYTES: u64 = 4096;
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
-const SSH_AGENT_COMMAND_PREFIX: &str = "ssh -o IdentityAgent=";
-const SSH_AGENT_COMMAND_SUFFIX: &str = " -o BatchMode=yes";
+const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
+const STDERR_DETAIL_LINES: usize = 2;
+const STDERR_DETAIL_LIMIT: usize = 200;
+const STDERR_REDACTED: &str = "<redacted>";
+const STDERR_SENSITIVE_MARKERS: [&str; 2] = ["://", "@"];
 const GIT_SSH_VARIANT: &str = "GIT_SSH_VARIANT";
 const OPENSSH_VARIANT: &str = "ssh";
 const NO_FOLLOW_TAGS_FLAG: &str = "--no-follow-tags";
@@ -187,8 +190,6 @@ const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const UPLOAD_PACK_FLAG: &str = "--upload-pack=";
 const ADVERTISEMENT_SEPARATOR: char = '\t';
 const PATH_SEPARATOR: char = '/';
-const SHELL_QUOTE: char = '\'';
-const SHELL_ESCAPED_QUOTE: &str = "'\\''";
 const STAGING_LOCK_WAIT: Duration = Duration::from_secs(2);
 
 pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
@@ -1069,10 +1070,6 @@ fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
     (up_to(url, PORT_SEPARATOR).split_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
 }
 
-fn shell_quoted(value: &str) -> String {
-    format!("{SHELL_QUOTE}{}{SHELL_QUOTE}", value.replace(SHELL_QUOTE, SHELL_ESCAPED_QUOTE))
-}
-
 fn git(
     repo_path: &str,
     interactive: bool,
@@ -1093,10 +1090,7 @@ fn git(
         command.env(SSH_AGENT_VARIABLE, socket);
         command.env_remove(GIT_SSH);
         command.env(GIT_SSH_VARIANT, OPENSSH_VARIANT);
-        command.env(
-            GIT_SSH_COMMAND,
-            format!("{SSH_AGENT_COMMAND_PREFIX}{}{SSH_AGENT_COMMAND_SUFFIX}", shell_quoted(socket)),
-        );
+        command.env(GIT_SSH_COMMAND, SSH_BATCH_COMMAND);
     }
     Ok(command)
 }
@@ -1188,9 +1182,36 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
         NO_SUCH_REMOTE,
     ];
     let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
-        return transport_failed();
+        let detail = sanitized_detail(stderr);
+        if detail.is_empty() {
+            return transport_failed();
+        }
+        return Error::Git { operation, detail };
     };
     Error::Git { operation, detail: detail.to_owned() }
+}
+
+fn sanitized_detail(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let lines = text
+        .lines()
+        .map(|line| {
+            line.split_whitespace()
+                .map(|word| {
+                    let clean: String = word.chars().filter(|c| !c.is_control()).collect();
+                    if STDERR_SENSITIVE_MARKERS.iter().any(|marker| clean.contains(marker)) {
+                        STDERR_REDACTED.to_owned()
+                    } else {
+                        clean
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|line| line.chars().any(char::is_alphanumeric))
+        .collect::<Vec<_>>();
+    let start = lines.len().saturating_sub(STDERR_DETAIL_LINES);
+    lines[start..].join("; ").chars().take(STDERR_DETAIL_LIMIT).collect()
 }
 
 fn classify_network_error(error: Error, url: &str) -> Error {
@@ -1205,7 +1226,7 @@ fn classify_network_error(error: Error, url: &str) -> Error {
                 Some(TransportCause::HostKey)
             }
             REPOSITORY_NOT_FOUND => Some(TransportCause::RepositoryNotFound),
-            _ => Some(TransportCause::Protocol),
+            _ => return error,
         },
         Error::RemoteTransport { reason } if *reason == SSH_TRANSPORT_FAILED => {
             Some(TransportCause::Protocol)

@@ -6,8 +6,8 @@ use workspace_runtime::flows;
 use super::edge_router::{arrow_bounds, route_edges, settle, wire_spans};
 use super::flow_edits::moved_position;
 use super::node_canvas::{
-    CanvasInteraction, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene, SceneEdge, Viewport,
-    hit_test, step_target,
+    CanvasInteraction, FLOW_FIT_MAX_SCALE, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene,
+    SceneEdge, Viewport, hit_test, step_target,
 };
 use crate::copy;
 use crate::theme;
@@ -283,7 +283,7 @@ impl FlowCanvasSession {
 
     pub fn fit(&mut self) {
         if let Some(bounds) = self.scene.bounds {
-            self.viewport.fit_scaled(bounds, MINIMAP_FIT_RESERVE_PX);
+            self.viewport.fit_scaled(bounds, MINIMAP_FIT_RESERVE_PX, FLOW_FIT_MAX_SCALE);
         }
     }
 

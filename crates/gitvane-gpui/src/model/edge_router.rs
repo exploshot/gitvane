@@ -6,6 +6,8 @@ use crate::theme;
 
 pub const ROUTE_CLEARANCE_PX: f32 = 14.0;
 pub const CORNER_RADIUS_PX: f32 = 8.0;
+const LANE_STEP_PX: f32 = 7.0;
+const LANE_ATTEMPTS: [f32; 5] = [0.0, 1.0, -1.0, 2.0, -2.0];
 const CORNER_STEPS: usize = 4;
 const BEND_COST_PX: u32 = 48;
 const HEADINGS: usize = 4;
@@ -311,7 +313,67 @@ pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<P
             *slot = Some(simplified(path));
         }
     }
+    separate_lanes(&mut routes);
     routes
+}
+
+#[derive(Clone, Copy)]
+struct Lane {
+    vertical: bool,
+    coordinate: f32,
+    low: f32,
+    high: f32,
+}
+
+impl Lane {
+    fn of(a: Point2, b: Point2) -> Self {
+        if a.0 == b.0 {
+            Self { vertical: true, coordinate: a.0, low: a.1.min(b.1), high: a.1.max(b.1) }
+        } else {
+            Self { vertical: false, coordinate: a.1, low: a.0.min(b.0), high: a.0.max(b.0) }
+        }
+    }
+
+    fn crowds(&self, other: &Lane, coordinate: f32) -> bool {
+        self.vertical == other.vertical
+            && (other.coordinate - coordinate).abs() < LANE_STEP_PX * HALF
+            && self.low < other.high
+            && other.low < self.high
+    }
+}
+
+fn separate_lanes(routes: &mut [Option<Vec<Point2>>]) {
+    let mut taken: Vec<Lane> = Vec::new();
+    for route in routes.iter_mut().flatten() {
+        let last = route.len().saturating_sub(1);
+        for index in 0..last {
+            let (Some(&a), Some(&b)) = (route.get(index), route.get(index + 1)) else {
+                continue;
+            };
+            let lane = Lane::of(a, b);
+            let movable = index > 0 && index + 1 < last;
+            let attempts = if movable { &LANE_ATTEMPTS[..] } else { &LANE_ATTEMPTS[..1] };
+            let shift = attempts.iter().map(|step| step * LANE_STEP_PX).find(|shift| {
+                !taken.iter().any(|other| lane.crowds(other, lane.coordinate + shift))
+            });
+            let Some(shift) = shift else {
+                taken.push(lane);
+                continue;
+            };
+            if shift != 0.0 {
+                for point in [index, index + 1] {
+                    if let Some(vertex) = route.get_mut(point) {
+                        if lane.vertical {
+                            vertex.0 += shift;
+                        } else {
+                            vertex.1 += shift;
+                        }
+                    }
+                }
+            }
+            taken.push(Lane { coordinate: lane.coordinate + shift, ..lane });
+        }
+    }
 }
 
 fn distance(a: Point2, b: Point2) -> f32 {

@@ -2,22 +2,22 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px};
 
 use super::StackHandler;
-use super::banner::{import_banner, upstream_banner};
+use super::banner::{import_banner, restack_banner, upstream_banner};
 use super::common::{entry_section, kind_button, pill, scroll_column, stack_button};
 use super::sections::{branch_section, candidate_section, lines_block, preview_section, titled};
 use super::table::branch_table;
 use crate::atoms::{
-    ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, button, compact_tab,
-    icon_button, meta_text, muted_text, pressable, surface,
+    ButtonKind, IconName, action_click, button, compact_tab, meta_text, muted_text, pressable,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
-    STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID, STACK_MORE_ID,
+    STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID,
     STACK_NO_SELECTION_SELECTOR, STACK_PREVIEW_ID, STACK_PREVIEW_SUBMISSION_ID,
-    STACK_PROVENANCE_SELECTOR, STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
-    STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
-    STACK_SUMMARY_SELECTOR, STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR,
+    STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_SUBMISSION_ACTIONS_SELECTOR,
+    STACK_SUBMISSION_GRID_SELECTOR, STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID,
+    STACK_SUBTITLE_SELECTOR, STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR,
     stack_import_review_action_id, stack_import_review_id, stack_mode_id, stack_rejected_action_id,
     stack_rejected_id,
 };
@@ -47,75 +47,67 @@ fn mode_tabs(tabs: &[StackModeTab], on_action: &StackHandler) -> Div {
     }))
 }
 
-fn title_block(title: &StackTitle, on_action: &StackHandler) -> Div {
+fn toolbar(title: &StackTitle, sections: &StackSections, on_action: &StackHandler) -> Div {
     div()
         .debug_selector(|| STACK_TITLE_SELECTOR.to_owned())
         .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .min_w_0()
-                .text_lg()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .line_clamp(theme::STACK_TITLE_MAX_LINES)
-                .child(title.name.clone()),
-        )
+        .flex_wrap()
+        .items_start()
+        .justify_between()
+        .gap_3()
         .child(
             div()
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
                 .child(
                     div()
-                        .debug_selector(|| STACK_PROVENANCE_SELECTOR.to_owned())
-                        .child(pill(&title.provenance)),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .line_clamp(theme::STACK_TITLE_MAX_LINES)
+                                .child(title.name.clone()),
+                        )
+                        .child(text_action(
+                            STACK_RENAME_ID,
+                            copy::STACK_ACTION_RENAME,
+                            true,
+                            action_click(on_action, StackAction::OpenRename),
+                        )),
                 )
-                .child(pill(&title.shape))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .debug_selector(|| STACK_PROVENANCE_SELECTOR.to_owned())
+                                .child(pill(&title.provenance)),
+                        )
+                        .child(pill(&title.shape))
+                        .child(
+                            div()
+                                .debug_selector(|| STACK_SUBTITLE_SELECTOR.to_owned())
+                                .child(muted_text(title.subtitle.clone())),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| STACK_UPDATED_SELECTOR.to_owned())
+                                .child(meta_text(title.updated.clone())),
+                        ),
+                )
                 .child(mode_tabs(&title.modes, on_action)),
         )
-        .child(
-            div()
-                .debug_selector(|| STACK_SUBTITLE_SELECTOR.to_owned())
-                .child(muted_text(title.subtitle.clone())),
-        )
-}
-
-fn status_strip(title: &StackTitle, sections: &StackSections, on_action: &StackHandler) -> Div {
-    surface(SurfaceVariant::Standard)
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .child(
-            div()
-                .debug_selector(|| STACK_SUMMARY_SELECTOR.to_owned())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_1()
-                .children(title.summary.iter().map(pill)),
-        )
-        .child(
-            div()
-                .debug_selector(|| STACK_UPDATED_SELECTOR.to_owned())
-                .child(muted_text(title.updated.clone())),
-        )
-        .child(div().flex_1())
         .child(restack_actions(sections, on_action))
-        .children(sections.recovery.is_some().then(|| {
-            icon_button(
-                STACK_MORE_ID,
-                IconName::Ellipsis,
-                copy::STACK_MORE_ACTIONS,
-                IconButtonKind::Toggle { pressed: sections.show_recoveries },
-                action_click(on_action, StackAction::ToggleRecoveries),
-            )
-        }))
 }
 
 fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
@@ -133,7 +125,7 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
                 .items_center()
                 .gap_2()
                 .child(kind_button(
-                    primary_kind(empty.can_import),
+                    ButtonKind::Primary,
                     STACK_CREATE_ID,
                     copy::STACK_ACTION_CREATE,
                     true,
@@ -151,10 +143,6 @@ fn empty_hero(empty: &StackEmpty, on_action: &StackHandler) -> Div {
         .child(meta_text(copy::stack_empty_import_sources()))
 }
 
-fn primary_kind(primary: bool) -> ButtonKind {
-    if primary { ButtonKind::Primary } else { ButtonKind::Secondary }
-}
-
 fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
     div()
         .flex()
@@ -162,13 +150,7 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
         .items_center()
         .gap_2()
         .children(sections.can_preview.then_some(PREVIEW_ACTIONS).into_iter().flatten().map(
-            |(id, label, action)| {
-                let primary = matches!(action, StackAction::Preview)
-                    && sections.restack_needed
-                    && !sections.can_apply
-                    && !sections.can_submit;
-                kind_button(primary_kind(primary), id, label, true, action_click(on_action, action))
-            },
+            |(id, label, action)| stack_button(id, label, true, action_click(on_action, action)),
         ))
         .children(sections.can_submit.then(|| {
             kind_button(
@@ -216,8 +198,8 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
             )
             .flex_1()
         }))
-        .children(sections.title.as_ref().map(|title| title_block(title, on_action)))
-        .children(sections.title.as_ref().map(|title| status_strip(title, sections, on_action)))
+        .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
+        .children(restack_banner(sections, on_action))
         .children(sections.upstream.as_ref().map(|notice| upstream_banner(notice, on_action)))
         .children(
             table

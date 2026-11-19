@@ -1,19 +1,20 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, Stateful, div, px, rgb};
+use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use super::StackHandler;
 use super::common::{entry_rows, stack_button};
 use crate::atoms::{
-    IconName, IconSize, SurfaceVariant, action_click, caps_title, count_badge, icon_sized,
-    muted_text, surface, text_action,
+    BadgeTone, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click, caps_title,
+    count_badge, icon_button, icon_sized, muted_text, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_CREATE_ID, STACK_IMPORT_ID, STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR,
-    STACK_RECOVERY_SELECTOR, STACK_RECOVERY_TOGGLE_ID, stack_recovery_action_id, stack_recovery_id,
+    STACK_RECOVERY_SELECTOR, STACK_RECOVERY_TOGGLE_ID, STACK_REFRESH_ID, stack_recovery_action_id,
+    stack_recovery_id, stack_row_id,
 };
-use crate::model::{StackAction, StackSections};
-use crate::molecules::stack_card;
+use crate::model::{StackAction, StackCard, StackSections};
+use crate::molecules::{RailRowView, flow_rail_row};
 use crate::theme;
 
 fn rail_buttons(sections: &StackSections, on_action: &StackHandler) -> Div {
@@ -49,7 +50,6 @@ fn recovery_banner(line: &str, shown: bool, on_action: &StackHandler) -> Div {
         .items_start()
         .gap_2()
         .p_2()
-        .bg(palette.running_bg.rgba())
         .child(icon_sized(IconName::Clock, IconSize::Row, palette.warning))
         .child(
             div()
@@ -75,7 +75,6 @@ fn rail_list(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div
         .id(STACK_RAIL_COLUMN_ID)
         .flex()
         .flex_col()
-        .gap_2()
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -84,8 +83,23 @@ fn rail_list(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div
                 .stacks
                 .iter()
                 .enumerate()
-                .map(|(index, card)| stack_card(index, card, on_action)),
+                .map(|(index, card)| stack_row(index, card, on_action)),
         )
+}
+
+fn stack_row(index: usize, card: &StackCard, on_action: &StackHandler) -> Stateful<Div> {
+    let tone = card.status.as_ref().map_or(BadgeTone::Neutral, |status| status.tone);
+    flow_rail_row(
+        RailRowView {
+            selector: stack_row_id(index).into(),
+            label: SharedString::from(card.name.clone()),
+            meta: card.status.as_ref().map(|status| SharedString::from(status.label.clone())),
+            detail: Some(SharedString::from(card.detail.clone())),
+            selected: card.selected,
+        },
+        icon_sized(IconName::Layers, IconSize::Row, tone.color()),
+        action_click(on_action, card.action),
+    )
 }
 
 pub fn stack_rail(sections: &StackSections, on_action: &StackHandler) -> Div {
@@ -105,9 +119,17 @@ pub fn stack_rail(sections: &StackSections, on_action: &StackHandler) -> Div {
             div()
                 .flex()
                 .items_center()
-                .justify_between()
+                .gap_2()
                 .child(caps_title(copy::STACK_RAIL_TITLE))
-                .child(count_badge(sections.stacks.len().to_string())),
+                .child(div().flex_1())
+                .child(count_badge(sections.stacks.len().to_string()))
+                .child(icon_button(
+                    STACK_REFRESH_ID,
+                    IconName::RefreshCw,
+                    copy::STACK_REFRESH,
+                    IconButtonKind::Compact { enabled: true },
+                    action_click(on_action, StackAction::Refresh),
+                )),
         )
         .children(
             sections

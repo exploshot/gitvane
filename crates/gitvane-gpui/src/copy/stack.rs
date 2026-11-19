@@ -30,7 +30,6 @@ pub const STACK_RECOVERY_HIDE: &str = "Hide";
 pub const STACK_RECOVERY_UNFINISHED: &str = "Unfinished";
 pub const STACK_RECOVERY_NEEDED: &str = "Needs recovery";
 pub const STACK_ACTION_OPEN: &str = "Open";
-pub const STACK_MORE_ACTIONS: &str = "Show unfinished stack operations";
 pub const STACK_RECOVERY_STACK_MISSING: &str = "A stack that no longer exists";
 pub const STACK_JOIN_READY: &str = "Join ready";
 pub const STACK_SHOW_BRANCHES: &str = "Show branches";
@@ -39,7 +38,6 @@ pub const STACK_LANE_EXPAND: &str = "Expand";
 pub const STACK_LANE_COLLAPSE: &str = "Collapse";
 pub const STACK_OPERATIONS_AND_RESTORE: &str = "Operations and restore points";
 pub const STACK_RESTORE_POINTS_TITLE: &str = "Restore points";
-pub const STACK_LEGEND: &str = "Branch state is measured against the recorded parent and tip.";
 pub const STACK_PREVIEW_TITLE: &str = "Restack preview";
 
 pub const STACK_ACTION_PREVIEW: &str = "Preview restack";
@@ -99,7 +97,13 @@ pub const STACK_ACTION_ADOPT_TIP: &str = "Adopt tip";
 pub const STACK_ACTION_OPEN_DIFF: &str = "Diff";
 pub const STACK_ACTION_OPEN_PR: &str = "Open PR";
 pub const STACK_ACTION_COPY_NAME: &str = "Copy name";
-pub const STACK_NO_PR: &str = "No PR";
+pub const STACK_NO_PR: &str = "No pull request";
+pub const STACK_NO_PULL_REQUEST_YET: &str = "No pull request yet";
+pub const STACK_CI_NONE: &str = "No checks";
+pub const STACK_YOU_ARE_HERE: &str = "You are here";
+pub const STACK_MERGE_ORDER_TITLE: &str = "Merge order";
+pub const STACK_ORDER_SELECTED: &str = "Selected";
+pub const STACK_BEHIND_DETAIL: &str = "Restack to rebase them. A restore point is saved first.";
 pub const STACK_PR_UNAVAILABLE: &str = "PR unavailable";
 pub const STACK_ACTION_RENAME: &str = "Rename stack";
 pub const STACK_ACTION_CREATE: &str = "Create stack";
@@ -148,7 +152,6 @@ pub const STACK_VERDICT_NEEDS_RESOLUTION: &str = "Needs resolution";
 pub const STACK_VERDICT_JOIN_DIVERGED: &str = "Join tree diverged";
 pub const STACK_VERDICT_BLOCKED: &str = "Blocked by upstream conflict";
 
-pub const STACK_CI_PASSED: &str = "CI passed";
 pub const STACK_PR_OPEN: &str = "PR open";
 pub const STACK_PR_MERGED: &str = "PR merged";
 pub const STACK_PR_CLOSED: &str = "PR closed";
@@ -290,10 +293,6 @@ pub fn stack_recovery_count(count: usize) -> String {
     }
 }
 
-pub fn stack_restack_completed(count: usize) -> String {
-    format!("Restack \u{2713}{STACK_DETAIL_SEPARATOR}{}", stack_branch_count(count))
-}
-
 pub fn stack_folded(count: usize) -> String {
     format!("+{count} folded")
 }
@@ -317,8 +316,18 @@ pub fn stack_upstream_owner(name: &str) -> String {
     format!("Stack {name}")
 }
 
-pub fn stack_trunk_card(trunk: &str) -> String {
-    format!("trunk {trunk}")
+pub fn stack_layers_on(count: usize, trunk: &str) -> String {
+    match count {
+        1 => format!("1 layer on {trunk}"),
+        _ => format!("{count} layers on {trunk}"),
+    }
+}
+
+pub fn stack_behind(count: usize) -> String {
+    match count {
+        1 => "1 layer is behind its parent".to_owned(),
+        _ => format!("{count} layers are behind their parent"),
+    }
 }
 
 pub fn stack_provenance_discovered(provider: &str) -> String {
@@ -333,37 +342,24 @@ pub fn stack_built_on(trunk: &str, count: usize, fork: Option<&str>) -> String {
     }
 }
 
-pub fn stack_in_sync_count(count: usize) -> String {
-    format!("{count} in sync")
-}
-
-pub fn stack_restack_count(count: usize) -> String {
-    format!("{count} need restack")
-}
-
-pub fn stack_drifted_count(count: usize) -> String {
-    format!("{count} drifted")
-}
-
 pub fn stack_updated(relative: &str) -> String {
     format!("Updated {relative}")
 }
 
-pub fn stack_parent_base(parent: &str, fork: &str) -> String {
-    format!("{parent}{STACK_DETAIL_SEPARATOR}{fork}")
+pub fn stack_pull_request_chip(number: u64, state: &str) -> String {
+    format!("#{number}{STACK_DETAIL_SEPARATOR}{state}")
 }
 
-pub fn stack_pull_request_chip(number: u64, state: &str, ci_passed: bool) -> String {
-    let chip = format!("#{number}{STACK_DETAIL_SEPARATOR}{state}");
-    if ci_passed { format!("{chip}{STACK_DETAIL_SEPARATOR}{STACK_CI_PASSED}") } else { chip }
+pub fn stack_pull_request_line(number: u64) -> String {
+    format!("Pull request #{number}")
 }
 
 pub fn stack_ahead_behind_compact(ahead: u32, behind: u32) -> String {
     format!("+{ahead} / \u{2212}{behind}")
 }
 
-pub fn stack_walk(position: usize, total: usize) -> String {
-    format!("{position} of {total} in tree walk")
+pub fn stack_layer_position(position: usize, total: usize) -> String {
+    format!("Layer {position} of {total}")
 }
 
 pub fn stack_operation_chip(kind: &str, state: &str) -> String {
@@ -460,8 +456,10 @@ pub const STACK_COLUMN_LANE: &str = "Graph";
 pub const STACK_COLUMN_NUMBER: &str = "#";
 pub const STACK_COLUMN_BRANCH: &str = "Branch";
 pub const STACK_COLUMN_STATE: &str = "State";
-pub const STACK_COLUMN_PARENT_BASE: &str = "Parent / PR base";
-pub const STACK_COLUMN_PILLS: &str = "PR / CI / review";
+pub const STACK_COLUMN_LAYER: &str = "Layer";
+pub const STACK_COLUMN_PULL_REQUEST: &str = "Pull request";
+pub const STACK_COLUMN_CI: &str = "CI";
+pub const STACK_COLUMN_SYNC: &str = "Sync";
 pub const STACK_DETAILS_TITLE: &str = "Branch details";
 pub const STACK_FIELD_STATE: &str = "State";
 pub const STACK_FIELD_PARENT: &str = "Parent";
@@ -469,7 +467,6 @@ pub const STACK_FIELD_FORK_POINT: &str = "Fork point";
 pub const STACK_FIELD_TIP: &str = "Tip";
 pub const STACK_FIELD_CHILDREN: &str = "Children";
 pub const STACK_FIELD_DESCENDANTS: &str = "Descendants";
-pub const STACK_FIELD_PULL_REQUEST: &str = "PR";
 pub const STACK_FIELD_BASE: &str = "PR base";
 pub const STACK_FIELD_AHEAD_BEHIND: &str = "Ahead / behind";
 pub const STACK_ACTION_RESTACK_SUBTREE: &str = "Restack subtree";

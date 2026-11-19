@@ -1631,7 +1631,6 @@ pub const STACK_RAIL_SELECTOR: &str = "stack-rail";
 pub const STACK_TITLE_SELECTOR: &str = "stack-title";
 pub const STACK_PROVENANCE_SELECTOR: &str = "stack-provenance";
 pub const STACK_SUBTITLE_SELECTOR: &str = "stack-subtitle";
-pub const STACK_SUMMARY_SELECTOR: &str = "stack-summary";
 pub const STACK_UPDATED_SELECTOR: &str = "stack-updated";
 pub const STACK_TABLE_SELECTOR: &str = "stack-table";
 pub const STACK_INSPECTOR_SELECTOR: &str = "stack-inspector";
@@ -1647,12 +1646,14 @@ pub const STACK_CENTRE_SELECTOR: &str = "stack-centre";
 pub const STACK_NO_SELECTION_SELECTOR: &str = "stack-no-selection";
 pub const STACK_RECOVERY_SELECTOR: &str = "stack-recovery";
 pub const STACK_RECOVERY_TOGGLE_ID: &str = "stack-recovery-toggle";
-pub const STACK_MORE_ID: &str = "stack-more";
 pub const STACK_JOIN_GATE_SELECTOR: &str = "stack-join-gate";
 const STACK_MODE_PREFIX: &str = "stack-mode-";
 const STACK_TABLE_ROW_PREFIX: &str = "stack-table-row-";
-const STACK_CARD_PREFIX: &str = "stack-card-";
 const STACK_INSPECTOR_FIELD_PREFIX: &str = "stack-inspector-field-";
+const STACK_ORDER_ROW_PREFIX: &str = "stack-order-row-";
+pub fn stack_order_row_id(index: usize) -> String {
+    format!("{STACK_ORDER_ROW_PREFIX}{index}")
+}
 pub fn stack_mode_id(index: usize) -> String {
     format!("{STACK_MODE_PREFIX}{index}")
 }
@@ -1662,9 +1663,6 @@ pub fn stack_table_row_id(index: usize) -> String {
 pub fn stack_table_cell_id(index: usize, column: &str) -> String {
     format!("{STACK_TABLE_ROW_PREFIX}{index}-{column}")
 }
-pub fn stack_card_part_id(index: usize, part: &str) -> String {
-    format!("{STACK_CARD_PREFIX}{index}-{part}")
-}
 pub fn stack_inspector_field_id(slug: &str) -> String {
     format!("{STACK_INSPECTOR_FIELD_PREFIX}{slug}")
 }
@@ -1673,6 +1671,10 @@ pub const STACK_TRUNK_SELECT_ID: &str = "stack-trunk-select";
 pub const STACK_INITIAL_SELECT_ID: &str = "stack-initial-select";
 pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
+pub const STACK_RESTACK_ID: &str = "stack-restack";
+pub const STACK_INSPECTOR_CHECKOUT_ID: &str = "stack-inspector-checkout";
+pub const STACK_INSPECTOR_OPEN_PR_ID: &str = "stack-inspector-open-pr";
+pub const STACK_RESTACK_BANNER_SELECTOR: &str = "stack-restack-banner";
 pub const STACK_APPLY_ID: &str = "stack-apply";
 pub const STACK_PREVIEW_SUBMISSION_ID: &str = "stack-preview-submission";
 pub const STACK_CHECK_UPSTREAM_ID: &str = "stack-check-upstream";

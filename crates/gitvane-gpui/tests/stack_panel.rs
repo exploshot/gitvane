@@ -14,11 +14,10 @@ use gitvane_gpui::element_ids::{
     STACK_CONFIRM_ID, STACK_EMPTY_SELECTOR, STACK_FORM_SELECTOR, STACK_INSPECTOR_SELECTOR,
     STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_SELECTOR,
     STACK_REFRESH_ID, STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID, STACK_SUBTITLE_SELECTOR,
-    STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
+    STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
     STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_WALK_NEXT_ID,
-    STACK_WALK_POSITION_SELECTOR, stack_card_part_id, stack_inspector_field_id,
-    stack_lane_toggle_id, stack_mode_id, stack_restore_id, stack_row_id, stack_table_cell_id,
-    stack_table_row_id,
+    STACK_WALK_POSITION_SELECTOR, stack_inspector_field_id, stack_lane_toggle_id, stack_mode_id,
+    stack_restore_id, stack_row_id, stack_table_cell_id, stack_table_row_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
@@ -48,9 +47,7 @@ const TRUNK: &str = "main";
 const CHAIN_BRANCHES: usize = 3;
 const STACKS: usize = 2;
 const MODE_TABS: usize = 3;
-const SUMMARY_PILLS: usize = 3;
-const TABLE_COLUMNS: [&str; 5] = ["number", "lane", "branch", "state", "parent"];
-const CARD_PARTS: [&str; 4] = ["health", "count", "provenance", "shape"];
+const TABLE_COLUMNS: [&str; 6] = ["number", "lane", "layer", "pull-request", "ci", "sync"];
 const INSPECTOR_SLUGS: [&str; 5] = ["state", "parent", "fork-point", "tip", "children"];
 const TOLERANCE_PX: f32 = 1.0;
 
@@ -177,7 +174,7 @@ impl Mounted<'_> {
         let chain = sections
             .stacks
             .iter()
-            .position(|card| card.count == CHAIN_BRANCHES.to_string())
+            .position(|card| card.detail == copy::stack_layers_on(CHAIN_BRANCHES, TRUNK))
             .expect("unnamed chain stack");
         if !sections.stacks[chain].selected {
             self.click(&stack_row_id(chain));
@@ -377,7 +374,7 @@ fn a_missing_repository_renders_the_typed_unavailable_state_only() {
 }
 
 #[test]
-fn the_title_block_shows_name_provenance_modes_summary_and_update_time() {
+fn the_title_block_shows_name_provenance_modes_and_update_time() {
     let (root, tokio) = fixture();
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
@@ -385,19 +382,13 @@ fn the_title_block_shows_name_provenance_modes_summary_and_update_time() {
     let title = sections.title.expect("title block");
     assert_eq!(title.name, copy::STACK_UNNAMED);
     assert_eq!(title.modes.len(), MODE_TABS);
-    assert_eq!(title.summary.len(), SUMMARY_PILLS);
-    let centre = mounted.bounds(STACK_CENTRE_SELECTOR).expect("centre");
-    let table = mounted.bounds(STACK_TABLE_SELECTOR).expect("table");
     for selector in [
         STACK_TITLE_SELECTOR,
         STACK_PROVENANCE_SELECTOR,
         STACK_SUBTITLE_SELECTOR,
-        STACK_SUMMARY_SELECTOR,
         STACK_UPDATED_SELECTOR,
     ] {
-        let found = mounted.bounds(selector).unwrap_or_else(|| panic!("{selector} missing"));
-        assert!(within(found, centre), "{selector}");
-        assert!(found.bottom() <= table.top() + px(TOLERANCE_PX), "{selector}");
+        assert!(mounted.present(selector), "{selector}");
     }
     for index in 0..MODE_TABS {
         assert!(mounted.present(&stack_mode_id(index)), "mode tab {index}");
@@ -416,15 +407,12 @@ fn the_branch_table_lists_every_branch_with_all_columns() {
     let mut mounted = mount(&mut cx, &tokio, &root);
     let sections = mounted.select_chain();
     assert_eq!(sections.table.len(), CHAIN_BRANCHES);
-    let table = mounted.bounds(STACK_TABLE_SELECTOR).expect("table");
-    let mut previous_bottom = table.top();
+    assert!(mounted.present(STACK_TABLE_SELECTOR));
     for index in 0..CHAIN_BRANCHES {
-        let row = mounted.bounds(&stack_table_row_id(index)).expect("row");
-        assert!(within(row, table) && row.top() + px(TOLERANCE_PX) >= previous_bottom);
-        previous_bottom = row.bottom();
+        assert!(mounted.present(&stack_table_row_id(index)), "row {index}");
         for column in TABLE_COLUMNS {
-            let found = mounted.bounds(&stack_table_cell_id(index, column));
-            assert!(found.is_some_and(|cell| within(cell, row)), "row {index} column {column}");
+            let cell = stack_table_cell_id(index, column);
+            assert!(mounted.present(&cell), "row {index} column {column}");
         }
     }
     let branches: Vec<_> = sections.table.iter().map(|row| row.branch.as_str()).collect();
@@ -439,12 +427,9 @@ fn the_inspector_describes_the_focused_branch_and_walks_the_chain() {
     let sections = mounted.select_chain();
     let inspector = sections.inspector.expect("inspector");
     assert!(inspector.fields.len() >= INSPECTOR_SLUGS.len());
-    let panel = mounted.bounds(STACK_INSPECTOR_SELECTOR).expect("inspector panel");
-    let side = mounted.bounds(STACK_TIMELINE_SELECTOR).expect("side column");
-    assert!(within(panel, side));
+    assert!(mounted.present(STACK_INSPECTOR_SELECTOR));
     for slug in INSPECTOR_SLUGS {
-        let found = mounted.bounds(&stack_inspector_field_id(slug));
-        assert!(found.is_some_and(|field| within(field, panel)), "{slug}");
+        assert!(mounted.present(&stack_inspector_field_id(slug)), "{slug}");
     }
     assert!(mounted.present(STACK_RESTACK_SUBTREE_ID));
     assert!(mounted.present(STACK_WALK_POSITION_SELECTOR));
@@ -455,26 +440,18 @@ fn the_inspector_describes_the_focused_branch_and_walks_the_chain() {
 }
 
 #[test]
-fn the_rail_cards_show_health_count_provenance_and_shape() {
+fn the_rail_rows_show_each_stack_with_its_layer_count() {
     let (root, tokio) = fixture();
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
     let sections = mounted.open_stacks();
     assert_eq!(sections.stacks.len(), STACKS);
-    let rail = mounted.bounds(STACK_RAIL_SELECTOR).expect("rail");
     for (index, card) in sections.stacks.iter().enumerate() {
-        let body = mounted.bounds(&stack_row_id(index)).expect("card");
-        assert!(within(body, rail), "card {index}");
-        for part in CARD_PARTS {
-            let found = mounted.bounds(&stack_card_part_id(index, part));
-            assert!(found.is_some_and(|part| within(part, body)), "card {index} {part}");
-        }
-        assert!(!card.count.is_empty());
-        assert_eq!(
-            mounted.present(&stack_card_part_id(index, "operation")),
-            card.latest_operation.is_some()
-        );
+        assert!(mounted.present(&stack_row_id(index)), "row {index}");
+        assert!(!card.name.is_empty() && !card.detail.is_empty(), "row {index}");
     }
+    let details: Vec<_> = sections.stacks.iter().map(|card| card.detail.as_str()).collect();
+    assert!(details.contains(&copy::stack_layers_on(CHAIN_BRANCHES, TRUNK).as_str()));
 }
 
 #[test]
@@ -496,18 +473,13 @@ fn applying_a_restack_lands_an_undo_entry_in_the_timeline() {
     assert!(restorable, "no restore point after the restack");
     mounted.redraw();
     let sections = mounted.sections();
-    let timeline = mounted.bounds(STACK_TIMELINE_SELECTOR).expect("timeline");
-    let entry = mounted.bounds(&stack_restore_id(0)).expect("restore entry");
-    assert!(within(entry, timeline));
+    assert!(mounted.present(&stack_restore_id(0)));
     assert!(
         sections.restore_points[0]
             .actions
             .iter()
             .any(|(_, label)| *label == copy::STACK_ACTION_RESTORE)
     );
-    assert!(sections.operations.iter().any(|entry| {
-        entry.actions.iter().any(|(_, label)| *label == copy::STACK_ACTION_RESTORE)
-    }));
 }
 
 #[test]

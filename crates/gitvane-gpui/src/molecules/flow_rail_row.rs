@@ -8,6 +8,7 @@ pub struct RailRowView {
     pub selector: SharedString,
     pub label: SharedString,
     pub meta: Option<SharedString>,
+    pub detail: Option<SharedString>,
     pub selected: bool,
 }
 
@@ -23,7 +24,8 @@ pub fn flow_rail_row(
         .flex()
         .items_center()
         .gap(px(theme::REF_ROW_GAP_PX))
-        .h(px(theme::REF_ROW_HEIGHT_PX))
+        .min_h(px(theme::REF_ROW_HEIGHT_PX))
+        .when(view.detail.is_some(), |row| row.py_1())
         .mx(px(theme::REF_ROW_INSET_PX))
         .px(px(theme::REF_ROW_PADDING_X_PX))
         .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
@@ -31,7 +33,21 @@ pub fn flow_rail_row(
         .text_color(rgb(palette.text))
         .when(view.selected, |row| row.bg(palette.accent_bg.rgba()))
         .child(div().flex_none().child(leading))
-        .child(div().flex_1().min_w_0().truncate().child(view.label))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(view.label))
+                .children(view.detail.map(|detail| {
+                    div()
+                        .truncate()
+                        .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
+                        .text_color(rgb(palette.text_muted))
+                        .child(detail)
+                })),
+        )
         .children(view.meta.map(|meta| {
             div()
                 .flex_none()

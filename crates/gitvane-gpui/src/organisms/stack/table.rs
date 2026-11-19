@@ -1,18 +1,18 @@
 use gpui::prelude::*;
-use gpui::{Div, div, px};
+use gpui::{Div, FontWeight, SharedString, div, px};
 
 use super::StackHandler;
-use super::common::pill;
+use super::common::{pill, status_word};
 use crate::atoms::{
-    IconButtonKind, IconName, action_click, icon_button, lane_canvas, meta_text, muted_text,
-    pressable,
+    BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button, lane_canvas, meta_text,
+    muted_text, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_table_cell_id,
     stack_table_row_id,
 };
-use crate::model::{StackTableRow, StackTrunkRow};
+use crate::model::{StackFold, StackTableRow, StackTrunkRow};
 use crate::molecules::grow_cell;
 use crate::theme;
 
@@ -39,12 +39,54 @@ fn table_header() -> Div {
         .px_2()
         .child(cell(theme::STACK_NUMBER_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_NUMBER)))
         .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(muted_text(copy::STACK_COLUMN_LANE)))
-        .child(grow_cell().child(muted_text(copy::STACK_COLUMN_BRANCH)))
-        .child(cell(theme::STACK_STATE_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_STATE)))
+        .child(grow_cell().child(muted_text(copy::STACK_COLUMN_LAYER)))
         .child(
-            cell(theme::STACK_PARENT_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_PARENT_BASE)),
+            cell(theme::STACK_PULL_REQUEST_COLUMN_PX)
+                .child(muted_text(copy::STACK_COLUMN_PULL_REQUEST)),
         )
-        .child(cell(theme::STACK_PILLS_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_PILLS)))
+        .child(cell(theme::STACK_CI_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_CI)))
+        .child(cell(theme::STACK_SYNC_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_SYNC)))
+}
+
+fn fold_toggle(index: usize, fold: &StackFold, on_action: &StackHandler) -> impl IntoElement {
+    let (glyph, label) = match fold.collapsed {
+        true => (IconName::ChevronRight, copy::STACK_LANE_EXPAND),
+        false => (IconName::ChevronDown, copy::STACK_LANE_COLLAPSE),
+    };
+    let toggle = action_click(on_action, fold.toggle);
+    icon_button(
+        stack_lane_toggle_id(index),
+        glyph,
+        label,
+        IconButtonKind::Compact { enabled: true },
+        move |event, window, cx| {
+            cx.stop_propagation();
+            toggle(event, window, cx);
+        },
+    )
+}
+
+fn layer_cell(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div {
+    grow_cell()
+        .flex()
+        .items_center()
+        .gap_2()
+        .children(row.fold.as_ref().map(|fold| fold_toggle(index, fold, on_action)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(SharedString::from(row.title.clone())),
+        )
+        .child(meta_text(row.branch.clone()).min_w_0().truncate())
+        .children(row.here.then(|| badge(copy::STACK_YOU_ARE_HERE, BadgeTone::Accent)))
+        .children(
+            row.fold
+                .as_ref()
+                .filter(|fold| fold.collapsed)
+                .map(|fold| meta_text(fold.hidden.clone())),
+        )
 }
 
 fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div {
@@ -63,50 +105,13 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
             index,
             None,
         )))
+        .child(marked("layer", layer_cell(index, row, on_action)))
         .child(
-            marked("branch", grow_cell())
-                .flex()
-                .items_center()
-                .gap_1()
-                .children(row.fold.as_ref().map(|fold| {
-                    let (glyph, label) = match fold.collapsed {
-                        true => (IconName::ChevronRight, copy::STACK_LANE_EXPAND),
-                        false => (IconName::ChevronDown, copy::STACK_LANE_COLLAPSE),
-                    };
-                    icon_button(
-                        stack_lane_toggle_id(index),
-                        glyph,
-                        label,
-                        IconButtonKind::Compact { enabled: true },
-                        {
-                            let toggle = action_click(on_action, fold.toggle);
-                            move |event, window, cx| {
-                                cx.stop_propagation();
-                                toggle(event, window, cx);
-                            }
-                        },
-                    )
-                }))
-                .child(div().min_w_0().truncate().child(row.branch.clone()))
-                .children(
-                    row.fold
-                        .as_ref()
-                        .filter(|fold| fold.collapsed)
-                        .map(|fold| meta_text(fold.hidden.clone())),
-                ),
+            marked("pull-request", cell(theme::STACK_PULL_REQUEST_COLUMN_PX))
+                .child(pill(&row.pull_request)),
         )
-        .child(marked("state", cell(theme::STACK_STATE_COLUMN_PX)).child(pill(&row.state)))
-        .child(
-            marked("parent", cell(theme::STACK_PARENT_COLUMN_PX))
-                .child(muted_text(row.parent_base.clone())),
-        )
-        .child(
-            marked("pills", cell(theme::STACK_PILLS_COLUMN_PX))
-                .flex()
-                .items_center()
-                .gap_1()
-                .children(row.pills.iter().map(pill)),
-        );
+        .child(marked("ci", cell(theme::STACK_CI_COLUMN_PX)).child(status_word(&row.ci)))
+        .child(marked("sync", cell(theme::STACK_SYNC_COLUMN_PX)).child(status_word(&row.sync)));
     let selector = stack_table_row_id(index);
     div().debug_selector(move || selector).child(pressable(
         body,
@@ -126,7 +131,7 @@ fn trunk_row(trunk: &StackTrunkRow, index: usize) -> Div {
             index,
             None,
         )))
-        .child(grow_cell().child(trunk.branch.clone()))
+        .child(grow_cell().child(meta_text(trunk.branch.clone())))
 }
 
 pub fn branch_table(
@@ -144,7 +149,6 @@ pub fn branch_table(
             .flex_col()
             .child(table_header())
             .children(rows.iter().enumerate().map(|(index, row)| table_row(index, row, on_action)))
-            .children(trunk.map(|trunk| trunk_row(trunk, rows.len())))
-            .child(div().px_2().pt_2().child(meta_text(copy::STACK_LEGEND))),
+            .children(trunk.map(|trunk| trunk_row(trunk, rows.len()))),
     )
 }

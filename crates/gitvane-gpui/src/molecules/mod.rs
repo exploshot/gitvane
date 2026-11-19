@@ -69,7 +69,6 @@ mod settings_row_frame;
 mod shortcut_editor;
 mod sidebar_header;
 mod split_button;
-mod stack_card;
 mod stack_grid;
 mod stat_bar;
 mod stat_tile;
@@ -180,7 +179,6 @@ pub use settings_row_frame::{
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::{HeaderButton, SidebarHeader, sidebar_header, sidebar_rail};
 pub use split_button::{ghost_split, split_button};
-pub use stack_card::stack_card;
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::stat_summary;
 pub use stat_tile::{stat_panel, stat_pending_panel, stat_tile};

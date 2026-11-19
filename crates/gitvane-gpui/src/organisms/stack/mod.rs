@@ -15,13 +15,12 @@ use self::rail::stack_rail;
 use self::side::side_body;
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, muted_text, section_title, split_gutter,
-    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_CONFIRMATION, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID,
-    STACK_INITIAL_SELECT_ID, STACK_PANEL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID,
-    STACK_TRUNK_SELECT_ID, STACK_UNAVAILABLE_SELECTOR,
+    STACK_INITIAL_SELECT_ID, STACK_PANEL_SELECTOR, STACK_TRUNK_SELECT_ID,
+    STACK_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{
     ManagementConfirmation, SplitLayout, StackAction, StackBody, StackField, StackFormKind,
@@ -143,7 +142,6 @@ fn stack_form(view: StackFormView, on_action: &StackHandler) -> Div {
 pub fn stack_panel(
     body: &StackBody,
     form: Option<StackFormView>,
-    can_rename: bool,
     confirmation: Option<ManagementConfirmation>,
     side: StackSide<'_>,
     on_action: &StackHandler,
@@ -159,33 +157,6 @@ pub fn stack_panel(
         .py_2()
         .border_b_1()
         .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(section_title(copy::STACK_TOGGLE))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .children(can_rename.then(|| {
-                            text_action(
-                                STACK_RENAME_ID,
-                                copy::STACK_ACTION_RENAME,
-                                true,
-                                action_click(on_action, StackAction::OpenRename),
-                            )
-                        }))
-                        .child(text_action(
-                            STACK_REFRESH_ID,
-                            copy::STACK_REFRESH,
-                            true,
-                            action_click(on_action, StackAction::Refresh),
-                        )),
-                ),
-        )
         .children(form.map(|view| stack_form(view, on_action)))
         .children(confirmation.map(|text| {
             discard_confirmation(

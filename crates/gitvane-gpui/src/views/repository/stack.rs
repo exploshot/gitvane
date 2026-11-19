@@ -555,7 +555,6 @@ impl RepositoryView {
         stack_panel(
             &self.stack.body(epoch_seconds(SystemTime::now())),
             form,
-            self.stack.can_rename(),
             self.stack.confirmation(),
             self.stack_side(cx),
             &self.stack_handler(cx),

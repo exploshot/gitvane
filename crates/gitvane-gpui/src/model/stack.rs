@@ -21,6 +21,9 @@ use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::provider_card::{
+    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES,
+};
 use crate::model::stack_operation::{
     AgentLane, AgentTrack, agent_entries, pause_detail, pause_entries, selected_pause, step_entries,
 };
@@ -28,7 +31,6 @@ use crate::model::times::relative_long;
 use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
 const MILLIS_PER_SECOND: i64 = 1000;
-const CI_PASSED_STATUS: &str = "passed";
 const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,12 +359,8 @@ pub struct StackRestoreRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCard {
     pub name: String,
-    pub trunk: String,
-    pub count: String,
-    pub provenance: StackChip,
-    pub shape: StackChip,
-    pub latest_operation: Option<StackChip>,
-    pub health: BadgeTone,
+    pub detail: String,
+    pub status: Option<StackChip>,
     pub selected: bool,
     pub action: StackAction,
 }
@@ -403,7 +401,6 @@ pub struct StackTitle {
     pub provenance: StackChip,
     pub shape: StackChip,
     pub modes: Vec<StackModeTab>,
-    pub summary: Vec<StackChip>,
     pub updated: String,
     pub subtitle: String,
 }
@@ -412,10 +409,12 @@ pub struct StackTitle {
 pub struct StackTableRow {
     pub number: String,
     pub rail: RowRail,
+    pub title: String,
     pub branch: String,
-    pub state: StackChip,
-    pub parent_base: String,
-    pub pills: Vec<StackChip>,
+    pub here: bool,
+    pub pull_request: StackChip,
+    pub ci: StackChip,
+    pub sync: StackChip,
     pub focused: bool,
     pub paused: bool,
     pub select: StackAction,
@@ -468,12 +467,25 @@ pub struct StackPreviewGraph {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackInspector {
+    pub title: String,
     pub branch: String,
     pub gate: Option<StackChip>,
+    pub pull_request: String,
+    pub checkout: Option<StackAction>,
+    pub open_pull_request: Option<StackAction>,
     pub fields: Vec<InspectorField>,
+    pub order: Vec<StackOrderRow>,
     pub position: String,
     pub can_previous: bool,
     pub can_next: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackOrderRow {
+    pub number: String,
+    pub branch: String,
+    pub selected: bool,
+    pub select: StackAction,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -519,7 +531,7 @@ pub struct StackSections {
     pub can_preview: bool,
     pub can_apply: bool,
     pub can_submit: bool,
-    pub restack_needed: bool,
+    pub behind: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -820,7 +832,7 @@ fn branch_chips(
                     .review_decision
                     .map(|decision| chip(review_label(decision), review_tone(decision))),
             );
-            chips.extend(request.ci_status.clone().map(|status| chip(status, BadgeTone::Neutral)));
+            chips.extend(request.ci_status.as_deref().map(ci_chip));
         }
         _ => chips.push(pull_request_pill(node, summary)),
     }
@@ -854,11 +866,43 @@ fn pull_request_pill(node: &StackNode, summary: Option<&StackBranchSummary>) -> 
             copy::stack_pull_request_chip(
                 binding.change_request_number,
                 pull_request_label(&request.state),
-                request.ci_status.as_deref() == Some(CI_PASSED_STATUS),
             ),
             pull_request_tone(&request.state),
         ),
         None => chip(copy::STACK_PR_UNAVAILABLE, BadgeTone::Warning),
+    }
+}
+
+fn ci_chip(status: &str) -> StackChip {
+    if CHECK_SUCCESS_STATES.contains(&status) {
+        chip(copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
+    } else if CHECK_FAILURE_STATES.contains(&status) {
+        chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+    } else if CHECK_NEUTRAL_STATES.contains(&status) {
+        chip(copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral)
+    } else {
+        chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+    }
+}
+
+fn ci_cell(summary: Option<&StackBranchSummary>) -> StackChip {
+    match live_pull_request(summary).and_then(|request| request.ci_status.as_deref()) {
+        Some(status) => ci_chip(status),
+        None => chip(copy::STACK_CI_NONE, BadgeTone::Neutral),
+    }
+}
+
+fn sync_chip(outcome: Option<&StackNodeOutcome>) -> StackChip {
+    match outcome {
+        Some(outcome) => chip(outcome_label(outcome), outcome_tone(Some(outcome))),
+        None => chip(copy::STACK_OUTCOME_UNKNOWN, BadgeTone::Neutral),
+    }
+}
+
+fn layer_title(node: &StackNode, summary: Option<&StackBranchSummary>) -> String {
+    match summary.and_then(|summary| summary.commits.first()) {
+        Some(commit) => commit.subject.clone(),
+        None => node.branch_name.clone(),
     }
 }
 
@@ -1046,30 +1090,12 @@ fn operation_branches(operation: &StackOperation) -> Vec<&str> {
     names
 }
 
-fn latest_completed_restack(data: &StackPanelData) -> Option<&StackOperation> {
-    data.latest_operation.as_ref().filter(|operation| {
-        operation.kind == StackOperationKind::Restack
-            && matches!(operation.state, StackOperationState::Completed)
-    })
-}
-
 fn latest_restore_index(data: &StackPanelData) -> Option<usize> {
     data.restore_points
         .iter()
         .enumerate()
         .max_by_key(|(index, point)| (point.written_at_unix_ms, std::cmp::Reverse(*index)))
         .map(|(index, _)| index)
-}
-
-fn completed_restack(data: &StackPanelData) -> Option<StackEntry> {
-    let operation = latest_completed_restack(data)?;
-    let restore =
-        data.restore_points.iter().position(|point| point.operation_id == operation.id)?;
-    Some(StackEntry {
-        label: copy::stack_restack_completed(operation_branches(operation).len()),
-        detail: restore_label(data, &data.restore_points[restore]),
-        actions: vec![(StackAction::Restore(restore), copy::STACK_ACTION_RESTORE)],
-    })
 }
 
 fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
@@ -1271,6 +1297,14 @@ fn walk_order(stack: &Stack) -> Vec<usize> {
     stack_rails(&stack.nodes, &stack.edges).into_iter().map(|(index, _)| index).collect()
 }
 
+fn visible_order(stack: &Stack, collapsed: &[String]) -> Vec<usize> {
+    let hidden = hidden_branches(stack, collapsed);
+    walk_order(stack)
+        .into_iter()
+        .filter(|index| !hidden.contains(&stack.nodes[*index].branch_name))
+        .collect()
+}
+
 fn root_label(stack: &Stack) -> String {
     match walk_order(stack).first() {
         Some(index) => stack.nodes[*index].branch_name.clone(),
@@ -1311,29 +1345,12 @@ fn latest_operation<'a>(data: &'a StackPanelData, stack: &Stack) -> Option<&'a S
     data.operations.iter().rev().find(|operation| operation.stack_id == stack.id)
 }
 
-fn operation_chip(operation: &StackOperation) -> StackChip {
-    chip(
-        copy::stack_operation_chip(
-            operation_kind_label(operation.kind),
-            operation_state_label(&operation.state),
-        ),
-        operation_tone(&operation.state),
-    )
+fn operation_status(operation: &StackOperation) -> StackChip {
+    chip(operation_state_label(&operation.state), operation_tone(&operation.state))
 }
 
 fn needs_restack(outcome: &StackNodeOutcome) -> bool {
     matches!(outcome, StackNodeOutcome::ParentMoved { .. } | StackNodeOutcome::ParentMerged { .. })
-}
-
-fn drifted(outcome: &StackNodeOutcome) -> bool {
-    matches!(
-        outcome,
-        StackNodeOutcome::TipMovedExternally
-            | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
-            | StackNodeOutcome::Conflicted
-            | StackNodeOutcome::Orphaned
-            | StackNodeOutcome::JoinBlocked { .. }
-    )
 }
 
 fn stack_label(stack: &Stack) -> String {
@@ -2448,10 +2465,6 @@ impl StackModel {
         self.form = None;
     }
 
-    pub fn can_rename(&self) -> bool {
-        self.selected().is_ok()
-    }
-
     pub fn set_preview(&mut self, preview: StackPreview) {
         self.preview = Some(preview);
     }
@@ -2488,11 +2501,11 @@ impl StackModel {
     }
 
     fn focused_index(&self, stack: &Stack) -> Option<usize> {
-        let named = self
-            .focus
-            .as_ref()
-            .and_then(|name| stack.nodes.iter().position(|node| node.branch_name == *name));
-        named.or_else(|| walk_order(stack).first().copied())
+        let order = visible_order(stack, &self.collapsed);
+        let named = self.focus.as_ref().and_then(|name| {
+            order.iter().copied().find(|index| stack.nodes[*index].branch_name == *name)
+        });
+        named.or_else(|| order.first().copied())
     }
 
     pub fn focus_branch(&mut self, index: usize) -> Result<(), StackRefusal> {
@@ -2504,20 +2517,11 @@ impl StackModel {
 
     pub fn step_focus(&mut self, forward: bool) -> Result<(), StackRefusal> {
         let stack = self.selected()?;
-        let hidden = hidden_branches(stack, &self.collapsed);
-        let full = walk_order(stack);
+        let order = visible_order(stack, &self.collapsed);
         let current = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
-        let anchor =
-            full.iter().position(|index| *index == current).ok_or(StackRefusal::UnknownRow)?;
-        let is_visible = |index: &usize| !hidden.contains(&stack.nodes[*index].branch_name);
-        let order: Vec<usize> = full.iter().copied().filter(is_visible).collect();
         let position =
-            full[..=anchor].iter().filter(|index| is_visible(index)).count().checked_sub(1);
-        let target = match (position, forward) {
-            (Some(position), true) => position.checked_add(1),
-            (Some(position), false) => position.checked_sub(1),
-            (None, _) => None,
-        };
+            order.iter().position(|index| *index == current).ok_or(StackRefusal::UnknownRow)?;
+        let target = if forward { position.checked_add(1) } else { position.checked_sub(1) };
         let index = target.and_then(|target| order.get(target)).ok_or(StackRefusal::UnknownRow)?;
         let name = stack.nodes[*index].branch_name.clone();
         self.focus = Some(name);
@@ -2555,7 +2559,6 @@ impl StackModel {
                         );
                     operation_entry(index, operation, expanded)
                 })
-                .chain(completed_restack(data))
                 .collect(),
             pauses: paused
                 .into_iter()
@@ -2624,15 +2627,15 @@ impl StackModel {
         };
         if let Some(selected) = &data.selected {
             sections.mode = self.mode;
-            sections.title = Some(self.title(data, selected, now));
+            sections.title = Some(self.title(selected, now));
             sections.table = self.table_rows(data, selected);
             sections.inspector = self.inspector(data, selected);
             sections.branches = self.branch_entries(data, selected);
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
-            sections.restack_needed =
-                data.reconciliations.iter().any(|row| needs_restack(&row.outcome));
+            sections.behind =
+                data.reconciliations.iter().filter(|row| needs_restack(&row.outcome)).count();
             sections.trunk = Some(StackTrunkRow {
                 branch: selected.trunk_branch.clone(),
                 rail: RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
@@ -2656,11 +2659,7 @@ impl StackModel {
         StackBody::Sections(Box::new(sections))
     }
 
-    fn title(&self, data: &StackPanelData, selected: &Stack, now: i64) -> StackTitle {
-        let count = |keep: fn(&StackNodeOutcome) -> bool| {
-            data.reconciliations.iter().filter(|row| keep(&row.outcome)).count()
-        };
-        let in_sync = count(|outcome| matches!(outcome, StackNodeOutcome::InSync));
+    fn title(&self, selected: &Stack, now: i64) -> StackTitle {
         let root = walk_order(selected)
             .first()
             .and_then(|index| fork_point(selected, &selected.nodes[*index].branch_name));
@@ -2672,11 +2671,6 @@ impl StackModel {
                 .into_iter()
                 .map(|mode| StackModeTab { mode, selected: mode == self.mode })
                 .collect(),
-            summary: vec![
-                chip(copy::stack_in_sync_count(in_sync), BadgeTone::Success),
-                chip(copy::stack_restack_count(count(needs_restack)), BadgeTone::Warning),
-                chip(copy::stack_drifted_count(count(drifted)), BadgeTone::Danger),
-            ],
             updated: match self.refreshed_at {
                 Some(at) => copy::stack_updated(&relative_long(now, at)),
                 None => copy::STACK_NEVER_REFRESHED.to_owned(),
@@ -2713,28 +2707,17 @@ impl StackModel {
                     .iter()
                     .find(|row| row.branch_name == node.branch_name)
                     .map(|row| &row.outcome);
-                let edge = primary_parent(selected, &node.branch_name);
-                let parent = match edge {
-                    Some(edge) => edge.parent_branch.clone(),
-                    None => selected.trunk_branch.clone(),
-                };
-                let parent_base = match edge {
-                    Some(edge) => copy::stack_parent_base(&parent, &short_oid(&edge.fork_oid)),
-                    None => parent,
-                };
-                let state = match outcome {
-                    Some(outcome) => chip(outcome_label(outcome), outcome_tone(Some(outcome))),
-                    None => chip(copy::STACK_OUTCOME_UNKNOWN, BadgeTone::Neutral),
-                };
                 let summary =
                     data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
                 StackTableRow {
                     number: (position + 1).to_string(),
                     rail,
+                    title: layer_title(node, summary),
                     branch: node.branch_name.clone(),
-                    state,
-                    parent_base,
-                    pills: branch_chips(node, summary, outcome).into_iter().skip(1).collect(),
+                    here: summary.is_some_and(|summary| summary.checked_out),
+                    pull_request: pull_request_pill(node, summary),
+                    ci: ci_cell(summary),
+                    sync: sync_chip(outcome),
                     focused: focused == Some(index),
                     paused: paused.contains(&node.branch_name.as_str()),
                     select: StackAction::SelectBranch(index),
@@ -2751,7 +2734,7 @@ impl StackModel {
     fn inspector(&self, data: &StackPanelData, selected: &Stack) -> Option<StackInspector> {
         let index = self.focused_index(selected)?;
         let node = &selected.nodes[index];
-        let order = walk_order(selected);
+        let order = visible_order(selected, &self.collapsed);
         let position = order.iter().position(|candidate| *candidate == index)?;
         let summary = data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
         let reconciled = data
@@ -2759,13 +2742,9 @@ impl StackModel {
             .iter()
             .find(|row| row.branch_name == node.branch_name)
             .map(|row| &row.outcome);
-        let outcome = match reconciled {
-            Some(outcome) => outcome_label(outcome),
-            None => copy::STACK_OUTCOME_UNKNOWN,
-        };
         let mut fields = vec![InspectorField {
             label: copy::STACK_FIELD_STATE,
-            value: outcome.to_owned(),
+            value: sync_chip(reconciled).label,
             copy: None,
         }];
         let mut push = |label: &'static str, value: Option<String>| {
@@ -2793,12 +2772,6 @@ impl StackModel {
             ),
         );
         push(
-            copy::STACK_FIELD_PULL_REQUEST,
-            node.provider_binding
-                .as_ref()
-                .map(|binding| format!("#{}", binding.change_request_number)),
-        );
-        push(
             copy::STACK_FIELD_BASE,
             node.provider_binding.as_ref().map(|binding| binding.target_branch.clone()),
         );
@@ -2807,10 +2780,32 @@ impl StackModel {
             summary.map(|summary| copy::stack_ahead_behind_compact(summary.ahead, summary.behind)),
         );
         Some(StackInspector {
+            title: layer_title(node, summary),
             branch: node.branch_name.clone(),
             gate: join_gate(selected, &node.branch_name, reconciled),
+            pull_request: match &node.provider_binding {
+                Some(binding) => copy::stack_pull_request_line(binding.change_request_number),
+                None => copy::STACK_NO_PULL_REQUEST_YET.to_owned(),
+            },
+            checkout: summary
+                .is_some_and(|summary| !summary.checked_out)
+                .then_some(StackAction::Checkout(index)),
+            open_pull_request: node
+                .provider_binding
+                .is_some()
+                .then_some(StackAction::OpenPullRequest(index)),
             fields,
-            position: copy::stack_walk(position + 1, order.len()),
+            order: order
+                .iter()
+                .enumerate()
+                .map(|(number, candidate)| StackOrderRow {
+                    number: (number + 1).to_string(),
+                    branch: selected.nodes[*candidate].branch_name.clone(),
+                    selected: *candidate == index,
+                    select: StackAction::SelectBranch(*candidate),
+                })
+                .collect(),
+            position: copy::stack_layer_position(position + 1, order.len()),
             can_previous: position > 0,
             can_next: position + 1 < order.len(),
         })
@@ -2824,13 +2819,8 @@ impl StackModel {
             .enumerate()
             .map(|(index, stack)| StackCard {
                 name: stack_label(stack),
-                trunk: copy::stack_trunk_card(&stack.trunk_branch),
-                count: stack.nodes.len().to_string(),
-                provenance: provenance_chip(stack),
-                shape: shape_chip(stack),
-                latest_operation: latest_operation(data, stack).map(operation_chip),
-                health: latest_operation(data, stack)
-                    .map_or(BadgeTone::Neutral, |operation| operation_tone(&operation.state)),
+                detail: copy::stack_layers_on(stack.nodes.len(), &stack.trunk_branch),
+                status: latest_operation(data, stack).map(operation_status),
                 selected: selected == Some(stack.id.as_str()),
                 action: StackAction::Select(index),
             })

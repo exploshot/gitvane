@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
 
 use super::StackHandler;
-use crate::atoms::{ButtonKind, badge, button, section_title};
+use crate::atoms::{ButtonKind, badge, button, section_title, status_dot};
 use crate::model::{StackChip, StackEntry};
 use crate::molecules::action_row;
 use crate::organisms::pull_request_states::skeleton_rows;
@@ -10,6 +10,16 @@ use crate::theme;
 
 pub fn pill(chip: &StackChip) -> Div {
     badge(chip.label.clone(), chip.tone)
+}
+
+pub fn status_word(chip: &StackChip) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .child(status_dot(chip.tone.color()).flex_none())
+        .child(div().min_w_0().truncate().child(SharedString::from(chip.label.clone())))
 }
 
 pub fn scroll_column(id: &'static str, selector: &'static str) -> Stateful<Div> {

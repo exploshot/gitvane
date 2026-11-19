@@ -295,16 +295,22 @@ fn validate_inventory_fence(inventory: &ReviewAnalysisInventory) -> Result<()> {
     Ok(())
 }
 
-fn authoritative_diff(
+fn local_review_evidence(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
-) -> Result<BTreeMap<String, AuthoritativeDiffFile>> {
-    validate_inventory_fence(inventory)?;
-    let diff = exact_tree_to_tree_review_evidence(
+) -> Result<Vec<ReviewDiffFileEvidence>> {
+    exact_tree_to_tree_review_evidence(
         repo_path,
         &inventory.scope.base_oid,
         &inventory.scope.head_oid,
-    )?;
+    )
+}
+
+fn authoritative_diff(
+    inventory: &ReviewAnalysisInventory,
+    diff: Vec<ReviewDiffFileEvidence>,
+) -> Result<BTreeMap<String, AuthoritativeDiffFile>> {
+    validate_inventory_fence(inventory)?;
     if diff.len() != inventory.files.len() {
         return Err(invalid("review analysis inventory does not match the complete diff"));
     }
@@ -1099,9 +1105,6 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         relations: graph.relations.clone(),
         relations_truncated: graph.relations_truncated,
     };
-    for draft in drafts.iter_mut() {
-        materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
-    }
     let generation = begin(&analysis)?;
     let file_stacks = analysis
         .stacks
@@ -1141,6 +1144,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             let draft = drafts
                 .get_mut(*index)
                 .ok_or_else(|| invalid("review stack file draft is unavailable"))?;
+            materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
             let members = sections_by_file
                 .get(*index)
                 .ok_or_else(|| invalid("review file section nodes are unavailable"))?;
@@ -1290,6 +1294,7 @@ pub fn analyze_pull_request_with_rules_and_publication(
         inventory,
         ReviewOrderRuleInput { table: rule_table, source: table_source },
         &ReviewHotspotInput::Available(BTreeMap::new()),
+        local_review_evidence(repo_path, inventory)?,
         ReviewAnalysisCallbacks { progress, begin, publish },
     )
 }
@@ -1317,6 +1322,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     inventory: &ReviewAnalysisInventory,
     rules: ReviewOrderRuleInput<'_>,
     hotspots: &ReviewHotspotInput,
+    local_evidence: Vec<ReviewDiffFileEvidence>,
     callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let ReviewAnalysisCallbacks { progress, begin, publish } = callbacks;
@@ -1333,7 +1339,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     let head_reader = source.revision(&inventory.scope.head_oid)?;
     let setup_duration = setup_phase.finish(SETUP_PHASE, inventory.files.len());
     let diff_phase = PhaseTimer::start();
-    let diff = authoritative_diff(repo_path, inventory)?;
+    let diff = authoritative_diff(inventory, local_evidence)?;
     let authoritative_diff_duration = diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
     let build_phase = PhaseTimer::start();
     let mut drafts = Vec::with_capacity(inventory.files.len());
@@ -1524,7 +1530,7 @@ pub fn validate_review_analysis(
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
 ) -> Result<()> {
-    let diff = authoritative_diff(repo_path, inventory)?;
+    let diff = authoritative_diff(inventory, local_review_evidence(repo_path, inventory)?)?;
     let source = RevisionBlobSource::open(repo_path)?;
     let base_reader = source.revision(&analysis.scope.base_oid)?;
     let head_reader = source.revision(&analysis.scope.head_oid)?;

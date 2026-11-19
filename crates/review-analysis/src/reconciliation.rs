@@ -128,6 +128,7 @@ enum ProviderCorroboration {
 pub struct ReconciledReviewCapture {
     pub inventory: ReviewAnalysisInventory,
     pub proof: ReviewReconciliationProof,
+    pub local_evidence: Vec<ReviewDiffFileEvidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -979,5 +980,6 @@ pub fn reconcile_review_capture(
             provider_only_file_count,
             digest: digest.finish(),
         },
+        local_evidence: local_by_path.into_values().collect(),
     })
 }

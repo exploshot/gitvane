@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use git_engine::{ReviewDiffFileEvidence, exact_tree_to_tree_review_evidence};
 use git2::{IndexAddOption, Repository, Signature};
 use review_analysis::{
     ReviewAnalysisCallbacks, ReviewHotspotInput, ReviewOrderRuleInput, analyze_pull_request,
@@ -355,6 +356,15 @@ fn deleted_symbol_fixture() -> Fixture {
             files,
         },
     }
+}
+
+fn local_evidence(fixture: &Fixture) -> Vec<ReviewDiffFileEvidence> {
+    exact_tree_to_tree_review_evidence(
+        &repository_path(fixture),
+        &fixture.inventory.scope.base_oid,
+        &fixture.inventory.scope.head_oid,
+    )
+    .expect("local review evidence")
 }
 
 fn repository_path(fixture: &Fixture) -> String {
@@ -2123,6 +2133,7 @@ fn hotspot_file_precedes_tied_unrelated_file_in_review_order() {
             source: &ReviewOrderRuleSource::Global,
         },
         &ReviewHotspotInput::Available(hotspots),
+        local_evidence(&fixture),
         ReviewAnalysisCallbacks {
             progress: &mut |_, _, _, _| Ok(()),
             begin: &mut |_| Ok("generation".to_owned()),
@@ -2149,6 +2160,7 @@ fn unavailable_hotspot_history_is_recorded_before_review_publication() {
             source: &ReviewOrderRuleSource::Global,
         },
         &ReviewHotspotInput::Unavailable { reason: "broken unrelated ref".to_owned() },
+        local_evidence(&fixture),
         ReviewAnalysisCallbacks {
             progress: &mut |_, _, _, _| Ok(()),
             begin: &mut |partition| {
@@ -2178,6 +2190,7 @@ fn hotspot_analysis_callbacks_report_progress_and_publish() {
             source: &ReviewOrderRuleSource::Global,
         },
         &ReviewHotspotInput::Available(BTreeMap::new()),
+        local_evidence(&fixture),
         ReviewAnalysisCallbacks {
             progress: &mut |_, _, _, _| {
                 progress_calls += 1;

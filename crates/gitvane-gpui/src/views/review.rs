@@ -462,6 +462,7 @@ impl ReviewView {
     }
 
     fn start_constellation(&mut self, cx: &mut Context<Self>) {
+        self.diff_scrolls.borrow_mut().clear();
         self.constellation_head = self.current_head();
         self.constellation_generation += 1;
         let generation = self.constellation_generation;

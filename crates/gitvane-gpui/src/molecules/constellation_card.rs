@@ -100,8 +100,7 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
     let width = lines.iter().take(shown).map(line_width).fold(visible, f32::max);
     let surface = rgb(theme::palette().surface);
     let offset = props.scroll.offset().x;
-    let max = props.scroll.max_offset().x;
-    let at_end = max > px(0.0) && offset <= -max;
+    let at_end = offset <= px(visible - width);
     let fade = (width > visible && !at_end).then(|| {
         div().absolute().top_0().right_0().h_full().w(px(theme::CANVAS_DIFF_FADE_PX)).bg(
             linear_gradient(

@@ -39,7 +39,9 @@ impl GithubAdapter {
         if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return Err(wire::rejected("reviewDecision unavailable for this GitHub origin"));
         }
-        self.repository_path(repository).await?;
+        if repository.scope() != self.scope() {
+            return Err(wire::rejected("repository account scope"));
+        }
         let (owner, name) = repository.locator().require_flat()?;
         let request = GitHubHoverReviewRequest::new(owner, name, number)?;
         let response = self
@@ -79,7 +81,6 @@ impl GithubAdapter {
             return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
         }
         cursor.verify(self.scope(), repository.remote_id())?;
-        self.repository_path(repository).await?;
         let (owner, name) = repository.locator().require_flat()?;
         let request = GitHubSyncRequest::new(owner, name, cursor.end_cursor())?;
         let response = self.client().execute_github_sync(&request).await?;

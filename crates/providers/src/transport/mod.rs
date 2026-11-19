@@ -74,7 +74,7 @@ const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
-pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 8;
+pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 1;
 const CACHED_GITHUB_PULLS: usize = 3;
 pub const MAX_CACHED_GITHUB_FILE_PAGES: usize = CACHED_GITHUB_PULLS
     * crate::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING.div_ceil(DEFAULT_PAGE_SIZE as usize);

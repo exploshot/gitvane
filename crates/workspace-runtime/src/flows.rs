@@ -28,6 +28,10 @@ const ISOLATED_WORKSPACE: &str = "isolated";
 const BUILTIN_MAX_PARALLEL_AGENTS: u32 = 3;
 const BUILTIN_MAX_STEPS: u32 = 100;
 const BUILTIN_MAX_ATTEMPTS: u32 = 2;
+pub const FLOW_NODE_WIDTH: i32 = 168;
+const BUILTIN_WIRE_ROOM: i32 = 128;
+const BUILTIN_COLUMN_PITCH: i32 = FLOW_NODE_WIDTH + BUILTIN_WIRE_ROOM;
+const BUILTIN_ORIGIN_X: i32 = 40;
 pub const SUPPORTED_PROVIDERS: [&str; 5] = ["auto", "codex", "antigravity", "openrouter", "dsh"];
 
 pub(crate) fn rejected(reason: FlowRejection) -> Error {
@@ -346,22 +350,22 @@ pub fn default_settings(kind: FlowNodeType, concurrency: u32) -> FlowNodeSetting
 
 pub fn built_in_definition() -> FlowDefinition {
     let nodes = [
-        ("package", FlowNodeType::PackageReceived, "Package received", 40, 80),
-        ("plan", FlowNodeType::AgentsPlan, "Plan tasks", 290, 80),
-        ("implement", FlowNodeType::AgentsRun, "Run agents", 540, 80),
-        ("review", FlowNodeType::AgentsReview, "Review", 790, 80),
-        ("repair", FlowNodeType::ControlRetry, "Repair", 540, 300),
-        ("attention", FlowNodeType::ControlAttention, "Needs attention", 1040, 300),
-        ("harvest", FlowNodeType::DeliveryHarvest, "Harvest", 790, 530),
-        ("integrate", FlowNodeType::DeliveryIntegrate, "Gate & integrate", 1040, 530),
-        ("cleanup", FlowNodeType::DeliveryCleanup, "Cleanup", 1290, 530),
+        ("package", FlowNodeType::PackageReceived, "Package received", 0, 80),
+        ("plan", FlowNodeType::AgentsPlan, "Plan tasks", 1, 80),
+        ("implement", FlowNodeType::AgentsRun, "Run agents", 2, 80),
+        ("review", FlowNodeType::AgentsReview, "Review", 3, 80),
+        ("repair", FlowNodeType::ControlRetry, "Repair", 2, 300),
+        ("attention", FlowNodeType::ControlAttention, "Needs attention", 4, 300),
+        ("harvest", FlowNodeType::DeliveryHarvest, "Harvest", 3, 530),
+        ("integrate", FlowNodeType::DeliveryIntegrate, "Gate & integrate", 4, 530),
+        ("cleanup", FlowNodeType::DeliveryCleanup, "Cleanup", 5, 530),
     ]
     .into_iter()
-    .map(|(id, kind, label, x, y)| FlowNode {
+    .map(|(id, kind, label, column, y)| FlowNode {
         id: id.to_owned(),
         kind,
         label: label.to_owned(),
-        position: FlowPosition { x, y },
+        position: FlowPosition { x: BUILTIN_ORIGIN_X + column * BUILTIN_COLUMN_PITCH, y },
         settings: default_settings(kind, BUILTIN_MAX_PARALLEL_AGENTS),
     })
     .collect();

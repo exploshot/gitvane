@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use shared_types::flow::{FlowDefinition, FlowNode, FlowPosition};
 use workspace_runtime::flows;
 
-use super::edge_router::{arrow_bounds, route_edges, span_rect};
+use super::edge_router::{arrow_bounds, route_edges, settle, wire_spans};
 use super::flow_edits::moved_position;
 use super::node_canvas::{
     CanvasInteraction, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene, SceneEdge, Viewport,
@@ -139,15 +139,8 @@ pub fn flow_ports(
         blocked.extend(
             ends.iter()
                 .filter(|(from, _, _, _)| *from == slot)
-                .flat_map(|(_, _, _, route)| route.windows(2))
-                .filter_map(|pair| match pair {
-                    [a, b] => Some(span_rect(*a, *b)),
-                    _ => None,
-                }),
+                .flat_map(|(_, _, _, route)| wire_spans(route)),
         );
-        blocked.sort_by(|a, b| a.bottom().total_cmp(&b.bottom()));
-        let mut rising = blocked.clone();
-        rising.sort_by(|a, b| b.y.total_cmp(&a.y));
         let mut next = rect.center().1 - open.len().saturating_sub(1) as f32 * pitch * HALF;
         let mut above = next - pitch;
         for outcome in open {
@@ -162,39 +155,56 @@ pub fn flow_ports(
                     theme::FLOW_PORT_HEIGHT_PX,
                 )
             };
-            let clearance = theme::CANVAS_LABEL_GAP_PX + theme::FLOW_PORT_HEIGHT_PX * HALF;
-            let settle = |order: &[Rect], from: f32, down: bool| {
-                order.iter().fold(from, |middle, other| match other.intersects(&chip(middle)) {
-                    true if down => other.bottom() + clearance,
-                    true => other.y - clearance,
-                    false => middle,
-                })
-            };
-            let below = settle(&blocked, next, true);
-            let middle = if chip(below).bottom() > rect.bottom() {
-                let up = settle(&rising, above, false);
-                above = up - pitch;
+            let gap = theme::CANVAS_LABEL_GAP_PX;
+            let below = settle(blocked.iter(), chip(next), gap, true);
+            let settled = if below.bottom() > rect.bottom() {
+                let up = settle(blocked.iter(), chip(above), gap, false);
+                above = up.center().1 - pitch;
                 up
             } else {
-                next = below + pitch;
+                next = below.center().1 + pitch;
                 below
             };
-            ports.push(FlowPort {
-                slot,
-                outcome,
-                label: Some(label),
-                rect: chip(middle),
-                start: (rect.right(), middle),
-            });
+            let port = if settled.y < rect.y {
+                let free = handle((rect.right(), rect.center().1), theme::FLOW_PORT_HANDLE_PX);
+                let at = settle(blocked.iter(), free, gap, true).center();
+                FlowPort {
+                    slot,
+                    outcome,
+                    label: None,
+                    rect: handle(at, theme::FLOW_PORT_HANDLE_PX),
+                    start: at,
+                }
+            } else {
+                FlowPort {
+                    slot,
+                    outcome,
+                    label: Some(label),
+                    rect: settled,
+                    start: (rect.right(), settled.center().1),
+                }
+            };
+            blocked.push(port.rect);
+            ports.push(port);
         }
     }
     ports
 }
 
 fn port_at(ports: &[FlowPort], point: Point2) -> Option<usize> {
+    let handles: Vec<Point2> =
+        ports.iter().filter(|port| port.label.is_none()).map(|port| port.start).collect();
     ports.iter().rposition(|port| match port.label {
         Some(_) => port.rect.contains(point),
-        None => handle(port.start, theme::FLOW_PORT_HIT_PX).contains(point),
+        None => {
+            let size = handles
+                .iter()
+                .filter(|other| **other != port.start)
+                .map(|other| (other.0 - port.start.0).abs().max((other.1 - port.start.1).abs()))
+                .fold(theme::FLOW_PORT_HIT_PX, f32::min)
+                .max(theme::FLOW_PORT_HANDLE_PX);
+            handle(port.start, size).contains(point)
+        }
     })
 }
 

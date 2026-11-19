@@ -13,6 +13,7 @@ const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
 const LABEL_LIFT_SIDES: [f32; 2] = [-1.0, 1.0];
 const LABEL_AVOID_WIRES: [bool; 2] = [true, false];
+const LABEL_SETTLE_GAP_PX: f32 = 0.0;
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -377,8 +378,30 @@ pub struct EdgeLabels<'a> {
     pub strict: bool,
 }
 
-pub(super) fn span_rect(a: Point2, b: Point2) -> Rect {
-    Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
+pub(super) fn wire_spans(route: &[Point2]) -> impl Iterator<Item = Rect> + '_ {
+    route.windows(2).filter_map(|pair| match pair {
+        [a, b] => Some(Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())),
+        _ => None,
+    })
+}
+
+pub(super) fn settle<'a>(
+    obstacles: impl Iterator<Item = &'a Rect>,
+    from: Rect,
+    gap: f32,
+    down: bool,
+) -> Rect {
+    let mut order: Vec<&Rect> = obstacles.collect();
+    if down {
+        order.sort_by(|a, b| a.bottom().total_cmp(&b.bottom()));
+    } else {
+        order.sort_by(|a, b| b.y.total_cmp(&a.y));
+    }
+    order.into_iter().fold(from, |rect, other| match other.intersects(&rect) {
+        true if down => Rect { y: other.bottom() + gap, ..rect },
+        true => Rect { y: other.y - gap - rect.height, ..rect },
+        false => rect,
+    })
 }
 
 fn label_candidates(route: &[Point2], size: Point2, gap: f32, strict: bool) -> Vec<Point2> {
@@ -414,12 +437,7 @@ pub fn place_labels(
         .iter()
         .enumerate()
         .filter(|_| strict)
-        .flat_map(|(index, (route, _, _))| {
-            route.windows(2).filter_map(move |pair| match pair {
-                [a, b] => Some((index, span_rect(*a, *b))),
-                _ => None,
-            })
-        })
+        .flat_map(|(index, (route, _, _))| wire_spans(route).map(move |wire| (index, wire)))
         .collect();
     let mut ranked: Vec<_> = routes.iter().enumerate().collect();
     ranked.sort_by_key(|(_, (_, _, primary))| !primary);
@@ -432,21 +450,22 @@ pub fn place_labels(
             };
             let crossed = wires.iter().filter(|(owner, _)| *owner != index).map(|(_, wire)| wire);
             let candidates = label_candidates(route, (*width, height), gap, strict);
-            let fallback = candidates.first().copied().filter(|_| strict);
+            let hard = || obstacles.iter().chain(placed.iter()).chain(arrows);
             let at = LABEL_AVOID_WIRES
                 .iter()
+                .filter(|avoid| **avoid || strict)
                 .find_map(|avoid| {
                     candidates.iter().copied().find(|at| {
                         let rect = pill(*at);
-                        let soft = crossed.clone().chain(arrows).filter(|_| *avoid);
-                        !obstacles
-                            .iter()
-                            .chain(placed.iter())
-                            .chain(soft)
+                        !hard()
+                            .chain(crossed.clone().filter(|_| *avoid))
                             .any(|other| other.intersects(&rect))
                     })
                 })
-                .or(fallback);
+                .or_else(|| {
+                    let start = candidates.first().filter(|_| strict)?;
+                    Some(settle(hard(), pill(*start), LABEL_SETTLE_GAP_PX, false).center())
+                });
             if let Some(at) = at {
                 placed.push(pill(at));
             }

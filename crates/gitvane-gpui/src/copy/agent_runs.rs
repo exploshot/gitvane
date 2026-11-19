@@ -1,11 +1,14 @@
 pub const AGENT_RUNS_SEPARATOR: &str = " · ";
 pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
-pub const AGENT_RUNS_STATS_UNAVAILABLE: &str = "Unavailable";
 pub const AGENT_RUNS_MODE_RUNS: &str = "Runs";
 pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
 
 pub fn agent_runs_active_count(count: usize) -> String {
     format!("{count} active")
+}
+
+pub fn agent_runs_tokens(tokens: u64) -> String {
+    format!("{tokens} tokens")
 }
 
 pub fn agent_runs_cost_usd(micros: u64) -> String {
@@ -90,7 +93,6 @@ pub const AGENT_RUN_STEP_STATE_SUCCEEDED: &str = "Succeeded";
 pub const AGENT_RUN_STEP_STATE_FAILED: &str = "Failed";
 
 pub const AGENT_RUN_FACT_KIND: &str = "Kind";
-pub const AGENT_RUN_FACT_STATE: &str = "State";
 pub const AGENT_RUN_FACT_PROVIDER: &str = "Provider";
 pub const AGENT_RUN_FACT_TICKET: &str = "Ticket";
 pub const AGENT_RUN_FACT_REPOSITORY: &str = "Repository";
@@ -98,7 +100,6 @@ pub const AGENT_RUN_FACT_WORKTREE: &str = "Worktree";
 pub const AGENT_RUN_FACT_LEASE: &str = "Lease holder";
 pub const AGENT_RUN_FACT_ISOLATION: &str = "Isolation";
 pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
-pub const AGENT_RUN_FACT_REVISION: &str = "Revision";
 pub const AGENT_RUN_FACT_CREATED: &str = "Created";
 pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
 pub const AGENT_RUN_NO_LEASE: &str = "No lease";
@@ -123,22 +124,21 @@ pub const AGENT_RUN_TAB_EGRESS: &str = "Egress";
 pub const AGENT_RUN_FOLLOW: &str = "Follow";
 pub const AGENT_RUN_CONSOLE_DROPPED_PREFIX: &str = "Earlier lines dropped: ";
 
-pub const AGENT_RUNS_EMPTY: &str = "No agent runs in this repository yet.";
+pub const AGENT_RUNS_EMPTY_TITLE: &str = "No agent runs yet";
+pub const AGENT_RUNS_EMPTY: &str =
+    "Runs start from a flow. Open Flows, pick one and run it against this repository.";
+pub const AGENT_RUNS_OPEN_FLOWS: &str = "Open flows";
+pub const AGENT_RUNS_RUN_FLOW: &str = "Run a flow";
+pub const AGENT_RUNS_NO_REPOSITORY_TITLE: &str = "No repository open";
 pub const AGENT_RUNS_NO_REPOSITORY: &str = "Open a repository to see its agent runs.";
-pub const AGENT_RUNS_SELECT_PROMPT: &str = "Select a run to inspect it.";
-pub const AGENT_RUNS_SELECTION_MISSING: &str = "This run is no longer listed.";
+pub const AGENT_RUNS_SELECTION_MISSING: &str = "No run selected";
+pub const AGENT_RUNS_SELECT_RUN: &str =
+    "The run is no longer listed. Pick another run on the left.";
 pub const AGENT_RUNS_OUTPUT_PENDING: &str = "Output appears when the run finishes.";
 pub const AGENT_RUNS_ARTIFACTS_EMPTY: &str = "This run has no artifacts.";
 pub const AGENT_RUNS_EGRESS_EMPTY: &str = "No network requests were recorded.";
 pub const AGENT_RUNS_ARTIFACT_STALE: &str = "Artifact chunk arrived out of order";
 pub const AGENT_RUNS_ARTIFACT_NOT_TEXT: &str = "Artifact is not valid text";
-
-pub const AGENT_RUNS_METRIC_NEEDS_YOU: &str = "Needs you";
-pub const AGENT_RUNS_METRIC_RUNNING: &str = "Running";
-pub const AGENT_RUNS_METRIC_QUEUED: &str = "Queued";
-pub const AGENT_RUNS_METRIC_FAILED: &str = "Failed";
-pub const AGENT_RUNS_METRIC_TOKENS: &str = "Tokens";
-pub const AGENT_RUNS_METRIC_COST: &str = "Cost";
 
 pub const AGENT_RUNS_LOAD_GROUP: &str = "agent-runs-load";
 pub const AGENT_RUNS_CONTROL_GROUP: &str = "agent-runs-control";
@@ -199,7 +199,6 @@ pub const AGENT_RUNS_ARTIFACT_PICK: &str = "Select an artifact to read it.";
 pub const AGENT_RUNS_FLOW_DECISION_WARNING: &str = "This decision cannot be undone.";
 pub const AGENT_RUNS_STEPS_TITLE: &str = "Steps";
 pub const AGENT_RUNS_FACTS_TITLE: &str = "Details";
-pub const AGENT_RUNS_OVERVIEW_TITLE: &str = "Overview";
 
 pub fn agent_runs_dropped_lines(count: usize) -> String {
     format!("{AGENT_RUN_CONSOLE_DROPPED_PREFIX}{count}")

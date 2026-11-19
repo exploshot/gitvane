@@ -119,7 +119,7 @@ pub use account_form::{
 };
 pub use agent_runs::{
     AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
-    RunControl, RunCounts, RunFact, RunGroup, RunGroupView, RunRow, Selection,
+    RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use centre_tab::CentreTab;

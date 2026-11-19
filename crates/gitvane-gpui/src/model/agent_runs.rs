@@ -6,7 +6,7 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::AgentRunReplay;
 use shared_types::microvm::EgressDenyReason;
-use shared_types::repository_insights::{RepositoryAgentRunStats, RepositoryAgentRunStatsOutcome};
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentWorktreeLease, IsolationClass,
     RunFailure, RunKind, RunState, RunStepKind, RunStepState,
@@ -481,15 +481,6 @@ pub struct RunFact {
     pub value: String,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RunCounts {
-    pub needs_you: usize,
-    pub active: usize,
-    pub queued: usize,
-    pub finished: usize,
-    pub failed: usize,
-}
-
 #[derive(Debug, Clone)]
 pub struct AgentRunsModel {
     mode: AgentsMode,
@@ -707,6 +698,14 @@ impl AgentRunsModel {
         self.sort();
         self.loaded = true;
         self.unavailable = false;
+        let listed = self.selected.is_some_and(|run_id| self.run(run_id).is_some());
+        if !listed
+            && let Some(first) = RunGroup::EVERY.iter().find_map(|group| {
+                self.runs.iter().find(|run| RunGroup::of(run.state) == *group).map(|run| run.run_id)
+            })
+        {
+            self.select(first);
+        }
         if let Some(cursor) = self.reload_cursor.take() {
             self.last_sequence = self.last_sequence.max(cursor);
         }
@@ -935,7 +934,6 @@ impl AgentRunsModel {
         let fact = |label: &'static str, value: String| RunFact { label, value };
         vec![
             fact(copy::AGENT_RUN_FACT_KIND, run_kind_label(run.kind).to_owned()),
-            fact(copy::AGENT_RUN_FACT_STATE, run_state_label(run.state).to_owned()),
             fact(copy::AGENT_RUN_FACT_PROVIDER, optional_text(run.provider.as_ref())),
             fact(copy::AGENT_RUN_FACT_TICKET, optional_text(run.ticket_ref.as_ref())),
             fact(copy::AGENT_RUN_FACT_REPOSITORY, escape_control(&run.repository_id)),
@@ -946,7 +944,6 @@ impl AgentRunsModel {
                 copy::agent_runs_isolation_pair(isolation_label(run.required_isolation), actual),
             ),
             fact(copy::AGENT_RUN_FACT_ATTEMPT, run.attempt.value().to_string()),
-            fact(copy::AGENT_RUN_FACT_REVISION, run.revision.to_string()),
             fact(copy::AGENT_RUN_FACT_CREATED, run_started_label(run.created_at_ms, now_seconds)),
             fact(copy::AGENT_RUN_FACT_UPDATED, run_started_label(run.updated_at_ms, now_seconds)),
         ]
@@ -980,61 +977,21 @@ impl AgentRunsModel {
             .collect()
     }
 
-    pub fn counts(&self) -> RunCounts {
-        let mut counts = RunCounts::default();
-        for run in &self.runs {
-            match RunGroup::of(run.state) {
-                RunGroup::NeedsYou => counts.needs_you += 1,
-                RunGroup::Active => counts.active += 1,
-                RunGroup::Queued => counts.queued += 1,
-                RunGroup::Finished => counts.finished += 1,
-            }
-            if run.state == RunState::Failed {
-                counts.failed += 1;
-            }
-        }
-        counts
-    }
-
     pub fn active_count(&self) -> usize {
-        let counts = self.counts();
-        counts.needs_you + counts.active + counts.queued
+        self.runs.iter().filter(|run| RunGroup::of(run.state) != RunGroup::Finished).count()
     }
 
-    fn stat_text(
-        &self,
-        total: impl FnOnce(&RepositoryAgentRunStats) -> Option<u64>,
-        render: impl FnOnce(u64) -> String,
-    ) -> String {
-        match &self.stats {
-            Some(RepositoryAgentRunStatsOutcome::Ready(stats)) => {
-                total(stats).map_or_else(|| copy::AGENT_RUNS_NOT_REPORTED.to_owned(), render)
-            }
-            Some(RepositoryAgentRunStatsOutcome::RepositoryUnavailable) => {
-                copy::AGENT_RUNS_STATS_UNAVAILABLE.to_owned()
-            }
-            None => copy::AGENT_RUNS_NOT_REPORTED.to_owned(),
-        }
-    }
-
-    pub fn tokens_text(&self) -> String {
-        self.stat_text(
-            |stats| {
-                sum_reported(
-                    stats
-                        .by_agent_type
-                        .iter()
-                        .flat_map(|kind| [kind.input_tokens, kind.output_tokens]),
-                )
-            },
-            |tokens| tokens.to_string(),
+    pub fn usage_text(&self) -> Option<String> {
+        let Some(RepositoryAgentRunStatsOutcome::Ready(stats)) = &self.stats else {
+            return None;
+        };
+        let tokens = sum_reported(
+            stats.by_agent_type.iter().flat_map(|kind| [kind.input_tokens, kind.output_tokens]),
         )
-    }
-
-    pub fn cost_text(&self) -> String {
-        self.stat_text(
-            |stats| sum_reported(stats.by_agent_type.iter().map(|kind| kind.cost_micros_usd)),
-            copy::agent_runs_cost_usd,
-        )
+        .map(copy::agent_runs_tokens);
+        let cost = sum_reported(stats.by_agent_type.iter().map(|kind| kind.cost_micros_usd))
+            .map(copy::agent_runs_cost_usd);
+        let parts: Vec<String> = tokens.into_iter().chain(cost).collect();
+        (!parts.is_empty()).then(|| parts.join(copy::AGENT_RUNS_SEPARATOR))
     }
 }

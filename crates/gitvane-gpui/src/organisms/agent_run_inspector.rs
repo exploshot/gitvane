@@ -9,64 +9,56 @@ use crate::copy;
 use crate::element_ids::{
     AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_BANNER_SELECTOR, AGENT_RUN_CONFIRMATION,
     AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_INSPECTOR_ID,
-    AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR, agent_run_artifact_id,
-    agent_run_console_tab_id, agent_run_toolbar_id,
+    AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR, AGENT_RUNS_EMPTY_SELECTOR,
+    AGENT_RUNS_OPEN_FLOWS_ID, agent_run_artifact_id, agent_run_console_tab_id,
+    agent_run_toolbar_id,
 };
 use crate::model::{
-    AgentRunAction, AgentRunsModel, ArtifactRow, ConsoleTab, RunControl, RunRow, Selection,
+    AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, RunControl, RunRow,
+    Selection,
 };
 use crate::molecules::{
-    LogLine, icon_empty_state, inspector_field_row, inspector_mono_field_row, log_box,
-    selectable_tab, stat_card, timeline_rows,
+    LogLine, centred_empty_state, inspector_field_row, inspector_mono_field_row, log_box,
+    selectable_tab, timeline_rows,
 };
 use crate::organisms::{discard_confirmation, modal_frame};
 use crate::theme;
 
 type Handler = ActionHandler<AgentRunAction>;
 
-fn overview(model: &AgentRunsModel) -> Div {
-    let palette = theme::palette();
-    let counts = model.counts();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(theme::AGENT_INSPECTOR_GAP_PX))
-        .child(section_title(copy::AGENT_RUNS_OVERVIEW_TITLE))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_3()
-                .child(stat_card(
-                    copy::AGENT_RUNS_METRIC_NEEDS_YOU,
-                    counts.needs_you.to_string(),
-                    palette.warning,
-                ))
-                .child(stat_card(
-                    copy::AGENT_RUNS_METRIC_RUNNING,
-                    counts.active.to_string(),
-                    palette.blue,
-                ))
-                .child(stat_card(
-                    copy::AGENT_RUNS_METRIC_QUEUED,
-                    counts.queued.to_string(),
-                    palette.text_muted,
-                ))
-                .child(stat_card(
-                    copy::AGENT_RUNS_METRIC_FAILED,
-                    counts.failed.to_string(),
-                    palette.danger,
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_3()
-                .child(stat_card(copy::AGENT_RUNS_METRIC_TOKENS, model.tokens_text(), palette.text))
-                .child(stat_card(copy::AGENT_RUNS_METRIC_COST, model.cost_text(), palette.text)),
-        )
-        .child(muted_text(copy::AGENT_RUNS_SELECT_PROMPT))
+fn idle_state(model: &AgentRunsModel, on_action: &Handler) -> Div {
+    if model.unavailable() {
+        return centred_empty_state(
+            IconName::FolderGit2,
+            copy::AGENT_RUNS_NO_REPOSITORY_TITLE,
+            copy::AGENT_RUNS_NO_REPOSITORY,
+            AGENT_RUNS_EMPTY_SELECTOR,
+        );
+    }
+    if !model.loaded() {
+        return div();
+    }
+    if !model.runs().is_empty() {
+        return centred_empty_state(
+            IconName::Info,
+            copy::AGENT_RUNS_SELECTION_MISSING,
+            copy::AGENT_RUNS_SELECT_RUN,
+            AGENT_RUN_MISSING_SELECTOR,
+        );
+    }
+    centred_empty_state(
+        IconName::Bot,
+        copy::AGENT_RUNS_EMPTY_TITLE,
+        copy::AGENT_RUNS_EMPTY,
+        AGENT_RUNS_EMPTY_SELECTOR,
+    )
+    .child(button(
+        ButtonKind::Primary,
+        AGENT_RUNS_OPEN_FLOWS_ID,
+        copy::AGENT_RUNS_OPEN_FLOWS,
+        true,
+        action_click(on_action, AgentRunAction::SetMode(AgentsMode::Flows)),
+    ))
 }
 
 fn toolbar(row: &RunRow, on_action: &Handler) -> Div {
@@ -279,38 +271,24 @@ pub fn agent_run_inspector(
     scroll: &ScrollHandle,
     on_action: &Handler,
 ) -> Div {
-    let selected = model.selected_row(now_seconds);
-    let (header, body): (Option<Div>, AnyElement) = match (model.selection(), selected) {
-        (Selection::Run(_), Some(row)) => (
-            Some(toolbar(&row, on_action)),
-            run_body(model, &row, now_seconds, scroll, on_action).into_any_element(),
-        ),
-        (Selection::Missing(_), _) | (Selection::Run(_), None) => (
-            None,
-            icon_empty_state(
-                IconName::Info,
-                copy::AGENT_RUNS_SELECTION_MISSING,
-                AGENT_RUN_MISSING_SELECTOR,
-            )
-            .into_any_element(),
-        ),
-        (Selection::Nothing, _) => (None, overview(model).into_any_element()),
-    };
-    surface(SurfaceVariant::Island)
+    let pane = surface(SurfaceVariant::Island)
         .debug_selector(|| AGENT_RUN_INSPECTOR_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
-        .h_full()
-        .children(header)
-        .child(
-            div()
-                .id(AGENT_RUN_INSPECTOR_ID)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .p(px(theme::PANEL_PADDING_X_PX))
-                .child(body),
-        )
+        .h_full();
+    let (Selection::Run(_), Some(row)) = (model.selection(), model.selected_row(now_seconds))
+    else {
+        return pane.child(idle_state(model, on_action).flex_1());
+    };
+    pane.child(toolbar(&row, on_action)).child(
+        div()
+            .id(AGENT_RUN_INSPECTOR_ID)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(theme::PANEL_PADDING_X_PX))
+            .child(run_body(model, &row, now_seconds, scroll, on_action)),
+    )
 }
 
 pub fn agent_run_confirmation(model: &AgentRunsModel, on_action: &Handler) -> Option<AnyElement> {

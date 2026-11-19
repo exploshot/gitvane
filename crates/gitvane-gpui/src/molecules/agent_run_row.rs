@@ -84,14 +84,10 @@ pub fn agent_run_row(
                 .min_w_0()
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
                         .text_sm()
-                        .child(
-                            div().min_w_0().truncate().child(SharedString::from(row.title.clone())),
-                        )
-                        .child(badge(row.state_label, row.tone)),
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(row.title.clone())),
                 )
                 .child(
                     muted_text(
@@ -110,6 +106,7 @@ pub fn agent_run_row(
                 })
                 .when(revealed, |shown| shown.opacity(theme::AGENT_RUN_CONTROLS_SHOWN_OPACITY))
                 .child(trailing),
-        );
+        )
+        .child(div().flex_none().child(badge(row.state_label, row.tone)));
     pressable(body, id, true, on_click)
 }

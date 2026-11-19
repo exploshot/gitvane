@@ -14,7 +14,7 @@ use crate::copy;
 
 pub(super) const CHECK_SUCCESS_STATES: [&str; 1] = ["success"];
 pub(super) const CHECK_FAILURE_STATES: [&str; 4] = ["failure", "failed", "error", "timed_out"];
-pub(super) const CHECK_NEUTRAL_STATES: [&str; 3] = ["neutral", "skipped", "cancelled"];
+pub(super) const CHECK_NEUTRAL_STATES: [&str; 4] = ["neutral", "skipped", "cancelled", "canceled"];
 
 #[derive(Debug, Clone)]
 pub enum ProviderReference {

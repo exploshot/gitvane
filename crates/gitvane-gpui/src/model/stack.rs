@@ -885,7 +885,7 @@ fn ci_chip(status: &str) -> StackChip {
     } else if PIPELINE_RUNNING_STATES.contains(&status) {
         chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
     } else {
-        chip(status, BadgeTone::Neutral)
+        chip(copy::STACK_STEP_PENDING, BadgeTone::Neutral)
     }
 }
 
@@ -981,9 +981,10 @@ fn restore_entry(
     point: &StackRestorePoint,
     now: i64,
     expanded: bool,
+    latest: bool,
 ) -> StackRestoreRow {
     let mut actions = Vec::new();
-    if latest_restore_index(data) == Some(index) {
+    if latest {
         actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
         if matches!(
             point.status,
@@ -1098,10 +1099,6 @@ fn newest_restores(data: &StackPanelData) -> Vec<(usize, &StackRestorePoint)> {
     let mut points: Vec<_> = data.restore_points.iter().enumerate().collect();
     points.sort_by_key(|(index, point)| (std::cmp::Reverse(point.written_at_unix_ms), *index));
     points
-}
-
-fn latest_restore_index(data: &StackPanelData) -> Option<usize> {
-    newest_restores(data).first().map(|(index, _)| *index)
 }
 
 fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
@@ -1305,14 +1302,6 @@ fn checkout_action(summary: Option<&StackBranchSummary>, index: usize) -> Option
 
 fn walk_order(stack: &Stack) -> Vec<usize> {
     stack_rails(&stack.nodes, &stack.edges).into_iter().map(|(index, _)| index).collect()
-}
-
-fn visible_order(stack: &Stack, collapsed: &[String]) -> Vec<usize> {
-    let hidden = hidden_branches(stack, collapsed);
-    walk_order(stack)
-        .into_iter()
-        .filter(|index| !hidden.contains(&stack.nodes[*index].branch_name))
-        .collect()
 }
 
 fn root_label(stack: &Stack) -> String {
@@ -1979,6 +1968,7 @@ impl StackModel {
             .flat_map(|stack| stack.nodes.iter().map(|node| node.branch_name.as_str()))
             .collect();
         self.collapsed.retain(|branch| branches.contains(branch.as_str()));
+        self.focus = self.focus.take().filter(|focus| branches.contains(focus.as_str()));
         let operations: BTreeSet<&str> =
             all_operations(data).map(|operation| operation.id.as_str()).collect();
         self.expanded_operations.retain(|id| operations.contains(id.as_str()));
@@ -2511,29 +2501,40 @@ impl StackModel {
     }
 
     fn focused_index(&self, stack: &Stack) -> Option<usize> {
-        let order = visible_order(stack, &self.collapsed);
-        let named = self.focus.as_ref().and_then(|name| {
-            order.iter().copied().find(|index| stack.nodes[*index].branch_name == *name)
-        });
-        named.or_else(|| order.first().copied())
+        let order = walk_order(stack);
+        match &self.focus {
+            Some(name) => order.into_iter().find(|index| stack.nodes[*index].branch_name == *name),
+            None => order.first().copied(),
+        }
     }
 
     pub fn focus_branch(&mut self, index: usize) -> Result<(), StackRefusal> {
         let name =
             self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
-        self.focus = Some(name);
-        Ok(())
+        self.reveal(name)
     }
 
     pub fn step_focus(&mut self, forward: bool) -> Result<(), StackRefusal> {
         let stack = self.selected()?;
-        let order = visible_order(stack, &self.collapsed);
+        let order = walk_order(stack);
         let current = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
         let position =
             order.iter().position(|index| *index == current).ok_or(StackRefusal::UnknownRow)?;
         let target = if forward { position.checked_add(1) } else { position.checked_sub(1) };
         let index = target.and_then(|target| order.get(target)).ok_or(StackRefusal::UnknownRow)?;
         let name = stack.nodes[*index].branch_name.clone();
+        self.reveal(name)
+    }
+
+    fn reveal(&mut self, name: String) -> Result<(), StackRefusal> {
+        let children = primary_children(self.selected()?);
+        let covering: Vec<String> = self
+            .collapsed
+            .iter()
+            .filter(|lane| descendants(&children, lane.as_str()).contains(name.as_str()))
+            .cloned()
+            .collect();
+        self.collapsed.retain(|lane| !covering.contains(lane));
         self.focus = Some(name);
         Ok(())
     }
@@ -2619,10 +2620,11 @@ impl StackModel {
             restore_points: newest_restores(data)
                 .into_iter()
                 .take(self.visible_restores(data))
-                .map(|(index, point)| {
+                .enumerate()
+                .map(|(rank, (index, point))| {
                     let expanded =
                         self.expanded_restores.iter().any(|id| id == point.operation_id.as_str());
-                    restore_entry(index, data, point, now, expanded)
+                    restore_entry(index, data, point, now, expanded, rank == 0)
                 })
                 .collect(),
             restore_overflow: self.restore_overflow(data),
@@ -2742,7 +2744,7 @@ impl StackModel {
     fn inspector(&self, data: &StackPanelData, selected: &Stack) -> Option<StackInspector> {
         let index = self.focused_index(selected)?;
         let node = &selected.nodes[index];
-        let order = visible_order(selected, &self.collapsed);
+        let order = walk_order(selected);
         let position = order.iter().position(|candidate| *candidate == index)?;
         let summary = data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
         let reconciled = data
@@ -2801,7 +2803,7 @@ impl StackModel {
                 .is_some()
                 .then_some(StackAction::OpenPullRequest(index)),
             fields,
-            order: walk_order(selected)
+            order: order
                 .iter()
                 .enumerate()
                 .map(|(number, candidate)| StackOrderRow {

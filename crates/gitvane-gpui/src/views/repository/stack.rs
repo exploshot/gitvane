@@ -292,6 +292,7 @@ impl RepositoryView {
 
     pub(super) fn load_stacks(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
         let generation = self.stack.begin_load();
+        let retry_target = wanted.clone();
         let reading = self.runtime.read_stacks(self.path.clone(), wanted);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -321,8 +322,8 @@ impl RepositoryView {
                             }
                         }
                         Err(error) => {
-                            let retry = view.retry_action(copy::RETRY, cx, |view, cx| {
-                                view.stack_action(StackAction::Refresh, cx)
+                            let retry = view.retry_action(copy::RETRY, cx, move |view, cx| {
+                                view.load_stacks(retry_target.clone(), cx)
                             });
                             view.report_operation_error_with_action(
                                 copy::STACK_LOAD_FAILED,

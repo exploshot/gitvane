@@ -12,6 +12,7 @@ const HEADINGS: usize = 4;
 const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
 const LABEL_LIFT_SIDES: [f32; 2] = [-1.0, 1.0];
+const LABEL_AVOID_WIRES: [bool; 2] = [true, false];
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -376,7 +377,7 @@ pub struct EdgeLabels<'a> {
     pub strict: bool,
 }
 
-fn span_rect(a: Point2, b: Point2) -> Rect {
+pub(super) fn span_rect(a: Point2, b: Point2) -> Rect {
     Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
 }
 
@@ -404,6 +405,7 @@ fn label_candidates(route: &[Point2], size: Point2, gap: f32, strict: bool) -> V
 pub fn place_labels(
     routes: &[(&[Point2], f32, bool)],
     obstacles: &[Rect],
+    arrows: &[Rect],
     height: f32,
     strict: bool,
 ) -> Vec<Option<Point2>> {
@@ -431,16 +433,18 @@ pub fn place_labels(
             let crossed = wires.iter().filter(|(owner, _)| *owner != index).map(|(_, wire)| wire);
             let candidates = label_candidates(route, (*width, height), gap, strict);
             let fallback = candidates.first().copied().filter(|_| strict);
-            let at = candidates
+            let at = LABEL_AVOID_WIRES
                 .iter()
-                .copied()
-                .find(|at| {
-                    let rect = pill(*at);
-                    !obstacles
-                        .iter()
-                        .chain(placed.iter())
-                        .chain(crossed.clone())
-                        .any(|other| other.intersects(&rect))
+                .find_map(|avoid| {
+                    candidates.iter().copied().find(|at| {
+                        let rect = pill(*at);
+                        let soft = crossed.clone().chain(arrows).filter(|_| *avoid);
+                        !obstacles
+                            .iter()
+                            .chain(placed.iter())
+                            .chain(soft)
+                            .any(|other| other.intersects(&rect))
+                    })
                 })
                 .or(fallback);
             if let Some(at) = at {

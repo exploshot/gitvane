@@ -352,6 +352,7 @@ pub fn canvas_layers(
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
+    let mut arrow_obstacles = Vec::new();
     let mut routed: Vec<(Vec<Point2>, &str, bool)> = Vec::new();
     let mut pinned: Vec<Div> = Vec::new();
     let mut obstacles: Vec<Rect> = scene
@@ -380,7 +381,7 @@ pub fn canvas_layers(
             arrows.push((*tail, *tip, edge.lit));
         }
         if strict {
-            obstacles.extend(arrow_bounds(
+            arrow_obstacles.extend(arrow_bounds(
                 &screen,
                 theme::CANVAS_ARROW_LENGTH_PX,
                 theme::CANVAS_ARROW_HALF_WIDTH_PX,
@@ -403,7 +404,8 @@ pub fn canvas_layers(
         .iter()
         .map(|(route, label, primary)| (route.as_slice(), label_width(label), *primary))
         .collect();
-    let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX, strict);
+    let placements =
+        place_labels(&widths, &obstacles, &arrow_obstacles, theme::CANVAS_LABEL_HEIGHT_PX, strict);
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)

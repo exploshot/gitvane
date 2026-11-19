@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use shared_types::flow::{FlowDefinition, FlowNode, FlowPosition};
 use workspace_runtime::flows;
 
-use super::edge_router::{arrow_bounds, route_edges};
+use super::edge_router::{arrow_bounds, route_edges, span_rect};
 use super::flow_edits::moved_position;
 use super::node_canvas::{
     CanvasInteraction, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene, SceneEdge, Viewport,
@@ -80,9 +80,9 @@ pub struct FlowPort {
     pub start: Point2,
 }
 
-fn handle(at: Point2) -> Rect {
-    let half = theme::FLOW_PORT_HANDLE_PX * HALF;
-    Rect::new(at.0 - half, at.1 - half, theme::FLOW_PORT_HANDLE_PX, theme::FLOW_PORT_HANDLE_PX)
+fn handle(at: Point2, size: f32) -> Rect {
+    let half = size * HALF;
+    Rect::new(at.0 - half, at.1 - half, size, size)
 }
 
 pub fn flow_ports(
@@ -124,20 +124,32 @@ pub fn flow_ports(
                 .and_then(|(_, _, _, route)| route.first().copied());
             match exit {
                 Some(at) => {
-                    blocked.push(handle(at));
+                    blocked.push(handle(at, theme::FLOW_PORT_HANDLE_PX));
                     ports.push(FlowPort {
                         slot,
                         outcome,
                         label: None,
-                        rect: handle(at),
+                        rect: handle(at, theme::FLOW_PORT_HANDLE_PX),
                         start: at,
                     });
                 }
                 None => open.push(outcome),
             }
         }
+        blocked.extend(
+            ends.iter()
+                .filter(|(from, _, _, _)| *from == slot)
+                .flat_map(|(_, _, _, route)| route.windows(2))
+                .filter_map(|pair| match pair {
+                    [a, b] => Some(span_rect(*a, *b)),
+                    _ => None,
+                }),
+        );
         blocked.sort_by(|a, b| a.bottom().total_cmp(&b.bottom()));
+        let mut rising = blocked.clone();
+        rising.sort_by(|a, b| b.y.total_cmp(&a.y));
         let mut next = rect.center().1 - open.len().saturating_sub(1) as f32 * pitch * HALF;
+        let mut above = next - pitch;
         for outcome in open {
             let label = copy::flow_outcome_label(outcome);
             let width = label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
@@ -150,14 +162,23 @@ pub fn flow_ports(
                     theme::FLOW_PORT_HEIGHT_PX,
                 )
             };
-            let middle = blocked.iter().fold(next, |middle, other| {
-                if other.intersects(&chip(middle)) {
-                    other.bottom() + theme::CANVAS_LABEL_GAP_PX + theme::FLOW_PORT_HEIGHT_PX * HALF
-                } else {
-                    middle
-                }
-            });
-            next = middle + pitch;
+            let clearance = theme::CANVAS_LABEL_GAP_PX + theme::FLOW_PORT_HEIGHT_PX * HALF;
+            let settle = |order: &[Rect], from: f32, down: bool| {
+                order.iter().fold(from, |middle, other| match other.intersects(&chip(middle)) {
+                    true if down => other.bottom() + clearance,
+                    true => other.y - clearance,
+                    false => middle,
+                })
+            };
+            let below = settle(&blocked, next, true);
+            let middle = if chip(below).bottom() > rect.bottom() {
+                let up = settle(&rising, above, false);
+                above = up - pitch;
+                up
+            } else {
+                next = below + pitch;
+                below
+            };
             ports.push(FlowPort {
                 slot,
                 outcome,
@@ -171,7 +192,10 @@ pub fn flow_ports(
 }
 
 fn port_at(ports: &[FlowPort], point: Point2) -> Option<usize> {
-    ports.iter().rposition(|port| port.rect.contains(point))
+    ports.iter().rposition(|port| match port.label {
+        Some(_) => port.rect.contains(point),
+        None => handle(port.start, theme::FLOW_PORT_HIT_PX).contains(point),
+    })
 }
 
 enum Gesture {

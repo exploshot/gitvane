@@ -1041,6 +1041,7 @@ pub const FLOW_NODE_META_TEXT_PX: f32 = 10.0;
 pub const FLOW_PORT_HEIGHT_PX: f32 = 16.0;
 pub const FLOW_PORT_OVERLAP_PX: f32 = 6.0;
 pub const FLOW_PORT_HANDLE_PX: f32 = 8.0;
+pub const FLOW_PORT_HIT_PX: f32 = 16.0;
 pub const FLOW_PORT_PADDING_X_PX: f32 = 6.0;
 pub const FLOW_PORT_TEXT_PX: f32 = 10.0;
 pub const FLOW_PALETTE_GAP_PX: f32 = 6.0;

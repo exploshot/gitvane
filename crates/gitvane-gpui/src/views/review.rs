@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
@@ -18,12 +17,11 @@ use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_I
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::LineAnchor;
-use crate::model::times::{SECONDS_PER_DAY, epoch_seconds};
 use crate::model::{
     AnalysisState, CanvasBounds, ConstellationSession, DiffLayout, DraftRecoveryAction,
-    OWNERSHIP_WINDOW_DAYS, OwnershipEffect, OwnershipGapsModel, ProviderReviewModel, Rect,
-    ReviewDrafts, ReviewIntent, ReviewMode, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag,
-    SplitLayout, SplitSide, SubmitRoute, is_browsable,
+    OwnershipEffect, OwnershipGapsModel, ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent,
+    ReviewMode, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
+    SubmitRoute, is_browsable, ownership_window_start,
 };
 use crate::molecules::{DiffScrolls, GapAction, VerdictControl};
 use crate::organisms::{
@@ -396,9 +394,13 @@ impl ReviewView {
                                 view.load_review_stack(path.clone(), cx);
                                 view.load_ownership_gaps(path, cx);
                             }
-                            Ok(None) => view.stack = ReviewStackNav::Unlinked,
-                            Err(error) => {
+                            Ok(None) => {
                                 view.stack = ReviewStackNav::Unlinked;
+                                view.ownership.reset();
+                            }
+                            Err(error) => {
+                                view.stack = ReviewStackNav::Failed;
+                                view.ownership.reset();
                                 view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
                             }
                         }
@@ -412,7 +414,7 @@ impl ReviewView {
 
     fn load_review_stack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.model.generation();
-        let loading = self.runtime.read_stacks(path, None);
+        let loading = self.runtime.read_stack_listing(path);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -422,14 +424,14 @@ impl ReviewView {
                 view.update(cx, |view, cx| {
                     if view.model.admits(generation) {
                         match outcome {
-                            Ok(data) => {
+                            Ok(listing) => {
                                 view.stack = ReviewStackNav::from_stacks(
-                                    &data.listing.stacks,
+                                    &listing.stacks,
                                     view.model.target(),
                                 );
                             }
                             Err(error) => {
-                                view.stack = ReviewStackNav::Absent;
+                                view.stack = ReviewStackNav::Failed;
                                 view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
                             }
                         }
@@ -443,8 +445,7 @@ impl ReviewView {
 
     fn load_ownership_gaps(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.ownership.begin();
-        let since = epoch_seconds(SystemTime::now()) - OWNERSHIP_WINDOW_DAYS * SECONDS_PER_DAY;
-        let loading = self.runtime.ownership_gaps(path.clone(), since);
+        let loading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -580,6 +581,7 @@ impl ReviewView {
         self.constellation_generation += 1;
         let generation = self.constellation_generation;
         self.constellation.begin_load();
+        self.analysis = None;
         let target = self.model.target();
         let (progress, updates) = watch::channel(None);
         let (pages, mut arrivals) = mpsc::unbounded_channel();
@@ -1165,7 +1167,7 @@ impl Render for ReviewView {
                     pending_phase: self.drafts.phase(),
                     pending_controls,
                     analysis: self.analysis.as_ref(),
-                    analysis_loading: self.constellation.loading(),
+                    analysis_state: self.constellation.state(),
                     stack: &self.stack,
                     ownership: self.ownership.rows(),
                 },

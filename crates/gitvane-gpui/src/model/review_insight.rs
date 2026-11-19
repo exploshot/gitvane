@@ -24,7 +24,9 @@ impl ReviewIntent {
         Self {
             intent: manifest.intent.clone(),
             summary: manifest.summary.clone(),
-            confidence: manifest.confidence.and_then(confidence_percent),
+            confidence: manifest
+                .confidence
+                .map(|confidence| (confidence * PERCENT_SCALE).round() as u8),
             groups: manifest
                 .stack_summaries
                 .iter()
@@ -35,10 +37,6 @@ impl ReviewIntent {
                 .collect(),
         }
     }
-}
-
-fn confidence_percent(confidence: f64) -> Option<u8> {
-    (0.0..=1.0).contains(&confidence).then(|| (confidence * PERCENT_SCALE).round() as u8)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +52,7 @@ pub enum ReviewStackNav {
     Pending,
     Unlinked,
     Absent,
+    Failed,
     Layers(Vec<ReviewStackLayer>),
 }
 
@@ -84,7 +83,7 @@ impl ReviewStackNav {
     pub fn layers(&self) -> &[ReviewStackLayer] {
         match self {
             Self::Layers(layers) => layers,
-            Self::Pending | Self::Unlinked | Self::Absent => &[],
+            Self::Pending | Self::Unlinked | Self::Absent | Self::Failed => &[],
         }
     }
 

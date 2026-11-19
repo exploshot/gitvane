@@ -1,10 +1,17 @@
+use std::time::SystemTime;
+
 use shared_errors::{Error, Result};
 use shared_types::repository_insights::OwnershipGaps;
 
 use super::repository::LoadGate;
+use super::times::{SECONDS_PER_DAY, epoch_seconds};
 use crate::copy;
 
-pub const OWNERSHIP_WINDOW_DAYS: i64 = 90;
+const OWNERSHIP_WINDOW_DAYS: i64 = 90;
+
+pub fn ownership_window_start() -> i64 {
+    epoch_seconds(SystemTime::now()) - OWNERSHIP_WINDOW_DAYS * SECONDS_PER_DAY
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnershipLine {
@@ -39,6 +46,11 @@ pub struct OwnershipGapsModel {
 impl OwnershipGapsModel {
     pub fn begin(&mut self) -> u64 {
         self.gate.begin()
+    }
+
+    pub fn reset(&mut self) {
+        self.gate.begin();
+        self.rows = OwnershipRows::Hidden;
     }
 
     pub fn admits(&self, generation: u64) -> bool {

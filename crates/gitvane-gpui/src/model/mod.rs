@@ -296,7 +296,7 @@ pub use operations::{
     session_from_outcome, session_rows, submit_plan, undo_offer,
 };
 pub use ownership_gaps::{
-    OWNERSHIP_WINDOW_DAYS, OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows,
+    OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows, ownership_window_start,
 };
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference};
 pub use provider_review::{

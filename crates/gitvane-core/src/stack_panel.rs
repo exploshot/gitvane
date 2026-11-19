@@ -126,6 +126,18 @@ pub fn pruned_operation_absent<T>(error: Error) -> Result<Option<T>> {
     }
 }
 
+pub async fn read_stack_listing(session: &DashboardSession, path: PathBuf) -> Result<StackListing> {
+    let identity = session.stack_identity(&path)?;
+    let repo_path = stack_commands::path_to_utf8_owned(&path)?;
+    stack_commands::list_stacks_for_repository_impl(
+        &STACK_SERVICES,
+        &session.store(),
+        identity,
+        repo_path,
+    )
+    .await
+}
+
 pub async fn read_stack_panel(
     session: &DashboardSession,
     path: PathBuf,

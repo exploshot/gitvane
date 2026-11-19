@@ -77,8 +77,8 @@ use shared_types::{
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewNodeId,
-    ReviewRepositoryProgress, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    ReviewRepositoryProgress, StackListing, SubmoduleInspection, SyncAdvisoryCorpusRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
@@ -1556,6 +1556,11 @@ impl RepositoryRuntime {
             &self.handle,
             async move { stack_panel::read_stack_panel(&session, path, wanted).await },
         )
+    }
+
+    pub fn read_stack_listing(&self, path: PathBuf) -> RuntimeFuture<StackListing> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::read_stack_listing(&session, path).await })
     }
 
     pub fn read_stack_imports(&self, path: PathBuf) -> RuntimeFuture<StackImportReadout> {

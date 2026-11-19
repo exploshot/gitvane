@@ -15,9 +15,9 @@ use crate::element_ids::{
     review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows, PendingControls, PendingRow,
-    ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewStackNav,
-    ReviewThread, ReviewThreadState,
+    AnalysisState, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows, PendingControls,
+    PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab, ReviewStackLayer,
+    ReviewStackNav, ReviewThread, ReviewThreadState,
 };
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state, ownership_panel};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
@@ -35,7 +35,7 @@ pub struct ReviewSide<'a> {
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
     pub analysis: Option<&'a ReviewIntent>,
-    pub analysis_loading: bool,
+    pub analysis_state: &'a AnalysisState,
     pub stack: &'a ReviewStackNav,
     pub ownership: &'a OwnershipRows,
 }
@@ -330,7 +330,7 @@ fn stack_layer_row(
 
 fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Div> {
     let line = match stack {
-        ReviewStackNav::Pending => return None,
+        ReviewStackNav::Pending | ReviewStackNav::Failed => return None,
         ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
         ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
         ReviewStackNav::Layers(layers) => {
@@ -354,16 +354,17 @@ fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Di
 
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let body = div().flex().flex_col().gap_3().p_3();
-    let body = match (props.analysis, props.analysis_loading) {
+    let body = match (props.analysis, props.analysis_state) {
         (Some(intent), _) => body.child(intent_section(intent)).children(groups_section(intent)),
-        (None, true) => {
+        (None, AnalysisState::Idle | AnalysisState::Loading | AnalysisState::Ready(_)) => {
             body.child(super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES))
         }
-        (None, false) => body.child(empty_state(
+        (None, AnalysisState::Absent) => body.child(empty_state(
             copy::REVIEW_ANALYSIS_EMPTY,
             None,
             REVIEW_ANALYSIS_EMPTY_SELECTOR,
         )),
+        (None, AnalysisState::Failed | AnalysisState::Unlinked) => body,
     };
     body.children(stack_section(props.stack, on_action)).children(ownership_panel(props.ownership))
 }

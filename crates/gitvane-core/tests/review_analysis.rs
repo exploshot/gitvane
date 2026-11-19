@@ -25,7 +25,7 @@ use providers::transport::{
     ApiClient, HttpResponse, HttpTransport, ResponseFuture, origin::InstanceOrigin,
 };
 use reqwest::{Request, StatusCode};
-use review_analysis::ReviewOrderRuleInput;
+use review_analysis::{ReviewAnalysisCallbacks, ReviewOrderRuleInput};
 use serde_json::json;
 use shared_errors::Error;
 use shared_errors::ReviewOrderRuleSource;
@@ -159,6 +159,12 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
         .find(|file| file.path == SECOND_REVIEW_FILE)
         .expect("second baseline file");
     assert!(baseline_first.ranking.order_rank < baseline_second.ranking.order_rank);
+    let evidence = git_engine::exact_tree_to_tree_review_evidence(
+        path,
+        &inventory.scope.base_oid,
+        &inventory.scope.head_oid,
+    )
+    .expect("local review evidence");
     let mut published = Vec::new();
     let (analysis, _) = analyze_with_repository_hotspots(
         path,
@@ -168,11 +174,14 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
             source: &ReviewOrderRuleSource::Global,
         },
         ReviewHotspotWindow { analyzed_at: HOTSPOT_REVIEW_TIME, checkpoint: &|| Ok(()) },
-        &mut |_, _, _, _| Ok(()),
-        &mut |_| Ok("generation".to_owned()),
-        &mut |page| {
-            published.push(page);
-            Ok(())
+        evidence.clone(),
+        ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |_| Ok("generation".to_owned()),
+            publish: &mut |page| {
+                published.push(page);
+                Ok(())
+            },
         },
     )
     .expect("published review analysis");
@@ -201,12 +210,15 @@ fn repository_hotspots_change_order_and_broken_history_records_unavailability() 
             source: &ReviewOrderRuleSource::Global,
         },
         ReviewHotspotWindow { analyzed_at: HOTSPOT_REVIEW_TIME, checkpoint: &|| Ok(()) },
-        &mut |_, _, _, _| Ok(()),
-        &mut |partition| {
-            published_summary = Some(partition.summary.clone());
-            Ok("degraded-generation".to_owned())
+        evidence,
+        ReviewAnalysisCallbacks {
+            progress: &mut |_, _, _, _| Ok(()),
+            begin: &mut |partition| {
+                published_summary = Some(partition.summary.clone());
+                Ok("degraded-generation".to_owned())
+            },
+            publish: &mut |_| Ok(()),
         },
-        &mut |_| Ok(()),
     )
     .expect("published review without hotspot history");
     assert_eq!(degraded.files.len(), inventory.files.len());

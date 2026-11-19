@@ -13,8 +13,8 @@ use providers::review_capture::{
 };
 use review_analysis::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewOrderRuleInput,
-    reconcile_review_capture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReviewAnalysisCallbacks,
+    ReviewOrderRuleInput, reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -525,6 +525,7 @@ async fn publish(
                 path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
             let reconciled = reconcile_review_capture(workdir, capture)?;
             let inventory = reconciled.inventory;
+            let local_evidence = reconciled.local_evidence;
             let mut comparison = comparison;
             comparison.reconciliation_digest = reconciled.proof.digest;
             let persisted = std::cell::Cell::new(0_u32);
@@ -632,9 +633,12 @@ async fn publish(
                     analyzed_at: saved_at,
                     checkpoint: &|| checkpoint(worker_cancellation.as_ref()),
                 },
-                &mut report,
-                &mut begin,
-                &mut publish,
+                local_evidence,
+                ReviewAnalysisCallbacks {
+                    progress: &mut report,
+                    begin: &mut begin,
+                    publish: &mut publish,
+                },
             )?;
             if let Some(started) = final_stack_persisted_at.get() {
                 tracing::info!(

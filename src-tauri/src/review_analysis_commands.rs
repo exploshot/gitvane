@@ -10,8 +10,8 @@ use providers::review_capture::{
 };
 use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use review_analysis::{
-    ProviderReviewCapture, ReviewAnalysisPhaseDurations, ReviewOrderRuleInput,
-    reconcile_review_capture,
+    ProviderReviewCapture, ReviewAnalysisCallbacks, ReviewAnalysisPhaseDurations,
+    ReviewOrderRuleInput, reconcile_review_capture,
 };
 use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
@@ -505,6 +505,7 @@ async fn publish_captured_review(
             }
             let reconciled = reconcile_review_capture(&workdir, capture)?;
             let inventory = reconciled.inventory;
+            let local_evidence = reconciled.local_evidence;
             let mut comparison = comparison;
             comparison.reconciliation_digest = reconciled.proof.digest;
             let persisted = std::cell::Cell::new(0_u32);
@@ -627,9 +628,12 @@ async fn publish_captured_review(
                             Ok(())
                         },
                     },
-                    &mut report,
-                    &mut begin,
-                    &mut publish,
+                    local_evidence,
+                    ReviewAnalysisCallbacks {
+                        progress: &mut report,
+                        begin: &mut begin,
+                        publish: &mut publish,
+                    },
                 )?;
             if let Some(cancellation) = &worker_cancellation {
                 cancellation.checkpoint()?;

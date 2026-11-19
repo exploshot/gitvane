@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod graph;
 mod hunk_walk;
@@ -295,16 +295,22 @@ fn validate_inventory_fence(inventory: &ReviewAnalysisInventory) -> Result<()> {
     Ok(())
 }
 
-fn authoritative_diff(
+fn local_review_evidence(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
-) -> Result<BTreeMap<String, AuthoritativeDiffFile>> {
+) -> Result<Vec<ReviewDiffFileEvidence>> {
     validate_inventory_fence(inventory)?;
-    let diff = exact_tree_to_tree_review_evidence(
+    exact_tree_to_tree_review_evidence(
         repo_path,
         &inventory.scope.base_oid,
         &inventory.scope.head_oid,
-    )?;
+    )
+}
+
+fn authoritative_diff(
+    inventory: &ReviewAnalysisInventory,
+    diff: Vec<ReviewDiffFileEvidence>,
+) -> Result<BTreeMap<String, AuthoritativeDiffFile>> {
     if diff.len() != inventory.files.len() {
         return Err(invalid("review analysis inventory does not match the complete diff"));
     }
@@ -1285,13 +1291,19 @@ pub fn analyze_pull_request_with_rules_and_publication(
     begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
     publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
-    analyze_pull_request_with_rules_and_hotspots(
+    let local_diff_started = Instant::now();
+    let local_evidence = local_review_evidence(repo_path, inventory)?;
+    let local_diff_duration = local_diff_started.elapsed();
+    let (analysis, mut durations) = analyze_pull_request_with_rules_and_hotspots(
         repo_path,
         inventory,
         ReviewOrderRuleInput { table: rule_table, source: table_source },
         &ReviewHotspotInput::Available(BTreeMap::new()),
+        local_evidence,
         ReviewAnalysisCallbacks { progress, begin, publish },
-    )
+    )?;
+    durations.authoritative_diff += local_diff_duration;
+    Ok((analysis, durations))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1317,6 +1329,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     inventory: &ReviewAnalysisInventory,
     rules: ReviewOrderRuleInput<'_>,
     hotspots: &ReviewHotspotInput,
+    local_evidence: Vec<ReviewDiffFileEvidence>,
     callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let ReviewAnalysisCallbacks { progress, begin, publish } = callbacks;
@@ -1333,7 +1346,7 @@ pub fn analyze_pull_request_with_rules_and_hotspots(
     let head_reader = source.revision(&inventory.scope.head_oid)?;
     let setup_duration = setup_phase.finish(SETUP_PHASE, inventory.files.len());
     let diff_phase = PhaseTimer::start();
-    let diff = authoritative_diff(repo_path, inventory)?;
+    let diff = authoritative_diff(inventory, local_evidence)?;
     let authoritative_diff_duration = diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
     let build_phase = PhaseTimer::start();
     let mut drafts = Vec::with_capacity(inventory.files.len());
@@ -1524,7 +1537,7 @@ pub fn validate_review_analysis(
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
 ) -> Result<()> {
-    let diff = authoritative_diff(repo_path, inventory)?;
+    let diff = authoritative_diff(inventory, local_review_evidence(repo_path, inventory)?)?;
     let source = RevisionBlobSource::open(repo_path)?;
     let base_reader = source.revision(&analysis.scope.base_oid)?;
     let head_reader = source.revision(&analysis.scope.head_oid)?;

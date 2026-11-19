@@ -1,9 +1,10 @@
+use git_engine::ReviewDiffFileEvidence;
 use review_analysis::{
     ReviewAnalysisCallbacks, ReviewAnalysisPhaseDurations, ReviewHotspotInput,
     ReviewOrderRuleInput, analyze_pull_request_with_rules_and_hotspots,
 };
 use shared_errors::{Error, Result, ReviewRepositoryRejection};
-use shared_types::{ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage};
+use shared_types::{ReviewAnalysis, ReviewAnalysisInventory};
 use workspace_runtime::file_hotspots::{FileHotspots, from_indexed_commits};
 
 pub const REVIEW_HOTSPOT_WINDOW_SECONDS: i64 = 90 * 24 * 60 * 60;
@@ -31,9 +32,8 @@ pub fn analyze_with_repository_hotspots(
     inventory: &ReviewAnalysisInventory,
     rules: ReviewOrderRuleInput<'_>,
     window: ReviewHotspotWindow<'_>,
-    progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
-    begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    local_evidence: Vec<ReviewDiffFileEvidence>,
+    callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let ReviewHotspotWindow { analyzed_at, checkpoint } = window;
     let since = analyzed_at.checked_sub(REVIEW_HOTSPOT_WINDOW_SECONDS).ok_or_else(|| {
@@ -50,7 +50,8 @@ pub fn analyze_with_repository_hotspots(
                 inventory,
                 rules,
                 &availability,
-                ReviewAnalysisCallbacks { progress, begin, publish },
+                local_evidence,
+                callbacks,
             );
         }
     };
@@ -81,6 +82,7 @@ pub fn analyze_with_repository_hotspots(
         inventory,
         rules,
         &availability,
-        ReviewAnalysisCallbacks { progress, begin, publish },
+        local_evidence,
+        callbacks,
     )
 }

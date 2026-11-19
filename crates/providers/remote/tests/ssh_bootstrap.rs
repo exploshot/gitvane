@@ -56,6 +56,16 @@ fn staged_guest_resources(fixture: &Fixture) -> PathBuf {
     fixture.runtime().parent().unwrap().join(APP_DATA_DIRECTORY).join("guest-image")
 }
 
+fn provision_installed_daemon_directory(fixture: &Fixture) {
+    let installed = installed_resources(fixture);
+    fs::create_dir_all(&installed).unwrap();
+    let mut directory = fixture.root.path().join("home");
+    for name in [".gitvane", "bin", installed.file_name().unwrap().to_str().unwrap()] {
+        directory.push(name);
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
 fn system_sidecars(fixture: &Fixture) -> PathBuf {
     fixture.root.path().join(SYSTEM_SIDECARS)
 }
@@ -907,6 +917,7 @@ async fn stage_observed(
     resources: &Path,
     observer: Option<&ResourceStagedObserver>,
 ) -> Result<(), RemoteConnectError> {
+    provision_installed_daemon_directory(fixture);
     let bundle = VerifiedResourceBundle::open(resources, resource_target()).unwrap();
     let consent = resource_token(fixture, &bundle);
     let capabilities = discover_ssh_host(&fixture.config, &consent).await.unwrap();
@@ -967,6 +978,7 @@ async fn staging_uploads_stay_within_the_concurrency_limit() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
+    provision_installed_daemon_directory(&fixture);
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let consent = resource_token(&fixture, &bundle);
     let capabilities = discover_ssh_host(&fixture.config, &consent).await.unwrap();

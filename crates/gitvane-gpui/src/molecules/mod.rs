@@ -145,7 +145,7 @@ pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use mode_pill::mode_pill;
 pub use multiplan_row::multiplan_row;
 pub use option_row::{muted_row, option_row, recovery_row};
-pub use ownership_panel::ownership_panel;
+pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub use popover::{DropdownAlign, dropdown_host, hovercard_host, open_on_arrows, popover_host};
 pub use profile_writer_badge::profile_writer_badge;

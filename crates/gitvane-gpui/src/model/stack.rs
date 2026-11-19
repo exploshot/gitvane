@@ -2977,9 +2977,9 @@ impl StackModel {
     fn restore_overflow(&self, data: &StackPanelData) -> Option<String> {
         (data.restore_points.len() > RESTORE_POINT_VISIBLE_LIMIT).then(|| {
             if self.all_restores {
-                copy::STACK_RESTORE_SHOW_FEWER.to_owned()
+                copy::SHOW_FEWER.to_owned()
             } else {
-                copy::stack_restore_show_all(data.restore_points.len())
+                copy::show_all(data.restore_points.len())
             }
         })
     }

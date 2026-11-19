@@ -308,14 +308,15 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                 let handler = on_action.clone();
                 Rc::new(move |cx| handler(CanvasAction::ToggleHunk(unit), cx))
             };
-            let detailed = constellation?.detailed(unit, level, session.selected());
-            let lines = detailed.then(|| (props.hunks)(node)).flatten();
+            let lines = constellation?
+                .detailed(unit, level, session.selected())
+                .then(|| (props.hunks)(node))
+                .flatten();
             Some(
                 constellation_card(&ConstellationCard {
                     index: unit,
                     node,
                     level,
-                    detailed,
                     progress: constellation?.progress(unit),
                     selected: session.selected() == Some(unit),
                     rect,

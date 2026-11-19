@@ -19,11 +19,13 @@ fn ownership_line(line: &OwnershipLine) -> Div {
         .child(muted_text(SharedString::from(line.detail.clone())))
 }
 
-pub fn ownership_panel(rows: &OwnershipRows) -> Option<Div> {
+pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
     let body = match rows {
         OwnershipRows::Hidden => return None,
         OwnershipRows::Absent => muted_text(copy::OWNERSHIP_ABSENT).into_any_element(),
-        OwnershipRows::Unavailable => muted_text(copy::OWNERSHIP_UNAVAILABLE).into_any_element(),
+        OwnershipRows::Unavailable(reason) => {
+            muted_text(copy::ownership_unavailable(reason)).into_any_element()
+        }
         OwnershipRows::Covered => muted_text(copy::OWNERSHIP_NO_GAPS)
             .debug_selector(|| OWNERSHIP_NOTICE_SELECTOR.to_owned())
             .into_any_element(),
@@ -36,9 +38,9 @@ pub fn ownership_panel(rows: &OwnershipRows) -> Option<Div> {
             .children(lines.iter().map(ownership_line))
             .into_any_element(),
     };
-    Some(
-        panel_frame(OWNERSHIP_PANEL_SELECTOR)
-            .child(section_title(copy::OWNERSHIP_TITLE))
-            .child(body),
-    )
+    Some(div().flex().flex_col().gap_1().child(section_title(copy::OWNERSHIP_TITLE)).child(body))
+}
+
+pub fn ownership_panel(rows: &OwnershipRows) -> Option<Div> {
+    ownership_section(rows).map(|section| panel_frame(OWNERSHIP_PANEL_SELECTOR).child(section))
 }

@@ -97,7 +97,7 @@ pub use commit_row::{
     CommitRowHandlers, CommitRowState, author_text, commit_row, sha_text, subject_text, when_text,
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
-pub use constellation_card::{CardFold, ConstellationCard, constellation_card};
+pub use constellation_card::{CardFold, ConstellationCard, DiffScrolls, constellation_card};
 pub use context_gap::{GapAction, context_gap};
 pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,

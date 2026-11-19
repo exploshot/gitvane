@@ -1,4 +1,5 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -68,6 +69,7 @@ pub struct ReviewView {
     constellation_generation: u64,
     constellation_head: Option<String>,
     canvas_bounds: CanvasBounds,
+    diff_scrolls: DiffScrolls,
     canvas_focus: FocusHandle,
 }
 
@@ -104,6 +106,7 @@ impl ReviewView {
             constellation_generation: 0,
             constellation_head: None,
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
+            diff_scrolls: Rc::new(RefCell::new(HashMap::new())),
             canvas_focus: cx.focus_handle(),
         };
         view.load(cx);
@@ -973,6 +976,7 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
+                    diff_scrolls: &self.diff_scrolls,
                     hunks: &|unit: &WalkUnit| self.model.hunk_lines(&unit.path, unit.lines),
                 },
                 &on_canvas,

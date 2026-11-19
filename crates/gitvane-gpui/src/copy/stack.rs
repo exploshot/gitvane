@@ -265,6 +265,10 @@ pub fn stack_restore_label(stack: &str) -> String {
     format!("Before restack \u{b7} {stack}")
 }
 
+pub fn stack_restore_timed_label(age: &str, stack: &str) -> String {
+    format!("Before restack \u{b7} {age} \u{b7} {stack}")
+}
+
 pub fn stack_restore_removed_stack(first: &str, others: usize) -> String {
     match others {
         0 => format!("removed stack with {first}"),

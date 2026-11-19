@@ -12,7 +12,7 @@ use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
     ManagementAction, ManagementModel, OperationsModel, RefView, TooltipCard, describe_worktree,
-    worktree_tooltip, worktree_unavailable_line,
+    worktree_tooltip,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -778,11 +778,7 @@ fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
 
 fn worktree_label(worktree: &Worktree) -> String {
     let description = describe_worktree(worktree);
-    let label = copy::worktree_name_branch(&description.name, &description.branch);
-    match worktree.unavailable_reason {
-        Some(reason) => copy::worktree_row_label(&label, worktree_unavailable_line(reason)),
-        None => label,
-    }
+    copy::worktree_name_branch(&description.name, &description.branch)
 }
 
 fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
@@ -797,6 +793,9 @@ fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
                         .is_some_and(|branch| matches_query(branch, query))
             })
             .map(|worktree| RefRowView {
+                meta: worktree
+                    .unavailable_reason
+                    .map(|_| copy::WORKTREE_ROW_UNAVAILABLE.to_owned()),
                 tooltip: Some(TooltipCard::titled(worktree_tooltip(
                     &worktree.path,
                     worktree.unavailable_reason,

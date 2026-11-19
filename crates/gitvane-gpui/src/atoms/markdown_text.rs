@@ -1,4 +1,4 @@
-use gpui::{Hsla, SharedString, rgb};
+use gpui::{HighlightStyle, Hsla, SharedString, rgb};
 use gpui_base::{TextView, TextViewStyle};
 
 use crate::theme;
@@ -15,7 +15,12 @@ fn markdown_style() -> TextViewStyle {
         .with_foreground(colour(palette.text))
         .with_muted_foreground(colour(palette.text_muted))
         .with_link(colour(palette.accent))
-        .with_code_background(colour(palette.surface_sunken))
+        .with_code_background(colour(palette.surface_raised))
+        .with_inline_code(HighlightStyle {
+            color: Some(colour(palette.text)),
+            background_color: Some(colour(palette.surface_raised)),
+            ..HighlightStyle::default()
+        })
         .with_border(colour(palette.border))
         .with_dark(palette.is_dark)
 }

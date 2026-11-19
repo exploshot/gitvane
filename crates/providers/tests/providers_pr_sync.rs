@@ -366,10 +366,7 @@ async fn github_null_stack_entry_does_not_claim_unstacked_membership() {
             }
         }
     });
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(response, &[]),
-    ]);
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(response, &[])]);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
@@ -380,7 +377,7 @@ async fn github_null_stack_entry_does_not_claim_unstacked_membership() {
     assert_eq!(page.items[0].facts.base_ref_name.as_deref(), Some("feature-parent"));
     assert_eq!(page.items[0].display.stack_position, None);
     assert_eq!(page.items[0].display.draft, None);
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
 }
 
 #[tokio::test]
@@ -414,10 +411,8 @@ async fn github_sync_populates_cached_display_fields() {
             "avatarUrl": "https://example.com/reviewer.png"
         }
     }]);
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(github_single_node_payload(node), &[]),
-    ]);
+    let transport =
+        ScriptedTransport::new(vec![graphql_ok_response(github_single_node_payload(node), &[])]);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
@@ -444,10 +439,10 @@ async fn github_sync_populates_cached_display_fields() {
     assert_eq!(labels[0].color.as_deref(), Some("#abcdef"));
     assert_eq!(display.description.as_deref(), Some("Review this change"));
     assert_eq!(display.stack_position, Some(2));
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
     let requests = transport.requests.lock().expect("requests");
-    assert!(requests.len() >= 2);
-    let query = requests[1].body().and_then(reqwest::Body::as_bytes).expect("graphql body");
+    assert!(!requests.is_empty());
+    let query = requests[0].body().and_then(reqwest::Body::as_bytes).expect("graphql body");
     let query = String::from_utf8_lossy(query);
     assert!(query.contains("isDraft"));
     assert!(query.contains("changedFiles"));
@@ -474,16 +469,14 @@ async fn github_sync_rejects_ci_count_overflow() {
             "statusContextCountsByState": []
         }
     });
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(github_single_node_payload(node), &[]),
-    ]);
+    let transport =
+        ScriptedTransport::new(vec![graphql_ok_response(github_single_node_payload(node), &[])]);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let error = adapter.sync_pull_requests(&repo, cursor).await.expect_err("overflowing CI count");
     assert!(matches!(&error, Error::Validation { .. }));
     assert!(error.to_string().contains("count"), "{error}");
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
 }
 
 #[tokio::test]
@@ -497,10 +490,8 @@ async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
         vec![user, team],
         Vec::new(),
     );
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(github_single_node_payload(node), &[]),
-    ]);
+    let transport =
+        ScriptedTransport::new(vec![graphql_ok_response(github_single_node_payload(node), &[])]);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
@@ -523,7 +514,7 @@ async fn github_sync_preserves_user_and_team_with_the_same_reviewer_name() {
     assert_eq!(display[1].login, "platform");
     assert_eq!(display[1].kind, Some(PullRequestReviewerDisplayKind::Team));
     assert_eq!(display[1].avatar_url, None);
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
 }
 
 #[tokio::test]
@@ -616,9 +607,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     });
 
     let replies = vec![
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(page1_graphql, &[("x-ratelimit-remaining", "4999")]),
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(page2_graphql, &[("x-ratelimit-remaining", "4998")]),
     ];
     let transport = ScriptedTransport::new(replies);
@@ -695,9 +684,9 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     );
 
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 2);
 
-    let req_page1_gql = &requests[1];
+    let req_page1_gql = &requests[0];
     assert_eq!(req_page1_gql.method(), Method::POST);
     assert_eq!(req_page1_gql.url().as_str(), "https://api.github.com/graphql");
     assert_eq!(req_page1_gql.headers().get("user-agent").unwrap(), "GitVane/0.1");
@@ -721,7 +710,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(body1["variables"]["reviewerSize"], 100);
     assert!(body1["variables"]["cursor"].is_null());
 
-    let req_page2_gql = &requests[3];
+    let req_page2_gql = &requests[1];
     let body2: Value =
         serde_json::from_slice(req_page2_gql.body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(body2["variables"]["cursor"], "cursor_page_1");
@@ -808,10 +797,7 @@ async fn test_missing_vs_null_fields() {
             }
         }
     });
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(valid_nulls, &[]),
-    ]);
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(valid_nulls, &[])]);
     let adapter = test_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
@@ -819,7 +805,7 @@ async fn test_missing_vs_null_fields() {
     assert_eq!(page.items[0].author, None);
     assert_eq!(page.items[0].review_decision, None);
     assert_eq!(page.items[0].state, PullRequestSyncState::Closed);
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
 
     let mut missing_author = json!({
         "repository": {
@@ -837,10 +823,7 @@ async fn test_missing_vs_null_fields() {
         .unwrap()
         .remove("author");
 
-    let transport_err = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(missing_author, &[]),
-    ]);
+    let transport_err = ScriptedTransport::new(vec![graphql_ok_response(missing_author, &[])]);
     let adapter_err = test_adapter(scope.clone(), transport_err.clone());
     let cursor_err = PullRequestSyncCursor::first(adapter_err.scope(), repo.remote_id());
     let page_err =
@@ -850,7 +833,7 @@ async fn test_missing_vs_null_fields() {
         page_err.skipped,
         vec![SkippedPullRequest { number: Some(2), reason: SkipReason::Text }]
     );
-    transport_err.assert_exhausted(2);
+    transport_err.assert_exhausted(1);
 
     let mut missing_decision = json!({
         "repository": {
@@ -868,15 +851,12 @@ async fn test_missing_vs_null_fields() {
         .unwrap()
         .remove("reviewDecision");
 
-    let transport_err2 = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(missing_decision, &[]),
-    ]);
+    let transport_err2 = ScriptedTransport::new(vec![graphql_ok_response(missing_decision, &[])]);
     let adapter_err2 = test_adapter(scope.clone(), transport_err2.clone());
     let cursor_err2 = PullRequestSyncCursor::first(adapter_err2.scope(), repo.remote_id());
     let err2 = adapter_err2.sync_pull_requests(&repo, cursor_err2).await.unwrap_err();
     assert!(err2.to_string().contains("reviewDecision"));
-    transport_err2.assert_exhausted(2);
+    transport_err2.assert_exhausted(1);
 
     let decisions = [
         ("APPROVED", PullRequestReviewDecision::Approved),
@@ -897,15 +877,12 @@ async fn test_missing_vs_null_fields() {
                 }
             }
         });
-        let t = ScriptedTransport::new(vec![
-            repo_rest_response(42, "octocat/hello-world"),
-            graphql_ok_response(node, &[]),
-        ]);
+        let t = ScriptedTransport::new(vec![graphql_ok_response(node, &[])]);
         let a = test_adapter(scope.clone(), t.clone());
         let c = PullRequestSyncCursor::first(a.scope(), repo.remote_id());
         let res = a.sync_pull_requests(&repo, c).await.unwrap().into_available().unwrap();
         assert_eq!(res.items[0].review_decision, Some(expected));
-        t.assert_exhausted(2);
+        t.assert_exhausted(1);
     }
 }
 
@@ -1085,10 +1062,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
                 }
             }
         });
-        let transport = ScriptedTransport::new(vec![
-            repo_rest_response(42, "octocat/hello-world"),
-            graphql_ok_response(data, &[]),
-        ]);
+        let transport = ScriptedTransport::new(vec![graphql_ok_response(data, &[])]);
         let adapter = test_adapter(scope.clone(), transport.clone());
         let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
         let result = adapter.sync_pull_requests(&repo, cursor).await;
@@ -1108,7 +1082,7 @@ async fn malformed_item_table_skips_unusable_identity_and_rejects_the_rest() {
                 rejected_seen += 1;
             }
         }
-        transport.assert_exhausted(2);
+        transport.assert_exhausted(1);
     }
     assert_eq!(skipped_seen, skipped_cases.len());
     assert_eq!(skipped_seen, 9);
@@ -1180,10 +1154,7 @@ async fn label_validation_skips_a_record_with_truncated_labels() {
             }
         }
     });
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(data_has_next, &[]),
-    ]);
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(data_has_next, &[])]);
     let adapter = test_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
@@ -1192,7 +1163,7 @@ async fn label_validation_skips_a_record_with_truncated_labels() {
         page.skipped,
         vec![SkippedPullRequest { number: Some(1), reason: SkipReason::Label }]
     );
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
 }
 
 #[tokio::test]
@@ -1217,28 +1188,22 @@ async fn malformed_graphql_and_errors_with_data_reject_and_a_duplicate_id_skips(
         }))
         .unwrap(),
     };
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        Ok(error_with_data_envelope),
-    ]);
+    let transport = ScriptedTransport::new(vec![Ok(error_with_data_envelope)]);
     let adapter = test_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let err = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err();
     assert!(err.to_string().contains("GraphQL errors"));
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
 
     let null_repo_envelope = json!({
         "repository": Value::Null
     });
-    let transport2 = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(null_repo_envelope, &[]),
-    ]);
+    let transport2 = ScriptedTransport::new(vec![graphql_ok_response(null_repo_envelope, &[])]);
     let adapter2 = test_adapter(scope.clone(), transport2.clone());
     let cursor2 = PullRequestSyncCursor::first(adapter2.scope(), repo.remote_id());
     let err2 = adapter2.sync_pull_requests(&repo, cursor2).await.unwrap_err();
     assert!(err2.to_string().contains("repository"));
-    transport2.assert_exhausted(2);
+    transport2.assert_exhausted(1);
 
     let duplicate_prs = json!({
         "repository": {
@@ -1252,10 +1217,7 @@ async fn malformed_graphql_and_errors_with_data_reject_and_a_duplicate_id_skips(
             }
         }
     });
-    let transport3 = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(duplicate_prs, &[]),
-    ]);
+    let transport3 = ScriptedTransport::new(vec![graphql_ok_response(duplicate_prs, &[])]);
     let adapter3 = test_adapter(scope.clone(), transport3.clone());
     let cursor3 = PullRequestSyncCursor::first(adapter3.scope(), repo.remote_id());
     let page3 =
@@ -1266,7 +1228,7 @@ async fn malformed_graphql_and_errors_with_data_reject_and_a_duplicate_id_skips(
         page3.skipped,
         vec![SkippedPullRequest { number: Some(2), reason: SkipReason::DuplicateId }]
     );
-    transport3.assert_exhausted(2);
+    transport3.assert_exhausted(1);
 
     let repo_id_mismatch = json!({
         "repository": {
@@ -1277,15 +1239,12 @@ async fn malformed_graphql_and_errors_with_data_reject_and_a_duplicate_id_skips(
             }
         }
     });
-    let transport4 = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(repo_id_mismatch, &[]),
-    ]);
+    let transport4 = ScriptedTransport::new(vec![graphql_ok_response(repo_id_mismatch, &[])]);
     let adapter4 = test_adapter(scope.clone(), transport4.clone());
     let cursor4 = PullRequestSyncCursor::first(adapter4.scope(), repo.remote_id());
     let err4 = adapter4.sync_pull_requests(&repo, cursor4).await.unwrap_err();
     assert!(err4.to_string().contains("identity changed"));
-    transport4.assert_exhausted(2);
+    transport4.assert_exhausted(1);
 
     let mut boundary_101_nodes = Vec::new();
     for i in 1..=101 {
@@ -1300,15 +1259,12 @@ async fn malformed_graphql_and_errors_with_data_reject_and_a_duplicate_id_skips(
             }
         }
     });
-    let transport5 = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(boundary_101, &[]),
-    ]);
+    let transport5 = ScriptedTransport::new(vec![graphql_ok_response(boundary_101, &[])]);
     let adapter5 = test_adapter(scope.clone(), transport5.clone());
     let cursor5 = PullRequestSyncCursor::first(adapter5.scope(), repo.remote_id());
     let err5 = adapter5.sync_pull_requests(&repo, cursor5).await.unwrap_err();
     assert!(err5.to_string().contains("pullRequests.nodes"));
-    transport5.assert_exhausted(2);
+    transport5.assert_exhausted(1);
 }
 
 #[tokio::test]
@@ -1330,9 +1286,7 @@ async fn test_cursor_validation_boundaries_and_repeats() {
         }
     });
     let transport_bound = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(page_with_boundary_cursor, &[]),
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(
             json!({
                 "repository": {
@@ -1355,7 +1309,7 @@ async fn test_cursor_validation_boundaries_and_repeats() {
     let outcome2 = adapter_bound.sync_pull_requests(&repo, c2).await.unwrap();
     let page2 = outcome2.into_available().unwrap();
     assert!(page2.next.is_none());
-    transport_bound.assert_exhausted(4);
+    transport_bound.assert_exhausted(2);
 
     let invalid_cursors = vec![
         (json!(""), "empty cursor"),
@@ -1383,15 +1337,12 @@ async fn test_cursor_validation_boundaries_and_repeats() {
                     }
                 }
             });
-            let t = ScriptedTransport::new(vec![
-                repo_rest_response(42, "octocat/hello-world"),
-                graphql_ok_response(page_data, &[]),
-            ]);
+            let t = ScriptedTransport::new(vec![graphql_ok_response(page_data, &[])]);
             let a = test_adapter(scope.clone(), t.clone());
             let c = PullRequestSyncCursor::first(a.scope(), repo.remote_id());
             let res = a.sync_pull_requests(&repo, c).await;
             assert!(res.is_err(), "cursor '{label}', hasNextPage={has_next}: {res:?}");
-            t.assert_exhausted(2);
+            t.assert_exhausted(1);
             rejected_pages += 1;
         }
     }
@@ -1423,9 +1374,7 @@ async fn test_cursor_validation_boundaries_and_repeats() {
         }
     });
     let t_repeat = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(page_initial, &[]),
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(page_repeated, &[]),
     ]);
     let a_repeat = test_adapter(scope.clone(), t_repeat.clone());
@@ -1435,7 +1384,7 @@ async fn test_cursor_validation_boundaries_and_repeats() {
     let c_next = page_res1.next.unwrap();
     let repeat_err = a_repeat.sync_pull_requests(&repo, c_next).await.unwrap_err();
     assert!(repeat_err.to_string().contains("repeated"));
-    t_repeat.assert_exhausted(4);
+    t_repeat.assert_exhausted(2);
 
     let cycle_page_a = json!({
         "repository": {
@@ -1456,11 +1405,8 @@ async fn test_cursor_validation_boundaries_and_repeats() {
         }
     });
     let t_cycle = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(cycle_page_a.clone(), &[]),
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(cycle_page_b, &[]),
-        repo_rest_response(42, "octocat/hello-world"),
         graphql_ok_response(cycle_page_a, &[]),
     ]);
     let a_cycle = test_adapter(scope.clone(), t_cycle.clone());
@@ -1476,7 +1422,7 @@ async fn test_cursor_validation_boundaries_and_repeats() {
     let cycle_err =
         a_cycle.sync_pull_requests(&repo, page_cycle_b.next.unwrap()).await.unwrap_err();
     assert!(cycle_err.to_string().contains("repeated"));
-    t_cycle.assert_exhausted(6);
+    t_cycle.assert_exhausted(3);
 
     let page_missing_end_cursor = json!({
         "repository": {
@@ -1489,15 +1435,12 @@ async fn test_cursor_validation_boundaries_and_repeats() {
             }
         }
     });
-    let t_missing = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(page_missing_end_cursor, &[]),
-    ]);
+    let t_missing = ScriptedTransport::new(vec![graphql_ok_response(page_missing_end_cursor, &[])]);
     let a_missing = test_adapter(scope.clone(), t_missing.clone());
     let c_missing = PullRequestSyncCursor::first(a_missing.scope(), repo.remote_id());
     let err_missing = a_missing.sync_pull_requests(&repo, c_missing).await.unwrap_err();
     assert!(err_missing.to_string().contains("endCursor"));
-    t_missing.assert_exhausted(2);
+    t_missing.assert_exhausted(1);
 }
 
 #[tokio::test]
@@ -1516,17 +1459,14 @@ async fn test_remaining_zero_retains_data_and_rate_limit() {
             }
         }
     });
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(
-            data,
-            &[
-                ("x-ratelimit-remaining", "0"),
-                ("x-ratelimit-limit", "5000"),
-                ("x-ratelimit-reset", "1700003600"),
-            ],
-        ),
-    ]);
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(
+        data,
+        &[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-limit", "5000"),
+            ("x-ratelimit-reset", "1700003600"),
+        ],
+    )]);
     let adapter = test_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await.unwrap();
@@ -1539,7 +1479,7 @@ async fn test_remaining_zero_retains_data_and_rate_limit() {
     assert_eq!(page.rate_limit.limit, Some(5000));
     assert_eq!(page.rate_limit.reset_epoch_seconds, Some(1700003600));
 
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
 }
 
 #[tokio::test]
@@ -1550,10 +1490,7 @@ async fn test_oversized_response_rejected() {
     let oversized_body = vec![b' '; MAX_RESPONSE_BYTES + 1];
     let oversized_response =
         HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body: oversized_body };
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        Ok(oversized_response),
-    ]);
+    let transport = ScriptedTransport::new(vec![Ok(oversized_response)]);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let err = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err();
@@ -1561,7 +1498,7 @@ async fn test_oversized_response_rejected() {
     assert!(message.contains("size limit"));
     assert!(message.contains(&format!("cap={MAX_RESPONSE_BYTES} bytes")));
     assert!(message.contains(&format!("read={} bytes", MAX_RESPONSE_BYTES + 1)));
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
 }
 
 const BODY_MARKER: &str = "secret-body-marker";
@@ -1570,12 +1507,11 @@ async fn invalid_body_message(body: Vec<u8>) -> String {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);
     let reply = HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body };
-    let transport =
-        ScriptedTransport::new(vec![repo_rest_response(42, "octocat/hello-world"), Ok(reply)]);
+    let transport = ScriptedTransport::new(vec![Ok(reply)]);
     let adapter = test_adapter(scope, transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let message = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err().to_string();
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
     message
 }
 
@@ -1603,7 +1539,7 @@ async fn an_empty_200_answer_is_retried_then_reported_as_transient() {
     let repo = test_repository(&scope, 42);
     let empty =
         || Ok(HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body: Vec::new() });
-    let mut replies = vec![repo_rest_response(42, "octocat/hello-world")];
+    let mut replies = Vec::new();
     let attempts = providers::transport::backoff::MAX_RETRY_ATTEMPTS as usize;
     assert!(attempts >= 2);
     replies.extend((0..attempts).map(|_| empty()));
@@ -1613,7 +1549,7 @@ async fn an_empty_200_answer_is_retried_then_reported_as_transient() {
     let message = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err().to_string();
     assert!(message.contains("empty response"), "{message}");
     assert!(!message.contains("validation"), "{message}");
-    transport.assert_exhausted(1 + attempts);
+    transport.assert_exhausted(attempts);
 }
 
 #[tokio::test]
@@ -1639,18 +1575,15 @@ async fn test_read_query_retry_on_503_vs_mutation_no_retry() {
         body: b"service temporarily unavailable".to_vec(),
     };
 
-    let read_transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        Ok(transient_503),
-        graphql_ok_response(data, &[]),
-    ]);
+    let read_transport =
+        ScriptedTransport::new(vec![Ok(transient_503), graphql_ok_response(data, &[])]);
     let read_adapter = test_adapter(scope.clone(), read_transport.clone());
     let cursor = PullRequestSyncCursor::first(read_adapter.scope(), repo.remote_id());
     let outcome = read_adapter.sync_pull_requests(&repo, cursor).await.unwrap();
     let page = outcome.into_available().unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].full_database_id.as_i64(), 888);
-    read_transport.assert_exhausted(3);
+    read_transport.assert_exhausted(2);
 
     let current_pr_rest = json!({
         "id": 1,
@@ -3433,14 +3366,12 @@ async fn github_skipped_for(node: Value) -> Vec<SkippedPullRequest> {
 async fn github_page_for(node: Value) -> Result<PullRequestSyncPage> {
     let scope = test_cloud_scope("12345");
     let repo = test_repository(&scope, 42);
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(github_single_node_payload(node), &[]),
-    ]);
+    let transport =
+        ScriptedTransport::new(vec![graphql_ok_response(github_single_node_payload(node), &[])]);
     let adapter = test_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await;
-    transport.assert_exhausted(2);
+    transport.assert_exhausted(1);
     outcome?.into_available()
 }
 
@@ -3808,10 +3739,7 @@ async fn an_unusable_title_skips_one_pull_request_and_normalises_control_charact
             }
         }
     });
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(data, &[]),
-    ]);
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(data, &[])]);
     let adapter = test_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
 
@@ -3889,10 +3817,7 @@ async fn each_unusable_record_field_skips_exactly_that_github_pull_request() {
             }
         }
     });
-    let transport = ScriptedTransport::new(vec![
-        repo_rest_response(42, "octocat/hello-world"),
-        graphql_ok_response(data, &[]),
-    ]);
+    let transport = ScriptedTransport::new(vec![graphql_ok_response(data, &[])]);
     let adapter = test_adapter(scope.clone(), transport.clone());
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
 

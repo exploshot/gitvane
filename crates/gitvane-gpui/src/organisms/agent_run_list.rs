@@ -2,18 +2,16 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, IconName, SurfaceVariant, action_click, caps_title, meta_text, skeleton_line,
-    surface,
+    ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, button, caps_title,
+    meta_text, skeleton_line, surface,
 };
 use crate::copy;
 use crate::element_ids::{
-    AGENT_MODE_FLOWS_ID, AGENT_MODE_RUNS_ID, AGENT_RUN_GROUP_PREFIX, AGENT_RUNS_EMPTY_SELECTOR,
-    AGENT_RUNS_LIST_ID, AGENT_RUNS_LIST_SELECTOR, agent_run_control_id,
+    AGENT_MODE_FLOWS_ID, AGENT_MODE_RUNS_ID, AGENT_RUN_GROUP_PREFIX, AGENT_RUNS_LIST_ID,
+    AGENT_RUNS_LIST_SELECTOR, AGENT_RUNS_RUN_FLOW_ID, agent_run_control_id,
 };
 use crate::model::{AgentRunAction, AgentRunsModel, AgentsMode, RunControl, RunGroupView, RunRow};
-use crate::molecules::{
-    RunRowControl, agent_run_row, icon_empty_state, section_header, selectable_tab,
-};
+use crate::molecules::{RunRowControl, agent_run_row, section_header, selectable_tab};
 use crate::theme;
 
 const SKELETON_ROWS: usize = 4;
@@ -38,11 +36,22 @@ pub fn agent_mode_header(model: &AgentRunsModel, on_action: &ActionHandler<Agent
         .child(
             div()
                 .flex()
-                .items_baseline()
+                .items_center()
                 .gap_2()
                 .child(caps_title(copy::AGENT_RUNS_TITLE))
-                .child(meta_text(copy::agent_runs_active_count(model.active_count()))),
+                .child(meta_text(copy::agent_runs_active_count(model.active_count())))
+                .child(div().flex_1())
+                .children((mode == AgentsMode::Runs).then(|| {
+                    button(
+                        ButtonKind::Primary,
+                        AGENT_RUNS_RUN_FLOW_ID,
+                        copy::AGENT_RUNS_RUN_FLOW,
+                        true,
+                        action_click(on_action, AgentRunAction::SetMode(AgentsMode::Flows)),
+                    )
+                })),
         )
+        .children(model.usage_text().map(meta_text))
         .child(
             div()
                 .flex()
@@ -123,23 +132,10 @@ fn body(
     on_action: &ActionHandler<AgentRunAction>,
 ) -> Vec<AnyElement> {
     if model.unavailable() {
-        return vec![
-            icon_empty_state(
-                IconName::Info,
-                copy::AGENT_RUNS_NO_REPOSITORY,
-                AGENT_RUNS_EMPTY_SELECTOR,
-            )
-            .into_any_element(),
-        ];
+        return Vec::new();
     }
     if !model.loaded() {
         return vec![skeleton().into_any_element()];
-    }
-    if model.runs().is_empty() {
-        return vec![
-            icon_empty_state(IconName::Bot, copy::AGENT_RUNS_EMPTY, AGENT_RUNS_EMPTY_SELECTOR)
-                .into_any_element(),
-        ];
     }
     model.groups(now_seconds).into_iter().flat_map(|view| group_section(view, on_action)).collect()
 }

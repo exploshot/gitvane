@@ -1062,5 +1062,4 @@ pub const AGENT_RUN_POLL_INTERVAL: std::time::Duration = std::time::Duration::fr
 pub const AGENT_TIMELINE_NODE_PX: f32 = 20.0;
 pub const AGENT_TIMELINE_RAIL_PX: f32 = 1.0;
 pub const AGENT_TIMELINE_GAP_PX: f32 = 8.0;
-pub const AGENT_METRIC_TILE_MIN_PX: f32 = 120.0;
 pub const AGENT_INSPECTOR_GAP_PX: f32 = 16.0;

@@ -188,12 +188,14 @@ impl RepositoryView {
         );
         let body = self.insights.body(epoch_day(SystemTime::now()));
         let dependencies = self.dependencies_in(DiffSlot::History).changed_rows();
+        let width = window.viewport_size().width;
         let props = InsightsDashboard {
             preset: self.insights.preset(),
             grouping: self.insights.grouping(),
             body: &body,
             fields,
-            stacked: window.viewport_size().width < px(theme::INSIGHTS_STACK_BELOW_PX),
+            stacked: width < px(theme::INSIGHTS_STACK_BELOW_PX),
+            paired: width < px(theme::INSIGHTS_PAIR_TILES_BELOW_PX),
             range: self.insights.range_label(),
             updated: self.insights.updated_label(),
             ci: self.repository_pull_requests.ci(),

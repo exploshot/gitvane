@@ -181,7 +181,7 @@ pub use sidebar_header::{HeaderButton, SidebarHeader, sidebar_header, sidebar_ra
 pub use split_button::{ghost_split, split_button};
 pub use stack_grid::{grow_cell, stack_grid};
 pub use stat_bar::stat_summary;
-pub use stat_tile::{stat_panel, stat_pending_panel, stat_tile};
+pub use stat_tile::stat_panel;
 pub use summary_tab::summary_tab;
 pub use switcher::{
     Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, segmented_control,

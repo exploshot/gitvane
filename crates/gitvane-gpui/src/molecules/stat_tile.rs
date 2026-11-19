@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, relative, rgb};
+use gpui::{Div, FontWeight, SharedString, div, px, relative, rgb};
 
 use super::dashboard_panel::{PanelHeader, PanelState, dashboard_panel};
 use crate::atoms::skeleton_line;
@@ -15,13 +15,8 @@ fn tone_color(tone: StatTone) -> u32 {
 }
 
 fn sparkline(values: &[f32], color: u32) -> Div {
-    div()
-        .flex()
-        .items_end()
-        .gap(px(theme::INSIGHTS_SPARK_GAP_PX))
-        .w_full()
-        .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
-        .children(values.iter().map(|value| {
+    div().flex().items_end().gap(px(theme::INSIGHTS_SPARK_GAP_PX)).size_full().children(
+        values.iter().map(|value| {
             div()
                 .flex_1()
                 .min_w_0()
@@ -30,61 +25,49 @@ fn sparkline(values: &[f32], color: u32) -> Div {
                 .rounded_sm()
                 .bg(rgb(color))
                 .opacity(if *value > 0.0 { 1.0 } else { theme::INSIGHTS_SPARK_ZERO_OPACITY })
-        }))
-}
-
-fn stat_value(value: impl Into<SharedString>, color: u32) -> Div {
-    div()
-        .text_size(px(theme::INSIGHTS_STAT_VALUE_PX))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(color))
-        .child(value.into())
-}
-
-pub fn stat_tile(tile: &StatTile) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(stat_value(tile.value.clone(), theme::palette().text))
-        .child(sparkline(&tile.spark, tone_color(tile.tone)))
-        .into_any_element()
-}
-
-fn stat_tile_skeleton() -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(theme::INSIGHTS_STAT_VALUE_PX))
-                .child(skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH)),
-        )
-        .child(
-            div()
-                .w_full()
-                .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
-                .rounded_sm()
-                .bg(rgb(theme::palette().border)),
-        )
-        .into_any_element()
-}
-
-pub fn stat_pending_panel(selector: &'static str, label: &'static str, range: &str) -> Div {
-    dashboard_panel(
-        selector,
-        PanelHeader { title: label, range: Some(range.to_owned()), extras: Vec::new() },
-        PanelState::Pending(stat_tile_skeleton()),
+        }),
     )
 }
 
-pub fn stat_panel(selector: &'static str, tile: &StatTile, range: &str) -> Div {
+fn stat_value(value: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(theme::INSIGHTS_STAT_VALUE_PX))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::palette().text))
+        .child(value.into())
+}
+
+fn stat_row(value: Div, spark: Div) -> Div {
+    div().flex().items_center().gap_3().child(div().flex_1().min_w_0().child(value)).child(
+        div()
+            .flex_none()
+            .w(px(theme::INSIGHTS_STAT_SPARK_WIDTH_PX))
+            .h(px(theme::INSIGHTS_SPARK_HEIGHT_PX))
+            .child(spark),
+    )
+}
+
+fn stat_tile(tile: &StatTile) -> Div {
+    stat_row(stat_value(tile.value.clone()), sparkline(&tile.spark, tone_color(tile.tone)))
+}
+
+fn stat_tile_skeleton() -> Div {
+    stat_row(
+        skeleton_line(theme::INSIGHTS_STAT_SKELETON_WIDTH),
+        div().size_full().rounded_sm().bg(rgb(theme::palette().border)),
+    )
+}
+
+pub fn stat_panel(
+    selector: &'static str,
+    label: &'static str,
+    tile: Option<&StatTile>,
+    range: &str,
+) -> Div {
+    let body = tile.map_or_else(stat_tile_skeleton, stat_tile);
     dashboard_panel(
         selector,
-        PanelHeader { title: tile.label, range: Some(range.to_owned()), extras: Vec::new() },
-        PanelState::Ready(stat_tile(tile)),
+        PanelHeader { title: label, range: Some(range.to_owned()), extras: Vec::new() },
+        PanelState::Ready(body.into_any_element()),
     )
 }

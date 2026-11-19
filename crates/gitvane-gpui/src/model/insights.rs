@@ -37,6 +37,7 @@ const AXIS_MONTH_FORMAT: &str = "%b %y";
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const QUIET_DAY_COMMITS: u64 = 0;
 const QUIET_PERIOD: (u64, u64, u64) = (0, 0, 0);
+const PRESET_WEEK_DAYS: i64 = 7;
 const PRESET_MONTH_DAYS: i64 = 30;
 const PRESET_QUARTER_DAYS: i64 = 90;
 const PRESET_YEAR_DAYS: i64 = 365;
@@ -46,6 +47,7 @@ const THOUSANDS_SEPARATOR: char = ',';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsightsPreset {
+    Week,
     Month,
     Quarter,
     Year,
@@ -53,7 +55,7 @@ pub enum InsightsPreset {
 }
 
 impl InsightsPreset {
-    pub const ALL: [Self; 4] = [Self::Month, Self::Quarter, Self::Year, Self::All];
+    pub const ALL: [Self; 5] = [Self::Week, Self::Month, Self::Quarter, Self::Year, Self::All];
 
     pub fn slug(self) -> String {
         match self {
@@ -64,6 +66,7 @@ impl InsightsPreset {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Week => copy::INSIGHTS_RANGE_7,
             Self::Month => copy::INSIGHTS_RANGE_30,
             Self::Quarter => copy::INSIGHTS_RANGE_90,
             Self::Year => copy::INSIGHTS_RANGE_YEAR,
@@ -73,6 +76,7 @@ impl InsightsPreset {
 
     pub fn days(self) -> i64 {
         match self {
+            Self::Week => PRESET_WEEK_DAYS,
             Self::Month => PRESET_MONTH_DAYS,
             Self::Quarter => PRESET_QUARTER_DAYS,
             Self::Year => PRESET_YEAR_DAYS,
@@ -82,6 +86,7 @@ impl InsightsPreset {
 
     fn grouping(self, current: ActivityGrouping) -> ActivityGrouping {
         match self {
+            Self::Week => ActivityGrouping::Day,
             Self::All => ActivityGrouping::Month,
             _ => current,
         }

@@ -1,16 +1,14 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
 
-use crate::atoms::{SurfaceVariant, meta_text, muted_text, status_dot, surface};
+use crate::atoms::{SurfaceVariant, meta_text, muted_text, surface};
 use crate::element_ids::INSIGHTS_SKELETON_SELECTOR;
 use crate::theme;
 
 pub enum PanelState {
     Ready(AnyElement),
-    Loading(&'static str),
-    Pending(AnyElement),
+    Loading,
     Empty(&'static str),
-    Unavailable(&'static str),
 }
 
 pub struct PanelHeader {
@@ -20,27 +18,15 @@ pub struct PanelHeader {
 }
 
 impl PanelState {
-    fn dot(&self) -> u32 {
-        let palette = theme::palette();
-        match self {
-            Self::Ready(_) => palette.success,
-            Self::Loading(_) | Self::Pending(_) => palette.warning,
-            Self::Empty(_) | Self::Unavailable(_) => palette.text_muted,
-        }
-    }
-
     fn body(self) -> AnyElement {
         match self {
-            Self::Ready(body) | Self::Pending(body) => body,
-            Self::Loading(note) => div()
+            Self::Ready(body) => body,
+            Self::Loading => div()
                 .debug_selector(|| INSIGHTS_SKELETON_SELECTOR.to_owned())
-                .flex()
-                .flex_col()
-                .gap_2()
                 .child(skeleton())
-                .child(meta_text(note))
                 .into_any_element(),
-            Self::Empty(line) | Self::Unavailable(line) => div()
+            Self::Empty(line) => div()
+                .flex_1()
                 .min_h(px(theme::INSIGHTS_STATE_HEIGHT_PX))
                 .flex()
                 .items_center()
@@ -52,26 +38,9 @@ impl PanelState {
 }
 
 pub fn dashboard_panel(selector: &'static str, header: PanelHeader, state: PanelState) -> Div {
-    let dot = state.dot();
-    let range = header.range.map(|range| meta_text(SharedString::from(range)));
-    let title = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .w_full()
-        .child(status_dot(dot))
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .whitespace_nowrap()
-                .child(SharedString::from(header.title)),
-        )
-        .child(
-            div().ml_auto().flex().items_center().gap_2().children(header.extras).children(range),
-        )
-        .into_any_element();
-    panel(selector, title, Some(state.body()))
+    let range = header.range.map(|range| meta_text(range).into_any_element());
+    let extras = header.extras.into_iter().chain(range).collect();
+    panel(selector, panel_title(header.title, extras), Some(state.body()))
 }
 
 pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
@@ -82,12 +51,13 @@ pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
         .w_full()
         .child(
             div()
-                .text_sm()
+                .min_w_0()
+                .truncate()
+                .text_size(px(theme::PANEL_TITLE_TEXT_PX))
                 .font_weight(FontWeight::SEMIBOLD)
-                .whitespace_nowrap()
                 .child(SharedString::from(title)),
         )
-        .child(div().ml_auto().flex().items_center().gap_2().children(extras))
+        .child(div().ml_auto().flex_none().flex().items_center().gap_2().children(extras))
         .into_any_element()
 }
 

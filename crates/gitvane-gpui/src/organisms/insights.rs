@@ -1,9 +1,10 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{
-    ButtonKind, action_click, button, meta_text, muted_text, section_title, tab_pill, text_action,
+    ButtonKind, IconName, action_click, button, compact_tab, meta_text, pressable, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,9 +21,9 @@ use crate::model::{
     InsightsReady, PUNCH_HOURS, grouping_label, grouping_slug,
 };
 use crate::molecules::{
-    BarKind, InsightsHandler, PanelHeader, PanelState, bar_chart, churn_legend, ci_check_rows,
-    ci_slow_rows, commit_lines, dashboard_panel, dashboard_row, heat_calendar, heat_legend,
-    punch_grid, stat_panel, stat_pending_panel,
+    BarKind, InsightsHandler, PanelHeader, PanelState, bar_chart, centred_empty_state,
+    churn_legend, ci_check_rows, ci_slow_rows, commit_lines, dashboard_panel, dashboard_row,
+    heat_calendar, heat_legend, punch_grid, stat_panel, tab_track,
 };
 use crate::organisms::dependency_row;
 use crate::theme;
@@ -34,6 +35,7 @@ pub struct InsightsDashboard<'a> {
     pub body: &'a InsightsBody,
     pub fields: (Stateful<Div>, Stateful<Div>),
     pub stacked: bool,
+    pub paired: bool,
     pub updated: Option<String>,
     pub ci: Option<&'a CiInsightsBody>,
     pub dependencies: &'a [DependencyRowView],
@@ -42,6 +44,7 @@ pub struct InsightsDashboard<'a> {
 struct Frame<'a> {
     range: &'a str,
     stacked: bool,
+    paired: bool,
     on_action: &'a InsightsHandler,
 }
 
@@ -52,23 +55,56 @@ const STAT_LABELS: [&str; 4] = [
     copy::INSIGHTS_ACTIVE_DAYS,
 ];
 
+fn segment(
+    id: SharedString,
+    label: &'static str,
+    selected: bool,
+    action: InsightsAction,
+    on_action: &InsightsHandler,
+) -> AnyElement {
+    let selector = id.to_string();
+    pressable(
+        compact_tab(div().debug_selector(move || selector.clone()), selected).child(label),
+        id,
+        true,
+        action_click(on_action, action),
+    )
+    .into_any_element()
+}
+
 fn grouping_tabs(grouping: ActivityGrouping, on_action: &InsightsHandler) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(GROUPINGS.map(|option| {
-            tab_pill(
-                text_action(
+    tab_track(
+        GROUPINGS
+            .into_iter()
+            .map(|option| {
+                segment(
                     insights_group_id(grouping_slug(option)),
                     grouping_label(option),
-                    true,
-                    action_click(on_action, InsightsAction::Group(option)),
-                ),
-                grouping == option,
-            )
-        }))
-        .into_any_element()
+                    grouping == option,
+                    InsightsAction::Group(option),
+                    on_action,
+                )
+            })
+            .collect(),
+    )
+    .into_any_element()
+}
+
+fn range_tabs(preset: Option<InsightsPreset>, on_action: &InsightsHandler) -> Div {
+    tab_track(
+        InsightsPreset::ALL
+            .into_iter()
+            .map(|option| {
+                segment(
+                    insights_range_id(&option.slug()),
+                    option.label(),
+                    preset == Some(option),
+                    InsightsAction::Preset(option),
+                    on_action,
+                )
+            })
+            .collect(),
+    )
 }
 
 fn dashboard_bar(
@@ -97,18 +133,7 @@ fn dashboard_bar(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .children(InsightsPreset::ALL.map(|option| {
-                    tab_pill(
-                        text_action(
-                            insights_range_id(&option.slug()),
-                            option.label(),
-                            true,
-                            action_click(on_action, InsightsAction::Preset(option)),
-                        ),
-                        preset == Some(option),
-                    )
-                }))
-                .child(muted_text(copy::INSIGHTS_CUSTOM_RANGE))
+                .child(range_tabs(preset, on_action))
                 .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.0))
                 .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.1)),
         )
@@ -146,45 +171,47 @@ fn lined(ready: Option<&InsightsReady>) -> Option<&InsightsReady> {
 
 fn gated(
     source: Option<&InsightsReady>,
-    note: &'static str,
     build: impl FnOnce(&InsightsReady) -> AnyElement,
 ) -> PanelState {
-    source.map_or(PanelState::Loading(note), |ready| PanelState::Ready(build(ready)))
+    source.map_or(PanelState::Loading, |ready| PanelState::Ready(build(ready)))
 }
 
 fn cell(span: f32, panel: Div) -> (f32, AnyElement) {
     (span, panel.into_any_element())
 }
 
-fn tiles(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
-    let items = STAT_LABELS
+fn tiles(frame: &Frame, ready: Option<&InsightsReady>) -> Vec<AnyElement> {
+    let (span, per_row) = if frame.paired {
+        (theme::INSIGHTS_SPAN_HALF, theme::INSIGHTS_TILES_PER_PAIRED_ROW)
+    } else {
+        (theme::INSIGHTS_SPAN_STAT, STAT_LABELS.len())
+    };
+    let mut panels = STAT_LABELS
         .into_iter()
         .map(|label| {
-            let loaded = counted(ready)
+            let tile = counted(ready)
                 .and_then(|ready| ready.stats.iter().find(|tile| tile.label == label));
-            cell(
-                theme::INSIGHTS_SPAN_STAT,
-                match loaded {
-                    Some(tile) => stat_panel(INSIGHTS_STATS_SELECTOR, tile, frame.range),
-                    None => stat_pending_panel(INSIGHTS_STATS_SELECTOR, label, frame.range),
-                },
-            )
+            cell(span, stat_panel(INSIGHTS_STATS_SELECTOR, label, tile, frame.range))
         })
-        .collect();
-    dashboard_row(frame.stacked, items)
+        .peekable();
+    let mut rows = Vec::new();
+    while panels.peek().is_some() {
+        rows.push(dashboard_row(false, panels.by_ref().take(per_row).collect()).into_any_element());
+    }
+    rows
 }
 
 fn volume_panel(frame: &Frame, ready: Option<&InsightsReady>, grouping: ActivityGrouping) -> Div {
     let extras = counted(ready).map_or_else(Vec::new, |ready| {
         vec![
-            muted_text(ready.volume_summary.clone()).into_any_element(),
+            meta_text(ready.volume_summary.clone()).into_any_element(),
             grouping_tabs(grouping, frame.on_action),
         ]
     });
     dashboard_panel(
         INSIGHTS_VOLUME_SELECTOR,
         header(frame, copy::INSIGHTS_VOLUME, extras),
-        gated(counted(ready), copy::INSIGHTS_COUNTS_BUILDING, |ready| {
+        gated(counted(ready), |ready| {
             bar_chart(
                 &ready.volume,
                 &ready.volume_axis,
@@ -200,14 +227,14 @@ fn volume_panel(frame: &Frame, ready: Option<&InsightsReady>, grouping: Activity
 fn churn_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
     let extras = lined(ready).map_or_else(Vec::new, |ready| {
         vec![
-            muted_text(ready.churn_summary.clone()).into_any_element(),
+            meta_text(ready.churn_summary.clone()).into_any_element(),
             churn_legend().into_any_element(),
         ]
     });
     dashboard_panel(
         INSIGHTS_CHURN_SELECTOR,
         header(frame, copy::INSIGHTS_CHURN, extras),
-        gated(lined(ready), copy::INSIGHTS_LINES_BUILDING, |ready| {
+        gated(lined(ready), |ready| {
             bar_chart(
                 &ready.volume,
                 &ready.churn_axis,
@@ -232,9 +259,7 @@ fn ci_panel(
             vec![meta_text(view.sample.clone()).into_any_element()],
             table(view).map_or(PanelState::Empty(copy::INSIGHTS_CI_EMPTY), PanelState::Ready),
         ),
-        Some(CiInsightsBody::Loading) => {
-            (Vec::new(), PanelState::Loading(copy::INSIGHTS_CI_LOADING))
-        }
+        Some(CiInsightsBody::Loading) => (Vec::new(), PanelState::Loading),
         Some(CiInsightsBody::Unavailable) | None => {
             (Vec::new(), PanelState::Empty(copy::INSIGHTS_CI_EMPTY))
         }
@@ -258,7 +283,7 @@ fn calendar_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
     dashboard_panel(
         INSIGHTS_CALENDAR_SELECTOR,
         header(frame, copy::INSIGHTS_CALENDAR, vec![heat_legend().into_any_element()]),
-        gated(counted(ready), copy::INSIGHTS_COUNTS_BUILDING, |ready| {
+        gated(counted(ready), |ready| {
             heat_calendar(&ready.calendar, &ready.calendar_months, frame.on_action)
                 .into_any_element()
         }),
@@ -269,7 +294,7 @@ fn punch_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
     dashboard_panel(
         INSIGHTS_PUNCH_SELECTOR,
         header(frame, copy::INSIGHTS_PUNCH_CARD, Vec::new()),
-        gated(counted(ready), copy::INSIGHTS_COUNTS_BUILDING, |ready| {
+        gated(counted(ready), |ready| {
             punch_grid(&ready.punch, PUNCH_HOURS, frame.on_action).into_any_element()
         }),
     )
@@ -281,7 +306,7 @@ fn largest_panel(frame: &Frame, ready: Option<&InsightsReady>) -> Div {
         header(frame, copy::INSIGHTS_LARGEST, Vec::new()),
         match lined(ready) {
             Some(ready) if ready.largest.is_empty() => PanelState::Empty(copy::INSIGHTS_NO_MATCHES),
-            source => gated(source, copy::INSIGHTS_LINES_BUILDING, |ready| {
+            source => gated(source, |ready| {
                 let more = ready
                     .largest_more
                     .then_some((copy::INSIGHTS_SHOW_MORE, InsightsAction::ShowMoreLargest));
@@ -355,40 +380,44 @@ fn grid_rows(
 ) -> Vec<AnyElement> {
     let half = theme::INSIGHTS_SPAN_HALF;
     let row = |items| dashboard_row(frame.stacked, items).into_any_element();
-    let mut rows = vec![
-        tiles(frame, ready).into_any_element(),
-        row(vec![
-            cell(half, volume_panel(frame, ready, grouping)),
-            cell(half, churn_panel(frame, ready)),
-        ]),
-        row(vec![cell(half, ci_checks_panel(frame, ci)), cell(half, ci_slowest_panel(frame, ci))]),
-        row(vec![
-            cell(theme::INSIGHTS_SPAN_WIDE, calendar_panel(frame, ready)),
-            cell(theme::INSIGHTS_SPAN_NARROW, punch_panel(frame, ready)),
-        ]),
-        row(vec![
-            cell(half, largest_panel(frame, ready)),
-            cell(half, dependencies_panel(frame, dependencies)),
-        ]),
-    ];
+    let mut rows = tiles(frame, ready);
+    rows.push(row(vec![
+        cell(half, volume_panel(frame, ready, grouping)),
+        cell(half, churn_panel(frame, ready)),
+    ]));
     if let Some((ready, label)) =
         ready.and_then(|ready| ready.selection.clone().map(|l| (ready, l)))
     {
         rows.push(row(vec![cell(theme::INSIGHTS_SPAN_FULL, matches_panel(frame, ready, label))]));
     }
+    rows.push(row(match ci {
+        Some(CiInsightsBody::Ready(_) | CiInsightsBody::Loading) => {
+            vec![cell(half, ci_checks_panel(frame, ci)), cell(half, ci_slowest_panel(frame, ci))]
+        }
+        Some(CiInsightsBody::Unavailable) | None => {
+            vec![cell(theme::INSIGHTS_SPAN_FULL, ci_checks_panel(frame, ci))]
+        }
+    }));
+    rows.push(row(vec![
+        cell(theme::INSIGHTS_SPAN_WIDE, calendar_panel(frame, ready)),
+        cell(theme::INSIGHTS_SPAN_NARROW, punch_panel(frame, ready)),
+    ]));
+    rows.push(row(vec![
+        cell(half, largest_panel(frame, ready)),
+        cell(half, dependencies_panel(frame, dependencies)),
+    ]));
     rows
 }
 
-fn state_rows(frame: &Frame, line: &'static str, empty: bool) -> Vec<AnyElement> {
-    let state = if empty { PanelState::Empty(line) } else { PanelState::Unavailable(line) };
+fn notice(name: IconName, title: &'static str, detail: &'static str) -> Vec<AnyElement> {
     vec![
         div()
             .debug_selector(|| INSIGHTS_NOTICE_SELECTOR.to_owned())
-            .child(dashboard_panel(
-                INSIGHTS_STATE_SELECTOR,
-                header(frame, copy::INSIGHTS_HEADING, Vec::new()),
-                state,
-            ))
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(centred_empty_state(name, title, detail, INSIGHTS_STATE_SELECTOR))
             .into_any_element(),
     ]
 }
@@ -401,15 +430,22 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
         body,
         fields,
         stacked,
+        paired,
         updated,
         ci,
         dependencies,
     } = props;
-    let frame = Frame { range: &range, stacked, on_action };
+    let frame = Frame { range: &range, stacked, paired, on_action };
     let rows = match body {
         InsightsBody::Loading => grid_rows(&frame, None, grouping, ci, dependencies),
-        InsightsBody::Unavailable => state_rows(&frame, copy::INSIGHTS_UNAVAILABLE_PANEL, false),
-        InsightsBody::Empty => state_rows(&frame, copy::INSIGHTS_EMPTY, true),
+        InsightsBody::Unavailable => notice(
+            IconName::Info,
+            copy::INSIGHTS_UNAVAILABLE_PANEL,
+            copy::INSIGHTS_UNAVAILABLE_DETAIL,
+        ),
+        InsightsBody::Empty => {
+            notice(IconName::ScanSearch, copy::INSIGHTS_EMPTY, copy::INSIGHTS_EMPTY_DETAIL)
+        }
         InsightsBody::Ready(ready) => {
             grid_rows(&frame, Some(ready.as_ref()), grouping, ci, dependencies)
         }

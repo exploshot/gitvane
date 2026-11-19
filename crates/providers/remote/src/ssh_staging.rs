@@ -35,6 +35,7 @@ pub(crate) const OPERATION_LIMIT: Duration = Duration::from_secs(30);
 pub(crate) const PREPARATION_LIMIT: Duration = Duration::from_secs(90);
 const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OBSERVER_LIMIT: Duration = Duration::from_secs(80);
+const UPLOAD_MIN_BYTES_PER_SECOND: u64 = 256 * 1024;
 const OUTPUT_LIMIT: usize = 8192;
 const READ_CHUNK: usize = 1024;
 const PATH_LIMIT: usize = 4096;
@@ -427,14 +428,19 @@ pub async fn stage_daemon(
     let stop = Cancellation::default();
     let _cancel = CancelOnDrop(stop.clone());
     let (sender, receiver) = oneshot::channel();
+    let observer_limit = OBSERVER_LIMIT + upload_allowance(&artifact);
     tokio::spawn(async move {
         let result = upload(capabilities, directory, artifact, stop).await;
         deliver_staged(sender, result).await
     });
-    tokio::time::timeout(OBSERVER_LIMIT, receiver)
+    tokio::time::timeout(observer_limit, receiver)
         .await
-        .map_err(|_| Error::Timeout { phase: Phase::Upload, budget: OBSERVER_LIMIT })?
+        .map_err(|_| Error::Timeout { phase: Phase::Upload, budget: observer_limit })?
         .map_err(|_| Error::SupervisorStopped)?
+}
+
+fn upload_allowance(artifact: &VerifiedDaemonArtifact) -> Duration {
+    Duration::from_secs(artifact.manifest().byte_length() / UPLOAD_MIN_BYTES_PER_SECOND)
 }
 
 async fn upload(
@@ -646,6 +652,8 @@ async fn execute(
 ) -> Result<Capture> {
     let limit = if matches!(&payload, Input::File(_)) {
         RESOURCE_LIMIT
+    } else if let Input::Artifact(artifact) = &payload {
+        OPERATION_LIMIT + upload_allowance(artifact)
     } else if phase == Phase::Preparation {
         PREPARATION_LIMIT
     } else {

@@ -177,12 +177,12 @@ pub use diff_syntax::{
     Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
     syntax_ranges, text_runs, word_emphasis,
 };
-pub use edge_router::{CORNER_RADIUS_PX, arrow_bounds, place_labels, rounded_polyline};
+pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use flow_canvas::{
-    DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, port_rect, step_node,
+    DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, step_node,
 };
 pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{

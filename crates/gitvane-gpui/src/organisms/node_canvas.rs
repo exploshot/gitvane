@@ -18,9 +18,9 @@ use crate::element_ids::{
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
-    DetailLevel, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,
-    Viewport, arrow_bounds, dashed, minimap_frame, place_labels, rounded_polyline, route_bounds,
-    visible_indices,
+    DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect,
+    Scene, Viewport, arrow_bounds, dashed, minimap_frame, place_labels, rounded_polyline,
+    route_bounds, visible_indices,
 };
 use crate::molecules::{CardFold, ConstellationCard, DiffScrolls, constellation_card, empty_state};
 use crate::theme;
@@ -329,14 +329,15 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
             )
         })
         .collect();
-    let labels: Option<&[Rect]> = (level != DetailLevel::Far).then_some(&[]);
+    let labels =
+        (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
     canvas_layers(viewport, scene, labels, cards, props.bounds, on_action, true)
 }
 
 pub fn canvas_layers(
     viewport: &Viewport,
     scene: &Scene,
-    label_obstacles: Option<&[Rect]>,
+    labels: Option<EdgeLabels<'_>>,
     cards: Vec<AnyElement>,
     bounds: &CanvasBounds,
     on_action: &CanvasHandler,
@@ -357,8 +358,9 @@ pub fn canvas_layers(
         .nodes
         .iter()
         .map(|node| viewport.screen_rect(node))
-        .chain(label_obstacles.into_iter().flatten().copied())
+        .chain(labels.iter().flat_map(|rules| rules.obstacles.iter().copied()))
         .collect();
+    let strict = labels.as_ref().is_some_and(|rules| rules.strict);
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
@@ -377,12 +379,14 @@ pub fn canvas_layers(
         if let [.., tail, tip] = smooth.as_slice() {
             arrows.push((*tail, *tip, edge.lit));
         }
-        obstacles.extend(arrow_bounds(
-            &screen,
-            theme::CANVAS_ARROW_LENGTH_PX,
-            theme::CANVAS_ARROW_HALF_WIDTH_PX,
-        ));
-        match (edge.label.as_deref(), edge.pinned, label_obstacles.is_some()) {
+        if strict {
+            obstacles.extend(arrow_bounds(
+                &screen,
+                theme::CANVAS_ARROW_LENGTH_PX,
+                theme::CANVAS_ARROW_HALF_WIDTH_PX,
+            ));
+        }
+        match (edge.label.as_deref(), edge.pinned, labels.is_some()) {
             (Some(label), Some(at), _) => {
                 let start = viewport.to_screen(at);
                 let (width, height) = (label_width(label), theme::CANVAS_LABEL_HEIGHT_PX);
@@ -399,7 +403,7 @@ pub fn canvas_layers(
         .iter()
         .map(|(route, label, primary)| (route.as_slice(), label_width(label), *primary))
         .collect();
-    let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX);
+    let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX, strict);
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)

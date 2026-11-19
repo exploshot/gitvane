@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use super::node_canvas::{HALF, Point2, Rect};
+use crate::theme;
 
 pub const ROUTE_CLEARANCE_PX: f32 = 14.0;
 pub const CORNER_RADIUS_PX: f32 = 8.0;
@@ -10,8 +11,6 @@ const BEND_COST_PX: u32 = 48;
 const HEADINGS: usize = 4;
 const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
-const LABEL_GAP_PX: f32 = 4.0;
-const LABEL_LIFT_STEPS: usize = 4;
 const LABEL_LIFT_SIDES: [f32; 2] = [-1.0, 1.0];
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -372,7 +371,16 @@ pub fn arrow_bounds(route: &[Point2], length: f32, half_width: f32) -> Option<Re
     )
 }
 
-fn label_candidates(route: &[Point2], height: f32) -> Vec<Point2> {
+pub struct EdgeLabels<'a> {
+    pub obstacles: &'a [Rect],
+    pub strict: bool,
+}
+
+fn span_rect(a: Point2, b: Point2) -> Rect {
+    Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
+}
+
+fn label_candidates(route: &[Point2], size: Point2, gap: f32, strict: bool) -> Vec<Point2> {
     let mut spans: Vec<(Point2, Point2)> = route
         .windows(2)
         .filter_map(|pair| match pair {
@@ -384,12 +392,11 @@ fn label_candidates(route: &[Point2], height: f32) -> Vec<Point2> {
     let along = spans.iter().flat_map(|(a, b)| {
         LABEL_POSITIONS.iter().map(move |t| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
     });
-    let lift = height + LABEL_GAP_PX;
-    let lifted = spans.iter().filter(|(a, b)| a.1 == b.1).flat_map(move |(a, b)| {
-        let middle = ((a.0 + b.0) * HALF, a.1);
-        (1..=LABEL_LIFT_STEPS).flat_map(move |step| {
-            LABEL_LIFT_SIDES.map(|side| (middle.0, middle.1 + side * lift * step as f32))
-        })
+    let lifted = spans.iter().filter(|_| strict).flat_map(move |(a, b)| {
+        let middle = ((a.0 + b.0) * HALF, (a.1 + b.1) * HALF);
+        let normal =
+            if a.1 == b.1 { (0.0, size.1 * HALF + gap) } else { (size.0 * HALF + gap, 0.0) };
+        LABEL_LIFT_SIDES.map(|side| (middle.0 + side * normal.0, middle.1 + side * normal.1))
     });
     along.chain(lifted).collect()
 }
@@ -398,7 +405,20 @@ pub fn place_labels(
     routes: &[(&[Point2], f32, bool)],
     obstacles: &[Rect],
     height: f32,
+    strict: bool,
 ) -> Vec<Option<Point2>> {
+    let gap = if strict { theme::CANVAS_LABEL_GAP_PX } else { 0.0 };
+    let wires: Vec<(usize, Rect)> = routes
+        .iter()
+        .enumerate()
+        .filter(|_| strict)
+        .flat_map(|(index, (route, _, _))| {
+            route.windows(2).filter_map(move |pair| match pair {
+                [a, b] => Some((index, span_rect(*a, *b))),
+                _ => None,
+            })
+        })
+        .collect();
     let mut ranked: Vec<_> = routes.iter().enumerate().collect();
     ranked.sort_by_key(|(_, (_, _, primary))| !primary);
     let mut placed: Vec<Rect> = Vec::new();
@@ -406,13 +426,23 @@ pub fn place_labels(
         .into_iter()
         .map(|(index, (route, width, _))| {
             let pill = |at: Point2| {
-                Rect::new(at.0 - width * HALF, at.1 - height * HALF, *width, height)
-                    .inflated(LABEL_GAP_PX)
+                Rect::new(at.0 - width * HALF, at.1 - height * HALF, *width, height).inflated(gap)
             };
-            let at = label_candidates(route, height).into_iter().find(|at| {
-                let rect = pill(*at);
-                !obstacles.iter().chain(placed.iter()).any(|other| other.intersects(&rect))
-            });
+            let crossed = wires.iter().filter(|(owner, _)| *owner != index).map(|(_, wire)| wire);
+            let candidates = label_candidates(route, (*width, height), gap, strict);
+            let fallback = candidates.first().copied().filter(|_| strict);
+            let at = candidates
+                .iter()
+                .copied()
+                .find(|at| {
+                    let rect = pill(*at);
+                    !obstacles
+                        .iter()
+                        .chain(placed.iter())
+                        .chain(crossed.clone())
+                        .any(|other| other.intersects(&rect))
+                })
+                .or(fallback);
             if let Some(at) = at {
                 placed.push(pill(at));
             }

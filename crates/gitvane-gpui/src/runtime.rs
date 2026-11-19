@@ -145,6 +145,7 @@ const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
+pub const REVIEW_FILES_LIMIT: usize = 3_000;
 const REVIEW_PAGE_SECTION_MISMATCH: &str = "the provider answered a different review section";
 const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
@@ -906,13 +907,15 @@ impl RepositoryRuntime {
         number: u64,
         expected_head: String,
         first_cursor: String,
-    ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
+        loaded: usize,
+        pages: mpsc::UnboundedSender<Vec<ProviderChangedFile>>,
+    ) -> RuntimeFuture<()> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let mut files = Vec::new();
+            let mut remaining = REVIEW_FILES_LIMIT.saturating_sub(loaded);
             let mut cursor = first_cursor;
-            loop {
+            while remaining > 0 {
                 let page = load_provider_review_page_impl(
                     environment.provider().as_ref(),
                     repository.clone(),
@@ -927,7 +930,12 @@ impl RepositoryRuntime {
                         reason: REVIEW_PAGE_SECTION_MISMATCH.to_owned(),
                     });
                 };
-                files.extend(page.items);
+                let mut items = page.items;
+                items.truncate(remaining);
+                remaining -= items.len();
+                if pages.send(items).is_err() {
+                    return Ok(());
+                }
                 match page.next_cursor {
                     Some(next) if next != cursor => cursor = next,
                     Some(_) => {
@@ -935,9 +943,10 @@ impl RepositoryRuntime {
                             reason: REVIEW_PAGE_CURSOR_STALLED.to_owned(),
                         });
                     }
-                    None => return Ok(files),
+                    None => return Ok(()),
                 }
             }
+            Ok(())
         })
     }
 

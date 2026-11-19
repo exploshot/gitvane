@@ -751,10 +751,19 @@ impl ConstellationSession {
     }
 
     pub fn set_drawable(&mut self, drawable: HashSet<String>) {
-        if let AnalysisState::Ready(constellation) = &mut self.state {
-            constellation.drawable = drawable.clone();
-        }
         self.drawable = drawable;
+        self.apply_drawable();
+    }
+
+    pub fn extend_drawable(&mut self, drawable: HashSet<String>) {
+        self.drawable.extend(drawable);
+        self.apply_drawable();
+    }
+
+    fn apply_drawable(&mut self) {
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            constellation.drawable = self.drawable.clone();
+        }
         if !self.hand_moved && self.selected.is_none() && self.opened.is_none() {
             self.fit_pending = true;
         } else if self.scene.is_some() {

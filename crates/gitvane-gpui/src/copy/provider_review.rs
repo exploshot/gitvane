@@ -82,6 +82,10 @@ pub fn review_status_counts(
     format!("{changed} changed \u{b7} +{additions} \u{2212}{deletions}")
 }
 
+pub fn review_files_capped(missing: u64, limit: usize) -> String {
+    format!("{missing} changed files are not shown because at most {limit} files are loaded.")
+}
+
 pub fn review_author(author: &str) -> String {
     format!("by {author}")
 }

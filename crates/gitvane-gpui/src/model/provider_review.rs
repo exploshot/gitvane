@@ -436,10 +436,10 @@ impl ProviderReviewModel {
         diff_file(file).ok().map(|converted| overlapping_lines(&converted, range))
     }
 
-    pub fn hunk_readability(&self) -> (HashSet<String>, Vec<Error>) {
+    pub fn hunk_readability(&self, from: usize) -> (HashSet<String>, Vec<Error>) {
         let mut drawable = HashSet::new();
         let mut errors = Vec::new();
-        for file in &self.files {
+        for file in self.files.iter().skip(from) {
             match diff_file(file) {
                 Ok(converted) if !converted.hunks.is_empty() => {
                     drawable.insert(file.path.clone());

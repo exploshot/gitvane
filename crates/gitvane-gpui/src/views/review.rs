@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -30,7 +30,7 @@ use crate::organisms::{
     ReviewSubmitDialog, ReviewWorkspace, diff_viewer, node_canvas, review_submit_dialog,
     review_workspace, step_hunk,
 };
-use crate::runtime::{RepositoryRuntime, RuntimeFuture};
+use crate::runtime::{REVIEW_FILES_LIMIT, RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use review_analysis::WalkUnit;
 use shared_types::ReviewRepositoryProgress;
@@ -132,11 +132,21 @@ impl ReviewView {
     }
 
     fn absorb_files(&mut self, cx: &mut Context<Self>) {
-        let (drawable, errors) = self.model.hunk_readability();
+        let drawable = self.readable_files(0, cx);
+        self.constellation.set_drawable(drawable);
+    }
+
+    fn absorb_appended_files(&mut self, from: usize, cx: &mut Context<Self>) {
+        let drawable = self.readable_files(from, cx);
+        self.constellation.extend_drawable(drawable);
+    }
+
+    fn readable_files(&self, from: usize, cx: &mut Context<Self>) -> HashSet<String> {
+        let (drawable, errors) = self.model.hunk_readability(from);
         for error in errors {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
-        self.constellation.set_drawable(drawable);
+        drawable
     }
 
     fn report_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
@@ -354,29 +364,82 @@ impl ReviewView {
             return;
         };
         let target = self.model.target();
+        let (pages, mut arrivals) = mpsc::unbounded_channel();
         let loading = self.runtime.provider_review_remaining_files(
             target.repository(),
             target.number,
             head,
             cursor,
+            self.model.file_count(),
+            pages,
         );
+        let total = self
+            .model
+            .unloaded_file_total()
+            .and_then(|total| u32::try_from(total.min(REVIEW_FILES_LIMIT as u64)).ok());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
+        let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_REVIEW_FILES, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_FILES, loading, cx).await;
+            while let Some(mut batch) = arrivals.recv().await {
+                while let Ok(page) = arrivals.try_recv() {
+                    batch.extend(page);
+                }
+                let Some(view) = this.upgrade() else { break };
+                let current = view.update(cx, |view, cx| {
+                    let from = view.model.file_count();
+                    let current = match view.model.append_files(generation, batch) {
+                        Ok(appended) => appended,
+                        Err(error) => {
+                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                            false
+                        }
+                    };
+                    if current {
+                        view.absorb_appended_files(from, cx);
+                        let loaded = u32::try_from(view.model.file_count()).ok();
+                        let progress = loaded.map(|loaded| {
+                            view.jobs.update(cx, |jobs, cx| jobs.report(job, loaded, total, cx))
+                        });
+                        if let Some(Err(error)) = progress {
+                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                        }
+                    }
+                    cx.notify();
+                    current
+                });
+                if !current {
+                    break;
+                }
+            }
+            drop(arrivals);
+            let outcome = loading.await;
+            let finished = match &outcome {
+                Ok(()) => JobOutcome::Finished,
+                Err(_) => JobOutcome::Failed,
+            };
+            settle(&jobs, &messages, job, finished, cx);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    match outcome.and_then(|files| view.model.append_files(generation, files)) {
-                        Ok(true) => view.absorb_files(cx),
-                        Ok(false) => {}
-                        Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                    if view.model.admits(generation) {
+                        match outcome {
+                            Ok(()) => view.report_files_capped(cx),
+                            Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                        }
                     }
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    fn report_files_capped(&self, cx: &mut Context<Self>) {
+        if let Some(total) = self.model.unloaded_file_total() {
+            let missing = total.saturating_sub(self.model.file_count() as u64);
+            let line = copy::review_files_capped(missing, REVIEW_FILES_LIMIT);
+            self.report_diagnostics(&[line], cx);
+        }
     }
 
     fn load_linked_repository(&mut self, cx: &mut Context<Self>) {

@@ -177,7 +177,7 @@ pub use diff_syntax::{
     Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
     syntax_ranges, text_runs, word_emphasis,
 };
-pub use edge_router::{CORNER_RADIUS_PX, place_labels, rounded_polyline};
+pub use edge_router::{CORNER_RADIUS_PX, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;

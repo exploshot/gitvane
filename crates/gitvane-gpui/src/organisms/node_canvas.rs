@@ -19,7 +19,8 @@ use crate::element_ids::{
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
     DetailLevel, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,
-    Viewport, dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
+    Viewport, arrow_bounds, dashed, minimap_frame, place_labels, rounded_polyline, route_bounds,
+    visible_indices,
 };
 use crate::molecules::{CardFold, ConstellationCard, DiffScrolls, constellation_card, empty_state};
 use crate::theme;
@@ -328,13 +329,14 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
             )
         })
         .collect();
-    canvas_layers(viewport, scene, level != DetailLevel::Far, cards, props.bounds, on_action, true)
+    let labels: Option<&[Rect]> = (level != DetailLevel::Far).then_some(&[]);
+    canvas_layers(viewport, scene, labels, cards, props.bounds, on_action, true)
 }
 
 pub fn canvas_layers(
     viewport: &Viewport,
     scene: &Scene,
-    labelled: bool,
+    label_obstacles: Option<&[Rect]>,
     cards: Vec<AnyElement>,
     bounds: &CanvasBounds,
     on_action: &CanvasHandler,
@@ -351,8 +353,12 @@ pub fn canvas_layers(
     let mut arrows = Vec::new();
     let mut routed: Vec<(Vec<Point2>, &str, bool)> = Vec::new();
     let mut pinned: Vec<Div> = Vec::new();
-    let mut obstacles: Vec<Rect> =
-        scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
+    let mut obstacles: Vec<Rect> = scene
+        .nodes
+        .iter()
+        .map(|node| viewport.screen_rect(node))
+        .chain(label_obstacles.into_iter().flatten().copied())
+        .collect();
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
@@ -371,7 +377,12 @@ pub fn canvas_layers(
         if let [.., tail, tip] = smooth.as_slice() {
             arrows.push((*tail, *tip, edge.lit));
         }
-        match (edge.label.as_deref(), edge.pinned, labelled) {
+        obstacles.extend(arrow_bounds(
+            &screen,
+            theme::CANVAS_ARROW_LENGTH_PX,
+            theme::CANVAS_ARROW_HALF_WIDTH_PX,
+        ));
+        match (edge.label.as_deref(), edge.pinned, label_obstacles.is_some()) {
             (Some(label), Some(at), _) => {
                 let start = viewport.to_screen(at);
                 let (width, height) = (label_width(label), theme::CANVAS_LABEL_HEIGHT_PX);

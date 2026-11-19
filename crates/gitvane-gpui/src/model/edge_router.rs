@@ -10,6 +10,9 @@ const BEND_COST_PX: u32 = 48;
 const HEADINGS: usize = 4;
 const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
+const LABEL_GAP_PX: f32 = 4.0;
+const LABEL_LIFT_STEPS: usize = 4;
+const LABEL_LIFT_SIDES: [f32; 2] = [-1.0, 1.0];
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -353,6 +356,44 @@ pub fn rounded_polyline(points: &[Point2], radius: f32) -> Vec<Point2> {
     rounded
 }
 
+pub fn arrow_bounds(route: &[Point2], length: f32, half_width: f32) -> Option<Rect> {
+    let [.., tail, tip] = route else {
+        return None;
+    };
+    let base = toward(*tip, *tail, length);
+    Some(
+        Rect::new(
+            tip.0.min(base.0),
+            tip.1.min(base.1),
+            (tip.0 - base.0).abs(),
+            (tip.1 - base.1).abs(),
+        )
+        .inflated(half_width),
+    )
+}
+
+fn label_candidates(route: &[Point2], height: f32) -> Vec<Point2> {
+    let mut spans: Vec<(Point2, Point2)> = route
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [a, b] if distance(*a, *b) > 0.0 => Some((*a, *b)),
+            _ => None,
+        })
+        .collect();
+    spans.sort_by(|a, b| distance(b.0, b.1).total_cmp(&distance(a.0, a.1)));
+    let along = spans.iter().flat_map(|(a, b)| {
+        LABEL_POSITIONS.iter().map(move |t| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+    });
+    let lift = height + LABEL_GAP_PX;
+    let lifted = spans.iter().filter(|(a, b)| a.1 == b.1).flat_map(move |(a, b)| {
+        let middle = ((a.0 + b.0) * HALF, a.1);
+        (1..=LABEL_LIFT_STEPS).flat_map(move |step| {
+            LABEL_LIFT_SIDES.map(|side| (middle.0, middle.1 + side * lift * step as f32))
+        })
+    });
+    along.chain(lifted).collect()
+}
+
 pub fn place_labels(
     routes: &[(&[Point2], f32, bool)],
     obstacles: &[Rect],
@@ -364,31 +405,14 @@ pub fn place_labels(
     let mut chosen: Vec<(usize, Option<Point2>)> = ranked
         .into_iter()
         .map(|(index, (route, width, _))| {
-            let mut spans: Vec<(Point2, Point2)> = route
-                .windows(2)
-                .filter_map(|pair| match pair {
-                    [a, b] if distance(*a, *b) > 0.0 => Some((*a, *b)),
-                    _ => None,
-                })
-                .collect();
-            spans.sort_by(|a, b| distance(b.0, b.1).total_cmp(&distance(a.0, a.1)));
-            let candidates: Vec<Point2> = spans
-                .iter()
-                .flat_map(|(a, b)| {
-                    LABEL_POSITIONS
-                        .iter()
-                        .map(move |t| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
-                })
-                .collect();
-            let pill =
-                |at: Point2| Rect::new(at.0 - width * HALF, at.1 - height * HALF, *width, height);
-            let at = candidates
-                .iter()
-                .find(|at| {
-                    let rect = pill(**at);
-                    !obstacles.iter().chain(placed.iter()).any(|other| other.intersects(&rect))
-                })
-                .copied();
+            let pill = |at: Point2| {
+                Rect::new(at.0 - width * HALF, at.1 - height * HALF, *width, height)
+                    .inflated(LABEL_GAP_PX)
+            };
+            let at = label_candidates(route, height).into_iter().find(|at| {
+                let rect = pill(*at);
+                !obstacles.iter().chain(placed.iter()).any(|other| other.intersects(&rect))
+            });
             if let Some(at) = at {
                 placed.push(pill(at));
             }

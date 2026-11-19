@@ -6,14 +6,28 @@ use workspace_runtime::flows;
 use super::edge_router::route_edges;
 use super::flow_edits::moved_position;
 use super::node_canvas::{
-    CanvasInteraction, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene, SceneEdge, Viewport, hit_test,
-    step_target,
+    CanvasInteraction, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene, SceneEdge, Viewport,
+    hit_test, step_target,
 };
 use crate::copy;
 use crate::theme;
 
 fn slot_of(definition: &FlowDefinition, id: &str) -> Option<usize> {
     definition.nodes.iter().position(|node| node.id == id)
+}
+
+fn wired_edges(definition: &FlowDefinition) -> Vec<(usize, usize, &str)> {
+    definition
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            Some((
+                slot_of(definition, &edge.from)?,
+                slot_of(definition, &edge.to)?,
+                edge.outcome.as_str(),
+            ))
+        })
+        .collect()
 }
 
 fn has_meta(node: &FlowNode) -> bool {
@@ -42,25 +56,15 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
             )
         })
         .collect();
-    let wired: Vec<(usize, usize, Option<&'static str>)> = definition
-        .edges
-        .iter()
-        .filter_map(|edge| {
-            Some((
-                slot_of(definition, &edge.from)?,
-                slot_of(definition, &edge.to)?,
-                copy::flow_outcome_text(&edge.outcome),
-            ))
-        })
-        .collect();
+    let wired = wired_edges(definition);
     let ends: Vec<(usize, usize)> = wired.iter().map(|(from, to, _)| (*from, *to)).collect();
     let edges = wired
         .into_iter()
-        .map(|(from, to, label)| SceneEdge {
+        .map(|(from, to, outcome)| SceneEdge {
             from,
             to,
             dash: None,
-            label: label.map(str::to_owned),
+            label: Some(copy::flow_outcome_label(outcome)),
             pinned: None,
             lit: false,
         })
@@ -71,26 +75,43 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
 pub struct FlowPort {
     pub slot: usize,
     pub outcome: &'static str,
-    pub label: String,
+    pub label: Option<String>,
     pub anchor: Point2,
+    pub stack: f32,
 }
 
 pub fn flow_ports(definition: &FlowDefinition, scene: &Scene) -> Vec<FlowPort> {
+    let wired = wired_edges(definition);
+    let exit = |slot: usize, outcome: &str| {
+        let edge = wired.iter().position(|(from, _, name)| *from == slot && *name == outcome)?;
+        scene.route(edge)?.first().copied()
+    };
     definition
         .nodes
         .iter()
         .enumerate()
         .filter_map(|(slot, node)| Some((slot, node, *scene.nodes.get(slot)?)))
         .flat_map(|(slot, node, rect)| {
-            let outcomes = flows::outcomes(node.kind);
-            outcomes.iter().enumerate().map(move |(index, outcome)| FlowPort {
-                slot,
-                outcome,
-                label: copy::flow_outcome_label(outcome),
-                anchor: (
-                    rect.right(),
-                    rect.y + rect.height * (index + 1) as f32 / (outcomes.len() + 1) as f32,
-                ),
+            let exits: Vec<(&'static str, Option<Point2>)> = flows::outcomes(node.kind)
+                .iter()
+                .map(|outcome| (*outcome, exit(slot, *outcome)))
+                .collect();
+            let open = exits.iter().filter(|(_, at)| at.is_none()).count();
+            let pitch = theme::FLOW_PORT_HEIGHT_PX + theme::FLOW_PORT_GAP_PX;
+            let mut stack = -(open.saturating_sub(1) as f32) * pitch * HALF;
+            exits.into_iter().map(move |(outcome, at)| match at {
+                Some(anchor) => FlowPort { slot, outcome, label: None, anchor, stack: 0.0 },
+                None => {
+                    let port = FlowPort {
+                        slot,
+                        outcome,
+                        label: Some(copy::flow_outcome_label(outcome)),
+                        anchor: (rect.right(), rect.center().1),
+                        stack,
+                    };
+                    stack += pitch;
+                    port
+                }
             })
         })
         .collect()
@@ -98,14 +119,21 @@ pub fn flow_ports(definition: &FlowDefinition, scene: &Scene) -> Vec<FlowPort> {
 
 pub fn port_rect(viewport: &Viewport, port: &FlowPort) -> Rect {
     let (x, y) = viewport.to_screen(port.anchor);
-    let width = port.label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
-        + 2.0 * theme::FLOW_PORT_PADDING_X_PX;
-    Rect::new(
-        x - theme::FLOW_PORT_OVERLAP_PX,
-        y - theme::FLOW_PORT_HEIGHT_PX / 2.0,
-        width,
-        theme::FLOW_PORT_HEIGHT_PX,
-    )
+    match &port.label {
+        Some(label) => Rect::new(
+            x - theme::FLOW_PORT_OVERLAP_PX,
+            y + port.stack - theme::FLOW_PORT_HEIGHT_PX * HALF,
+            label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
+                + 2.0 * theme::FLOW_PORT_PADDING_X_PX,
+            theme::FLOW_PORT_HEIGHT_PX,
+        ),
+        None => Rect::new(
+            x - theme::FLOW_PORT_HANDLE_PX * HALF,
+            y - theme::FLOW_PORT_HANDLE_PX * HALF,
+            theme::FLOW_PORT_HANDLE_PX,
+            theme::FLOW_PORT_HANDLE_PX,
+        ),
+    }
 }
 
 fn port_at(ports: &[FlowPort], viewport: &Viewport, point: Point2) -> Option<usize> {

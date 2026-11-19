@@ -6,7 +6,7 @@ use gpui::{AnyElement, Div, FocusHandle, div, rgb};
 use crate::atoms::BadgeTone;
 use crate::element_ids::FLOW_DESIGNER_SELECTOR;
 use crate::model::{
-    CULL_MARGIN_PX, CanvasBounds, FlowCanvasSession, FlowLibraryModel, RunFilter, flow_ports,
+    CULL_MARGIN_PX, CanvasBounds, FlowCanvasSession, FlowLibraryModel, Rect, RunFilter, flow_ports,
     node_state_label, node_state_tone, port_rect, step_cards, visible_indices,
 };
 use crate::molecules::{FlowNodeCard, FlowPortChip, flow_node_card, flow_port_chip};
@@ -56,11 +56,13 @@ pub fn flow_designer(
             )
         })
         .collect();
-    let ports: Vec<AnyElement> = flow_ports(definition, scene)
+    let ports = flow_ports(definition, scene);
+    let port_rects: Vec<Rect> = ports.iter().map(|port| port_rect(viewport, port)).collect();
+    let chips: Vec<AnyElement> = ports
         .iter()
-        .filter_map(|port| {
+        .zip(port_rects.iter().copied())
+        .filter_map(|(port, rect)| {
             let node = definition.nodes.get(port.slot)?;
-            let rect = port_rect(viewport, port);
             Some(
                 flow_port_chip(&FlowPortChip {
                     node: &node.id,
@@ -75,8 +77,8 @@ pub fn flow_designer(
     let body = canvas_layers(
         viewport,
         scene,
-        true,
-        cards.into_iter().chain(ports).collect(),
+        Some(&port_rects),
+        cards.into_iter().chain(chips).collect(),
         props.bounds,
         props.on_canvas,
         false,

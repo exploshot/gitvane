@@ -32,5 +32,5 @@ pub fn flow_port_chip(props: &FlowPortChip<'_>) -> Div {
         .bg(rgb(palette.surface_raised))
         .text_size(px(theme::FLOW_PORT_TEXT_PX))
         .text_color(rgb(palette.text_muted))
-        .child(SharedString::from(props.port.label.clone()))
+        .children(props.port.label.clone().map(SharedString::from))
 }

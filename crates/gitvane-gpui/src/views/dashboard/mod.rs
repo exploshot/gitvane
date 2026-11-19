@@ -507,6 +507,10 @@ impl DashboardView {
         .detach();
     }
 
+    pub fn consent(&self) -> Option<Entity<ConsentDialog>> {
+        self.consent.clone()
+    }
+
     fn open_consent(&mut self, path: String, cx: &mut Context<Self>) -> bool {
         let Some(remote) = self.remote.clone() else {
             return false;
@@ -906,7 +910,6 @@ impl Render for DashboardView {
             .size_full()
             .overflow_y_scroll()
             .child(self.render_header(cx))
-            .children(self.consent.clone())
             .child(
                 div()
                     .flex()

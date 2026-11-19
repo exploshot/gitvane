@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Div, SharedString, div, rgb};
+use gpui::{App, ClipboardItem, Div, SharedString, div, px, rgb};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::atoms::ClickHandler;
@@ -17,8 +17,14 @@ fn detail(label: &str, value: String) -> Div {
         .debug_selector(move || selector)
         .flex()
         .gap_2()
-        .child(muted_text(SharedString::from(format!("{label}:"))))
-        .child(div().text_sm().child(SharedString::from(value)))
+        .items_start()
+        .child(
+            div()
+                .flex_none()
+                .w(px(theme::CONSENT_LABEL_WIDTH_PX))
+                .child(muted_text(SharedString::from(format!("{label}:")))),
+        )
+        .child(div().flex_1().min_w_0().text_sm().child(SharedString::from(value)))
 }
 
 fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
@@ -69,12 +75,32 @@ fn request_details(request: &RemoteDeploymentConsentRequest) -> Div {
 
 fn digest_detail(id: (&'static str, usize), sha256: &str) -> Div {
     let digest = sha256.to_owned();
-    detail(copy::CONSENT_DIGEST, sha256.to_owned()).child(text_action(
-        id,
-        copy::CONSENT_COPY_DIGEST,
-        true,
-        move |_, _, cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(digest.clone())),
-    ))
+    let selector = consent_detail_selector(copy::CONSENT_DIGEST);
+    div()
+        .debug_selector(move || selector)
+        .flex()
+        .gap_2()
+        .items_start()
+        .child(
+            div()
+                .flex_none()
+                .w(px(theme::CONSENT_LABEL_WIDTH_PX))
+                .child(muted_text(SharedString::from(format!("{}:", copy::CONSENT_DIGEST)))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .child(SharedString::from(sha256.to_owned())),
+        )
+        .child(
+            text_action(id, copy::CONSENT_COPY_DIGEST, true, move |_, _, cx: &mut App| {
+                cx.write_to_clipboard(ClipboardItem::new_string(digest.clone()))
+            })
+            .flex_none(),
+        )
 }
 
 pub fn consent_dialog(
@@ -97,6 +123,7 @@ pub fn consent_dialog(
         .p_4()
         .rounded_md()
         .border_1()
+        .w_full()
         .border_color(rgb(theme::palette().warning))
         .bg(rgb(theme::palette().surface_raised))
         .child(section_title(copy::CONSENT_TITLE))
@@ -104,20 +131,21 @@ pub fn consent_dialog(
         .child(
             div()
                 .flex()
+                .justify_end()
                 .gap_2()
-                .child(button(
-                    ButtonKind::Secondary,
-                    CONSENT_APPROVE_ID,
-                    copy::CONSENT_APPROVE,
-                    approvable,
-                    move |event, window, cx| on_approve(event, window, cx),
-                ))
                 .child(button(
                     ButtonKind::Secondary,
                     CONSENT_DECLINE_ID,
                     copy::CONSENT_DECLINE,
                     declinable,
                     move |event, window, cx| on_decline(event, window, cx),
+                ))
+                .child(button(
+                    ButtonKind::Primary,
+                    CONSENT_APPROVE_ID,
+                    copy::CONSENT_APPROVE,
+                    approvable,
+                    move |event, window, cx| on_approve(event, window, cx),
                 )),
         )
 }

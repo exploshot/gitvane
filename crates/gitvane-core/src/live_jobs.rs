@@ -617,13 +617,16 @@ async fn connect(
     let catalog = providers_remote::load_daemon_artifact_catalog(
         &connection.artifact_dir,
         env!("CARGO_PKG_VERSION"),
-    );
+    )
+    .searched(connection.artifact_dir.clone(), shared_errors::ResourceDirectorySource::Argument);
     let rejected_artifacts = catalog.rejected.clone();
+    let artifact_search = catalog.search.clone();
     let artifacts = catalog.require_artifacts()?;
     let transport = remote_connections::consented_release_transport(ReleaseTransportInputs {
         database,
         artifacts,
         rejected_artifacts,
+        artifact_search,
         resource_dir: connection.resource_dir,
         grantee: store::DurableGrantee::Cli,
     })?;

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
+use gitvane_core::agent_run_setup::resolve_daemon_resource_directory;
 use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
     ReleaseTransportInputs, SshConfigListingFailure, SshProbeFailure, consented_release_transport,
@@ -97,16 +97,17 @@ pub struct RemoteRuntime {
 
 impl RemoteRuntime {
     pub fn build(handle: Handle, database: Arc<store::SqlStore>) -> Result<Self> {
-        let (resource_dir, resource_dir_failure) = match discover_daemon_resource_directory() {
-            Ok(directory) => (directory, None),
+        let (resolved, resource_dir_failure) = match resolve_daemon_resource_directory() {
+            Ok(resolved) => (resolved, None),
             Err(error) => (None, Some(error.to_string())),
         };
-        let catalog = load_packaged_daemon_catalog(resource_dir.as_deref());
+        let catalog = load_packaged_daemon_catalog(resolved.as_ref());
         let transport = consented_release_transport(ReleaseTransportInputs {
             database,
             artifacts: catalog.artifacts,
             rejected_artifacts: catalog.rejected,
-            resource_dir,
+            artifact_search: catalog.search,
+            resource_dir: resolved.map(|resolved| resolved.path),
             grantee: store::DurableGrantee::Gui,
         })?;
         let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));

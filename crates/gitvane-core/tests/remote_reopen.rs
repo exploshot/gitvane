@@ -757,6 +757,7 @@ async fn staged_connector_without_a_grant_refuses_before_staging() {
         database: Arc::clone(&fixture.database),
         artifacts: vec![Arc::clone(&fixture.first_artifact)],
         rejected_artifacts: Vec::new(),
+        artifact_search: Default::default(),
         resource_dir: None,
         grantee: DurableGrantee::Gui,
         known_hosts: fixture.known_hosts.clone(),

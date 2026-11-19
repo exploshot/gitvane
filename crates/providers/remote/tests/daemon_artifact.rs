@@ -465,10 +465,13 @@ fn a_missing_bundle_maps_to_unavailable_not_incompatible() {
     assert!(catalog.artifacts.is_empty());
     assert!(catalog.rejected.is_empty());
     assert!(matches!(
-        daemon_artifact_unavailability(&catalog.rejected),
-        Error::RemoteDaemonArtifactUnavailable
+        daemon_artifact_unavailability(&catalog.rejected, &catalog.search),
+        Error::RemoteDaemonArtifactUnavailable { .. }
     ));
-    assert!(matches!(catalog.require_artifacts(), Err(Error::RemoteDaemonArtifactUnavailable)));
+    assert!(matches!(
+        catalog.require_artifacts(),
+        Err(Error::RemoteDaemonArtifactUnavailable { .. })
+    ));
 }
 
 #[test]
@@ -510,7 +513,7 @@ fn unavailability_names_every_rejected_target_and_drops_a_disagreeing_protocol_m
     let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[first, second]);
     assert_eq!(catalog.rejected.len(), 2);
     assert!(matches!(
-        daemon_artifact_unavailability(&catalog.rejected),
+        daemon_artifact_unavailability(&catalog.rejected, &catalog.search),
         Error::RemoteDaemonArtifactIncompatible { target, protocol_mismatch: None }
             if target == format!("{}, {}", first.as_str(), second.as_str())
     ));
@@ -530,7 +533,7 @@ fn unavailability_keeps_a_protocol_mismatch_every_rejected_target_shares() {
     let expected_mismatch =
         DaemonArtifactProtocolMismatch { found: stale_protocol, expected: REMOTE_PROTOCOL_VERSION };
     assert!(matches!(
-        daemon_artifact_unavailability(&catalog.rejected),
+        daemon_artifact_unavailability(&catalog.rejected, &catalog.search),
         Error::RemoteDaemonArtifactIncompatible { target, protocol_mismatch }
             if target == format!("{}, {}", first.as_str(), second.as_str())
                 && protocol_mismatch == Some(expected_mismatch)

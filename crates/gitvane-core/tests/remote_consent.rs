@@ -429,6 +429,7 @@ async fn first_contained_task_rejects_changed_destination_then_stages_with_conse
         known_hosts: fixture.known_hosts.clone(),
         artifacts: vec![Arc::clone(&fixture.first_artifact)],
         rejected_artifacts: Vec::new(),
+        artifact_search: Default::default(),
         resource_dir: Some(resources),
         client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
         limits: TransportLimits::default(),
@@ -633,7 +634,7 @@ async fn preview_without_loaded_artifacts_names_every_rejected_target() {
         unrejected.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
     assert!(matches!(
         result,
-        Err(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactUnavailable))
+        Err(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactUnavailable { .. }))
     ));
 }
 
@@ -645,6 +646,7 @@ async fn transport_config_without_loaded_artifacts_reports_rejections() {
         known_hosts: fixture.known_hosts.clone(),
         artifacts: Vec::new(),
         rejected_artifacts: rejected,
+        artifact_search: Default::default(),
         resource_dir: None,
         client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
         limits: TransportLimits::default(),
@@ -659,7 +661,7 @@ async fn transport_config_without_loaded_artifacts_reports_rejections() {
     ));
     assert!(matches!(
         config(Vec::new()).resolve(),
-        Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactUnavailable))
+        Err(RemoteConnectError::Protocol(Error::RemoteDaemonArtifactUnavailable { .. }))
     ));
 }
 

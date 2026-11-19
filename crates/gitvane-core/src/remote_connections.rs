@@ -5,6 +5,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::agent_run_setup::ResolvedResourceDirectory;
 use providers_remote::{
     ClientCloneProgress, ClientWorkerOutput, DaemonArtifactCatalog, DaemonDeploymentConsent,
     OwnedRemoteConnection, REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT,
@@ -15,7 +16,8 @@ use providers_remote::{
     stage_remote_resources,
 };
 use shared_errors::{
-    Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError, SshHostSpecsError,
+    DaemonArtifactSearch, Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError,
+    SshHostSpecsError,
 };
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
@@ -52,6 +54,7 @@ pub struct RemoteTransportConfig {
     pub known_hosts: PathBuf,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
+    pub artifact_search: DaemonArtifactSearch,
     pub resource_dir: Option<PathBuf>,
     pub client_version: ProtocolText,
     pub limits: TransportLimits,
@@ -61,7 +64,11 @@ pub struct RemoteTransportConfig {
 impl RemoteTransportConfig {
     pub fn resolve(&self) -> Result<SshConnectConfig, RemoteConnectError> {
         if self.artifacts.is_empty() {
-            return Err(daemon_artifact_unavailability(&self.rejected_artifacts).into());
+            return Err(daemon_artifact_unavailability(
+                &self.rejected_artifacts,
+                &self.artifact_search,
+            )
+            .into());
         }
         Ok(SshConnectConfig {
             ssh_binary: discover_ssh_binary()?,
@@ -79,6 +86,7 @@ pub struct ConsentedTransportInputs {
     pub database: Arc<store::SqlStore>,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
+    pub artifact_search: DaemonArtifactSearch,
     pub resource_dir: Option<PathBuf>,
     pub grantee: store::DurableGrantee,
     pub known_hosts: PathBuf,
@@ -106,13 +114,19 @@ pub fn packaged_daemon_artifact_base(resource_dir: &Path) -> PathBuf {
     resource_dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR)
 }
 
-pub fn load_packaged_daemon_catalog(resource_dir: Option<&Path>) -> DaemonArtifactCatalog {
+pub fn load_packaged_daemon_catalog(
+    resource_dir: Option<&ResolvedResourceDirectory>,
+) -> DaemonArtifactCatalog {
     match resource_dir {
-        Some(directory) => providers_remote::load_daemon_artifact_catalog_for_targets(
-            &packaged_daemon_artifact_base(directory),
-            env!("CARGO_PKG_VERSION"),
-            PACKAGED_DAEMON_ARTIFACT_TARGETS,
-        ),
+        Some(resolved) => {
+            let base = packaged_daemon_artifact_base(&resolved.path);
+            providers_remote::load_daemon_artifact_catalog_for_targets(
+                &base,
+                env!("CARGO_PKG_VERSION"),
+                PACKAGED_DAEMON_ARTIFACT_TARGETS,
+            )
+            .searched(base, resolved.source)
+        }
         None => DaemonArtifactCatalog::default(),
     }
 }
@@ -121,6 +135,7 @@ pub struct ReleaseTransportInputs {
     pub database: Arc<store::SqlStore>,
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub rejected_artifacts: Vec<RejectedDaemonArtifact>,
+    pub artifact_search: DaemonArtifactSearch,
     pub resource_dir: Option<PathBuf>,
     pub grantee: store::DurableGrantee,
 }
@@ -162,6 +177,7 @@ pub fn consented_release_transport(
         database: inputs.database,
         artifacts: inputs.artifacts,
         rejected_artifacts: inputs.rejected_artifacts,
+        artifact_search: inputs.artifact_search,
         resource_dir: inputs.resource_dir,
         grantee: inputs.grantee,
         known_hosts: providers_remote::user_known_hosts()
@@ -179,12 +195,14 @@ pub fn consented_transport(inputs: ConsentedTransportInputs) -> ConsentedTranspo
             inputs.resource_dir.clone(),
             inputs.grantee,
         )
-        .with_rejected_artifacts(inputs.rejected_artifacts.clone()),
+        .with_rejected_artifacts(inputs.rejected_artifacts.clone())
+        .with_artifact_search(inputs.artifact_search.clone()),
     );
     let config = RemoteTransportConfig {
         known_hosts: inputs.known_hosts,
         artifacts: inputs.artifacts,
         rejected_artifacts: inputs.rejected_artifacts,
+        artifact_search: inputs.artifact_search,
         resource_dir: inputs.resource_dir,
         client_version: inputs.client_version,
         limits: TransportLimits::default(),

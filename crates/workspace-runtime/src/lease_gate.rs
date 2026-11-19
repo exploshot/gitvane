@@ -442,10 +442,14 @@ fn reservation_target(
     let path = admission.canonical().join(raw);
     match std::fs::canonicalize(&path) {
         Ok(canonical) => Ok(Some(canonical)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
             missing_worktree_identity(&path).map(Some)
         }
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Ok(Some(path)),
         Err(_) => Err(Error::RepositoryLeaseStateUnavailable),
     }
 }

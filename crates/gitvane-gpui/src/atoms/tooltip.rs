@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{AnyView, App, FontWeight, Pixels, SharedString, Window, div, px, rgb};
+use gpui::{AnyView, App, FontWeight, SharedString, Window, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, opaque_surface};
 use crate::model::TooltipCard;
@@ -28,18 +28,19 @@ fn open_delay() -> Duration {
 
 struct CardTooltip(TooltipCard);
 
-fn title_overflows(window: &Window, title: &SharedString, weight: FontWeight) -> bool {
-    let content_width: Pixels = px(theme::TOOLTIP_MAX_WIDTH_PX - 2.0 * theme::TOOLTIP_PADDING_X_PX);
+fn title_overflows(window: &Window, title: &str, weight: FontWeight) -> bool {
+    let content_width = px(theme::TOOLTIP_CONTENT_WIDTH_PX);
     let mut style = window.text_style();
     style.font_weight = weight;
-    let shaped = window.text_system().shape_text(
-        title.clone(),
-        px(theme::TOOLTIP_TEXT_PX),
-        &[style.to_run(title.len())],
-        None,
-        None,
-    );
-    !shaped.is_ok_and(|lines| lines.iter().all(|line| line.width() <= content_width))
+    title.lines().any(|line| {
+        let shaped = window.text_system().shape_line(
+            SharedString::from(line.to_owned()),
+            px(theme::TOOLTIP_TEXT_PX),
+            &[style.to_run(line.len())],
+            None,
+        );
+        shaped.width() > content_width
+    })
 }
 
 impl Render for CardTooltip {

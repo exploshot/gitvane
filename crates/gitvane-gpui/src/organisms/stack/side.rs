@@ -109,6 +109,7 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
         .child(
             div()
                 .flex()
+                .flex_col()
                 .gap_2()
                 .child(
                     stack_button(
@@ -117,7 +118,7 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
                         true,
                         action_click(on_action, StackAction::PreviewSubtree),
                     )
-                    .flex_1(),
+                    .w_full(),
                 )
                 .child(
                     stack_button(
@@ -126,7 +127,7 @@ fn branch_details(inspector: &StackInspector, on_action: &StackHandler) -> Div {
                         true,
                         action_click(on_action, StackAction::SubmitSubtree),
                     )
-                    .flex_1(),
+                    .w_full(),
                 ),
         )
         .child(merge_order(inspector, on_action))

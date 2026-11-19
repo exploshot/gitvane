@@ -1,20 +1,22 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, div, px};
+use gpui::{AnyElement, Div, FontWeight, div, px};
 
 use super::StackHandler;
 use crate::atoms::{
-    IconName, IconSize, action_click, badge, icon_sized, lane_canvas, muted_text, section_title,
-    text_action,
+    IconName, IconSize, action_click, badge, icon_sized, lane_canvas, muted_text, pressable,
+    section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_NEXT_STEPS_SELECTOR, STACK_PREVIEW_COLLAPSES_SELECTOR, STACK_PREVIEW_GRAPH_SELECTOR,
     STACK_PREVIEW_GRID_SELECTOR, STACK_PREVIEW_SUMMARY_SELECTOR, stack_branch_action_id,
-    stack_branch_id, stack_candidate_action_id, stack_candidate_chip_id, stack_candidate_id,
-    stack_chip_id, stack_commit_action_id, stack_commit_id,
+    stack_branch_id, stack_branch_row_id, stack_candidate_action_id, stack_candidate_chip_id,
+    stack_candidate_id, stack_chip_id, stack_commit_action_id, stack_commit_id,
 };
-use crate::model::{StackBranchRow, StackCandidateRow, StackPreviewGraph, StackSections};
-use crate::molecules::{action_row_with_label, identified_branch_chip, name_column, stack_grid};
+use crate::model::{
+    StackBranchRow, StackCandidateRow, StackOverviewGroup, StackPreviewGraph, StackSections,
+};
+use crate::molecules::{action_row_with_label, identified_branch_chip, stack_grid};
 use crate::theme;
 
 fn candidate_chain(index: usize, branches: &[String]) -> AnyElement {
@@ -64,10 +66,11 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
             div()
                 .flex()
                 .flex_col()
-                .child(
+                .child(pressable(
                     div()
                         .flex()
                         .items_center()
+                        .when(row.focused, |element| element.bg(theme::palette().accent_bg.rgba()))
                         .child(lane_canvas(
                             row.rail.clone(),
                             theme::GRAPH_RAIL_WIDTH_PX,
@@ -86,7 +89,14 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                                 .items_center()
                                 .gap_3()
                                 .text_sm()
-                                .child(name_column().truncate().child(row.label.clone()))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .max_w(px(theme::STACK_TREE_NAME_MAX_PX))
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(row.label.clone()),
+                                )
                                 .child(
                                     div()
                                         .flex_1()
@@ -99,7 +109,10 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                                     text_action(id, *label, true, action_click(on_action, *action))
                                 })),
                         ),
-                )
+                    stack_branch_row_id(index),
+                    true,
+                    action_click(on_action, row.select),
+                ))
                 .child(
                     div()
                         .flex()
@@ -139,6 +152,21 @@ pub fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Opti
                 }))
         }),
     ))
+}
+
+pub fn overview_section(groups: &[StackOverviewGroup]) -> Option<Div> {
+    if groups.is_empty() {
+        return None;
+    }
+    Some(div().flex().flex_col().gap_3().children(groups.iter().map(|group| {
+        div().flex().flex_col().gap_1().child(section_title(group.title)).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(group.chips.iter().map(|chip| badge(chip.label.clone(), chip.tone))),
+        )
+    })))
 }
 
 pub fn lines_block(selector: &'static str, lines: &[String]) -> Option<Div> {

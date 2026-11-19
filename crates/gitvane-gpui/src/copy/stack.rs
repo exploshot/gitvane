@@ -18,7 +18,6 @@ pub const STACK_IMPORT_FROZEN_EXPLANATION: &str =
     "Import keeps the source tool’s Frozen label and leaves these branch refs unchanged.";
 pub const STACK_CHAIN_SEPARATOR: &str = " → ";
 pub const STACK_RAIL_TITLE: &str = "Stacks";
-pub const STACK_UNNAMED: &str = "Unnamed stack";
 pub const STACK_BUILT_ON: &str = "Built on";
 pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
 pub const STACK_OPERATIONS: &str = "Operations";
@@ -100,10 +99,11 @@ pub const STACK_ACTION_COPY_NAME: &str = "Copy name";
 pub const STACK_NO_PR: &str = "No pull request";
 pub const STACK_NO_PULL_REQUEST_YET: &str = "No pull request yet";
 pub const STACK_CI_NONE: &str = "No checks";
+pub const STACK_CI_PENDING: &str = "Queued";
+pub const STACK_CI_UNKNOWN: &str = "Unknown";
 pub const STACK_YOU_ARE_HERE: &str = "You are here";
 pub const STACK_MERGE_ORDER_TITLE: &str = "Merge order";
 pub const STACK_ORDER_SELECTED: &str = "Selected";
-pub const STACK_BEHIND_DETAIL: &str = "Restack to rebase them. A restore point is saved first.";
 pub const STACK_PR_UNAVAILABLE: &str = "PR unavailable";
 pub const STACK_ACTION_RENAME: &str = "Rename stack";
 pub const STACK_ACTION_CREATE: &str = "Create stack";
@@ -321,6 +321,18 @@ pub fn stack_layers_on(count: usize, trunk: &str) -> String {
         1 => format!("1 layer on {trunk}"),
         _ => format!("{count} layers on {trunk}"),
     }
+}
+
+pub fn stack_behind_detail(count: usize) -> String {
+    let pronoun = match count {
+        1 => "it",
+        _ => "them",
+    };
+    format!("Restack to rebase {pronoun}. A restore point is saved first.")
+}
+
+pub fn stack_overview_count(count: usize, label: &str) -> String {
+    format!("{count} {label}")
 }
 
 pub fn stack_behind(count: usize) -> String {

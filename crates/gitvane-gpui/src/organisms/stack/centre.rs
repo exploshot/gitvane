@@ -4,7 +4,9 @@ use gpui::{Div, Stateful, div, px};
 use super::StackHandler;
 use super::banner::{import_banner, restack_banner, upstream_banner};
 use super::common::{entry_section, kind_button, pill, scroll_column, stack_button};
-use super::sections::{branch_section, candidate_section, lines_block, preview_section, titled};
+use super::sections::{
+    branch_section, candidate_section, lines_block, overview_section, preview_section, titled,
+};
 use super::table::branch_table;
 use crate::atoms::{
     ButtonKind, IconName, action_click, button, compact_tab, meta_text, muted_text, pressable,
@@ -182,8 +184,9 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
 }
 
 pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div> {
-    let table = !matches!(sections.mode, StackMode::Tree);
-    let lanes = !matches!(sections.mode, StackMode::Native);
+    let table = matches!(sections.mode, StackMode::Native);
+    let lanes = matches!(sections.mode, StackMode::Tree);
+    let overview = matches!(sections.mode, StackMode::Overview);
     scroll_column(STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR)
         .flex_1()
         .min_w_0()
@@ -207,6 +210,7 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
                 .flatten(),
         )
         .children(lanes.then(|| branch_section(&sections.branches, on_action)).flatten())
+        .children(overview.then(|| overview_section(&sections.overview)).flatten())
         .children(preview_section(sections))
         .children(titled(
             copy::STACK_SUBMISSION_TITLE,

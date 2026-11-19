@@ -61,7 +61,7 @@ pub fn restack_banner(sections: &StackSections) -> Option<Div> {
             .border_color(rgb(palette.border))
             .bg(palette.accent_bg.rgba())
             .child(badge(copy::stack_behind(sections.behind), BadgeTone::Warning))
-            .child(muted_text(copy::STACK_BEHIND_DETAIL).flex_1().min_w_0()),
+            .child(muted_text(copy::stack_behind_detail(sections.behind)).flex_1().min_w_0()),
     )
 }
 

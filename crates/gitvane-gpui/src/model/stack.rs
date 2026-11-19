@@ -32,8 +32,9 @@ use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, 
 
 const MILLIS_PER_SECOND: i64 = 1000;
 const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
-const PIPELINE_RUNNING_STATES: [&str; 5] =
-    ["pending", "running", "preparing", "waiting_for_resource", "expected"];
+const PIPELINE_RUNNING_STATES: [&str; 4] =
+    ["running", "preparing", "waiting_for_resource", "expected"];
+const PIPELINE_PENDING_STATES: [&str; 2] = ["pending", "queued"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
@@ -386,9 +387,17 @@ pub struct StackBranchRow {
     pub detail: Option<String>,
     pub chips: Vec<StackChip>,
     pub actions: Vec<(StackAction, &'static str)>,
+    pub focused: bool,
+    pub select: StackAction,
     pub rail: RowRail,
     pub commits: Vec<StackCommitLine>,
     pub more_commits: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackOverviewGroup {
+    pub title: &'static str,
+    pub chips: Vec<StackChip>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -504,6 +513,7 @@ pub struct StackSections {
     pub mode: StackMode,
     pub stacks: Vec<StackCard>,
     pub table: Vec<StackTableRow>,
+    pub overview: Vec<StackOverviewGroup>,
     pub trunk: Option<StackTrunkRow>,
     pub upstream: Option<StackUpstreamNotice>,
     pub submission: StackGrid,
@@ -688,13 +698,6 @@ fn candidate_row(
         ),
     };
     StackCandidateRow { branches, detail, actions }
-}
-
-fn stack_title(stack: &Stack) -> String {
-    match &stack.display_name {
-        Some(name) => name.clone(),
-        None => copy::STACK_UNNAMED.to_owned(),
-    }
 }
 
 fn outcome_label(outcome: &StackNodeOutcome) -> &'static str {
@@ -884,8 +887,10 @@ fn ci_chip(status: &str) -> StackChip {
         chip(copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral)
     } else if PIPELINE_RUNNING_STATES.contains(&status) {
         chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+    } else if PIPELINE_PENDING_STATES.contains(&status) {
+        chip(copy::STACK_CI_PENDING, BadgeTone::Neutral)
     } else {
-        chip(copy::STACK_STEP_PENDING, BadgeTone::Neutral)
+        chip(copy::STACK_CI_UNKNOWN, BadgeTone::Neutral)
     }
 }
 
@@ -953,7 +958,7 @@ fn restore_name(data: &StackPanelData, point: &StackRestorePoint) -> String {
         .as_ref()
         .and_then(|id| data.listing.stacks.iter().find(|stack| stack.id == *id));
     match (named, point.branches.first()) {
-        (Some(stack), _) => stack_title(stack),
+        (Some(stack), _) => stack_label(stack),
         (None, Some(first)) => {
             copy::stack_restore_removed_stack(&first.branch_name, point.branches.len() - 1)
         }
@@ -1302,6 +1307,35 @@ fn checkout_action(summary: Option<&StackBranchSummary>, index: usize) -> Option
 
 fn walk_order(stack: &Stack) -> Vec<usize> {
     stack_rails(&stack.nodes, &stack.edges).into_iter().map(|(index, _)| index).collect()
+}
+
+fn tally(chips: impl Iterator<Item = StackChip>) -> Vec<StackChip> {
+    let mut counts: Vec<(StackChip, usize)> = Vec::new();
+    for chip in chips {
+        match counts.iter_mut().find(|(seen, _)| *seen == chip) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((chip, 1)),
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(chip, count)| StackChip {
+            label: copy::stack_overview_count(count, &chip.label),
+            tone: chip.tone,
+        })
+        .collect()
+}
+
+fn overview_groups(rows: &[StackTableRow]) -> Vec<StackOverviewGroup> {
+    let group = |title, pick: fn(&StackTableRow) -> &StackChip| StackOverviewGroup {
+        title,
+        chips: tally(rows.iter().map(|row| pick(row).clone())),
+    };
+    vec![
+        group(copy::STACK_COLUMN_PULL_REQUEST, |row| &row.pull_request),
+        group(copy::STACK_COLUMN_CI, |row| &row.ci),
+        group(copy::STACK_COLUMN_SYNC, |row| &row.sync),
+    ]
 }
 
 fn root_label(stack: &Stack) -> String {
@@ -2365,7 +2399,7 @@ impl StackModel {
             return None;
         };
         let stack = self.data.as_ref()?.listing.stacks.iter().find(|stack| stack.id == *id)?;
-        Some(stack_title(stack))
+        Some(stack_label(stack))
     }
 
     pub fn open_create(&mut self, local_branches: Vec<String>) {
@@ -2639,6 +2673,7 @@ impl StackModel {
             sections.mode = self.mode;
             sections.title = Some(self.title(selected, now));
             sections.table = self.table_rows(data, selected);
+            sections.overview = overview_groups(&sections.table);
             sections.inspector = self.inspector(data, selected);
             sections.branches = self.branch_entries(data, selected);
             sections.can_preview = !selected.nodes.is_empty();
@@ -2674,7 +2709,7 @@ impl StackModel {
             .first()
             .and_then(|index| fork_point(selected, &selected.nodes[*index].branch_name));
         StackTitle {
-            name: stack_title(selected),
+            name: stack_label(selected),
             provenance: provenance_chip(selected),
             shape: shape_chip(selected),
             modes: StackMode::ALL
@@ -2836,6 +2871,7 @@ impl StackModel {
     }
 
     fn branch_entries(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackBranchRow> {
+        let focused = self.focused_index(selected);
         stack_rails(&selected.nodes, &selected.edges)
             .into_iter()
             .map(|(index, rail)| {
@@ -2904,11 +2940,14 @@ impl StackModel {
                         .collect(),
                     _ => Vec::new(),
                 };
+                let focused = focused == Some(index);
                 StackBranchRow {
                     label: node.branch_name.clone(),
                     detail: branch_detail(summary),
                     chips: branch_chips(node, summary, outcome),
-                    actions,
+                    actions: if focused { actions } else { Vec::new() },
+                    focused,
+                    select: StackAction::SelectBranch(index),
                     rail,
                     commits,
                     more_commits: expanded
@@ -3064,7 +3103,7 @@ impl StackModel {
                 title: copy::STACK_CONFIRM_APPLY_TITLE,
                 warning: copy::STACK_CONFIRM_APPLY_WARNING,
                 confirm: copy::STACK_ACTION_APPLY,
-                subject: stack_title(stack),
+                subject: stack_label(stack),
             }),
             Pending::Abort(id) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_ABORT_TITLE,
@@ -3106,7 +3145,7 @@ impl StackModel {
     fn submit_subject(&self, preview: &StackSubmissionPreview) -> String {
         match (&preview.root_branch, self.selected()) {
             (Some(root), _) => root.clone(),
-            (None, Ok(stack)) => stack_title(stack),
+            (None, Ok(stack)) => stack_label(stack),
             (None, Err(_)) => copy::stack_branch_count(preview.layers_bottom_to_top.len()),
         }
     }

@@ -56,19 +56,6 @@ async fn run() -> Result<ExitCode, Error> {
     cli.global.interactive_credentials =
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let json = cli.global.json;
-    let data_dir = match gitvane_cli::data_dir::app_data_dir() {
-        Ok(data_dir) => data_dir,
-        Err(error) => {
-            let failure = Failure::Local(error);
-            if json {
-                write_output(std::io::stdout().lock(), &json_line(&Reply::failure(&failure))?)?;
-            } else {
-                write_error(std::io::stderr().lock(), views::error(&failure.message()))?;
-            }
-            return Ok(ExitCode::from(failure.exit_code()));
-        }
-    };
-    gitvane_cli::legacy_state::announce(&data_dir)?;
     if let commands::Command::Clone {
         command: commands::clone::CloneCommand::Local { url, destination, yes },
     } = &cli.command

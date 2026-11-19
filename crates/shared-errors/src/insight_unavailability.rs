@@ -8,6 +8,7 @@ pub enum InsightUnavailability {
 
 impl InsightUnavailability {
     pub fn from_error(error: &Error) -> Option<Self> {
+        let error = error.root_cause();
         match error {
             Error::Transport { cause: TransportCause::RepositoryNotFound, .. } => {
                 Some(Self::Repository)

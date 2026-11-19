@@ -69,19 +69,16 @@ where
     pub fn daemon_exit_report(&self) -> Result<String> {
         let daemon = &self.parts.as_ref().ok_or(Error::SupervisorStopped)?.daemon;
         let tail = daemon.stderr_tail();
-        let stderr = match loss_tail(&tail) {
-            Some(sanitized) => sanitized.text,
-            None => String::new(),
-        };
         let exit_code = match daemon.exit_code() {
             Some(code) => code.to_string(),
             None => EXIT_CODE_UNKNOWN.to_owned(),
         };
-        Ok(format!(
-            "daemon running: {}, exit code: {exit_code}, stderr: {}",
-            daemon.is_running(),
-            stderr.trim()
-        ))
+        let mut report = format!("daemon running: {}, exit code: {exit_code}", daemon.is_running());
+        if let Some(sanitized) = loss_tail(&tail) {
+            report.push_str(", stderr: ");
+            report.push_str(sanitized.text.trim());
+        }
+        Ok(report)
     }
     pub fn client(&self) -> Result<&RemoteClient<P, R>> {
         Ok(&self.parts.as_ref().ok_or(Error::SupervisorStopped)?.client)

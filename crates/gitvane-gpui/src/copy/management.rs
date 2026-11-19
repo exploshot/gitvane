@@ -80,8 +80,8 @@ pub fn stash_tooltip(message: &str, branch: &str) -> String {
 pub const STASH_EMPTY: &str = "There are no stashes";
 
 pub const SUBMODULE_INSPECT: &str = "Inspect";
-pub const SUBMODULE_RETRY: &str = "Retry";
-pub const SUBMODULE_RETRY_UNAVAILABLE: &str = "The repository closed before the retry could run";
+pub const RETRY: &str = "Retry";
+pub const RETRY_UNAVAILABLE: &str = "The repository closed before the retry could run";
 pub const SUBMODULE_INIT: &str = "Init";
 pub const SUBMODULE_SYNC_URL: &str = "Sync URL";
 pub const SUBMODULE_UPDATE: &str = "Update";

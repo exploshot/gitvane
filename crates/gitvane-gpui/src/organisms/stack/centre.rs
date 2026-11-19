@@ -199,7 +199,7 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
             .flex_1()
         }))
         .children(sections.title.as_ref().map(|title| toolbar(title, sections, on_action)))
-        .children(restack_banner(sections, on_action))
+        .children(restack_banner(sections))
         .children(sections.upstream.as_ref().map(|notice| upstream_banner(notice, on_action)))
         .children(
             table

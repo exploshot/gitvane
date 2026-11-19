@@ -50,10 +50,15 @@ impl RepositoryView {
             }
             StackAction::Select(index) => {
                 let selection = self.stack.selection_for(index);
-                if selection.is_ok() {
-                    self.stack.dismiss_upstream();
+                let current = self.stack.selected_id();
+                let reselected =
+                    selection.as_ref().is_ok_and(|id| current.as_deref() == Some(id.as_str()));
+                if !reselected {
+                    if selection.is_ok() {
+                        self.stack.dismiss_upstream();
+                    }
+                    self.select_stack(selection, cx);
                 }
-                self.select_stack(selection, cx);
             }
             StackAction::SelectUpstreamStack => {
                 let selection = self.stack.upstream_stack_id();
@@ -316,7 +321,15 @@ impl RepositoryView {
                             }
                         }
                         Err(error) => {
-                            view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
+                            let retry = view.retry_action(copy::RETRY, cx, |view, cx| {
+                                view.stack_action(StackAction::Refresh, cx)
+                            });
+                            view.report_operation_error_with_action(
+                                copy::STACK_LOAD_FAILED,
+                                &error,
+                                Some(retry),
+                                cx,
+                            );
                         }
                     }
                     cx.notify();

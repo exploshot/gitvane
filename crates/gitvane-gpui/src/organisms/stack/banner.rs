@@ -2,14 +2,14 @@ use gpui::prelude::*;
 use gpui::{Div, div, rgb};
 
 use super::StackHandler;
-use super::common::{kind_button, stack_button};
-use crate::atoms::{BadgeTone, ButtonKind, action_click, badge, muted_text, text_action};
+use super::common::stack_button;
+use crate::atoms::{BadgeTone, action_click, badge, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::{
     STACK_CONTINUE_SCAN_ID, STACK_DISMISS_UPSTREAM_ID, STACK_MERGE_MATCHED_SELECTOR,
     STACK_MERGE_SUMMARY_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_REPARENT_ID,
-    STACK_RESTACK_BANNER_SELECTOR, STACK_RESTACK_ID, STACK_UPSTREAM_SELECTOR,
-    STACK_UPSTREAM_STACK_ID, stack_import_action_id, stack_import_id,
+    STACK_RESTACK_BANNER_SELECTOR, STACK_UPSTREAM_SELECTOR, STACK_UPSTREAM_STACK_ID,
+    stack_import_action_id, stack_import_id,
 };
 use crate::model::{StackAction, StackEntry, StackSections, StackUpstreamNotice};
 use crate::molecules::{action_row, stack_grid};
@@ -42,7 +42,7 @@ pub fn import_banner(entries: &[StackEntry], on_action: &StackHandler) -> Option
     )))
 }
 
-pub fn restack_banner(sections: &StackSections, on_action: &StackHandler) -> Option<Div> {
+pub fn restack_banner(sections: &StackSections) -> Option<Div> {
     if sections.behind == 0 || sections.can_apply || sections.can_submit {
         return None;
     }
@@ -61,16 +61,7 @@ pub fn restack_banner(sections: &StackSections, on_action: &StackHandler) -> Opt
             .border_color(rgb(palette.border))
             .bg(palette.accent_bg.rgba())
             .child(badge(copy::stack_behind(sections.behind), BadgeTone::Warning))
-            .child(muted_text(copy::STACK_BEHIND_DETAIL).flex_1().min_w_0())
-            .children(sections.can_preview.then(|| {
-                kind_button(
-                    ButtonKind::Primary,
-                    STACK_RESTACK_ID,
-                    copy::STACK_ACTION_PREVIEW,
-                    true,
-                    action_click(on_action, StackAction::Preview),
-                )
-            })),
+            .child(muted_text(copy::STACK_BEHIND_DETAIL).flex_1().min_w_0()),
     )
 }
 

@@ -32,6 +32,8 @@ use crate::model::{InspectorField, LoadGate, ManagementConfirmation, short_oid, 
 
 const MILLIS_PER_SECOND: i64 = 1000;
 const RESTORE_POINT_VISIBLE_LIMIT: usize = 3;
+const PIPELINE_RUNNING_STATES: [&str; 5] =
+    ["pending", "running", "preparing", "waiting_for_resource", "expected"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
@@ -880,8 +882,10 @@ fn ci_chip(status: &str) -> StackChip {
         chip(copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
     } else if CHECK_NEUTRAL_STATES.contains(&status) {
         chip(copy::REVIEW_CHECK_NEUTRAL, BadgeTone::Neutral)
-    } else {
+    } else if PIPELINE_RUNNING_STATES.contains(&status) {
         chip(copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+    } else {
+        chip(status, BadgeTone::Neutral)
     }
 }
 
@@ -1090,12 +1094,14 @@ fn operation_branches(operation: &StackOperation) -> Vec<&str> {
     names
 }
 
+fn newest_restores(data: &StackPanelData) -> Vec<(usize, &StackRestorePoint)> {
+    let mut points: Vec<_> = data.restore_points.iter().enumerate().collect();
+    points.sort_by_key(|(index, point)| (std::cmp::Reverse(point.written_at_unix_ms), *index));
+    points
+}
+
 fn latest_restore_index(data: &StackPanelData) -> Option<usize> {
-    data.restore_points
-        .iter()
-        .enumerate()
-        .max_by_key(|(index, point)| (point.written_at_unix_ms, std::cmp::Reverse(*index)))
-        .map(|(index, _)| index)
+    newest_restores(data).first().map(|(index, _)| *index)
 }
 
 fn recovery_entries(data: &StackPanelData) -> Vec<StackEntry> {
@@ -1291,6 +1297,10 @@ fn hidden_branches(stack: &Stack, collapsed: &[String]) -> BTreeSet<String> {
         .flat_map(|branch| descendants(&children, branch.as_str()))
         .map(str::to_owned)
         .collect()
+}
+
+fn checkout_action(summary: Option<&StackBranchSummary>, index: usize) -> Option<StackAction> {
+    summary.is_some_and(|summary| !summary.checked_out).then_some(StackAction::Checkout(index))
 }
 
 fn walk_order(stack: &Stack) -> Vec<usize> {
@@ -2606,10 +2616,8 @@ impl StackModel {
             imports: self.import_entries(),
             empty: self.empty_state(data),
             import_review: self.import_review_entries(),
-            restore_points: data
-                .restore_points
-                .iter()
-                .enumerate()
+            restore_points: newest_restores(data)
+                .into_iter()
                 .take(self.visible_restores(data))
                 .map(|(index, point)| {
                     let expanded =
@@ -2787,15 +2795,13 @@ impl StackModel {
                 Some(binding) => copy::stack_pull_request_line(binding.change_request_number),
                 None => copy::STACK_NO_PULL_REQUEST_YET.to_owned(),
             },
-            checkout: summary
-                .is_some_and(|summary| !summary.checked_out)
-                .then_some(StackAction::Checkout(index)),
+            checkout: checkout_action(summary, index),
             open_pull_request: node
                 .provider_binding
                 .is_some()
                 .then_some(StackAction::OpenPullRequest(index)),
             fields,
-            order: order
+            order: walk_order(selected)
                 .iter()
                 .enumerate()
                 .map(|(number, candidate)| StackOrderRow {
@@ -2839,16 +2845,15 @@ impl StackModel {
                     .iter()
                     .find(|row| row.branch_name == node.branch_name)
                     .map(|row| &row.outcome);
-                let checked_out = summary.is_some_and(|summary| summary.checked_out);
                 let locatable = summary.is_some_and(|summary| {
                     summary.tip_oid.is_some() && summary.unavailable.is_none()
                 });
                 let listed = summary.is_some_and(|summary| !summary.commits.is_empty());
                 let expanded = self.expanded.contains(&node.branch_name);
-                let mut actions = Vec::new();
-                if !checked_out {
-                    actions.push((StackAction::Checkout(index), copy::STACK_ACTION_CHECKOUT));
-                }
+                let mut actions: Vec<_> = checkout_action(summary, index)
+                    .map(|action| (action, copy::STACK_ACTION_CHECKOUT))
+                    .into_iter()
+                    .collect();
                 let resolvable = matches!(outcome, Some(StackNodeOutcome::Conflicted))
                     && self.latest_paused(data).is_some_and(|operation| {
                         paused_pauses(operation)

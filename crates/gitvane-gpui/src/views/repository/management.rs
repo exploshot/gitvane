@@ -10,7 +10,7 @@ use workspace_runtime::mutations::MutationResult;
 use super::{LEASES_MESSAGE_GROUP, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
 use crate::copy;
-use crate::messages::{MessageKind, MessageSeverity, ToastAction};
+use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction,
     ManagementBatch, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
@@ -360,8 +360,6 @@ impl RepositoryView {
 
     fn inspect_submodule(&mut self, path: String, cx: &mut Context<Self>) {
         let reading = self.runtime.inspect_submodule(self.path.clone(), path.clone());
-        let view = cx.entity().downgrade();
-        let messages = self.messages.clone();
         self.spawn_tracked(
             copy::JOB_INSPECTING_SUBMODULE,
             reading,
@@ -369,16 +367,8 @@ impl RepositoryView {
             move |this, outcome, cx| match outcome {
                 Ok(inspection) => this.management.set_inspection(inspection),
                 Err(error) => {
-                    let retry = ToastAction::new(copy::SUBMODULE_RETRY, move |_, cx| {
-                        let path = path.clone();
-                        if view.update(cx, |view, cx| view.inspect_submodule(path, cx)).is_err() {
-                            let messages = messages.clone();
-                            cx.defer(move |cx| {
-                                messages.update(cx, |messages, cx| {
-                                    messages.push(copy::SUBMODULE_RETRY_UNAVAILABLE, None, cx)
-                                })
-                            });
-                        }
+                    let retry = this.retry_action(copy::RETRY, cx, move |view, cx| {
+                        view.inspect_submodule(path.clone(), cx)
                     });
                     this.report_operation_error_with_action(
                         copy::SUBMODULE_INSPECT_FAILED,

@@ -1671,7 +1671,6 @@ pub const STACK_TRUNK_SELECT_ID: &str = "stack-trunk-select";
 pub const STACK_INITIAL_SELECT_ID: &str = "stack-initial-select";
 pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
-pub const STACK_RESTACK_ID: &str = "stack-restack";
 pub const STACK_INSPECTOR_CHECKOUT_ID: &str = "stack-inspector-checkout";
 pub const STACK_INSPECTOR_OPEN_PR_ID: &str = "stack-inspector-open-pr";
 pub const STACK_RESTACK_BANNER_SELECTOR: &str = "stack-restack-banner";

@@ -88,7 +88,10 @@ fn rail_list(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div
 }
 
 fn stack_row(index: usize, card: &StackCard, on_action: &StackHandler) -> Stateful<Div> {
-    let tone = card.status.as_ref().map_or(BadgeTone::Neutral, |status| status.tone);
+    let tone = match &card.status {
+        Some(status) => status.tone,
+        None => BadgeTone::Neutral,
+    };
     flow_rail_row(
         RailRowView {
             selector: stack_row_id(index).into(),

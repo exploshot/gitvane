@@ -452,6 +452,25 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(super) fn retry_action(
+        &self,
+        label: &'static str,
+        cx: &Context<Self>,
+        retry: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> ToastAction {
+        let view = cx.entity().downgrade();
+        let messages = self.messages.clone();
+        ToastAction::new(label, move |_, cx| {
+            if view.update(cx, |view, cx| retry(view, cx)).is_err() {
+                let messages = messages.clone();
+                cx.defer(move |cx| {
+                    messages
+                        .update(cx, |messages, cx| messages.push(copy::RETRY_UNAVAILABLE, None, cx))
+                });
+            }
+        })
+    }
+
     pub(super) fn announce(&mut self, line: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(MessageSeverity::Info, line, None, None, cx)

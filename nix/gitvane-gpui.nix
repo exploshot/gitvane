@@ -29,7 +29,8 @@ rustPlatform.buildRustPackage {
   postFixup = ''
     patchelf --add-rpath ${pkgs.lib.makeLibraryPath libraries} $out/bin/${package}
     addDriverRunpath $out/bin/${package}
-    cp -r --no-preserve=mode,ownership ${resources}/lib $out/lib
+    mkdir -p $out/lib
+    cp -r --no-preserve=mode,ownership ${resources}/lib/. $out/lib/
     wrapProgram $out/bin/${package} --suffix PATH : ${pkgs.lib.makeBinPath runtimeTools} --run '
       if [ ! -d ${driverRoot} ]; then
         export VK_DRIVER_FILES="''${VK_DRIVER_FILES:-${mesa}/share/vulkan/icd.d}"

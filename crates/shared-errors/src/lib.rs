@@ -419,7 +419,9 @@ pub enum Error {
     AccountRegistry { reason: AccountRegistryRejection },
     #[error("credential publication preserved {path:?} because {cause}")]
     CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
-    #[error("no gitvane daemon artifact is packaged for this build")]
+    #[error(
+        "no gitvane daemon artifact was found: the packaged resource directory lib/GitVane/daemon-bundles is missing next to this executable; reinstall GitVane or rebuild the package"
+    )]
     RemoteDaemonArtifactUnavailable,
     #[error(
         "the gitvane daemon bundle packaged for {target} was rejected: it is missing, unreadable, writable by other users, or built for another version; reinstall GitVane or rebuild the package"

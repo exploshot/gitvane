@@ -751,7 +751,10 @@ async fn launch_timeout_fills_phase_host_elapsed_budget_and_emits_phase_events()
         assert!(for_phase(phase, "remote connect phase started") >= 1, "{phase} start");
     }
     for phase in ["Capability", "Upload"] {
-        assert!(for_phase(phase, "remote connect phase finished") >= 1, "{phase} end");
+        assert!(
+            for_phase(phase, "remote connect phase finished") >= 1,
+            "{phase} end; host {host}; events {events:?}"
+        );
     }
     assert_eq!(for_phase("Launch", "remote connect phase timed out"), 1);
     assert_eq!(for_phase("Preparation", "remote connect phase timed out"), 0);

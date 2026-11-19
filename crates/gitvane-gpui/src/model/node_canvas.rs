@@ -5,6 +5,7 @@ use std::rc::Rc;
 pub const DRAG_THRESHOLD_PX: f32 = 4.0;
 pub const FIT_PADDING_PX: f32 = 48.0;
 pub const FIT_MIN_SCALE: f32 = 0.4;
+pub const FLOW_FIT_MAX_SCALE: f32 = 1.5;
 pub const CLAMP_VISIBLE_PX: f32 = 96.0;
 pub const CULL_MARGIN_PX: f32 = 480.0;
 pub const WHEEL_ZOOM_STEP_PX: f32 = 80.0;
@@ -137,7 +138,7 @@ impl Viewport {
             (FIT_PADDING_PX - content.x * self.scale, FIT_PADDING_PX - content.y * self.scale);
     }
 
-    pub fn fit_scaled(&mut self, content: Rect, reserve: Point2) {
+    pub fn fit_scaled(&mut self, content: Rect, reserve: Point2, max_scale: f32) {
         if !content.has_extent() {
             return;
         }
@@ -147,7 +148,7 @@ impl Viewport {
         );
         self.scale = (available.0 / content.width)
             .min(available.1 / content.height)
-            .clamp(FIT_MIN_SCALE, 1.0);
+            .clamp(FIT_MIN_SCALE, max_scale);
         self.pan = (
             FIT_PADDING_PX + (available.0 - content.width * self.scale).max(0.0) * HALF
                 - content.x * self.scale,

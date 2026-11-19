@@ -6,6 +6,20 @@ use crate::copy;
 use crate::element_ids::flow_step_id;
 use crate::model::{Rect, StepCard};
 use crate::theme;
+use shared_types::flow::FlowNodeType;
+
+fn kind_accent(palette: &theme::Palette, kind: FlowNodeType) -> u32 {
+    match kind {
+        FlowNodeType::PackageReceived | FlowNodeType::DeliveryIntegrate => palette.blue,
+        FlowNodeType::AgentsPlan => palette.teal,
+        FlowNodeType::AgentsRun => palette.accent,
+        FlowNodeType::AgentsReview => palette.pink,
+        FlowNodeType::ControlRetry => palette.warning,
+        FlowNodeType::ControlAttention => palette.danger,
+        FlowNodeType::DeliveryHarvest => palette.success,
+        FlowNodeType::DeliveryCleanup => palette.text_muted,
+    }
+}
 
 pub struct FlowNodeCard<'a> {
     pub card: &'a StepCard,
@@ -24,12 +38,13 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
         .collect::<Vec<_>>()
         .join(copy::FLOW_RUN_SEPARATOR);
     let scale = props.scale;
+    let accent = kind_accent(&palette, props.card.node_kind);
     let row = |height: f32, text: f32| {
         div().flex_none().flex().items_center().h(px(height * scale)).text_size(px(text * scale))
     };
     let kind_row = row(theme::FLOW_NODE_KIND_ROW_PX, theme::FLOW_NODE_KIND_TEXT_PX)
         .justify_between()
-        .child(div().truncate().text_color(rgb(palette.text_muted)).child(props.card.kind))
+        .child(div().truncate().text_color(rgb(accent)).child(props.card.kind))
         .children(props.state.map(|(tone, label)| badge(label, tone)));
     let label_row = row(theme::FLOW_NODE_LABEL_ROW_PX, theme::FLOW_NODE_LABEL_TEXT_PX)
         .child(div().truncate().child(SharedString::from(props.card.label.clone())));
@@ -54,6 +69,15 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
         .border_1()
         .border_color(rgb(if props.selected { palette.accent } else { palette.border }))
         .bg(rgb(palette.surface_raised))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(theme::FLOW_NODE_ACCENT_BAR_PX * scale))
+                .bg(rgb(accent)),
+        )
         .child(kind_row)
         .child(label_row)
         .children(meta_row)

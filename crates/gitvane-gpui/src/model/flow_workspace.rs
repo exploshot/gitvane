@@ -195,6 +195,7 @@ pub struct StepCard {
     pub index: usize,
     pub label: String,
     pub kind: &'static str,
+    pub node_kind: FlowNodeType,
     pub role: Option<String>,
     pub runner: Option<String>,
 }
@@ -213,6 +214,7 @@ pub fn step_cards(definition: &FlowDefinition) -> Vec<StepCard> {
             index: position + 1,
             label: node.label.clone(),
             kind: flow_kind_label(node.kind),
+            node_kind: node.kind,
             role: node.settings.role.clone(),
             runner: node.settings.provider.clone(),
         })

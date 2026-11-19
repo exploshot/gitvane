@@ -12,11 +12,11 @@ fn take_notice(directory: &Path) -> Result<Option<String>, Error> {
     Ok(store::take_legacy_state_notice(directory)?.map(|notice| notice.summary()))
 }
 
-pub fn announce(directory: &Path) -> Result<(), Error> {
+pub fn announce(directory: &Path) {
     let line = match take_notice(directory) {
         Ok(Some(summary)) => format!("{NOTICE_PREFIX}{summary}{LINE_END}"),
-        Ok(None) => return Ok(()),
+        Ok(None) => return,
         Err(error) => format!("{WARNING_PREFIX}{error}{LINE_END}"),
     };
-    write_error(std::io::stderr().lock(), terminal_safe(&line))
+    let _ = write_error(std::io::stderr().lock(), terminal_safe(&line));
 }

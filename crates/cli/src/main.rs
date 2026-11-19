@@ -53,6 +53,9 @@ async fn run() -> Result<ExitCode, Error> {
         .await?;
         return Ok(ExitCode::SUCCESS);
     }
+    if let Ok(directory) = gitvane_cli::data_dir::app_data_dir() {
+        gitvane_cli::legacy_state::announce(&directory);
+    }
     cli.global.interactive_credentials =
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     let json = cli.global.json;

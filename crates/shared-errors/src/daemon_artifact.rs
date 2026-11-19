@@ -42,3 +42,56 @@ pub enum DaemonArtifactError {
     #[error("daemon artifact SHA-256 digest is invalid")]
     InvalidDigest,
 }
+
+const ENVIRONMENT_SOURCE: &str = "GITVANE_RESOURCE_DIR";
+const PACKAGED_SOURCE: &str = "the packaged lib/GitVane lookup";
+const ARGUMENT_SOURCE: &str = "an explicit directory argument";
+const TARGET_SEPARATOR: &str = ", ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceDirectorySource {
+    Environment,
+    Packaged,
+    Argument,
+}
+
+impl ResourceDirectorySource {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Environment => ENVIRONMENT_SOURCE,
+            Self::Packaged => PACKAGED_SOURCE,
+            Self::Argument => ARGUMENT_SOURCE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchedDirectory {
+    pub path: std::path::PathBuf,
+    pub source: ResourceDirectorySource,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DaemonArtifactSearch {
+    pub directory: Option<SearchedDirectory>,
+    pub absent_targets: Vec<&'static str>,
+}
+
+impl std::fmt::Display for DaemonArtifactSearch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.directory {
+            Some(directory) => write!(
+                formatter,
+                "no gitvane daemon artifact was found in {} (from {}); no bundle exists for {}",
+                directory.path.display(),
+                directory.source.label(),
+                self.absent_targets.join(TARGET_SEPARATOR),
+            ),
+            None => write!(
+                formatter,
+                "no gitvane daemon artifact was found: no resource directory was resolved \
+                 ({ENVIRONMENT_SOURCE} is unset and {PACKAGED_SOURCE} found none)"
+            ),
+        }
+    }
+}

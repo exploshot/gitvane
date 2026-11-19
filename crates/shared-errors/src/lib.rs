@@ -419,10 +419,8 @@ pub enum Error {
     AccountRegistry { reason: AccountRegistryRejection },
     #[error("credential publication preserved {path:?} because {cause}")]
     CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
-    #[error(
-        "no gitvane daemon artifact was found: the resource directory is GITVANE_RESOURCE_DIR when set, otherwise lib/GitVane next to this executable, and it holds no daemon-bundles for a supported target"
-    )]
-    RemoteDaemonArtifactUnavailable,
+    #[error("{search}")]
+    RemoteDaemonArtifactUnavailable { search: DaemonArtifactSearch },
     #[error(
         "the gitvane daemon bundle packaged for {target} was rejected: it is missing, unreadable, writable by other users, or built for another version; reinstall GitVane or rebuild the package"
     )]
@@ -1146,7 +1144,10 @@ mod ssh_probe;
 pub use ssh_probe::SshProbeError;
 
 mod daemon_artifact;
-pub use daemon_artifact::{DaemonArtifactError, DaemonArtifactProtocolMismatch};
+pub use daemon_artifact::{
+    DaemonArtifactError, DaemonArtifactProtocolMismatch, DaemonArtifactSearch,
+    ResourceDirectorySource, SearchedDirectory,
+};
 
 mod daemon_bootstrap;
 pub use daemon_bootstrap::DaemonBootstrapError;

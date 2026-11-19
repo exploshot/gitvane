@@ -278,7 +278,8 @@ fn register_remote_transport(
             &base,
             env!("CARGO_PKG_VERSION"),
             &providers_remote::DAEMON_ARTIFACT_TARGETS,
-        );
+        )
+        .searched(base.clone(), shared_errors::ResourceDirectorySource::Packaged);
         (Some(base), catalog)
     };
     #[cfg(not(debug_assertions))]
@@ -286,11 +287,20 @@ fn register_remote_transport(
         resource_dir
             .as_deref()
             .map(gitvane_core::remote_connections::packaged_daemon_artifact_base),
-        gitvane_core::remote_connections::load_packaged_daemon_catalog(resource_dir.as_deref()),
+        gitvane_core::remote_connections::load_packaged_daemon_catalog(
+            resource_dir
+                .clone()
+                .map(|path| gitvane_core::agent_run_setup::ResolvedResourceDirectory {
+                    path,
+                    source: shared_errors::ResourceDirectorySource::Packaged,
+                })
+                .as_ref(),
+        ),
     );
     let providers_remote::DaemonArtifactCatalog {
         artifacts: daemon_artifacts,
         rejected: rejected_daemon_artifacts,
+        search: daemon_artifact_search,
     } = daemon_catalog;
     let daemon_artifact_base_label = match daemon_artifact_base.as_deref() {
         Some(base) => base.display().to_string(),
@@ -307,6 +317,7 @@ fn register_remote_transport(
             database: sql_store,
             artifacts: daemon_artifacts,
             rejected_artifacts: rejected_daemon_artifacts,
+            artifact_search: daemon_artifact_search,
             resource_dir,
             grantee: store::DurableGrantee::Gui,
         },

@@ -4,7 +4,8 @@ use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliPro
 use agents::{ContainedWorkerBackend, LeaseService};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result,
+    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage,
+    ResourceDirectorySource, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
@@ -109,11 +110,26 @@ pub fn owned_daemon_resource_directory() -> Option<PathBuf> {
     std::env::var_os(RESOURCE_DIRECTORY_ENV).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
-pub fn discover_daemon_resource_directory() -> Result<Option<PathBuf>> {
+pub struct ResolvedResourceDirectory {
+    pub path: PathBuf,
+    pub source: ResourceDirectorySource,
+}
+
+pub fn resolve_daemon_resource_directory() -> Result<Option<ResolvedResourceDirectory>> {
     match owned_daemon_resource_directory() {
-        Some(directory) => Ok(Some(directory)),
-        None => discover_packaged_resource_directory(),
+        Some(path) => Ok(Some(ResolvedResourceDirectory {
+            path,
+            source: ResourceDirectorySource::Environment,
+        })),
+        None => Ok(discover_packaged_resource_directory()?.map(|path| ResolvedResourceDirectory {
+            path,
+            source: ResourceDirectorySource::Packaged,
+        })),
     }
+}
+
+pub fn discover_daemon_resource_directory() -> Result<Option<PathBuf>> {
+    Ok(resolve_daemon_resource_directory()?.map(|resolved| resolved.path))
 }
 
 pub fn resolve_gui_resource_directory<E: std::fmt::Display>(

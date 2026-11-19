@@ -270,13 +270,16 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
     let catalog = providers_remote::load_daemon_artifact_catalog(
         &args.artifact_dir,
         env!("CARGO_PKG_VERSION"),
-    );
+    )
+    .searched(args.artifact_dir.clone(), shared_errors::ResourceDirectorySource::Argument);
     let rejected_artifacts = catalog.rejected.clone();
+    let artifact_search = catalog.search.clone();
     let artifacts = catalog.require_artifacts()?;
     let transport = remote_connections::consented_release_transport(ReleaseTransportInputs {
         database,
         artifacts,
         rejected_artifacts,
+        artifact_search,
         resource_dir: args.resource_dir,
         grantee: store::DurableGrantee::Cli,
     })
@@ -358,19 +361,22 @@ fn consent_service(
     resource_dir: Option<PathBuf>,
 ) -> Result<DeploymentConsentService, Failure> {
     let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
-    let (artifacts, rejected_artifacts) = match artifact_dir {
+    let (artifacts, rejected_artifacts, artifact_search) = match artifact_dir {
         Some(directory) => {
             let catalog = providers_remote::load_daemon_artifact_catalog(
                 &directory,
                 env!("CARGO_PKG_VERSION"),
-            );
+            )
+            .searched(directory, shared_errors::ResourceDirectorySource::Argument);
             let rejected = catalog.rejected.clone();
-            (catalog.require_artifacts()?, rejected)
+            let search = catalog.search.clone();
+            (catalog.require_artifacts()?, rejected, search)
         }
-        None => (Vec::new(), Vec::new()),
+        None => (Vec::new(), Vec::new(), Default::default()),
     };
     Ok(DeploymentConsentService::new(database, artifacts, resource_dir, store::DurableGrantee::Cli)
-        .with_rejected_artifacts(rejected_artifacts))
+        .with_rejected_artifacts(rejected_artifacts)
+        .with_artifact_search(artifact_search))
 }
 
 fn consent_target(host: HostArgs) -> Result<RemoteDeploymentTarget, Failure> {

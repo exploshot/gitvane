@@ -512,7 +512,9 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             Code::ProtocolFailed,
         ),
         (
-            RemoteConnectError::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable),
+            RemoteConnectError::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable {
+                search: Default::default(),
+            }),
             Code::ArtifactUnavailable,
         ),
         (
@@ -851,7 +853,7 @@ fn incompatible_artifact_failure_names_the_target_and_protocol_mismatch() {
 #[test]
 fn missing_artifact_failure_stays_distinct_from_incompatible() {
     let missing = RemoteConnectFailure::from_error(&RemoteConnectError::Protocol(
-        shared_errors::Error::RemoteDaemonArtifactUnavailable,
+        shared_errors::Error::RemoteDaemonArtifactUnavailable { search: Default::default() },
     ));
     assert_eq!(missing.code(), RemoteConnectFailureCode::ArtifactUnavailable);
     assert_ne!(missing.code(), RemoteConnectFailureCode::ArtifactIncompatible);

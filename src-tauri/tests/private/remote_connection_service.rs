@@ -139,6 +139,7 @@ fn unpackaged_transport_config() -> RemoteTransportConfig {
         known_hosts: PathBuf::from("/nonexistent/gitvane/remote_known_hosts"),
         artifacts: Vec::new(),
         rejected_artifacts: Vec::new(),
+        artifact_search: Default::default(),
         resource_dir: None,
         client_version: ProtocolText::try_from("0.1.0".to_owned()).unwrap(),
         limits: TransportLimits::default(),
@@ -1074,7 +1075,9 @@ async fn unpackaged_daemon_artifacts_refuse_connect_before_any_ssh_work() {
     assert!(
         matches!(
             &error,
-            RemoteConnectError::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable)
+            RemoteConnectError::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable {
+                search: Default::default()
+            })
         ),
         "{error:?}"
     );

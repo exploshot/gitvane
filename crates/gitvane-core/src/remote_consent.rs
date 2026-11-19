@@ -8,7 +8,7 @@ use providers_remote::{
     VerifiedResourceBundle, daemon_artifact_unavailability, daemon_deployment_consent_request,
     discover_ssh_host_for_consent, resolve_ssh_deployment_target, select_daemon_artifact,
 };
-use shared_errors::{Error, RemoteConnectError, Result};
+use shared_errors::{DaemonArtifactSearch, Error, RemoteConnectError, Result};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentGrant, RemoteDeploymentConsentList, RemoteDeploymentConsentRequest,
     RemoteDeploymentTarget, ResourceBundleStatus,
@@ -70,6 +70,7 @@ pub struct DeploymentConsentService {
     database: Arc<store::SqlStore>,
     artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     rejected_artifacts: Vec<RejectedDaemonArtifact>,
+    artifact_search: DaemonArtifactSearch,
     resource_dir: Option<PathBuf>,
     grantee: store::DurableGrantee,
     previews: Mutex<HashMap<String, PendingPreview>>,
@@ -88,6 +89,7 @@ impl DeploymentConsentService {
             database,
             artifacts,
             rejected_artifacts: Vec::new(),
+            artifact_search: DaemonArtifactSearch::default(),
             resource_dir,
             grantee,
             previews: Mutex::new(HashMap::new()),
@@ -101,18 +103,30 @@ impl DeploymentConsentService {
         self
     }
 
+    pub fn with_artifact_search(mut self, search: DaemonArtifactSearch) -> Self {
+        self.artifact_search = search;
+        self
+    }
+
     pub fn request(
         &self,
         target: RemoteDeploymentTarget,
         ssh_binary: &Path,
     ) -> std::result::Result<RemoteDeploymentConsentRequest, ConsentPreviewFailure> {
-        Self::resolved_request(&self.artifacts, &self.rejected_artifacts, ssh_binary, target)
-            .map(|(_, request)| request)
+        Self::resolved_request(
+            &self.artifacts,
+            &self.rejected_artifacts,
+            &self.artifact_search,
+            ssh_binary,
+            target,
+        )
+        .map(|(_, request)| request)
     }
 
     fn resolved_request(
         artifacts: &[Arc<VerifiedDaemonArtifact>],
         rejected: &[RejectedDaemonArtifact],
+        search: &DaemonArtifactSearch,
         ssh_binary: &Path,
         target: RemoteDeploymentTarget,
     ) -> std::result::Result<
@@ -120,7 +134,7 @@ impl DeploymentConsentService {
         ConsentPreviewFailure,
     > {
         if artifacts.is_empty() {
-            return Err(daemon_artifact_unavailability(rejected).into());
+            return Err(daemon_artifact_unavailability(rejected, search).into());
         }
         let target = resolve_ssh_deployment_target(ssh_binary, &target)
             .map_err(ConsentPreviewFailure::Discovery)?;
@@ -163,12 +177,14 @@ impl DeploymentConsentService {
             .map_err(|_| Error::Validation { reason: PREVIEW_UNAVAILABLE.to_owned() })?;
         let artifacts = self.artifacts.clone();
         let rejected = self.rejected_artifacts.clone();
+        let search = self.artifact_search.clone();
         let resolution_binary = ssh_binary.clone();
         let resolution_target = target.clone();
         let (resolved, request, _permit) = tokio::task::spawn_blocking(move || {
             let (resolved, request) = Self::resolved_request(
                 &artifacts,
                 &rejected,
+                &search,
                 &resolution_binary,
                 resolution_target,
             )?;

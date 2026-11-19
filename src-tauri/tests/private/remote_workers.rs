@@ -484,6 +484,7 @@ impl Harness {
                 known_hosts: app_data.path().join("known_hosts"),
                 artifacts: Vec::new(),
                 rejected_artifacts: Vec::new(),
+                artifact_search: Default::default(),
                 resource_dir: None,
                 client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned()).unwrap(),
                 limits: TransportLimits::default(),

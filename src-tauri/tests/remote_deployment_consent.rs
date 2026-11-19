@@ -244,7 +244,7 @@ fn a_build_that_ships_no_artifact_cannot_produce_a_consent_request() {
         DeploymentConsentService::new(database, Vec::new(), None, store::DurableGrantee::Gui);
     match service.request(target(HOST), Path::new("/nonexistent-ssh")) {
         Err(gitvane_core::remote_consent::ConsentPreviewFailure::Operation(
-            shared_errors::Error::RemoteDaemonArtifactUnavailable,
+            shared_errors::Error::RemoteDaemonArtifactUnavailable { search: Default::default() },
         )) => {}
         Err(other) => panic!("an empty artifact catalog must refuse, got {other:?}"),
         Ok(request) => panic!(
@@ -332,6 +332,7 @@ async fn unresolved_resource_directory_keeps_consent_and_transport_available() {
         known_hosts,
         artifacts: vec![Arc::clone(&harness.digest_a)],
         rejected_artifacts: Vec::new(),
+        artifact_search: Default::default(),
         resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned()).unwrap(),
         limits: TransportLimits::default(),
@@ -400,7 +401,9 @@ fn preview_error_maps_a_rejected_artifact_to_the_incompatible_ipc_code_with_its_
 #[test]
 fn preview_error_maps_a_missing_artifact_to_the_unavailable_ipc_code() {
     let error =
-        preview_error(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactUnavailable));
+        preview_error(ConsentPreviewFailure::Operation(Error::RemoteDaemonArtifactUnavailable {
+            search: Default::default(),
+        }));
     assert_eq!(error.code, IpcErrorCode::RemoteDaemonArtifactUnavailable);
     assert_eq!(remote_connect_json(&error)["code"], "artifactUnavailable");
 }

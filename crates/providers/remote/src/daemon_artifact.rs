@@ -6,7 +6,8 @@ use std::sync::Arc;
 use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    DaemonArtifactError, DaemonArtifactProtocolMismatch, Error, RemoteConnectError,
+    DaemonArtifactError, DaemonArtifactProtocolMismatch, DaemonArtifactSearch, Error,
+    RemoteConnectError, ResourceDirectorySource, SearchedDirectory,
 };
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DaemonArtifactManifest, DaemonArtifactTarget,
@@ -93,9 +94,12 @@ impl RejectedDaemonArtifact {
     }
 }
 
-pub fn daemon_artifact_unavailability(rejected: &[RejectedDaemonArtifact]) -> Error {
+pub fn daemon_artifact_unavailability(
+    rejected: &[RejectedDaemonArtifact],
+    search: &DaemonArtifactSearch,
+) -> Error {
     let Some(first) = rejected.first() else {
-        return Error::RemoteDaemonArtifactUnavailable;
+        return Error::RemoteDaemonArtifactUnavailable { search: search.clone() };
     };
     let protocol_mismatch = rejected
         .iter()
@@ -134,12 +138,18 @@ pub fn select_daemon_artifact(
 pub struct DaemonArtifactCatalog {
     pub artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     pub rejected: Vec<RejectedDaemonArtifact>,
+    pub search: DaemonArtifactSearch,
 }
 
 impl DaemonArtifactCatalog {
+    pub fn searched(mut self, path: PathBuf, source: ResourceDirectorySource) -> Self {
+        self.search.directory = Some(SearchedDirectory { path, source });
+        self
+    }
+
     pub fn require_artifacts(self) -> Result<Vec<Arc<VerifiedDaemonArtifact>>, Error> {
         if self.artifacts.is_empty() {
-            return Err(daemon_artifact_unavailability(&self.rejected));
+            return Err(daemon_artifact_unavailability(&self.rejected, &self.search));
         }
         Ok(self.artifacts)
     }
@@ -165,7 +175,9 @@ pub fn load_daemon_artifact_catalog_for_targets(
         let bundle_dir = base_dir.join(target.as_str());
         match verify_daemon_artifact_bundle(&bundle_dir, target, expected_version) {
             Ok(artifact) => catalog.artifacts.push(Arc::new(artifact)),
-            Err(DaemonArtifactError::Absent { .. }) => {}
+            Err(DaemonArtifactError::Absent { .. }) => {
+                catalog.search.absent_targets.push(target.as_str());
+            }
             Err(error) => {
                 eprintln!(
                     "daemon artifact bundle rejected: target={} path={} error={error}",

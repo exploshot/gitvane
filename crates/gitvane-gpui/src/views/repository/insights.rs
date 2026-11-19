@@ -13,7 +13,7 @@ use super::{DiffSlot, RepositoryView, finish_orphaned_history_job};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
-use crate::jobs::{JobOutcome, retry_superseded};
+use crate::jobs::JobOutcome;
 use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
 use crate::molecules::InsightsHandler;
 use crate::organisms::{InsightsDashboard, insights_panel};
@@ -80,8 +80,7 @@ impl RepositoryView {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let filter = self.graph.seed_filter();
-        let reading =
-            retry_superseded(move || runtime.activity(path.clone(), query.clone(), filter.clone()));
+        let reading = runtime.activity(path, query, filter);
         self.start_insights_job(cx);
         let job = self.insights.job_cell();
         let messages = self.messages.clone();

@@ -6,7 +6,7 @@ use shared_types::ChangelogReport;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
-use crate::jobs::{retry_superseded, track};
+use crate::jobs::track;
 use crate::model::ReleaseAction;
 use crate::organisms::{ReleaseHandler, release_panel};
 use crate::picker::picked_save_path;
@@ -90,8 +90,7 @@ impl RepositoryView {
         };
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let reading =
-            retry_superseded(move || runtime.changelog(path.clone(), from.clone(), to.clone()));
+        let reading = runtime.changelog(path, from, to);
         self.spawn_tracked(copy::JOB_BUILDING_RELEASE, reading, cx, move |view, outcome, cx| {
             view.apply_release(generation, outcome, cx)
         });

@@ -19,6 +19,10 @@ pub fn danger_panel() -> Div {
 }
 
 pub fn modal_frame(content: Div) -> Div {
+    modal_frame_sized(content, theme::CONFIRM_MODAL_WIDTH_PX)
+}
+
+pub fn modal_frame_sized(content: Div, width_px: f32) -> Div {
     div()
         .absolute()
         .top_0()
@@ -28,7 +32,7 @@ pub fn modal_frame(content: Div) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(div().w(px(theme::CONFIRM_MODAL_WIDTH_PX)).child(content))
+        .child(div().w(px(width_px)).child(content))
 }
 
 pub fn discard_confirmation(

@@ -104,7 +104,7 @@ pub use diff_viewer::{
     LayoutAction, LineAction, diff_viewer, step_hunk,
 };
 pub use discard_confirmation::{
-    consequence_confirmation, danger_panel, discard_confirmation, modal_frame,
+    consequence_confirmation, danger_panel, discard_confirmation, modal_frame, modal_frame_sized,
 };
 pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
 pub use flow_decision_confirmation::flow_decision_confirmation;

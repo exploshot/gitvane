@@ -50,17 +50,14 @@ fn hover_opens_after_the_delay_and_leave_closes_after_the_close_delay() {
     let mut card = CommitCard::default();
     let enter = card.hover(KEY, true);
     assert_eq!(enter.map(|timer| timer.delay_ms), Some(theme::COMMIT_CARD_OPEN_DELAY_MS));
-    let Some(timer) = enter.filter(|timer| card.confirms(*timer)) else {
-        return;
-    };
+    let timer = enter.expect("hover enter starts the open timer");
+    assert!(card.confirms(timer));
     card.settle(timer, KEY.to_owned());
     assert_eq!(card.open(), Some(KEY));
     assert!(!card.pinned());
     let leave = card.hover(KEY, false);
     assert_eq!(leave.map(|timer| timer.delay_ms), Some(theme::COMMIT_CARD_CLOSE_DELAY_MS));
-    let Some(timer) = leave else {
-        return;
-    };
+    let timer = leave.expect("hover leave starts the close timer");
     card.settle(timer, KEY.to_owned());
     assert_eq!(card.open(), None);
 }
@@ -68,9 +65,7 @@ fn hover_opens_after_the_delay_and_leave_closes_after_the_close_delay() {
 #[test]
 fn returning_to_the_card_cancels_the_pending_close_and_a_closed_card_stays_closed_while_hovered() {
     let mut card = CommitCard::default();
-    let Some(enter) = card.hover(KEY, true) else {
-        return;
-    };
+    let enter = card.hover(KEY, true).expect("hover enter starts the open timer");
     card.settle(enter, KEY.to_owned());
     let leave = card.hover(KEY, false);
     assert!(card.hover(KEY, true).is_none());

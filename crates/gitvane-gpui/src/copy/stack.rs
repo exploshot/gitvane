@@ -265,6 +265,10 @@ pub fn stack_restore_label(stack: &str) -> String {
     format!("Before restack \u{b7} {stack}")
 }
 
+pub fn stack_restore_untimed_label(id: &str, stack: &str) -> String {
+    format!("Before restack \u{b7} {id} \u{b7} {stack}")
+}
+
 pub fn stack_restore_timed_label(age: &str, stack: &str) -> String {
     format!("Before restack \u{b7} {age} \u{b7} {stack}")
 }

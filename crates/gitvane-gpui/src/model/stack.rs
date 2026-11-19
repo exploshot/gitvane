@@ -923,7 +923,7 @@ fn restore_row_label(data: &StackPanelData, point: &StackRestorePoint, now: i64)
         Some(written) => {
             copy::stack_restore_timed_label(&relative_long(now, written / MILLIS_PER_SECOND), &name)
         }
-        None => copy::stack_restore_label(&name),
+        None => copy::stack_restore_untimed_label(&short_oid(point.operation_id.as_str()), &name),
     }
 }
 

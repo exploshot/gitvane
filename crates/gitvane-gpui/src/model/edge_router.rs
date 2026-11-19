@@ -358,7 +358,7 @@ pub fn place_labels(
     obstacles: &[Rect],
     height: f32,
 ) -> Vec<Option<Point2>> {
-    let mut ranked: Vec<(usize, &(&[Point2], f32, bool))> = routes.iter().enumerate().collect();
+    let mut ranked: Vec<_> = routes.iter().enumerate().collect();
     ranked.sort_by_key(|(_, (_, _, primary))| !primary);
     let mut placed: Vec<Rect> = Vec::new();
     let mut chosen: Vec<(usize, Option<Point2>)> = ranked

@@ -1583,8 +1583,7 @@ async fn invalid_body_message(body: Vec<u8>) -> String {
 async fn invalid_json_reports_category_position_and_length_without_body_content() {
     let truncated = format!("{{\"data\":{{\"{BODY_MARKER}").into_bytes();
     let syntax = format!("<html>{BODY_MARKER}</html>").into_bytes();
-    let cases =
-        [(Vec::new(), "category=eof"), (truncated, "category=eof"), (syntax, "category=syntax")];
+    let cases = [(truncated, "category=eof"), (syntax, "category=syntax")];
     assert!(!cases.is_empty());
     for (body, category) in cases {
         let length = body.len();
@@ -1596,6 +1595,25 @@ async fn invalid_json_reports_category_position_and_length_without_body_content(
         assert!(message.contains(&format!("body_bytes={length}")), "{message}");
         assert!(!message.contains(BODY_MARKER));
     }
+}
+
+#[tokio::test]
+async fn an_empty_200_answer_is_retried_then_reported_as_transient() {
+    let scope = test_cloud_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let empty =
+        || Ok(HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body: Vec::new() });
+    let mut replies = vec![repo_rest_response(42, "octocat/hello-world")];
+    let attempts = providers::transport::backoff::MAX_RETRY_ATTEMPTS as usize;
+    assert!(attempts >= 2);
+    replies.extend((0..attempts).map(|_| empty()));
+    let transport = ScriptedTransport::new(replies);
+    let adapter = test_adapter(scope, transport.clone());
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let message = adapter.sync_pull_requests(&repo, cursor).await.unwrap_err().to_string();
+    assert!(message.contains("empty response"), "{message}");
+    assert!(!message.contains("validation"), "{message}");
+    transport.assert_exhausted(1 + attempts);
 }
 
 #[tokio::test]

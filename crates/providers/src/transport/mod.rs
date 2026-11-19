@@ -44,7 +44,7 @@ use conditional::{
     ValidatorCapture, quoted_fingerprint,
 };
 use diagnostics::{
-    ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
+    BodyExpectation, ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
     classify_conditional_response, classify_response, classify_transport,
     is_body_secondary_rate_limit, status_delivery,
 };
@@ -867,7 +867,14 @@ impl ApiClient {
         validator_sent: bool,
     ) -> Result<Option<HttpResponse>> {
         let attempted = self
-            .attempt_classified(Method::GET, Method::GET, url.clone(), None, conditional_headers)
+            .attempt_classified(
+                Method::GET,
+                Method::GET,
+                url.clone(),
+                None,
+                conditional_headers,
+                BodyExpectation::Json,
+            )
             .await
             .map_err(|refused| refused.error)?;
         if let Some(fault) = attempted.post_commit_fault {
@@ -879,6 +886,7 @@ impl ApiClient {
             &response.headers,
             &response.body,
             validator_sent,
+            BodyExpectation::Json,
         ) {
             None => Ok(Some(response)),
             Some(ConnectionFailure::Authorization) => Ok(None),
@@ -1099,7 +1107,8 @@ impl ApiClient {
     ) -> Result<crate::contract::capability::CapabilityOutcome<Vec<u8>>> {
         use crate::contract::capability::CapabilityOutcome;
         let url = self.credential.origin().resolve(segments, &[])?;
-        let response = self.request(Method::GET, url.clone(), None).await?;
+        let response =
+            self.request_expecting(Method::GET, url.clone(), None, BodyExpectation::Opaque).await?;
         if matches!(
             response.status,
             StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
@@ -1166,7 +1175,14 @@ impl ApiClient {
             None => HeaderMap::new(),
         };
         let attempted = self
-            .attempt_classified(Method::GET, Method::GET, url.clone(), None, &conditional)
+            .attempt_classified(
+                Method::GET,
+                Method::GET,
+                url.clone(),
+                None,
+                &conditional,
+                BodyExpectation::Json,
+            )
             .await
             .map_err(|refused| refused.error)?;
         if let Some(fault) = attempted.post_commit_fault {
@@ -1351,10 +1367,11 @@ impl ApiClient {
             None => None,
         };
         let operation = method.as_str().to_string();
-        let attempted = match self.attempt(method, url.clone(), bytes).await {
-            Ok(attempted) => attempted,
-            Err(refused) => return write_outcome_for(refused),
-        };
+        let attempted =
+            match self.attempt(method, url.clone(), bytes, BodyExpectation::Opaque).await {
+                Ok(attempted) => attempted,
+                Err(refused) => return write_outcome_for(refused),
+            };
         let response = attempted.response;
         if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
@@ -1517,7 +1534,14 @@ impl ApiClient {
         }
         let checked_url = url.clone();
         let attempted = self
-            .attempt_classified(Method::POST, Method::GET, url, Some(bytes), &HeaderMap::new())
+            .attempt_classified(
+                Method::POST,
+                Method::GET,
+                url,
+                Some(bytes),
+                &HeaderMap::new(),
+                BodyExpectation::Json,
+            )
             .await
             .map_err(|refused| refused.error)?;
         match attempted.post_commit_fault {
@@ -1547,7 +1571,18 @@ impl ApiClient {
         url: Url,
         body: Option<Vec<u8>>,
     ) -> Result<HttpResponse> {
-        let attempted = self.attempt(method, url, body).await.map_err(|refused| refused.error)?;
+        self.request_expecting(method, url, body, BodyExpectation::Json).await
+    }
+
+    async fn request_expecting(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<Vec<u8>>,
+        expectation: BodyExpectation,
+    ) -> Result<HttpResponse> {
+        let attempted =
+            self.attempt(method, url, body, expectation).await.map_err(|refused| refused.error)?;
         match attempted.post_commit_fault {
             Some(fault) => {
                 Err(read_post_commit_fault(self.scope().instance().kind().label(), &fault))
@@ -1561,9 +1596,10 @@ impl ApiClient {
         method: Method,
         url: Url,
         body: Option<Vec<u8>>,
+        expectation: BodyExpectation,
     ) -> std::result::Result<Attempted, RefusedCall> {
         let classify = method.clone();
-        self.attempt_classified(method, classify, url, body, &HeaderMap::new()).await
+        self.attempt_classified(method, classify, url, body, &HeaderMap::new(), expectation).await
     }
 
     // see NGG-226: classify drives retry safety (backoff::idempotent_method);
@@ -1575,6 +1611,7 @@ impl ApiClient {
         url: Url,
         body: Option<Vec<u8>>,
         conditional: &HeaderMap,
+        expectation: BodyExpectation,
     ) -> std::result::Result<Attempted, RefusedCall> {
         let validator_sent = !conditional.is_empty();
         let mut schedule =
@@ -1654,6 +1691,7 @@ impl ApiClient {
                 &response.headers,
                 &response.body,
                 validator_sent,
+                expectation,
             ) else {
                 let post_commit_fault = self.observe_delivery(&route, &response).err();
                 drop(permit);
@@ -1700,7 +1738,11 @@ impl ApiClient {
                     return Ok(Attempted::clean(response, delivery));
                 }
                 Ok(RetryDecision::GiveUp { reason }) => {
-                    let mut detail = reason.detail().to_string();
+                    let mut detail = if failure == ConnectionFailure::EmptyResponse {
+                        format!("{}; {}", failure.detail(), reason.detail())
+                    } else {
+                        reason.detail().to_string()
+                    };
                     append_header_faults(&mut detail, &verdict.header_faults);
                     let error = if rate_limited_active {
                         rate_limited_refusal(&provider, &operation, detail, observed_reset_at)

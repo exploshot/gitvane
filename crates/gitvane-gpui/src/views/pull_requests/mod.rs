@@ -22,7 +22,9 @@ use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, KEY_TAB, PR_DETAIL_SPLIT_HANDLE_ID, PR_NAV_SPLIT_HANDLE_ID,
 };
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, PR_SWEEP_GROUP, deliver_from_task,
+};
 use crate::model::{
     CardMove, EscapeStep, FilterChipTarget, MultiplanSection, MultiplanTab, PullRequestBarAction,
     PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
@@ -61,6 +63,10 @@ fn notice_key(notice: &PullRequestNotice) -> MessageKey {
         kind: MessageKind::PullRequestNotice,
         code: Some(notice.identity()),
     }
+}
+
+fn sweep_failure_key() -> MessageKey {
+    MessageKey { group: PR_SWEEP_GROUP.to_owned(), kind: MessageKind::SyncFailed, code: None }
 }
 
 fn load_failure_key() -> MessageKey {
@@ -263,8 +269,12 @@ impl PullRequestPanel {
             reason.as_deref(),
         );
         let key = MessageKey { group: account, kind, code };
-        self.messages
-            .update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
+        self.messages.update(cx, |messages, cx| {
+            if let Some(code) = key.code.as_deref() {
+                messages.dismiss_group_except(&key.group, code, cx);
+            }
+            messages.push_keyed(key, summary, Some(detail), cx)
+        });
     }
 
     fn reload(&mut self, sweep_when_needed: bool, cx: &mut Context<Self>) {
@@ -382,9 +392,14 @@ impl PullRequestPanel {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome =
                 track(&jobs, &messages, copy::JOB_SYNCING_PULL_REQUESTS, sweeping, cx).await;
-            if let Err(error) = &outcome {
-                deliver_from_task(&messages, copy::PR_SYNC_FAILED, Some(error.to_string()), cx);
-            }
+            messages.update(cx, |messages, cx| match &outcome {
+                Ok(_) => messages.dismiss_group(PR_SWEEP_GROUP, cx),
+                Err(error) => {
+                    let key = sweep_failure_key();
+                    messages.dismiss_key(&key, cx);
+                    messages.push_keyed(key, copy::PR_SYNC_FAILED, Some(error.to_string()), cx)
+                }
+            });
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| {
                     panel.syncing = false;

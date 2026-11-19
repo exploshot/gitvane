@@ -3763,6 +3763,19 @@ async fn gitlab_job_log_success_reads_trace_and_strips_ansi_escapes() {
 }
 
 #[tokio::test]
+async fn gitlab_job_log_of_a_job_without_output_is_an_empty_available_log() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![text_response(StatusCode::OK, "")]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.job_log(&identity(&scope), "77", None).await.unwrap();
+    let CapabilityOutcome::Available(log) = outcome else {
+        panic!("job logs must be available for this fixture");
+    };
+    assert!(log.lines.is_empty());
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
 async fn gitlab_job_log_over_cap_body_is_truncated() {
     let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
     let oversized = oversized_job_log_body();

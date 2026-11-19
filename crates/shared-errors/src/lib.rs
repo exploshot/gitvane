@@ -394,7 +394,7 @@ pub enum Error {
     #[error("remote transport refused: {reason}")]
     RemoteTransport { reason: &'static str },
     #[error(
-        "remote daemon closed the connection before the request completed; check the daemon on the host for AppArmor or seccomp denials and the open-file limit, then reopen the repository"
+        "remote daemon closed the connection before the request completed; reopen the repository"
     )]
     RemotePeerClosed,
     #[error("remote session is unavailable")]

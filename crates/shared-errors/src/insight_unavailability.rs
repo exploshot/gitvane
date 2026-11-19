@@ -14,6 +14,7 @@ impl InsightUnavailability {
             }
             _ if error.is_repository_unavailable() => Some(Self::Repository),
             Error::RemotePeerClosed | Error::RemoteSessionUnavailable => Some(Self::RemoteSession),
+            Error::RemoteCall { code, .. } => Self::from_remote_code(code),
             Error::Dispatch { source, .. } => Self::from_error(source),
             _ => None,
         }

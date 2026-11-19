@@ -40,6 +40,8 @@ use crate::remote_workers::{
 
 pub const MAX_REMOTE_SESSIONS: usize = 16;
 pub const MAX_RETAINED_CLEANUP_FAILURES: usize = MAX_REMOTE_SESSIONS;
+const DAEMON_DIAGNOSIS_HINT: &str =
+    "check the daemon on the host for AppArmor or seccomp denials and the open-file limit";
 const SESSION_STATE: &str = "remote reopen sessions";
 const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
 const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
@@ -913,9 +915,11 @@ fn closed_peer_failure(report: std::result::Result<Option<String>, RemoteConnect
         Ok(Some(message)) => Error::RemoteCall {
             code: Error::RemotePeerClosed.code(),
             class: Error::RemotePeerClosed.class(),
-            message: format!("{}; {message}", Error::RemotePeerClosed),
+            message: format!("{}; {DAEMON_DIAGNOSIS_HINT}; {message}", Error::RemotePeerClosed),
         },
-        Ok(None) | Err(_) => Error::RemotePeerClosed,
+        Ok(None) => Error::RemotePeerClosed,
+        Err(report_failure) => Error::RemotePeerClosed
+            .with_cleanup(crate::live_jobs::connection_failure(report_failure)),
     }
 }
 

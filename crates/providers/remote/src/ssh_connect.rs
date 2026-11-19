@@ -1,5 +1,6 @@
 use crate::remote_consent::DaemonDeploymentConsent;
 use crate::ssh_connect_trace::ConnectTrace;
+use crate::ssh_tail::loss_tail;
 use crate::{
     Cancellation, OwnedRemoteDaemon, RejectedDaemonArtifact, RemoteClient, SshStagingConfig,
     SshTunnel, SshTunnelConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
@@ -22,6 +23,7 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 const NONCE_BYTES: usize = 16;
+const EXIT_CODE_UNKNOWN: &str = "unknown";
 pub(crate) const ATTEMPT_LIMIT: Duration = Duration::from_secs(1800);
 pub(crate) const TUNNEL_START: Duration = Duration::from_secs(30);
 pub(crate) const AUTH_LIMIT: Duration = Duration::from_secs(30);
@@ -67,11 +69,17 @@ where
     pub fn daemon_exit_report(&self) -> Result<String> {
         let daemon = &self.parts.as_ref().ok_or(Error::SupervisorStopped)?.daemon;
         let tail = daemon.stderr_tail();
-        let stderr = String::from_utf8_lossy(&tail.bytes);
+        let stderr = match loss_tail(&tail) {
+            Some(sanitized) => sanitized.text,
+            None => String::new(),
+        };
+        let exit_code = match daemon.exit_code() {
+            Some(code) => code.to_string(),
+            None => EXIT_CODE_UNKNOWN.to_owned(),
+        };
         Ok(format!(
-            "daemon running: {}, exit code: {:?}, stderr: {}",
+            "daemon running: {}, exit code: {exit_code}, stderr: {}",
             daemon.is_running(),
-            daemon.exit_code(),
             stderr.trim()
         ))
     }

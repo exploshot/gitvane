@@ -8,14 +8,12 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use providers_remote::SshStderrTail;
+pub use providers_remote::{TAIL_TEXT_BYTES, loss_tail};
 use serde::Serialize;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
-use shared_types::remote_connect::{
-    RemoteLossCause, RemoteLossLimit, RemoteLossSide, RemoteLossTail,
-};
+use shared_types::remote_connect::{RemoteLossCause, RemoteLossLimit, RemoteLossSide};
 
 pub const SSH_FAILURE_EXIT_CODE: i32 = 255;
-pub const TAIL_TEXT_BYTES: usize = 16 * 1024;
 pub const LOG_DIRECTORY_NAME: &str = "logs";
 pub const LOG_FILE_NAME: &str = "remote-connection-loss.log";
 pub const DEFAULT_ROTATION: RotationPolicy =
@@ -23,7 +21,6 @@ pub const DEFAULT_ROTATION: RotationPolicy =
 const LOG_DIRECTORY_MODE: u32 = 0o700;
 const LOG_FILE_MODE: u32 = 0o600;
 const RECORD_SEPARATOR: u8 = b'\n';
-const REPLACEMENT: char = '\u{fffd}';
 const RESOLVE_DIRECTORY: &str = "resolve_remote_loss_log_directory";
 const CREATE_DIRECTORY: &str = "create_remote_loss_log_directory";
 const SECURE_DIRECTORY: &str = "secure_remote_loss_log_directory";
@@ -69,36 +66,6 @@ pub fn classify_loss(evidence: &RemoteLossEvidence) -> RemoteLossCause {
         tunnel_stderr: loss_tail(&evidence.tunnel.stderr),
         launcher_stderr: loss_tail(&evidence.launcher.stderr),
     }
-}
-
-pub fn loss_tail(tail: &SshStderrTail) -> Option<RemoteLossTail> {
-    if tail.bytes.is_empty() {
-        return None;
-    }
-    let sanitized: String = String::from_utf8_lossy(&tail.bytes)
-        .chars()
-        .map(|character| {
-            if (character.is_control() && character != '\n' && character != '\t')
-                || is_bidi_control(character)
-            {
-                REPLACEMENT
-            } else {
-                character
-            }
-        })
-        .collect();
-    let mut start = sanitized.len().saturating_sub(TAIL_TEXT_BYTES);
-    while !sanitized.is_char_boundary(start) {
-        start += 1;
-    }
-    Some(RemoteLossTail {
-        truncated: tail.truncated || start > 0,
-        text: sanitized[start..].to_owned(),
-    })
-}
-
-fn is_bidi_control(character: char) -> bool {
-    matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -75,6 +75,7 @@ struct FakeSession {
     probes: Arc<AtomicUsize>,
     shutdowns: Arc<AtomicUsize>,
     failing_shutdown: bool,
+    closed_peer_report: Option<&'static str>,
 }
 
 fn session_endpoint(index: usize) -> String {
@@ -149,7 +150,8 @@ impl RemoteSession for FakeSession {
     }
 
     fn closed_peer_report(&self) -> SessionFuture<'_, Option<String>> {
-        Box::pin(async { Ok(Some(DAEMON_REPORT.to_owned())) })
+        let report = self.closed_peer_report.map(str::to_owned);
+        Box::pin(async move { Ok(report) })
     }
 
     fn worker_origin(&self, _endpoint: &str) -> Result<RemoteWorkerOrigin, Error> {
@@ -190,6 +192,7 @@ struct FakeConnector {
     catalog_size: fn(usize) -> usize,
     rendezvous: Option<Arc<tokio::sync::Barrier>>,
     failing_shutdown: bool,
+    closed_peer_report: Option<&'static str>,
     connects: AtomicUsize,
     probes: Arc<AtomicUsize>,
     shutdowns: Arc<AtomicUsize>,
@@ -212,6 +215,7 @@ impl FakeConnector {
             catalog_size: |_| 1,
             rendezvous: None,
             failing_shutdown: false,
+            closed_peer_report: Some(DAEMON_REPORT),
             connects: AtomicUsize::new(0),
             probes: Arc::new(AtomicUsize::new(0)),
             shutdowns: Arc::new(AtomicUsize::new(0)),
@@ -238,6 +242,7 @@ impl FakeConnector {
         Arc::new(Self {
             rendezvous,
             failing_shutdown: true,
+            closed_peer_report: None,
             ..Self::build(Box::new(|_| open_attempt()), probe)
         })
     }
@@ -282,6 +287,7 @@ impl RemoteSessionConnector for FakeConnector {
                 probes: Arc::clone(&self.probes),
                 shutdowns: Arc::clone(&self.shutdowns),
                 failing_shutdown: self.failing_shutdown,
+                closed_peer_report: self.closed_peer_report,
             }) as Arc<dyn RemoteSession>)
         })
     }

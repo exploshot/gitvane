@@ -87,14 +87,14 @@ use crate::organisms::{
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, GraphInsightsProps,
     GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, IntentAction, LayoutAction,
-    LineAction, MenuHandler, PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct,
-    SelectRef, SidebarActions, SidebarFrame, SidebarNavigation, SourceAction, SourceEditor,
-    ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
-    modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
-    repository_toolbar_actions, source_editor, step_hunk, submodule_inspector, working_tree,
+    LineAction, MenuHandler, PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct, SelectRef,
+    SidebarActions, SidebarFrame, SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar,
+    ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree, WorktreeOpen,
+    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
+    compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel, modal_frame,
+    repository_loading_body, repository_recovery, repository_sidebar, repository_toolbar_actions,
+    source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};

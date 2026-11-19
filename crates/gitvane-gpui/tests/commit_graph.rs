@@ -37,14 +37,13 @@ use gitvane_gpui::molecules::{
 };
 use gitvane_gpui::organisms::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
-    CommitSelect, RefAct, UncommittedSelect, WorktreeOpen, commit_graph,
-    commit_rows_scope,
+    CommitSelect, RefAct, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    Point, ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div,
+    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Point,
+    Render, ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div,
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;

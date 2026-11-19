@@ -562,10 +562,7 @@ pub(crate) fn tracker_index(branches: &[BranchRef]) -> TrackerIndex<'_> {
     index
 }
 
-fn branch_tracking(
-    trackers: &TrackerIndex,
-    branch: &BranchRef,
-) -> (u32, u32, TooltipCard) {
+fn branch_tracking(trackers: &TrackerIndex, branch: &BranchRef) -> (u32, u32, TooltipCard) {
     let full_name = &branch.full_name;
     if matches!(branch.kind, RefKind::LocalBranch) {
         return match &branch.upstream {

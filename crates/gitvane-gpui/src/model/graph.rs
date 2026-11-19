@@ -18,8 +18,8 @@ use workspace_runtime::history_reveal::page_from_range;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
-    BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout, WorktreeRowView,
-    pass_through, short_oid, tracker_index,
+    BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout,
+    WorktreeRowView, pass_through, short_oid, tracker_index,
 };
 use crate::theme;
 

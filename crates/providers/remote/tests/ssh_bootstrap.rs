@@ -61,11 +61,14 @@ fn direct_app_data() -> PathBuf {
         .join(APP_DATA_DIRECTORY)
 }
 
-fn provision_installed_daemon_directory(fixture: &Fixture) {
+fn reset_direct_app_data() {
     let app_data = direct_app_data();
     if app_data.exists() {
         fs::remove_dir_all(&app_data).unwrap();
     }
+}
+
+fn provision_installed_daemon_directory(fixture: &Fixture) {
     let installed = installed_resources(fixture);
     fs::create_dir_all(&installed).unwrap();
     let mut directory = fixture.root.path().join("home");
@@ -959,6 +962,7 @@ fn script_count(fixture: &Fixture, header: &str) -> usize {
 
 #[tokio::test]
 async fn second_staging_with_matching_digests_uploads_nothing() {
+    reset_direct_app_data();
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
@@ -976,6 +980,7 @@ async fn second_staging_with_matching_digests_uploads_nothing() {
 
 #[tokio::test]
 async fn installed_package_wins_over_the_staged_directory() {
+    reset_direct_app_data();
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     provision_system_sidecars(&fixture, &resources);
@@ -990,6 +995,7 @@ async fn installed_package_wins_over_the_staged_directory() {
 
 #[tokio::test]
 async fn staging_uploads_stay_within_the_concurrency_limit() {
+    reset_direct_app_data();
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();
@@ -1030,6 +1036,7 @@ async fn staging_uploads_stay_within_the_concurrency_limit() {
 
 #[tokio::test]
 async fn staging_reports_monotonic_progress_ending_at_staged_equal_to_total() {
+    reset_direct_app_data();
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     fs::remove_dir_all(fixture.root.path().join(PACKAGE_ROOT)).unwrap();

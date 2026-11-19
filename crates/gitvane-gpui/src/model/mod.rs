@@ -211,7 +211,9 @@ pub use graph_hover::GraphHover;
 pub use graph_insights::{
     BinRange, GRAPH_INSIGHTS_BAR_MIN_FRACTION, GraphInsights, bar_fraction, bin_bounds,
 };
-pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
+pub use graph_refs::{
+    BranchCardView, GraphRefAction, GraphRefView, RefTone, RefTracking, short_ref_label,
+};
 pub use graph_worktrees::{
     WorktreeDescription, WorktreeReadout, WorktreeRowView, describe_worktree, middle_ellipsis,
     worktree_rows, worktree_status_targets, worktree_tooltip,
@@ -336,7 +338,7 @@ pub use repository::{
     remote_branch_row_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
     unavailable_reason, watch_start_effect,
 };
-pub(crate) use repository::{TrackerIndex, branch_tracking, tracker_index};
+pub(crate) use repository::{TrackerIndex, tracker_index};
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,

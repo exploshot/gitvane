@@ -10,6 +10,7 @@ mod ci_tables;
 mod code_search_hit;
 mod commit_hash;
 mod commit_header;
+mod branch_hovercard;
 mod commit_hovercard;
 mod commit_identity;
 mod commit_row;
@@ -93,6 +94,7 @@ pub use ci_tables::{ci_check_rows, ci_check_table, ci_slow_rows, ci_slow_table};
 pub use code_search_hit::code_search_hit;
 pub use commit_hash::{HashAction, copy_button, hash_copy_button};
 pub use commit_header::{CommitHeaderProps, commit_header};
+pub use branch_hovercard::branch_hovercard;
 pub use commit_hovercard::{CommitHovercard, commit_hovercard};
 pub use commit_row::{
     CommitRowHandlers, CommitRowState, author_text, commit_row, sha_text, subject_text, when_text,

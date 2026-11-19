@@ -4,7 +4,8 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Div, FontWeight, MouseButton, Pixels, SharedString, Stateful, div, px, rgb,
+    AnyElement, App, Bounds, Div, FontWeight, MouseButton, Pixels, Point, SharedString, Stateful,
+    div, px, rgb,
 };
 use workspace_runtime::graph_rows::RowRail;
 
@@ -31,7 +32,7 @@ use crate::theme;
 pub struct CommitRowHandlers {
     pub select: ClickHandler,
     pub menu: ClickHandler,
-    pub hover: HoverHandler,
+    pub branch: BranchHover,
     pub context: MouseDownHandler,
     pub focus: HoverHandler,
     pub moved: MoveHandler,
@@ -41,12 +42,25 @@ pub struct CommitRowHandlers {
     pub issue_hover: IssueHover,
 }
 
-fn chip(sha: &str, row: &GraphRefView, branch_drop: &BranchDropWiring) -> Stateful<Div> {
+pub type BranchHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
+
+fn chip(
+    sha: &str,
+    row: &GraphRefView,
+    branch_drop: &BranchDropWiring,
+    branch: &BranchHover,
+) -> Stateful<Div> {
     let selector = commit_ref_chip_selector(sha);
+    let entered = Rc::clone(branch);
+    let moved = Rc::clone(branch);
+    let (entered_id, moved_id) = (row.id.clone(), row.id.clone());
     let element = ref_chip(SharedString::from(row.chip_label()), row.tone, row.kind)
         .debug_selector(move || selector)
         .id(commit_ref_chip_id(sha, &row.id))
-        .card_hint(row.tooltip.clone());
+        .on_hover(move |hovered, window, cx| {
+            entered(&entered_id, *hovered, window.mouse_position(), cx)
+        })
+        .on_mouse_move(move |event, _, cx| moved(&moved_id, true, event.position, cx));
     let Some(drop_id) = row.drop_id() else {
         return element;
     };
@@ -71,17 +85,11 @@ fn worktree_marker(sha: &str, paths: &[String]) -> Stateful<Div> {
         .hint(copy::graph_unlinked_worktrees(paths))
 }
 
-fn menu_trigger(
-    sha: &str,
-    refs: Div,
-    on_click: ClickHandler,
-    on_hover: HoverHandler,
-) -> Stateful<Div> {
+fn menu_trigger(sha: &str, refs: Div, on_click: ClickHandler) -> Stateful<Div> {
     pressable(refs, commit_overflow_id(sha), true, move |event, window, cx| {
         cx.stop_propagation();
         on_click(event, window, cx)
     })
-    .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
 }
 
 fn text_cell(cell: Div, size: f32, color: u32, text: impl Into<SharedString>) -> Div {
@@ -132,7 +140,7 @@ pub fn commit_row(
         .refs
         .iter()
         .take(theme::REF_CHIP_LIMIT)
-        .map(|row| chip(&view.sha, row, &handlers.branch_drop));
+        .map(|row| chip(&view.sha, row, &handlers.branch_drop, &handlers.branch));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
     let refs = div()
         .flex()
@@ -144,7 +152,7 @@ pub fn commit_row(
         .children((hidden > 0).then(|| overflow_pill(&view.sha, hidden)));
     let refs = (!view.refs.is_empty()).then(|| {
         popover_host(
-            menu_trigger(&view.sha, refs, handlers.menu, handlers.hover),
+            menu_trigger(&view.sha, refs, handlers.menu),
             menu,
             Rc::new(Cell::new(Bounds::<Pixels>::default())),
             theme::GRAPH_MENU_WIDTH_PX,

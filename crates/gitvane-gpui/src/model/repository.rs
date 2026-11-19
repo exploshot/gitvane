@@ -562,7 +562,7 @@ pub(crate) fn tracker_index(branches: &[BranchRef]) -> TrackerIndex<'_> {
     index
 }
 
-pub(crate) fn branch_tracking(
+fn branch_tracking(
     trackers: &TrackerIndex,
     branch: &BranchRef,
 ) -> (u32, u32, TooltipCard) {

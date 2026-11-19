@@ -40,11 +40,10 @@ impl RepositoryView {
     }
 
     pub(super) fn toggle_menu(&mut self, sha: &str, cx: &mut Context<Self>) {
-        self.graph_menu_epoch += 1;
-        let close = self.graph_menu.as_deref() == Some(sha) && self.graph_menu_pinned;
+        let close = self.graph_menu.as_deref() == Some(sha);
         self.graph_menu = (!close).then(|| sha.to_owned());
         self.graph_menu_highlight = MenuHighlight::default();
-        self.graph_menu_pinned = !close;
+        self.branch_card.dismiss();
         cx.notify();
     }
 
@@ -56,44 +55,9 @@ impl RepositoryView {
     }
 
     pub(super) fn close_ref_menu(&mut self, cx: &mut Context<Self>) {
-        self.graph_menu_epoch += 1;
         self.graph_menu = None;
-        self.graph_menu_pinned = false;
         self.graph_menu_highlight = MenuHighlight::default();
         cx.notify();
-    }
-
-    pub(super) fn hover_ref_menu(&mut self, sha: &str, entered: bool, cx: &mut Context<Self>) {
-        self.graph_menu_epoch += 1;
-        let epoch = self.graph_menu_epoch;
-        let open = self.graph_menu.as_deref() == Some(sha);
-        if entered && open {
-            return;
-        }
-        if !entered && (!open || self.graph_menu_pinned) {
-            return;
-        }
-        let delay = if entered {
-            theme::GRAPH_MENU_OPEN_DELAY_MS
-        } else {
-            theme::GRAPH_MENU_CLOSE_DELAY_MS
-        };
-        let sha = sha.to_owned();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(Duration::from_millis(delay)).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.graph_menu_epoch != epoch {
-                        return;
-                    }
-                    view.graph_menu = entered.then_some(sha);
-                    view.graph_menu_highlight = MenuHighlight::default();
-                    view.graph_menu_pinned = false;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
     }
 
     pub(super) fn ref_actions_pending(&self) -> bool {
@@ -101,7 +65,7 @@ impl RepositoryView {
     }
 
     pub(super) fn ref_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let Some(sha) = self.graph_menu.as_ref().filter(|_| self.graph_menu_pinned).cloned() else {
+        let Some(sha) = self.graph_menu.clone() else {
             return false;
         };
         let step = match event.keystroke.key.as_str() {

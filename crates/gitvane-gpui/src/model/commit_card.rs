@@ -152,6 +152,10 @@ impl CommitCard {
         self.open.as_deref()
     }
 
+    pub fn hovering(&self) -> bool {
+        self.hovering.is_some()
+    }
+
     pub fn pinned(&self) -> bool {
         self.pinned
     }

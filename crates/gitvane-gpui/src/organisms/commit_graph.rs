@@ -15,15 +15,15 @@ use crate::element_ids::{
     GRAPH_NO_MATCHES_SELECTOR,
 };
 use crate::model::{
-    CardView, CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
-    GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
+    BranchCardView, CardView, CommitCardView, CommitRowView, CommitSelection, GraphColumns,
+    GraphHover, GraphModel, GraphRefView, GraphRow, ReorderGate, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
     ContextRequest, HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers,
-    UncommittedRowState, commit_hovercard, commit_row, empty_state, graph_column_header,
-    hovercard_host, issue_hovercard, issue_hovercard_loading, ref_menu_row, searched_empty_state,
-    uncommitted_row,
+    UncommittedRowState, branch_hovercard, commit_hovercard, commit_row, empty_state,
+    graph_column_header, hovercard_host, issue_hovercard, issue_hovercard_loading, ref_menu_row,
+    searched_empty_state, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -33,7 +33,6 @@ pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
 }
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
-pub type RefHover = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type CardHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
 pub type CommitFocus = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type CommitReorder = Rc<dyn Fn(&str, &str, &mut App)>;
@@ -60,6 +59,8 @@ pub struct CommitGraph<'a> {
     pub menu_highlight: Option<usize>,
     pub hover: Option<&'a GraphHover>,
     pub card: Option<&'a CommitCardView>,
+    pub branch_card: Option<&'a BranchCardView>,
+    pub branch_anchor: Point<Pixels>,
     pub card_anchor: Point<Pixels>,
     pub card_pinned: bool,
     pub card_copied: bool,
@@ -79,8 +80,8 @@ pub struct CommitGraphHandlers<'a> {
     pub on_open_worktree: &'a WorktreeOpen,
     pub on_column: &'a ColumnGestureHandler,
     pub on_context: &'a ContextRequest,
-    pub on_hover: &'a RefHover,
     pub on_card: &'a CardHover,
+    pub on_branch: &'a CardHover,
     pub on_copy: &'a HashAction,
     pub on_issue: &'a IssueOpen,
     pub on_issue_hover: &'a IssueHover,
@@ -95,8 +96,6 @@ fn ref_menu(
     props: &CommitGraph,
     handlers: &CommitGraphHandlers,
 ) -> AnyElement {
-    let sha = row.sha.clone();
-    let hover = Rc::clone(handlers.on_hover);
     let rows = row.refs.iter().enumerate().map(|(index, entry)| {
         let act = Rc::clone(handlers.on_act);
         let target = entry.clone();
@@ -110,7 +109,6 @@ fn ref_menu(
         .flex_col()
         .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
         .overflow_y_scroll()
-        .on_hover(move |hovered, _, cx| hover(&sha, *hovered, cx))
         .children(rows)
         .into_any_element()
 }
@@ -120,7 +118,7 @@ fn card_panel(
     view: &CommitRowView,
     handlers: &CommitGraphHandlers,
 ) -> Option<Deferred> {
-    let card = props.card.filter(|card| card.sha == view.sha)?;
+    let card = props.card.filter(|card| card.sha == view.sha && props.branch_card.is_none())?;
     let hover = Rc::clone(handlers.on_card);
     let sha = view.sha.clone();
     let panel = commit_hovercard(CommitHovercard {
@@ -142,6 +140,20 @@ fn card_panel(
     ))
 }
 
+fn branch_panel(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Option<Deferred> {
+    let card = props.branch_card?;
+    let hover = Rc::clone(handlers.on_branch);
+    let id = card.entry.id.clone();
+    let on_hover: HoverHandler =
+        Box::new(move |hovered, window, cx| hover(&id, *hovered, window.mouse_position(), cx));
+    Some(hovercard_host(
+        branch_hovercard(card).into_any_element(),
+        theme::BRANCH_CARD_WIDTH_PX,
+        props.branch_anchor,
+        on_hover,
+    ))
+}
+
 fn commit_item(
     props: &CommitGraph,
     handlers: &CommitGraphHandlers,
@@ -152,14 +164,13 @@ fn commit_item(
     let select = Rc::clone(handlers.on_select);
     let overflow = Rc::clone(handlers.on_menu);
     let request = Rc::clone(handlers.on_context);
-    let hover = Rc::clone(handlers.on_hover);
     let focus = Rc::clone(handlers.on_focus);
     let card = card_panel(props, &view, handlers);
     let card_hover = Rc::clone(handlers.on_card);
     let card_move = Rc::clone(handlers.on_card);
     let move_sha = view.sha.clone();
-    let (select_sha, overflow_sha, context_sha, hover_sha, focus_sha) =
-        (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
+    let (select_sha, overflow_sha, context_sha, focus_sha) =
+        (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
     let select_parents = view.parents.clone();
     let reorder = Rc::clone(handlers.on_reorder);
     let target_sha = view.sha.clone();
@@ -185,7 +196,7 @@ fn commit_item(
                 select(&select_sha, &select_parents, gesture, cx)
             }),
             menu: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
-            hover: Box::new(move |hovered, _, cx| hover(&hover_sha, *hovered, cx)),
+            branch: Rc::clone(handlers.on_branch),
             focus: Box::new(move |hovered, window, cx| {
                 focus(&focus_sha, *hovered, cx);
                 card_hover(&focus_sha, *hovered, window.mouse_position(), cx)
@@ -289,4 +300,5 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .children(strip)
         .child(body)
         .children(props.issue_card.as_ref().map(|card| issue_panel(card, handlers)))
+        .children(branch_panel(props, handlers))
 }

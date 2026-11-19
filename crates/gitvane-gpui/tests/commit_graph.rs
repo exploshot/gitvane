@@ -37,14 +37,14 @@ use gitvane_gpui::molecules::{
 };
 use gitvane_gpui::organisms::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
-    CommitSelect, RefAct, RefHover, UncommittedSelect, WorktreeOpen, commit_graph,
+    CommitSelect, RefAct, UncommittedSelect, WorktreeOpen, commit_graph,
     commit_rows_scope,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div,
+    Point, ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div,
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
@@ -1123,7 +1123,7 @@ impl Render for GraphHost {
         let open: WorktreeOpen = Rc::new(move |path, _| opened.borrow_mut().push(path.to_owned()));
         let column: ColumnGestureHandler = Rc::new(|_, _, _| {});
         let context: ContextRequest = Rc::new(|_, _, _| {});
-        let hover: RefHover = Rc::new(|_, _, _| {});
+        let on_branch: CardHover = Rc::new(|_, _, _, _| {});
         let focus: CommitFocus = Rc::new(|_, _, _| {});
         let acts = Rc::clone(&self.acts);
         let act: RefAct = Rc::new(move |entry, _| acts.borrow_mut().push(entry.id.clone()));
@@ -1158,6 +1158,8 @@ impl Render for GraphHost {
             uncommitted_selected: self.wip_selected.then_some(CHECKOUT),
             open_pending: false,
             card: self.card.as_ref(),
+            branch_card: None,
+            branch_anchor: Point::default(),
             card_anchor: Default::default(),
             card_pinned: self.pinned,
             card_copied: false,
@@ -1176,7 +1178,7 @@ impl Render for GraphHost {
                 on_open_worktree: &open,
                 on_column: &column,
                 on_context: &context,
-                on_hover: &hover,
+                on_branch: &on_branch,
                 on_card: &on_card,
                 on_copy: &on_copy,
                 on_issue: &on_issue,
@@ -1494,14 +1496,14 @@ fn a_ref_menu_row_is_inert_and_only_its_button_acts() {
     assert_eq!(*acts.borrow(), vec!["refs/heads/dev".to_owned()]);
 }
 #[test]
-fn a_ref_menu_row_shows_the_full_ref_name() {
+fn a_ref_menu_row_shows_the_short_ref_name() {
     let rows = model_with_actions().visible(0..PAGE_ROWS, "");
     let row = rows.iter().find(|(view, _)| view.sha == sha(3)).unwrap().0.clone();
     let titles: Vec<String> =
         row.refs.iter().map(|entry| ref_menu_title(entry).to_string()).collect();
     assert_eq!(titles.len(), action_refs().len());
-    assert!(titles.contains(&"refs/remotes/origin/main".to_owned()));
-    assert!(titles.contains(&"refs/heads/main".to_owned()));
+    assert!(titles.contains(&"origin/main".to_owned()));
+    assert!(titles.contains(&"main".to_owned()));
 }
 
 fn open_chain() -> GraphRows {

@@ -5,8 +5,8 @@ use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEn
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardMove, CardTimer, CommitCard, CommitCardView, GraphRowKey, SelectionGesture,
-    TokenPointer, cursor_target, scroll_into_view,
+    BranchCardView, CardKey, CardMove, CardTimer, CommitCard, CommitCardView, GraphRowKey,
+    SelectionGesture, TokenPointer, cursor_target, scroll_into_view,
 };
 use crate::theme;
 
@@ -39,13 +39,33 @@ impl RepositoryView {
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if entered && self.pill_card.open().is_some() {
+        let branch = &self.branch_card;
+        if entered
+            && (self.pill_card.open().is_some() || branch.open().is_some() || branch.hovering())
+        {
             return;
         }
         if !entered {
             self.release_issue_card(pointer, cx);
         }
         self.hover_card(|view| &mut view.card, sha, entered, pointer, None, cx);
+    }
+
+    pub(super) fn branch_card_view(&self) -> Option<BranchCardView> {
+        self.graph.branch_card(self.branch_card.open()?)
+    }
+
+    pub(super) fn hover_branch_card(
+        &mut self,
+        id: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if entered {
+            self.card.dismiss();
+        }
+        self.hover_card(|view| &mut view.branch_card, id, entered, pointer, None, cx);
     }
 
     pub(super) fn hover_issue_card(
@@ -134,7 +154,8 @@ impl RepositoryView {
 
     pub(super) fn dismiss_commit_card(&mut self, cx: &mut Context<Self>) {
         let pill = self.dismiss_issue_card();
-        if self.card.dismiss() || pill {
+        let branch = self.branch_card.dismiss();
+        if self.card.dismiss() || pill || branch {
             cx.notify();
         }
     }

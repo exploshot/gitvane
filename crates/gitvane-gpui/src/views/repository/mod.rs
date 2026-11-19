@@ -87,7 +87,7 @@ use crate::organisms::{
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, GraphInsightsProps,
     GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, IntentAction, LayoutAction,
-    LineAction, MenuHandler, PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct, RefHover,
+    LineAction, MenuHandler, PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct,
     SelectRef, SidebarActions, SidebarFrame, SidebarNavigation, SourceAction, SourceEditor,
     ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
@@ -219,13 +219,12 @@ pub struct RepositoryView {
     card: CommitCard,
     issue_card: CommitCard,
     pill_card: CommitCard,
+    branch_card: CommitCard,
     issue_pill: IssuePill,
     dependency_card: CommitCard,
     rows_focus: FocusHandle,
     graph_menu: Option<String>,
-    graph_menu_pinned: bool,
     graph_menu_highlight: MenuHighlight,
-    graph_menu_epoch: u64,
     graph_hover: Option<GraphHover>,
     graph_hover_epoch: u64,
     centre_tab: CentreTab,
@@ -416,13 +415,12 @@ impl RepositoryView {
             card: CommitCard::default(),
             issue_card: CommitCard::default(),
             pill_card: CommitCard::default(),
+            branch_card: CommitCard::default(),
             issue_pill: IssuePill::default(),
             dependency_card: CommitCard::default(),
             rows_focus: cx.focus_handle(),
             graph_menu: None,
-            graph_menu_pinned: false,
             graph_menu_highlight: MenuHighlight::default(),
-            graph_menu_epoch: 0,
             graph_hover: None,
             graph_hover_epoch: 0,
             centre_tab: CentreTab::default(),
@@ -4181,10 +4179,10 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.toggle_menu(sha, cx));
             })
         };
-        let on_ref_hover: RefHover = {
+        let on_branch_hover: CardHover = {
             let entity = entity.clone();
-            Rc::new(move |sha: &str, entered: bool, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_ref_menu(sha, entered, cx));
+            Rc::new(move |id: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_branch_card(id, entered, pointer, cx));
             })
         };
         let on_commit_focus: CommitFocus = {
@@ -4341,6 +4339,7 @@ impl RepositoryView {
             })
         };
         let card = self.commit_card_view();
+        let branch = self.branch_card_view();
         let pill = self.issue_pill_card();
         let on_issue: IssueOpen = {
             let entity = entity.clone();
@@ -4404,6 +4403,8 @@ impl RepositoryView {
                 menu_highlight: self.graph_menu_highlight.index(),
                 hover: self.graph_hover.as_ref(),
                 card: card.as_ref(),
+                branch_card: branch.as_ref(),
+                branch_anchor: self.branch_card.anchor(),
                 card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
@@ -4426,7 +4427,7 @@ impl RepositoryView {
                 on_open_worktree: &on_open_worktree,
                 on_column: &on_column,
                 on_context: &on_commit_context,
-                on_hover: &on_ref_hover,
+                on_branch: &on_branch_hover,
                 on_card: &on_card_hover,
                 on_copy: &on_card_copy,
                 on_issue: &on_issue,

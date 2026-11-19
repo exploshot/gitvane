@@ -1,12 +1,10 @@
 use std::path::Path;
 
+use gpui::SharedString;
 use shared_types::{BranchRef, RefKind, Worktree};
 
 use crate::copy;
-use crate::model::{
-    RefRowKind, TooltipCard, TrackerIndex, branch_tracking, local_branch_row_id,
-    remote_branch_row_id,
-};
+use crate::model::{RefRowKind, TrackerIndex, local_branch_row_id, remote_branch_row_id};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +36,49 @@ pub enum GraphRefAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefTracking {
+    Detached,
+    Untracked,
+    Relation { local: String, upstream: String, ahead: u32, behind: u32 },
+}
+
+impl RefTracking {
+    pub fn of(branch: &BranchRef, trackers: &TrackerIndex) -> Self {
+        match branch.kind {
+            RefKind::Tag => Self::Detached,
+            RefKind::LocalBranch => match &branch.upstream {
+                Some(upstream) => Self::Relation {
+                    local: branch.name.clone(),
+                    upstream: upstream.clone(),
+                    ahead: branch.ahead,
+                    behind: branch.behind,
+                },
+                None => Self::Untracked,
+            },
+            RefKind::RemoteBranch => match trackers.get(branch.name.as_str()) {
+                Some(local) => Self::Relation {
+                    local: local.name.clone(),
+                    upstream: branch.name.clone(),
+                    ahead: local.ahead,
+                    behind: local.behind,
+                },
+                None => Self::Detached,
+            },
+        }
+    }
+
+    pub fn sentence(&self) -> Option<String> {
+        match self {
+            Self::Detached => None,
+            Self::Untracked => Some(copy::BRANCH_CARD_UNTRACKED.to_owned()),
+            Self::Relation { local, upstream, ahead, behind } => {
+                Some(copy::branch_card_relation(local, upstream, *ahead, *behind))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphRefView {
     pub id: String,
     pub name: String,
@@ -45,7 +86,7 @@ pub struct GraphRefView {
     pub tone: RefTone,
     pub worktree: Option<String>,
     pub action: GraphRefAction,
-    pub tooltip: TooltipCard,
+    pub tracking: RefTracking,
 }
 
 impl GraphRefView {
@@ -60,7 +101,7 @@ impl GraphRefView {
             RefTone::Head | RefTone::Remote | RefTone::Tag => GraphRefAction::None,
             RefTone::Tracked | RefTone::Untracked => GraphRefAction::Switch,
         };
-        let (_, _, tooltip) = branch_tracking(trackers, branch);
+        let tracking = RefTracking::of(branch, trackers);
         Self {
             id: branch.full_name.clone(),
             name: branch.name.clone(),
@@ -68,7 +109,7 @@ impl GraphRefView {
             tone,
             worktree: None,
             action,
-            tooltip,
+            tracking,
         }
     }
 
@@ -108,6 +149,21 @@ impl GraphRefView {
     pub fn chip_label(&self) -> String {
         short_ref_label(&self.label())
     }
+
+    pub fn kind_label(&self) -> &'static str {
+        match self.tone {
+            RefTone::Remote => copy::GRAPH_REF_KIND_REMOTE,
+            RefTone::Tag => copy::GRAPH_REF_KIND_TAG,
+            RefTone::Head | RefTone::Tracked | RefTone::Untracked => copy::GRAPH_REF_KIND_LOCAL,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BranchCardView {
+    pub entry: GraphRefView,
+    pub tip_short: SharedString,
+    pub tip_summary: SharedString,
 }
 
 pub fn short_ref_label(label: &str) -> String {

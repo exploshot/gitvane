@@ -2024,6 +2024,7 @@ pub fn detail_hash_copy_selector(sha: &str) -> String {
 }
 
 pub const COMMIT_CARD_ID: &str = "commit-card";
+pub const BRANCH_CARD_ID: &str = "branch-card";
 pub const COMMIT_CARD_PIN_SELECTOR: &str = "commit-card-pin";
 pub const COMMIT_CARD_BODY_ID: &str = "commit-card-body";
 pub const COMMIT_CARD_STATUS_SELECTOR: &str = "commit-card-status";

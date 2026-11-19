@@ -423,7 +423,7 @@ impl ReviewView {
                     let current = matches!(outcome, Ok(true));
                     if current {
                         view.absorb_appended_files(from, cx);
-                        view.report_files_progress(job, cx);
+                        view.report_files_progress(job, false, cx);
                     }
                     let failed = match outcome {
                         Ok(_) => false,
@@ -446,12 +446,11 @@ impl ReviewView {
                 Ok(_) if !append_failed => JobOutcome::Finished,
                 _ => JobOutcome::Failed,
             };
-            settle(&jobs, &messages, job, finished, cx);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.model.admits(generation) && !append_failed {
                         match outcome {
-                            Ok(true) => view.report_files_capped(cx),
+                            Ok(true) => view.report_files_capped(job, cx),
                             Ok(false) => {}
                             Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                         }
@@ -459,12 +458,14 @@ impl ReviewView {
                     cx.notify();
                 });
             }
+            settle(&jobs, &messages, job, finished, cx);
         })
         .detach();
     }
 
-    fn report_files_progress(&self, job: u64, cx: &mut Context<Self>) {
+    fn report_files_progress(&self, job: u64, capped: bool, cx: &mut Context<Self>) {
         let reported = self.model.files_progress().and_then(|(loaded, total)| {
+            let total = if capped { Some(loaded) } else { total };
             self.jobs.update(cx, |jobs, cx| jobs.report(job, loaded, total, cx))
         });
         if let Err(error) = reported {
@@ -472,7 +473,8 @@ impl ReviewView {
         }
     }
 
-    fn report_files_capped(&self, cx: &mut Context<Self>) {
+    fn report_files_capped(&self, job: u64, cx: &mut Context<Self>) {
+        self.report_files_progress(job, true, cx);
         let loaded = self.model.file_count() as u64;
         let missing = match self.model.changed_file_total() {
             Some(total) if total <= loaded => return,

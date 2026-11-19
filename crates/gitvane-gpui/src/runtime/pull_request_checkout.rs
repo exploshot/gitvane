@@ -105,7 +105,10 @@ pub(super) async fn check_out_pull_request(
     run_pull_request_checkout(&SessionCheckoutHost { session, path }, &plan).await
 }
 
-async fn provider_kind(session: &DashboardSession, connection_id: &str) -> Result<ProviderKind> {
+pub(super) async fn provider_kind(
+    session: &DashboardSession,
+    connection_id: &str,
+) -> Result<ProviderKind> {
     session
         .provider_accounts()
         .await?

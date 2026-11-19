@@ -146,7 +146,6 @@ const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
-const REVIEW_CONNECTION_UNKNOWN: &str = "the review connection is not a known provider account";
 const REVIEW_PAGE_SECTION_MISMATCH: &str = "the provider answered a different review section";
 const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
@@ -915,15 +914,9 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let github = session
-                .provider_accounts()
+            let github = pull_request_checkout::provider_kind(&session, &repository.connection_id)
                 .await?
-                .iter()
-                .find(|account| account.connection_id == repository.connection_id)
-                .map(|account| account.kind == ProviderKind::GitHub)
-                .ok_or_else(|| Error::Validation {
-                    reason: REVIEW_CONNECTION_UNKNOWN.to_owned(),
-                })?;
+                == ProviderKind::GitHub;
             let mut remaining = if github {
                 GITHUB_REVIEW_FILES_PAGE_CEILING.saturating_sub(loaded)
             } else {

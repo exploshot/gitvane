@@ -13,24 +13,20 @@ impl RepositoryView {
     pub(super) fn load_ownership_gaps(&mut self, cx: &mut Context<Self>) {
         let generation = self.ownership.begin();
         let path = self.path.clone();
-        let reading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
-        self.spawn_tracked(copy::JOB_LOADING_OWNERSHIP, reading, cx, move |view, outcome, cx| {
-            view.apply_ownership_gaps(generation, path, outcome, cx)
-        });
+        self.read_ownership_gaps(generation, path, Some(copy::JOB_LOADING_OWNERSHIP), cx);
     }
 
-    fn poll_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
+    fn read_ownership_gaps(
+        &mut self,
+        generation: u64,
+        path: PathBuf,
+        label: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
         let reading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = reading.await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    view.apply_ownership_gaps(generation, path, outcome, cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
+            view.apply_ownership_gaps(generation, path, outcome, cx)
+        });
     }
 
     fn apply_ownership_gaps(
@@ -58,7 +54,7 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.ownership.admits(generation) && view.path == path {
-                        view.poll_ownership_gaps(generation, path, cx);
+                        view.read_ownership_gaps(generation, path, None, cx);
                     }
                 });
             }

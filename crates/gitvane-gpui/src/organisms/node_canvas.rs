@@ -347,7 +347,7 @@ pub fn canvas_layers(
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
-    let mut routed: Vec<(Vec<Point2>, &str)> = Vec::new();
+    let mut routed: Vec<(Vec<Point2>, &str, bool)> = Vec::new();
     let mut pinned: Vec<Div> = Vec::new();
     let mut obstacles: Vec<Rect> =
         scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
@@ -371,27 +371,26 @@ pub fn canvas_layers(
         }
         match (edge.label.as_deref(), edge.pinned, labelled) {
             (Some(label), Some(at), _) => {
-                let centre = viewport.to_screen(at);
+                let start = viewport.to_screen(at);
                 let (width, height) = (label_width(label), theme::CANVAS_LABEL_HEIGHT_PX);
-                obstacles.push(Rect::new(
-                    centre.0 - width * HALF,
-                    centre.1 - height * HALF,
-                    width,
-                    height,
-                ));
-                pinned.push(edge_label(label, centre));
+                obstacles.push(Rect::new(start.0, start.1 - height * HALF, width, height));
+                pinned.push(edge_label(label, (start.0 + width * HALF, start.1)));
             }
-            (Some(label), None, true) => routed.push((screen, label)),
+            (Some(label), None, true) => {
+                routed.push((screen, label, edge.lit || edge.dash.is_none()))
+            }
             _ => {}
         }
     }
-    let widths: Vec<(&[Point2], f32)> =
-        routed.iter().map(|(route, label)| (route.as_slice(), label_width(label))).collect();
+    let widths: Vec<(&[Point2], f32, bool)> = routed
+        .iter()
+        .map(|(route, label, primary)| (route.as_slice(), label_width(label), *primary))
+        .collect();
     let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX);
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)
-        .filter_map(|((_, label), at)| Some(edge_label(label, at?)))
+        .filter_map(|((_, label, _), at)| Some(edge_label(label, at?)))
         .collect();
     div()
         .absolute()
@@ -546,13 +545,10 @@ pub fn canvas_frame(
         let (bounds, handler) = (bounds.clone(), on_action.clone());
         move |event: &gpui::ScrollEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
             let delta = event.delta.pixel_delta(px(theme::CANVAS_WHEEL_LINE_PX));
-            handler(
-                CanvasAction::Wheel {
-                    delta_y: f32::from(delta.y),
-                    at: local(&bounds, event.position),
-                },
-                cx,
-            );
+            let (across, delta_y) = (f32::from(delta.x), f32::from(delta.y));
+            if delta_y.abs() >= across.abs() {
+                handler(CanvasAction::Wheel { delta_y, at: local(&bounds, event.position) }, cx);
+            }
             cx.stop_propagation();
         }
     };

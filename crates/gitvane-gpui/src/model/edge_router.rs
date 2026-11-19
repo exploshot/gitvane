@@ -354,14 +354,16 @@ pub fn rounded_polyline(points: &[Point2], radius: f32) -> Vec<Point2> {
 }
 
 pub fn place_labels(
-    routes: &[(&[Point2], f32)],
+    routes: &[(&[Point2], f32, bool)],
     obstacles: &[Rect],
     height: f32,
 ) -> Vec<Option<Point2>> {
+    let mut ranked: Vec<(usize, &(&[Point2], f32, bool))> = routes.iter().enumerate().collect();
+    ranked.sort_by_key(|(_, (_, _, primary))| !primary);
     let mut placed: Vec<Rect> = Vec::new();
-    routes
-        .iter()
-        .map(|(route, width)| {
+    let mut chosen: Vec<(usize, Option<Point2>)> = ranked
+        .into_iter()
+        .map(|(index, (route, width, _))| {
             let mut spans: Vec<(Point2, Point2)> = route
                 .windows(2)
                 .filter_map(|pair| match pair {
@@ -380,17 +382,19 @@ pub fn place_labels(
                 .collect();
             let pill =
                 |at: Point2| Rect::new(at.0 - width * HALF, at.1 - height * HALF, *width, height);
-            let chosen = candidates
+            let at = candidates
                 .iter()
                 .find(|at| {
                     let rect = pill(**at);
                     !obstacles.iter().chain(placed.iter()).any(|other| other.intersects(&rect))
                 })
                 .copied();
-            if let Some(at) = chosen {
+            if let Some(at) = at {
                 placed.push(pill(at));
             }
-            chosen
+            (index, at)
         })
-        .collect()
+        .collect();
+    chosen.sort_by_key(|(index, _)| *index);
+    chosen.into_iter().map(|(_, at)| at).collect()
 }

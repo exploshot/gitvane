@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, MouseButton, SharedString, div, px, rgb};
+use gpui::{
+    App, Div, Hsla, MouseButton, SharedString, div, linear_color_stop, linear_gradient, px, rgb,
+};
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
@@ -88,7 +90,18 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
     };
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
-    let width = lines.iter().take(shown).map(line_width).fold(inner_width(props), f32::max);
+    let visible = inner_width(props);
+    let width = lines.iter().take(shown).map(line_width).fold(visible, f32::max);
+    let surface = rgb(theme::palette().surface);
+    let fade = (width > visible).then(|| {
+        div().absolute().top_0().right_0().h_full().w(px(theme::CANVAS_DIFF_FADE_PX)).bg(
+            linear_gradient(
+                theme::CANVAS_DIFF_FADE_ANGLE_DEG,
+                linear_color_stop(Hsla::from(surface).opacity(0.0), 0.0),
+                linear_color_stop(surface, 1.0),
+            ),
+        )
+    });
     let rows = lines.iter().take(shown).map(|line| {
         div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
             &[line.new_lineno.or(line.old_lineno)],
@@ -114,14 +127,19 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
         .flex_none()
         .child(
             div()
-                .id(constellation_diff_id(props.index))
+                .relative()
                 .flex_none()
-                .w(px(inner_width(props)))
-                .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
-                .overflow_x_scroll()
-                .restrict_scroll_to_axis()
-                .bg(rgb(theme::palette().surface))
-                .child(div().flex().flex_col().w(px(width)).children(rows)),
+                .child(
+                    div()
+                        .id(constellation_diff_id(props.index))
+                        .w(px(visible))
+                        .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
+                        .overflow_x_scroll()
+                        .restrict_scroll_to_axis()
+                        .bg(surface)
+                        .child(div().flex().flex_col().w(px(width)).children(rows)),
+                )
+                .children(fade),
         )
         .children(control)
 }

@@ -41,7 +41,11 @@ const CARD_BODY_GAPS: f32 = 3.0;
 const SHELF_RESERVE_PX: f32 = FIT_PADDING_PX + MINIMAP_WIDTH_PX + MINIMAP_MARGIN_PX * 2.0;
 const BRANCH_DROP_PX: f32 = CARD_FAR.1 * HALF;
 const RELAYOUT_EPSILON_PX: f32 = 1.0;
-const TRUNK_GUTTER_PX: f32 = INDENT_PX * HALF;
+const TRUNK_LANE_PX: f32 = 5.0;
+const TRUNK_LANES: usize = 3;
+const TRUNK_STUB_PX: f32 = CORNER_RADIUS_PX + theme::CANVAS_ARROW_LENGTH_PX + TRUNK_LANE_PX;
+const TRUNK_GUTTER_PX: f32 = TRUNK_STUB_PX + TRUNK_LANE_PX * TRUNK_LANES as f32;
+const PIN_INSET_PX: f32 = theme::CANVAS_LABEL_PADDING_X_PX;
 
 const DASH_IMPORT: Dash = (8.0, 4.0);
 const DASH_TEST: Dash = (3.0, 3.0);
@@ -174,7 +178,13 @@ struct Trunk {
 }
 
 impl Trunk {
-    fn new(from: usize, parent: Rect, branches: &[Branch], cards: &[(usize, Rect)]) -> Self {
+    fn new(
+        from: usize,
+        parent: Rect,
+        branches: &[Branch],
+        cards: &[(usize, Rect)],
+        lane: usize,
+    ) -> Self {
         let top = branches.iter().map(|branch| branch.rect.y).fold(parent.y, f32::min);
         let bottom =
             branches.iter().map(|branch| branch.rect.bottom()).fold(parent.bottom(), f32::max);
@@ -184,14 +194,16 @@ impl Trunk {
             .map(|(_, rect)| *rect)
             .collect();
         let gutter = parent.x + INDENT_PX * HALF;
+        let pin = |x: f32| (x + PIN_INSET_PX, parent.bottom() + ROW_GAP_PX * HALF);
         let below = branches.iter().all(|branch| branch.rect.y >= parent.bottom());
         if below && spanned.iter().all(|rect| rect.x > gutter) {
-            let pin = (gutter, parent.bottom() + ROW_GAP_PX * HALF);
-            return Self { from, x: gutter, origin: (gutter, parent.bottom()), pin, side: false };
+            let origin = (gutter, parent.bottom());
+            return Self { from, x: gutter, origin, pin: pin(gutter), side: false };
         }
-        let x = spanned.iter().map(|rect| rect.x).fold(parent.x, f32::min) - TRUNK_GUTTER_PX * HALF;
+        let offset = TRUNK_STUB_PX + (lane % TRUNK_LANES) as f32 * TRUNK_LANE_PX;
+        let x = spanned.iter().map(|rect| rect.x).fold(parent.x, f32::min) - offset;
         let origin = (parent.x, branch_y(&parent));
-        Self { from, x, origin, pin: (x, origin.1), side: true }
+        Self { from, x, origin, pin: pin(parent.x), side: true }
     }
 
     fn edges(
@@ -564,13 +576,17 @@ impl Constellation {
         }
         let mut edges = Vec::new();
         let mut routes = Vec::new();
+        let mut lanes: HashMap<usize, usize> = HashMap::new();
         for (from, branches) in fans {
-            let (Some(parent), Some(cards)) =
-                (rects.get(&from), self.stack_of(from).and_then(|stack| column.get(&stack)))
-            else {
+            let (Some(parent), Some(stack)) = (rects.get(&from), self.stack_of(from)) else {
                 continue;
             };
-            let trunk = Trunk::new(from, *parent, &branches, cards);
+            let Some(cards) = column.get(&stack) else {
+                continue;
+            };
+            let lane = lanes.entry(stack).or_default();
+            let trunk = Trunk::new(from, *parent, &branches, cards, *lane);
+            *lane += usize::from(trunk.side);
             for (edge, route) in trunk.edges(branches, uses.get(&from).copied()) {
                 edges.push(edge);
                 routes.push(Some(route));
@@ -630,6 +646,7 @@ pub struct ConstellationSession {
     interaction: CanvasInteraction,
     selected: Option<usize>,
     opened: Option<usize>,
+    hand_moved: bool,
     fit_pending: bool,
     streaming: bool,
     scene: Option<Scene>,
@@ -645,6 +662,7 @@ impl Default for ConstellationSession {
             interaction: CanvasInteraction::default(),
             selected: None,
             opened: None,
+            hand_moved: false,
             fit_pending: false,
             streaming: false,
             scene: None,
@@ -757,6 +775,7 @@ impl ConstellationSession {
             return;
         };
         self.zoom = constellation.fit_level(self.viewport.size, self.selected).zoom();
+        self.hand_moved = false;
         self.rebuild();
         self.fit_pending = false;
         if let Some(bounds) = self.scene.as_ref().and_then(|scene| scene.bounds) {
@@ -770,16 +789,20 @@ impl ConstellationSession {
         scene.frames.iter().map(|frame| frame.rect).find(|rect| rect.contains(center))
     }
 
+    fn fits(&self, frame: Rect) -> bool {
+        frame.width <= self.viewport.size.0 - FIT_PADDING_PX * 2.0
+    }
+
     pub fn fit_width(&mut self) {
         if self.opened.is_none() {
             self.fit();
             return;
         }
+        self.hand_moved = false;
         for level in [DetailLevel::Near, DetailLevel::Mid, DetailLevel::Far] {
             self.zoom = level.zoom();
             self.rebuild();
-            let room = self.viewport.size.0 - FIT_PADDING_PX * 2.0;
-            if self.open_frame().is_some_and(|frame| frame.width <= room) {
+            if self.open_frame().is_some_and(|frame| self.fits(frame)) {
                 break;
             }
         }
@@ -789,7 +812,18 @@ impl ConstellationSession {
         self.clamp();
     }
 
+    fn auto_fit(&mut self) -> bool {
+        let crowded = !self.hand_moved && self.open_frame().is_some_and(|frame| !self.fits(frame));
+        if crowded {
+            self.fit_width();
+        } else {
+            self.clamp();
+        }
+        crowded
+    }
+
     pub fn pan(&mut self, (dx, dy): Point2) {
+        self.hand_moved = true;
         self.viewport.pan_by(dx, dy);
         self.clamp();
     }
@@ -805,6 +839,7 @@ impl ConstellationSession {
             return;
         };
         let anchor = Anchor::at(&before.nodes, self.viewport.to_world(pointer));
+        self.hand_moved = true;
         let previous = self.level();
         self.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         if self.level() != previous {
@@ -855,27 +890,52 @@ impl ConstellationSession {
         }
     }
 
-    fn select(&mut self, unit: usize) {
-        self.selected = Some(unit);
+    fn stack_of(&self, unit: Option<usize>) -> Option<usize> {
+        self.constellation()?.stack_of(unit?)
+    }
+
+    fn enter(&mut self, unit: usize) -> bool {
+        let entered = self.stack_of(Some(unit)) != self.stack_of(self.opened);
         self.opened = Some(unit);
+        if entered {
+            self.hand_moved = false;
+        }
+        entered
+    }
+
+    fn select(&mut self, unit: usize) -> bool {
+        self.selected = Some(unit);
+        let entered = self.enter(unit);
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.reveal(unit);
         }
         self.rebuild();
+        let fitted = entered && self.auto_fit();
+        let target = self.scene.as_ref().and_then(|scene| scene.rect_of(unit).copied());
+        if let (true, Some(rect)) = (fitted, target) {
+            let across = self.viewport.pan.0;
+            self.viewport.center_on(rect);
+            self.viewport.pan.0 = across;
+            self.clamp();
+        }
+        fitted
     }
 
     pub fn toggle_fold(&mut self, unit: usize) {
-        if let AnalysisState::Ready(constellation) = &mut self.state {
-            constellation.toggle_fold(unit);
+        let AnalysisState::Ready(constellation) = &mut self.state else {
+            return;
+        };
+        constellation.toggle_fold(unit);
+        let stack = constellation.stack_of(unit);
+        let open =
+            stack.and_then(|index| constellation.expanded.get(index)).is_some_and(|open| *open);
+        if open {
+            self.enter(unit);
+        } else if self.stack_of(self.opened) == stack {
+            self.opened = None;
         }
-        let expanded = self.constellation().and_then(|constellation| constellation.fold_of(unit));
-        self.opened = expanded.filter(|fold| fold.expanded).map(|_| unit);
         self.rebuild();
-        if self.open_frame().is_some_and(|frame| frame.width > self.viewport.size.0) {
-            self.fit_width();
-        } else {
-            self.clamp();
-        }
+        self.auto_fit();
     }
 
     pub fn toggle_hunk(&mut self, unit: usize) {
@@ -895,6 +955,7 @@ impl ConstellationSession {
 
     pub fn jump_to(&mut self, world: Point2) {
         let half = (self.viewport.size.0 * HALF, self.viewport.size.1 * HALF);
+        self.hand_moved = true;
         self.viewport.keep_under(half, world);
         self.clamp();
     }
@@ -907,7 +968,9 @@ impl ConstellationSession {
             return;
         };
         self.zoom = self.zoom.max(ZOOM_MID);
-        self.select(target);
+        if self.select(target) {
+            return;
+        }
         if let Some(rect) = self.scene.as_ref().and_then(|scene| scene.rect_of(target).copied()) {
             self.viewport.center_on(rect);
             self.clamp();

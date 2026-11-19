@@ -755,7 +755,7 @@ impl ConstellationSession {
             constellation.drawable = drawable.clone();
         }
         self.drawable = drawable;
-        if !self.hand_moved {
+        if !self.hand_moved && self.selected.is_none() && self.opened.is_none() {
             self.fit_pending = true;
         } else if self.scene.is_some() {
             self.rebuild();

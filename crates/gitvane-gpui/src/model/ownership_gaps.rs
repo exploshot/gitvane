@@ -71,9 +71,9 @@ impl OwnershipGapsModel {
             Ok(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced) => {
                 OwnershipEffect::Building
             }
-            Ok(OwnershipGaps::Unavailable { reason }) => {
+            Ok(OwnershipGaps::Unavailable { .. }) => {
                 self.rows = OwnershipRows::Unavailable;
-                OwnershipEffect::Failed(Error::Validation { reason })
+                OwnershipEffect::Settled
             }
             Ok(OwnershipGaps::RepositoryUnavailable { .. }) => OwnershipEffect::Settled,
             Ok(OwnershipGaps::Available { codeowners_path: None, .. }) => {

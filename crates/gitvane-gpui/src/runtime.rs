@@ -77,9 +77,9 @@ use shared_types::{
     LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewNodeId,
-    ReviewRepositoryProgress, StackListing, SubmoduleInspection, SyncAdvisoryCorpusRequest,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewRepositoryProgress,
+    StackListing, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
@@ -120,7 +120,7 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::retry_superseded;
 use crate::model::{
     FileInspection, FlowDecision, InspectionMode, InspectionRequest, Listing,
-    LocalPullRequestDraft, PageRequest, PreviewTarget, ProviderReference,
+    LocalPullRequestDraft, MarkChange, PageRequest, PreviewTarget, ProviderReference,
     PullRequestCheckoutTarget, RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
@@ -1042,22 +1042,29 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn set_review_mark(
+    pub fn set_review_marks(
         &self,
         review: WorkspaceReview,
         scope: ReviewAnalysisScope,
-        file_id: String,
-        reviewed: bool,
+        changes: Vec<MarkChange>,
     ) -> RuntimeFuture<ReviewMarkSet> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let request =
-                ReviewMarkRequest { review, scope, node_id: ReviewNodeId::File { file_id } };
-            if reviewed {
-                set_review_mark_impl(environment.store(), environment.provider(), request).await
-            } else {
-                clear_review_mark_impl(environment.store(), environment.provider(), request).await
+            let (store, provider) = (environment.store(), environment.provider());
+            let mut marks = None;
+            for (node_id, reviewed) in changes {
+                let request =
+                    ReviewMarkRequest { review: review.clone(), scope: scope.clone(), node_id };
+                marks = Some(if reviewed {
+                    set_review_mark_impl(store, provider, request).await?
+                } else {
+                    clear_review_mark_impl(store, provider, request).await?
+                });
+            }
+            match marks {
+                Some(marks) => Ok(marks),
+                None => list_review_marks_impl(store, provider, &review, scope).await,
             }
         })
     }

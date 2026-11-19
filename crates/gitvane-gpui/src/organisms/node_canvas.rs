@@ -22,7 +22,10 @@ use crate::model::{
     Scene, Viewport, arrow_bounds, dashed, minimap_frame, place_labels, rounded_polyline,
     route_bounds, visible_indices,
 };
-use crate::molecules::{CardFold, ConstellationCard, DiffScrolls, constellation_card, empty_state};
+use crate::molecules::{
+    CardActions, CardFold, CardReview, ConstellationCard, DiffScrolls, LineComment,
+    constellation_card, empty_state,
+};
 use crate::theme;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
@@ -43,6 +46,8 @@ pub enum CanvasAction {
     Step(isize),
     ToggleFold(usize),
     ToggleHunk(usize),
+    ToggleReviewed(usize),
+    Comment { unit: usize, line: usize },
     Delete,
 }
 
@@ -50,12 +55,16 @@ pub type CanvasHandler = ActionHandler<CanvasAction>;
 
 pub type HunkSource<'a> = &'a dyn Fn(&WalkUnit) -> Option<Vec<DiffLine>>;
 
+pub type ReviewSource<'a> = &'a dyn Fn(&WalkUnit) -> CardReview;
+
 pub struct NodeCanvas<'a> {
     pub session: &'a ConstellationSession,
     pub bounds: &'a CanvasBounds,
     pub focus: &'a FocusHandle,
     pub diff_scrolls: &'a DiffScrolls,
     pub hunks: HunkSource<'a>,
+    pub review: ReviewSource<'a>,
+    pub commenting: bool,
 }
 
 fn local(bounds: &CanvasBounds, position: gpui::Point<Pixels>) -> Point2 {
@@ -304,10 +313,20 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     Rc::new(move |cx| handler(CanvasAction::ToggleFold(unit), cx));
                 CardFold { view, on_toggle }
             });
-            let on_toggle_hunk: Rc<dyn Fn(&mut gpui::App)> = {
+            let toggle_hunk: Rc<dyn Fn(&mut gpui::App)> = {
                 let handler = on_action.clone();
                 Rc::new(move |cx| handler(CanvasAction::ToggleHunk(unit), cx))
             };
+            let toggle_reviewed: Rc<dyn Fn(&mut gpui::App)> = {
+                let handler = on_action.clone();
+                Rc::new(move |cx| handler(CanvasAction::ToggleReviewed(unit), cx))
+            };
+            let comment = props.commenting.then(|| {
+                let handler = on_action.clone();
+                let comment: LineComment =
+                    Rc::new(move |line, cx| handler(CanvasAction::Comment { unit, line }, cx));
+                comment
+            });
             let lines = constellation?
                 .detailed(unit, level, session.selected())
                 .then(|| (props.hunks)(node))
@@ -317,14 +336,14 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     index: unit,
                     node,
                     level,
-                    progress: constellation?.progress(unit),
+                    review: (props.review)(node),
                     selected: session.selected() == Some(unit),
                     rect,
                     fold,
                     lines: lines.as_deref(),
                     hunk_open: constellation?.hunk_open(unit),
                     scroll: props.diff_scrolls.borrow_mut().entry(unit).or_default().clone(),
-                    on_toggle_hunk,
+                    actions: CardActions { toggle_hunk, toggle_reviewed, comment },
                 })
                 .into_any_element(),
             )

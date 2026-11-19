@@ -1,4 +1,5 @@
 use shared_errors::Result;
+use shared_types::DiffSide;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
 use shared_types::review_draft_ipc::{
     AnchorStateDto, ReviewDraftDto, ReviewDraftStateDto, ReviewDraftVerdictDto,
@@ -204,6 +205,15 @@ impl ReviewDrafts {
 
     pub fn count(&self) -> usize {
         self.draft.as_ref().map_or(0, |draft| draft.comments.len())
+    }
+
+    pub fn count_on(&self, path: &str, range: (u32, u32)) -> usize {
+        self.draft
+            .iter()
+            .flat_map(|draft| draft.comments.iter())
+            .filter(|comment| comment.path == path && comment.side == DiffSide::New)
+            .filter(|comment| line_in(range, i64::from(comment.line_end)))
+            .count()
     }
 
     pub fn rows(&self) -> Vec<PendingRow> {
@@ -444,4 +454,8 @@ impl ReviewDrafts {
             head_oid: request.expected_head.clone(),
         }))
     }
+}
+
+pub fn line_in((start, end): (u32, u32), line: i64) -> bool {
+    (i64::from(start)..=i64::from(end)).contains(&line)
 }

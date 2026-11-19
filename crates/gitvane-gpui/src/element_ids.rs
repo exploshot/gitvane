@@ -2255,6 +2255,7 @@ pub fn multiplan_question_button_id(question: &str, action: &str) -> SharedStrin
 pub const CONSTELLATION_CARD_PREFIX: &str = "constellation-card";
 
 pub const CONSTELLATION_DIFF_PREFIX: &str = "constellation-diff";
+pub const CONSTELLATION_REVIEWED_PREFIX: &str = "constellation-reviewed";
 
 pub fn constellation_diff_id(index: usize) -> SharedString {
     format!("{CONSTELLATION_DIFF_PREFIX}-{index}").into()
@@ -2262,6 +2263,14 @@ pub fn constellation_diff_id(index: usize) -> SharedString {
 
 pub fn constellation_card_id(index: usize) -> String {
     format!("{CONSTELLATION_CARD_PREFIX}-{index}")
+}
+
+pub fn constellation_line_id(index: usize, line: usize) -> SharedString {
+    format!("{CONSTELLATION_DIFF_PREFIX}-{index}-{line}").into()
+}
+
+pub fn constellation_reviewed_id(index: usize) -> SharedString {
+    format!("{CONSTELLATION_REVIEWED_PREFIX}-{index}").into()
 }
 
 pub fn feedback_kind_id(index: usize) -> SharedString {

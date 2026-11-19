@@ -32,6 +32,13 @@ pub struct CommentTarget {
     pub line: u32,
 }
 
+impl CommentTarget {
+    pub fn on(path: String, line: &DiffLine) -> Option<Self> {
+        let (side, line) = comment_line(line)?;
+        Some(Self { path, side, line })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DiffLayout {
     #[default]
@@ -594,9 +601,8 @@ impl DiffModel {
     pub fn comment_target(&self, anchor: LineAnchor) -> Option<CommentTarget> {
         let file = self.files.get(anchor.file)?;
         let line = file.hunks.get(anchor.hunk)?.lines.get(anchor.index as usize)?;
-        let (side, number) = comment_line(line)?;
         let path = file.new_path.as_ref().or(file.old_path.as_ref())?.clone();
-        Some(CommentTarget { path, side, line: number })
+        CommentTarget::on(path, line)
     }
 
     pub fn toggle_line(&mut self, anchor: LineAnchor) {

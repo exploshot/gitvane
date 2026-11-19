@@ -21,9 +21,10 @@ use crate::model::provider_card::{
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
+use crate::model::review_drafts::line_in;
 use crate::model::{
-    Anchoring, DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, PillView,
-    PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, StatusCode, state_pill,
+    Anchoring, DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, MarkChange,
+    PillView, PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, StatusCode, state_pill,
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
@@ -266,6 +267,18 @@ impl ProviderReviewModel {
         &self.threads
     }
 
+    pub fn threads_on(&self, path: &str, range: (u32, u32)) -> usize {
+        self.threads
+            .iter()
+            .filter(|thread| thread.path.as_deref() == Some(path))
+            .filter(|thread| {
+                thread
+                    .line
+                    .is_some_and(|line| i64::try_from(line).is_ok_and(|line| line_in(range, line)))
+            })
+            .count()
+    }
+
     pub fn checks(&self) -> &[ReviewCheck] {
         &self.checks
     }
@@ -363,11 +376,15 @@ impl ProviderReviewModel {
         Some(self.marks.is_reviewed(&file.path))
     }
 
-    pub fn selected_mark_request(&self) -> Option<(ReviewAnalysisScope, String, bool)> {
+    pub fn marks(&self) -> &ReviewMarks {
+        &self.marks
+    }
+
+    pub fn selected_mark_request(&self) -> Option<(ReviewAnalysisScope, Vec<MarkChange>)> {
         let file = self.selected_file()?;
-        let file_id = self.marks.file_id(&file.path)?.to_owned();
+        let file_id = self.marks.file_id(&file.path)?;
         let scope = self.marks.scope()?.clone();
-        Some((scope, file_id, !self.marks.is_reviewed(&file.path)))
+        Some((scope, self.marks.file_changes(file_id)))
     }
 
     pub fn apply_marks_snapshot(&mut self, snapshot: Option<ReviewMarksSnapshot>) -> Result<()> {

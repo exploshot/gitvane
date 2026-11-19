@@ -18,12 +18,13 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::LineAnchor;
 use crate::model::{
-    AnalysisState, CanvasBounds, ConstellationSession, DiffLayout, DraftRecoveryAction,
-    OwnershipEffect, OwnershipGapsModel, ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent,
-    ReviewMode, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
-    SubmitRoute, is_browsable, ownership_window_start,
+    AnalysisState, CanvasBounds, CommentTarget, ConstellationSession, DiffLayout,
+    DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, ProviderReviewModel,
+    Rect, ReviewDrafts, ReviewIntent, ReviewMode, ReviewStackNav, ReviewTarget, ReviewVerdict,
+    SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
+    ownership_window_start,
 };
-use crate::molecules::{DiffScrolls, GapAction, VerdictControl};
+use crate::molecules::{CardReview, DiffScrolls, GapAction, VerdictControl};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
     LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
@@ -34,7 +35,7 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
-use shared_types::ReviewRepositoryProgress;
+use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
 
 pub enum ReviewEvent {
@@ -78,6 +79,7 @@ pub struct ReviewView {
     analysis: Option<ReviewIntent>,
     stack: ReviewStackNav,
     ownership: OwnershipGapsModel,
+    saving_marks: bool,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -118,6 +120,7 @@ impl ReviewView {
             analysis: None,
             stack: ReviewStackNav::default(),
             ownership: OwnershipGapsModel::default(),
+            saving_marks: false,
         };
         view.load(cx);
         view.load_constellation(cx);
@@ -246,11 +249,41 @@ impl ReviewView {
     }
 
     fn comment_on(&mut self, anchor: LineAnchor, cx: &mut Context<Self>) {
-        if let Some(target) = self.model.diff().comment_target(anchor) {
+        let target = self.model.diff().comment_target(anchor);
+        self.compose(target, cx);
+    }
+
+    fn comment_on_card(&mut self, unit: usize, line: usize, cx: &mut Context<Self>) {
+        let target = self
+            .constellation
+            .constellation()
+            .and_then(|constellation| constellation.nodes().get(unit))
+            .and_then(|node| {
+                let lines = self.model.hunk_lines(&node.path, node.lines)?;
+                CommentTarget::on(node.path.clone(), lines.get(line)?)
+            });
+        self.compose(target, cx);
+    }
+
+    fn compose(&mut self, target: Option<CommentTarget>, cx: &mut Context<Self>) {
+        if let Some(target) = target.filter(|_| self.drafts.can_comment()) {
             self.drafts.compose(target);
             self.model.form_mut().close();
         }
         cx.notify();
+    }
+
+    fn card_review(&self, unit: &WalkUnit) -> CardReview {
+        CardReview {
+            progress: self
+                .model
+                .marks_available()
+                .then(|| self.model.marks().progress(&unit.nodes)),
+            notes: unit.lines.map_or(0, |range| {
+                self.drafts.count_on(&unit.path, range) + self.model.threads_on(&unit.path, range)
+            }),
+            saving: self.saving_marks,
+        }
     }
 
     fn save_draft_comment(&mut self, cx: &mut Context<Self>) {
@@ -613,26 +646,65 @@ impl ReviewView {
     }
 
     fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
-        let Some((scope, file_id, reviewed)) = self.model.selected_mark_request() else {
+        if let Some((scope, changes)) = self.model.selected_mark_request() {
+            self.save_marks(scope, changes, None, cx);
+        }
+    }
+
+    fn toggle_card_reviewed(&mut self, unit: usize, cx: &mut Context<Self>) {
+        let Some(constellation) = self.constellation.constellation() else {
             return;
         };
+        let Some(node) = constellation.nodes().get(unit) else {
+            return;
+        };
+        let marks = self.model.marks();
+        let Some(scope) = marks.scope().cloned() else {
+            return;
+        };
+        let marking = !marks.progress(&node.nodes).complete();
+        let file_sections = |file_id: &str| -> Vec<ReviewNodeId> {
+            constellation
+                .nodes()
+                .iter()
+                .flat_map(|sibling| sibling.nodes.iter())
+                .filter(|sibling| node_file(sibling) == file_id)
+                .cloned()
+                .collect()
+        };
+        let changes = marks.card_changes(&node.nodes, &file_sections);
+        let advance = (marking && self.constellation.selected() == Some(unit)).then_some(unit);
+        self.save_marks(scope, changes, advance, cx);
+    }
+
+    fn save_marks(
+        &mut self,
+        scope: ReviewAnalysisScope,
+        changes: Vec<MarkChange>,
+        advance: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving_marks {
+            return;
+        }
+        self.saving_marks = true;
         let generation = self.model.generation();
-        let saving = self.runtime.set_review_mark(
-            self.model.target().workspace_review(),
-            scope,
-            file_id,
-            reviewed,
-        );
+        let saving =
+            self.runtime.set_review_marks(self.model.target().workspace_review(), scope, changes);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_SAVING_REVIEW_MARK, saving, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    view.saving_marks = false;
                     if view.model.admits(generation) {
                         match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
-                            Ok(()) => {}
-                            Err(error) => view.report(copy::REVIEW_MARK_FAILED, &error, cx),
+                            Ok(()) => view.advance_after_mark(advance),
+                            Err(error) => {
+                                view.report(copy::REVIEW_MARK_FAILED, &error, cx);
+                                view.load_review_marks(cx);
+                            }
                         }
                     }
                     cx.notify();
@@ -640,6 +712,12 @@ impl ReviewView {
             }
         })
         .detach();
+    }
+
+    fn advance_after_mark(&mut self, advance: Option<usize>) {
+        if advance.is_some() && advance == self.constellation.selected() {
+            self.constellation.step(1);
+        }
     }
 
     fn current_head(&self) -> Option<String> {
@@ -798,6 +876,8 @@ impl ReviewView {
             CanvasAction::Step(delta) => self.constellation.step(delta),
             CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
             CanvasAction::ToggleHunk(unit) => self.constellation.toggle_hunk(unit),
+            CanvasAction::ToggleReviewed(unit) => self.toggle_card_reviewed(unit, cx),
+            CanvasAction::Comment { unit, line } => self.comment_on_card(unit, line, cx),
             CanvasAction::Delete => {}
         }
         cx.notify();
@@ -813,7 +893,11 @@ impl ReviewView {
             AnalysisState::Failed => copy::CONSTELLATION_FAILED.to_owned(),
             AnalysisState::Unlinked => copy::CONSTELLATION_UNLINKED.to_owned(),
             AnalysisState::Ready(constellation) => copy::constellation_status(
-                constellation.reviewed_nodes(),
+                constellation
+                    .nodes()
+                    .iter()
+                    .filter(|unit| self.model.marks().progress(&unit.nodes).complete())
+                    .count(),
                 constellation.order().len(),
                 constellation.shown_stacks(),
                 constellation.stacks().len(),
@@ -1191,6 +1275,8 @@ impl Render for ReviewView {
                     focus: &self.canvas_focus,
                     diff_scrolls: &self.diff_scrolls,
                     hunks: &|unit: &WalkUnit| self.model.hunk_lines(&unit.path, unit.lines),
+                    review: &|unit: &WalkUnit| self.card_review(unit),
+                    commenting: self.drafts.can_comment(),
                 },
                 &on_canvas,
             )
@@ -1245,6 +1331,7 @@ impl Render for ReviewView {
                 tree_scroll: &self.tree_scroll,
                 marks_available: self.model.marks_available(),
                 selected_reviewed: self.model.selected_reviewed(),
+                marks_saving: self.saving_marks,
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
                 diff_focused: self.diff_focused,

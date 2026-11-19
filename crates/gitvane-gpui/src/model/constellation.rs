@@ -116,7 +116,6 @@ impl NodeProgress {
 pub struct Constellation {
     last_ordinal: Option<u32>,
     walk: HunkWalk,
-    progress: Vec<NodeProgress>,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
     drawable: HashSet<String>,
@@ -300,11 +299,6 @@ impl Constellation {
         self.last_ordinal = Some(page.ordinal);
         let first = self.walk.units.len();
         self.walk.extend(page);
-        self.progress.extend(
-            self.walk.units[first..]
-                .iter()
-                .map(|unit| NodeProgress { reviewed: 0, total: unit.sections.max(1) }),
-        );
         self.expanded.push(self.walk.units.len() <= OPEN_UNFOLDED_MAX_UNITS);
         self.walk.stacks.len() <= self.visible_stacks && self.walk.units.len() > first
     }
@@ -319,20 +313,6 @@ impl Constellation {
 
     pub fn order(&self) -> &[usize] {
         &self.walk.order
-    }
-
-    pub fn progress(&self, node: usize) -> Option<NodeProgress> {
-        self.progress.get(node).copied()
-    }
-
-    pub fn reviewed_nodes(&self) -> usize {
-        self.progress.iter().filter(|progress| progress.complete()).count()
-    }
-
-    pub fn record_progress(&mut self, node: usize, reviewed: usize) {
-        if let Some(progress) = self.progress.get_mut(node) {
-            progress.reviewed = reviewed.min(progress.total);
-        }
     }
 
     fn stack_of(&self, unit: usize) -> Option<usize> {

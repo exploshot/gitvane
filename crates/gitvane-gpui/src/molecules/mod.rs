@@ -60,6 +60,7 @@ mod rebase_step_row;
 mod ref_group_rows;
 mod ref_menu_row;
 mod ref_row;
+mod review_mark_toggle;
 mod row_columns;
 mod section_header;
 mod selectable_tab;
@@ -98,7 +99,10 @@ pub use commit_row::{
     CommitRowHandlers, CommitRowState, author_text, commit_row, sha_text, subject_text, when_text,
 };
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
-pub use constellation_card::{CardFold, ConstellationCard, DiffScrolls, constellation_card};
+pub use constellation_card::{
+    CardActions, CardFold, CardReview, ConstellationCard, DiffScrolls, LineComment,
+    constellation_card,
+};
 pub use context_gap::{GapAction, context_gap};
 pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,
@@ -162,6 +166,7 @@ pub use ref_group_rows::{
 };
 pub use ref_menu_row::{ref_menu_row, ref_menu_title};
 pub use ref_row::{ref_row, ref_row_highlighted};
+pub use review_mark_toggle::review_mark_toggle;
 pub use row_columns::{
     column_labels, fixed_column, graph_cell, graph_row_states, main_columns, name_column, row_cells,
 };

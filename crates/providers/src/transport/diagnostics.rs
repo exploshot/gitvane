@@ -54,6 +54,7 @@ pub enum ConnectionFailure {
     RateLimited,
     UnsupportedVersion,
     ServerUnavailable,
+    EmptyResponse,
     Protocol,
     Unclassified,
 }
@@ -94,6 +95,7 @@ impl ConnectionFailure {
             Self::RateLimited => "the provider rate limit is exhausted",
             Self::UnsupportedVersion => "the provider version does not support this endpoint",
             Self::ServerUnavailable => "the provider reported a server-side failure",
+            Self::EmptyResponse => "the provider returned an empty response; the sync will retry",
             Self::Protocol => "the provider response did not match the expected contract",
             Self::Unclassified => {
                 "the provider transport failure could not be classified; its delivery is unknown"
@@ -107,6 +109,7 @@ impl ConnectionFailure {
             Self::Timeout
                 | Self::RateLimited
                 | Self::ServerUnavailable
+                | Self::EmptyResponse
                 | Self::Routing
                 | Self::Unclassified
         )
@@ -303,6 +306,9 @@ pub fn classify_conditional_response(
 ) -> Option<ConnectionFailure> {
     if validator_sent && status.as_u16() == NOT_MODIFIED {
         return None;
+    }
+    if status == StatusCode::OK && body.is_empty() {
+        return Some(ConnectionFailure::EmptyResponse);
     }
     classify_response(status, headers, body)
 }

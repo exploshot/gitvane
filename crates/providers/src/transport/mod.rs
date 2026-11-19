@@ -1700,7 +1700,11 @@ impl ApiClient {
                     return Ok(Attempted::clean(response, delivery));
                 }
                 Ok(RetryDecision::GiveUp { reason }) => {
-                    let mut detail = reason.detail().to_string();
+                    let mut detail = if failure == ConnectionFailure::EmptyResponse {
+                        failure.detail().to_string()
+                    } else {
+                        reason.detail().to_string()
+                    };
                     append_header_faults(&mut detail, &verdict.header_faults);
                     let error = if rate_limited_active {
                         rate_limited_refusal(&provider, &operation, detail, observed_reset_at)

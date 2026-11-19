@@ -6,6 +6,7 @@ pub const PR_SYNCING: &str = "Syncing…";
 pub const PR_LOAD_FAILED: &str = "Could not load pull requests";
 pub const PR_RESTORE_FAILED: &str = "Could not restore provider accounts";
 pub const PR_SYNC_FAILED: &str = "Could not sync pull requests";
+pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
 pub const PR_SYNC_ACCOUNT_UNKNOWN: &str = "A connected provider account";
 pub const PR_SYNC_REASON_RATE_LIMITED: &str =
     "the provider rate limited the request and it will be retried";

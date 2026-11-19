@@ -244,7 +244,7 @@ fn a_build_that_ships_no_artifact_cannot_produce_a_consent_request() {
         DeploymentConsentService::new(database, Vec::new(), None, store::DurableGrantee::Gui);
     match service.request(target(HOST), Path::new("/nonexistent-ssh")) {
         Err(gitvane_core::remote_consent::ConsentPreviewFailure::Operation(
-            shared_errors::Error::RemoteDaemonArtifactUnavailable { search: Default::default() },
+            shared_errors::Error::RemoteDaemonArtifactUnavailable { .. },
         )) => {}
         Err(other) => panic!("an empty artifact catalog must refuse, got {other:?}"),
         Ok(request) => panic!(

@@ -1075,9 +1075,9 @@ async fn unpackaged_daemon_artifacts_refuse_connect_before_any_ssh_work() {
     assert!(
         matches!(
             &error,
-            RemoteConnectError::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable {
-                search: Default::default()
-            })
+            RemoteConnectError::Protocol(
+                shared_errors::Error::RemoteDaemonArtifactUnavailable { .. }
+            )
         ),
         "{error:?}"
     );

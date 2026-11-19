@@ -31,6 +31,8 @@ rustPlatform.buildRustPackage {
     PKG_CONFIG_ALLOW_CROSS = "1";
     CARGO_PROFILE_RELEASE_LTO = profile.lto;
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS = toString profile.codegen-units;
+  } // pkgs.lib.optionalAttrs staticPkgs.stdenv.hostPlatform.isAarch64 {
+    "CFLAGS_${builtins.replaceStrings [ "-" ] [ "_" ] target}" = "-mno-outline-atomics";
   };
   postInstall = ''
     bundle="$out/daemon-bundles/${target}"

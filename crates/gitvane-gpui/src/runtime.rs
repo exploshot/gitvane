@@ -2389,11 +2389,23 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let mut attempt = 0;
+            let mut failures = 0;
             loop {
-                let insights = session
+                let read = session
                     .read(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
-                    .await?
-                    .into_message_insights()?;
+                    .await
+                    .and_then(|output| output.into_message_insights());
+                let insights = match read {
+                    Ok(insights) => insights,
+                    Err(error) if failures >= crate::theme::MESSAGE_INSIGHTS_READ_RETRIES => {
+                        return Err(error);
+                    }
+                    Err(_) => {
+                        failures += 1;
+                        tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
+                        continue;
+                    }
+                };
                 if insights.availability != shared_types::MessageAvailability::Indexing
                     || attempt >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
                 {

@@ -423,7 +423,7 @@ impl ReviewView {
                     let current = matches!(outcome, Ok(true));
                     if current {
                         view.absorb_appended_files(from, cx);
-                        view.report_files_progress(job, |_, total| total, cx);
+                        view.report_files_progress(job, view.model.files_progress(), cx);
                     }
                     let failed = match outcome {
                         Ok(_) => false,
@@ -466,11 +466,10 @@ impl ReviewView {
     fn report_files_progress(
         &self,
         job: u64,
-        total_of: impl FnOnce(u32, Option<u32>) -> Option<u32>,
+        progress: shared_errors::Result<(u32, Option<u32>)>,
         cx: &mut Context<Self>,
     ) {
-        let reported = self.model.files_progress().and_then(|(loaded, total)| {
-            let total = total_of(loaded, total);
+        let reported = progress.and_then(|(loaded, total)| {
             self.jobs.update(cx, |jobs, cx| jobs.report(job, loaded, total, cx))
         });
         if let Err(error) = reported {
@@ -479,7 +478,8 @@ impl ReviewView {
     }
 
     fn report_files_capped(&self, job: u64, cx: &mut Context<Self>) {
-        self.report_files_progress(job, |loaded, _| Some(loaded), cx);
+        let capped = self.model.files_progress().map(|(loaded, _)| (loaded, Some(loaded)));
+        self.report_files_progress(job, capped, cx);
         let loaded = self.model.file_count() as u64;
         let missing = match self.model.changed_file_total() {
             Some(total) if total <= loaded => return,

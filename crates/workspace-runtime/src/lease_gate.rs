@@ -445,6 +445,7 @@ fn reservation_target(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             missing_worktree_identity(&path).map(Some)
         }
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Ok(Some(path)),
         Err(_) => Err(Error::RepositoryLeaseStateUnavailable),
     }
 }

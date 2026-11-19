@@ -408,6 +408,7 @@ pub const FOOTER_JOBS_SELECTOR: &str = "footer-jobs";
 pub const JOBS_PANEL_SELECTOR: &str = "jobs-panel";
 pub const FOOTER_PROFILE_WRITER_SELECTOR: &str = "footer-profile-writer";
 pub const SHORTCUTS_MODAL_SELECTOR: &str = "shortcuts-modal";
+pub const SHORTCUTS_BODY_ID: &str = "shortcuts-body";
 pub const SHORTCUTS_CLOSE_ID: &str = "shortcuts-close";
 pub const SHORTCUTS_CLOSE_SELECTOR: &str = "shortcuts-close";
 pub const SHORTCUTS_FILTER_ID: &str = "shortcuts-filter";

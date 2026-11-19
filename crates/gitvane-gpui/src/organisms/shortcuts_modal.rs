@@ -1,12 +1,12 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Pixels, Window, div, px, rgb};
 
 use crate::atoms::{BadgeTone, ButtonKind, badge, button, search_field, section_title};
 use crate::copy;
 use crate::element_ids::{
-    SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_FILTER_ID,
-    SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR, shortcut_group_selector,
-    shortcut_row_selector,
+    SHORTCUTS_BODY_ID, SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR,
+    SHORTCUTS_FILTER_ID, SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR,
+    shortcut_group_selector, shortcut_row_selector,
 };
 use crate::molecules::empty_state;
 use crate::shortcuts::{Platform, ShortcutEntry, ShortcutRegistry};
@@ -52,6 +52,7 @@ fn shortcut_section(group: &'static str, rows: Vec<&ShortcutEntry>, platform: Pl
 pub fn shortcuts_modal(
     registry: &ShortcutRegistry,
     query: &str,
+    max_height: Pixels,
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let sections = registry.sections(query);
@@ -64,6 +65,7 @@ pub fn shortcuts_modal(
         .flex_col()
         .gap_2()
         .w(px(theme::SHORTCUTS_MODAL_WIDTH_PX))
+        .max_h(max_height)
         .p_3()
         .rounded_md()
         .border_1()
@@ -92,10 +94,18 @@ pub fn shortcuts_modal(
             copy::SHORTCUTS_FILTER_PLACEHOLDER,
             true,
         )))
-        .children(empty)
-        .children(
-            sections
-                .into_iter()
-                .map(|(group, rows)| shortcut_section(group, rows, registry.platform())),
+        .child(
+            div()
+                .id(SHORTCUTS_BODY_ID)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .overflow_y_scroll()
+                .children(empty)
+                .children(
+                    sections
+                        .into_iter()
+                        .map(|(group, rows)| shortcut_section(group, rows, registry.platform())),
+                ),
         )
 }

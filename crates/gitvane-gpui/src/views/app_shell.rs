@@ -1738,6 +1738,8 @@ impl Render for AppShell {
                             .child(shortcuts_modal(
                                 cx.global::<ShortcutRegistry>(),
                                 footer.shortcuts_query(),
+                                window.viewport_size().height
+                                    * theme::SHORTCUTS_MODAL_MAX_HEIGHT_FRACTION,
                                 move |_: &ClickEvent, window, cx| {
                                     footer_entity.update(cx, |footer, cx| {
                                         footer.toggle_shortcuts(window, cx)

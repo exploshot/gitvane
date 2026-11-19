@@ -421,7 +421,7 @@ async fn with_configured_refspecs(
             let read =
                 ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
             request.refspecs =
-                session.load(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
+                session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
             Ok(TransportOperation::Fetch { request })
         }
         operation => Ok(operation),

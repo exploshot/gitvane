@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AsyncApp, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
-    Render, WeakEntity, Window, deferred, div,
+    Render, WeakEntity, Window, deferred,
 };
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 

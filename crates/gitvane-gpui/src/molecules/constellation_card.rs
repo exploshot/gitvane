@@ -119,6 +119,7 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
                 .w(px(inner_width(props)))
                 .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
                 .overflow_x_scroll()
+                .restrict_scroll_to_axis()
                 .bg(rgb(theme::palette().surface))
                 .child(div().flex().flex_col().w(px(width)).children(rows)),
         )

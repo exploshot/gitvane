@@ -144,7 +144,7 @@ fn unavailable_marker(path: &str, reason: Option<WorktreeUnavailableReason>) -> 
         .text_size(px(theme::GRAPH_WIP_TEXT_PX))
         .text_color(rgb(theme::palette().text_muted))
         .hint(SharedString::from(tooltip))
-        .child(SharedString::from(copy::GRAPH_WIP_UNAVAILABLE))
+        .child(SharedString::from(copy::WORKTREE_ROW_UNAVAILABLE))
 }
 
 pub struct UncommittedRowHandlers {

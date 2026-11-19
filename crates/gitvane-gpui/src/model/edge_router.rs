@@ -13,6 +13,7 @@ const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
 const LABEL_LIFT_SIDES: [f32; 2] = [-1.0, 1.0];
 const LABEL_AVOID_WIRES: [bool; 2] = [true, false];
+const LABEL_SETTLE_GAP_PX: f32 = 0.0;
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -463,7 +464,7 @@ pub fn place_labels(
                 })
                 .or_else(|| {
                     let start = candidates.first().filter(|_| strict)?;
-                    Some(settle(hard(), pill(*start), gap, false).center())
+                    Some(settle(hard(), pill(*start), LABEL_SETTLE_GAP_PX, false).center())
                 });
             if let Some(at) = at {
                 placed.push(pill(at));

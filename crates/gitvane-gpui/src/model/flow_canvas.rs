@@ -165,16 +165,27 @@ pub fn flow_ports(
                 next = below.center().1 + pitch;
                 below
             };
-            if settled.y < rect.y {
-                continue;
-            }
-            ports.push(FlowPort {
-                slot,
-                outcome,
-                label: Some(label),
-                rect: settled,
-                start: (rect.right(), settled.center().1),
-            });
+            let port = if settled.y < rect.y {
+                let free = handle((rect.right(), rect.center().1), theme::FLOW_PORT_HANDLE_PX);
+                let at = settle(blocked.iter(), free, gap, true).center();
+                FlowPort {
+                    slot,
+                    outcome,
+                    label: None,
+                    rect: handle(at, theme::FLOW_PORT_HANDLE_PX),
+                    start: at,
+                }
+            } else {
+                FlowPort {
+                    slot,
+                    outcome,
+                    label: Some(label),
+                    rect: settled,
+                    start: (rect.right(), settled.center().1),
+                }
+            };
+            blocked.push(port.rect);
+            ports.push(port);
         }
     }
     ports
@@ -190,7 +201,8 @@ fn port_at(ports: &[FlowPort], point: Point2) -> Option<usize> {
                 .iter()
                 .filter(|other| **other != port.start)
                 .map(|other| (other.0 - port.start.0).abs().max((other.1 - port.start.1).abs()))
-                .fold(theme::FLOW_PORT_HIT_PX, f32::min);
+                .fold(theme::FLOW_PORT_HIT_PX, f32::min)
+                .max(theme::FLOW_PORT_HANDLE_PX);
             handle(port.start, size).contains(point)
         }
     })

@@ -211,6 +211,17 @@ pub const BRANCH_TIP_UPSTREAM: &str = "Upstream";
 pub const BRANCH_TIP_TRACKED_BY: &str = "Tracked by";
 pub const BRANCH_TIP_AHEAD: &str = "Ahead";
 pub const BRANCH_TIP_BEHIND: &str = "Behind";
+pub const BRANCH_CARD_UNTRACKED: &str = "Not tracking a remote branch";
+pub const BRANCH_CARD_TIP: &str = "Tip commit";
+
+pub fn branch_card_relation(local: &str, upstream: &str, ahead: u32, behind: u32) -> String {
+    match (ahead, behind) {
+        (0, 0) => format!("{local} is up to date with {upstream}"),
+        (ahead, 0) => format!("{local} is {ahead} ahead of {upstream}"),
+        (0, behind) => format!("{local} is {behind} behind {upstream}"),
+        (ahead, behind) => format!("{local} is {ahead} ahead and {behind} behind {upstream}"),
+    }
+}
 
 pub const REPOSITORY_SEARCH_PLACEHOLDER: &str = "Search recent repositories…";
 pub const BRANCH_SEARCH_PLACEHOLDER: &str = "Search local branches…";

@@ -5,6 +5,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use chrono::{DateTime, FixedOffset};
+use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
 use shared_types::{
@@ -17,8 +18,8 @@ use workspace_runtime::history_reveal::page_from_range;
 use crate::copy;
 use crate::jobs::{JobOutcome, SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
-    GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout, WorktreeRowView,
-    pass_through, short_oid, tracker_index,
+    BranchCardView, GraphHover, GraphRefView, LoadGate, PrimaryRef, RefView, WorktreeReadout,
+    WorktreeRowView, pass_through, short_oid, tracker_index,
 };
 use crate::theme;
 
@@ -780,6 +781,19 @@ impl GraphModel {
                 self.rows.nodes().get(anchor).map(|node| node.sha.as_str())
             }
         }
+    }
+
+    pub fn branch_card(&self, id: &str) -> Option<BranchCardView> {
+        let (sha, entry) = self
+            .refs
+            .iter()
+            .find_map(|(sha, refs)| refs.iter().find(|entry| entry.id == id).map(|e| (sha, e)))?;
+        let (node, _) = self.detail(sha)?;
+        Some(BranchCardView {
+            entry: entry.clone(),
+            tip_short: SharedString::from(short_oid(&node.sha)),
+            tip_summary: SharedString::from(node.summary.clone()),
+        })
     }
 
     pub fn refs_for(&self, sha: &str) -> Vec<GraphRefView> {

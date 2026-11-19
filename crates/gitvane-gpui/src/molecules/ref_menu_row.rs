@@ -7,17 +7,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{graph_ref_action_id, graph_ref_row_id, graph_ref_row_selector};
-use crate::model::{GraphRefAction, GraphRefView, RefTone};
+use crate::model::{GraphRefAction, GraphRefView};
 use crate::molecules::menu_highlight;
 use crate::theme;
-
-fn kind_detail(tone: RefTone) -> &'static str {
-    match tone {
-        RefTone::Remote => copy::GRAPH_REF_KIND_REMOTE,
-        RefTone::Tag => copy::GRAPH_REF_KIND_TAG,
-        RefTone::Head | RefTone::Tracked | RefTone::Untracked => copy::GRAPH_REF_KIND_LOCAL,
-    }
-}
 
 fn current_pill() -> Div {
     let color = theme::palette().success;
@@ -38,7 +30,7 @@ fn current_pill() -> Div {
 }
 
 pub fn ref_menu_title(entry: &GraphRefView) -> SharedString {
-    SharedString::from(entry.id.clone())
+    SharedString::from(entry.name.clone())
 }
 
 pub fn ref_menu_row(
@@ -51,7 +43,7 @@ pub fn ref_menu_row(
     let text = tone_colors(entry.tone).text;
     let detail = match &entry.worktree {
         Some(path) => copy::graph_ref_worktree(path),
-        None => kind_detail(entry.tone).to_owned(),
+        None => entry.kind_label().to_owned(),
     };
     let title = ref_menu_title(entry);
     let action = match entry.action {
@@ -63,7 +55,6 @@ pub fn ref_menu_row(
     let row = div()
         .id(graph_ref_row_id(&entry.id))
         .debug_selector(move || row_selector)
-        .hint(title.clone())
         .flex()
         .flex_none()
         .items_center()

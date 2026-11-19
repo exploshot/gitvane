@@ -56,7 +56,16 @@ fn staged_guest_resources(fixture: &Fixture) -> PathBuf {
     fixture.runtime().parent().unwrap().join(APP_DATA_DIRECTORY).join("guest-image")
 }
 
+fn direct_app_data() -> PathBuf {
+    PathBuf::from(format!("/tmp/gv-{}", rustix::process::getuid().as_raw()))
+        .join(APP_DATA_DIRECTORY)
+}
+
 fn provision_installed_daemon_directory(fixture: &Fixture) {
+    let app_data = direct_app_data();
+    if app_data.exists() {
+        fs::remove_dir_all(&app_data).unwrap();
+    }
     let installed = installed_resources(fixture);
     fs::create_dir_all(&installed).unwrap();
     let mut directory = fixture.root.path().join("home");
@@ -959,7 +968,10 @@ async fn second_staging_with_matching_digests_uploads_nothing() {
     stage_directly(&fixture, &resources).await.unwrap();
     assert_eq!(script_count(&fixture, UPLOAD_SCRIPT_HEADER), BUNDLE_FILE_COUNT);
     assert_eq!(script_count(&fixture, PROBE_SCRIPT_HEADER), 2 * BUNDLE_FILE_COUNT);
-    assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
+    assert_eq!(
+        fs::read(direct_app_data().join("guest-image").join("kernel")).unwrap(),
+        KERNEL_BYTES
+    );
 }
 
 #[tokio::test]
@@ -970,7 +982,10 @@ async fn installed_package_wins_over_the_staged_directory() {
     stage_directly(&fixture, &resources).await.unwrap();
     assert_eq!(script_count(&fixture, UPLOAD_SCRIPT_HEADER), GUEST_IMAGE_FILE_COUNT);
     assert!(!installed_resources(&fixture).join("sidecars").exists());
-    assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
+    assert_eq!(
+        fs::read(direct_app_data().join("guest-image").join("kernel")).unwrap(),
+        KERNEL_BYTES
+    );
 }
 
 #[tokio::test]

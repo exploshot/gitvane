@@ -1964,6 +1964,7 @@ impl Render for AppShell {
             .child(self.messages.clone())
             .child(self.footer.clone())
             .children(modal)
+            .children(self.dashboard.read(cx).consent())
             .children(palette_overlay)
             .children(source_overlay)
             .child(self.feedback.clone())

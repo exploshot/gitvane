@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -18,8 +19,9 @@ use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::LineAnchor;
 use crate::model::{
     AnalysisState, CanvasBounds, ConstellationSession, DiffLayout, DraftRecoveryAction,
-    ProviderReviewModel, Rect, ReviewDrafts, ReviewMode, ReviewTarget, ReviewVerdict, SplitDrag,
-    SplitLayout, SplitSide, SubmitRoute, is_browsable,
+    OwnershipEffect, OwnershipGapsModel, ProviderReviewModel, Rect, ReviewDrafts, ReviewIntent,
+    ReviewMode, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
+    SubmitRoute, is_browsable, ownership_window_start,
 };
 use crate::molecules::{DiffScrolls, GapAction, VerdictControl};
 use crate::organisms::{
@@ -37,6 +39,7 @@ use tokio::sync::{mpsc, watch};
 pub enum ReviewEvent {
     Closed,
     OpenRepository,
+    OpenReview(ReviewTarget),
 }
 
 fn requires_linked_repository(error: &Error) -> bool {
@@ -71,6 +74,9 @@ pub struct ReviewView {
     canvas_bounds: CanvasBounds,
     diff_scrolls: DiffScrolls,
     canvas_focus: FocusHandle,
+    analysis: Option<ReviewIntent>,
+    stack: ReviewStackNav,
+    ownership: OwnershipGapsModel,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -108,6 +114,9 @@ impl ReviewView {
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
             diff_scrolls: Rc::new(RefCell::new(HashMap::new())),
             canvas_focus: cx.focus_handle(),
+            analysis: None,
+            stack: ReviewStackNav::default(),
+            ownership: OwnershipGapsModel::default(),
         };
         view.load(cx);
         view.load_constellation(cx);
@@ -164,7 +173,7 @@ impl ReviewView {
                                     view.reconcile_constellation_head(cx);
                                     view.load_remaining_files(generation, cx);
                                     view.load_review_marks(cx);
-                                    view.load_review_hotspots(cx);
+                                    view.load_linked_repository(cx);
                                     view.report_diagnostics(&diagnostics, cx);
                                     view.open_pending_verdict();
                                 }
@@ -368,9 +377,114 @@ impl ReviewView {
         .detach();
     }
 
-    fn load_review_hotspots(&mut self, cx: &mut Context<Self>) {
+    fn load_linked_repository(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.generation();
-        let loading = self.runtime.load_review_hotspots(self.model.target().workspace_review());
+        let loading = self.runtime.review_repository_path(self.model.target().workspace_review());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_REPOSITORY, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.model.admits(generation) {
+                        match outcome {
+                            Ok(Some(path)) => {
+                                view.load_review_hotspots(path.clone(), cx);
+                                view.load_review_stack(path.clone(), cx);
+                                view.load_ownership_gaps(path, cx);
+                            }
+                            Ok(None) => {
+                                view.stack = ReviewStackNav::Unlinked;
+                                view.ownership.reset();
+                            }
+                            Err(error) => {
+                                view.stack = ReviewStackNav::Failed;
+                                view.ownership.reset();
+                                view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_review_stack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let loading = self.runtime.read_stack_listing(path);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_STACK, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.model.admits(generation) {
+                        match outcome {
+                            Ok(listing) => {
+                                view.stack = ReviewStackNav::from_stacks(
+                                    &listing.stacks,
+                                    view.model.target(),
+                                );
+                            }
+                            Err(error) => {
+                                view.stack = ReviewStackNav::Failed;
+                                view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_ownership_gaps(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.ownership.begin();
+        let loading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_OWNERSHIP, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match view.ownership.apply(generation, outcome) {
+                        OwnershipEffect::Stale | OwnershipEffect::Settled => {}
+                        OwnershipEffect::Building => {
+                            view.retry_ownership_gaps(generation, path, cx);
+                        }
+                        OwnershipEffect::Failed(error) => {
+                            view.report(copy::OWNERSHIP_UNAVAILABLE, &error, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn retry_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::OWNERSHIP_RETRY_INTERVAL).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.ownership.admits(generation) {
+                        view.load_ownership_gaps(path, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_review_hotspots(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let loading = self.runtime.load_review_hotspots(path);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -467,6 +581,7 @@ impl ReviewView {
         self.constellation_generation += 1;
         let generation = self.constellation_generation;
         self.constellation.begin_load();
+        self.analysis = None;
         let target = self.model.target();
         let (progress, updates) = watch::channel(None);
         let (pages, mut arrivals) = mpsc::unbounded_channel();
@@ -500,7 +615,7 @@ impl ReviewView {
             let outcome = loading.await;
             settled.set(true);
             let finished = match &outcome {
-                Ok(()) => JobOutcome::Finished,
+                Ok(_) => JobOutcome::Finished,
                 Err(Error::ReviewAnalysisCancelled) => JobOutcome::Cancelled,
                 Err(_) => JobOutcome::Failed,
             };
@@ -509,7 +624,8 @@ impl ReviewView {
                 view.update(cx, |view, cx| {
                     if view.constellation_generation == generation {
                         match outcome {
-                            Ok(()) => {
+                            Ok(manifest) => {
+                                view.analysis = Some(ReviewIntent::from_manifest(&manifest));
                                 view.constellation.finish_load();
                                 view.load_review_marks(cx);
                             }
@@ -846,6 +962,11 @@ impl ReviewView {
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
+            ReviewAction::OpenStackLayer(index) => {
+                if let Some(target) = self.stack.sibling(index, self.model.target()) {
+                    cx.emit(ReviewEvent::OpenReview(target));
+                }
+            }
         }
         cx.notify();
     }
@@ -1045,6 +1166,10 @@ impl Render for ReviewView {
                     pending: &pending_rows,
                     pending_phase: self.drafts.phase(),
                     pending_controls,
+                    analysis: self.analysis.as_ref(),
+                    analysis_state: self.constellation.state(),
+                    stack: &self.stack,
+                    ownership: self.ownership.rows(),
                 },
             },
             diff,

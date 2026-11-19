@@ -77,8 +77,8 @@ use shared_types::{
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewNodeId,
-    ReviewRepositoryProgress, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    ReviewRepositoryProgress, StackListing, SubmoduleInspection, SyncAdvisoryCorpusRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
@@ -946,7 +946,7 @@ impl RepositoryRuntime {
         review: WorkspaceReview,
         progress: watch::Sender<Option<ReviewRepositoryProgress>>,
         pages: mpsc::UnboundedSender<ReviewAnalysisPage>,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<ReviewAnalysisManifest> {
         let providers = self.providers();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -956,10 +956,9 @@ impl RepositoryRuntime {
             if let Some((scope, manifest)) =
                 complete_review_analysis(&review, store, provider).await?
             {
-                return each_stored_page(store, &scope, &manifest, |page| {
-                    forward_page(&pages, page)
-                })
-                .await;
+                each_stored_page(store, &scope, &manifest, |page| forward_page(&pages, page))
+                    .await?;
+                return Ok(manifest);
             }
             let sink: ReviewProgressSink = Arc::new(move |update| {
                 progress.send_replace(Some(update));
@@ -984,11 +983,13 @@ impl RepositoryRuntime {
                 None,
             )
             .await?;
-            if forwarded.load(Ordering::SeqCst) >= manifest.stack_ids.len() {
-                return Ok(());
+            if forwarded.load(Ordering::SeqCst) < manifest.stack_ids.len() {
+                each_stored_page(store, &manifest.scope, &manifest, |page| {
+                    forward_page(&pages, page)
+                })
+                .await?;
             }
-            each_stored_page(store, &manifest.scope, &manifest, |page| forward_page(&pages, page))
-                .await
+            Ok(manifest)
         })
     }
 
@@ -1555,6 +1556,11 @@ impl RepositoryRuntime {
             &self.handle,
             async move { stack_panel::read_stack_panel(&session, path, wanted).await },
         )
+    }
+
+    pub fn read_stack_listing(&self, path: PathBuf) -> RuntimeFuture<StackListing> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::read_stack_listing(&session, path).await })
     }
 
     pub fn read_stack_imports(&self, path: PathBuf) -> RuntimeFuture<StackImportReadout> {

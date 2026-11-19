@@ -48,10 +48,12 @@ pub enum ReviewSideTab {
     Threads,
     Checks,
     Pending,
+    Analysis,
 }
 
 impl ReviewSideTab {
-    pub const ORDERED: [Self; 4] = [Self::Overview, Self::Threads, Self::Checks, Self::Pending];
+    pub const ORDERED: [Self; 5] =
+        [Self::Overview, Self::Analysis, Self::Threads, Self::Checks, Self::Pending];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,6 +101,7 @@ pub struct ReviewCheck {
     pub state: ReviewCheckState,
     pub workflow: Option<SharedString>,
     pub url: Option<String>,
+    pub outdated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -490,7 +493,10 @@ impl ProviderReviewModel {
             &HashMap::new(),
         )?;
         let threads = thread_rows(&detail.comments.items, &detail.request.head_oid);
-        let checks = check_rows(detail.checks.items.iter().chain(&detail.statuses.items));
+        let checks = check_rows(
+            detail.checks.items.iter().chain(&detail.statuses.items),
+            &detail.request.head_oid,
+        );
         let reported = |kinds: &[ProviderReviewDiagnosticKind]| {
             detail.diagnostics.iter().any(|diagnostic| kinds.contains(&diagnostic.kind))
         };
@@ -723,13 +729,17 @@ fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
     }
 }
 
-fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>) -> Vec<ReviewCheck> {
+fn check_rows<'a>(
+    checks: impl Iterator<Item = &'a ProviderCheck>,
+    head_oid: &str,
+) -> Vec<ReviewCheck> {
     let mut rows: Vec<ReviewCheck> = checks
         .map(|check| ReviewCheck {
             name: SharedString::from(check.name.clone()),
             state: check_state_of(check),
             workflow: check.workflow.clone().map(SharedString::from),
             url: check.web_url.clone(),
+            outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
         })
         .collect();
     rows.sort_by(|left, right| {

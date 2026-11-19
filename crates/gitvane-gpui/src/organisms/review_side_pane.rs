@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
@@ -7,17 +7,19 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID,
-    REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
-    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_THREADS_EMPTY_SELECTOR,
+    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_PENDING_EMPTY_SELECTOR,
+    REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID,
+    REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID,
+    REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR,
     review_check_id, review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
-    review_thread_id,
+    review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    DraftPhase, DraftRecovery, DraftRecoveryAction, PendingControls, PendingRow, ReviewCheck,
-    ReviewCheckState, ReviewSideTab, ReviewThread, ReviewThreadState,
+    AnalysisState, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows, PendingControls,
+    PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab, ReviewStackLayer,
+    ReviewStackNav, ReviewThread, ReviewThreadState,
 };
-use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state};
+use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state, ownership_panel};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
 
@@ -32,6 +34,10 @@ pub struct ReviewSide<'a> {
     pub pending: &'a [PendingRow],
     pub pending_phase: DraftPhase,
     pub pending_controls: PendingControls,
+    pub analysis: Option<&'a ReviewIntent>,
+    pub analysis_state: &'a AnalysisState,
+    pub stack: &'a ReviewStackNav,
+    pub ownership: &'a OwnershipRows,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
@@ -45,6 +51,9 @@ fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
         }
         ReviewSideTab::Pending => {
             (REVIEW_SIDE_TAB_PENDING_ID, copy::REVIEW_SIDE_TAB_PENDING, Some(props.pending.len()))
+        }
+        ReviewSideTab::Analysis => {
+            (REVIEW_SIDE_TAB_ANALYSIS_ID, copy::REVIEW_SIDE_TAB_ANALYSIS, None)
         }
     };
     CentreTabView { id, label, count, selected: props.tab == tab }
@@ -215,6 +224,7 @@ fn check_row(index: usize, check: &ReviewCheck, on_action: &ReviewHandler) -> An
         .gap_2()
         .child(check_badge(check.state))
         .child(div().flex_1().min_w_0().truncate().child(check.name.clone()))
+        .children(check.outdated.then(|| badge(copy::REVIEW_CHECK_OUTDATED, BadgeTone::Warning)))
         .children(check.workflow.clone().map(meta_text));
     pressable(
         row,
@@ -250,6 +260,113 @@ fn checks_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
                 .children(members.iter().map(|(index, check)| check_row(*index, check, on_action))),
         )
     })
+}
+
+fn intent_section(intent: &ReviewIntent) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(section_title(copy::REVIEW_ANALYSIS_INTENT))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(SharedString::from(intent.intent.clone())),
+        )
+        .child(div().text_sm().child(SharedString::from(intent.summary.clone())))
+        .children(intent.confidence.map(|percent| meta_text(copy::review_confidence(percent))))
+}
+
+fn groups_section(intent: &ReviewIntent) -> Option<Div> {
+    (!intent.groups.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(group_header(copy::REVIEW_ANALYSIS_GROUPS, intent.groups.len()))
+            .children(intent.groups.iter().map(|group| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(SharedString::from(group.title.clone())),
+                    )
+                    .child(meta_text(copy::changed_files(group.file_count as usize)))
+            }))
+    })
+}
+
+fn stack_layer_row(
+    index: usize,
+    layer: &ReviewStackLayer,
+    on_action: &ReviewHandler,
+) -> AnyElement {
+    let marker = match (layer.current, layer.number) {
+        (true, _) => badge(copy::REVIEW_STACK_CURRENT, BadgeTone::Info),
+        (false, Some(number)) => badge(copy::pr_number(number), BadgeTone::Neutral),
+        (false, None) => meta_text(copy::REVIEW_STACK_UNBOUND),
+    };
+    let row = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(icon_badge(IconName::GitBranch, layer.branch.clone(), BadgeTone::Neutral))
+        .child(div().flex_1())
+        .child(marker);
+    pressable(
+        row,
+        review_stack_layer_id(index),
+        !layer.current && layer.number.is_some(),
+        action_click(on_action, ReviewAction::OpenStackLayer(index)),
+    )
+    .into_any_element()
+}
+
+fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Div> {
+    let line = match stack {
+        ReviewStackNav::Pending | ReviewStackNav::Failed => return None,
+        ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
+        ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
+        ReviewStackNav::Layers(layers) => {
+            return Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(group_header(copy::REVIEW_STACK_TITLE, layers.len()))
+                    .children(
+                        layers
+                            .iter()
+                            .enumerate()
+                            .map(|(index, layer)| stack_layer_row(index, layer, on_action)),
+                    ),
+            );
+        }
+    };
+    Some(empty_state(line, None, REVIEW_STACK_EMPTY_SELECTOR))
+}
+
+fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
+    let body = div().flex().flex_col().gap_3().p_3();
+    let body = match (props.analysis, props.analysis_state) {
+        (Some(intent), _) => body.child(intent_section(intent)).children(groups_section(intent)),
+        (None, AnalysisState::Idle | AnalysisState::Loading | AnalysisState::Ready(_)) => {
+            body.child(super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES))
+        }
+        (None, AnalysisState::Absent) => body.child(empty_state(
+            copy::REVIEW_ANALYSIS_EMPTY,
+            None,
+            REVIEW_ANALYSIS_EMPTY_SELECTOR,
+        )),
+        (None, AnalysisState::Failed | AnalysisState::Unlinked) => body,
+    };
+    body.children(stack_section(props.stack, on_action)).children(ownership_panel(props.ownership))
 }
 
 fn pending_card(index: usize, row: &PendingRow, enabled: bool, on_action: &ReviewHandler) -> Div {
@@ -384,6 +501,7 @@ pub fn review_side_pane(
         ReviewSideTab::Threads => threads_body(props, on_action),
         ReviewSideTab::Checks => checks_body(props, on_action),
         ReviewSideTab::Pending => pending_body(props, on_action),
+        ReviewSideTab::Analysis => analysis_body(props, on_action),
     };
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())

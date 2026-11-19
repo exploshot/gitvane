@@ -14,6 +14,20 @@ pub const REVIEW_CHECK_PASSED: &str = "Passed";
 pub const REVIEW_CHECK_NEUTRAL: &str = "Skipped";
 pub const REVIEW_THREAD_REVEAL_FAILED: &str = "Could not show the commented file";
 pub const REVIEW_CHECK_OPEN_FAILED: &str = "Could not open the check in the browser";
+pub const REVIEW_CHECK_OUTDATED: &str = "Outdated";
+pub const REVIEW_SIDE_TAB_ANALYSIS: &str = "Analysis";
+pub const REVIEW_ANALYSIS_INTENT: &str = "Intent";
+pub const REVIEW_ANALYSIS_GROUPS: &str = "Change groups";
+pub const REVIEW_ANALYSIS_EMPTY: &str = "No review analysis is stored for this pull request";
+pub const REVIEW_STACK_TITLE: &str = "Stack";
+pub const REVIEW_STACK_CURRENT: &str = "This review";
+pub const REVIEW_STACK_UNBOUND: &str = "No pull request";
+pub const REVIEW_STACK_ABSENT: &str = "This pull request is not part of a stack";
+pub const REVIEW_LINK_REQUIRED: &str = "Link a local repository to see its stack and owners";
+pub const REVIEW_STACK_LOAD_FAILED: &str = "Could not read the stacks of the linked repository";
+pub const REVIEW_REPOSITORY_LOAD_FAILED: &str = "Could not find the linked local repository";
+pub const JOB_LOADING_REVIEW_REPOSITORY: &str = "Finding the linked repository";
+pub const JOB_LOADING_REVIEW_STACK: &str = "Loading the review stack";
 
 pub fn review_thread_location(path: &str, line: Option<u64>) -> String {
     match line {
@@ -28,4 +42,8 @@ pub fn review_thread_file_missing(path: &str) -> String {
 
 pub fn review_thread_hidden_replies(count: usize) -> String {
     format!("{count} more in this thread")
+}
+
+pub fn review_confidence(percent: u8) -> String {
+    format!("Confidence: {percent}%")
 }

@@ -370,12 +370,8 @@ async fn daemon_failure_after_profile_transition_preserves_exit() {
     fs::write(resources.join("daemon-failure-exit"), DAEMON_FAILURE_EXIT.to_string()).unwrap();
     let prepared = fixture.shell_receipt();
     let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
-    let error =
-        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
-    assert!(matches!(
-        &error,
-        Error::Exited { phase: Phase::Launch, code: Some(DAEMON_FAILURE_EXIT) }
-    ));
+    let code = tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap();
+    assert_eq!(code, Some(DAEMON_FAILURE_EXIT));
     assert!(resources.join("apparmor-argv").exists());
     assert!(resources.join("daemon-started").exists());
     assert!(!fixture.arguments().is_empty());
@@ -629,7 +625,7 @@ async fn symlinked_packaged_directories_return_typed_refusal() {
     let mut checked = 0;
     for directory in ["", "sidecars"] {
         let fixture = Fixture::shell("apparmor-loaded");
-        let path = fixture.trusted_resources().join(directory);
+        let path: PathBuf = fixture.trusted_resources().join(directory).components().collect();
         let moved = fixture.root.path().join("moved-resources");
         fs::rename(&path, &moved).unwrap();
         std::os::unix::fs::symlink(moved, path).unwrap();

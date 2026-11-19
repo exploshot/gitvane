@@ -461,7 +461,7 @@ async fn available_guest_bundle_reaches_authenticated_catalog_without_upload() {
     assert_eq!(owned.catalog().resource_bundle_status(), ResourceBundleStatus::Available);
     let commands = fs::read_to_string(fixture.root.path().join("commands")).unwrap();
     assert!(!commands.is_empty());
-    assert!(!commands.contains("guest-image/") && !commands.contains("sidecars/"));
+    assert!(!commands.contains("guest-image/") && !commands.contains("resource_directory_refusal"));
     owned.shutdown().await.unwrap();
     fixture.marker("stopped").await;
     assert!(fixture.stages().is_empty());

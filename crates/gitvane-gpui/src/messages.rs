@@ -21,6 +21,7 @@ use crate::theme;
 const CLIPBOARD_GROUP: &str = "clipboard";
 const TOAST_GROUP: &str = "toast";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
+pub const PR_SWEEP_GROUP: &str = "pull-request-sweep";
 
 pub fn deliver_from_task(
     messages: &Entity<MessageCentre>,

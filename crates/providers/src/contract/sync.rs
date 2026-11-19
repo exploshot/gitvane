@@ -351,6 +351,8 @@ pub enum PullRequestSyncCursor {
     Next(PullRequestSyncToken),
 }
 
+pub const OPEN_PASS_CHECKPOINT_PREFIX: &str = "o:";
+
 impl PullRequestSyncCursor {
     pub fn first(scope: &AccountScope, repository_id: &RemoteRepositoryId) -> Self {
         Self::First { scope: scope.clone(), repository_id: repository_id.clone() }

@@ -702,7 +702,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
         serde_json::from_slice(req_page1_gql.body().unwrap().as_bytes().unwrap()).unwrap();
     let query_str = body1["query"].as_str().unwrap();
     assert!(query_str.contains("PullRequestSyncPage"));
-    assert!(query_str.contains("OPEN, MERGED, CLOSED"));
+    assert_eq!(body1["variables"]["states"], serde_json::json!(["OPEN", "MERGED", "CLOSED"]));
     assert_eq!(body1["variables"]["owner"], "octocat");
     assert_eq!(body1["variables"]["name"], "hello-world");
     assert_eq!(body1["variables"]["pageSize"], 100);

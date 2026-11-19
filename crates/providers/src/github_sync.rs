@@ -82,10 +82,16 @@ impl GithubAdapter {
         }
         cursor.verify(self.scope(), repository.remote_id())?;
         let (owner, name) = repository.locator().require_flat()?;
-        let request = GitHubSyncRequest::new(owner, name, cursor.end_cursor())?;
+        let prefix = crate::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX;
+        let open_only = cursor.end_cursor().is_some_and(|value| value.starts_with(prefix));
+        let remote_cursor = cursor
+            .end_cursor()
+            .map(|value| value.strip_prefix(prefix).unwrap_or(value))
+            .filter(|value| !value.is_empty());
+        let request = GitHubSyncRequest::new(owner, name, remote_cursor)?.open_only(open_only);
         let response = self.client().execute_github_sync(&request).await?;
         let (items, skipped, next) =
-            parse_sync_page(&response.value, self.scope(), repository, &cursor)?;
+            parse_sync_page(&response.value, self.scope(), repository, &cursor, open_only)?;
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
             skipped,
@@ -528,6 +534,7 @@ fn parse_sync_page(
     scope: &AccountScope,
     repository: &RepositoryIdentity,
     cursor: &PullRequestSyncCursor,
+    open_only: bool,
 ) -> Result<ParsedSyncPage> {
     let data = required(value, "data")?;
     let repository_value =
@@ -551,10 +558,15 @@ fn parse_sync_page(
         .map(|value| {
             let end_cursor =
                 value.as_str().ok_or_else(|| wire::rejected("pullRequests.pageInfo.endCursor"))?;
-            if has_next {
-                cursor.next_page(scope, repository.remote_id(), end_cursor)
+            let checkpoint = if open_only {
+                format!("{}{end_cursor}", crate::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX)
             } else {
-                PullRequestSyncCursor::next(scope, repository.remote_id(), end_cursor)
+                end_cursor.to_owned()
+            };
+            if has_next {
+                cursor.next_page(scope, repository.remote_id(), &checkpoint)
+            } else {
+                PullRequestSyncCursor::next(scope, repository.remote_id(), &checkpoint)
             }
         })
         .transpose()?;

@@ -20,7 +20,6 @@ use store::{
     PullRequestSyncState as StoreSyncState, SqlStore,
 };
 
-const SYNC_HIGH_WATER_MARGIN_SECONDS: i64 = 300;
 pub const MAX_SYNC_PAGE_COUNT: usize = MAX_SYNC_CURSOR_HISTORY;
 pub const MAX_SYNC_REVISION_RESTARTS: usize = 3;
 const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
@@ -242,8 +241,8 @@ pub trait PullRequestPageSource: Send + Sync {
         Ok(None)
     }
 
-    fn orders_by_recent_update(&self) -> bool {
-        false
+    fn open_pass_checkpoint(&self) -> Option<&'static str> {
+        None
     }
 }
 
@@ -305,6 +304,32 @@ async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
     }
 }
 
+async fn is_unchanged_history(
+    store: &SqlStore,
+    scope: &PullRequestSyncScope,
+    observations: &[PullRequestObservation],
+) -> Result<bool> {
+    if observations.iter().all(|observation| observation.state == PullRequestState::Open) {
+        return Ok(false);
+    }
+    for observation in observations {
+        let stored = store
+            .find_pull_request_by_provider_repository_and_number(
+                scope.provider_repository_id.clone(),
+                observation.number,
+            )
+            .await?;
+        let unchanged = stored.is_some_and(|record| {
+            record.provider_updated_at.is_some()
+                && record.provider_updated_at == observation.provider_updated_at
+        });
+        if !unchanged {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 async fn run_sync_attempt<S: PullRequestPageSource>(
     store: &SqlStore,
     scope: &PullRequestSyncScope,
@@ -323,10 +348,7 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
     let mut expected_revision = initial_state.revision;
     let mut current_checkpoint = initial_state.next_cursor;
     let started_from_stored_cursor = current_checkpoint.is_some();
-    let high_water = initial_state
-        .last_complete_at
-        .filter(|_| !full_refresh && source.orders_by_recent_update())
-        .map(|completed_at| completed_at.saturating_sub(SYNC_HIGH_WATER_MARGIN_SECONDS));
+    let open_pass_checkpoint = source.open_pass_checkpoint().filter(|_| !full_refresh);
     let mut page_count: usize = 0;
     let mut last_valid_timestamp = started_at;
     let mut pending_page_error = None;
@@ -417,9 +439,6 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             }
         };
 
-        let reached_high_water = high_water.is_some_and(|mark| {
-            page.items.iter().any(|item| item.updated_at.epoch_seconds() <= mark)
-        });
         let mut observations = Vec::with_capacity(page.items.len());
         for item in page.items {
             match map_observation(item) {
@@ -450,9 +469,15 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             }
         }
 
+        let open_pass_switch = match open_pass_checkpoint {
+            Some(checkpoint) if is_unchanged_history(store, scope, &observations).await? => {
+                Some(checkpoint)
+            }
+            _ => None,
+        };
         pending_page_error = pending_page_error.or(source.take_page_error()?);
         let next_checkpoint = match page.next.as_ref() {
-            Some(_) if reached_high_water => None,
+            Some(_) if open_pass_switch.is_some() => open_pass_switch.map(str::to_owned),
             Some(cursor) => match cursor.checkpoint() {
                 Some(checkpoint) => Some(checkpoint.to_owned()),
                 None => {

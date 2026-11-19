@@ -248,6 +248,7 @@ pub struct GitHubSyncRequest {
     owner: String,
     name: String,
     cursor: Option<String>,
+    open_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,7 +288,20 @@ impl GitHubSyncRequest {
             }
             None => None,
         };
-        Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor })
+        Ok(Self { owner: owner.to_owned(), name: name.to_owned(), cursor, open_only: false })
+    }
+
+    pub(crate) fn open_only(mut self, open_only: bool) -> Self {
+        self.open_only = open_only;
+        self
+    }
+
+    pub(crate) fn states(&self) -> &'static [&'static str] {
+        if self.open_only {
+            &["OPEN"]
+        } else {
+            &["OPEN", "MERGED", "CLOSED"]
+        }
     }
 
     pub(crate) fn owner(&self) -> &str {
@@ -362,6 +376,7 @@ impl GitHubGraphQlRequest {
                     "owner": request.owner(),
                     "name": request.name(),
                     "cursor": request.cursor(),
+                    "states": request.states(),
                     "pageSize": page_size,
                     "labelSize": label_size,
                     "reviewerSize": reviewer_size,
@@ -462,10 +477,10 @@ const INBOX_QUERY: &str = r#"query PullRequestInboxPage($search: String!, $curso
 }
 "#;
 
-const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String, $states: [PullRequestState!]!, $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId
-    pullRequests(first: $pageSize, states: [OPEN, MERGED, CLOSED], orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
+    pullRequests(first: $pageSize, states: $states, orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
       nodes {
         fullDatabaseId
         number

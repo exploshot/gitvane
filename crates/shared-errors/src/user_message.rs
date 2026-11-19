@@ -6,7 +6,7 @@ const WORKTREE_REMOVE_DIRTY_MESSAGE: &str =
 const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not removed";
 const SETTINGS_FILE_INVALID_MESSAGE: &str = "settings file is invalid";
 const VALIDATION_REDACTED_MESSAGE: &str = "validation rejected input, details withheld";
-const WIRE_REASON_PUNCTUATION: &str = " -_,.:";
+const WIRE_REASON_PUNCTUATION: &str = " -_,.:;\"";
 const WIRE_REASON_MAX_BYTES: usize = 200;
 
 fn is_wire_safe_reason(reason: &str) -> bool {
@@ -55,6 +55,11 @@ impl Error {
                 if audience == MessageAudience::Remote && !is_wire_safe_reason(reason) =>
             {
                 format!("{VALIDATION_REDACTED_MESSAGE} ({})", self.code())
+            }
+            Self::BranchMutationRefused { detail, .. }
+                if audience == MessageAudience::Remote && is_wire_safe_reason(detail) =>
+            {
+                format!("{} error ({}): {detail}", self.class().as_str(), self.code())
             }
             Self::TagTargetInvalid { tag_name, target_oid, .. }
                 if audience == MessageAudience::Remote =>

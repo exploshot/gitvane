@@ -2,15 +2,19 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, WeakEntity, Window,
-    div,
+    AsyncApp, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
+    Render, WeakEntity, Window, deferred, div,
 };
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::copy;
+use crate::element_ids::KEY_ESCAPE;
 use crate::messages::{MessageCentre, deliver_from_task};
-use crate::organisms::consent_dialog;
+use crate::organisms::{consent_dialog, modal_frame_sized};
 use crate::remote::RemoteRuntime;
+use crate::theme;
+
+const CONSENT_PRIORITY: usize = 2;
 
 pub enum ConsentOutcome {
     Approved(String),
@@ -23,6 +27,7 @@ pub struct ConsentDialog {
     path: String,
     request: Option<RemoteDeploymentConsentRequest>,
     deciding: bool,
+    focus: FocusHandle,
 }
 
 impl EventEmitter<ConsentOutcome> for ConsentDialog {}
@@ -50,7 +55,14 @@ impl ConsentDialog {
                     }
                 })
                 .detach();
-                return Self { remote, messages, path, request: None, deciding: false };
+                return Self {
+                    remote,
+                    messages,
+                    path,
+                    request: None,
+                    deciding: false,
+                    focus: cx.focus_handle(),
+                };
             }
         };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match preparing.await {
@@ -85,7 +97,7 @@ impl ConsentDialog {
             }
         })
         .detach();
-        Self { remote, messages, path, request: None, deciding: false }
+        Self { remote, messages, path, request: None, deciding: false, focus: cx.focus_handle() }
     }
 
     pub fn approve(&mut self, cx: &mut Context<Self>) {
@@ -150,12 +162,27 @@ impl ConsentDialog {
 }
 
 impl Render for ConsentDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().child(consent_dialog(
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+        let dialog = consent_dialog(
             self.request.as_ref(),
             self.deciding,
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.approve(cx))),
             Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.decline(cx))),
-        ))
+        );
+        deferred(
+            modal_frame_sized(dialog, theme::CONSENT_MODAL_WIDTH_PX)
+                .bg(theme::MODAL_SCRIM.rgba())
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == KEY_ESCAPE {
+                        this.decline(cx);
+                    }
+                    cx.stop_propagation();
+                })),
+        )
+        .with_priority(CONSENT_PRIORITY)
     }
 }

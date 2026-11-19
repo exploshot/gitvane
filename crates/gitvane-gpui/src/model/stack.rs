@@ -899,19 +899,32 @@ fn restore_refusal_label(reason: StackRestorePointRefusal) -> &'static str {
     }
 }
 
-fn restore_label(data: &StackPanelData, point: &StackRestorePoint) -> String {
+fn restore_name(data: &StackPanelData, point: &StackRestorePoint) -> String {
     let named = point
         .stack_id
         .as_ref()
         .and_then(|id| data.listing.stacks.iter().find(|stack| stack.id == *id));
-    let name = match (named, point.branches.first()) {
+    match (named, point.branches.first()) {
         (Some(stack), _) => stack_title(stack),
         (None, Some(first)) => {
             copy::stack_restore_removed_stack(&first.branch_name, point.branches.len() - 1)
         }
         (None, None) => copy::STACK_RESTORE_REMOVED_STACK.to_owned(),
-    };
-    copy::stack_restore_label(&name)
+    }
+}
+
+fn restore_label(data: &StackPanelData, point: &StackRestorePoint) -> String {
+    copy::stack_restore_label(&restore_name(data, point))
+}
+
+fn restore_row_label(data: &StackPanelData, point: &StackRestorePoint, now: i64) -> String {
+    let name = restore_name(data, point);
+    match point.written_at_unix_ms {
+        Some(written) => {
+            copy::stack_restore_timed_label(&relative_long(now, written / MILLIS_PER_SECOND), &name)
+        }
+        None => copy::stack_restore_label(&name),
+    }
 }
 
 fn restore_entry(
@@ -946,19 +959,17 @@ fn restore_entry(
         })
         .collect();
     StackRestoreRow {
-        label: restore_label(data, point),
+        label: restore_row_label(data, point, now),
         count: copy::stack_branch_count(point.branches.len()),
         age: Some(joined(
-            point
-                .written_at_unix_ms
-                .map(|written| relative_long(now, written / MILLIS_PER_SECOND))
-                .into_iter()
-                .chain(operation.map(|operation| {
+            operation
+                .map(|operation| {
                     copy::stack_operation_chip(
                         operation_kind_label(operation.kind),
                         operation_state_label(&operation.state),
                     )
-                }))
+                })
+                .into_iter()
                 .chain([short_oid(point.operation_id.as_str())])
                 .chain(point.branches.first().map(|branch| short_oid(&branch.target_oid)))
                 .collect(),

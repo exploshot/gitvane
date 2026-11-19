@@ -152,9 +152,7 @@ pub fn worktree_tooltip(path: &str, reason: &str) -> String {
 pub fn worktree_name_branch(name: &str, branch: &str) -> String {
     format!("{name}{DETAIL_SEPARATOR}{branch}")
 }
-pub fn worktree_row_label(name: &str, reason: &str) -> String {
-    format!("{name} ({reason})")
-}
+pub const WORKTREE_ROW_UNAVAILABLE: &str = "unavailable";
 pub fn graph_wip_count(symbol: &str, count: usize) -> String {
     format!("{symbol} {count}")
 }

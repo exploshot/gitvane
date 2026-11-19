@@ -23,7 +23,6 @@ use store::{
 pub const MAX_SYNC_PAGE_COUNT: usize = MAX_SYNC_CURSOR_HISTORY;
 pub const MAX_SYNC_REVISION_RESTARTS: usize = 3;
 const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
-const SYNC_STATE_MISSING: &str = "pull request sync state missing after supersession";
 const PR_NUMBER_OUT_OF_RANGE: &str = "pull request number must be positive and within i32 bounds";
 const PAGE_LIMIT_EXCEEDED: &str = "pull request sync exceeded maximum page limit";
 const INVALID_NEXT_CURSOR: &str = "pull request sync next cursor is missing a checkpoint";
@@ -290,19 +289,15 @@ async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
             Err(Error::Validation { .. }) if stored_cursor_rejected && !stored_cursor_discarded => {
                 stored_cursor_discarded = true;
             }
-            Err(Error::PullRequestSyncSuperseded { .. }) => {
-                return current_state(store, scope).await;
+            Err(superseded @ Error::PullRequestSyncSuperseded { .. }) => {
+                return match store.find_pull_request_sync_state(scope.clone()).await? {
+                    Some(state) => Ok(state),
+                    None => Err(superseded),
+                };
             }
             outcome => return outcome,
         }
     }
-}
-
-async fn current_state(store: &SqlStore, scope: &PullRequestSyncScope) -> Result<StoreSyncState> {
-    store
-        .find_pull_request_sync_state(scope.clone())
-        .await?
-        .ok_or_else(|| Error::Validation { reason: SYNC_STATE_MISSING.to_owned() })
 }
 
 async fn run_sync_attempt<S: PullRequestPageSource>(

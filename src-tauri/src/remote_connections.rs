@@ -2115,6 +2115,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "store_busy" => Ok(IpcErrorCode::StoreBusy),
         "store_write_conflict" => Ok(IpcErrorCode::Conflict),
         "pull_request_sync_revision_fenced" => Ok(IpcErrorCode::Conflict),
+        "pull_request_sync_superseded" => Ok(IpcErrorCode::Conflict),
         "store_network_filesystem" => Ok(IpcErrorCode::Store),
         "store_reserved_keyspace" => Ok(IpcErrorCode::Store),
         "record_not_found" => Ok(IpcErrorCode::NotFound),

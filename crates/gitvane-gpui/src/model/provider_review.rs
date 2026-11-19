@@ -436,8 +436,19 @@ impl ProviderReviewModel {
         diff_file(file).ok().map(|converted| overlapping_lines(&converted, range))
     }
 
-    pub fn unreadable_hunk_errors(&self) -> Vec<Error> {
-        self.files.iter().filter_map(|file| diff_file(file).err()).collect()
+    pub fn hunk_readability(&self) -> (HashSet<String>, Vec<Error>) {
+        let mut drawable = HashSet::new();
+        let mut errors = Vec::new();
+        for file in &self.files {
+            match diff_file(file) {
+                Ok(converted) if !converted.hunks.is_empty() => {
+                    drawable.insert(file.path.clone());
+                }
+                Ok(_) => {}
+                Err(error) => errors.push(error),
+            }
+        }
+        (drawable, errors)
     }
 
     pub fn selected_file(&self) -> Option<&ProviderChangedFile> {
@@ -446,6 +457,11 @@ impl ProviderReviewModel {
 
     pub fn file_count(&self) -> usize {
         self.files.len()
+    }
+
+    pub fn unloaded_file_total(&self) -> Option<u64> {
+        let loaded = self.files.len() as u64;
+        self.request.as_ref()?.changed_files.filter(|total| *total > loaded)
     }
 
     pub fn begin(&mut self) -> u64 {

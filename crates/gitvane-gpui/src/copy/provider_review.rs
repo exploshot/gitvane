@@ -69,8 +69,17 @@ pub fn review_kind_unknown(kind: &str) -> String {
     format!("The provider reported an unknown change kind: {kind}")
 }
 
-pub fn review_status_counts(files: usize, additions: u32, deletions: u32) -> String {
-    format!("{files} changed \u{b7} +{additions} \u{2212}{deletions}")
+pub fn review_status_counts(
+    files: usize,
+    total: Option<u64>,
+    additions: u32,
+    deletions: u32,
+) -> String {
+    let changed = match total {
+        Some(total) => format!("{files} of {total}"),
+        None => files.to_string(),
+    };
+    format!("{changed} changed \u{b7} +{additions} \u{2212}{deletions}")
 }
 
 pub fn review_author(author: &str) -> String {

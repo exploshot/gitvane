@@ -10,7 +10,7 @@ use gpui::{
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{diff_line, skeleton_line};
+use crate::atoms::diff_line;
 use crate::copy;
 use crate::element_ids::{constellation_card_id, constellation_diff_id};
 use crate::model::{
@@ -29,7 +29,6 @@ pub struct ConstellationCard<'a> {
     pub index: usize,
     pub node: &'a WalkUnit,
     pub level: DetailLevel,
-    pub detailed: bool,
     pub progress: Option<NodeProgress>,
     pub selected: bool,
     pub rect: Rect,
@@ -53,14 +52,6 @@ fn progress_bar(progress: Option<NodeProgress>) -> Div {
                 .filter(|fraction| *fraction > 0.0)
                 .map(|fraction| div().h_full().w(gpui::relative(fraction)).bg(rgb(palette.accent))),
         )
-}
-
-fn diff_skeleton() -> Div {
-    theme::PR_SKELETON_ROW_WIDTHS
-        .iter()
-        .fold(div().flex().flex_col().gap_2().pt_2(), |column, width| {
-            column.child(skeleton_line(*width))
-        })
 }
 
 fn inner_width(props: &ConstellationCard<'_>) -> f32 {
@@ -90,10 +81,7 @@ fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
         .child(SharedString::from(text))
 }
 
-fn diff_block(props: &ConstellationCard<'_>) -> Div {
-    let Some(lines) = props.lines else {
-        return diff_skeleton();
-    };
+fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
     let visible = inner_width(props);
@@ -176,7 +164,7 @@ fn meta_text(text: Div) -> Div {
 fn body(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
     let node = props.node;
-    let far = props.level == DetailLevel::Far && !props.detailed;
+    let far = props.level == DetailLevel::Far && props.lines.is_none();
     let title = div()
         .flex_none()
         .min_w_0()
@@ -216,7 +204,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .child(title)
         .child(location)
         .child(footer)
-        .children(props.detailed.then(|| diff_block(props)))
+        .children(props.lines.map(|lines| diff_block(props, lines)))
 }
 
 pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {

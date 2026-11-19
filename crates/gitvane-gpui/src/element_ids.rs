@@ -1835,6 +1835,7 @@ pub const REVIEW_SIDE_TAB_PENDING_ID: &str = "review-side-tab-pending";
 pub const REVIEW_SIDE_TAB_ANALYSIS_ID: &str = "review-side-tab-analysis";
 pub const REVIEW_ANALYSIS_EMPTY_SELECTOR: &str = "review-analysis-empty";
 pub const REVIEW_STACK_EMPTY_SELECTOR: &str = "review-stack-empty";
+pub const REVIEW_GROUPS_TOGGLE_ID: &str = "review-groups-toggle";
 const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
 const REVIEW_PENDING_EDIT_PREFIX: &str = "review-pending-edit-";

@@ -2,8 +2,10 @@ use shared_types::ReviewAnalysisManifest;
 use shared_types::stack::{Stack, StackNode};
 
 use super::provider_review::{ReviewSection, ReviewTarget};
+use crate::copy;
 
 const PERCENT_SCALE: f64 = 100.0;
+const GROUP_VISIBLE_LIMIT: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewGroupRow {
@@ -17,6 +19,7 @@ pub struct ReviewIntent {
     pub summary: String,
     pub confidence: Option<u8>,
     pub groups: Vec<ReviewGroupRow>,
+    pub all_groups: bool,
 }
 
 impl ReviewIntent {
@@ -35,7 +38,26 @@ impl ReviewIntent {
                     file_count: stack.file_count,
                 })
                 .collect(),
+            all_groups: false,
         }
+    }
+
+    pub fn visible_groups(&self) -> &[ReviewGroupRow] {
+        match self.all_groups {
+            true => &self.groups,
+            false => &self.groups[..self.groups.len().min(GROUP_VISIBLE_LIMIT)],
+        }
+    }
+
+    pub fn groups_overflow(&self) -> Option<String> {
+        (self.groups.len() > GROUP_VISIBLE_LIMIT).then(|| match self.all_groups {
+            true => copy::SHOW_FEWER.to_owned(),
+            false => copy::show_all(self.groups.len()),
+        })
+    }
+
+    pub fn toggle_groups(&mut self) {
+        self.all_groups = !self.all_groups;
     }
 }
 

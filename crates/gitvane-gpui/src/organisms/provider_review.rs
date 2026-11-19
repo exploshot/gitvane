@@ -60,6 +60,7 @@ pub enum ReviewAction {
     DeleteDraftComment(usize),
     RecoverDraft(DraftRecoveryAction),
     ShowMoreStacks,
+    ToggleGroups,
     OpenStackLayer(usize),
 }
 
@@ -82,6 +83,7 @@ pub struct ReviewWorkspace<'a> {
     pub side_width: f32,
     pub rows: &'a [ReviewRow],
     pub file_count: usize,
+    pub file_total: Option<u64>,
     pub files_empty: bool,
     pub selected: Option<usize>,
     pub mode: ReviewMode,
@@ -525,6 +527,7 @@ fn overview(props: &ReviewWorkspace<'_>, header: &ReviewHeader) -> Div {
             copy::REVIEW_SIDE_FETCHED,
             muted_text(SharedString::from(copy::review_status_counts(
                 props.file_count,
+                props.file_total,
                 props.totals.additions,
                 props.totals.deletions,
             ))),
@@ -560,6 +563,7 @@ fn centre(props: &ReviewWorkspace<'_>, diff: Div, on_action: &ReviewHandler) -> 
 fn status_counts(props: &ReviewWorkspace<'_>) -> String {
     let counts = copy::review_status_counts(
         props.file_count,
+        props.file_total,
         props.totals.additions,
         props.totals.deletions,
     );

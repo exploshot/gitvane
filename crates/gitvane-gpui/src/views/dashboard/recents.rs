@@ -104,7 +104,7 @@ impl DashboardView {
     fn render_show_all(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         (self.model.preview_truncated || self.model.preview_expanded).then(|| {
             let label = if self.model.preview_expanded {
-                copy::SHOW_FEWER_REPOSITORIES
+                copy::SHOW_FEWER
             } else {
                 copy::SHOW_ALL_REPOSITORIES
             };

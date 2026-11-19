@@ -119,6 +119,7 @@ pub struct Constellation {
     progress: Vec<NodeProgress>,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
+    drawable: HashSet<String>,
     visible_stacks: usize,
 }
 
@@ -365,7 +366,9 @@ impl Constellation {
     }
 
     pub fn detailed(&self, unit: usize, level: DetailLevel, selected: Option<usize>) -> bool {
-        level == DetailLevel::Near || selected == Some(unit) || self.hunk_open(unit)
+        let drawable =
+            self.walk.units.get(unit).is_some_and(|node| self.drawable.contains(&node.path));
+        drawable && (level == DetailLevel::Near || selected == Some(unit) || self.hunk_open(unit))
     }
 
     pub fn hunk_open(&self, unit: usize) -> bool {
@@ -674,6 +677,7 @@ pub struct ConstellationSession {
     hand_moved: bool,
     fit_pending: bool,
     streaming: bool,
+    drawable: HashSet<String>,
     scene: Option<Scene>,
 }
 
@@ -690,6 +694,7 @@ impl Default for ConstellationSession {
             hand_moved: false,
             fit_pending: false,
             streaming: false,
+            drawable: HashSet::new(),
             scene: None,
         }
     }
@@ -723,7 +728,10 @@ impl ConstellationSession {
             match &mut self.state {
                 AnalysisState::Ready(constellation) => grew |= constellation.append(page),
                 AnalysisState::Loading => {
-                    if let Some(constellation) = Constellation::build(std::slice::from_ref(page)) {
+                    if let Some(mut constellation) =
+                        Constellation::build(std::slice::from_ref(page))
+                    {
+                        constellation.drawable = self.drawable.clone();
                         self.state = AnalysisState::Ready(Box::new(constellation));
                         self.selected = None;
                         self.opened = None;
@@ -737,6 +745,19 @@ impl ConstellationSession {
             }
         }
         if grew && self.scene.is_some() {
+            self.rebuild();
+            self.clamp();
+        }
+    }
+
+    pub fn set_drawable(&mut self, drawable: HashSet<String>) {
+        if let AnalysisState::Ready(constellation) = &mut self.state {
+            constellation.drawable = drawable.clone();
+        }
+        self.drawable = drawable;
+        if !self.hand_moved && self.selected.is_none() && self.opened.is_none() {
+            self.fit_pending = true;
+        } else if self.scene.is_some() {
             self.rebuild();
             self.clamp();
         }

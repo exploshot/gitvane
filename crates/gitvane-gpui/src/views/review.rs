@@ -131,10 +131,12 @@ impl ReviewView {
         self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
     }
 
-    fn report_unreadable_hunks(&self, cx: &mut Context<Self>) {
-        for error in self.model.unreadable_hunk_errors() {
+    fn absorb_files(&mut self, cx: &mut Context<Self>) {
+        let (drawable, errors) = self.model.hunk_readability();
+        for error in errors {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
+        self.constellation.set_drawable(drawable);
     }
 
     fn report_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
@@ -169,7 +171,7 @@ impl ReviewView {
                                 .collect();
                             match view.model.apply(generation, detail) {
                                 Ok(true) => {
-                                    view.report_unreadable_hunks(cx);
+                                    view.absorb_files(cx);
                                     view.reconcile_constellation_head(cx);
                                     view.load_remaining_files(generation, cx);
                                     view.load_review_marks(cx);
@@ -366,7 +368,7 @@ impl ReviewView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome.and_then(|files| view.model.append_files(generation, files)) {
-                        Ok(true) => view.report_unreadable_hunks(cx),
+                        Ok(true) => view.absorb_files(cx),
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                     }
@@ -962,6 +964,11 @@ impl ReviewView {
             ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
             ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
             ReviewAction::ShowMoreStacks => self.constellation.show_more_stacks(),
+            ReviewAction::ToggleGroups => {
+                if let Some(analysis) = self.analysis.as_mut() {
+                    analysis.toggle_groups();
+                }
+            }
             ReviewAction::OpenStackLayer(index) => {
                 if let Some(target) = self.stack.sibling(index, self.model.target()) {
                     cx.emit(ReviewEvent::OpenReview(target));
@@ -1139,6 +1146,7 @@ impl Render for ReviewView {
                 totals: self.model.line_totals(),
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),
+                file_total: self.model.unloaded_file_total(),
                 files_empty: self.model.files_empty(),
                 selected: self.model.selected(),
                 mode: self.mode,

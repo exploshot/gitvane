@@ -3,23 +3,23 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     BadgeTone, ButtonKind, IconName, action_click, badge, button, count_badge, icon_badge,
-    meta_text, pressable, section_title,
+    meta_text, pressable, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_PENDING_EMPTY_SELECTOR,
-    REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR, REVIEW_SIDE_TAB_ANALYSIS_ID,
-    REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID, REVIEW_SIDE_TAB_PENDING_ID,
-    REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR, REVIEW_THREADS_EMPTY_SELECTOR,
-    review_check_id, review_pending_delete_id, review_pending_edit_id, review_pending_recovery_id,
-    review_stack_layer_id, review_thread_id,
+    REVIEW_ANALYSIS_EMPTY_SELECTOR, REVIEW_CHECKS_EMPTY_SELECTOR, REVIEW_GROUPS_TOGGLE_ID,
+    REVIEW_PENDING_EMPTY_SELECTOR, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
+    REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
+    REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_STACK_EMPTY_SELECTOR,
+    REVIEW_THREADS_EMPTY_SELECTOR, review_check_id, review_pending_delete_id,
+    review_pending_edit_id, review_pending_recovery_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, DraftPhase, DraftRecovery, DraftRecoveryAction, OwnershipRows, PendingControls,
     PendingRow, ReviewCheck, ReviewCheckState, ReviewIntent, ReviewSideTab, ReviewStackLayer,
     ReviewStackNav, ReviewThread, ReviewThreadState,
 };
-use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state, ownership_panel};
+use crate::molecules::{CentreTabView, centre_bar, centre_tab, empty_state, ownership_section};
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
 use crate::theme;
 
@@ -277,14 +277,14 @@ fn intent_section(intent: &ReviewIntent) -> Div {
         .children(intent.confidence.map(|percent| meta_text(copy::review_confidence(percent))))
 }
 
-fn groups_section(intent: &ReviewIntent) -> Option<Div> {
+fn groups_section(intent: &ReviewIntent, on_action: &ReviewHandler) -> Option<Div> {
     (!intent.groups.is_empty()).then(|| {
         div()
             .flex()
             .flex_col()
             .gap_1()
             .child(group_header(copy::REVIEW_ANALYSIS_GROUPS, intent.groups.len()))
-            .children(intent.groups.iter().map(|group| {
+            .children(intent.visible_groups().iter().map(|group| {
                 div()
                     .flex()
                     .items_center()
@@ -298,6 +298,14 @@ fn groups_section(intent: &ReviewIntent) -> Option<Div> {
                             .child(SharedString::from(group.title.clone())),
                     )
                     .child(meta_text(copy::changed_files(group.file_count as usize)))
+            }))
+            .children(intent.groups_overflow().map(|label| {
+                text_action(
+                    REVIEW_GROUPS_TOGGLE_ID,
+                    label,
+                    true,
+                    action_click(on_action, ReviewAction::ToggleGroups),
+                )
             }))
     })
 }
@@ -355,7 +363,9 @@ fn stack_section(stack: &ReviewStackNav, on_action: &ReviewHandler) -> Option<Di
 fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
     let body = div().flex().flex_col().gap_3().p_3();
     let body = match (props.analysis, props.analysis_state) {
-        (Some(intent), _) => body.child(intent_section(intent)).children(groups_section(intent)),
+        (Some(intent), _) => {
+            body.child(intent_section(intent)).children(groups_section(intent, on_action))
+        }
         (None, AnalysisState::Idle | AnalysisState::Loading | AnalysisState::Ready(_)) => {
             body.child(super::provider_review::skeleton_column(theme::REVIEW_SKELETON_SIDE_LINES))
         }
@@ -366,7 +376,8 @@ fn analysis_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
         )),
         (None, AnalysisState::Failed | AnalysisState::Unlinked) => body,
     };
-    body.children(stack_section(props.stack, on_action)).children(ownership_panel(props.ownership))
+    body.children(stack_section(props.stack, on_action))
+        .children(ownership_section(props.ownership))
 }
 
 fn pending_card(index: usize, row: &PendingRow, enabled: bool, on_action: &ReviewHandler) -> Div {

@@ -1,5 +1,5 @@
 pub const SHOW_ALL_REPOSITORIES: &str = "Show all repositories";
-pub const SHOW_FEWER_REPOSITORIES: &str = "Show fewer";
+pub const SHOW_FEWER: &str = "Show fewer";
 pub const RECENT_TITLE: &str = "Recent repositories";
 pub const RECENT_EMPTY: &str = "No recent repositories";
 pub const RECENT_EMPTY_DETAIL: &str = "Open a local repository to get started.";
@@ -87,4 +87,8 @@ pub fn filter_pill(label: &str, count: usize) -> String {
 
 pub fn checked_at(time: &str) -> String {
     format!("Checked {time}")
+}
+
+pub fn show_all(count: usize) -> String {
+    format!("Show all ({count})")
 }

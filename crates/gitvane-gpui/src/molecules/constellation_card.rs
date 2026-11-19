@@ -10,7 +10,7 @@ use gpui::{
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::{IconName, diff_line, hover_wash, icon, pressable, toggle};
+use crate::atoms::{IconName, diff_line, hover_wash, icon, pressable};
 use crate::copy;
 use crate::element_ids::{
     constellation_card_id, constellation_diff_id, constellation_line_id, constellation_reviewed_id,
@@ -18,6 +18,7 @@ use crate::element_ids::{
 use crate::model::{
     DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, syntax_language,
 };
+use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
 
 pub type DiffScrolls = Rc<RefCell<HashMap<usize, ScrollHandle>>>;
@@ -31,6 +32,7 @@ pub struct CardFold {
 pub struct CardReview {
     pub progress: Option<NodeProgress>,
     pub notes: usize,
+    pub saving: bool,
 }
 
 pub type LineComment = Rc<dyn Fn(usize, &mut App)>;
@@ -130,7 +132,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             Some(comment) => {
                 let comment = Rc::clone(comment);
                 hover_wash(pressable(
-                    row,
+                    row.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
                     constellation_line_id(props.index, position),
                     true,
                     move |_, _, cx| comment(position, cx),
@@ -199,30 +201,20 @@ fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
     props.lines?;
     let action = Rc::clone(&props.actions.toggle_reviewed);
     Some(
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(theme::CANVAS_CARD_GAP_PX))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(meta_text(div()).child(copy::REVIEW_MARK_LABEL))
-            .child(toggle(
-                constellation_reviewed_id(props.index),
-                reviewed(props),
-                true,
-                move |_, _, cx| action(cx),
-            )),
+        review_mark_toggle(
+            constellation_reviewed_id(props.index),
+            reviewed(props),
+            !props.review.saving,
+            None,
+            move |_, _, cx| action(cx),
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
     )
 }
 
 fn notes_mark(notes: usize) -> Option<Div> {
     (notes > 0).then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::CANVAS_CARD_GAP_PX))
-            .child(icon(IconName::MessageSquare, theme::palette().text_muted))
-            .child(SharedString::from(notes.to_string()))
+        icon_label(icon(IconName::MessageSquare, theme::palette().text_muted), notes.to_string())
     })
 }
 

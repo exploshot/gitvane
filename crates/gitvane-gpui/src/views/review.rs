@@ -79,6 +79,7 @@ pub struct ReviewView {
     analysis: Option<ReviewIntent>,
     stack: ReviewStackNav,
     ownership: OwnershipGapsModel,
+    saving_marks: bool,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -119,6 +120,7 @@ impl ReviewView {
             analysis: None,
             stack: ReviewStackNav::default(),
             ownership: OwnershipGapsModel::default(),
+            saving_marks: false,
         };
         view.load(cx);
         view.load_constellation(cx);
@@ -277,8 +279,10 @@ impl ReviewView {
                 .model
                 .marks_available()
                 .then(|| self.model.marks().progress(&unit.nodes)),
-            notes: self.drafts.count_on(&unit.path, unit.lines)
-                + self.model.threads_on(&unit.path, unit.lines),
+            notes: unit.lines.map_or(0, |range| {
+                self.drafts.count_on(&unit.path, range) + self.model.threads_on(&unit.path, range)
+            }),
+            saving: self.saving_marks,
         }
     }
 
@@ -643,7 +647,7 @@ impl ReviewView {
 
     fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
         if let Some((scope, changes)) = self.model.selected_mark_request() {
-            self.save_marks(scope, changes, cx);
+            self.save_marks(scope, changes, None, cx);
         }
     }
 
@@ -669,18 +673,21 @@ impl ReviewView {
                 .collect()
         };
         let changes = marks.card_changes(&node.nodes, &file_sections);
-        if marking && self.constellation.selected() == Some(unit) {
-            self.constellation.step(1);
-        }
-        self.save_marks(scope, changes, cx);
+        let advance = (marking && self.constellation.selected() == Some(unit)).then_some(unit);
+        self.save_marks(scope, changes, advance, cx);
     }
 
     fn save_marks(
         &mut self,
         scope: ReviewAnalysisScope,
         changes: Vec<MarkChange>,
+        advance: Option<usize>,
         cx: &mut Context<Self>,
     ) {
+        if self.saving_marks {
+            return;
+        }
+        self.saving_marks = true;
         let generation = self.model.generation();
         let saving =
             self.runtime.set_review_marks(self.model.target().workspace_review(), scope, changes);
@@ -690,10 +697,14 @@ impl ReviewView {
             let outcome = track(&jobs, &messages, copy::JOB_SAVING_REVIEW_MARK, saving, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    view.saving_marks = false;
                     if view.model.admits(generation) {
                         match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
-                            Ok(()) => {}
-                            Err(error) => view.report(copy::REVIEW_MARK_FAILED, &error, cx),
+                            Ok(()) => view.advance_after_mark(advance),
+                            Err(error) => {
+                                view.report(copy::REVIEW_MARK_FAILED, &error, cx);
+                                view.load_review_marks(cx);
+                            }
                         }
                     }
                     cx.notify();
@@ -701,6 +712,12 @@ impl ReviewView {
             }
         })
         .detach();
+    }
+
+    fn advance_after_mark(&mut self, advance: Option<usize>) {
+        if advance.is_some() && advance == self.constellation.selected() {
+            self.constellation.step(1);
+        }
     }
 
     fn current_head(&self) -> Option<String> {
@@ -1314,6 +1331,7 @@ impl Render for ReviewView {
                 tree_scroll: &self.tree_scroll,
                 marks_available: self.model.marks_available(),
                 selected_reviewed: self.model.selected_reviewed(),
+                marks_saving: self.saving_marks,
                 reviewed_count: self.model.reviewed_count(),
                 notice: self.model.file_notice(),
                 diff_focused: self.diff_focused,

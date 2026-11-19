@@ -80,7 +80,6 @@ impl ReviewMarks {
                     changes.push((file_node(file_id), true));
                 }
             } else if self.file_marked(file_id) {
-                changes.push((file_node(file_id), false));
                 changes.extend(
                     siblings
                         .into_iter()
@@ -89,6 +88,7 @@ impl ReviewMarks {
                         })
                         .map(|sibling| (sibling, true)),
                 );
+                changes.push((file_node(file_id), false));
             }
         }
         changes

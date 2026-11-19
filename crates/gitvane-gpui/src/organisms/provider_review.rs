@@ -7,9 +7,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, IconSize, TooltipExt, action_click, back_action, badge,
-    control_button, count_badge, heading, icon, markdown_text, muted_text, scrolled_rows,
-    section_title, skeleton_line, text_action, toggle, virtual_list,
+    ActionHandler, BadgeTone, IconName, IconSize, action_click, back_action, badge, control_button,
+    count_badge, heading, icon, markdown_text, muted_text, scrolled_rows, section_title,
+    skeleton_line, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -28,7 +28,7 @@ use crate::model::{
 };
 use crate::molecules::{
     DropdownAlign, VerdictControl, changed_file_row, directory_row, dropdown_host, empty_state,
-    menu_row, mode_pill,
+    menu_row, mode_pill, review_mark_toggle,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
@@ -94,6 +94,7 @@ pub struct ReviewWorkspace<'a> {
     pub tree_scroll: &'a ScrollHandle,
     pub marks_available: bool,
     pub selected_reviewed: Option<bool>,
+    pub marks_saving: bool,
     pub reviewed_count: usize,
     pub notice: Option<&'static str>,
     pub diff_focused: bool,
@@ -441,7 +442,7 @@ fn reviewed_check(reviewed: bool) -> Div {
 
 fn reviewed_bar(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Option<Div> {
     props.selected?;
-    let (enabled, on) = match props.selected_reviewed {
+    let (available, on) = match props.selected_reviewed {
         Some(reviewed) => (true, reviewed),
         None => (false, false),
     };
@@ -454,16 +455,13 @@ fn reviewed_bar(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Optio
         .gap_2()
         .px(px(theme::PANEL_PADDING_X_PX))
         .h(px(theme::ROW_H_PX))
-        .child(muted_text(copy::REVIEW_MARK_LABEL))
-        .child(
-            toggle(
-                REVIEW_MARK_TOGGLE_ID,
-                on,
-                enabled,
-                action_click(on_action, ReviewAction::ToggleReviewed),
-            )
-            .when(!enabled, |toggle| toggle.hint(copy::REVIEW_MARK_UNAVAILABLE)),
-        );
+        .child(review_mark_toggle(
+            REVIEW_MARK_TOGGLE_ID,
+            on,
+            available && !props.marks_saving,
+            (!available).then_some(copy::REVIEW_MARK_UNAVAILABLE),
+            action_click(on_action, ReviewAction::ToggleReviewed),
+        ));
     Some(bar)
 }
 

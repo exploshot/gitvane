@@ -1,4 +1,5 @@
 use shared_errors::Result;
+use shared_types::DiffSide;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
 use shared_types::review_draft_ipc::{
     AnchorStateDto, ReviewDraftDto, ReviewDraftStateDto, ReviewDraftVerdictDto,
@@ -206,11 +207,12 @@ impl ReviewDrafts {
         self.draft.as_ref().map_or(0, |draft| draft.comments.len())
     }
 
-    pub fn count_on(&self, path: &str, range: Option<(u32, u32)>) -> usize {
+    pub fn count_on(&self, path: &str, range: (u32, u32)) -> usize {
         self.draft
             .iter()
             .flat_map(|draft| draft.comments.iter())
-            .filter(|comment| comment.path == path && line_in(range, i64::from(comment.line_end)))
+            .filter(|comment| comment.path == path && comment.side == DiffSide::New)
+            .filter(|comment| line_in(range, i64::from(comment.line_end)))
             .count()
     }
 
@@ -454,6 +456,6 @@ impl ReviewDrafts {
     }
 }
 
-pub fn line_in(range: Option<(u32, u32)>, line: i64) -> bool {
-    range.is_none_or(|(start, end)| (i64::from(start)..=i64::from(end)).contains(&line))
+pub fn line_in((start, end): (u32, u32), line: i64) -> bool {
+    (i64::from(start)..=i64::from(end)).contains(&line)
 }

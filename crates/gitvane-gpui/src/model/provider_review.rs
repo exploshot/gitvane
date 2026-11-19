@@ -267,14 +267,14 @@ impl ProviderReviewModel {
         &self.threads
     }
 
-    pub fn threads_on(&self, path: &str, range: Option<(u32, u32)>) -> usize {
+    pub fn threads_on(&self, path: &str, range: (u32, u32)) -> usize {
         self.threads
             .iter()
             .filter(|thread| thread.path.as_deref() == Some(path))
             .filter(|thread| {
-                thread.line.map_or(range.is_none(), |line| {
-                    i64::try_from(line).is_ok_and(|line| line_in(range, line))
-                })
+                thread
+                    .line
+                    .is_some_and(|line| i64::try_from(line).is_ok_and(|line| line_in(range, line)))
             })
             .count()
     }

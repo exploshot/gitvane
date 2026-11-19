@@ -131,7 +131,6 @@ pub fn relative_elapsed(amount: i64, suffix: &str) -> String {
 }
 pub const GRAPH_WIP_LABEL: &str = "WIP";
 pub const GRAPH_WIP_CURRENT: &str = "Current workspace";
-pub const GRAPH_WIP_UNAVAILABLE: &str = "Unavailable";
 pub const GRAPH_WIP_CONFLICTED: &str = "!";
 pub const GRAPH_WIP_MODIFIED: &str = "M";
 pub const GRAPH_WIP_ADDED: &str = "+";
@@ -152,9 +151,7 @@ pub fn worktree_tooltip(path: &str, reason: &str) -> String {
 pub fn worktree_name_branch(name: &str, branch: &str) -> String {
     format!("{name}{DETAIL_SEPARATOR}{branch}")
 }
-pub fn worktree_row_label(name: &str, reason: &str) -> String {
-    format!("{name} ({reason})")
-}
+pub const WORKTREE_ROW_UNAVAILABLE: &str = "Unavailable";
 pub fn graph_wip_count(symbol: &str, count: usize) -> String {
     format!("{symbol} {count}")
 }

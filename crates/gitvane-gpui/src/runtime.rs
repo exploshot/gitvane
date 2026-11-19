@@ -77,8 +77,8 @@ use shared_types::{
     LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewNodeId,
-    ReviewRepositoryProgress, SubmoduleInspection, SyncAdvisoryCorpusRequest, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
+    ReviewRepositoryProgress, StackListing, SubmoduleInspection, SyncAdvisoryCorpusRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
     AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
@@ -98,6 +98,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, reveal_window, unreachable_commits,
@@ -117,9 +118,9 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::retry_superseded;
 use crate::model::{
-    FileInspection, InspectionMode, InspectionRequest, Listing, LocalPullRequestDraft, PageRequest,
-    PreviewTarget, ProviderReference, PullRequestCheckoutTarget, RepositoryData,
-    ReviewMarksSnapshot, StackOutcome, StackPlan,
+    FileInspection, FlowDecision, InspectionMode, InspectionRequest, Listing,
+    LocalPullRequestDraft, PageRequest, PreviewTarget, ProviderReference,
+    PullRequestCheckoutTarget, RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
@@ -713,6 +714,33 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn decide_flow(
+        &self,
+        id: String,
+        revision: u64,
+        decision: FlowDecision,
+    ) -> RuntimeFuture<FlowExecution> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let services = resolve_run_services(&cell, &session)?;
+            let guest = flow_start::installed_check_guest()?;
+            let runner = flow_start::live_flow_runner(
+                services,
+                session.store(),
+                guest,
+                session.repository_scope(),
+            );
+            let service = FlowService::new(session.store(), runner);
+            match decision {
+                FlowDecision::Approve => service.approve_remote(id, revision).await,
+                FlowDecision::Reject => service.reject_remote(id, revision).await,
+                FlowDecision::Resume => service.resume_remote(id, revision).await,
+                FlowDecision::Stop => service.stop_remote(id, revision).await,
+            }
+        })
+    }
+
     pub fn start_multiplan_build(
         &self,
         multiplan_id: String,
@@ -797,25 +825,21 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn provider_issues(
+    pub fn provider_issue_page(
         &self,
-        path: PathBuf,
+        repository: ProviderRepository,
         cursor: Option<String>,
-    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderIssuePage)>> {
+    ) -> RuntimeFuture<ProviderIssuePage> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let Some(repository) = resolve_linked_repository(&environment, path).await? else {
-                return Ok(None);
-            };
-            let page = list_provider_issues_impl(
+            list_provider_issues_impl(
                 environment.provider().as_ref(),
-                repository.clone(),
+                repository,
                 cursor,
                 ProviderIssueState::Open,
             )
-            .await?;
-            Ok(Some((repository, page)))
+            .await
         })
     }
 
@@ -922,7 +946,7 @@ impl RepositoryRuntime {
         review: WorkspaceReview,
         progress: watch::Sender<Option<ReviewRepositoryProgress>>,
         pages: mpsc::UnboundedSender<ReviewAnalysisPage>,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<ReviewAnalysisManifest> {
         let providers = self.providers();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -932,10 +956,9 @@ impl RepositoryRuntime {
             if let Some((scope, manifest)) =
                 complete_review_analysis(&review, store, provider).await?
             {
-                return each_stored_page(store, &scope, &manifest, |page| {
-                    forward_page(&pages, page)
-                })
-                .await;
+                each_stored_page(store, &scope, &manifest, |page| forward_page(&pages, page))
+                    .await?;
+                return Ok(manifest);
             }
             let sink: ReviewProgressSink = Arc::new(move |update| {
                 progress.send_replace(Some(update));
@@ -960,11 +983,13 @@ impl RepositoryRuntime {
                 None,
             )
             .await?;
-            if forwarded.load(Ordering::SeqCst) >= manifest.stack_ids.len() {
-                return Ok(());
+            if forwarded.load(Ordering::SeqCst) < manifest.stack_ids.len() {
+                each_stored_page(store, &manifest.scope, &manifest, |page| {
+                    forward_page(&pages, page)
+                })
+                .await?;
             }
-            each_stored_page(store, &manifest.scope, &manifest, |page| forward_page(&pages, page))
-                .await
+            Ok(manifest)
         })
     }
 
@@ -1531,6 +1556,11 @@ impl RepositoryRuntime {
             &self.handle,
             async move { stack_panel::read_stack_panel(&session, path, wanted).await },
         )
+    }
+
+    pub fn read_stack_listing(&self, path: PathBuf) -> RuntimeFuture<StackListing> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::read_stack_listing(&session, path).await })
     }
 
     pub fn read_stack_imports(&self, path: PathBuf) -> RuntimeFuture<StackImportReadout> {

@@ -23,7 +23,7 @@ pub fn empty_state(
 pub fn centred_empty_state(
     name: IconName,
     title: &'static str,
-    detail: &'static str,
+    detail: impl Into<SharedString>,
     selector: &'static str,
 ) -> Div {
     div()
@@ -63,5 +63,5 @@ pub fn icon_empty_state(name: IconName, line: &'static str, selector: &'static s
         .text_size(px(theme::MESSAGE_EMPTY_TEXT_PX))
         .text_color(rgb(palette.text_secondary))
         .child(icon_sized(name, IconSize::Row, palette.text_muted))
-        .child(div().child(SharedString::from(line)))
+        .child(div().flex_1().min_w_0().child(SharedString::from(line)))
 }

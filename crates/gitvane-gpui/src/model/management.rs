@@ -1786,7 +1786,7 @@ fn worktree_row(
         current.then(|| copy::WORKTREE_CURRENT.to_owned()),
         worktree.locked.then(|| copy::WORKTREE_LOCKED.to_owned()),
         worktree.prunable.then(|| copy::WORKTREE_PRUNABLE.to_owned()),
-        worktree.unavailable_reason.map(|reason| worktree_unavailable_line(reason).to_owned()),
+        worktree.unavailable_reason.map(|_| copy::WORKTREE_ROW_UNAVAILABLE.to_owned()),
         lease.map(|lease| copy::lease_detail(&lease.owner, &lease.task_id)),
         lease_failed.then(|| copy::LEASE_UNCONFIRMED.to_owned()),
     ];

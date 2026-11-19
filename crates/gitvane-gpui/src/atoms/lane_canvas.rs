@@ -8,11 +8,10 @@ use gpui::{
 use workspace_runtime::graph_rows::{RailSegment, RailStyle, RowRail};
 
 use crate::model::{
-    Dimming, GraphHover, NodeShape, Vertex, edge_spans, lane_color, lane_x, node_shape,
+    Dimming, GraphHover, HALF, NodeShape, Vertex, edge_spans, lane_color, lane_x, node_shape,
 };
 use crate::theme;
 
-const HALF: f32 = 0.5;
 const DIAMETER_PER_RADIUS: f32 = 2.0;
 const SOLID_FILL: (f32, f32) = (0.0, 1.0);
 

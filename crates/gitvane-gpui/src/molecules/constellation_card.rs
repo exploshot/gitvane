@@ -1,7 +1,12 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, MouseButton, SharedString, div, px, rgb};
+use gpui::{
+    App, Div, Hsla, MouseButton, ScrollHandle, SharedString, div, linear_color_stop,
+    linear_gradient, px, rgb,
+};
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
@@ -12,6 +17,8 @@ use crate::model::{
     DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, syntax_language,
 };
 use crate::theme;
+
+pub type DiffScrolls = Rc<RefCell<HashMap<usize, ScrollHandle>>>;
 
 pub struct CardFold {
     pub view: FoldView,
@@ -29,6 +36,7 @@ pub struct ConstellationCard<'a> {
     pub fold: Option<CardFold>,
     pub lines: Option<&'a [DiffLine]>,
     pub hunk_open: bool,
+    pub scroll: ScrollHandle,
     pub on_toggle_hunk: Rc<dyn Fn(&mut App)>,
 }
 
@@ -56,7 +64,7 @@ fn diff_skeleton() -> Div {
 }
 
 fn inner_width(props: &ConstellationCard<'_>) -> f32 {
-    props.rect.width - theme::CANVAS_CARD_PADDING_PX * 2.0
+    props.rect.width - (theme::CANVAS_CARD_PADDING_PX + theme::CANVAS_CARD_BORDER_PX) * 2.0
 }
 
 fn line_width(line: &DiffLine) -> f32 {
@@ -88,7 +96,20 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
     };
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
-    let width = lines.iter().take(shown).map(line_width).fold(inner_width(props), f32::max);
+    let visible = inner_width(props);
+    let width = lines.iter().take(shown).map(line_width).fold(visible, f32::max);
+    let surface = rgb(theme::palette().surface);
+    let offset = props.scroll.offset().x;
+    let at_end = offset <= px(visible - width);
+    let fade = (width > visible && !at_end).then(|| {
+        div().absolute().top_0().right_0().h_full().w(px(theme::CANVAS_DIFF_FADE_PX)).bg(
+            linear_gradient(
+                theme::CANVAS_DIFF_FADE_ANGLE_DEG,
+                linear_color_stop(Hsla::from(surface).opacity(0.0), 0.0),
+                linear_color_stop(surface, 1.0),
+            ),
+        )
+    });
     let rows = lines.iter().take(shown).map(|line| {
         div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
             &[line.new_lineno.or(line.old_lineno)],
@@ -114,12 +135,20 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
         .flex_none()
         .child(
             div()
-                .id(constellation_diff_id(props.index))
+                .relative()
                 .flex_none()
-                .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
-                .overflow_x_scroll()
-                .bg(rgb(theme::palette().surface))
-                .child(div().flex().flex_col().w(px(width)).children(rows)),
+                .child(
+                    div()
+                        .id(constellation_diff_id(props.index))
+                        .w(px(visible))
+                        .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
+                        .overflow_x_scroll()
+                        .track_scroll(&props.scroll)
+                        .restrict_scroll_to_axis()
+                        .bg(surface)
+                        .child(div().flex().flex_col().w(px(width)).children(rows)),
+                )
+                .children(fade),
         )
         .children(control)
 }
@@ -204,7 +233,7 @@ pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
         .flex_col()
         .overflow_hidden()
         .rounded(px(theme::CANVAS_CARD_RADIUS_PX))
-        .border_1()
+        .border(px(theme::CANVAS_CARD_BORDER_PX))
         .border_color(rgb(if props.selected { palette.accent } else { palette.border }))
         .bg(rgb(palette.surface_raised))
         .child(

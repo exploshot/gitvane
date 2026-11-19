@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, relative, rgb};
 
 use super::dashboard_panel::{PanelHeader, PanelState, dashboard_panel};
-use crate::atoms::skeleton_line;
+use crate::atoms::{muted_text, skeleton_line};
 use crate::model::{StatTile, StatTone};
 use crate::theme;
 
@@ -33,20 +33,39 @@ fn sparkline(values: &[f32], color: u32) -> Div {
         }))
 }
 
+fn stat_value(value: impl Into<SharedString>, color: u32) -> Div {
+    div()
+        .text_size(px(theme::INSIGHTS_STAT_VALUE_PX))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(color))
+        .child(value.into())
+}
+
 pub fn stat_tile(tile: &StatTile) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            div()
-                .text_size(px(theme::INSIGHTS_STAT_VALUE_PX))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::palette().text))
-                .child(SharedString::from(tile.value.clone())),
-        )
+        .child(stat_value(tile.value.clone(), theme::palette().text))
         .child(sparkline(&tile.spark, tone_color(tile.tone)))
         .into_any_element()
+}
+
+pub fn stat_card(label: &'static str, value: impl Into<SharedString>, color: u32) -> Div {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(theme::AGENT_METRIC_TILE_MIN_PX))
+        .gap_1()
+        .p_3()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.surface))
+        .child(stat_value(value, color))
+        .child(muted_text(label))
 }
 
 fn stat_tile_skeleton() -> AnyElement {

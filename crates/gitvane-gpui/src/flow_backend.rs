@@ -7,7 +7,7 @@ use store::SqlStore;
 use tokio::runtime::Handle;
 use workspace_runtime::{flow_library, flow_service};
 
-use crate::model::FlowListing;
+use crate::model::{FlowDecision, FlowListing};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 #[derive(Clone)]
@@ -40,6 +40,20 @@ impl FlowBackend {
     ) -> RuntimeFuture<FlowExecution> {
         match &self.engine {
             Some(engine) => engine.start_flow(flow_id, version, package),
+            None => run_on(&self.handle, async {
+                Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+            }),
+        }
+    }
+
+    pub fn decide(
+        &self,
+        id: String,
+        revision: u64,
+        decision: FlowDecision,
+    ) -> RuntimeFuture<FlowExecution> {
+        match &self.engine {
+            Some(engine) => engine.decide_flow(id, revision, decision),
             None => run_on(&self.handle, async {
                 Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
             }),

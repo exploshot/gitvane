@@ -3,17 +3,31 @@ use std::borrow::Cow;
 use shared_types::flow::{FlowDefinition, FlowNode, FlowPosition};
 use workspace_runtime::flows;
 
-use super::edge_router::route_edges;
+use super::edge_router::{arrow_bounds, route_edges};
 use super::flow_edits::moved_position;
 use super::node_canvas::{
-    CanvasInteraction, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene, SceneEdge, Viewport, hit_test,
-    step_target,
+    CanvasInteraction, HALF, MINIMAP_FIT_RESERVE_PX, Point2, Rect, Scene, SceneEdge, Viewport,
+    hit_test, step_target,
 };
 use crate::copy;
 use crate::theme;
 
 fn slot_of(definition: &FlowDefinition, id: &str) -> Option<usize> {
     definition.nodes.iter().position(|node| node.id == id)
+}
+
+fn wired_edges(definition: &FlowDefinition) -> Vec<(usize, usize, &str)> {
+    definition
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            Some((
+                slot_of(definition, &edge.from)?,
+                slot_of(definition, &edge.to)?,
+                edge.outcome.as_str(),
+            ))
+        })
+        .collect()
 }
 
 fn has_meta(node: &FlowNode) -> bool {
@@ -42,26 +56,17 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
             )
         })
         .collect();
-    let wired: Vec<(usize, usize, Option<&'static str>)> = definition
-        .edges
-        .iter()
-        .filter_map(|edge| {
-            Some((
-                slot_of(definition, &edge.from)?,
-                slot_of(definition, &edge.to)?,
-                copy::flow_outcome_text(&edge.outcome),
-            ))
-        })
-        .collect();
+    let wired = wired_edges(definition);
     let ends: Vec<(usize, usize)> = wired.iter().map(|(from, to, _)| (*from, *to)).collect();
     let edges = wired
         .into_iter()
-        .map(|(from, to, label)| SceneEdge {
+        .map(|(from, to, outcome)| SceneEdge {
             from,
             to,
             dash: None,
-            label: label.map(str::to_owned),
-            trunk: false,
+            label: copy::flow_outcome_text(outcome).map(str::to_owned),
+            pinned: None,
+            lit: false,
         })
         .collect();
     Scene::new(ids, nodes.clone(), edges, Vec::new()).with_routes(route_edges(&nodes, &ends))
@@ -70,45 +75,103 @@ pub fn flow_scene(definition: &FlowDefinition) -> Scene {
 pub struct FlowPort {
     pub slot: usize,
     pub outcome: &'static str,
-    pub label: String,
-    pub anchor: Point2,
+    pub label: Option<String>,
+    pub rect: Rect,
+    pub start: Point2,
 }
 
-pub fn flow_ports(definition: &FlowDefinition, scene: &Scene) -> Vec<FlowPort> {
-    definition
-        .nodes
+fn handle(at: Point2) -> Rect {
+    let half = theme::FLOW_PORT_HANDLE_PX * HALF;
+    Rect::new(at.0 - half, at.1 - half, theme::FLOW_PORT_HANDLE_PX, theme::FLOW_PORT_HANDLE_PX)
+}
+
+pub fn flow_ports(
+    definition: &FlowDefinition,
+    scene: &Scene,
+    viewport: &Viewport,
+) -> Vec<FlowPort> {
+    let wired = wired_edges(definition);
+    let routes: Vec<Option<Vec<Point2>>> = (0..wired.len())
+        .map(|edge| {
+            Some(scene.route(edge)?.iter().map(|point| viewport.to_screen(*point)).collect())
+        })
+        .collect();
+    let ends: Vec<(usize, usize, &str, &[Point2])> = wired
         .iter()
-        .enumerate()
-        .filter_map(|(slot, node)| Some((slot, node, *scene.nodes.get(slot)?)))
-        .flat_map(|(slot, node, rect)| {
-            let outcomes = flows::outcomes(node.kind);
-            outcomes.iter().enumerate().map(move |(index, outcome)| FlowPort {
+        .zip(&routes)
+        .filter_map(|((from, to, outcome), route)| Some((*from, *to, *outcome, route.as_deref()?)))
+        .collect();
+    let pitch = theme::FLOW_PORT_HEIGHT_PX + theme::CANVAS_LABEL_GAP_PX;
+    let mut ports = Vec::new();
+    for (slot, (node, world)) in definition.nodes.iter().zip(&scene.nodes).enumerate() {
+        let rect = viewport.screen_rect(world);
+        let mut blocked: Vec<Rect> = ends
+            .iter()
+            .filter(|(_, to, _, _)| *to == slot)
+            .filter_map(|(_, _, _, route)| {
+                arrow_bounds(
+                    route,
+                    theme::CANVAS_ARROW_LENGTH_PX,
+                    theme::CANVAS_ARROW_HALF_WIDTH_PX,
+                )
+            })
+            .collect();
+        let mut open = Vec::new();
+        for &outcome in flows::outcomes(node.kind) {
+            let exit = ends
+                .iter()
+                .find(|(from, _, name, _)| *from == slot && *name == outcome)
+                .and_then(|(_, _, _, route)| route.first().copied());
+            match exit {
+                Some(at) => {
+                    blocked.push(handle(at));
+                    ports.push(FlowPort {
+                        slot,
+                        outcome,
+                        label: None,
+                        rect: handle(at),
+                        start: at,
+                    });
+                }
+                None => open.push(outcome),
+            }
+        }
+        blocked.sort_by(|a, b| a.bottom().total_cmp(&b.bottom()));
+        let mut next = rect.center().1 - open.len().saturating_sub(1) as f32 * pitch * HALF;
+        for outcome in open {
+            let label = copy::flow_outcome_label(outcome);
+            let width = label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
+                + 2.0 * theme::FLOW_PORT_PADDING_X_PX;
+            let chip = |middle: f32| {
+                Rect::new(
+                    rect.right() - theme::FLOW_PORT_OVERLAP_PX,
+                    middle - theme::FLOW_PORT_HEIGHT_PX * HALF,
+                    width,
+                    theme::FLOW_PORT_HEIGHT_PX,
+                )
+            };
+            let middle = blocked.iter().fold(next, |middle, other| {
+                if other.intersects(&chip(middle)) {
+                    other.bottom() + theme::CANVAS_LABEL_GAP_PX + theme::FLOW_PORT_HEIGHT_PX * HALF
+                } else {
+                    middle
+                }
+            });
+            next = middle + pitch;
+            ports.push(FlowPort {
                 slot,
                 outcome,
-                label: copy::flow_outcome_label(outcome),
-                anchor: (
-                    rect.right(),
-                    rect.y + rect.height * (index + 1) as f32 / (outcomes.len() + 1) as f32,
-                ),
-            })
-        })
-        .collect()
+                label: Some(label),
+                rect: chip(middle),
+                start: (rect.right(), middle),
+            });
+        }
+    }
+    ports
 }
 
-pub fn port_rect(viewport: &Viewport, port: &FlowPort) -> Rect {
-    let (x, y) = viewport.to_screen(port.anchor);
-    let width = port.label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
-        + 2.0 * theme::FLOW_PORT_PADDING_X_PX;
-    Rect::new(
-        x - theme::FLOW_PORT_OVERLAP_PX,
-        y - theme::FLOW_PORT_HEIGHT_PX / 2.0,
-        width,
-        theme::FLOW_PORT_HEIGHT_PX,
-    )
-}
-
-fn port_at(ports: &[FlowPort], viewport: &Viewport, point: Point2) -> Option<usize> {
-    ports.iter().position(|port| port_rect(viewport, port).contains(point))
+fn port_at(ports: &[FlowPort], point: Point2) -> Option<usize> {
+    ports.iter().rposition(|port| port.rect.contains(point))
 }
 
 enum Gesture {
@@ -205,14 +268,12 @@ impl FlowCanvasSession {
         let Some(definition) = &self.definition else {
             return Gesture::Pan;
         };
-        let ports = flow_ports(definition, &self.scene);
-        if let Some(port) =
-            port_at(&ports, &self.viewport, point).and_then(|index| ports.get(index))
-        {
+        let ports = flow_ports(definition, &self.scene, &self.viewport);
+        if let Some(port) = port_at(&ports, point).and_then(|index| ports.get(index)) {
             return Gesture::Wire {
                 slot: port.slot,
                 outcome: port.outcome,
-                anchor: port.anchor,
+                anchor: self.viewport.to_world(port.start),
                 at: point,
             };
         }

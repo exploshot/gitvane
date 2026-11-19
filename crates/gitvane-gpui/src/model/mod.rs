@@ -1,4 +1,5 @@
 mod account_form;
+mod agent_runs;
 mod attention;
 mod centre_tab;
 mod ci_insights;
@@ -79,6 +80,7 @@ mod repository_pull_requests;
 mod repository_settings;
 mod review_actions;
 mod review_drafts;
+mod review_insight;
 mod review_marks;
 mod rows;
 mod saved_pull_requests;
@@ -114,6 +116,10 @@ pub use account_form::{
     AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
     IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
     deployment_text, sign_in_failure_detail, sign_in_finished, sign_in_line, token_kind_text,
+};
+pub use agent_runs::{
+    AgentRunAction, AgentRunsModel, AgentsMode, ArtifactRow, ConsoleTab, LineBuffer, ReplayOutcome,
+    RunControl, RunCounts, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use centre_tab::CentreTab;
@@ -172,26 +178,24 @@ pub use diff_syntax::{
     Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
     syntax_ranges, text_runs, word_emphasis,
 };
-pub use edge_router::{CORNER_RADIUS_PX, place_labels, rounded_polyline};
+pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
 pub use file_tree::DetailRow;
 pub use flow_canvas::{
-    DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, port_rect, step_node,
+    DragOutcome, FlowCanvasSession, FlowPort, flow_ports, flow_scene, step_node,
 };
-pub use flow_edits::{
-    FLOW_NODE_KINDS, FlowStepper, HALF, StepperState, flow_kind_label, stepper_state,
-};
+pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
 pub use flow_library::{
     FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_label, flow_state_name,
     flow_version_label,
 };
 pub use flow_panes::{FlowPanes, FlowSection};
 pub use flow_runs::{
-    ExecutionRow, FlowRunsModel, FlowTab, RunFilter, StepTimelineRow, execution_detail_rows,
-    execution_event_lines, execution_output_lines, execution_state_label, execution_step_rows,
-    execution_tone, is_failure, node_state_label, node_state_tone, run_duration_label,
-    run_started_label,
+    DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter, TimelineRow,
+    allowed_flow_decisions, execution_detail_rows, execution_event_lines, execution_output_lines,
+    execution_state_label, execution_step_rows, execution_tone, is_failure, node_state_label,
+    node_state_tone, run_duration_label, run_started_label,
 };
 pub use flow_workspace::{
     FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
@@ -280,8 +284,8 @@ pub use multiplan_panel::{
     QuestionAction,
 };
 pub use node_canvas::{
-    Anchor, CULL_MARGIN_PX, CanvasBounds, MINIMAP_FIT_RESERVE_PX, MINIMAP_MIN_MARK_PX, Minimap,
-    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, hit_test, minimap_frame,
+    Anchor, CULL_MARGIN_PX, CanvasBounds, HALF, MINIMAP_FIT_RESERVE_PX, MINIMAP_MIN_MARK_PX,
+    Minimap, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, dashed, hit_test, minimap_frame,
     route_bounds, step_target, visible_indices,
 };
 pub use operations::{
@@ -291,7 +295,9 @@ pub use operations::{
     integration_commits_line, integration_label, integration_slug, recovery_plan, recovery_rows,
     session_from_outcome, session_rows, submit_plan, undo_offer,
 };
-pub use ownership_gaps::{OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows};
+pub use ownership_gaps::{
+    OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows, ownership_window_start,
+};
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
@@ -322,7 +328,6 @@ pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
-pub(crate) use repository::branch_tracking;
 pub use repository::{
     BranchDrag, DropPlan, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup,
     RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData, RepositorySubview,
@@ -331,6 +336,7 @@ pub use repository::{
     remote_branch_row_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
     unavailable_reason, watch_start_effect,
 };
+pub(crate) use repository::{TrackerIndex, branch_tracking, tracker_index};
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,
@@ -354,6 +360,7 @@ pub use review_drafts::{
     DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit, PendingControls, PendingRow,
     ReviewDrafts, SubmitRoute,
 };
+pub use review_insight::{ReviewGroupRow, ReviewIntent, ReviewStackLayer, ReviewStackNav};
 pub use review_marks::{ReviewMarks, ReviewMarksSnapshot};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{

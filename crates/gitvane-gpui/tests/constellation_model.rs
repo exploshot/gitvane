@@ -11,6 +11,7 @@ use shared_types::{
 
 const CHAIN: [&str; 4] = ["a.rs", "b.rs", "c.rs", "d.rs"];
 const ALL_LEVELS: [DetailLevel; 3] = [DetailLevel::Far, DetailLevel::Mid, DetailLevel::Near];
+const LAYOUT_WIDTH: f32 = 1920.0;
 
 fn ranking(order_rank: u32) -> ReviewNodeRanking {
     ReviewNodeRanking {
@@ -109,11 +110,11 @@ fn every_edge_between_placed_cards_has_a_route() {
     let selected = constellation.nodes().iter().position(|node| node.path == CHAIN[0]);
     assert!(selected.is_some());
     for level in ALL_LEVELS {
-        let plain = constellation.scene(level, None);
+        let plain = constellation.scene(level, None, LAYOUT_WIDTH);
         assert!(plain.nodes.len() >= CHAIN.len());
         assert!(plain.edges.len() >= CHAIN.len() - 1);
         assert!((0..plain.edges.len()).all(|edge| plain.route(edge).is_some()), "{level:?}");
-        let chosen = constellation.scene(level, selected);
+        let chosen = constellation.scene(level, selected, LAYOUT_WIDTH);
         assert!(chosen.edges.len() > plain.edges.len(), "{level:?}");
         assert!((0..chosen.edges.len()).all(|edge| chosen.route(edge).is_some()), "{level:?}");
     }

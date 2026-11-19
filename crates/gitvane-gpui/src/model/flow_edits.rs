@@ -7,11 +7,10 @@ use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_POSITION, MAX_FLOW_RETRIES, MAX_FLOW_STEPS, SUPPORTED_PROVIDERS,
 };
 
-use super::node_canvas::Point2;
+use super::node_canvas::{HALF, Point2};
 use crate::copy;
 use crate::theme;
 
-pub const HALF: f32 = 0.5;
 const MAX_STEPS_INCREMENT: u32 = 10;
 const MIN_STEPPER_VALUE: u32 = 1;
 const FIRST_PROVIDER: usize = 0;

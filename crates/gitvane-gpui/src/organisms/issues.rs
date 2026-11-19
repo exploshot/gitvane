@@ -278,10 +278,17 @@ pub fn issues_panel(
     let list = match body {
         IssuesBody::Loading => skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element(),
         IssuesBody::Withheld => div().into_any_element(),
-        IssuesBody::NoResults => centred_empty_state(
+        IssuesBody::NoIssues => centred_empty_state(
+            IconName::Search,
+            copy::ISSUES_NO_ISSUES,
+            copy::ISSUES_NO_ISSUES_DETAIL,
+            ISSUES_NOTICE_SELECTOR,
+        )
+        .into_any_element(),
+        IssuesBody::Filtered(total) => centred_empty_state(
             IconName::Search,
             copy::ISSUES_NO_RESULTS,
-            copy::ISSUES_NO_RESULTS_DETAIL,
+            copy::issues_filtered_detail(*total),
             ISSUES_NOTICE_SELECTOR,
         )
         .into_any_element(),

@@ -13,20 +13,19 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     KEY_BACKSPACE, KEY_DELETE, KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO,
-    NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_MINIMAP_SELECTOR,
-    NODE_CANVAS_MORE_STACKS_ID, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
+    NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_FIT_WIDTH_ID,
+    NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
-    DetailLevel, FRAME_HEADER_PX, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene, Viewport,
-    dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
+    DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect,
+    Scene, Viewport, arrow_bounds, dashed, minimap_frame, place_labels, rounded_polyline,
+    route_bounds, visible_indices,
 };
-use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
+use crate::molecules::{CardFold, ConstellationCard, DiffScrolls, constellation_card, empty_state};
 use crate::theme;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
-
-const HALF: f32 = 0.5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
@@ -38,13 +37,13 @@ pub enum CanvasAction {
     DragEnd,
     Jump(Point2),
     Fit,
+    FitWidth,
     Analyse,
     OpenRepository,
     Step(isize),
     ToggleFold(usize),
     ToggleHunk(usize),
     Delete,
-    ShowMoreStacks,
 }
 
 pub type CanvasHandler = ActionHandler<CanvasAction>;
@@ -55,6 +54,7 @@ pub struct NodeCanvas<'a> {
     pub session: &'a ConstellationSession,
     pub bounds: &'a CanvasBounds,
     pub focus: &'a FocusHandle,
+    pub diff_scrolls: &'a DiffScrolls,
     pub hunks: HunkSource<'a>,
 }
 
@@ -75,30 +75,36 @@ fn placed(origin: Bounds<Pixels>, rect: &Rect) -> Bounds<Pixels> {
     )
 }
 
-fn edge_layer(
-    segments: Vec<(Point2, Point2)>,
-    arrows: Vec<(Point2, Point2)>,
-) -> impl IntoElement + use<> {
-    let color = Hsla::from(rgb(theme::palette().text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
+type Stroke = (Point2, Point2, bool);
+
+fn edge_layer(segments: Vec<Stroke>, arrows: Vec<Stroke>) -> impl IntoElement + use<> {
+    let palette = theme::palette();
+    let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
+    let accent = Hsla::from(rgb(palette.accent));
     canvas(
         |area, _, _| area,
         move |_, area, window, _| {
             let (ox, oy) = (f32::from(area.origin.x), f32::from(area.origin.y));
-            for (a, b) in &segments {
-                if let Some(path) =
-                    stroke((a.0 + ox, a.1 + oy), (b.0 + ox, b.1 + oy), theme::CANVAS_EDGE_WIDTH_PX)
-                {
-                    window.paint_path(path, color);
+            for pass in [false, true] {
+                let color = if pass { accent } else { faint };
+                for (a, b, _) in segments.iter().filter(|segment| segment.2 == pass) {
+                    if let Some(path) = stroke(
+                        (a.0 + ox, a.1 + oy),
+                        (b.0 + ox, b.1 + oy),
+                        theme::CANVAS_EDGE_WIDTH_PX,
+                    ) {
+                        window.paint_path(path, color);
+                    }
                 }
-            }
-            for (tail, tip) in &arrows {
-                if let Some(path) = arrowhead(
-                    (tip.0 + ox, tip.1 + oy),
-                    (tail.0 + ox, tail.1 + oy),
-                    theme::CANVAS_ARROW_LENGTH_PX,
-                    theme::CANVAS_ARROW_HALF_WIDTH_PX,
-                ) {
-                    window.paint_path(path, color);
+                for (tail, tip, _) in arrows.iter().filter(|arrow| arrow.2 == pass) {
+                    if let Some(path) = arrowhead(
+                        (tip.0 + ox, tip.1 + oy),
+                        (tail.0 + ox, tail.1 + oy),
+                        theme::CANVAS_ARROW_LENGTH_PX,
+                        theme::CANVAS_ARROW_HALF_WIDTH_PX,
+                    ) {
+                        window.paint_path(path, color);
+                    }
                 }
             }
         },
@@ -126,6 +132,11 @@ fn measure_layer(bounds: &CanvasBounds) -> impl IntoElement + use<> {
     )
     .absolute()
     .size_full()
+}
+
+fn label_width(label: &str) -> f32 {
+    label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
+        + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX
 }
 
 fn edge_label(label: &str, at: Point2) -> Div {
@@ -241,12 +252,26 @@ fn minimap_layer(
     )
 }
 
-fn fit_control(on_action: &CanvasHandler) -> Div {
+fn fit_control(fit_width: bool, on_action: &CanvasHandler) -> Div {
+    let width = fit_width.then(|| {
+        control_button(
+            NODE_CANVAS_FIT_WIDTH_ID,
+            IconName::ScanSearch,
+            Some(copy::CONSTELLATION_FIT_WIDTH.into()),
+            copy::CONSTELLATION_FIT_WIDTH_HINT.into(),
+            true,
+            action_click(on_action, CanvasAction::FitWidth),
+        )
+        .debug_selector(|| NODE_CANVAS_FIT_WIDTH_ID.to_owned())
+    });
     div()
         .absolute()
         .top(px(theme::CANVAS_CONTROL_MARGIN_PX))
         .right(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .flex()
+        .gap(px(theme::TOOLBAR_GAP_PX))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(width)
         .child(
             control_button(
                 NODE_CANVAS_FIT_ID,
@@ -258,21 +283,6 @@ fn fit_control(on_action: &CanvasHandler) -> Div {
             )
             .debug_selector(|| NODE_CANVAS_FIT_ID.to_owned()),
         )
-}
-
-fn more_stacks_control(hidden: usize, on_action: &CanvasHandler) -> Div {
-    div()
-        .absolute()
-        .left(px(theme::CANVAS_CONTROL_MARGIN_PX))
-        .bottom(px(theme::CANVAS_CONTROL_MARGIN_PX))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(button(
-            ButtonKind::Secondary,
-            NODE_CANVAS_MORE_STACKS_ID,
-            copy::constellation_show_more_stacks(hidden),
-            true,
-            action_click(on_action, CanvasAction::ShowMoreStacks),
-        ))
 }
 
 fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> Div {
@@ -312,26 +322,26 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     fold,
                     lines: lines.as_deref(),
                     hunk_open: constellation?.hunk_open(unit),
+                    scroll: props.diff_scrolls.borrow_mut().entry(unit).or_default().clone(),
                     on_toggle_hunk,
                 })
                 .into_any_element(),
             )
         })
         .collect();
-    let hidden = constellation.map(|constellation| constellation.hidden_stacks());
-    canvas_layers(viewport, scene, level != DetailLevel::Far, cards, props.bounds, on_action)
-        .children(
-            hidden.filter(|count| *count > 0).map(|count| more_stacks_control(count, on_action)),
-        )
+    let labels =
+        (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
+    canvas_layers(viewport, scene, labels, cards, props.bounds, on_action, true)
 }
 
 pub fn canvas_layers(
     viewport: &Viewport,
     scene: &Scene,
-    labelled: bool,
+    labels: Option<EdgeLabels<'_>>,
     cards: Vec<AnyElement>,
     bounds: &CanvasBounds,
     on_action: &CanvasHandler,
+    fit_width: bool,
 ) -> Div {
     let pan = viewport.pan;
     let window = viewport.visible_world(CULL_MARGIN_PX);
@@ -342,7 +352,15 @@ pub fn canvas_layers(
         .map(|frame| frame_title(&frame.title, &frame.rect.translated(pan)));
     let mut segments = Vec::new();
     let mut arrows = Vec::new();
-    let mut routed: Vec<(Vec<Point2>, &str, Option<usize>)> = Vec::new();
+    let mut routed: Vec<(Vec<Point2>, &str, bool)> = Vec::new();
+    let mut pinned: Vec<Div> = Vec::new();
+    let mut obstacles: Vec<Rect> = scene
+        .nodes
+        .iter()
+        .map(|node| viewport.screen_rect(node))
+        .chain(labels.iter().flat_map(|rules| rules.obstacles.iter().copied()))
+        .collect();
+    let strict = labels.as_ref().is_some_and(|rules| rules.strict);
     for (index, edge) in scene.edges.iter().enumerate() {
         let Some(route) = scene.route(index) else {
             continue;
@@ -354,29 +372,38 @@ pub fn canvas_layers(
         let smooth = rounded_polyline(&screen, CORNER_RADIUS_PX * viewport.scale);
         for pair in smooth.windows(2) {
             if let [a, b] = pair {
-                segments.extend(dashed(*a, *b, edge.dash));
+                segments
+                    .extend(dashed(*a, *b, edge.dash).into_iter().map(|(a, b)| (a, b, edge.lit)));
             }
         }
         if let [.., tail, tip] = smooth.as_slice() {
-            arrows.push((*tail, *tip));
+            arrows.push((*tail, *tip, edge.lit));
         }
-        if let (Some(label), true) = (edge.label.as_deref(), labelled) {
-            routed.push((screen, label, edge.trunk.then_some(edge.from)));
+        if strict {
+            obstacles.extend(arrow_bounds(
+                &screen,
+                theme::CANVAS_ARROW_LENGTH_PX,
+                theme::CANVAS_ARROW_HALF_WIDTH_PX,
+            ));
+        }
+        match (edge.label.as_deref(), edge.pinned, labels.is_some()) {
+            (Some(label), Some(at), _) => {
+                let start = viewport.to_screen(at);
+                let (width, height) = (label_width(label), theme::CANVAS_LABEL_HEIGHT_PX);
+                obstacles.push(Rect::new(start.0, start.1 - height * HALF, width, height));
+                pinned.push(edge_label(label, (start.0 + width * HALF, start.1)));
+            }
+            (Some(label), None, true) => {
+                routed.push((screen, label, edge.lit || edge.dash.is_none()))
+            }
+            _ => {}
         }
     }
-    let obstacles: Vec<Rect> = scene.nodes.iter().map(|node| viewport.screen_rect(node)).collect();
-    let widths: Vec<(&[Point2], f32, Option<usize>)> = routed
+    let widths: Vec<(&[Point2], f32, bool)> = routed
         .iter()
-        .map(|(route, label, trunk)| {
-            (
-                route.as_slice(),
-                label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX
-                    + 2.0 * theme::CANVAS_LABEL_PADDING_X_PX,
-                *trunk,
-            )
-        })
+        .map(|(route, label, primary)| (route.as_slice(), label_width(label), *primary))
         .collect();
-    let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX);
+    let placements = place_labels(&widths, &obstacles, theme::CANVAS_LABEL_HEIGHT_PX, strict);
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)
@@ -390,12 +417,13 @@ pub fn canvas_layers(
         .children(titles)
         .children(labels)
         .children(cards)
+        .children(pinned)
         .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
-        .child(fit_control(on_action))
+        .child(fit_control(fit_width, on_action))
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {
-    div().absolute().size_full().child(edge_layer(vec![wire], Vec::new()))
+    div().absolute().size_full().child(edge_layer(vec![(wire.0, wire.1, false)], Vec::new()))
 }
 
 fn card_skeleton() -> Div {
@@ -534,13 +562,10 @@ pub fn canvas_frame(
         let (bounds, handler) = (bounds.clone(), on_action.clone());
         move |event: &gpui::ScrollEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
             let delta = event.delta.pixel_delta(px(theme::CANVAS_WHEEL_LINE_PX));
-            handler(
-                CanvasAction::Wheel {
-                    delta_y: f32::from(delta.y),
-                    at: local(&bounds, event.position),
-                },
-                cx,
-            );
+            let (across, delta_y) = (f32::from(delta.x), f32::from(delta.y));
+            if delta_y.abs() >= across.abs() {
+                handler(CanvasAction::Wheel { delta_y, at: local(&bounds, event.position) }, cx);
+            }
             cx.stop_propagation();
         }
     };

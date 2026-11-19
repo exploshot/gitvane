@@ -12,7 +12,7 @@ use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
     ManagementAction, ManagementModel, OperationsModel, RefView, TooltipCard, describe_worktree,
-    worktree_tooltip, worktree_unavailable_line,
+    worktree_tooltip,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -550,8 +550,20 @@ fn branch_card(full_name: &str, link: BranchLink, ahead: u32, behind: u32) -> To
     }
 }
 
+pub(crate) type TrackerIndex<'a> = HashMap<&'a str, &'a BranchRef>;
+
+pub(crate) fn tracker_index(branches: &[BranchRef]) -> TrackerIndex<'_> {
+    let mut index = TrackerIndex::new();
+    for local in branches.iter().filter(|local| matches!(local.kind, RefKind::LocalBranch)) {
+        if let Some(upstream) = local.upstream.as_deref() {
+            index.entry(upstream).or_insert(local);
+        }
+    }
+    index
+}
+
 pub(crate) fn branch_tracking(
-    branches: &[BranchRef],
+    trackers: &TrackerIndex,
     branch: &BranchRef,
 ) -> (u32, u32, TooltipCard) {
     let full_name = &branch.full_name;
@@ -565,11 +577,10 @@ pub(crate) fn branch_tracking(
             None => (0, 0, branch_card(full_name, BranchLink::Untracked, 0, 0)),
         };
     }
-    let tracker = branches.iter().find(|local| {
-        matches!(local.kind, RefKind::LocalBranch)
-            && local.upstream.as_deref() == Some(branch.name.as_str())
-    });
-    match tracker {
+    if matches!(branch.kind, RefKind::Tag) {
+        return (0, 0, TooltipCard::titled(full_name));
+    }
+    match trackers.get(branch.name.as_str()) {
         Some(local) => (
             local.ahead,
             local.behind,
@@ -580,13 +591,13 @@ pub(crate) fn branch_tracking(
 }
 
 fn branch_row(
-    data: &RepositoryData,
+    trackers: &TrackerIndex,
     branch: &BranchRef,
     label: String,
     kind: RefRowKind,
     prefix: &str,
 ) -> RefRowView {
-    let (ahead, behind, tooltip) = branch_tracking(&data.branches, branch);
+    let (ahead, behind, tooltip) = branch_tracking(trackers, branch);
     RefRowView {
         id: format!("{prefix}{}", branch.full_name),
         kind,
@@ -606,7 +617,13 @@ fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
         .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
         .filter(|branch| matches_query(&branch.name, query))
         .map(|branch| {
-            branch_row(data, branch, branch.name.clone(), RefRowKind::LocalBranch, BRANCH_ID_PREFIX)
+            branch_row(
+                &TrackerIndex::new(),
+                branch,
+                branch.name.clone(),
+                RefRowKind::LocalBranch,
+                BRANCH_ID_PREFIX,
+            )
         })
         .collect();
     rows.sort_by(|left, right| {
@@ -622,6 +639,7 @@ fn remote_branch_label<'a>(branch: &'a BranchRef, remote: &str) -> Option<&'a st
 fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
     let mut names: Vec<&str> = data.remotes.iter().map(|remote| remote.name.as_str()).collect();
     names.sort_unstable();
+    let trackers = tracker_index(&data.branches);
     names
         .into_iter()
         .map(|name| {
@@ -636,7 +654,7 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
                 .filter_map(|branch| {
                     let label = remote_branch_label(branch, name)?;
                     Some(branch_row(
-                        data,
+                        &trackers,
                         branch,
                         label.to_owned(),
                         RefRowKind::RemoteBranch,
@@ -760,11 +778,7 @@ fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
 
 fn worktree_label(worktree: &Worktree) -> String {
     let description = describe_worktree(worktree);
-    let label = copy::worktree_name_branch(&description.name, &description.branch);
-    match worktree.unavailable_reason {
-        Some(reason) => copy::worktree_row_label(&label, worktree_unavailable_line(reason)),
-        None => label,
-    }
+    copy::worktree_name_branch(&description.name, &description.branch)
 }
 
 fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
@@ -779,6 +793,9 @@ fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
                         .is_some_and(|branch| matches_query(branch, query))
             })
             .map(|worktree| RefRowView {
+                meta: worktree
+                    .unavailable_reason
+                    .map(|_| copy::WORKTREE_ROW_UNAVAILABLE.to_owned()),
                 tooltip: Some(TooltipCard::titled(worktree_tooltip(
                     &worktree.path,
                     worktree.unavailable_reason,

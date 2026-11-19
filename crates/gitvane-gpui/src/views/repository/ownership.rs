@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use gpui::{AsyncApp, Context, WeakEntity};
 use shared_errors::Result;
@@ -7,18 +6,14 @@ use shared_types::repository_insights::OwnershipGaps;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::model::OwnershipEffect;
-use crate::model::times::{SECONDS_PER_DAY, epoch_seconds};
+use crate::model::{OwnershipEffect, ownership_window_start};
 use crate::theme;
-
-const OWNERSHIP_WINDOW_DAYS: i64 = 90;
 
 impl RepositoryView {
     pub(super) fn load_ownership_gaps(&mut self, cx: &mut Context<Self>) {
         let generation = self.ownership.begin();
         let path = self.path.clone();
-        let since = epoch_seconds(SystemTime::now()) - OWNERSHIP_WINDOW_DAYS * SECONDS_PER_DAY;
-        let reading = self.runtime.ownership_gaps(path.clone(), since);
+        let reading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
         self.spawn_tracked(copy::JOB_LOADING_OWNERSHIP, reading, cx, move |view, outcome, cx| {
             view.apply_ownership_gaps(generation, path, outcome, cx)
         });

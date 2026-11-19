@@ -4,7 +4,8 @@ use shared_types::{BranchRef, RefKind, Worktree};
 
 use crate::copy;
 use crate::model::{
-    RefRowKind, TooltipCard, branch_tracking, local_branch_row_id, remote_branch_row_id,
+    RefRowKind, TooltipCard, TrackerIndex, branch_tracking, local_branch_row_id,
+    remote_branch_row_id,
 };
 use crate::theme;
 
@@ -48,7 +49,7 @@ pub struct GraphRefView {
 }
 
 impl GraphRefView {
-    pub fn of(branch: &BranchRef, branches: &[BranchRef]) -> Self {
+    pub fn of(branch: &BranchRef, trackers: &TrackerIndex) -> Self {
         let kind = match branch.kind {
             RefKind::LocalBranch => RefRowKind::LocalBranch,
             RefKind::RemoteBranch => RefRowKind::RemoteBranch,
@@ -59,7 +60,7 @@ impl GraphRefView {
             RefTone::Head | RefTone::Remote | RefTone::Tag => GraphRefAction::None,
             RefTone::Tracked | RefTone::Untracked => GraphRefAction::Switch,
         };
-        let (_, _, tooltip) = branch_tracking(branches, branch);
+        let (_, _, tooltip) = branch_tracking(trackers, branch);
         Self {
             id: branch.full_name.clone(),
             name: branch.name.clone(),

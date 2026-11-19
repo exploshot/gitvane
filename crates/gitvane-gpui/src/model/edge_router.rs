@@ -1,7 +1,8 @@
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap};
 
-use super::node_canvas::{Point2, Rect};
+use super::node_canvas::{HALF, Point2, Rect};
+use crate::theme;
 
 pub const ROUTE_CLEARANCE_PX: f32 = 14.0;
 pub const CORNER_RADIUS_PX: f32 = 8.0;
@@ -10,8 +11,7 @@ const BEND_COST_PX: u32 = 48;
 const HEADINGS: usize = 4;
 const MERGE_EPSILON_PX: f32 = 0.5;
 const LABEL_POSITIONS: [f32; 5] = [0.5, 0.35, 0.65, 0.2, 0.8];
-const TRUNK_EXIT_FRACTION: f32 = 0.2;
-const HALF: f32 = 0.5;
+const LABEL_LIFT_SIDES: [f32; 2] = [-1.0, 1.0];
 const STEPS: [(i32, i32); HEADINGS] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,7 +83,7 @@ struct Plan<'a> {
 
 type PortSlots = HashMap<(usize, Side), Vec<(f32, usize, bool)>>;
 
-fn fractions(plans: &[Plan<'_>], trunk: bool) -> HashMap<(usize, bool), f32> {
+fn fractions(plans: &[Plan<'_>]) -> HashMap<(usize, bool), f32> {
     let mut groups: PortSlots = HashMap::new();
     for plan in plans {
         let (from, to) = plan.ends;
@@ -103,9 +103,7 @@ fn fractions(plans: &[Plan<'_>], trunk: bool) -> HashMap<(usize, bool), f32> {
         entries.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
         let count = entries.len() as f32 + 1.0;
         for (position, (_, edge, start)) in entries.iter().enumerate() {
-            let fraction =
-                if trunk && *start { TRUNK_EXIT_FRACTION } else { (position as f32 + 1.0) / count };
-            assigned.insert((*edge, *start), fraction);
+            assigned.insert((*edge, *start), (position as f32 + 1.0) / count);
         }
     }
     assigned
@@ -272,14 +270,6 @@ fn obstacles_around(nodes: &[Rect], stubs: &[Point2]) -> Vec<Rect> {
 }
 
 pub fn route_edges(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<Point2>>> {
-    route(nodes, edges, false)
-}
-
-pub fn route_trunks(nodes: &[Rect], edges: &[(usize, usize)]) -> Vec<Option<Vec<Point2>>> {
-    route(nodes, edges, true)
-}
-
-fn route(nodes: &[Rect], edges: &[(usize, usize)], trunk: bool) -> Vec<Option<Vec<Point2>>> {
     let plans: Vec<Plan<'_>> = edges
         .iter()
         .enumerate()
@@ -290,7 +280,7 @@ fn route(nodes: &[Rect], edges: &[(usize, usize)], trunk: bool) -> Vec<Option<Ve
             Some(Plan { edge, ends: (from_node, to_node), from, to, out, into })
         })
         .collect();
-    let slots = fractions(&plans, trunk);
+    let slots = fractions(&plans);
     let mut routes = vec![None; edges.len()];
     for plan in &plans {
         let (Some(&leaving), Some(&arriving)) =
@@ -365,50 +355,100 @@ pub fn rounded_polyline(points: &[Point2], radius: f32) -> Vec<Point2> {
     rounded
 }
 
+pub fn arrow_bounds(route: &[Point2], length: f32, half_width: f32) -> Option<Rect> {
+    let [.., tail, tip] = route else {
+        return None;
+    };
+    let base = toward(*tip, *tail, length);
+    Some(
+        Rect::new(
+            tip.0.min(base.0),
+            tip.1.min(base.1),
+            (tip.0 - base.0).abs(),
+            (tip.1 - base.1).abs(),
+        )
+        .inflated(half_width),
+    )
+}
+
+pub struct EdgeLabels<'a> {
+    pub obstacles: &'a [Rect],
+    pub strict: bool,
+}
+
+fn span_rect(a: Point2, b: Point2) -> Rect {
+    Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
+}
+
+fn label_candidates(route: &[Point2], size: Point2, gap: f32, strict: bool) -> Vec<Point2> {
+    let mut spans: Vec<(Point2, Point2)> = route
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [a, b] if distance(*a, *b) > 0.0 => Some((*a, *b)),
+            _ => None,
+        })
+        .collect();
+    spans.sort_by(|a, b| distance(b.0, b.1).total_cmp(&distance(a.0, a.1)));
+    let along = spans.iter().flat_map(|(a, b)| {
+        LABEL_POSITIONS.iter().map(move |t| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+    });
+    let lifted = spans.iter().filter(|_| strict).flat_map(move |(a, b)| {
+        let middle = ((a.0 + b.0) * HALF, (a.1 + b.1) * HALF);
+        let normal =
+            if a.1 == b.1 { (0.0, size.1 * HALF + gap) } else { (size.0 * HALF + gap, 0.0) };
+        LABEL_LIFT_SIDES.map(|side| (middle.0 + side * normal.0, middle.1 + side * normal.1))
+    });
+    along.chain(lifted).collect()
+}
+
 pub fn place_labels(
-    routes: &[(&[Point2], f32, Option<usize>)],
+    routes: &[(&[Point2], f32, bool)],
     obstacles: &[Rect],
     height: f32,
+    strict: bool,
 ) -> Vec<Option<Point2>> {
-    let mut placed: Vec<Rect> = Vec::new();
-    let mut trunks = HashSet::new();
-    routes
+    let gap = if strict { theme::CANVAS_LABEL_GAP_PX } else { 0.0 };
+    let wires: Vec<(usize, Rect)> = routes
         .iter()
-        .map(|(route, width, trunk)| {
-            if trunk.is_some_and(|trunk| trunks.contains(&trunk)) {
-                return None;
-            }
-            let mut spans: Vec<(Point2, Point2)> = route
-                .windows(2)
-                .filter_map(|pair| match pair {
-                    [a, b] if distance(*a, *b) > 0.0 => Some((*a, *b)),
-                    _ => None,
-                })
-                .collect();
-            spans.sort_by(|a, b| distance(b.0, b.1).total_cmp(&distance(a.0, a.1)));
-            let candidates: Vec<Point2> = spans
-                .iter()
-                .flat_map(|(a, b)| {
-                    LABEL_POSITIONS
-                        .iter()
-                        .map(move |t| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
-                })
-                .collect();
-            let pill =
-                |at: Point2| Rect::new(at.0 - width * HALF, at.1 - height * HALF, *width, height);
-            let chosen = candidates
-                .iter()
-                .find(|at| {
-                    let rect = pill(**at);
-                    !obstacles.iter().chain(placed.iter()).any(|other| other.intersects(&rect))
-                })
-                .or_else(|| candidates.first().filter(|_| trunk.is_none()))
-                .copied();
-            if let Some(at) = chosen {
-                placed.push(pill(at));
-                trunks.extend(*trunk);
-            }
-            chosen
+        .enumerate()
+        .filter(|_| strict)
+        .flat_map(|(index, (route, _, _))| {
+            route.windows(2).filter_map(move |pair| match pair {
+                [a, b] => Some((index, span_rect(*a, *b))),
+                _ => None,
+            })
         })
-        .collect()
+        .collect();
+    let mut ranked: Vec<_> = routes.iter().enumerate().collect();
+    ranked.sort_by_key(|(_, (_, _, primary))| !primary);
+    let mut placed: Vec<Rect> = Vec::new();
+    let mut chosen: Vec<(usize, Option<Point2>)> = ranked
+        .into_iter()
+        .map(|(index, (route, width, _))| {
+            let pill = |at: Point2| {
+                Rect::new(at.0 - width * HALF, at.1 - height * HALF, *width, height).inflated(gap)
+            };
+            let crossed = wires.iter().filter(|(owner, _)| *owner != index).map(|(_, wire)| wire);
+            let candidates = label_candidates(route, (*width, height), gap, strict);
+            let fallback = candidates.first().copied().filter(|_| strict);
+            let at = candidates
+                .iter()
+                .copied()
+                .find(|at| {
+                    let rect = pill(*at);
+                    !obstacles
+                        .iter()
+                        .chain(placed.iter())
+                        .chain(crossed.clone())
+                        .any(|other| other.intersects(&rect))
+                })
+                .or(fallback);
+            if let Some(at) = at {
+                placed.push(pill(at));
+            }
+            (index, at)
+        })
+        .collect();
+    chosen.sort_by_key(|(index, _)| *index);
+    chosen.into_iter().map(|(_, at)| at).collect()
 }

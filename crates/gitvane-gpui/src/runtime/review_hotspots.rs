@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gitvane_core::review_analysis::{
@@ -23,7 +24,10 @@ fn hotspot_files(hotspots: FileHotspots) -> Vec<FileHotspot> {
 }
 
 impl RepositoryRuntime {
-    pub fn load_review_hotspots(&self, review: WorkspaceReview) -> RuntimeFuture<Vec<FileHotspot>> {
+    pub fn review_repository_path(
+        &self,
+        review: WorkspaceReview,
+    ) -> RuntimeFuture<Option<PathBuf>> {
         let providers = self.providers();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -32,15 +36,17 @@ impl RepositoryRuntime {
             let (_, repository, _) =
                 resolve_review_repository_record(&review, store, environment.provider()).await?;
             let scope = session.repository_scope();
-            let Some((_, admission)) =
-                admitted_linked_review_repository(&repository.id, store, &scope).await?
-            else {
-                return Ok(Vec::new());
-            };
+            Ok(admitted_linked_review_repository(&repository.id, store, &scope)
+                .await?
+                .map(|(_, admission)| admission.local().to_path_buf()))
+        })
+    }
+
+    pub fn load_review_hotspots(&self, path: PathBuf) -> RuntimeFuture<Vec<FileHotspot>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
             let since = now_seconds()?.saturating_sub(REVIEW_HOTSPOT_WINDOW_SECONDS);
-            let read = session
-                .read(admission.local().to_path_buf(), ReadOperation::CurrentFileHotspots { since })
-                .await;
+            let read = session.read(path, ReadOperation::CurrentFileHotspots { since }).await;
             match read.and_then(|result| result.into_file_hotspots()) {
                 Ok(hotspots) => Ok(hotspot_files(hotspots)),
                 Err(error) if error.is_repository_unavailable() => Ok(Vec::new()),

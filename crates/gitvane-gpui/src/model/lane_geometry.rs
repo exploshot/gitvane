@@ -2,10 +2,9 @@ use std::time::Instant;
 
 use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle};
 
-use crate::model::GraphHover;
+use crate::model::{GraphHover, HALF};
 use crate::theme;
 
-const HALF: f32 = 0.5;
 const CROSSING_BISECTIONS: usize = 24;
 const UNDIMMED: f32 = 1.0;
 

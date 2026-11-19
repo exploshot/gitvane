@@ -23,9 +23,7 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
     let body = match rows {
         OwnershipRows::Hidden => return None,
         OwnershipRows::Absent => muted_text(copy::OWNERSHIP_ABSENT).into_any_element(),
-        OwnershipRows::Unavailable(reason) => {
-            muted_text(copy::ownership_unavailable(reason)).into_any_element()
-        }
+        OwnershipRows::Unavailable => muted_text(copy::OWNERSHIP_UNAVAILABLE).into_any_element(),
         OwnershipRows::Covered => muted_text(copy::OWNERSHIP_NO_GAPS)
             .debug_selector(|| OWNERSHIP_NOTICE_SELECTOR.to_owned())
             .into_any_element(),

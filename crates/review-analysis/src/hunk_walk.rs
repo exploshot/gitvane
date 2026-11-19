@@ -16,7 +16,7 @@ pub struct WalkUnit {
     pub path: String,
     pub title: String,
     pub priority: ReviewPriority,
-    pub sections: usize,
+    pub nodes: Vec<ReviewNodeId>,
     pub lines: Option<(u32, u32)>,
     pub additions: u32,
     pub deletions: u32,
@@ -211,7 +211,7 @@ fn describe(drafts: &[Draft<'_>], members: &[usize], stack: usize) -> WalkUnit {
         path: lead.file.path.clone(),
         title,
         priority,
-        sections: sections.len(),
+        nodes: members.iter().filter_map(|index| drafts.get(*index)).map(mark_node).collect(),
         lines,
         additions: sections
             .iter()
@@ -223,6 +223,14 @@ fn describe(drafts: &[Draft<'_>], members: &[usize], stack: usize) -> WalkUnit {
         step: 0,
         parent: None,
         depth: 0,
+    }
+}
+
+fn mark_node(draft: &Draft<'_>) -> ReviewNodeId {
+    let file_id = draft.file.id.clone();
+    match draft.section {
+        Some(section) => ReviewNodeId::Section { file_id, section_id: section.id.clone() },
+        None => ReviewNodeId::File { file_id },
     }
 }
 

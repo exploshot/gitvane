@@ -361,7 +361,7 @@ pub use review_drafts::{
     ReviewDrafts, SubmitRoute,
 };
 pub use review_insight::{ReviewGroupRow, ReviewIntent, ReviewStackLayer, ReviewStackNav};
-pub use review_marks::{ReviewMarks, ReviewMarksSnapshot};
+pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{
     Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,

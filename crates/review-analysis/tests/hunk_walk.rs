@@ -116,7 +116,7 @@ fn every_hunk_is_its_own_card() {
         Vec::new(),
     )]);
     assert_eq!(walk.units.len(), 3);
-    assert!(walk.units.iter().all(|unit| unit.sections == 1));
+    assert!(walk.units.iter().all(|unit| unit.nodes.len() == 1));
     assert_eq!(walk.order.len(), 3);
     assert_eq!(walk.trees, 3);
 }
@@ -157,7 +157,7 @@ fn mutually_dependent_hunks_merge_into_one_card() {
     )]);
     assert_eq!(walk.units.len(), 2);
     let merged = &walk.units[unit_of(&walk, "a1")];
-    assert_eq!(merged.sections, 2);
+    assert_eq!(merged.nodes.len(), 2);
     assert_eq!(walk.units[unit_of(&walk, "c1")].parent, Some(unit_of(&walk, "a1")));
 }
 

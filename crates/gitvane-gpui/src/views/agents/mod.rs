@@ -988,6 +988,8 @@ impl AgentsView {
             | CanvasAction::OpenRepository
             | CanvasAction::ToggleFold(_)
             | CanvasAction::ToggleHunk(_)
+            | CanvasAction::ToggleReviewed(_)
+            | CanvasAction::Comment { .. }
             | CanvasAction::FitWidth => {}
         }
         self.report_edit(edit, cx);

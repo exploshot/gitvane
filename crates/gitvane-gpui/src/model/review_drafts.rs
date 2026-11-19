@@ -206,6 +206,14 @@ impl ReviewDrafts {
         self.draft.as_ref().map_or(0, |draft| draft.comments.len())
     }
 
+    pub fn count_on(&self, path: &str, range: Option<(u32, u32)>) -> usize {
+        self.draft
+            .iter()
+            .flat_map(|draft| draft.comments.iter())
+            .filter(|comment| comment.path == path && line_in(range, i64::from(comment.line_end)))
+            .count()
+    }
+
     pub fn rows(&self) -> Vec<PendingRow> {
         self.draft
             .iter()
@@ -444,4 +452,8 @@ impl ReviewDrafts {
             head_oid: request.expected_head.clone(),
         }))
     }
+}
+
+pub fn line_in(range: Option<(u32, u32)>, line: i64) -> bool {
+    range.is_none_or(|(start, end)| (i64::from(start)..=i64::from(end)).contains(&line))
 }

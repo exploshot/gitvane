@@ -10,9 +10,11 @@ use gpui::{
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
 
-use crate::atoms::diff_line;
+use crate::atoms::{IconName, diff_line, hover_wash, icon, pressable, toggle};
 use crate::copy;
-use crate::element_ids::{constellation_card_id, constellation_diff_id};
+use crate::element_ids::{
+    constellation_card_id, constellation_diff_id, constellation_line_id, constellation_reviewed_id,
+};
 use crate::model::{
     DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, syntax_language,
 };
@@ -25,18 +27,36 @@ pub struct CardFold {
     pub on_toggle: Rc<dyn Fn(&mut App)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CardReview {
+    pub progress: Option<NodeProgress>,
+    pub notes: usize,
+}
+
+pub type LineComment = Rc<dyn Fn(usize, &mut App)>;
+
+pub struct CardActions {
+    pub toggle_hunk: Rc<dyn Fn(&mut App)>,
+    pub toggle_reviewed: Rc<dyn Fn(&mut App)>,
+    pub comment: Option<LineComment>,
+}
+
 pub struct ConstellationCard<'a> {
     pub index: usize,
     pub node: &'a WalkUnit,
     pub level: DetailLevel,
-    pub progress: Option<NodeProgress>,
+    pub review: CardReview,
     pub selected: bool,
     pub rect: Rect,
     pub fold: Option<CardFold>,
     pub lines: Option<&'a [DiffLine]>,
     pub hunk_open: bool,
     pub scroll: ScrollHandle,
-    pub on_toggle_hunk: Rc<dyn Fn(&mut App)>,
+    pub actions: CardActions,
+}
+
+fn reviewed(props: &ConstellationCard<'_>) -> bool {
+    props.review.progress.is_some_and(|progress| progress.complete())
 }
 
 fn progress_bar(progress: Option<NodeProgress>) -> Div {
@@ -66,7 +86,7 @@ fn line_width(line: &DiffLine) -> f32 {
 }
 
 fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
-    let toggle = Rc::clone(&props.on_toggle_hunk);
+    let toggle = Rc::clone(&props.actions.toggle_hunk);
     div()
         .flex_none()
         .h(px(theme::DIFF_ROW_HEIGHT_PX))
@@ -98,14 +118,27 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             ),
         )
     });
-    let rows = lines.iter().take(shown).map(|line| {
-        div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
+    let rows = lines.iter().take(shown).enumerate().map(|(position, line)| {
+        let row = div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
             &[line.new_lineno.or(line.old_lineno)],
             Some(line.origin),
             false,
             SharedString::from(line.content.trim_end_matches(['\r', '\n']).to_owned()),
             &emphasis,
-        ))
+        ));
+        match &props.actions.comment {
+            Some(comment) => {
+                let comment = Rc::clone(comment);
+                hover_wash(pressable(
+                    row,
+                    constellation_line_id(props.index, position),
+                    true,
+                    move |_, _, cx| comment(position, cx),
+                ))
+                .into_any_element()
+            }
+            None => row.into_any_element(),
+        }
     });
     let control = (lines.len() > NEAR_DIFF_LINES).then(|| {
         hunk_control(
@@ -161,6 +194,38 @@ fn meta_text(text: Div) -> Div {
     text.text_size(px(theme::CANVAS_META_TEXT_PX)).line_height(px(theme::CANVAS_META_LINE_PX))
 }
 
+fn reviewed_control(props: &ConstellationCard<'_>) -> Option<Div> {
+    props.review.progress?;
+    props.lines?;
+    let action = Rc::clone(&props.actions.toggle_reviewed);
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(theme::CANVAS_CARD_GAP_PX))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(meta_text(div()).child(copy::REVIEW_MARK_LABEL))
+            .child(toggle(
+                constellation_reviewed_id(props.index),
+                reviewed(props),
+                true,
+                move |_, _, cx| action(cx),
+            )),
+    )
+}
+
+fn notes_mark(notes: usize) -> Option<Div> {
+    (notes > 0).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::CANVAS_CARD_GAP_PX))
+            .child(icon(IconName::MessageSquare, theme::palette().text_muted))
+            .child(SharedString::from(notes.to_string()))
+    })
+}
+
 fn body(props: &ConstellationCard<'_>) -> Div {
     let palette = theme::palette();
     let node = props.node;
@@ -177,8 +242,16 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         })
         .text_color(rgb(palette.text))
         .child(SharedString::from(copy::constellation_step_title(node.step, &node.title)));
+    let heading = div()
+        .flex()
+        .flex_none()
+        .items_start()
+        .gap(px(theme::CANVAS_CARD_GAP_PX))
+        .children(reviewed(props).then(|| icon(IconName::Check, palette.success)))
+        .child(title.flex_1())
+        .children(reviewed_control(props));
     if far {
-        return div().flex().flex_col().justify_center().flex_1().child(title);
+        return div().flex().flex_col().justify_center().flex_1().child(heading);
     }
     let location = meta_text(div().flex_none().min_w_0().truncate())
         .text_color(rgb(palette.text_faint))
@@ -191,9 +264,10 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .text_color(rgb(palette.text_muted))
         .child(SharedString::from(copy::constellation_changes(node.additions, node.deletions)))
         .children(
-            (node.sections > 1)
-                .then(|| SharedString::from(copy::constellation_linked(node.sections))),
+            (node.nodes.len() > 1)
+                .then(|| SharedString::from(copy::constellation_linked(node.nodes.len()))),
         )
+        .children(notes_mark(props.review.notes))
         .children(props.fold.as_ref().map(fold_chip));
     div()
         .flex()
@@ -201,7 +275,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
         .gap(px(theme::CANVAS_CARD_GAP_PX))
         .flex_1()
         .min_h_0()
-        .child(title)
+        .child(heading)
         .child(location)
         .child(footer)
         .children(props.lines.map(|lines| diff_block(props, lines)))
@@ -227,5 +301,5 @@ pub fn constellation_card(props: &ConstellationCard<'_>) -> Div {
         .child(
             div().flex().flex_1().min_h_0().p(px(theme::CANVAS_CARD_PADDING_PX)).child(body(props)),
         )
-        .child(progress_bar(props.progress))
+        .child(progress_bar(props.review.progress))
 }

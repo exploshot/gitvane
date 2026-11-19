@@ -1980,6 +1980,9 @@ fn unauthenticated_get(url: &Url) -> Request {
     request
 }
 
+const PROVIDER_CURSOR_PARAMETER: &str = "after";
+const MAX_PROVIDER_CURSOR_TOKEN_BYTES: usize = 512;
+
 fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&str>) -> Result<()> {
     if candidate.path() != endpoint.path() && Some(candidate.path()) != alternate_path {
         return Err(invalid("pagination cursor changed the provider endpoint"));
@@ -1988,8 +1991,9 @@ fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&st
     fixed.sort();
     let mut actual = Vec::new();
     page_number(candidate)?;
+    provider_cursor_token(candidate)?;
     for (key, value) in candidate.query_pairs() {
-        if key != "page" {
+        if key != "page" && key != PROVIDER_CURSOR_PARAMETER {
             actual.push((key, value));
         }
     }
@@ -1998,6 +2002,19 @@ fn validate_page_url(endpoint: &Url, candidate: &Url, alternate_path: Option<&st
         return Err(invalid("pagination cursor changed the provider query filters"));
     }
     Ok(())
+}
+
+fn provider_cursor_token(url: &Url) -> Result<()> {
+    let mut tokens = url.query_pairs().filter(|(key, _)| key == PROVIDER_CURSOR_PARAMETER);
+    match (tokens.next(), tokens.next()) {
+        (None, _) => Ok(()),
+        (Some((_, token)), None)
+            if !token.is_empty() && token.len() <= MAX_PROVIDER_CURSOR_TOKEN_BYTES =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid("pagination cursor has an invalid token")),
+    }
 }
 
 fn page_number(url: &Url) -> Result<u32> {

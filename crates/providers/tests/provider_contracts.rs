@@ -645,6 +645,62 @@ async fn github_cloud_issue_pages_follow_the_repository_id_next_link_and_reject_
 }
 
 #[tokio::test]
+async fn github_issue_next_link_with_after_cursor_is_accepted_and_changed_filters_are_rejected() {
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let issue = json!({
+        "number": 1,
+        "title": "Issue",
+        "state": "open",
+        "user": {"login": "author"},
+        "html_url": "https://github.com/group/project/issues/1"
+    });
+    let reply_with_next = |next: &str| {
+        let mut page = response(json!([issue.clone()])).unwrap();
+        page.headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        Ok(page)
+    };
+    let real_shape = format!(
+        "https://api.github.com/repositories/42/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&after=Y3Vyc29yOnYyOpLPAAABoeC0mxjPAAAAAX36HDI%3D&page=2"
+    );
+    let changed_state = format!(
+        "https://api.github.com/repositories/42/issues?per_page={DEFAULT_PAGE_SIZE}&state=closed&after=abc&page=2"
+    );
+    let extra_filter = format!(
+        "https://api.github.com/repositories/42/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&labels=bug&after=abc&page=2"
+    );
+    let repeated_token = format!(
+        "https://api.github.com/repositories/42/issues?per_page={DEFAULT_PAGE_SIZE}&state=open&after=a&after=b&page=2"
+    );
+    let accepted = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        reply_with_next(&real_shape),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), accepted.clone())).unwrap();
+    let page = adapter
+        .list_issues(&identity(&scope), PageCursor::First, ProviderIssueState::Open)
+        .await
+        .unwrap();
+    assert_eq!(page.next.as_ref().map(|cursor| cursor.as_str()), Some(real_shape.as_str()));
+
+    let rejected = [changed_state, extra_filter, repeated_token];
+    let mut refusals = 0;
+    for next in &rejected {
+        let transport = ScriptedTransport::new(vec![
+            response(github_repository(scope.instance())),
+            reply_with_next(next),
+        ]);
+        let adapter = GithubAdapter::new(client(scope.clone(), transport)).unwrap();
+        let result = adapter
+            .list_issues(&identity(&scope), PageCursor::First, ProviderIssueState::Open)
+            .await;
+        assert!(matches!(result, Err(Error::Validation { .. })), "{next}: {result:?}");
+        refusals += 1;
+    }
+    assert_eq!(refusals, rejected.len());
+}
+
+#[tokio::test]
 async fn github_issue_scan_preserves_the_next_page_after_a_pull_request_only_budget() {
     let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
     let mut replies = vec![response(github_repository(scope.instance()))];

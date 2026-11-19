@@ -309,15 +309,7 @@ pub async fn run_foreground_start(
         emit(output)?;
         return Ok(code);
     };
-    let directory = match crate::data_dir::app_data_dir() {
-        Ok(directory) => directory,
-        Err(_) => {
-            let output = unavailable_for(START, PreviewUnavailable::Storage)?;
-            let code = output.exit_code();
-            emit(output)?;
-            return Ok(code);
-        }
-    };
+    let directory = crate::data_dir::app_data_dir()?;
     let store = match store::open_peer_sql_store(&directory) {
         Ok(store) => Arc::new(store),
         Err(_) => {

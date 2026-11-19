@@ -304,11 +304,7 @@ impl Target {
     pub async fn preview_mapping(&self) -> Result<PreviewMappingOutcome, Failure> {
         match self {
             Self::Local(local) => {
-                let Ok(data_dir) = data_dir::app_data_dir() else {
-                    return Ok(PreviewMappingOutcome::Unavailable(
-                        PreviewMappingUnavailable::Storage,
-                    ));
-                };
+                let data_dir = data_dir::app_data_dir()?;
                 let Ok(store) = store::open_peer_sql_store(&data_dir) else {
                     return Ok(PreviewMappingOutcome::Unavailable(
                         PreviewMappingUnavailable::Storage,
@@ -1345,7 +1341,7 @@ impl Local {
                     Error::Validation { reason: HISTORY_SNAPSHOT_CHANGED.to_owned() }.into()
                 );
             }
-            let data_dir = data_dir::app_data_dir().map_err(|_| history_progress_unavailable())?;
+            let data_dir = data_dir::app_data_dir()?;
             let host = HostClient::discover(data_dir)
                 .await
                 .map_err(|_| history_progress_unavailable())?

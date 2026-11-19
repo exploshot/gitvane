@@ -110,14 +110,12 @@ enum ScheduledStatus {
     },
 }
 
-fn scheduled_status() -> ScheduledStatus {
-    let result = data_dir::app_data_dir()
-        .and_then(|directory| store::open_peer_sql_store(&directory))
-        .and_then(|store| gitvane_core::dependency_corpus::read_scheduled_snapshot(&store));
-    match result {
-        Ok(Some(snapshot)) => ScheduledStatus::Available { snapshot: Box::new(snapshot) },
-        Ok(None) | Err(_) => ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
-    }
+fn scheduled_status() -> Result<ScheduledStatus, Error> {
+    let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+    Ok(match gitvane_core::dependency_corpus::read_scheduled_snapshot(&store)? {
+        Some(snapshot) => ScheduledStatus::Available { snapshot: Box::new(snapshot) },
+        None => ScheduledStatus::Unavailable { reason: SCHEDULED_UNAVAILABLE },
+    })
 }
 
 fn parse<T: DeserializeOwned>(value: &str, label: &str) -> Result<T, Error> {
@@ -147,7 +145,7 @@ pub async fn run_global(
             let result = gitvane_core::dependency_local::corpus_status(&directory, &configured)?;
             output(STATUS_COMMAND, "status", &result)
         }
-        CorpusCommand::Scheduled => output(SCHEDULED_COMMAND, "scheduled", &scheduled_status()),
+        CorpusCommand::Scheduled => output(SCHEDULED_COMMAND, "scheduled", &scheduled_status()?),
         CorpusCommand::Sync { request } => {
             let (directory, configured) = configured()?;
             network_permission(host_network_allowed, &configured)?;

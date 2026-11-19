@@ -169,12 +169,26 @@ fn branch_y(rect: &Rect) -> f32 {
     rect.y + (rect.height * HALF).min(BRANCH_DROP_PX)
 }
 
+#[derive(Clone, Copy)]
+struct LaneSpan {
+    top: f32,
+    bottom: f32,
+    lane: usize,
+}
+
+impl LaneSpan {
+    fn overlaps(&self, top: f32, bottom: f32) -> bool {
+        self.top < bottom && self.bottom > top
+    }
+}
+
 struct Trunk {
     from: usize,
     x: f32,
     origin: Point2,
     pin: Point2,
     side: bool,
+    span: LaneSpan,
 }
 
 impl Trunk {
@@ -183,7 +197,7 @@ impl Trunk {
         parent: Rect,
         branches: &[Branch],
         cards: &[(usize, Rect)],
-        lane: usize,
+        taken: &[LaneSpan],
     ) -> Self {
         let top = branches.iter().map(|branch| branch.rect.y).fold(parent.y, f32::min);
         let bottom =
@@ -198,12 +212,21 @@ impl Trunk {
         let below = branches.iter().all(|branch| branch.rect.y >= parent.bottom());
         if below && spanned.iter().all(|rect| rect.x > gutter) {
             let origin = (gutter, parent.bottom());
-            return Self { from, x: gutter, origin, pin: pin(gutter), side: false };
+            let span = LaneSpan { top, bottom, lane: 0 };
+            return Self { from, x: gutter, origin, pin: pin(gutter), side: false, span };
         }
-        let offset = TRUNK_STUB_PX + (lane % TRUNK_LANES) as f32 * TRUNK_LANE_PX;
+        let free = (0..TRUNK_LANES).find(|lane| {
+            !taken.iter().any(|span| span.lane == *lane && span.overlaps(top, bottom))
+        });
+        let lane = match free {
+            Some(lane) => lane,
+            None => taken.len() % TRUNK_LANES,
+        };
+        let offset = TRUNK_STUB_PX + lane as f32 * TRUNK_LANE_PX;
         let x = spanned.iter().map(|rect| rect.x).fold(parent.x, f32::min) - offset;
         let origin = (parent.x, branch_y(&parent));
-        Self { from, x, origin, pin: pin(parent.x), side: true }
+        let span = LaneSpan { top, bottom, lane };
+        Self { from, x, origin, pin: pin(parent.x), side: true, span }
     }
 
     fn edges(
@@ -576,7 +599,7 @@ impl Constellation {
         }
         let mut edges = Vec::new();
         let mut routes = Vec::new();
-        let mut lanes: HashMap<usize, usize> = HashMap::new();
+        let mut lanes: HashMap<usize, Vec<LaneSpan>> = HashMap::new();
         for (from, branches) in fans {
             let (Some(parent), Some(stack)) = (rects.get(&from), self.stack_of(from)) else {
                 continue;
@@ -584,9 +607,11 @@ impl Constellation {
             let Some(cards) = column.get(&stack) else {
                 continue;
             };
-            let lane = lanes.entry(stack).or_default();
-            let trunk = Trunk::new(from, *parent, &branches, cards, *lane);
-            *lane += usize::from(trunk.side);
+            let taken = lanes.entry(stack).or_default();
+            let trunk = Trunk::new(from, *parent, &branches, cards, taken);
+            if trunk.side {
+                taken.push(trunk.span);
+            }
             for (edge, route) in trunk.edges(branches, uses.get(&from).copied()) {
                 edges.push(edge);
                 routes.push(Some(route));
@@ -897,9 +922,6 @@ impl ConstellationSession {
     fn enter(&mut self, unit: usize) -> bool {
         let entered = self.stack_of(Some(unit)) != self.stack_of(self.opened);
         self.opened = Some(unit);
-        if entered {
-            self.hand_moved = false;
-        }
         entered
     }
 

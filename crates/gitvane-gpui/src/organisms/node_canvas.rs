@@ -21,7 +21,7 @@ use crate::model::{
     DetailLevel, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, Point2, Rect, Scene,
     Viewport, dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
 };
-use crate::molecules::{CardFold, ConstellationCard, constellation_card, empty_state};
+use crate::molecules::{CardFold, ConstellationCard, DiffScrolls, constellation_card, empty_state};
 use crate::theme;
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
@@ -53,6 +53,7 @@ pub struct NodeCanvas<'a> {
     pub session: &'a ConstellationSession,
     pub bounds: &'a CanvasBounds,
     pub focus: &'a FocusHandle,
+    pub diff_scrolls: &'a DiffScrolls,
     pub hunks: HunkSource<'a>,
 }
 
@@ -320,6 +321,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
                     fold,
                     lines: lines.as_deref(),
                     hunk_open: constellation?.hunk_open(unit),
+                    scroll: props.diff_scrolls.borrow_mut().entry(unit).or_default().clone(),
                     on_toggle_hunk,
                 })
                 .into_any_element(),

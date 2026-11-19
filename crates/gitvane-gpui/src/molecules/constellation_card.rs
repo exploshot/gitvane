@@ -1,8 +1,11 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, Hsla, MouseButton, SharedString, div, linear_color_stop, linear_gradient, px, rgb,
+    App, Div, Hsla, MouseButton, ScrollHandle, SharedString, div, linear_color_stop,
+    linear_gradient, px, rgb,
 };
 use review_analysis::WalkUnit;
 use shared_types::DiffLine;
@@ -14,6 +17,8 @@ use crate::model::{
     DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, syntax_language,
 };
 use crate::theme;
+
+pub type DiffScrolls = Rc<RefCell<HashMap<usize, ScrollHandle>>>;
 
 pub struct CardFold {
     pub view: FoldView,
@@ -31,6 +36,7 @@ pub struct ConstellationCard<'a> {
     pub fold: Option<CardFold>,
     pub lines: Option<&'a [DiffLine]>,
     pub hunk_open: bool,
+    pub scroll: ScrollHandle,
     pub on_toggle_hunk: Rc<dyn Fn(&mut App)>,
 }
 
@@ -93,7 +99,9 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
     let visible = inner_width(props);
     let width = lines.iter().take(shown).map(line_width).fold(visible, f32::max);
     let surface = rgb(theme::palette().surface);
-    let fade = (width > visible).then(|| {
+    let offset = props.scroll.offset().x;
+    let at_end = offset <= px(visible - width);
+    let fade = (width > visible && !at_end).then(|| {
         div().absolute().top_0().right_0().h_full().w(px(theme::CANVAS_DIFF_FADE_PX)).bg(
             linear_gradient(
                 theme::CANVAS_DIFF_FADE_ANGLE_DEG,
@@ -135,6 +143,7 @@ fn diff_block(props: &ConstellationCard<'_>) -> Div {
                         .w(px(visible))
                         .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
                         .overflow_x_scroll()
+                        .track_scroll(&props.scroll)
                         .restrict_scroll_to_axis()
                         .bg(surface)
                         .child(div().flex().flex_col().w(px(width)).children(rows)),

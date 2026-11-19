@@ -1,4 +1,5 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -24,7 +25,7 @@ use crate::model::{
     ReviewDrafts, ReviewIntent, ReviewMode, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag,
     SplitLayout, SplitSide, SubmitRoute, is_browsable,
 };
-use crate::molecules::{GapAction, VerdictControl};
+use crate::molecules::{DiffScrolls, GapAction, VerdictControl};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
     LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
@@ -73,6 +74,7 @@ pub struct ReviewView {
     constellation_generation: u64,
     constellation_head: Option<String>,
     canvas_bounds: CanvasBounds,
+    diff_scrolls: DiffScrolls,
     canvas_focus: FocusHandle,
     analysis: Option<ReviewIntent>,
     stack: ReviewStackNav,
@@ -112,6 +114,7 @@ impl ReviewView {
             constellation_generation: 0,
             constellation_head: None,
             canvas_bounds: Rc::new(Cell::new(Rect::default())),
+            diff_scrolls: Rc::new(RefCell::new(HashMap::new())),
             canvas_focus: cx.focus_handle(),
             analysis: None,
             stack: ReviewStackNav::default(),
@@ -572,6 +575,7 @@ impl ReviewView {
     }
 
     fn start_constellation(&mut self, cx: &mut Context<Self>) {
+        self.diff_scrolls.borrow_mut().clear();
         self.constellation_head = self.current_head();
         self.constellation_generation += 1;
         let generation = self.constellation_generation;
@@ -1092,6 +1096,7 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
+                    diff_scrolls: &self.diff_scrolls,
                     hunks: &|unit: &WalkUnit| self.model.hunk_lines(&unit.path, unit.lines),
                 },
                 &on_canvas,

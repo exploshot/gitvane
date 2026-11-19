@@ -27,8 +27,8 @@ use crate::model::{
     ReviewRow, ReviewSideTab, ReviewVerdict,
 };
 use crate::molecules::{
-    DropdownAlign, VerdictControl, changed_file_row, directory_row, dropdown_host, empty_state,
-    menu_row, mode_pill, review_mark_toggle,
+    DropdownAlign, changed_file_row, directory_row, dropdown_host, empty_state, menu_row,
+    mode_pill, review_mark_toggle,
 };
 use crate::organisms::review_side_pane::{ReviewSide, review_side_pane};
 use crate::theme;
@@ -69,6 +69,11 @@ pub type ReviewHandler = ActionHandler<ReviewAction>;
 pub struct ReviewGutters {
     pub tree: Stateful<Div>,
     pub side: Stateful<Div>,
+}
+
+pub struct VerdictControl {
+    pub verdict: ReviewVerdict,
+    pub blocked: Option<&'static str>,
 }
 
 pub struct ReviewWorkspace<'a> {

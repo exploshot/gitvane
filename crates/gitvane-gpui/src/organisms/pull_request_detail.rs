@@ -4,8 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, deferred, div, px, rgb};
 
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge, caps_title,
-    icon_button, meta_text, muted_text, surface,
+    BadgeTone, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge,
+    caps_title, icon_button, meta_text, muted_text, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,10 +14,10 @@ use crate::element_ids::{
 };
 use crate::model::{
     CiInsightsBody, ManagementConfirmation, PreviewPanelView, PullRequestBarAction,
-    PullRequestBarView, PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget, initials,
-    state_pill,
+    PullRequestBarView, PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction,
+    ReviewTarget, control_block, initials, state_pill,
 };
-use crate::molecules::{empty_state, pull_request_action_bar};
+use crate::molecules::{control_button, empty_state, pull_request_action_bar};
 use crate::organisms::{
     RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, modal_frame,
     pr_preview_panel,
@@ -33,7 +33,22 @@ pub struct PullRequestDetail<'a> {
 }
 
 fn section(title: &'static str, body: impl IntoElement) -> Div {
-    div().flex().flex_col().gap_1().child(caps_title(title)).child(div().min_w_0().child(body))
+    section_with_action(title, None, body)
+}
+
+fn section_with_action(
+    title: &'static str,
+    action: Option<AnyElement>,
+    body: impl IntoElement,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div().flex().items_center().justify_between().child(caps_title(title)).children(action),
+        )
+        .child(div().min_w_0().child(body))
 }
 
 fn body_text(text: impl Into<SharedString>) -> Div {
@@ -129,7 +144,11 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
     )
 }
 
-fn sections(row: &PullRequestRowView) -> Vec<Div> {
+fn sections(
+    row: &PullRequestRowView,
+    bar: &PullRequestBarView,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Vec<Div> {
     let detail = &row.detail;
     let labels = detail.labels.as_ref().filter(|labels| !labels.is_empty());
     let reviewers = detail.reviewers.as_ref().filter(|reviewers| !reviewers.is_empty());
@@ -138,10 +157,20 @@ fn sections(row: &PullRequestRowView) -> Vec<Div> {
             .branches
             .clone()
             .map(|branches| section(copy::REPO_PR_SECTION_BRANCHES, body_text(branches))),
-        detail
-            .checks
-            .clone()
-            .map(|checks| section(copy::REPO_PR_SECTION_CHECKS, body_text(checks))),
+        detail.checks.clone().map(|checks| {
+            let rerun = PullRequestControl::RerunChecks;
+            let action = rerun.applies_to(row).then(|| {
+                control_button(
+                    rerun,
+                    ButtonKind::Ghost,
+                    control_block(rerun, row, bar),
+                    RepositoryPullRequestsAction::Bar,
+                    on_action,
+                )
+                .into_any_element()
+            });
+            section_with_action(copy::REPO_PR_SECTION_CHECKS, action, body_text(checks))
+        }),
         labels.map(|labels| {
             section(
                 copy::REPO_PR_SECTION_LABELS,
@@ -223,7 +252,7 @@ pub fn pull_request_detail(
                 .overflow_y_scroll()
                 .gap(px(theme::DETAIL_SECTION_GAP_PX))
                 .p(px(theme::DETAIL_PADDING_PX))
-                .children(sections(row))
+                .children(sections(row, &detail.bar, on_action))
                 .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
                 .children(detail.preview.map(|preview| pr_preview_panel(preview, on_action))),
         )

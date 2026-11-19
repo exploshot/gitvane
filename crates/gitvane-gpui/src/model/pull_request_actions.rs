@@ -21,15 +21,6 @@ pub enum PullRequestControl {
 }
 
 impl PullRequestControl {
-    pub const ALL: [Self; 6] = [
-        Self::Merge,
-        Self::Close,
-        Self::Reopen,
-        Self::MarkReady,
-        Self::Checkout,
-        Self::RerunChecks,
-    ];
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Merge => copy::PR_ACTION_MERGE,
@@ -68,7 +59,7 @@ impl PullRequestControl {
             Self::Merge | Self::Close => row.is_open(),
             Self::Reopen => row.detail.state == Some(PrQueryState::Closed),
             Self::MarkReady => row.is_open() && row.detail.draft,
-            Self::Checkout => true,
+            Self::Checkout => row.is_open(),
             Self::RerunChecks => row.detail.failed_checks.is_some_and(|failed| failed > 0),
         }
     }
@@ -314,6 +305,7 @@ impl PullRequestBarState {
         match action {
             PullRequestBarAction::OpenReview(target) => PullRequestBarEffect::OpenReview(target),
             PullRequestBarAction::OpenInBrowser(target) => {
+                self.overflow_open = false;
                 PullRequestBarEffect::OpenInBrowser(target)
             }
             PullRequestBarAction::SetOverflow(open) => {
@@ -362,6 +354,7 @@ impl PullRequestBarState {
                 action_request(row, ProviderPullRequestAction::RerunFailedChecks),
             ),
             PullRequestBarAction::Checkout => {
+                self.overflow_open = false;
                 self.run(PullRequestControl::Checkout, row, &view, checkout_command(row))
             }
         }

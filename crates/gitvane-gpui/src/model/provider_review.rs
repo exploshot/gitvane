@@ -114,7 +114,6 @@ pub struct ReviewTarget {
     pub title: String,
     pub state: Option<PillView>,
     pub section: ReviewSection,
-    pub verdict: Option<ReviewVerdict>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,12 +141,7 @@ impl ReviewTarget {
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
             section: ReviewSection::Changes,
-            verdict: None,
         }
-    }
-
-    pub fn with_verdict(self, verdict: ReviewVerdict) -> Self {
-        Self { verdict: Some(verdict), ..self }
     }
 
     pub fn in_section(self, section: ReviewSection) -> Self {

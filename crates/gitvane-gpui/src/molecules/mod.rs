@@ -55,7 +55,6 @@ mod panel_header;
 mod popover;
 mod profile_writer_badge;
 mod pull_request_action_bar;
-mod verdict_control;
 mod pull_request_row;
 mod pull_request_summary;
 mod rebase_step_row;
@@ -155,8 +154,7 @@ pub use ownership_panel::{ownership_panel, ownership_section};
 pub use panel_header::{panel_frame, panel_header, untitled_panel_header};
 pub use popover::{DropdownAlign, dropdown_host, hovercard_host, open_on_arrows, popover_host};
 pub use profile_writer_badge::profile_writer_badge;
-pub use pull_request_action_bar::pull_request_action_bar;
-pub use verdict_control::VerdictControl;
+pub use pull_request_action_bar::{control_button, pull_request_action_bar};
 pub use pull_request_row::{author_chip, pull_request_row};
 pub use pull_request_summary::{PullRequestSummaryState, pull_request_summary};
 pub use rebase_step_row::{

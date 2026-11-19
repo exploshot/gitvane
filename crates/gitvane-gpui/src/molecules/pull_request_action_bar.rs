@@ -25,22 +25,20 @@ fn overflow_entries(
     view: &PullRequestBarView,
 ) -> Vec<(&'static str, PullRequestBarAction, Option<&'static str>)> {
     let target = ReviewTarget::from_row(row);
-    let rerun = PullRequestControl::RerunChecks;
     let copies = [
         row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url)),
         Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone())),
-        row.head.as_ref().map(|head| (copy::REPO_PR_COPY_HEAD_BRANCH, head.branch.clone())),
     ]
     .into_iter()
     .flatten()
     .map(|(label, text)| (label, PullRequestBarAction::Copy(text), None));
+    let branch = PullRequestControl::Checkout;
+    let go_to_branch = row.head.as_ref().map(|_| {
+        (copy::REPO_PR_GO_TO_BRANCH, branch.bar_action(), control_block(branch, row, view))
+    });
     copies
         .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser(target), None)])
-        .chain(
-            rerun
-                .applies_to(row)
-                .then(|| (rerun.label(), rerun.bar_action(), control_block(rerun, row, view))),
-        )
+        .chain(go_to_branch)
         .collect()
 }
 
@@ -115,7 +113,7 @@ fn merge_methods_menu<A: Clone + 'static>(
     })
 }
 
-fn control_button<A: Clone + 'static>(
+pub fn control_button<A: Clone + 'static>(
     control: PullRequestControl,
     kind: ButtonKind,
     blocked: Option<&'static str>,
@@ -207,7 +205,9 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         .gap_2()
         .children(primary)
         .child(open_review)
-        .child(control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action))
+        .children(Checkout.applies_to(row).then(|| {
+            control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action)
+        }))
         .children(
             Close
                 .applies_to(row)

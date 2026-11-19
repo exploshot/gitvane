@@ -141,7 +141,7 @@ pub use operations::{
     rebase_panel, recovered_sessions,
 };
 pub use provider_review::{
-    ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, review_workspace,
+    ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
 };
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
 pub use pull_request_centre::{DismissHandler, PullRequestCentreHandlers, pull_request_centre};

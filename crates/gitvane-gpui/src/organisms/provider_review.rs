@@ -60,6 +60,7 @@ pub enum ReviewAction {
     DeleteDraftComment(usize),
     RecoverDraft(DraftRecoveryAction),
     ShowMoreStacks,
+    OpenStackLayer(usize),
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;

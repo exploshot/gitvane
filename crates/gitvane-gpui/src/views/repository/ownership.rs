@@ -7,11 +7,9 @@ use shared_types::repository_insights::OwnershipGaps;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::model::OwnershipEffect;
 use crate::model::times::{SECONDS_PER_DAY, epoch_seconds};
+use crate::model::{OWNERSHIP_WINDOW_DAYS, OwnershipEffect};
 use crate::theme;
-
-const OWNERSHIP_WINDOW_DAYS: i64 = 90;
 
 impl RepositoryView {
     pub(super) fn load_ownership_gaps(&mut self, cx: &mut Context<Self>) {

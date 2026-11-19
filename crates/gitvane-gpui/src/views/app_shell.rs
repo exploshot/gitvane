@@ -466,6 +466,7 @@ impl AppShell {
         cx.subscribe(&view, |this, _, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => this.close_review(cx),
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
+            ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
         })
         .detach();
         self.review = Some(view);

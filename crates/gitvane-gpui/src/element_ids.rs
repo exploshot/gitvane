@@ -1832,6 +1832,10 @@ pub const REVIEW_SIDE_TAB_OVERVIEW_ID: &str = "review-side-tab-overview";
 pub const REVIEW_SIDE_TAB_THREADS_ID: &str = "review-side-tab-threads";
 pub const REVIEW_SIDE_TAB_CHECKS_ID: &str = "review-side-tab-checks";
 pub const REVIEW_SIDE_TAB_PENDING_ID: &str = "review-side-tab-pending";
+pub const REVIEW_SIDE_TAB_ANALYSIS_ID: &str = "review-side-tab-analysis";
+pub const REVIEW_ANALYSIS_EMPTY_SELECTOR: &str = "review-analysis-empty";
+pub const REVIEW_STACK_EMPTY_SELECTOR: &str = "review-stack-empty";
+const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
 pub const REVIEW_PENDING_EMPTY_SELECTOR: &str = "review-pending-empty";
 const REVIEW_PENDING_EDIT_PREFIX: &str = "review-pending-edit-";
 const REVIEW_PENDING_DELETE_PREFIX: &str = "review-pending-delete-";
@@ -1855,6 +1859,10 @@ pub fn review_pending_delete_id(index: usize) -> SharedString {
 
 pub fn review_pending_recovery_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_PENDING_RECOVERY_PREFIX}{index}"))
+}
+
+pub fn review_stack_layer_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REVIEW_STACK_LAYER_PREFIX}{index}"))
 }
 
 pub fn review_check_id(index: usize) -> SharedString {

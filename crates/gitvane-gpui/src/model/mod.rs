@@ -80,6 +80,7 @@ mod repository_pull_requests;
 mod repository_settings;
 mod review_actions;
 mod review_drafts;
+mod review_insight;
 mod review_marks;
 mod rows;
 mod saved_pull_requests;
@@ -294,7 +295,9 @@ pub use operations::{
     integration_commits_line, integration_label, integration_slug, recovery_plan, recovery_rows,
     session_from_outcome, session_rows, submit_plan, undo_offer,
 };
-pub use ownership_gaps::{OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows};
+pub use ownership_gaps::{
+    OWNERSHIP_WINDOW_DAYS, OwnershipEffect, OwnershipGapsModel, OwnershipLine, OwnershipRows,
+};
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference};
 pub use provider_review::{
     ProviderReviewModel, ReviewAvailability, ReviewCheck, ReviewCheckState, ReviewHeader,
@@ -357,6 +360,7 @@ pub use review_drafts::{
     DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit, PendingControls, PendingRow,
     ReviewDrafts, SubmitRoute,
 };
+pub use review_insight::{ReviewGroupRow, ReviewIntent, ReviewStackLayer, ReviewStackNav};
 pub use review_marks::{ReviewMarks, ReviewMarksSnapshot};
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use saved_pull_requests::{

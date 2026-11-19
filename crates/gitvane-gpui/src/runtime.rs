@@ -946,7 +946,7 @@ impl RepositoryRuntime {
         review: WorkspaceReview,
         progress: watch::Sender<Option<ReviewRepositoryProgress>>,
         pages: mpsc::UnboundedSender<ReviewAnalysisPage>,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<ReviewAnalysisManifest> {
         let providers = self.providers();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -956,10 +956,9 @@ impl RepositoryRuntime {
             if let Some((scope, manifest)) =
                 complete_review_analysis(&review, store, provider).await?
             {
-                return each_stored_page(store, &scope, &manifest, |page| {
-                    forward_page(&pages, page)
-                })
-                .await;
+                each_stored_page(store, &scope, &manifest, |page| forward_page(&pages, page))
+                    .await?;
+                return Ok(manifest);
             }
             let sink: ReviewProgressSink = Arc::new(move |update| {
                 progress.send_replace(Some(update));
@@ -984,11 +983,13 @@ impl RepositoryRuntime {
                 None,
             )
             .await?;
-            if forwarded.load(Ordering::SeqCst) >= manifest.stack_ids.len() {
-                return Ok(());
+            if forwarded.load(Ordering::SeqCst) < manifest.stack_ids.len() {
+                each_stored_page(store, &manifest.scope, &manifest, |page| {
+                    forward_page(&pages, page)
+                })
+                .await?;
             }
-            each_stored_page(store, &manifest.scope, &manifest, |page| forward_page(&pages, page))
-                .await
+            Ok(manifest)
         })
     }
 

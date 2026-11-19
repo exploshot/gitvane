@@ -4,6 +4,8 @@ use shared_types::repository_insights::OwnershipGaps;
 use super::repository::LoadGate;
 use crate::copy;
 
+pub const OWNERSHIP_WINDOW_DAYS: i64 = 90;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnershipLine {
     pub path: String,

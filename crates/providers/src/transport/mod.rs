@@ -297,11 +297,7 @@ impl GitHubSyncRequest {
     }
 
     pub(crate) fn states(&self) -> &'static [&'static str] {
-        if self.open_only {
-            &["OPEN"]
-        } else {
-            &["OPEN", "MERGED", "CLOSED"]
-        }
+        if self.open_only { &["OPEN"] } else { &["OPEN", "MERGED", "CLOSED"] }
     }
 
     pub(crate) fn owner(&self) -> &str {

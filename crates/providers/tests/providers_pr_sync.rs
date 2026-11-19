@@ -716,7 +716,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
     assert_eq!(body2["variables"]["cursor"], "cursor_page_1");
 
     drop(requests);
-    transport.assert_exhausted(4);
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]

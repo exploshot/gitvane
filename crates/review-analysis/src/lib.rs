@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod graph;
 mod hunk_walk;
@@ -1291,14 +1291,19 @@ pub fn analyze_pull_request_with_rules_and_publication(
     begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
     publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
-    analyze_pull_request_with_rules_and_hotspots(
+    let local_diff_started = Instant::now();
+    let local_evidence = local_review_evidence(repo_path, inventory)?;
+    let local_diff_duration = local_diff_started.elapsed();
+    let (analysis, mut durations) = analyze_pull_request_with_rules_and_hotspots(
         repo_path,
         inventory,
         ReviewOrderRuleInput { table: rule_table, source: table_source },
         &ReviewHotspotInput::Available(BTreeMap::new()),
-        local_review_evidence(repo_path, inventory)?,
+        local_evidence,
         ReviewAnalysisCallbacks { progress, begin, publish },
-    )
+    )?;
+    durations.authoritative_diff += local_diff_duration;
+    Ok((analysis, durations))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

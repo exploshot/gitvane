@@ -45,6 +45,7 @@ use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
+use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
 use shared_types::flow::{FlowExecution, FlowPackage};
@@ -53,7 +54,7 @@ use shared_types::history_reorder::HistoryReorderPreflight;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{
-    ProviderAccount, ProviderChangedFile, ProviderIssuePage, ProviderIssueState,
+    ProviderAccount, ProviderChangedFile, ProviderIssuePage, ProviderIssueState, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
     ProviderReviewDetail, ProviderReviewPage, ProviderReviewReceipt, ProviderReviewSection,
     ProviderReviewSubmit,
@@ -145,6 +146,7 @@ const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
+const REVIEW_CONNECTION_UNKNOWN: &str = "the review connection is not a known provider account";
 const REVIEW_PAGE_SECTION_MISMATCH: &str = "the provider answered a different review section";
 const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
@@ -906,13 +908,29 @@ impl RepositoryRuntime {
         number: u64,
         expected_head: String,
         first_cursor: String,
-    ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
+        loaded: usize,
+        pages: mpsc::UnboundedSender<Vec<ProviderChangedFile>>,
+    ) -> RuntimeFuture<bool> {
         let providers = self.providers();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let mut files = Vec::new();
+            let github = session
+                .provider_accounts()
+                .await?
+                .iter()
+                .find(|account| account.connection_id == repository.connection_id)
+                .map(|account| account.kind == ProviderKind::GitHub)
+                .ok_or_else(|| Error::Validation {
+                    reason: REVIEW_CONNECTION_UNKNOWN.to_owned(),
+                })?;
+            let mut remaining = if github {
+                GITHUB_REVIEW_FILES_PAGE_CEILING.saturating_sub(loaded)
+            } else {
+                usize::MAX
+            };
             let mut cursor = first_cursor;
-            loop {
+            while remaining > 0 {
                 let page = load_provider_review_page_impl(
                     environment.provider().as_ref(),
                     repository.clone(),
@@ -927,7 +945,12 @@ impl RepositoryRuntime {
                         reason: REVIEW_PAGE_SECTION_MISMATCH.to_owned(),
                     });
                 };
-                files.extend(page.items);
+                let mut items = page.items;
+                items.truncate(remaining);
+                remaining -= items.len();
+                if pages.send(items).is_err() {
+                    return Ok(false);
+                }
                 match page.next_cursor {
                     Some(next) if next != cursor => cursor = next,
                     Some(_) => {
@@ -935,9 +958,10 @@ impl RepositoryRuntime {
                             reason: REVIEW_PAGE_CURSOR_STALLED.to_owned(),
                         });
                     }
-                    None => return Ok(files),
+                    None => return Ok(remaining == 0),
                 }
             }
+            Ok(true)
         })
     }
 

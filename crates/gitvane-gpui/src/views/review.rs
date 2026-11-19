@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -33,6 +33,7 @@ use crate::organisms::{
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
+use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::{ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress};
 use tokio::sync::{mpsc, watch};
@@ -133,11 +134,21 @@ impl ReviewView {
     }
 
     fn absorb_files(&mut self, cx: &mut Context<Self>) {
-        let (drawable, errors) = self.model.hunk_readability();
+        let drawable = self.readable_files(0, cx);
+        self.constellation.set_drawable(drawable);
+    }
+
+    fn absorb_appended_files(&mut self, from: usize, cx: &mut Context<Self>) {
+        let drawable = self.readable_files(from, cx);
+        self.constellation.extend_drawable(drawable);
+    }
+
+    fn readable_files(&self, from: usize, cx: &mut Context<Self>) -> HashSet<String> {
+        let (drawable, errors) = self.model.hunk_readability(from);
         for error in errors {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
-        self.constellation.set_drawable(drawable);
+        drawable
     }
 
     fn report_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
@@ -383,29 +394,88 @@ impl ReviewView {
             return;
         };
         let target = self.model.target();
+        let (pages, mut arrivals) = mpsc::unbounded_channel();
         let loading = self.runtime.provider_review_remaining_files(
             target.repository(),
             target.number,
             head,
             cursor,
+            self.model.file_count(),
+            pages,
         );
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
+        let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_REVIEW_FILES, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_REVIEW_FILES, loading, cx).await;
+            let mut append_failed = false;
+            while let Some(mut batch) = arrivals.recv().await {
+                while let Ok(page) = arrivals.try_recv() {
+                    batch.extend(page);
+                }
+                let Some(view) = this.upgrade() else { break };
+                let (current, failed) = view.update(cx, |view, cx| {
+                    let from = view.model.file_count();
+                    let outcome = view.model.append_files(generation, batch);
+                    let current = matches!(outcome, Ok(true));
+                    if current {
+                        view.absorb_appended_files(from, cx);
+                        view.report_files_progress(job, cx);
+                    }
+                    let failed = match outcome {
+                        Ok(_) => false,
+                        Err(error) => {
+                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                            true
+                        }
+                    };
+                    cx.notify();
+                    (current, failed)
+                });
+                if !current {
+                    append_failed = failed;
+                    break;
+                }
+            }
+            drop(arrivals);
+            let outcome = loading.await;
+            let finished = match &outcome {
+                Ok(_) if !append_failed => JobOutcome::Finished,
+                _ => JobOutcome::Failed,
+            };
+            settle(&jobs, &messages, job, finished, cx);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    match outcome.and_then(|files| view.model.append_files(generation, files)) {
-                        Ok(true) => view.absorb_files(cx),
-                        Ok(false) => {}
-                        Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                    if view.model.admits(generation) && !append_failed {
+                        match outcome {
+                            Ok(true) => view.report_files_capped(cx),
+                            Ok(false) => {}
+                            Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                        }
                     }
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    fn report_files_progress(&self, job: u64, cx: &mut Context<Self>) {
+        let reported = self.model.files_progress().and_then(|(loaded, total)| {
+            self.jobs.update(cx, |jobs, cx| jobs.report(job, loaded, total, cx))
+        });
+        if let Err(error) = reported {
+            self.report(copy::REVIEW_FILES_FAILED, &error, cx);
+        }
+    }
+
+    fn report_files_capped(&self, cx: &mut Context<Self>) {
+        let loaded = self.model.file_count() as u64;
+        let missing = match self.model.changed_file_total() {
+            Some(total) if total <= loaded => return,
+            total => total.map(|total| total - loaded),
+        };
+        let line = copy::review_files_capped(missing, GITHUB_REVIEW_FILES_PAGE_CEILING);
+        self.report_diagnostics(&[line], cx);
     }
 
     fn load_linked_repository(&mut self, cx: &mut Context<Self>) {
@@ -476,11 +546,25 @@ impl ReviewView {
 
     fn load_ownership_gaps(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let generation = self.ownership.begin();
+        self.read_ownership_gaps(generation, path, true, cx);
+    }
+
+    fn read_ownership_gaps(
+        &mut self,
+        generation: u64,
+        path: PathBuf,
+        tracked: bool,
+        cx: &mut Context<Self>,
+    ) {
         let loading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_OWNERSHIP, loading, cx).await;
+            let outcome = if tracked {
+                track(&jobs, &messages, copy::JOB_LOADING_OWNERSHIP, loading, cx).await
+            } else {
+                loading.await
+            };
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match view.ownership.apply(generation, outcome) {
@@ -505,7 +589,7 @@ impl ReviewView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.ownership.admits(generation) {
-                        view.load_ownership_gaps(path, cx);
+                        view.read_ownership_gaps(generation, path, false, cx);
                     }
                 });
             }

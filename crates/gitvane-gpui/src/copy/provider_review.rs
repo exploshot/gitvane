@@ -55,6 +55,7 @@ pub const REVIEW_STATE_CLOSED: &str = "Closed";
 pub const REVIEW_STATE_MERGED: &str = "Merged";
 pub const REVIEW_STATE_LOCKED: &str = "Locked";
 pub const REVIEW_FILE_INDEX_INVALID: &str = "The file position is out of range";
+pub const REVIEW_FILE_COUNT_INVALID: &str = "A file count from the provider is out of range";
 pub const REVIEW_COUNT_INVALID: &str = "A line count from the provider is out of range";
 
 pub fn review_heading(number: u64, title: &str) -> String {
@@ -80,6 +81,19 @@ pub fn review_status_counts(
         None => files.to_string(),
     };
     format!("{changed} changed \u{b7} +{additions} \u{2212}{deletions}")
+}
+
+pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
+    match missing {
+        Some(missing) => {
+            format!(
+                "{missing} changed files are not shown because at most {limit} files are loaded."
+            )
+        }
+        None => {
+            format!("Some changed files are not shown because at most {limit} files are loaded.")
+        }
+    }
 }
 
 pub fn review_author(author: &str) -> String {

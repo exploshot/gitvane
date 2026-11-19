@@ -61,7 +61,6 @@ impl Render for CardTooltip {
             .text_color(rgb(palette.text))
             .child(
                 div()
-                    .min_w_0()
                     .when(structured, |title| title.font_weight(FontWeight::SEMIBOLD))
                     .child(SharedString::from(self.0.title.clone())),
             )

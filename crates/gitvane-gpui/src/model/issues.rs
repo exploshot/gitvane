@@ -233,7 +233,7 @@ pub struct IssueEntry {
 pub enum IssuesBody {
     Loading,
     Withheld,
-    Notice(&'static str),
+    ProviderUnavailable,
     NoIssues,
     Filtered(usize),
     Unconnected,
@@ -784,7 +784,7 @@ impl IssuesModel {
         }
         match &self.provider {
             ProviderListing::Linked(_) => self.empty(),
-            _ if self.provider_failed => IssuesBody::Notice(copy::ISSUES_PROVIDER_UNAVAILABLE),
+            _ if self.provider_failed => IssuesBody::ProviderUnavailable,
             _ if self.provider_cancelled => self.empty(),
             _ => IssuesBody::Unconnected,
         }

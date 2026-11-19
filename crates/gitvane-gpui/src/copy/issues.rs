@@ -42,6 +42,9 @@ pub const ISSUES_LOAD_FAILED: &str = "Could not load tracker issues";
 pub const ISSUE_OPEN_FAILED: &str = "Could not open the issue";
 pub const ISSUES_PROVIDER_LOAD_FAILED: &str = "Could not load provider issues";
 pub const ISSUES_PROVIDER_UNAVAILABLE: &str = "Provider issues are unavailable";
+pub const ISSUES_PROVIDER_UNAVAILABLE_DETAIL: &str =
+    "The message centre lists what went wrong. Retry to load them again.";
+pub const ISSUES_RETRY: &str = "Retry";
 pub const ISSUES_PROVIDER_CURSOR_REPEATED: &str =
     "The provider repeated a page cursor; remaining issues need Load more";
 pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe issue address";

@@ -14,9 +14,9 @@ use crate::copy;
 use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
     ISSUES_CONNECT_ID, ISSUES_HINT_SELECTOR, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR,
-    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID, ISSUES_SORT_ID,
-    ISSUES_SOURCE_ID, ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID, JIRA_PREPARE_FLOW_ID,
-    JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, jira_transition_id,
+    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_RETRY_ID, ISSUES_ROWS_ID, ISSUES_SCOPE_ID,
+    ISSUES_SORT_ID, ISSUES_SOURCE_ID, ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
+    JIRA_PREPARE_FLOW_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, jira_transition_id,
 };
 use crate::model::{
     CardView, IssueEntry, IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction,
@@ -292,9 +292,20 @@ pub fn issues_panel(
             ISSUES_NOTICE_SELECTOR,
         )
         .into_any_element(),
-        IssuesBody::Notice(line) => {
-            div().child(empty_state(line, None, ISSUES_NOTICE_SELECTOR)).into_any_element()
-        }
+        IssuesBody::ProviderUnavailable => div()
+            .child(centred_empty_state(
+                IconName::TriangleAlert,
+                copy::ISSUES_PROVIDER_UNAVAILABLE,
+                copy::ISSUES_PROVIDER_UNAVAILABLE_DETAIL,
+                ISSUES_NOTICE_SELECTOR,
+            ))
+            .child(div().flex().justify_center().child(text_action(
+                ISSUES_RETRY_ID,
+                copy::ISSUES_RETRY,
+                true,
+                action_click(on_action, IssuesAction::Refresh),
+            )))
+            .into_any_element(),
         IssuesBody::Unconnected => div()
             .child(empty_state(copy::ISSUES_NO_CONNECTION, None, ISSUES_NOTICE_SELECTOR))
             .child(text_action(

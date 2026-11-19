@@ -1146,7 +1146,8 @@ pub use ssh_probe::SshProbeError;
 mod daemon_artifact;
 pub use daemon_artifact::{
     DaemonArtifactError, DaemonArtifactProtocolMismatch, DaemonArtifactSearch,
-    ResourceDirectorySource, SearchedDirectory,
+    RESOURCE_DIRECTORY_ENV, ResourceDirectorySource, ResourceDirectoryUnresolved, ResourceLocation,
+    SearchedDirectory,
 };
 
 mod daemon_bootstrap;

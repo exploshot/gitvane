@@ -24,7 +24,7 @@ use gitvane_core::remote_workers::{
     RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerProfile,
     RemoteWorkerSubscription, SendOutput,
 };
-use shared_errors::{Error, RemoteConnectError, Result};
+use shared_errors::{Error, RemoteConnectError, ResourceDirectoryUnresolved, Result};
 use shared_types::remote_clone::{CloneCancelOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHosts,
@@ -101,7 +101,13 @@ impl RemoteRuntime {
             Ok(resolved) => (resolved, None),
             Err(error) => (None, Some(error.to_string())),
         };
-        let catalog = load_packaged_daemon_catalog(resolved.as_ref());
+        let catalog =
+            load_packaged_daemon_catalog(resolved.as_ref().ok_or_else(
+                || match &resource_dir_failure {
+                    Some(detail) => ResourceDirectoryUnresolved::ResolutionFailed(detail.clone()),
+                    None => ResourceDirectoryUnresolved::PackagedLookupMissed,
+                },
+            ));
         let transport = consented_release_transport(ReleaseTransportInputs {
             database,
             artifacts: catalog.artifacts,

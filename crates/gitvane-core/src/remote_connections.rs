@@ -16,8 +16,8 @@ use providers_remote::{
     stage_remote_resources,
 };
 use shared_errors::{
-    DaemonArtifactSearch, Error, ErrorClass, RemoteConnectError, SshConfigError, SshDirectoryError,
-    SshHostSpecsError,
+    DaemonArtifactSearch, Error, ErrorClass, RemoteConnectError, ResourceDirectoryUnresolved,
+    ResourceLocation, SshConfigError, SshDirectoryError, SshHostSpecsError,
 };
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
@@ -115,19 +115,22 @@ pub fn packaged_daemon_artifact_base(resource_dir: &Path) -> PathBuf {
 }
 
 pub fn load_packaged_daemon_catalog(
-    resource_dir: Option<&ResolvedResourceDirectory>,
+    resolution: Result<&ResolvedResourceDirectory, ResourceDirectoryUnresolved>,
 ) -> DaemonArtifactCatalog {
-    match resource_dir {
-        Some(resolved) => {
-            let base = packaged_daemon_artifact_base(&resolved.path);
-            providers_remote::load_daemon_artifact_catalog_for_targets(
-                &base,
-                env!("CARGO_PKG_VERSION"),
-                PACKAGED_DAEMON_ARTIFACT_TARGETS,
-            )
-            .searched(base, resolved.source)
-        }
-        None => DaemonArtifactCatalog::default(),
+    match resolution {
+        Ok(resolved) => providers_remote::load_daemon_artifact_catalog_for_targets(
+            &packaged_daemon_artifact_base(&resolved.path),
+            resolved.source,
+            env!("CARGO_PKG_VERSION"),
+            PACKAGED_DAEMON_ARTIFACT_TARGETS,
+        ),
+        Err(cause) => DaemonArtifactCatalog {
+            search: DaemonArtifactSearch {
+                location: ResourceLocation::Unresolved(cause),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
     }
 }
 

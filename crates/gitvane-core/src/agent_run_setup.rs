@@ -5,7 +5,7 @@ use agents::{ContainedWorkerBackend, LeaseService};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage,
-    ResourceDirectorySource, Result,
+    RESOURCE_DIRECTORY_ENV, ResourceDirectorySource, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
@@ -38,7 +38,6 @@ const SIDECAR_FINGERPRINT_FILES: [&str; 3] =
     ["sidecars/manifest.json", "sidecars/cloud-hypervisor", "sidecars/virtiofsd"];
 const GUEST_OBJECT_DIRECTORY: &str = "guest-layers/sha256";
 const GUEST_IMAGE_DETECTION_ATTEMPTS: usize = 2;
-const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
 const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
 const CODEX_CLI: &str = "codex";

@@ -616,9 +616,9 @@ async fn connect(
 ) -> Result<HeadlessRemoteConnection> {
     let catalog = providers_remote::load_daemon_artifact_catalog(
         &connection.artifact_dir,
+        shared_errors::ResourceDirectorySource::Argument,
         env!("CARGO_PKG_VERSION"),
-    )
-    .searched(connection.artifact_dir.clone(), shared_errors::ResourceDirectorySource::Argument);
+    );
     let rejected_artifacts = catalog.rejected.clone();
     let artifact_search = catalog.search.clone();
     let artifacts = catalog.require_artifacts()?;

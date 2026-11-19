@@ -269,9 +269,9 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
     let database = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     let catalog = providers_remote::load_daemon_artifact_catalog(
         &args.artifact_dir,
+        shared_errors::ResourceDirectorySource::Argument,
         env!("CARGO_PKG_VERSION"),
-    )
-    .searched(args.artifact_dir.clone(), shared_errors::ResourceDirectorySource::Argument);
+    );
     let rejected_artifacts = catalog.rejected.clone();
     let artifact_search = catalog.search.clone();
     let artifacts = catalog.require_artifacts()?;
@@ -365,9 +365,9 @@ fn consent_service(
         Some(directory) => {
             let catalog = providers_remote::load_daemon_artifact_catalog(
                 &directory,
+                shared_errors::ResourceDirectorySource::Argument,
                 env!("CARGO_PKG_VERSION"),
-            )
-            .searched(directory, shared_errors::ResourceDirectorySource::Argument);
+            );
             let rejected = catalog.rejected.clone();
             let search = catalog.search.clone();
             (catalog.require_artifacts()?, rejected, search)

@@ -43,8 +43,10 @@ pub enum DaemonArtifactError {
     InvalidDigest,
 }
 
-const ENVIRONMENT_SOURCE: &str = "GITVANE_RESOURCE_DIR";
-const PACKAGED_SOURCE: &str = "the packaged lib/GitVane lookup";
+pub const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+const PACKAGED_SOURCE: &str = "the packaged resource directory beside the executable";
+const TAURI_BUNDLE_SOURCE: &str = "the Tauri bundled resource directory";
+const DEV_TREE_SOURCE: &str = "the development source tree";
 const ARGUMENT_SOURCE: &str = "an explicit directory argument";
 const TARGET_SEPARATOR: &str = ", ";
 
@@ -52,17 +54,34 @@ const TARGET_SEPARATOR: &str = ", ";
 pub enum ResourceDirectorySource {
     Environment,
     Packaged,
+    TauriBundle,
+    DevTree,
     Argument,
 }
 
-impl ResourceDirectorySource {
-    fn label(self) -> &'static str {
+impl std::fmt::Display for ResourceDirectorySource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Environment => ENVIRONMENT_SOURCE,
-            Self::Packaged => PACKAGED_SOURCE,
-            Self::Argument => ARGUMENT_SOURCE,
+            Self::Environment => formatter.write_str(RESOURCE_DIRECTORY_ENV),
+            Self::Packaged => formatter.write_str(PACKAGED_SOURCE),
+            Self::TauriBundle => formatter.write_str(TAURI_BUNDLE_SOURCE),
+            Self::DevTree => formatter.write_str(DEV_TREE_SOURCE),
+            Self::Argument => formatter.write_str(ARGUMENT_SOURCE),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ResourceDirectoryUnresolved {
+    #[error(
+        "{} is unset and no packaged resource directory sits beside the executable",
+        RESOURCE_DIRECTORY_ENV
+    )]
+    PackagedLookupMissed,
+    #[error("the Tauri bundled resource directory could not be resolved: {0}")]
+    TauriBundleFailed(String),
+    #[error("resolving the resource directory failed: {0}")]
+    ResolutionFailed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,25 +91,36 @@ pub struct SearchedDirectory {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ResourceLocation {
+    #[default]
+    NotSearched,
+    Searched(SearchedDirectory),
+    Unresolved(ResourceDirectoryUnresolved),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DaemonArtifactSearch {
-    pub directory: Option<SearchedDirectory>,
+    pub location: ResourceLocation,
     pub absent_targets: Vec<&'static str>,
 }
 
 impl std::fmt::Display for DaemonArtifactSearch {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.directory {
-            Some(directory) => write!(
+        match &self.location {
+            ResourceLocation::Searched(directory) => write!(
                 formatter,
                 "no gitvane daemon artifact was found in {} (from {}); no bundle exists for {}",
                 directory.path.display(),
-                directory.source.label(),
+                directory.source,
                 self.absent_targets.join(TARGET_SEPARATOR),
             ),
-            None => write!(
+            ResourceLocation::Unresolved(cause) => write!(
                 formatter,
-                "no gitvane daemon artifact was found: no resource directory was resolved \
-                 ({ENVIRONMENT_SOURCE} is unset and {PACKAGED_SOURCE} found none)"
+                "no gitvane daemon artifact was found: no resource directory was resolved ({cause})"
+            ),
+            ResourceLocation::NotSearched => write!(
+                formatter,
+                "no gitvane daemon artifact was found: no resource directory was searched"
             ),
         }
     }

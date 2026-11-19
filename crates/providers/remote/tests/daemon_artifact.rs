@@ -15,6 +15,7 @@ use providers_remote::{
 use sha2::{Digest, Sha256};
 use shared_errors::{
     DaemonArtifactError, DaemonArtifactProtocolMismatch, Error, RemoteConnectError,
+    ResourceDirectorySource,
 };
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DaemonArtifactTarget, MAX_DAEMON_ARTIFACT_BYTES,
@@ -23,6 +24,7 @@ use shared_types::daemon_artifact::{
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
 const VERSION: &str = "1.2.3";
+const SOURCE: ResourceDirectorySource = ResourceDirectorySource::Argument;
 const TARGET: DaemonArtifactTarget = DaemonArtifactTarget::Aarch64UnknownLinuxMusl;
 const CONTENT: &[u8] = b"immutable fixture bytes; actual executable tested by artifact pipeline";
 const DENIED_TEST_PHASE: &str = "GITVANE_DENIED_ARTIFACT_TEST_PHASE";
@@ -249,8 +251,11 @@ fn unreadable_bundle_root_is_typed_denied_not_absent() {
         let bundle = base.join(DENIED_TEST_PARENT_DIR).join(TARGET.as_str());
         match phase.as_os_str() {
             phase if phase == OsStr::new(DENIED_TEST_READABLE_PHASE) => {
-                let catalog =
-                    load_daemon_artifact_catalog(&base.join(DENIED_TEST_PARENT_DIR), VERSION);
+                let catalog = load_daemon_artifact_catalog(
+                    &base.join(DENIED_TEST_PARENT_DIR),
+                    SOURCE,
+                    VERSION,
+                );
                 assert_eq!(catalog.artifacts.len(), 1);
                 assert_eq!(catalog.artifacts[0].manifest().target(), TARGET);
                 assert_eq!(catalog.artifacts[0].bytes(), CONTENT);
@@ -265,9 +270,13 @@ fn unreadable_bundle_root_is_typed_denied_not_absent() {
                     Err(DaemonArtifactError::Denied { path }) if path == bundle
                 ));
                 assert!(
-                    load_daemon_artifact_catalog(&base.join(DENIED_TEST_PARENT_DIR), VERSION)
-                        .artifacts
-                        .is_empty()
+                    load_daemon_artifact_catalog(
+                        &base.join(DENIED_TEST_PARENT_DIR),
+                        SOURCE,
+                        VERSION
+                    )
+                    .artifacts
+                    .is_empty()
                 );
             }
             _ => panic!("unknown denied test phase"),
@@ -342,7 +351,7 @@ fn startup_catalog_verifies_a_present_target_and_skips_an_unbuilt_one() {
     .unwrap();
     let unbuilt_target_dir = base.join(DaemonArtifactTarget::X86_64UnknownLinuxMusl.as_str());
     assert!(!unbuilt_target_dir.exists(), "fixture must leave the second target unbuilt");
-    let catalog = load_daemon_artifact_catalog(&base, VERSION);
+    let catalog = load_daemon_artifact_catalog(&base, SOURCE, VERSION);
     assert_eq!(catalog.artifacts.len(), 1, "expected exactly the one populated target to verify");
     assert_eq!(catalog.artifacts[0].manifest().target(), TARGET);
     assert_eq!(catalog.artifacts[0].bytes(), CONTENT);
@@ -365,7 +374,7 @@ fn packaged_catalog_loads_only_selected_targets() {
         )
         .unwrap();
     }
-    let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[TARGET]);
+    let catalog = load_daemon_artifact_catalog_for_targets(&base, SOURCE, VERSION, &[TARGET]);
     assert_eq!(catalog.artifacts.len(), 1);
     assert_eq!(catalog.artifacts[0].manifest().target(), TARGET);
 }
@@ -395,7 +404,7 @@ fn startup_catalog_refuses_a_digest_mismatched_target_and_a_corrupt_manifest_tar
 
     let fixture_target_dirs = fs::read_dir(&base).unwrap().count();
     assert_eq!(fixture_target_dirs, 2, "expected both malformed-bundle fixture directories");
-    let catalog = load_daemon_artifact_catalog(&base, VERSION);
+    let catalog = load_daemon_artifact_catalog(&base, SOURCE, VERSION);
     assert!(
         catalog.artifacts.is_empty(),
         "a digest mismatch or corrupt manifest must never populate the catalog"
@@ -411,7 +420,7 @@ fn startup_catalog_refuses_a_target_whose_manifest_is_absent() {
     fs::write(target_dir.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
     let fixture_files = fs::read_dir(&target_dir).unwrap().count();
     assert_eq!(fixture_files, 1, "expected only the binary, with no manifest, in the fixture");
-    let catalog = load_daemon_artifact_catalog(&base, VERSION);
+    let catalog = load_daemon_artifact_catalog(&base, SOURCE, VERSION);
     assert!(
         catalog.artifacts.is_empty(),
         "a target directory without a manifest must never populate the catalog"
@@ -442,7 +451,7 @@ fn a_stale_protocol_bundle_is_rejected_not_absent_and_maps_to_incompatible() {
     fs::write(target_dir.join(DAEMON_ARTIFACT_FILENAME), CONTENT).unwrap();
     fs::write(target_dir.join("manifest.json"), stale_protocol_manifest(target, stale_protocol))
         .unwrap();
-    let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[target]);
+    let catalog = load_daemon_artifact_catalog_for_targets(&base, SOURCE, VERSION, &[target]);
     assert!(catalog.artifacts.is_empty());
     assert_eq!(catalog.rejected.len(), 1);
     assert_eq!(catalog.rejected[0].target(), target);
@@ -461,7 +470,7 @@ fn a_missing_bundle_maps_to_unavailable_not_incompatible() {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
-    let catalog = load_daemon_artifact_catalog(&base, VERSION);
+    let catalog = load_daemon_artifact_catalog(&base, SOURCE, VERSION);
     assert!(catalog.artifacts.is_empty());
     assert!(catalog.rejected.is_empty());
     assert!(matches!(
@@ -490,7 +499,7 @@ fn a_digest_mismatched_bundle_is_incompatible_without_a_protocol_mismatch() {
         ),
     )
     .unwrap();
-    let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[TARGET]);
+    let catalog = load_daemon_artifact_catalog_for_targets(&base, SOURCE, VERSION, &[TARGET]);
     assert_eq!(catalog.rejected.len(), 1);
     assert_eq!(catalog.rejected[0].protocol_mismatch(), None);
 }
@@ -510,7 +519,8 @@ fn unavailability_names_every_rejected_target_and_drops_a_disagreeing_protocol_m
     let base = root.path().canonicalize().unwrap();
     write_stale_bundle(&base, first, REMOTE_PROTOCOL_VERSION + 1);
     write_stale_bundle(&base, second, REMOTE_PROTOCOL_VERSION + 2);
-    let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[first, second]);
+    let catalog =
+        load_daemon_artifact_catalog_for_targets(&base, SOURCE, VERSION, &[first, second]);
     assert_eq!(catalog.rejected.len(), 2);
     assert!(matches!(
         daemon_artifact_unavailability(&catalog.rejected, &catalog.search),
@@ -528,7 +538,8 @@ fn unavailability_keeps_a_protocol_mismatch_every_rejected_target_shares() {
     let base = root.path().canonicalize().unwrap();
     write_stale_bundle(&base, first, stale_protocol);
     write_stale_bundle(&base, second, stale_protocol);
-    let catalog = load_daemon_artifact_catalog_for_targets(&base, VERSION, &[first, second]);
+    let catalog =
+        load_daemon_artifact_catalog_for_targets(&base, SOURCE, VERSION, &[first, second]);
     assert_eq!(catalog.rejected.len(), 2);
     let expected_mismatch =
         DaemonArtifactProtocolMismatch { found: stale_protocol, expected: REMOTE_PROTOCOL_VERSION };
@@ -561,7 +572,8 @@ fn partial_catalog(
         stale_protocol_manifest(stale, REMOTE_PROTOCOL_VERSION + 1),
     )
     .unwrap();
-    let catalog = load_daemon_artifact_catalog_for_targets(base, VERSION, &[verified, stale]);
+    let catalog =
+        load_daemon_artifact_catalog_for_targets(base, SOURCE, VERSION, &[verified, stale]);
     (verified, stale, catalog)
 }
 

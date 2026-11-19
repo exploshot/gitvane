@@ -7,7 +7,7 @@ use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest, Sha256};
 use shared_errors::{
     DaemonArtifactError, DaemonArtifactProtocolMismatch, DaemonArtifactSearch, Error,
-    RemoteConnectError, ResourceDirectorySource, SearchedDirectory,
+    RemoteConnectError, ResourceDirectorySource, ResourceLocation, SearchedDirectory,
 };
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DaemonArtifactManifest, DaemonArtifactTarget,
@@ -142,11 +142,6 @@ pub struct DaemonArtifactCatalog {
 }
 
 impl DaemonArtifactCatalog {
-    pub fn searched(mut self, path: PathBuf, source: ResourceDirectorySource) -> Self {
-        self.search.directory = Some(SearchedDirectory { path, source });
-        self
-    }
-
     pub fn require_artifacts(self) -> Result<Vec<Arc<VerifiedDaemonArtifact>>, Error> {
         if self.artifacts.is_empty() {
             return Err(daemon_artifact_unavailability(&self.rejected, &self.search));
@@ -160,17 +155,26 @@ impl DaemonArtifactCatalog {
 /// rejected, never trusted (see NGG-2210).
 pub fn load_daemon_artifact_catalog(
     base_dir: &Path,
+    source: ResourceDirectorySource,
     expected_version: &str,
 ) -> DaemonArtifactCatalog {
-    load_daemon_artifact_catalog_for_targets(base_dir, expected_version, &DAEMON_ARTIFACT_TARGETS)
+    load_daemon_artifact_catalog_for_targets(
+        base_dir,
+        source,
+        expected_version,
+        &DAEMON_ARTIFACT_TARGETS,
+    )
 }
 
 pub fn load_daemon_artifact_catalog_for_targets(
     base_dir: &Path,
+    source: ResourceDirectorySource,
     expected_version: &str,
     targets: &[DaemonArtifactTarget],
 ) -> DaemonArtifactCatalog {
     let mut catalog = DaemonArtifactCatalog::default();
+    catalog.search.location =
+        ResourceLocation::Searched(SearchedDirectory { path: base_dir.to_path_buf(), source });
     for &target in targets {
         let bundle_dir = base_dir.join(target.as_str());
         match verify_daemon_artifact_bundle(&bundle_dir, target, expected_version) {

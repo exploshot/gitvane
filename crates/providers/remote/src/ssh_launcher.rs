@@ -2,7 +2,9 @@ use crate::Cancellation;
 use crate::ssh_invocation::{add_hardened_arguments, add_pinned_host, add_port};
 use crate::ssh_spawn::spawn_with_retry;
 use crate::ssh_tail::SshStderrTail;
-use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
+use shared_errors::{
+    RESOURCE_DIRECTORY_ENV, RemoteConnectError as Error, RemoteConnectPhase as Phase,
+};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
 use shared_types::remote_connect::{HOST_BYTES, USER_BYTES, ssh_label, valid_ssh_host};
 use shared_types::remote_path::is_valid_ssh_absolute_path;
@@ -20,7 +22,6 @@ const REAP_LIMIT: Duration = Duration::from_secs(5);
 const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
-const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 pub(crate) const LINUX_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
 pub(crate) const LINUX_RESOURCE_PATHS: [(&str, &str); 5] = [
     (".", LINUX_RESOURCE_DIRECTORY),

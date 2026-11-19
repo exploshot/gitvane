@@ -420,7 +420,7 @@ pub enum Error {
     #[error("credential publication preserved {path:?} because {cause}")]
     CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
     #[error(
-        "no gitvane daemon artifact was found: the packaged resource directory lib/GitVane/daemon-bundles is missing next to this executable; reinstall GitVane or rebuild the package"
+        "no gitvane daemon artifact was found: the resource directory is GITVANE_RESOURCE_DIR when set, otherwise lib/GitVane next to this executable, and it holds no daemon-bundles for a supported target"
     )]
     RemoteDaemonArtifactUnavailable,
     #[error(

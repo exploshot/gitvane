@@ -988,7 +988,7 @@ impl AgentsView {
             | CanvasAction::OpenRepository
             | CanvasAction::ToggleFold(_)
             | CanvasAction::ToggleHunk(_)
-            | CanvasAction::ShowMoreStacks => {}
+            | CanvasAction::FitWidth => {}
         }
         self.report_edit(edit, cx);
         let step = picked.and_then(|slot| self.model.node_id(slot));

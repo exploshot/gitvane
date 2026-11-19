@@ -9,15 +9,15 @@ use gpui::{
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, TooltipExt, action_click, back_action, badge,
     control_button, count_badge, heading, icon, markdown_text, muted_text, scrolled_rows,
-    section_title, skeleton_line, toggle, virtual_list,
+    section_title, skeleton_line, text_action, toggle, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID, REVIEW_COPY_OID_MENU_ID,
-    REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR, REVIEW_HEADER_SELECTOR,
-    REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR, REVIEW_MARK_TOGGLE_ID,
-    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
-    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
+    NODE_CANVAS_MORE_STACKS_ID, REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
+    REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR,
+    REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR,
+    REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
+    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
     REVIEW_PROGRESS_SELECTOR, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
     REVIEW_STATUS_SELECTOR, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
     REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
@@ -59,6 +59,7 @@ pub enum ReviewAction {
     EditDraftComment(usize),
     DeleteDraftComment(usize),
     RecoverDraft(DraftRecoveryAction),
+    ShowMoreStacks,
 }
 
 pub type ReviewHandler = ActionHandler<ReviewAction>;
@@ -86,6 +87,7 @@ pub struct ReviewWorkspace<'a> {
     pub step_selected: Option<usize>,
     pub step_count: usize,
     pub mode_status: Option<SharedString>,
+    pub hidden_stacks: Option<usize>,
     pub tree_scroll: &'a ScrollHandle,
     pub marks_available: bool,
     pub selected_reviewed: Option<bool>,
@@ -579,7 +581,7 @@ fn status_text(props: &ReviewWorkspace<'_>) -> SharedString {
     }
 }
 
-fn status_bar(text: SharedString) -> Div {
+pub(super) fn status_bar(text: SharedString) -> Div {
     div()
         .debug_selector(|| REVIEW_STATUS_SELECTOR.to_owned())
         .flex()
@@ -591,6 +593,7 @@ fn status_bar(text: SharedString) -> Div {
         .border_color(rgb(theme::palette().border))
         .text_size(px(theme::STATUS_BAR_TEXT_PX))
         .text_color(rgb(theme::palette().text_muted))
+        .gap(px(theme::TOOLBAR_GAP_PX))
         .child(text)
 }
 
@@ -646,7 +649,7 @@ pub(super) fn unavailable_body() -> Div {
     ))
 }
 
-pub(super) fn review_frame(header: Div, active: bool, body: Div, status: SharedString) -> Div {
+pub(super) fn review_frame(header: Div, active: bool, body: Div, status: Div) -> Div {
     div()
         .debug_selector(|| REVIEW_ROOT_SELECTOR.to_owned())
         .flex()
@@ -656,7 +659,7 @@ pub(super) fn review_frame(header: Div, active: bool, body: Div, status: SharedS
         .child(header)
         .child(progress_line(active))
         .child(body)
-        .child(status_bar(status))
+        .child(status)
 }
 
 pub fn review_workspace(
@@ -673,10 +676,18 @@ pub fn review_workspace(
         _ if props.availability == ReviewAvailability::Unavailable => unavailable_body(),
         _ => panes(props, diff, gutters, on_action),
     };
+    let more = props.hidden_stacks.filter(|hidden| *hidden > 0).map(|hidden| {
+        text_action(
+            NODE_CANVAS_MORE_STACKS_ID,
+            copy::constellation_show_more_stacks(hidden),
+            true,
+            action_click(on_action, ReviewAction::ShowMoreStacks),
+        )
+    });
     review_frame(
         header(props, on_action),
         props.loading || props.availability == ReviewAvailability::Loading,
         body,
-        status_text(props),
+        status_bar(status_text(props)).children(more),
     )
 }

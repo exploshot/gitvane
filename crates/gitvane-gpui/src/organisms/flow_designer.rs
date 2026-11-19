@@ -79,6 +79,7 @@ pub fn flow_designer(
         cards.into_iter().chain(ports).collect(),
         props.bounds,
         props.on_canvas,
+        false,
     )
     .children(props.session.wire_preview().map(wire_layer));
     div()

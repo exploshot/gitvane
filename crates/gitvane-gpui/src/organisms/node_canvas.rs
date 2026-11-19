@@ -13,8 +13,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     KEY_BACKSPACE, KEY_DELETE, KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO,
-    NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_MINIMAP_SELECTOR,
-    NODE_CANVAS_MORE_STACKS_ID, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
+    NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_FIT_WIDTH_ID,
+    NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
 };
 use crate::model::{
     AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, ConstellationSession,
@@ -36,13 +36,13 @@ pub enum CanvasAction {
     DragEnd,
     Jump(Point2),
     Fit,
+    FitWidth,
     Analyse,
     OpenRepository,
     Step(isize),
     ToggleFold(usize),
     ToggleHunk(usize),
     Delete,
-    ShowMoreStacks,
 }
 
 pub type CanvasHandler = ActionHandler<CanvasAction>;
@@ -250,12 +250,26 @@ fn minimap_layer(
     )
 }
 
-fn fit_control(on_action: &CanvasHandler) -> Div {
+fn fit_control(fit_width: bool, on_action: &CanvasHandler) -> Div {
+    let width = fit_width.then(|| {
+        control_button(
+            NODE_CANVAS_FIT_WIDTH_ID,
+            IconName::ScanSearch,
+            Some(copy::CONSTELLATION_FIT_WIDTH.into()),
+            copy::CONSTELLATION_FIT_WIDTH_HINT.into(),
+            true,
+            action_click(on_action, CanvasAction::FitWidth),
+        )
+        .debug_selector(|| NODE_CANVAS_FIT_WIDTH_ID.to_owned())
+    });
     div()
         .absolute()
         .top(px(theme::CANVAS_CONTROL_MARGIN_PX))
         .right(px(theme::CANVAS_CONTROL_MARGIN_PX))
+        .flex()
+        .gap(px(theme::TOOLBAR_GAP_PX))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(width)
         .child(
             control_button(
                 NODE_CANVAS_FIT_ID,
@@ -267,21 +281,6 @@ fn fit_control(on_action: &CanvasHandler) -> Div {
             )
             .debug_selector(|| NODE_CANVAS_FIT_ID.to_owned()),
         )
-}
-
-fn more_stacks_control(hidden: usize, on_action: &CanvasHandler) -> Div {
-    div()
-        .absolute()
-        .left(px(theme::CANVAS_CONTROL_MARGIN_PX))
-        .bottom(px(theme::CANVAS_CONTROL_MARGIN_PX))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(button(
-            ButtonKind::Secondary,
-            NODE_CANVAS_MORE_STACKS_ID,
-            copy::constellation_show_more_stacks(hidden),
-            true,
-            action_click(on_action, CanvasAction::ShowMoreStacks),
-        ))
 }
 
 fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> Div {
@@ -327,11 +326,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
             )
         })
         .collect();
-    let hidden = constellation.map(|constellation| constellation.hidden_stacks());
-    canvas_layers(viewport, scene, level != DetailLevel::Far, cards, props.bounds, on_action)
-        .children(
-            hidden.filter(|count| *count > 0).map(|count| more_stacks_control(count, on_action)),
-        )
+    canvas_layers(viewport, scene, level != DetailLevel::Far, cards, props.bounds, on_action, true)
 }
 
 pub fn canvas_layers(
@@ -341,6 +336,7 @@ pub fn canvas_layers(
     cards: Vec<AnyElement>,
     bounds: &CanvasBounds,
     on_action: &CanvasHandler,
+    fit_width: bool,
 ) -> Div {
     let pan = viewport.pan;
     let window = viewport.visible_world(CULL_MARGIN_PX);
@@ -374,7 +370,7 @@ pub fn canvas_layers(
             arrows.push((*tail, *tip, edge.lit));
         }
         match (edge.label.as_deref(), edge.pinned, labelled) {
-            (Some(label), Some(at), true) => {
+            (Some(label), Some(at), _) => {
                 let centre = viewport.to_screen(at);
                 let (width, height) = (label_width(label), theme::CANVAS_LABEL_HEIGHT_PX);
                 obstacles.push(Rect::new(
@@ -404,10 +400,10 @@ pub fn canvas_layers(
         .child(edge_layer(segments, arrows))
         .children(titles)
         .children(labels)
-        .children(pinned)
         .children(cards)
+        .children(pinned)
         .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
-        .child(fit_control(on_action))
+        .child(fit_control(fit_width, on_action))
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {

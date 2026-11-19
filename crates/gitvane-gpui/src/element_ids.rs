@@ -1800,6 +1800,7 @@ pub const REVIEW_MODE_CONSTELLATION_ID: &str = "review-mode-constellation";
 pub const NODE_CANVAS_SELECTOR: &str = "node-canvas";
 pub const NODE_CANVAS_MORE_STACKS_ID: &str = "node-canvas-more-stacks";
 pub const NODE_CANVAS_FIT_ID: &str = "node-canvas-fit";
+pub const NODE_CANVAS_FIT_WIDTH_ID: &str = "node-canvas-fit-width";
 pub const NODE_CANVAS_MINIMAP_SELECTOR: &str = "node-canvas-minimap";
 pub const NODE_CANVAS_ANALYSE_ID: &str = "node-canvas-analyse";
 pub const NODE_CANVAS_STATE_SELECTOR: &str = "node-canvas-state";

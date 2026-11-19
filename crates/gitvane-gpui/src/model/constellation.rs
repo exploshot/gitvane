@@ -41,6 +41,7 @@ const CARD_BODY_GAPS: f32 = 3.0;
 const SHELF_RESERVE_PX: f32 = FIT_PADDING_PX + MINIMAP_WIDTH_PX + MINIMAP_MARGIN_PX * 2.0;
 const BRANCH_DROP_PX: f32 = CARD_FAR.1 * HALF;
 const RELAYOUT_EPSILON_PX: f32 = 1.0;
+const TRUNK_GUTTER_PX: f32 = INDENT_PX * HALF;
 
 const DASH_IMPORT: Dash = (8.0, 4.0);
 const DASH_TEST: Dash = (3.0, 3.0);
@@ -149,6 +150,93 @@ struct StackLayout {
 impl StackLayout {
     fn frame(&self) -> Point2 {
         (self.size.0 + FRAME_PAD_PX * 2.0, FRAME_HEADER_PX + self.size.1 + FRAME_PAD_PX)
+    }
+}
+
+struct Branch {
+    to: usize,
+    rect: Rect,
+    dash: Option<Dash>,
+    label: Option<String>,
+    lit: bool,
+}
+
+fn branch_y(rect: &Rect) -> f32 {
+    rect.y + (rect.height * HALF).min(BRANCH_DROP_PX)
+}
+
+struct Trunk {
+    from: usize,
+    x: f32,
+    origin: Point2,
+    pin: Point2,
+    side: bool,
+}
+
+impl Trunk {
+    fn new(from: usize, parent: Rect, branches: &[Branch], cards: &[(usize, Rect)]) -> Self {
+        let top = branches.iter().map(|branch| branch.rect.y).fold(parent.y, f32::min);
+        let bottom =
+            branches.iter().map(|branch| branch.rect.bottom()).fold(parent.bottom(), f32::max);
+        let spanned: Vec<Rect> = cards
+            .iter()
+            .filter(|(unit, rect)| *unit != from && rect.y < bottom && rect.bottom() > top)
+            .map(|(_, rect)| *rect)
+            .collect();
+        let gutter = parent.x + INDENT_PX * HALF;
+        let below = branches.iter().all(|branch| branch.rect.y >= parent.bottom());
+        if below && spanned.iter().all(|rect| rect.x > gutter) {
+            let pin = (gutter, parent.bottom() + ROW_GAP_PX * HALF);
+            return Self { from, x: gutter, origin: (gutter, parent.bottom()), pin, side: false };
+        }
+        let x = spanned.iter().map(|rect| rect.x).fold(parent.x, f32::min) - TRUNK_GUTTER_PX * HALF;
+        let origin = (parent.x, branch_y(&parent));
+        Self { from, x, origin, pin: (x, origin.1), side: true }
+    }
+
+    fn edges(
+        &self,
+        mut branches: Vec<Branch>,
+        uses: Option<usize>,
+    ) -> Vec<(SceneEdge, Vec<Point2>)> {
+        let distance = |branch: &Branch| (branch_y(&branch.rect) - self.origin.1).abs();
+        branches.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        let mut pin = uses.filter(|count| *count > 1).map(|count| {
+            (copy::relation_fanout(ReviewRelationKind::SymbolDefUse, count), self.pin)
+        });
+        let (mut down, mut up): (Option<f32>, Option<f32>) = (None, None);
+        branches
+            .into_iter()
+            .map(|branch| {
+                let y = branch_y(&branch.rect);
+                let above = y < self.origin.1;
+                let reach = if above { &mut up } else { &mut down };
+                let start = if branch.lit { None } else { *reach };
+                *reach = Some(if above { y + CORNER_RADIUS_PX } else { y - CORNER_RADIUS_PX });
+                let (top, lead) = match start {
+                    Some(top) => (top, None),
+                    None => (self.origin.1, self.side.then_some(self.origin)),
+                };
+                let route = lead
+                    .into_iter()
+                    .chain([(self.x, top), (self.x, y), (branch.rect.x, y)])
+                    .collect();
+                let pinned = if branch.dash.is_none() { pin.take() } else { None };
+                let (label, pinned) = match pinned {
+                    Some((text, at)) => (Some(text), Some(at)),
+                    None => (branch.label, None),
+                };
+                let edge = SceneEdge {
+                    from: self.from,
+                    to: branch.to,
+                    dash: branch.dash,
+                    label,
+                    pinned,
+                    lit: branch.lit,
+                };
+                (edge, route)
+            })
+            .collect()
     }
 }
 
@@ -303,6 +391,7 @@ impl Constellation {
         };
         let open = self.expanded.get(index).is_some_and(|open| *open);
         let count = if open { stack.units.len() } else { stack.units.len().min(1) };
+        let gutter = if count > 1 { TRUNK_GUTTER_PX } else { 0.0 };
         let mut shown = Vec::with_capacity(count);
         let (mut right, mut top) = (0.0f32, 0.0f32);
         for unit in stack.units.iter().take(count) {
@@ -311,7 +400,7 @@ impl Constellation {
             };
             let (width, height) =
                 self.card_size(*unit, node, level, self.detailed(*unit, level, selected));
-            let left = node.depth as f32 * INDENT_PX;
+            let left = gutter + node.depth as f32 * INDENT_PX;
             right = right.max(left + width);
             shown.push((*unit, (left, top), (width, height)));
             top += height + ROW_GAP_PX;
@@ -389,79 +478,112 @@ impl Constellation {
         Scene::new(ids, nodes, Vec::new(), frames).bounds
     }
 
-    fn tree_edges(
+    fn use_counts(&self, parents: &BTreeMap<usize, Vec<Branch>>) -> HashMap<usize, usize> {
+        let mut targets: HashMap<usize, HashSet<usize>> = HashMap::new();
+        let children = self
+            .walk
+            .units
+            .iter()
+            .enumerate()
+            .filter_map(|(unit, node)| Some((node.parent?, unit)));
+        let uses = self
+            .walk
+            .edges
+            .iter()
+            .filter(|edge| {
+                edge.kind == ReviewRelationKind::SymbolDefUse
+                    && self.stack_of(edge.from) == self.stack_of(edge.to)
+            })
+            .map(|edge| (edge.from, edge.to));
+        for (from, to) in children.chain(uses).filter(|(from, _)| parents.contains_key(from)) {
+            targets.entry(from).or_default().insert(to);
+        }
+        targets.into_iter().map(|(from, to)| (from, to.len())).collect()
+    }
+
+    fn fans(
         &self,
-        ids: &[usize],
-        nodes: &[Rect],
-        selected: Option<usize>,
-    ) -> Vec<(SceneEdge, Vec<Point2>)> {
-        let rects: HashMap<usize, Rect> = ids.iter().copied().zip(nodes.iter().copied()).collect();
-        let mut fans: BTreeMap<usize, (Rect, Vec<(usize, Rect)>)> = BTreeMap::new();
-        for (unit, rect) in ids.iter().copied().zip(nodes.iter().copied()) {
-            let parent = self.walk.units.get(unit).and_then(|node| node.parent);
-            if let Some((from, origin)) =
-                parent.and_then(|parent| Some((parent, rects.get(&parent)?)))
-            {
-                fans.entry(from).or_insert_with(|| (*origin, Vec::new())).1.push((unit, rect));
-            }
-        }
-        let next = step_target(self.order(), selected, 1);
-        let focus: Vec<usize> = selected.into_iter().chain(next).collect();
-        let mut edges = Vec::new();
-        for (from_unit, (parent, children)) in fans {
-            let trunk = parent.x + INDENT_PX * HALF;
-            let mut label =
-                Some(copy::relation_fanout(ReviewRelationKind::SymbolDefUse, children.len()));
-            let mut start = parent.bottom();
-            for (to_unit, child) in children {
-                let branch = child.y + (child.height * HALF).min(BRANCH_DROP_PX);
-                let lit = focus.contains(&to_unit);
-                let top = if lit { parent.bottom() } else { start };
-                let pinned =
-                    label.is_some().then_some((trunk, parent.bottom() + ROW_GAP_PX * HALF));
-                edges.push((
-                    SceneEdge {
-                        from: from_unit,
-                        to: to_unit,
+        rects: &HashMap<usize, Rect>,
+        cross: &[&WalkEdge],
+        focus: &[usize],
+    ) -> BTreeMap<usize, Vec<Branch>> {
+        let mut fans: BTreeMap<usize, Vec<Branch>> = BTreeMap::new();
+        let children = rects.iter().filter_map(|(unit, rect)| {
+            let parent = self.walk.units.get(*unit)?.parent?;
+            rects.contains_key(&parent).then(|| {
+                (
+                    parent,
+                    Branch {
+                        to: *unit,
+                        rect: *rect,
                         dash: None,
-                        label: label.take(),
-                        pinned,
-                        lit,
+                        label: None,
+                        lit: focus.contains(unit),
                     },
-                    vec![(trunk, top), (trunk, branch), (child.x, branch)],
-                ));
-                start = branch - CORNER_RADIUS_PX;
-            }
+                )
+            })
+        });
+        let inside = cross.iter().filter_map(|edge| {
+            let rect = rects.get(&edge.to)?;
+            let label = (edge.kind != ReviewRelationKind::SymbolDefUse)
+                .then(|| copy::relation_label(edge.kind).to_owned());
+            Some((
+                edge.from,
+                Branch { to: edge.to, rect: *rect, dash: dash_for(edge.kind), label, lit: false },
+            ))
+        });
+        for (from, branch) in children.chain(inside) {
+            fans.entry(from).or_default().push(branch);
         }
-        edges
+        fans
     }
 
     pub fn scene(&self, level: DetailLevel, selected: Option<usize>, width: f32) -> Scene {
         let Placement { ids, nodes, frames } = self.place(level, selected, width);
-        let (mut edges, mut routes): (Vec<SceneEdge>, Vec<Option<Vec<Point2>>>) = self
-            .tree_edges(&ids, &nodes, selected)
-            .into_iter()
-            .map(|(edge, route)| (edge, Some(route)))
-            .unzip();
-        let slots: HashMap<usize, usize> =
-            ids.iter().enumerate().map(|(slot, unit)| (*unit, slot)).collect();
-        let cross: Vec<&WalkEdge> = selected
+        let rects: HashMap<usize, Rect> = ids.iter().copied().zip(nodes.iter().copied()).collect();
+        let next = step_target(self.order(), selected, 1);
+        let focus: Vec<usize> = selected.into_iter().chain(next).collect();
+        let (inside, outside): (Vec<&WalkEdge>, Vec<&WalkEdge>) = selected
             .into_iter()
             .flat_map(|chosen| {
                 self.walk.edges.iter().filter(move |edge| edge.from == chosen || edge.to == chosen)
             })
             .filter(|edge| {
-                slots.contains_key(&edge.from)
-                    && slots.contains_key(&edge.to)
+                rects.contains_key(&edge.from)
+                    && rects.contains_key(&edge.to)
                     && !self.is_tree_edge(edge)
             })
-            .collect();
-        let pairs: Vec<(usize, usize)> = cross
+            .partition(|edge| self.stack_of(edge.from) == self.stack_of(edge.to));
+        let fans = self.fans(&rects, &inside, &focus);
+        let uses = self.use_counts(&fans);
+        let mut column: HashMap<usize, Vec<(usize, Rect)>> = HashMap::new();
+        for (unit, rect) in ids.iter().copied().zip(nodes.iter().copied()) {
+            if let Some(stack) = self.stack_of(unit) {
+                column.entry(stack).or_default().push((unit, rect));
+            }
+        }
+        let mut edges = Vec::new();
+        let mut routes = Vec::new();
+        for (from, branches) in fans {
+            let (Some(parent), Some(cards)) =
+                (rects.get(&from), self.stack_of(from).and_then(|stack| column.get(&stack)))
+            else {
+                continue;
+            };
+            let trunk = Trunk::new(from, *parent, &branches, cards);
+            for (edge, route) in trunk.edges(branches, uses.get(&from).copied()) {
+                edges.push(edge);
+                routes.push(Some(route));
+            }
+        }
+        let slots: HashMap<usize, usize> =
+            ids.iter().enumerate().map(|(slot, unit)| (*unit, slot)).collect();
+        let pairs: Vec<(usize, usize)> = outside
             .iter()
             .filter_map(|edge| Some((*slots.get(&edge.from)?, *slots.get(&edge.to)?)))
             .collect();
         routes.extend(route_edges(&nodes, &pairs));
-        edges.extend(cross.iter().map(|edge| SceneEdge {
+        edges.extend(outside.iter().map(|edge| SceneEdge {
             from: edge.from,
             to: edge.to,
             dash: dash_for(edge.kind),
@@ -507,6 +629,7 @@ pub struct ConstellationSession {
     laid_out_width: f32,
     interaction: CanvasInteraction,
     selected: Option<usize>,
+    opened: Option<usize>,
     fit_pending: bool,
     streaming: bool,
     scene: Option<Scene>,
@@ -521,6 +644,7 @@ impl Default for ConstellationSession {
             laid_out_width: 0.0,
             interaction: CanvasInteraction::default(),
             selected: None,
+            opened: None,
             fit_pending: false,
             streaming: false,
             scene: None,
@@ -559,6 +683,7 @@ impl ConstellationSession {
                     if let Some(constellation) = Constellation::build(std::slice::from_ref(page)) {
                         self.state = AnalysisState::Ready(Box::new(constellation));
                         self.selected = None;
+                        self.opened = None;
                         self.fit_pending = true;
                     }
                 }
@@ -639,6 +764,31 @@ impl ConstellationSession {
         }
     }
 
+    fn open_frame(&self) -> Option<Rect> {
+        let scene = self.scene.as_ref()?;
+        let center = scene.rect_of(self.opened?)?.center();
+        scene.frames.iter().map(|frame| frame.rect).find(|rect| rect.contains(center))
+    }
+
+    pub fn fit_width(&mut self) {
+        if self.opened.is_none() {
+            self.fit();
+            return;
+        }
+        for level in [DetailLevel::Near, DetailLevel::Mid, DetailLevel::Far] {
+            self.zoom = level.zoom();
+            self.rebuild();
+            let room = self.viewport.size.0 - FIT_PADDING_PX * 2.0;
+            if self.open_frame().is_some_and(|frame| frame.width <= room) {
+                break;
+            }
+        }
+        if let Some(frame) = self.open_frame() {
+            self.viewport.fit(frame);
+        }
+        self.clamp();
+    }
+
     pub fn pan(&mut self, (dx, dy): Point2) {
         self.viewport.pan_by(dx, dy);
         self.clamp();
@@ -707,6 +857,7 @@ impl ConstellationSession {
 
     fn select(&mut self, unit: usize) {
         self.selected = Some(unit);
+        self.opened = Some(unit);
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.reveal(unit);
         }
@@ -717,8 +868,14 @@ impl ConstellationSession {
         if let AnalysisState::Ready(constellation) = &mut self.state {
             constellation.toggle_fold(unit);
         }
+        let expanded = self.constellation().and_then(|constellation| constellation.fold_of(unit));
+        self.opened = expanded.filter(|fold| fold.expanded).map(|_| unit);
         self.rebuild();
-        self.clamp();
+        if self.open_frame().is_some_and(|frame| frame.width > self.viewport.size.0) {
+            self.fit_width();
+        } else {
+            self.clamp();
+        }
     }
 
     pub fn toggle_hunk(&mut self, unit: usize) {

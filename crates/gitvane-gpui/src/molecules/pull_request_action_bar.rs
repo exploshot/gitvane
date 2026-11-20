@@ -1,92 +1,79 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, div};
+use gpui::{Div, SharedString, div};
 
-use super::menu_row::menu_row;
+use super::menu_row::{menu_row, reason_menu_row};
 use super::popover::{DropdownAlign, dropdown_host};
 use crate::atoms::{
-    ActionHandler, ButtonKind, ClickHandler, IconName, IconSize, TooltipExt, action_click, button,
-    chevron_action,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt, action_click,
+    button, chevron_action, icon_button,
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_ACTION_PREFIX, REPO_PR_MERGE_METHODS_ID, REPO_PR_MORE_ID, REPO_PR_OPEN_BROWSER_ID,
-    REPO_PR_OPEN_REVIEW_ID, REPO_PR_VERDICT_PREFIX, choice_id, verdict_id,
+    REPO_PR_ACTION_PREFIX, REPO_PR_MERGE_METHODS_ID, REPO_PR_MORE_ID, REPO_PR_OPEN_REVIEW_ID,
+    choice_id, verdict_id,
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, ReviewTarget, ReviewVerdict, control_block, merge_method_label,
-    verdict_block,
+    PullRequestRowView, ReviewTarget, control_block, merge_method_label,
 };
 use crate::theme;
 
-pub struct VerdictControl {
-    pub verdict: ReviewVerdict,
-    pub blocked: Option<&'static str>,
-}
-
-pub fn review_actions(
-    prefix: &'static str,
-    controls: &[VerdictControl],
-    on_pick: impl Fn(ReviewVerdict) -> ClickHandler,
-) -> Div {
-    div().flex().flex_wrap().gap_2().children(controls.iter().map(|control| {
-        let id = verdict_id(prefix, control.verdict.slug());
-        let selector = id.to_string();
-        button(
-            ButtonKind::Secondary,
-            id,
-            control.verdict.label(),
-            control.blocked.is_none(),
-            on_pick(control.verdict),
-        )
-        .debug_selector(move || selector.clone())
-        .when_some(control.blocked, |button, reason| button.hint(reason))
-    }))
-}
-
-fn copy_entries(row: &PullRequestRowView) -> Vec<(&'static str, String)> {
-    [
+fn overflow_entries(
+    row: &PullRequestRowView,
+    view: &PullRequestBarView,
+) -> Vec<(&'static str, PullRequestBarAction, Option<&'static str>)> {
+    let target = ReviewTarget::from_row(row);
+    let copies = [
         row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url)),
         Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone())),
-        row.head.as_ref().map(|head| (copy::REPO_PR_COPY_HEAD_BRANCH, head.branch.clone())),
     ]
     .into_iter()
     .flatten()
-    .collect()
+    .map(|(label, text)| (label, PullRequestBarAction::Copy(text), None));
+    let branch = PullRequestControl::Checkout;
+    let go_to_branch = row.head.as_ref().map(|_| {
+        (copy::REPO_PR_GO_TO_BRANCH, branch.bar_action(), control_block(branch, row, view))
+    });
+    copies
+        .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser(target), None)])
+        .chain(go_to_branch)
+        .collect()
 }
 
 fn overflow_menu<A: Clone + 'static>(
     row: &PullRequestRowView,
-    overflow_open: bool,
+    view: &PullRequestBarView,
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    let panel = overflow_open.then(|| {
+    let panel = view.overflow_open.then(|| {
         div()
             .flex()
             .flex_col()
-            .children(copy_entries(row).into_iter().enumerate().map(|(index, (label, text))| {
-                menu_row(
-                    choice_id(REPO_PR_MORE_ID, index),
-                    label,
-                    true,
-                    false,
-                    action_click(on_action, wrap(PullRequestBarAction::Copy(text))),
-                )
-            }))
+            .children(overflow_entries(row, view).into_iter().enumerate().map(
+                |(index, (label, action, blocked))| {
+                    reason_menu_row(
+                        choice_id(REPO_PR_MORE_ID, index),
+                        label,
+                        blocked.map(SharedString::from),
+                        None,
+                        false,
+                        action_click(on_action, wrap(action)),
+                    )
+                },
+            ))
             .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
-    let trigger = chevron_action(
+    let trigger = icon_button(
         REPO_PR_MORE_ID,
+        IconName::Ellipsis,
         copy::REPO_PR_MORE,
-        (IconName::ChevronDown, IconSize::Chip, false),
-        true,
-        action_click(on_action, wrap(PullRequestBarAction::SetOverflow(!overflow_open))),
-    )
-    .debug_selector(|| REPO_PR_MORE_ID.to_owned());
+        IconButtonKind::Compact { enabled: true },
+        action_click(on_action, wrap(PullRequestBarAction::SetOverflow(!view.overflow_open))),
+    );
     dropdown_host(trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
         dismiss(wrap(PullRequestBarAction::SetOverflow(false)), cx)
     })
@@ -126,8 +113,9 @@ fn merge_methods_menu<A: Clone + 'static>(
     })
 }
 
-fn control_button<A: Clone + 'static>(
+pub fn control_button<A: Clone + 'static>(
     control: PullRequestControl,
+    kind: ButtonKind,
     blocked: Option<&'static str>,
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
@@ -135,7 +123,7 @@ fn control_button<A: Clone + 'static>(
     let id = verdict_id(REPO_PR_ACTION_PREFIX, control.slug());
     let selector = id.to_string();
     button(
-        ButtonKind::Secondary,
+        kind,
         id,
         control.label(),
         blocked.is_none(),
@@ -145,89 +133,85 @@ fn control_button<A: Clone + 'static>(
     .when_some(blocked, |button, reason| button.hint(reason))
 }
 
+fn merge_split<A: Clone + 'static>(
+    view: &PullRequestBarView,
+    wrap: fn(PullRequestBarAction) -> A,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(control_button(
+            PullRequestControl::Merge,
+            ButtonKind::Primary,
+            None,
+            wrap,
+            on_action,
+        ))
+        .child(merge_methods_menu(view, wrap, on_action))
+}
+
 pub fn pull_request_action_bar<A: Clone + 'static>(
     row: &PullRequestRowView,
     view: &PullRequestBarView,
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    let target = ReviewTarget::from_row(row);
-    let verdicts = ReviewVerdict::ALL.map(|verdict| VerdictControl {
-        verdict,
-        blocked: verdict_block(verdict, row.is_open(), None),
-    });
-    let merge_block = control_block(PullRequestControl::Merge, row, view);
-    let mergeable = PullRequestControl::Merge.applies_to(row) && merge_block.is_none();
-    let open_review_click =
-        action_click(on_action, wrap(PullRequestBarAction::OpenReview(target.clone())));
-    let open_review = (if mergeable {
-        button(
-            ButtonKind::Secondary,
-            REPO_PR_OPEN_REVIEW_ID,
-            copy::REPO_PR_OPEN_REVIEW,
-            true,
-            open_review_click,
+    use PullRequestControl::{Checkout, Close, MarkReady, Merge, Reopen};
+    let blocked = |control| control_block(control, row, view);
+    let merge_block = blocked(Merge);
+    let primary = if MarkReady.applies_to(row) {
+        Some(
+            control_button(MarkReady, ButtonKind::Primary, blocked(MarkReady), wrap, on_action)
+                .into_any_element(),
+        )
+    } else if Reopen.applies_to(row) {
+        Some(
+            control_button(Reopen, ButtonKind::Primary, blocked(Reopen), wrap, on_action)
+                .into_any_element(),
+        )
+    } else if Merge.applies_to(row) && merge_block.is_none() {
+        Some(merge_split(view, wrap, on_action).into_any_element())
+    } else if Merge.applies_to(row) {
+        Some(
+            control_button(Merge, ButtonKind::Secondary, merge_block, wrap, on_action)
+                .into_any_element(),
         )
     } else {
-        button(
-            ButtonKind::Primary,
-            REPO_PR_OPEN_REVIEW_ID,
-            copy::REPO_PR_OPEN_REVIEW,
-            true,
-            open_review_click,
-        )
-    })
+        None
+    };
+    let review_kind =
+        if Merge.applies_to(row) && merge_block.is_some() && !MarkReady.applies_to(row) {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Secondary
+        };
+    let open_review = button(
+        review_kind,
+        REPO_PR_OPEN_REVIEW_ID,
+        copy::REPO_PR_OPEN_REVIEW,
+        true,
+        action_click(
+            on_action,
+            wrap(PullRequestBarAction::OpenReview(ReviewTarget::from_row(row))),
+        ),
+    )
     .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned());
-    let merge = mergeable.then(|| {
-        let id = verdict_id(REPO_PR_ACTION_PREFIX, PullRequestControl::Merge.slug());
-        let selector = id.to_string();
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                button(
-                    ButtonKind::Primary,
-                    id,
-                    PullRequestControl::Merge.label(),
-                    true,
-                    action_click(on_action, wrap(PullRequestControl::Merge.bar_action())),
-                )
-                .debug_selector(move || selector.clone()),
-            )
-            .child(merge_methods_menu(view, wrap, on_action))
-    });
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_2()
-        .children(merge)
+        .children(primary)
         .child(open_review)
-        .children(
-            PullRequestControl::ALL
-                .into_iter()
-                .filter(|control| control.applies_to(row))
-                .filter(|control| !(mergeable && *control == PullRequestControl::Merge))
-                .map(|control| {
-                    control_button(control, control_block(control, row, view), wrap, on_action)
-                }),
-        )
-        .child(
-            button(
-                ButtonKind::Secondary,
-                REPO_PR_OPEN_BROWSER_ID,
-                copy::REPO_PR_OPEN_BROWSER,
-                true,
-                action_click(on_action, wrap(PullRequestBarAction::OpenInBrowser(target.clone()))),
-            )
-            .debug_selector(|| REPO_PR_OPEN_BROWSER_ID.to_owned()),
-        )
-        .child(review_actions(REPO_PR_VERDICT_PREFIX, &verdicts, |verdict| {
-            Box::new(action_click(
-                on_action,
-                wrap(PullRequestBarAction::OpenReview(target.clone().with_verdict(verdict))),
-            ))
+        .children(Checkout.applies_to(row).then(|| {
+            control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action)
         }))
-        .child(overflow_menu(row, view.overflow_open, wrap, on_action))
+        .children(
+            Close
+                .applies_to(row)
+                .then(|| control_button(Close, ButtonKind::Ghost, blocked(Close), wrap, on_action)),
+        )
+        .child(overflow_menu(row, view, wrap, on_action))
 }

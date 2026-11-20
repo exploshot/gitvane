@@ -24,12 +24,12 @@ use crate::model::{
     SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
     ownership_window_start,
 };
-use crate::molecules::{CardReview, DiffScrolls, GapAction, VerdictControl};
+use crate::molecules::{CardReview, DiffScrolls, GapAction};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
     LayoutAction, LineAction, NodeCanvas, ReviewAction, ReviewGutters, ReviewHandler, ReviewSide,
-    ReviewSubmitDialog, ReviewWorkspace, diff_viewer, node_canvas, review_submit_dialog,
-    review_workspace, step_hunk,
+    ReviewSubmitDialog, ReviewWorkspace, VerdictControl, diff_viewer, node_canvas,
+    review_submit_dialog, review_workspace, step_hunk,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 use crate::theme;
@@ -63,7 +63,6 @@ pub struct ReviewView {
     close_focus: FocusHandle,
     diff_focused: bool,
     submit_focus: FocusHandle,
-    pending_verdict: Option<ReviewVerdict>,
     tree: SplitLayout,
     side: SplitLayout,
     drag: Option<SplitDrag>,
@@ -92,7 +91,6 @@ impl ReviewView {
         jobs: Entity<BackgroundJobs>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let pending_verdict = target.verdict;
         let mut view = Self {
             runtime,
             messages,
@@ -104,7 +102,6 @@ impl ReviewView {
             close_focus: cx.focus_handle(),
             diff_focused: false,
             submit_focus: cx.focus_handle(),
-            pending_verdict,
             tree: SplitLayout::new(SplitSide::ReviewTree),
             side: SplitLayout::new(SplitSide::ReviewSide),
             drag: None,
@@ -191,7 +188,6 @@ impl ReviewView {
                                     view.load_review_marks(false, cx);
                                     view.load_linked_repository(cx);
                                     view.report_diagnostics(&diagnostics, cx);
-                                    view.open_pending_verdict();
                                 }
                                 Ok(false) => {}
                                 Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -916,15 +912,6 @@ impl ReviewView {
             ),
         };
         Some(SharedString::from(text))
-    }
-
-    fn open_pending_verdict(&mut self) {
-        if let Some(verdict) = self.pending_verdict.take()
-            && self.model.verdict_block(verdict).is_none()
-        {
-            self.model.form_mut().open(verdict);
-            self.draft_summary_optional();
-        }
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {

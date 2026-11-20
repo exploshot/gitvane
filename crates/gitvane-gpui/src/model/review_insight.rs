@@ -115,7 +115,6 @@ impl ReviewStackNav {
             number: layer.number?,
             title: layer.branch.clone(),
             state: None,
-            verdict: None,
             section: ReviewSection::Changes,
             ..target.clone()
         })

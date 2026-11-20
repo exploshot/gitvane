@@ -1878,7 +1878,6 @@ pub fn review_check_id(index: usize) -> SharedString {
 }
 
 pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
-pub const REPO_PR_VERDICT_PREFIX: &str = "repo-pr-verdict-";
 pub const REVIEW_SUBMIT_BODY_ID: &str = "review-submit-body";
 pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
 pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";

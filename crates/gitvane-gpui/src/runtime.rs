@@ -6,6 +6,10 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use crate::instrumentation::{
+    REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
+    REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
+};
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
@@ -1530,10 +1534,11 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn load(&self, path: PathBuf) -> RuntimeFuture<RepositoryData> {
+    pub fn load(&self, path: PathBuf, clock: StartupClock) -> RuntimeFuture<RepositoryData> {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();
         run_on(&self.handle, async move {
+            clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
             let branches = read_retried(
                 &session,
                 &path,
@@ -1541,6 +1546,7 @@ impl RepositoryRuntime {
                 ReadResult::into_branches,
             )
             .await?;
+            clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
             let (remotes, stashes, progress) = tokio::join!(
                 read_retried(
                     &session,
@@ -1561,6 +1567,7 @@ impl RepositoryRuntime {
                     ReadResult::into_in_progress_operations
                 ),
             );
+            clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
             let remotes = remotes?;
             let stashes = stashes?;
             let progress = progress?;

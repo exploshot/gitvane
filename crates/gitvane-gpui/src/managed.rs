@@ -30,6 +30,7 @@ use workspace_runtime::{guest_layers, user_layers};
 use crate::agent_run_backend::AgentRunBackend;
 use crate::copy;
 use crate::flow_backend::FlowBackend;
+use crate::instrumentation::StartupClock;
 use crate::model::{
     AccountRequest, CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand,
     ManagedPage, ManagedRow, ModelLogin, TrackerRequest, about_rows, engine_rows,
@@ -105,7 +106,7 @@ async fn transport(
 ) -> Result<EngineOutcome> {
     let runtime = engine_runtime(engine)?;
     let path = repository.ok_or(Error::RepositoryNotInSession { path: None })?;
-    let data = runtime.load(path.clone()).await?;
+    let data = runtime.load(path.clone(), StartupClock::start()).await?;
     let mut options = runtime.command_options(path.clone()).await?;
     choose_remote(&mut options);
     let mut commands = CommandsModel::default();

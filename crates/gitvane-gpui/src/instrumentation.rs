@@ -6,6 +6,11 @@ pub const FIRST_DASHBOARD_FRAME_EVENT: &str = "first_dashboard_frame_with_rows";
 pub const FIRST_REPOSITORY_FRAME_EVENT: &str = "first_repository_frame_with_rows";
 pub const REPOSITORY_REFS_LOADED_EVENT: &str = "repository_refs_loaded";
 pub const REPOSITORY_FIRST_PAGE_EVENT: &str = "repository_first_page_applied";
+pub const REPOSITORY_LOAD_SUBMITTED_EVENT: &str = "repository_load_submitted";
+pub const REPOSITORY_LOAD_STARTED_EVENT: &str = "repository_load_started";
+pub const REPOSITORY_BRANCH_REFS_READ_EVENT: &str = "repository_branch_refs_read";
+pub const REPOSITORY_SECONDARY_READS_EVENT: &str = "repository_secondary_reads_read";
+pub const REPOSITORY_APPLY_LOAD_EVENT: &str = "repository_apply_load_started";
 pub const REPOSITORY_FIRST_RENDER_EVENT: &str = "repository_first_render";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 
@@ -21,6 +26,15 @@ impl StartupClock {
 
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
+    }
+
+    pub fn emit(&self, event: &'static str) {
+        tracing::event!(
+            target: STARTUP_TARGET,
+            tracing::Level::INFO,
+            event,
+            elapsed_ms = self.elapsed().as_secs_f64() * MILLIS_PER_SECOND
+        );
     }
 }
 
@@ -73,12 +87,11 @@ impl RepositoryOpenProbe {
             return;
         }
         self.marked.push(event);
-        tracing::event!(
-            target: STARTUP_TARGET,
-            tracing::Level::INFO,
-            event,
-            elapsed_ms = self.clock.elapsed().as_secs_f64() * MILLIS_PER_SECOND
-        );
+        self.clock.emit(event);
+    }
+
+    pub fn clock(&self) -> StartupClock {
+        self.clock
     }
 
     pub fn rows_rendered(&mut self) {

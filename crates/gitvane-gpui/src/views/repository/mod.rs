@@ -47,8 +47,8 @@ use crate::element_ids::{
     hunk_unstage_id,
 };
 use crate::instrumentation::{
-    REPOSITORY_FIRST_PAGE_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_REFS_LOADED_EVENT,
-    RepositoryOpenProbe,
+    REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_PAGE_EVENT, REPOSITORY_FIRST_RENDER_EVENT,
+    REPOSITORY_LOAD_SUBMITTED_EVENT, REPOSITORY_REFS_LOADED_EVENT, RepositoryOpenProbe,
 };
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
@@ -590,7 +590,8 @@ impl RepositoryView {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         let generation = self.loads.begin();
-        let loading = self.runtime.load(self.path.clone());
+        self.open_probe.mark(REPOSITORY_LOAD_SUBMITTED_EVENT);
+        let loading = self.runtime.load(self.path.clone(), self.open_probe.clock());
         self.spawn_tracked(copy::JOB_LOADING_REPOSITORY, loading, cx, move |view, outcome, cx| {
             view.apply_load(generation, outcome, cx)
         });
@@ -643,6 +644,7 @@ impl RepositoryView {
         outcome: Result<RepositoryData>,
         cx: &mut Context<Self>,
     ) {
+        self.open_probe.mark(REPOSITORY_APPLY_LOAD_EVENT);
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(mut data) => {

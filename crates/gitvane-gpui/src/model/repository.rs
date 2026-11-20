@@ -252,7 +252,24 @@ pub struct RepositoryData {
     pub cherry_picking: bool,
 }
 
-pub type DivergenceKey<'a> = [&'a str; 4];
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DivergenceKey<T> {
+    branch: T,
+    branch_target: T,
+    upstream: T,
+    upstream_target: T,
+}
+
+impl DivergenceKey<&str> {
+    fn to_owned_key(&self) -> DivergenceKey<String> {
+        DivergenceKey {
+            branch: self.branch.to_owned(),
+            branch_target: self.branch_target.to_owned(),
+            upstream: self.upstream.to_owned(),
+            upstream_target: self.upstream_target.to_owned(),
+        }
+    }
+}
 
 fn remote_targets(branches: &[BranchRef]) -> HashMap<&str, &str> {
     branches
@@ -265,10 +282,15 @@ fn remote_targets(branches: &[BranchRef]) -> HashMap<&str, &str> {
 fn divergence_key<'a>(
     branch: &'a BranchRef,
     remotes: &HashMap<&'a str, &'a str>,
-) -> Option<DivergenceKey<'a>> {
+) -> Option<DivergenceKey<&'a str>> {
     let upstream = branch.upstream.as_deref()?;
     let target = remotes.get(upstream)?;
-    Some([branch.full_name.as_str(), branch.target_sha.as_str(), upstream, target])
+    Some(DivergenceKey {
+        branch: branch.full_name.as_str(),
+        branch_target: branch.target_sha.as_str(),
+        upstream,
+        upstream_target: target,
+    })
 }
 
 fn worktree_heads(worktrees: &Listing<Vec<Worktree>>) -> Vec<(&str, &str)> {
@@ -295,14 +317,14 @@ impl RepositoryData {
             .collect()
     }
 
-    pub fn pending_divergence(&self) -> Vec<[String; 4]> {
+    pub fn pending_divergence(&self) -> Vec<DivergenceKey<String>> {
         let remotes = remote_targets(&self.branches);
         let mut keys: Vec<_> = self
             .branches
             .iter()
             .filter(|branch| self.uncounted.contains(&branch.full_name))
             .filter_map(|branch| divergence_key(branch, &remotes))
-            .map(|key| key.map(str::to_owned))
+            .map(|key| key.to_owned_key())
             .collect();
         keys.sort_unstable();
         keys
@@ -322,7 +344,7 @@ impl RepositoryData {
 
     pub fn adopt_divergence(&mut self, source: &[BranchRef], source_uncounted: &HashSet<String>) {
         let source_remotes = remote_targets(source);
-        let known: HashMap<DivergenceKey<'_>, (u32, u32)> = source
+        let known: HashMap<DivergenceKey<&str>, (u32, u32)> = source
             .iter()
             .filter(|branch| !source_uncounted.contains(&branch.full_name))
             .filter_map(|branch| {

@@ -443,6 +443,7 @@ where
     if batch_size == 0 || batch_size > MAX_BATCH_NODES {
         return Err(invalid(INVALID_BATCH));
     }
+    let cached_nodes = cached_nodes.filter(|nodes| !nodes.is_empty());
     checkpoint()?;
     let repository = open_captured_repository(snapshot.repository_id(), OPERATION)?;
     let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;

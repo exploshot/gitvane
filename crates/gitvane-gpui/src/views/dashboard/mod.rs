@@ -190,6 +190,10 @@ impl DashboardView {
         self.rebuild(cx);
     }
 
+    pub fn set_refresh_suspended(&self, suspended: bool) {
+        self.runtime.set_suspended(suspended);
+    }
+
     fn observe_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.activation.is_some() {
             return;
@@ -841,7 +845,6 @@ async fn open_and_report(
     mark_opening(view, false, cx);
     match outcome {
         Ok(opened) => {
-            runtime.refresh();
             if let Some(view) = view.upgrade() {
                 view.update(cx, |view, cx| view.set_current(opened, cx));
             }
@@ -859,7 +862,6 @@ fn finish_row_open(
     match outcome {
         Ok(_) => {
             runtime.clear_row_failure(path);
-            runtime.refresh();
             None
         }
         Err(error) => {

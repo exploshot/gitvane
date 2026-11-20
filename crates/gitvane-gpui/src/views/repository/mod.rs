@@ -45,7 +45,10 @@ use crate::element_ids::{
     WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
     hunk_unstage_id,
 };
-use crate::instrumentation::RepositoryOpenProbe;
+use crate::instrumentation::{
+    REPOSITORY_FIRST_PAGE_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_REFS_LOADED_EVENT,
+    RepositoryOpenProbe,
+};
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
 };
@@ -711,7 +714,9 @@ impl RepositoryView {
                 }
                 if let Listing::Listed(worktrees) = &data.worktrees {
                     self.graph.set_worktrees(&self.path, worktrees);
-                    self.load_worktree_counts(worktrees, cx);
+                    if !self.open_deferred {
+                        self.load_worktree_counts(worktrees, cx);
+                    }
                 }
                 if pin.moved || pin.filter_dropped || self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
@@ -720,6 +725,7 @@ impl RepositoryView {
                     self.check_selection(cx);
                 }
                 self.reorder_due = true;
+                self.open_probe.mark(REPOSITORY_REFS_LOADED_EVENT);
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
@@ -735,8 +741,24 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
-        self.load_divergence(cx);
+        if !self.open_deferred {
+            self.load_divergence(cx);
+        }
         cx.notify();
+    }
+
+    fn load_listing_reads(&mut self, cx: &mut Context<Self>) {
+        let worktrees = match &self.state {
+            RepositoryState::Ready(data) => match &data.worktrees {
+                Listing::Listed(worktrees) => Some(worktrees.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(worktrees) = worktrees {
+            self.load_worktree_counts(&worktrees, cx);
+        }
+        self.load_divergence(cx);
     }
 
     fn load_deferred_open(&mut self, cx: &mut Context<Self>) {
@@ -748,7 +770,9 @@ impl RepositoryView {
 
     fn finish_first_page(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.open_deferred) {
+            self.open_probe.mark(REPOSITORY_FIRST_PAGE_EVENT);
             self.load_deferred_open(cx);
+            self.load_listing_reads(cx);
         }
     }
 
@@ -4951,6 +4975,7 @@ impl Render for RepositoryView {
                 theme::COMMIT_ROW_HEIGHT_PX,
             );
             let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+            self.open_probe.mark(REPOSITORY_FIRST_RENDER_EVENT);
             if !self.graph.is_empty() {
                 self.open_probe.rows_rendered();
             }

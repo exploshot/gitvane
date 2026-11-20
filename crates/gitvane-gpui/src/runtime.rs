@@ -3,7 +3,7 @@ use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use git_engine::GitEnvironmentPolicy;
@@ -481,6 +481,7 @@ pub struct DashboardRuntime {
     reopen: Arc<RemoteReopen>,
     actions: Arc<dyn RepositoryActions>,
     clones: Option<Arc<LocalClones>>,
+    suspended: Arc<AtomicBool>,
 }
 
 impl DashboardRuntime {
@@ -490,7 +491,7 @@ impl DashboardRuntime {
         reopen: Arc<RemoteReopen>,
         actions: Arc<dyn RepositoryActions>,
     ) -> Self {
-        Self { handle, service, reopen, actions, clones: None }
+        Self { handle, service, reopen, actions, clones: None, suspended: Arc::default() }
     }
 
     pub fn with_clones(mut self, clones: LocalClones) -> Self {
@@ -561,7 +562,15 @@ impl DashboardRuntime {
     }
 
     pub fn refresh(&self) {
-        spawn_refresh(&self.handle, self.service.clone());
+        if !self.suspended.load(Ordering::Acquire) {
+            spawn_refresh(&self.handle, self.service.clone());
+        }
+    }
+
+    pub fn set_suspended(&self, suspended: bool) {
+        if self.suspended.swap(suspended, Ordering::AcqRel) && !suspended {
+            spawn_refresh(&self.handle, self.service.clone());
+        }
     }
 
     pub fn reopen_remote(&self, path: String) -> RuntimeFuture<ReopenOutcome> {

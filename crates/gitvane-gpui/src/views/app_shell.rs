@@ -505,6 +505,7 @@ impl AppShell {
             self.history.forget(ShellPage::Workspace);
             self.history.record(ShellPage::Dashboard);
             self.navigation.reveal(ShellPage::Dashboard);
+            self.sync_dashboard_refresh(cx);
         }
         self.tab_changed(cx);
     }
@@ -1264,7 +1265,13 @@ impl AppShell {
         self.tabs.active().filter(|open| open.view().is_some()).map(|open| open.path.as_path())
     }
 
+    fn sync_dashboard_refresh(&self, cx: &Context<Self>) {
+        let suspended = self.navigation.page() != ShellPage::Dashboard;
+        self.dashboard.read(cx).set_refresh_suspended(suspended);
+    }
+
     fn show_page(&mut self, cx: &mut Context<Self>) {
+        self.sync_dashboard_refresh(cx);
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.focus_agents = self.navigation.page() == ShellPage::Agents;
         if let Some(agents) = &self.agents {
@@ -1349,6 +1356,7 @@ impl AppShell {
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
         self.navigation.reveal(ShellPage::Workspace);
+        self.sync_dashboard_refresh(cx);
         self.history.record(ShellPage::Workspace);
         let existing = self.tabs.index_of(&path);
         let already_open = existing

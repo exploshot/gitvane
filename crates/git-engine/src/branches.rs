@@ -1,10 +1,30 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
+use std::process::Command;
 
 use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
+use crate::git_environment::{
+    GitEnvironmentPolicy, capture_capped_output, select_repository_location_with_optional_worktree,
+};
 use crate::repository::{git_err, open_repository};
+
+const GIT_PROGRAM: &str = "git";
+const FOR_EACH_REF: &str = "for-each-ref";
+const FORMAT_ARGUMENT: &str = "--format=%(refname)%09%(upstream:track,nobracket)";
+const LOCAL_BRANCH_NAMESPACE: &str = "refs/heads";
+const LOCALE_OVERRIDE: &str = "LC_ALL";
+const LANGUAGE_OVERRIDE: &str = "LANGUAGE";
+const C_LOCALE: &str = "C";
+const FIELD_SEPARATOR: char = '\t';
+const TRACK_SEPARATOR: &str = ", ";
+const AHEAD_LABEL: &str = "ahead";
+const BEHIND_LABEL: &str = "behind";
+const GONE_LABEL: &str = "gone";
+const DIVERGENCE_OPERATION: &str = "branches_divergence";
+const MAX_DIVERGENCE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DIVERGENCE_ERROR_BYTES: usize = 16 * 1024;
 
 type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 
@@ -58,7 +78,7 @@ fn collect_local_branches(
     let limit = listing.limit();
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;
-    let mut upstream_pairs = Vec::new();
+    let mut tracked = Vec::new();
 
     for entry in branches {
         if out.len() >= limit {
@@ -73,10 +93,8 @@ fn collect_local_branches(
             Listing::Complete { .. } => local_branch_upstream_info(&branch)?,
             Listing::Bounded(_) => (None, None),
         };
-        if let Some(upstream_target) = upstream_target
-            && matches!(listing, Listing::Complete { counting: Some(_) })
-        {
-            upstream_pairs.push((out.len(), target, upstream_target));
+        if upstream_target.is_some() && matches!(listing, Listing::Complete { counting: Some(_) }) {
+            tracked.push(out.len());
         }
 
         out.push(BranchRef {
@@ -95,14 +113,19 @@ fn collect_local_branches(
     let Listing::Complete { counting: Some(checkpoint) } = listing else {
         return Ok(());
     };
-    let pairs: Vec<_> =
-        upstream_pairs.iter().map(|(_, local, upstream)| (*local, *upstream)).collect();
-    let counts = batched_ahead_behind(repo, &pairs, checkpoint)?;
-    for ((index, _, _), (ahead, behind)) in upstream_pairs.into_iter().zip(counts) {
+    checkpoint()?;
+    let divergence = upstream_divergence(repo)?;
+    checkpoint()?;
+    for index in tracked {
         let branch = out.get_mut(index).ok_or_else(|| Error::Git {
             operation: "branches_assign_counts",
             detail: format!("missing listed branch at index {index}"),
         })?;
+        let (ahead, behind) =
+            divergence.get(&branch.full_name).copied().flatten().ok_or_else(|| Error::Git {
+                operation: DIVERGENCE_OPERATION,
+                detail: format!("no divergence for tracked branch {}", branch.full_name),
+            })?;
         branch.ahead = ahead;
         branch.behind = behind;
     }
@@ -213,363 +236,63 @@ fn local_branch_upstream_info(branch: &Branch) -> Result<(Option<String>, Option
     Ok((upstream_name, upstream_branch.get().target()))
 }
 
-fn batched_ahead_behind(
-    repo: &Repository,
-    pairs: &[(Oid, Oid)],
-    checkpoint: Checkpoint,
-) -> Result<Vec<(u32, u32)>, Error> {
-    let active: Vec<_> =
-        pairs.iter().enumerate().filter(|(_, (local, upstream))| local != upstream).collect();
-    if active.is_empty() {
-        return Ok(vec![(0, 0); pairs.len()]);
-    }
-
-    let tips: Vec<_> =
-        active.iter().flat_map(|(_, (local, upstream))| [*local, *upstream]).collect();
-    let word_bits = u64::BITS as usize;
-    let word_count = tips.len().div_ceil(word_bits);
-    let endpoints: Vec<_> = (0..active.len()).map(|index| (index * 2, index * 2 + 1)).collect();
-
-    let mut connections = vec![Vec::new(); tips.len()];
-    let mut shared_bases: HashMap<Oid, Vec<u64>> = HashMap::new();
-    let mut pair_bases = vec![Vec::new(); active.len()];
-    let mut incomplete_counts = HashMap::new();
-    let mut known_histories = HashMap::new();
-    for (pair_index, &(local, upstream)) in endpoints.iter().enumerate() {
-        checkpoint()?;
-        connections[local].push((pair_index, upstream, true));
-        connections[upstream].push((pair_index, local, false));
-        let bases = match repo.merge_bases(tips[local], tips[upstream]) {
-            Ok(bases) => bases,
-            Err(err) if err.code() == ErrorCode::NotFound => continue,
-            Err(err) if err.code() == ErrorCode::GenericError => {
-                for tip in [tips[local], tips[upstream]] {
-                    if let std::collections::hash_map::Entry::Vacant(entry) =
-                        known_histories.entry(tip)
-                    {
-                        entry.insert(load_known_history(repo, tip));
-                    }
-                }
-                let local_history =
-                    known_histories.get(&tips[local]).ok_or_else(|| Error::Git {
-                        operation: "branches_known_history",
-                        detail: format!("missing local history {}", tips[local]),
-                    })?;
-                let upstream_history =
-                    known_histories.get(&tips[upstream]).ok_or_else(|| Error::Git {
-                        operation: "branches_known_history",
-                        detail: format!("missing upstream history {}", tips[upstream]),
-                    })?;
-                incomplete_counts
-                    .insert(pair_index, count_known_difference(local_history, upstream_history)?);
-                continue;
-            }
-            Err(err) => return Err(git_err("branches_merge_bases", err)),
-        };
-        for base in bases.iter() {
-            pair_bases[pair_index].push(*base);
-            let mask = shared_bases.entry(*base).or_insert_with(|| vec![0_u64; word_count]);
-            for tip in [local, upstream] {
-                mask[tip / word_bits] |= 1_u64 << (tip % word_bits);
-            }
-        }
-    }
-
-    let reachability = collect_reachability(
+fn upstream_divergence(repo: &Repository) -> Result<HashMap<String, Option<(u32, u32)>>, Error> {
+    let mut command = Command::new(GIT_PROGRAM);
+    command.args([FOR_EACH_REF, FORMAT_ARGUMENT, LOCAL_BRANCH_NAMESPACE]);
+    command.env(LOCALE_OVERRIDE, C_LOCALE).env_remove(LANGUAGE_OVERRIDE);
+    select_repository_location_with_optional_worktree(
+        &mut command,
         repo,
-        checkpoint,
-        &tips,
-        word_count,
-        PairHistory {
-            connections: &connections,
-            shared_bases: &shared_bases,
-            pair_bases: &pair_bases,
-            incomplete_counts: &incomplete_counts,
-        },
+        GitEnvironmentPolicy::ScrubInherited,
     )?;
-    let mut signatures = HashMap::new();
-    for state in reachability.into_values() {
-        let entry = signatures.entry(state.mask).or_insert((0_usize, None));
-        entry.0 = entry.0.checked_add(1).ok_or_else(|| Error::Git {
-            operation: "branches_count",
-            detail: "commit count overflows".to_string(),
-        })?;
-        if entry.1.is_none() {
-            entry.1 = state.missing;
-        }
+    let output = capture_capped_output(
+        &mut command,
+        DIVERGENCE_OPERATION,
+        MAX_DIVERGENCE_OUTPUT_BYTES,
+        MAX_DIVERGENCE_ERROR_BYTES,
+    )?;
+    if !output.status.success() {
+        return Err(Error::Git {
+            operation: DIVERGENCE_OPERATION,
+            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
     }
-
-    let mut counts = vec![(0_usize, 0_usize); active.len()];
-    for (mask, (count, missing)) in signatures {
-        let mut asymmetric = false;
-        for (word_index, &bits) in mask.iter().enumerate() {
-            let mut remaining = bits;
-            while remaining != 0 {
-                let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
-                remaining &= remaining - 1;
-                for &(pair_index, opposite, is_local) in &connections[tip_index] {
-                    if mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) != 0 {
-                        continue;
-                    }
-                    asymmetric = true;
-                    let pair = counts.get_mut(pair_index).ok_or_else(|| Error::Git {
-                        operation: "branches_count",
-                        detail: format!("missing branch pair at index {pair_index}"),
-                    })?;
-                    let side = if is_local { &mut pair.0 } else { &mut pair.1 };
-                    *side = side.checked_add(count).ok_or_else(|| Error::Git {
-                        operation: "branches_count",
-                        detail: "commit count overflows".to_string(),
-                    })?;
-                }
-            }
-        }
-        if asymmetric && let Some(err) = missing {
-            return Err(git_err("branches_find_commit", err));
-        }
-    }
-
-    let mut active_counts: Vec<_> = counts
-        .into_iter()
-        .map(|(ahead, behind)| {
-            let ahead = u32::try_from(ahead).map_err(|err| Error::Git {
-                operation: "branches_ahead_count",
-                detail: err.to_string(),
+    let text = String::from_utf8(output.stdout)
+        .map_err(|err| Error::Git { operation: DIVERGENCE_OPERATION, detail: err.to_string() })?;
+    text.lines()
+        .map(|line| {
+            let (name, track) = line.split_once(FIELD_SEPARATOR).ok_or_else(|| Error::Git {
+                operation: DIVERGENCE_OPERATION,
+                detail: format!("malformed divergence line {line}"),
             })?;
-            let behind = u32::try_from(behind).map_err(|err| Error::Git {
-                operation: "branches_behind_count",
-                detail: err.to_string(),
-            })?;
-            Ok((ahead, behind))
+            Ok((name.to_owned(), parse_track(track)?))
         })
-        .collect::<Result<_, Error>>()?;
-    for (pair_index, count) in incomplete_counts {
-        let pair = active_counts.get_mut(pair_index).ok_or_else(|| Error::Git {
-            operation: "branches_count",
-            detail: format!("missing branch pair at index {pair_index}"),
-        })?;
-        *pair = count;
+        .collect()
+}
+
+fn parse_track(track: &str) -> Result<Option<(u32, u32)>, Error> {
+    let mut counts = (0, 0);
+    if track.is_empty() {
+        return Ok(Some(counts));
     }
-    let mut result = vec![(0, 0); pairs.len()];
-    for ((original_index, _), count) in active.into_iter().zip(active_counts) {
-        result[original_index] = count;
+    if track == GONE_LABEL {
+        return Ok(None);
     }
-    Ok(result)
-}
-
-struct Reachability {
-    mask: Vec<u64>,
-    parents: Vec<Oid>,
-    missing: Option<git2::Error>,
-    loaded: bool,
-}
-
-struct KnownHistory {
-    reached: HashSet<Oid>,
-    missing: HashMap<Oid, git2::Error>,
-}
-
-fn load_known_history(repo: &Repository, tip: Oid) -> KnownHistory {
-    let mut reached = HashSet::new();
-    let mut missing = HashMap::new();
-    let mut pending = vec![tip];
-    while let Some(oid) = pending.pop() {
-        if !reached.insert(oid) {
-            continue;
-        }
-        match repo.find_commit(oid) {
-            Ok(commit) => pending.extend(commit.parent_ids()),
-            Err(err) => {
-                missing.insert(oid, err);
-            }
+    for part in track.split(TRACK_SEPARATOR) {
+        let (label, number) = part.split_once(' ').ok_or_else(|| malformed_track(track))?;
+        let number = number.parse().map_err(|_| malformed_track(track))?;
+        match label {
+            AHEAD_LABEL => counts.0 = number,
+            BEHIND_LABEL => counts.1 = number,
+            _ => return Err(malformed_track(track)),
         }
     }
-    KnownHistory { reached, missing }
+    Ok(Some(counts))
 }
 
-fn count_known_difference(
-    local: &KnownHistory,
-    upstream: &KnownHistory,
-) -> Result<(u32, u32), Error> {
-    let mut counts = [0_usize; 2];
-    for (index, (side, opposite)) in [(local, upstream), (upstream, local)].into_iter().enumerate()
-    {
-        for oid in side.reached.difference(&opposite.reached) {
-            if let Some(err) = side.missing.get(oid) {
-                return Err(Error::Git {
-                    operation: "branches_find_commit",
-                    detail: err.to_string(),
-                });
-            }
-            counts[index] = counts[index].checked_add(1).ok_or_else(|| Error::Git {
-                operation: "branches_count",
-                detail: "commit count overflows".to_string(),
-            })?;
-        }
-    }
-    Ok((
-        u32::try_from(counts[0]).map_err(|err| Error::Git {
-            operation: "branches_ahead_count",
-            detail: err.to_string(),
-        })?,
-        u32::try_from(counts[1]).map_err(|err| Error::Git {
-            operation: "branches_behind_count",
-            detail: err.to_string(),
-        })?,
-    ))
-}
-
-struct PairHistory<'a> {
-    connections: &'a [Vec<(usize, usize, bool)>],
-    shared_bases: &'a HashMap<Oid, Vec<u64>>,
-    pair_bases: &'a [Vec<Oid>],
-    incomplete_counts: &'a HashMap<usize, (u32, u32)>,
-}
-
-fn collect_reachability(
-    repo: &Repository,
-    checkpoint: Checkpoint,
-    tips: &[Oid],
-    word_count: usize,
-    history: PairHistory,
-) -> Result<HashMap<Oid, Reachability>, Error> {
-    let PairHistory { connections, shared_bases, pair_bases, incomplete_counts } = history;
-    let word_bits = u64::BITS as usize;
-    let mut shared_bases = shared_bases.clone();
-    let mut merge_boundaries: HashMap<(Oid, Oid), Vec<Oid>> = HashMap::new();
-    let mut states = HashMap::new();
-    let mut ready = VecDeque::new();
-    let mut queued = HashSet::new();
-    for (index, tip) in tips.iter().enumerate() {
-        if incomplete_counts.contains_key(&(index / 2)) {
-            continue;
-        }
-        let state = states.entry(*tip).or_insert_with(|| Reachability {
-            mask: vec![0_u64; word_count],
-            parents: Vec::new(),
-            missing: None,
-            loaded: false,
-        });
-        state.mask[index / word_bits] |= 1_u64 << (index % word_bits);
-        if queued.insert(*tip) {
-            ready.push_back(*tip);
-        }
-    }
-
-    while let Some(oid) = ready.pop_front() {
-        checkpoint()?;
-        queued.remove(&oid);
-        let state = states.get_mut(&oid).ok_or_else(|| Error::Git {
-            operation: "branches_reachability",
-            detail: format!("missing ready commit {oid}"),
-        })?;
-        if let Some(mask) = shared_bases.get(&oid) {
-            for (word, shared) in state.mask.iter_mut().zip(mask) {
-                *word |= *shared;
-            }
-        }
-        let active = state.mask.iter().enumerate().any(|(word_index, &bits)| {
-            let mut remaining = bits;
-            while remaining != 0 {
-                let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
-                remaining &= remaining - 1;
-                if connections[tip_index].iter().any(|&(_, opposite, _)| {
-                    state.mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) == 0
-                }) {
-                    return true;
-                }
-            }
-            false
-        });
-        if !active {
-            continue;
-        }
-        if !state.loaded {
-            match repo.find_commit(oid) {
-                Ok(commit) => state.parents = commit.parent_ids().collect(),
-                Err(err) => state.missing = Some(err),
-            }
-            state.loaded = true;
-        }
-        let parents = state.parents.clone();
-        let mask = state.mask.clone();
-        if parents.len() > 1 {
-            for (word_index, &bits) in mask.iter().enumerate() {
-                let mut remaining = bits;
-                while remaining != 0 {
-                    let tip_index = word_index * word_bits + remaining.trailing_zeros() as usize;
-                    remaining &= remaining - 1;
-                    let pair_index = tip_index / 2;
-                    let opposite = tip_index ^ 1;
-                    if mask[opposite / word_bits] & (1_u64 << (opposite % word_bits)) != 0 {
-                        continue;
-                    }
-                    for base in &pair_bases[pair_index] {
-                        for parent in &parents {
-                            let boundaries = match merge_boundaries.entry((*base, *parent)) {
-                                std::collections::hash_map::Entry::Occupied(entry) => {
-                                    entry.into_mut()
-                                }
-                                std::collections::hash_map::Entry::Vacant(entry) => {
-                                    let bases = match repo.merge_bases(*base, *parent) {
-                                        Ok(bases) => bases.iter().copied().collect(),
-                                        Err(err) if err.code() == ErrorCode::NotFound => Vec::new(),
-                                        Err(err) => {
-                                            return Err(git_err("branches_merge_boundary", err));
-                                        }
-                                    };
-                                    entry.insert(bases)
-                                }
-                            };
-                            for &boundary in boundaries.iter() {
-                                let boundary_mask = shared_bases
-                                    .entry(boundary)
-                                    .or_insert_with(|| vec![0_u64; word_count]);
-                                for index in [tip_index, opposite] {
-                                    boundary_mask[index / word_bits] |=
-                                        1_u64 << (index % word_bits);
-                                }
-                                mark_existing_shared(&mut states, boundary, boundary_mask);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for parent in parents {
-            let state = states.entry(parent).or_insert_with(|| Reachability {
-                mask: vec![0_u64; word_count],
-                parents: Vec::new(),
-                missing: None,
-                loaded: false,
-            });
-            let mut changed = false;
-            for (parent_word, word) in state.mask.iter_mut().zip(&mask) {
-                changed |= *parent_word & *word != *word;
-                *parent_word |= *word;
-            }
-            if changed && queued.insert(parent) {
-                ready.push_back(parent);
-            }
-        }
-    }
-
-    Ok(states)
-}
-
-fn mark_existing_shared(states: &mut HashMap<Oid, Reachability>, boundary: Oid, mask: &[u64]) {
-    let mut pending = vec![boundary];
-    while let Some(oid) = pending.pop() {
-        let Some(state) = states.get_mut(&oid) else {
-            continue;
-        };
-        let mut changed = false;
-        for (word, shared) in state.mask.iter_mut().zip(mask) {
-            changed |= *word & *shared != *shared;
-            *word |= *shared;
-        }
-        if changed {
-            pending.extend(&state.parents);
-        }
+fn malformed_track(track: &str) -> Error {
+    Error::Git {
+        operation: DIVERGENCE_OPERATION,
+        detail: format!("unexpected tracking state {track}"),
     }
 }

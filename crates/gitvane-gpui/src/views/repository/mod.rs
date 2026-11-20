@@ -574,7 +574,7 @@ impl RepositoryView {
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
-        view.load_preview(cx);
+        view.load_history_preview(cx);
         view.restart_history(cx);
         view.load_recoverable(cx);
         let generation = view.loads.current();
@@ -862,18 +862,18 @@ impl RepositoryView {
         }
     }
 
-    fn load_preview(&mut self, cx: &mut Context<Self>) {
+    fn load_history_preview(&mut self, cx: &mut Context<Self>) {
         let loading = self.runtime.first_window_preview(self.path.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_preview(outcome, cx));
+                view.update(cx, |view, cx| view.apply_history_preview(outcome, cx));
             }
         })
         .detach();
     }
 
-    fn apply_preview(&mut self, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
+    fn apply_history_preview(&mut self, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
         match outcome.and_then(|page| self.graph.show_preview(page)) {
             Ok(()) => self.open_probe.mark(REPOSITORY_PREVIEW_APPLIED_EVENT),
             Err(error) if is_superseded(&error) => {}

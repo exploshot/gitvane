@@ -48,7 +48,8 @@ use crate::element_ids::{
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
-    REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_REFS_LOADED_EVENT, RepositoryOpenProbe,
+    REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_PREVIEW_APPLIED_EVENT, REPOSITORY_REFS_LOADED_EVENT,
+    RepositoryOpenProbe,
 };
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
@@ -573,6 +574,7 @@ impl RepositoryView {
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
+        view.load_preview(cx);
         view.restart_history(cx);
         view.load_recoverable(cx);
         let generation = view.loads.current();
@@ -858,6 +860,26 @@ impl RepositoryView {
                 self.verify_selection(cx);
             }
         }
+    }
+
+    fn load_preview(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.first_window_preview(self.path.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = loading.await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_preview(outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_preview(&mut self, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
+        match outcome.and_then(|page| self.graph.show_preview(page)) {
+            Ok(()) => self.open_probe.mark(REPOSITORY_PREVIEW_APPLIED_EVENT),
+            Err(error) if is_superseded(&error) => {}
+            Err(error) => self.report_history_failure(error.to_string(), cx),
+        }
+        cx.notify();
     }
 
     fn load_page(&mut self, cx: &mut Context<Self>) {

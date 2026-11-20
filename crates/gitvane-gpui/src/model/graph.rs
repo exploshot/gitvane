@@ -193,6 +193,7 @@ pub struct GraphModel {
     worktree_heads: HashMap<String, Vec<String>>,
     gate: LoadGate,
     fresh: bool,
+    previewing: bool,
     loading: bool,
     failed: bool,
     backward: Option<usize>,
@@ -470,7 +471,22 @@ impl GraphModel {
     }
 
     pub fn snapshot(&self) -> Option<&str> {
-        self.rows.snapshot()
+        if self.previewing { None } else { self.rows.snapshot() }
+    }
+
+    pub fn show_preview(&mut self, page: GraphPage) -> Result<()> {
+        if !self.is_empty() || self.failed || page.nodes.is_empty() {
+            return Ok(());
+        }
+        let dates =
+            page.nodes.iter().map(|node| commit_date(&node.author)).collect::<Result<Vec<_>>>()?;
+        let mut rows = GraphRows::starting_at(self.fresh_origin);
+        rows.append(page, Self::node_limit())?;
+        self.rows = rows;
+        self.dates = dates.into();
+        self.match_count.take();
+        self.previewing = true;
+        Ok(())
     }
 
     fn node_limit() -> usize {
@@ -594,8 +610,9 @@ impl GraphModel {
     }
 
     fn absorb(&mut self, page: GraphPage, dates: Vec<String>) -> Result<()> {
+        let previewing = std::mem::take(&mut self.previewing);
         let Some(mut staged) = self.staged.take() else {
-            if self.fresh {
+            if self.fresh || previewing {
                 let mut rows = GraphRows::starting_at(self.fresh_origin);
                 rows.append(page, Self::node_limit())?;
                 self.rows = rows;
@@ -624,6 +641,8 @@ impl GraphModel {
     pub fn status(&self) -> GraphStatus {
         if self.failed {
             GraphStatus::Failed
+        } else if self.previewing {
+            GraphStatus::Loading
         } else if self.loading && !self.fresh || self.fresh && self.is_empty() {
             GraphStatus::Loading
         } else if self.is_empty() {

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::instrumentation::{
-    GRAPH_PAGE_DONE_OPERATION, HISTORY_INDEX_OPENED_EVENT, REPOSITORY_BRANCH_REFS_READ_EVENT,
-    REPOSITORY_LOAD_STARTED_EVENT, REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
+    GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
+    REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
@@ -108,7 +108,7 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
-    RevealOutcome, index_page, open_index, reveal_window, unreachable_commits,
+    RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
 use workspace_runtime::jobs::{JobLane, MutationInterruption, named_job_for_request};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
@@ -1538,19 +1538,8 @@ impl RepositoryRuntime {
     pub fn load(&self, path: PathBuf, clock: StartupClock) -> RuntimeFuture<RepositoryData> {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();
-        let handle = self.handle.clone();
         run_on(&self.handle, async move {
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
-            let warmed = {
-                let session = Arc::clone(&session);
-                let path = path.clone();
-                run_on(&handle, async move {
-                    let read = |operation| session.load(path.clone(), operation);
-                    open_index(&read, None).await?;
-                    clock.emit(HISTORY_INDEX_OPENED_EVENT);
-                    Ok(())
-                })
-            };
             let branches = read_retried(
                 &session,
                 &path,
@@ -1583,7 +1572,6 @@ impl RepositoryRuntime {
             let remotes = remotes?;
             let stashes = stashes?;
             let progress = progress?;
-            warmed.await?;
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
                 branches,
@@ -1602,6 +1590,16 @@ impl RepositoryRuntime {
                 rebasing: progress.rebasing,
                 cherry_picking: progress.cherry_picking,
             })
+        })
+    }
+
+    pub fn first_window_preview(&self, path: PathBuf) -> RuntimeFuture<GraphPage> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::FirstWindowPreview {})
+                .await?
+                .into_first_window_preview()
         })
     }
 

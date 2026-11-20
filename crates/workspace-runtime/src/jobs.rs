@@ -1114,7 +1114,9 @@ impl GitScheduler {
             (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
             (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
             (_, GitOperationKind::InitialGraph) => &self.inner.initial_graph,
-            (_, GitOperationKind::BackgroundRead) => &self.inner.background,
+            (_, GitOperationKind::BackgroundRead | GitOperationKind::BranchDivergence) => {
+                &self.inner.background
+            }
         };
         let class_slots = Arc::clone(class_slots);
         let inner = Arc::clone(&self.inner);

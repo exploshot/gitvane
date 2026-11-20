@@ -5,8 +5,8 @@ use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEn
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    BranchCardView, CardKey, CardMove, CardTimer, CommitCard, CommitCardView, GraphRowKey,
-    SelectionGesture, TokenPointer, cursor_target, scroll_into_view,
+    BranchCardView, CardKey, CardMove, CardTimer, CommitCard, CommitCardView, DetailRow,
+    GraphRowKey, SelectionGesture, TokenPointer, cursor_target, scroll_into_view,
 };
 use crate::theme;
 
@@ -229,5 +229,38 @@ impl RepositoryView {
             (CardKey::Move(movement), _) => self.move_row_cursor(movement, current, cx),
             (CardKey::Open | CardKey::Select, _) => {}
         }
+    }
+
+    pub(super) fn files_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let unmodified = !(keystroke.modifiers.alt
+            || keystroke.modifiers.control
+            || keystroke.modifiers.shift
+            || keystroke.modifiers.platform);
+        if unmodified && matches!(keystroke.key.as_str(), "left" | "right") {
+            if self.detail.is_tree() && self.detail.fold_cursor(keystroke.key == "left") {
+                cx.notify();
+            }
+            return;
+        }
+        let Some(CardKey::Move(movement)) = CardKey::of(keystroke) else {
+            return;
+        };
+        let Some(target) = cursor_target(movement, self.detail.cursor(), self.detail.row_count())
+        else {
+            return;
+        };
+        match self.detail.row(target) {
+            Some(DetailRow::File { index, .. }) => self.select_file(index, cx),
+            Some(DetailRow::Directory { .. }) => {
+                self.detail.set_cursor(target);
+                cx.notify();
+            }
+            None => return,
+        }
+        let viewport = f32::from(self.detail_scroll.bounds().size.height);
+        let offset = -f32::from(self.detail_scroll.offset().y);
+        let target_offset = scroll_into_view(target, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
+        self.detail_scroll.set_offset(point(px(0.0), px(-target_offset)));
     }
 }

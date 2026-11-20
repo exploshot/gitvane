@@ -82,7 +82,8 @@ const INDEX_BUILD_SLOT_CAPACITY: usize = 1;
 const HEAVY_SLOT_CAPACITY: usize = 2;
 const INITIAL_GRAPH_SLOT_CAPACITY: usize = 2;
 const REFRESH_SLOT_CAPACITY: usize = 2;
-const REPOSITORY_READ_CAPACITY: usize = 1;
+pub const REPOSITORY_READ_CAPACITY: usize = 4;
+const REPOSITORY_SERIAL_READ_CAPACITY: usize = 1;
 pub const INTERACTIVE_READ_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 pub const INTERACTIVE_ADMISSION_RESERVE: usize = 1;
 fn background_admission_capacity(admitted: usize) -> usize {
@@ -160,6 +161,7 @@ impl Default for SchedulerLimits {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ReadClass {
     General,
+    Heavy,
     Refresh,
     InitialGraph,
 }
@@ -1530,12 +1532,10 @@ impl GitScheduler {
         self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
         let read_class = match (lane, kind) {
-            (
-                JobLane::Interactive,
-                GitOperationKind::Read
-                | GitOperationKind::ExclusiveRead
-                | GitOperationKind::HeavyRead,
-            ) => Some(ReadClass::General),
+            (JobLane::Interactive, GitOperationKind::Read | GitOperationKind::ExclusiveRead) => {
+                Some(ReadClass::General)
+            }
+            (JobLane::Interactive, GitOperationKind::HeavyRead) => Some(ReadClass::Heavy),
             (JobLane::Interactive, GitOperationKind::Refresh) => Some(ReadClass::Refresh),
             (JobLane::Interactive, GitOperationKind::InitialGraph) => Some(ReadClass::InitialGraph),
             _ => None,
@@ -1546,7 +1546,13 @@ impl GitScheduler {
                 let slot = match state.read_slots.get(&key).and_then(Weak::upgrade) {
                     Some(slot) => slot,
                     None => {
-                        let slot = Arc::new(Semaphore::new(REPOSITORY_READ_CAPACITY));
+                        let capacity = match class {
+                            ReadClass::General => REPOSITORY_READ_CAPACITY,
+                            ReadClass::Heavy | ReadClass::Refresh | ReadClass::InitialGraph => {
+                                REPOSITORY_SERIAL_READ_CAPACITY
+                            }
+                        };
+                        let slot = Arc::new(Semaphore::new(capacity));
                         state.read_slots.insert(key, Arc::downgrade(&slot));
                         slot
                     }

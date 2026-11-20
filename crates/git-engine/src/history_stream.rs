@@ -1,6 +1,6 @@
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-use git2::{ObjectType, Oid, Repository};
+use git2::{ObjectType, Oid, Repository, Sort};
 use shared_errors::{Error, HistoryIndexRetry};
 use shared_types::{CommitNode, GraphSeedFilter};
 
@@ -474,13 +474,7 @@ where
     );
     let prefix = match cached_nodes {
         Some(_) => Vec::new(),
-        None => first_window(
-            &repository,
-            &pending,
-            !shallow.is_empty(),
-            FIRST_WINDOW_ROWS,
-            &mut checkpoint,
-        )?,
+        None => first_window(&repository, &pending, !shallow.is_empty(), &mut checkpoint)?,
     };
     if !prefix.is_empty() {
         checkpoint()?;
@@ -740,7 +734,35 @@ pub fn capture_first_window_preview(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     let shallow = snapshot.shallow_boundaries().next().is_some();
-    let nodes = first_window(&repository, &tips, shallow, PREVIEW_WINDOW_ROWS, &mut || Ok(()))?;
+    if shallow
+        || repository
+            .references_glob(REPLACE_REFS_GLOB)
+            .map_err(|error| git_err(PREVIEW_OPERATION, error))?
+            .next()
+            .is_some()
+    {
+        return Ok((Vec::new(), snapshot.graph_refs()));
+    }
+    let mut walk = repository.revwalk().map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+    walk.set_sorting(Sort::TIME).map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+    for tip in &tips {
+        walk.push(*tip).map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+    }
+    let mut seen = HashSet::with_capacity(PREVIEW_WINDOW_ROWS);
+    let mut nodes = Vec::with_capacity(PREVIEW_WINDOW_ROWS);
+    for oid in walk.take(PREVIEW_WINDOW_ROWS) {
+        let oid = oid.map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+        let node = commit_node(&repository, oid)?;
+        let parent_first = node
+            .parents
+            .iter()
+            .any(|parent| Oid::from_str(parent).is_ok_and(|parent| seen.contains(&parent)));
+        if parent_first {
+            return Ok((Vec::new(), snapshot.graph_refs()));
+        }
+        seen.insert(oid);
+        nodes.push(node);
+    }
     Ok((nodes, snapshot.graph_refs()))
 }
 
@@ -749,7 +771,6 @@ fn first_window<C>(
     repository: &Repository,
     tips: &[Oid],
     shallow: bool,
-    rows: usize,
     checkpoint: &mut C,
 ) -> Result<Vec<CommitNode>, Error>
 where
@@ -767,8 +788,13 @@ where
     }
     let Some(program) = crate::history_topology::executable()? else { return Ok(Vec::new()) };
     let setup_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
-    let (order, topology) =
-        crate::history_topology::read_prefix(repository, tips, rows, checkpoint, &program)?;
+    let (order, topology) = crate::history_topology::read_prefix(
+        repository,
+        tips,
+        FIRST_WINDOW_ROWS,
+        checkpoint,
+        &program,
+    )?;
     let topology_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
     let mut seen = HashSet::with_capacity(order.len());
     let mut nodes = Vec::with_capacity(order.len());
@@ -804,7 +830,6 @@ fn first_window<C>(
     _repository: &Repository,
     _tips: &[Oid],
     _shallow: bool,
-    _rows: usize,
     _checkpoint: &mut C,
 ) -> Result<Vec<CommitNode>, Error>
 where

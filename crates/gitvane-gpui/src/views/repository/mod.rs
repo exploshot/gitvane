@@ -865,7 +865,7 @@ impl RepositoryView {
     }
 
     fn load_history_preview(&mut self, cx: &mut Context<Self>) {
-        let loading = self.runtime.first_window_preview(self.path.clone());
+        let loading = self.runtime.first_window_preview(self.path.clone(), self.open_probe.clock());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await;
             if let Some(view) = this.upgrade() {

@@ -8,6 +8,7 @@ pub const REPOSITORY_REFS_LOADED_EVENT: &str = "repository_refs_loaded";
 pub const REPOSITORY_FIRST_PAGE_EVENT: &str = "repository_first_page_applied";
 pub const REPOSITORY_LOAD_SUBMITTED_EVENT: &str = "repository_load_submitted";
 pub const REPOSITORY_LOAD_STARTED_EVENT: &str = "repository_load_started";
+pub const HISTORY_PREVIEW_READ_STARTED_EVENT: &str = "history_preview_read_started";
 pub const REPOSITORY_PREVIEW_APPLIED_EVENT: &str = "repository_preview_applied";
 pub const REPOSITORY_BRANCH_REFS_READ_EVENT: &str = "repository_branch_refs_read";
 pub const REPOSITORY_SECONDARY_READS_EVENT: &str = "repository_secondary_reads_read";

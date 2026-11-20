@@ -1461,20 +1461,23 @@ impl GitScheduler {
                     .records
                     .get(existing_id)
                     .ok_or_else(|| invalid("job registry is inconsistent"))?;
-                let superseded_phase = if kind.is_mutation() {
-                    matches!(lock(&existing.state)?.progress.phase, JobPhase::Queued)
-                } else {
-                    existing.kind == kind
-                        && matches!(
-                            lock(&existing.state)?.progress.phase,
-                            JobPhase::Queued | JobPhase::Running
-                        )
-                };
-                if existing_id.query_key == job.query_key
-                    && existing.repository == repository
-                    && !existing.kind.is_mutation()
-                    && superseded_phase
+                if existing_id.query_key != job.query_key
+                    || existing.repository != repository
+                    || existing.kind.is_mutation()
                 {
+                    continue;
+                }
+                let superseded = {
+                    let progress = lock(&existing.state)?;
+                    let phase = &progress.progress.phase;
+                    if kind.is_mutation() {
+                        matches!(phase, JobPhase::Queued)
+                    } else {
+                        existing.kind == kind
+                            && matches!(phase, JobPhase::Queued | JobPhase::Running)
+                    }
+                };
+                if superseded {
                     request_cancellation(
                         existing,
                         JobCancellationReason::SupersededByNewerRequest,
@@ -1592,7 +1595,9 @@ impl GitScheduler {
                     Some(slot)
                 }
             }
-        } else if lane == JobLane::Background && kind != GitOperationKind::DiffFiles {
+        } else if lane == JobLane::Background
+            && !matches!(kind, GitOperationKind::DiffFiles | GitOperationKind::BranchDivergence)
+        {
             match repository {
                 None => None,
                 Some(path) => {

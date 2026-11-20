@@ -257,7 +257,7 @@ pub struct RepositoryData {
     pub cherry_picking: bool,
 }
 
-pub type DivergenceKey = [String; 4];
+pub type DivergenceKey<'a> = [&'a str; 4];
 
 fn remote_targets(branches: &[BranchRef]) -> HashMap<&str, &str> {
     branches
@@ -267,15 +267,13 @@ fn remote_targets(branches: &[BranchRef]) -> HashMap<&str, &str> {
         .collect()
 }
 
-fn divergence_key(branch: &BranchRef, remotes: &HashMap<&str, &str>) -> Option<DivergenceKey> {
+fn divergence_key<'a>(
+    branch: &'a BranchRef,
+    remotes: &HashMap<&'a str, &'a str>,
+) -> Option<DivergenceKey<'a>> {
     let upstream = branch.upstream.as_deref()?;
     let target = remotes.get(upstream)?;
-    Some([
-        branch.full_name.clone(),
-        branch.target_sha.clone(),
-        upstream.to_owned(),
-        (*target).to_owned(),
-    ])
+    Some([branch.full_name.as_str(), branch.target_sha.as_str(), upstream, target])
 }
 
 impl RepositoryData {
@@ -298,7 +296,7 @@ impl RepositoryData {
 
     pub fn adopt_divergence(&mut self, source: &[BranchRef], source_uncounted: &HashSet<String>) {
         let source_remotes = remote_targets(source);
-        let known: HashMap<DivergenceKey, (u32, u32)> = source
+        let known: HashMap<DivergenceKey<'_>, (u32, u32)> = source
             .iter()
             .filter(|branch| !source_uncounted.contains(&branch.full_name))
             .filter_map(|branch| {
@@ -307,13 +305,17 @@ impl RepositoryData {
             })
             .collect();
         let remotes = remote_targets(&self.branches);
-        for branch in &mut self.branches {
-            let Some(counts) = divergence_key(branch, &remotes).and_then(|key| known.get(&key))
-            else {
-                continue;
-            };
-            (branch.ahead, branch.behind) = *counts;
-            self.uncounted.remove(&branch.full_name);
+        let counts: Vec<Option<(u32, u32)>> = self
+            .branches
+            .iter()
+            .map(|branch| divergence_key(branch, &remotes).and_then(|key| known.get(&key)).copied())
+            .collect();
+        for (branch, counts) in self.branches.iter_mut().zip(counts) {
+            if let Some((ahead, behind)) = counts {
+                branch.ahead = ahead;
+                branch.behind = behind;
+                self.uncounted.remove(&branch.full_name);
+            }
         }
     }
 

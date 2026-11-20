@@ -11,17 +11,14 @@ const UNBOUNDED: usize = usize::MAX;
 type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 
 pub fn list_branches(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
-    list_branches_with_checkpoint(repo_path, || Ok(()))
+    list_refs(repo_path, UNBOUNDED, Some(&|| Ok(())))
 }
 
-pub fn list_branches_with_checkpoint<F>(
+pub fn list_branches_with_checkpoint(
     repo_path: &str,
-    checkpoint: F,
-) -> Result<Vec<BranchRef>, Error>
-where
-    F: Fn() -> Result<(), Error>,
-{
-    list_refs(repo_path, UNBOUNDED, Some(&checkpoint))
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<BranchRef>, Error> {
+    list_refs(repo_path, UNBOUNDED, Some(checkpoint))
 }
 
 pub fn list_branch_refs(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
@@ -276,10 +273,12 @@ fn batched_ahead_behind(
         checkpoint,
         &tips,
         word_count,
-        &connections,
-        &shared_bases,
-        &pair_bases,
-        &incomplete_counts,
+        PairHistory {
+            connections: &connections,
+            shared_bases: &shared_bases,
+            pair_bases: &pair_bases,
+            incomplete_counts: &incomplete_counts,
+        },
     )?;
     let mut signatures = HashMap::new();
     for state in reachability.into_values() {
@@ -413,16 +412,21 @@ fn count_known_difference(
     ))
 }
 
+struct PairHistory<'a> {
+    connections: &'a [Vec<(usize, usize, bool)>],
+    shared_bases: &'a HashMap<Oid, Vec<u64>>,
+    pair_bases: &'a [Vec<Oid>],
+    incomplete_counts: &'a HashMap<usize, (u32, u32)>,
+}
+
 fn collect_reachability(
     repo: &Repository,
     checkpoint: Checkpoint,
     tips: &[Oid],
     word_count: usize,
-    connections: &[Vec<(usize, usize, bool)>],
-    shared_bases: &HashMap<Oid, Vec<u64>>,
-    pair_bases: &[Vec<Oid>],
-    incomplete_counts: &HashMap<usize, (u32, u32)>,
+    history: PairHistory,
 ) -> Result<HashMap<Oid, Reachability>, Error> {
+    let PairHistory { connections, shared_bases, pair_bases, incomplete_counts } = history;
     let word_bits = u64::BITS as usize;
     let mut shared_bases = shared_bases.clone();
     let mut merge_boundaries: HashMap<(Oid, Oid), Vec<Oid>> = HashMap::new();

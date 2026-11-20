@@ -6,40 +6,45 @@ use shared_types::{BranchRef, RefKind};
 
 use crate::repository::{git_err, open_repository};
 
-const UNBOUNDED: usize = usize::MAX;
-
 type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 
-pub fn list_branches(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, UNBOUNDED, Some(&|| Ok(())))
+#[derive(Clone, Copy)]
+enum Listing<'a> {
+    Bounded(usize),
+    Complete { counting: Option<Checkpoint<'a>> },
+}
+
+impl Listing<'_> {
+    fn limit(self) -> usize {
+        match self {
+            Self::Bounded(limit) => limit,
+            Self::Complete { .. } => usize::MAX,
+        }
+    }
 }
 
 pub fn list_branches_with_checkpoint(
     repo_path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, UNBOUNDED, Some(checkpoint))
+    list_refs(repo_path, Listing::Complete { counting: Some(checkpoint) })
 }
 
 pub fn list_branch_refs(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, UNBOUNDED, None)
+    list_refs(repo_path, Listing::Complete { counting: None })
 }
 
 pub fn list_branch_refs_bounded(repo_path: &str, limit: usize) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, limit, None)
+    list_refs(repo_path, Listing::Bounded(limit))
 }
 
-fn list_refs(
-    repo_path: &str,
-    limit: usize,
-    counting: Option<Checkpoint>,
-) -> Result<Vec<BranchRef>, Error> {
+fn list_refs(repo_path: &str, listing: Listing) -> Result<Vec<BranchRef>, Error> {
     let repo = open_repository(repo_path)?;
 
     let mut refs = Vec::new();
-    collect_local_branches(&repo, &mut refs, limit, counting)?;
-    collect_remote_branches(&repo, &mut refs, limit)?;
-    if limit == UNBOUNDED {
+    collect_local_branches(&repo, &mut refs, listing)?;
+    collect_remote_branches(&repo, &mut refs, listing.limit())?;
+    if matches!(listing, Listing::Complete { .. }) {
         collect_tags(&repo, &mut refs)?;
     }
     Ok(refs)
@@ -48,9 +53,9 @@ fn list_refs(
 fn collect_local_branches(
     repo: &Repository,
     out: &mut Vec<BranchRef>,
-    limit: usize,
-    counting: Option<Checkpoint>,
+    listing: Listing,
 ) -> Result<(), Error> {
+    let limit = listing.limit();
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;
     let mut upstream_pairs = Vec::new();
@@ -64,10 +69,12 @@ fn collect_local_branches(
             continue;
         };
 
-        let (upstream, upstream_target) =
-            if limit == UNBOUNDED { local_branch_upstream_info(&branch)? } else { (None, None) };
+        let (upstream, upstream_target) = match listing {
+            Listing::Complete { .. } => local_branch_upstream_info(&branch)?,
+            Listing::Bounded(_) => (None, None),
+        };
         if let Some(upstream_target) = upstream_target
-            && counting.is_some()
+            && matches!(listing, Listing::Complete { counting: Some(_) })
         {
             upstream_pairs.push((out.len(), target, upstream_target));
         }
@@ -85,7 +92,7 @@ fn collect_local_branches(
         });
     }
 
-    let Some(checkpoint) = counting else {
+    let Listing::Complete { counting: Some(checkpoint) } = listing else {
         return Ok(());
     };
     let pairs: Vec<_> =

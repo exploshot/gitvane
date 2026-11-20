@@ -278,13 +278,28 @@ fn divergence_key<'a>(
 
 impl RepositoryData {
     pub fn uncounted_branches(branches: &[BranchRef]) -> HashSet<String> {
+        let remotes = remote_targets(branches);
         branches
             .iter()
             .filter(|branch| {
-                matches!(branch.kind, RefKind::LocalBranch) && branch.upstream.is_some()
+                matches!(branch.kind, RefKind::LocalBranch)
+                    && divergence_key(branch, &remotes).is_some()
             })
             .map(|branch| branch.full_name.clone())
             .collect()
+    }
+
+    pub fn pending_divergence(&self) -> Vec<[String; 4]> {
+        let remotes = remote_targets(&self.branches);
+        let mut keys: Vec<_> = self
+            .branches
+            .iter()
+            .filter(|branch| self.uncounted.contains(&branch.full_name))
+            .filter_map(|branch| divergence_key(branch, &remotes))
+            .map(|key| key.map(str::to_owned))
+            .collect();
+        keys.sort_unstable();
+        keys
     }
 
     pub fn keep_superseded_listings(&mut self, previous: &Self) {

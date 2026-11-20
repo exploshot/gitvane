@@ -193,6 +193,7 @@ pub struct RepositoryView {
     history_reorder: HistoryReorder,
     reorder_loads: LoadGate,
     divergence_loads: LoadGate,
+    divergence_requested: Vec<[String; 4]>,
     selection_checks: SelectionChecks,
     filter: String,
     filter_focus: FocusHandle,
@@ -389,6 +390,7 @@ impl RepositoryView {
             history_reorder: HistoryReorder::default(),
             reorder_loads: LoadGate::default(),
             divergence_loads: LoadGate::default(),
+            divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
@@ -570,10 +572,16 @@ impl RepositoryView {
     }
 
     fn load_divergence(&mut self, cx: &mut Context<Self>) {
+        let pending = match &self.state {
+            RepositoryState::Ready(data) => data.pending_divergence(),
+            _ => Vec::new(),
+        };
+        if pending == self.divergence_requested {
+            return;
+        }
         let generation = self.divergence_loads.begin();
-        let pending =
-            matches!(&self.state, RepositoryState::Ready(data) if !data.uncounted.is_empty());
-        if !pending {
+        self.divergence_requested = pending;
+        if self.divergence_requested.is_empty() {
             return;
         }
         let counting = self.runtime.branch_divergence(self.path.clone());
@@ -591,10 +599,13 @@ impl RepositoryView {
                             data.adopt_divergence(&counted, &HashSet::new());
                             view.graph.set_refs(&data.branches, &data.uncounted);
                         }
+                        view.load_divergence(cx);
                     }
-                    Err(error) if is_superseded(&error) => {}
                     Err(error) => {
-                        view.report_operation_error(copy::DIVERGENCE_LOAD_FAILED, &error, cx)
+                        view.divergence_requested.clear();
+                        if !is_superseded(&error) {
+                            view.report_operation_error(copy::DIVERGENCE_LOAD_FAILED, &error, cx)
+                        }
                     }
                 }
             },

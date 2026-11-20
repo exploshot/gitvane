@@ -521,7 +521,9 @@ fn graph_ref_index_groups_refs_by_target_sha() {
     let commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch("index-one", &commit, false).unwrap();
     fixture.repo.branch("index-two", &commit, false).unwrap();
-    let branches = git_engine::list_branches(fixture.path.to_str().unwrap()).unwrap();
+    let branches =
+        git_engine::list_branches_with_checkpoint(fixture.path.to_str().unwrap(), &|| Ok(()))
+            .unwrap();
     let expected: std::collections::BTreeSet<_> = branches
         .iter()
         .filter(|branch| branch.target_sha == fixture.head.to_string())

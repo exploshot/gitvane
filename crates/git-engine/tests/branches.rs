@@ -3,7 +3,7 @@ use crate::common;
 use std::path::{Path, PathBuf};
 
 use common::scratch_repo_path;
-use git_engine::list_branches;
+use git_engine::list_branches_with_checkpoint;
 use git2::{Repository, Signature};
 
 struct TestDirectory {
@@ -48,7 +48,7 @@ fn annotated_tag_uses_its_tagged_commit() -> Result<(), Box<dyn std::error::Erro
     drop(repo);
 
     let repository_path = directory.path().to_str().expect("test path is UTF-8");
-    let tags = list_branches(repository_path)?;
+    let tags = list_branches_with_checkpoint(repository_path, &|| Ok(()))?;
     let tag =
         tags.iter().find(|reference| reference.name == "release").ok_or("annotated tag missing")?;
 
@@ -74,7 +74,7 @@ fn non_commit_tag_is_skipped_while_commit_refs_remain_available()
     drop(repo);
 
     let repository_path = directory.path().to_str().expect("test path is UTF-8");
-    let references = list_branches(repository_path)?;
+    let references = list_branches_with_checkpoint(repository_path, &|| Ok(()))?;
     assert_eq!(references.len(), 2);
     let local = references
         .iter()

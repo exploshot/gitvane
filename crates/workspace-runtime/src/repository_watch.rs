@@ -566,8 +566,13 @@ impl RepositoryWatchService {
             .map_err(watch_error)?;
         let worker_relevance = watch_relevance(repo_path, remote)?;
         let mut watched_directories = 0;
-        for path in paths {
-            watched_directories += watch_tree(&mut watcher, &worker_relevance, path.clone())?;
+        let mut walked = HashSet::new();
+        for path in &paths {
+            if NATIVE_RECURSION && paths.iter().any(|root| root != path && path.starts_with(root)) {
+                continue;
+            }
+            watched_directories +=
+                watch_tree(&mut watcher, &worker_relevance, path.clone(), &mut walked)?;
         }
         let worker_stop = Arc::clone(&stop);
         let state = Arc::downgrade(&self.state);
@@ -1144,6 +1149,7 @@ fn watch_tree(
     watcher: &mut RecommendedWatcher,
     relevance: &git_engine::RepositoryWatchRelevance,
     start: PathBuf,
+    walked: &mut HashSet<PathBuf>,
 ) -> Result<u32, Error> {
     if NATIVE_RECURSION {
         watcher.watch(&start, RecursiveMode::Recursive).map_err(watch_error)?;
@@ -1152,6 +1158,9 @@ fn watch_tree(
     let mut watched = 0;
     let mut pending = vec![start];
     while let Some(directory) = pending.pop() {
+        if !walked.insert(directory.clone()) {
+            continue;
+        }
         if !relevance.affects_repository(std::slice::from_ref(&directory))? {
             continue;
         }
@@ -1184,7 +1193,7 @@ fn watch_new_directories(worker: &mut RecoveryWorker) -> Result<(), Error> {
         if skip_vanished(std::fs::symlink_metadata(&path))?
             .is_some_and(|metadata| metadata.is_dir())
         {
-            watch_tree(&mut worker.watcher, &worker.relevance, path)?;
+            watch_tree(&mut worker.watcher, &worker.relevance, path, &mut HashSet::new())?;
         }
     }
     Ok(())

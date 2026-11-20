@@ -230,7 +230,7 @@ fn dropping_service_stops_active_worker_and_releases_callback() {
 }
 
 #[test]
-fn watch_plan_is_the_outermost_roots_not_every_directory() {
+fn watch_plan_lists_every_worktree_and_git_dir_root_but_no_other_directory() {
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init"]);
     for child in ["src/components", "target/build/deep", "node_modules/package"] {
@@ -238,7 +238,7 @@ fn watch_plan_is_the_outermost_roots_not_every_directory() {
     }
     let root = directory.path().canonicalize().unwrap();
     let paths = git_engine::repository_watch_paths(directory.path().to_str().unwrap()).unwrap();
-    assert_eq!(paths, vec![root]);
+    assert_eq!(paths, vec![root.clone(), root.join(".git")]);
 }
 
 #[test]

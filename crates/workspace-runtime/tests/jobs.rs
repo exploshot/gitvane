@@ -204,7 +204,10 @@ async fn repeated_scoped_submissions_join_queued_scheduler_work() {
     assert_eq!(executions.load(Ordering::SeqCst), 1);
     assert_eq!(scheduler.poll(&first_id).unwrap().phase, JobPhase::Succeeded);
     assert_eq!(scheduler.poll(&repeated_id).unwrap().phase, JobPhase::Succeeded);
-    assert_eq!(scheduler.submitted_job_count(), 3);
+    assert_eq!(
+        scheduler.submitted_job_count(),
+        workspace_runtime::jobs::REPOSITORY_READ_CAPACITY + 2
+    );
 }
 
 const DEADLINE: Duration = Duration::from_secs(10);

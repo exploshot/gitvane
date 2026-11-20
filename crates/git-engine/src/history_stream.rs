@@ -740,6 +740,7 @@ where
         return Ok(Vec::new());
     }
     let Some(program) = crate::history_topology::executable()? else { return Ok(Vec::new()) };
+    let setup_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
     let (order, topology) = crate::history_topology::read_prefix(
         repository,
         tips,
@@ -772,6 +773,7 @@ where
         event = PREFIX_BUILT_EVENT,
         rows = nodes.len() as u64,
         topology_ms,
+        setup_ms,
         total_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
     );
     Ok(nodes)

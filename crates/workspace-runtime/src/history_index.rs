@@ -23,6 +23,11 @@ const STARTUP_TARGET: &str = "gitvane::startup";
 const WORKER_STARTED_EVENT: &str = "history_worker_started";
 const FIRST_BATCH_EVENT: &str = "history_first_batch_emitted";
 const FIRST_BATCH_STEPS_EVENT: &str = "history_first_batch_steps";
+const SETUP_STEP_EVENT: &str = "history_setup_step";
+const STEP_PREVIOUS: &str = "previous_status";
+const STEP_OVERLAY: &str = "overlay_reuse";
+const STEP_BEGIN_INDEX: &str = "begin_index";
+const STEP_BEGIN_ACTIVITY: &str = "begin_activity";
 const STREAM_STARTING_EVENT: &str = "history_stream_starting";
 const POPULATION_READY_EVENT: &str = "history_population_ready";
 const MILLIS_PER_SECOND: f64 = 1000.0;
@@ -298,6 +303,16 @@ fn trace_history(event: &'static str, since: Instant, rows: Option<u64>) {
         tracing::Level::INFO,
         event,
         rows,
+        elapsed_ms = since.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+    );
+}
+
+fn trace_setup_step(step: &'static str, since: Instant) {
+    tracing::event!(
+        target: STARTUP_TARGET,
+        tracing::Level::INFO,
+        event = SETUP_STEP_EVENT,
+        step,
         elapsed_ms = since.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
     );
 }
@@ -796,6 +811,7 @@ fn index_snapshot(
         }
         previous
     };
+    trace_setup_step(STEP_PREVIOUS, spawned);
     let tip_overlay = captured_tip_overlay(&snapshot);
     let mut cached_nodes_for_update = None;
     let reused_overlay = if let Some(previous) = previous.as_ref()
@@ -839,6 +855,7 @@ fn index_snapshot(
     } else {
         false
     };
+    trace_setup_step(STEP_OVERLAY, spawned);
     if !reused_overlay
         && let Some(previous) = previous.as_ref()
         && previous.is_complete
@@ -1012,6 +1029,7 @@ fn index_snapshot(
         ensure_live(&cancel)?;
         Ok(())
     })?;
+    trace_setup_step(STEP_BEGIN_INDEX, spawned);
     let (mut activity_coverage, activity_ready) =
         store::begin_repository_activity(&db, &worker_key, &token, initialized.indexed_count)?;
     let (mut line_coverage, lines_ready) = store::begin_repository_activity_lines(
@@ -1020,6 +1038,7 @@ fn index_snapshot(
         &token,
         initialized.indexed_count,
     )?;
+    trace_setup_step(STEP_BEGIN_ACTIVITY, spawned);
     let preferred_coverage = match preferred_pin.as_deref() {
         Some(pin) => store::get_pinned_layout_coverage(&db, &worker_key, &token, pin)?,
         None => initialized.indexed_count,

@@ -148,8 +148,8 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
-    AnalysisState, Constellation, ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView,
-    NEAR_DIFF_LINES, NodeProgress, ReviewMode,
+    AnalysisState, CardNote, Constellation, ConstellationSession, DetailLevel, FRAME_HEADER_PX,
+    FoldView, NEAR_DIFF_LINES, NodeProgress, ReviewMode,
 };
 pub use context_menu::{
     BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,

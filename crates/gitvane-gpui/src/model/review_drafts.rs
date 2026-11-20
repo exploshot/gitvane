@@ -1,3 +1,4 @@
+use gpui::SharedString;
 use shared_errors::Result;
 use shared_types::DiffSide;
 use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
@@ -7,7 +8,7 @@ use shared_types::review_draft_ipc::{
 
 use crate::copy;
 use crate::model::review_actions::MAX_REVIEW_BODY_BYTES;
-use crate::model::{CommentTarget, ReviewVerdict};
+use crate::model::{CardNote, CommentTarget, ReviewVerdict};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftBinding {
@@ -205,13 +206,18 @@ impl ReviewDrafts {
         self.draft.as_ref().map_or(0, |draft| draft.comments.len())
     }
 
-    pub fn count_on(&self, path: &str, range: (u32, u32)) -> usize {
+    pub fn notes_on(&self, path: &str, range: (u32, u32)) -> Vec<CardNote> {
         self.draft
             .iter()
             .flat_map(|draft| draft.comments.iter())
             .filter(|comment| comment.path == path && comment.side == DiffSide::New)
             .filter(|comment| line_in(range, i64::from(comment.line_end)))
-            .count()
+            .map(|comment| CardNote {
+                line: i64::from(comment.line_end),
+                author: SharedString::from(copy::CONSTELLATION_NOTE_PENDING),
+                body: SharedString::from(comment.body.clone()),
+            })
+            .collect()
     }
 
     pub fn rows(&self) -> Vec<PendingRow> {

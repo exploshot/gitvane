@@ -16,7 +16,6 @@ use crate::copy;
 use crate::element_ids::{KEY_ESCAPE, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID};
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
-use crate::model::LineAnchor;
 use crate::model::{
     AnalysisState, CanvasBounds, CommentTarget, ConstellationSession, DiffLayout,
     DraftRecoveryAction, MarkChange, OwnershipEffect, OwnershipGapsModel, ProviderReviewModel,
@@ -24,6 +23,7 @@ use crate::model::{
     SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
     ownership_window_start,
 };
+use crate::model::{CardNote, LineAnchor};
 use crate::molecules::{CardReview, DiffScrolls, GapAction};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
@@ -269,15 +269,22 @@ impl ReviewView {
         cx.notify();
     }
 
+    fn card_notes(&self, unit: &WalkUnit) -> Vec<CardNote> {
+        let Some(range) = unit.lines else {
+            return Vec::new();
+        };
+        let mut notes = self.model.notes_on(&unit.path, range);
+        notes.extend(self.drafts.notes_on(&unit.path, range));
+        notes
+    }
+
     fn card_review(&self, unit: &WalkUnit) -> CardReview {
         CardReview {
             progress: self
                 .model
                 .marks_available()
                 .then(|| self.model.marks().progress(&unit.nodes)),
-            notes: unit.lines.map_or(0, |range| {
-                self.drafts.count_on(&unit.path, range) + self.model.threads_on(&unit.path, range)
-            }),
+            notes: self.card_notes(unit),
             saving: self.saving_marks,
         }
     }
@@ -1266,6 +1273,22 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.canvas_action(action, cx))
             })
         };
+        let note_rows: HashMap<usize, usize> = self
+            .constellation
+            .constellation()
+            .map(|constellation| {
+                constellation
+                    .nodes()
+                    .iter()
+                    .enumerate()
+                    .map(|(unit, node)| (unit, self.card_notes(node).len()))
+                    .filter(|(_, rows)| *rows > 0)
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect();
+        self.constellation.set_note_rows(note_rows);
         let canvas = (self.mode == ReviewMode::Constellation).then(|| {
             node_canvas(
                 &NodeCanvas {

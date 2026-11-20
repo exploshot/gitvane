@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, Hsla, MouseButton, ScrollHandle, SharedString, div, linear_color_stop,
+    AnyElement, App, Div, Hsla, MouseButton, ScrollHandle, SharedString, div, linear_color_stop,
     linear_gradient, px, rgb,
 };
 use review_analysis::WalkUnit;
@@ -16,7 +16,7 @@ use crate::element_ids::{
     constellation_card_id, constellation_diff_id, constellation_line_id, constellation_reviewed_id,
 };
 use crate::model::{
-    DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, syntax_language,
+    CardNote, DetailLevel, Emphasis, FoldView, NEAR_DIFF_LINES, NodeProgress, Rect, syntax_language,
 };
 use crate::molecules::{icon_label, review_mark_toggle};
 use crate::theme;
@@ -28,10 +28,10 @@ pub struct CardFold {
     pub on_toggle: Rc<dyn Fn(&mut App)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CardReview {
     pub progress: Option<NodeProgress>,
-    pub notes: usize,
+    pub notes: Vec<CardNote>,
     pub saving: bool,
 }
 
@@ -103,6 +103,24 @@ fn hunk_control(props: &ConstellationCard<'_>, text: String) -> Div {
         .child(SharedString::from(text))
 }
 
+fn note_row(note: &CardNote) -> AnyElement {
+    let palette = theme::palette();
+    div()
+        .flex_none()
+        .h(px(theme::DIFF_ROW_HEIGHT_PX))
+        .flex()
+        .items_center()
+        .gap(px(theme::CANVAS_CARD_GAP_PX))
+        .px(px(theme::CANVAS_CARD_PADDING_PX))
+        .bg(palette.accent_bg.rgba())
+        .text_xs()
+        .text_color(rgb(palette.text))
+        .child(icon(IconName::MessageSquare, palette.text_muted))
+        .child(div().flex_none().text_color(rgb(palette.text_muted)).child(note.author.clone()))
+        .child(div().flex_1().min_w_0().truncate().child(note.body.clone()))
+        .into_any_element()
+}
+
 fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
@@ -120,7 +138,11 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             ),
         )
     });
-    let rows = lines.iter().take(shown).enumerate().map(|(position, line)| {
+    let shown_lines = &lines[..shown];
+    let anchor = |note: &CardNote| {
+        shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note.line))
+    };
+    let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
         let row = div().flex_none().h(px(theme::DIFF_ROW_HEIGHT_PX)).flex().child(diff_line(
             &[line.new_lineno.or(line.old_lineno)],
             Some(line.origin),
@@ -128,7 +150,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             SharedString::from(line.content.trim_end_matches(['\r', '\n']).to_owned()),
             &emphasis,
         ));
-        match &props.actions.comment {
+        let row = match &props.actions.comment {
             Some(comment) => {
                 let comment = Rc::clone(comment);
                 hover_wash(pressable(
@@ -140,8 +162,12 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
                 .into_any_element()
             }
             None => row.into_any_element(),
-        }
+        };
+        let anchored = props.review.notes.iter().filter(move |note| anchor(note) == Some(position));
+        std::iter::once(row).chain(anchored.map(note_row))
     });
+    let unanchored = props.review.notes.iter().filter(|note| anchor(note).is_none());
+    let rows = rows.chain(unanchored.map(note_row));
     let control = (lines.len() > NEAR_DIFF_LINES).then(|| {
         hunk_control(
             props,
@@ -164,7 +190,10 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
                     div()
                         .id(constellation_diff_id(props.index))
                         .w(px(visible))
-                        .h(px(shown as f32 * theme::DIFF_ROW_HEIGHT_PX))
+                        .h(
+                            px((shown + props.review.notes.len()) as f32
+                                * theme::DIFF_ROW_HEIGHT_PX),
+                        )
                         .overflow_x_scroll()
                         .track_scroll(&props.scroll)
                         .restrict_scroll_to_axis()
@@ -259,7 +288,7 @@ fn body(props: &ConstellationCard<'_>) -> Div {
             (node.nodes.len() > 1)
                 .then(|| SharedString::from(copy::constellation_linked(node.nodes.len()))),
         )
-        .children(notes_mark(props.review.notes))
+        .children(notes_mark(props.review.notes.len()))
         .children(props.fold.as_ref().map(fold_chip));
     div()
         .flex()

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use gpui::SharedString;
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
 use shared_types::{ReviewAnalysisPage, ReviewRelationKind};
 
@@ -112,12 +113,20 @@ impl NodeProgress {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardNote {
+    pub line: i64,
+    pub author: SharedString,
+    pub body: SharedString,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Constellation {
     last_ordinal: Option<u32>,
     walk: HunkWalk,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
+    note_rows: HashMap<usize, usize>,
     drawable: HashSet<String>,
     visible_stacks: usize,
 }
@@ -355,6 +364,12 @@ impl Constellation {
         self.open_hunks.contains(&unit)
     }
 
+    pub fn set_note_rows(&mut self, rows: HashMap<usize, usize>) -> bool {
+        let changed = self.note_rows != rows;
+        self.note_rows = rows;
+        changed
+    }
+
     pub fn toggle_hunk(&mut self, unit: usize) {
         if !self.open_hunks.remove(&unit) {
             self.open_hunks.insert(unit);
@@ -385,7 +400,11 @@ impl Constellation {
         let total = Self::hunk_rows(node);
         let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
         let control = usize::from(total > NEAR_DIFF_LINES);
-        (CARD_NEAR_WIDTH_PX, NEAR_HEADER_PX + (shown + control) as f32 * theme::DIFF_ROW_HEIGHT_PX)
+        let notes = self.note_rows.get(&unit).map_or(0, |rows| *rows);
+        (
+            CARD_NEAR_WIDTH_PX,
+            NEAR_HEADER_PX + (shown + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
+        )
     }
 
     pub fn reveal(&mut self, unit: usize) {
@@ -747,6 +766,17 @@ impl ConstellationSession {
         if !self.hand_moved && self.selected.is_none() && self.opened.is_none() {
             self.fit_pending = true;
         } else if self.scene.is_some() {
+            self.rebuild();
+            self.clamp();
+        }
+    }
+
+    pub fn set_note_rows(&mut self, rows: HashMap<usize, usize>) {
+        let changed = match &mut self.state {
+            AnalysisState::Ready(constellation) => constellation.set_note_rows(rows),
+            _ => false,
+        };
+        if changed && self.scene.is_some() {
             self.rebuild();
             self.clamp();
         }

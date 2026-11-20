@@ -23,8 +23,9 @@ use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, verdict_block};
 use crate::model::review_drafts::line_in;
 use crate::model::{
-    Anchoring, DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate, MarkChange,
-    PillView, PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, StatusCode, state_pill,
+    Anchoring, CardNote, DiffEffect, DiffModel, FileEntry, FileStats, LineCounts, LoadGate,
+    MarkChange, PillView, PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, StatusCode,
+    state_pill,
 };
 
 const DIRECTORY_SEPARATOR: char = '/';
@@ -261,16 +262,16 @@ impl ProviderReviewModel {
         &self.threads
     }
 
-    pub fn threads_on(&self, path: &str, range: (u32, u32)) -> usize {
+    pub fn notes_on(&self, path: &str, range: (u32, u32)) -> Vec<CardNote> {
         self.threads
             .iter()
             .filter(|thread| thread.path.as_deref() == Some(path))
-            .filter(|thread| {
-                thread
-                    .line
-                    .is_some_and(|line| i64::try_from(line).is_ok_and(|line| line_in(range, line)))
+            .filter_map(|thread| {
+                let line = i64::try_from(thread.line?).ok().filter(|line| line_in(range, *line))?;
+                let first = thread.comments.first()?;
+                Some(CardNote { line, author: first.author.clone(), body: first.body.clone() })
             })
-            .count()
+            .collect()
     }
 
     pub fn checks(&self) -> &[ReviewCheck] {

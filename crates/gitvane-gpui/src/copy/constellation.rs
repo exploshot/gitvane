@@ -86,3 +86,4 @@ pub fn constellation_changes(additions: u32, deletions: u32) -> String {
 pub fn constellation_linked(hunks: usize) -> String {
     format!("{hunks} linked hunks")
 }
+pub const CONSTELLATION_NOTE_PENDING: &str = "Pending";

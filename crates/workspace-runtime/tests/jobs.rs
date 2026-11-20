@@ -1293,8 +1293,18 @@ async fn assert_pending<T: std::fmt::Debug>(future: std::pin::Pin<&mut impl Futu
 async fn one_repository_cannot_reserve_both_read_or_heavy_lanes_with_queued_work() {
     for kind in [GitOperationKind::Read, GitOperationKind::HeavyRead] {
         let scheduler = GitScheduler::new(Default::default()).unwrap();
-        let (held, started, release) = hold_read(scheduler.clone(), kind, "a", "held-a");
-        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        let capacity = match kind {
+            GitOperationKind::Read => workspace_runtime::jobs::REPOSITORY_READ_CAPACITY,
+            _ => 1,
+        };
+        let mut holds = Vec::with_capacity(capacity);
+        for index in 0..capacity {
+            let (held, started, release) =
+                hold_read(scheduler.clone(), kind, "a", &format!("held-a-{index}"));
+            tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+            holds.push((held, release));
+        }
+        assert_eq!(holds.len(), capacity);
         let mut queued = Vec::new();
         for number in 0..3 {
             let id = job(&format!("queued-a-{number}"));
@@ -1328,8 +1338,10 @@ async fn one_repository_cannot_reserve_both_read_or_heavy_lanes_with_queued_work
                 .unwrap();
             assert!(matches!(future.await, Err(Error::JobCancelled { .. })));
         }
-        release.send(()).unwrap();
-        held.await.unwrap().unwrap();
+        for (held, release) in holds {
+            release.send(()).unwrap();
+            held.await.unwrap().unwrap();
+        }
         assert_eq!(other.expect("other repository must execute before a releases").unwrap(), 7);
     }
 }

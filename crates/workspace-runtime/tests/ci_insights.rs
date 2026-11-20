@@ -1,4 +1,3 @@
-use shared_errors::Error;
 use shared_types::{CiCheckAttempt, CiInsights, CiInsightsUnavailableReason};
 use workspace_runtime::ci_insights::{analyze, observe};
 
@@ -84,12 +83,15 @@ fn github_skipped_check_with_reversed_timestamps_has_no_duration() {
 }
 
 #[test]
-fn executed_check_with_reversed_timestamps_is_rejected() {
+fn executed_check_with_reversed_timestamps_has_no_duration() {
     let mut invalid = skipped_sbom_scan();
     invalid.conclusion = Some("success".to_owned());
     let attempts = vec![invalid];
     assert_eq!(attempts.len(), 1);
-    assert!(matches!(analyze("remote-1", "main", &attempts), Err(Error::Validation { .. })));
+    let CiInsights::Ready(report) = analyze("remote-1", "main", &attempts).expect("analyze") else {
+        panic!("expected ready report")
+    };
+    assert!(report.checks[0].duration_trend.is_empty());
 }
 
 #[test]

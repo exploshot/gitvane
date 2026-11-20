@@ -22,7 +22,7 @@ fn names(directory: &OwnedFd) -> Result<Vec<String>> {
     for entry in Dir::read_from(directory).map_err(storage)? {
         let entry = entry.map_err(storage)?;
         let name = entry.file_name();
-        if matches!(name.to_bytes(), b"." | b"..") {
+        if matches!(name.to_bytes(), b"." | b"..") || entry.file_type() == FileType::RegularFile {
             continue;
         }
         if names.len() >= MAX_ROOT_ENTRIES {

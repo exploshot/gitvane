@@ -82,7 +82,7 @@ pub struct RetryTicket {
 pub struct WorktreeHealth {
     failing: BTreeMap<String, Failing>,
     reading: BTreeSet<String>,
-    targets: BTreeSet<String>,
+    pub targets: BTreeSet<String>,
     issued: u64,
 }
 
@@ -114,11 +114,6 @@ impl WorktreeHealth {
 
     pub fn recovered(&mut self, path: &str) {
         self.failing.remove(path);
-    }
-
-    pub fn stop(&mut self) -> Vec<String> {
-        self.reading.clear();
-        self.retarget(&[])
     }
 
     pub fn retarget(&mut self, listed: &[String]) -> Vec<String> {

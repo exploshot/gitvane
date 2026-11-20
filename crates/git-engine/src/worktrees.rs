@@ -4688,7 +4688,9 @@ fn get_worktree_states_with_hook(
                         directory_missing(Path::new(&resolved), STATE_OPERATION).and_then(
                             |missing| {
                                 if missing {
-                                    Ok(unavailable_status())
+                                    Err(Error::RepositoryPathUnavailable {
+                                        path: PathBuf::from(&resolved),
+                                    })
                                 } else {
                                     with_admitted_worktree(
                                         Path::new(&resolved),
@@ -4718,7 +4720,6 @@ fn get_worktree_states_with_hook(
                     error: None,
                     unavailable_reason: None,
                 }),
-                Err(error @ Error::RepositoryMetadataChanged { .. }) => Err(error),
                 Err(error) => Ok(WorktreeStateRead {
                     path: resolved.clone(),
                     state: None,

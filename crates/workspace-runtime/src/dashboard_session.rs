@@ -361,13 +361,22 @@ impl DashboardSession {
     }
 
     pub async fn read(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {
+        self.read_as(path, operation, None).await
+    }
+
+    pub async fn read_as(
+        &self,
+        path: PathBuf,
+        operation: ReadOperation,
+        job: Option<JobId>,
+    ) -> Result<ReadResult> {
         execute_read(
             Arc::clone(&self.scope),
             &self.scheduler,
             self.services.clone(),
             path,
             operation,
-            None,
+            job,
             GitEnvironmentPolicy::ScrubInherited,
         )
         .await

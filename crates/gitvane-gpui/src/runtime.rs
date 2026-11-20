@@ -105,7 +105,7 @@ use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
-use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::jobs::{MutationInterruption, named_job_for_request};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -2161,13 +2161,15 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         paths: Vec<String>,
-    ) -> RuntimeFuture<Vec<WorktreeStateRead>> {
+    ) -> Result<(JobId, RuntimeFuture<Vec<WorktreeStateRead>>)> {
+        let operation = ReadOperation::WorktreeStates { paths };
+        let job = named_job_for_request(operation.command_name(), &path, &operation)?;
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            read_superseding(&session, path, ReadOperation::WorktreeStates { paths })
-                .await?
-                .into_get_worktree_states()
-        })
+        let reading = job.clone();
+        let read = run_on(&self.handle, async move {
+            session.read_as(path, operation, Some(reading)).await?.into_get_worktree_states()
+        });
+        Ok((job, read))
     }
 
     pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {

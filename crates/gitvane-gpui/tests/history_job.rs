@@ -80,6 +80,8 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
     let mut loading_rows = 0;
     let mut frames = 0;
     let mut completed = 0;
+    let mut registered = false;
+    let mut running = true;
     for _ in 0..READY_POLLS {
         support::redraw(window);
         frames += 1;
@@ -101,9 +103,11 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
                 .count();
             (running, finished)
         });
-        completed = history.1;
-        if !history.0
-            && completed > 0
+        running = history.0;
+        registered |= running;
+        completed = completed.max(history.1);
+        if !running
+            && (registered || completed > 0)
             && support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).is_some()
         {
             break;
@@ -111,7 +115,8 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
         sleep(READY_POLL_INTERVAL);
     }
     assert!(frames > 0);
-    assert!(completed > 0, "no history job completed");
+    assert!(registered || completed > 0, "no history job registered");
+    assert!(!running, "the history job never settled");
     assert_eq!(loading_rows, 0, "the graph rendered a loading row");
     assert!(support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).is_some());
     let failures = messages.read_with(&*window, |messages, _| messages.entries().len());

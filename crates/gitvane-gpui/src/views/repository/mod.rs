@@ -2179,14 +2179,15 @@ impl RepositoryView {
         if paths.is_empty() {
             return;
         }
-        let (delay, tickets) = self.worktree_health.failed_all(paths);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(delay).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.retry_worktrees_due(tickets, cx));
-            }
-        })
-        .detach();
+        for (delay, tickets) in self.worktree_health.failed_all(paths) {
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(delay).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.retry_worktrees_due(tickets, cx));
+                }
+            })
+            .detach();
+        }
     }
 
     fn retry_worktrees_due(&mut self, tickets: Vec<(String, u64)>, cx: &mut Context<Self>) {

@@ -1398,7 +1398,7 @@ fn dispatch_read(
         }
         ReadOperation::WorktreeStates { paths } => {
             let mut states =
-                git_engine::get_worktree_states_with_hook(path, &paths, |_| checkpoint())?;
+                git_engine::get_worktree_states_with_hook(path, &paths, |_| progress_checkpoint())?;
             grant_read_worktree_states(
                 &authority.scope,
                 authority.admission.canonical(),

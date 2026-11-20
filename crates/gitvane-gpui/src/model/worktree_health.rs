@@ -108,15 +108,13 @@ impl WorktreeHealth {
         RetryTicket { delay: retry_delay(failing.attempts), token }
     }
 
-    pub fn failed_all(&mut self, paths: Vec<String>) -> (Duration, Vec<(String, u64)>) {
-        let mut delay = Duration::ZERO;
-        let mut tokens = Vec::with_capacity(paths.len());
+    pub fn failed_all(&mut self, paths: Vec<String>) -> BTreeMap<Duration, Vec<(String, u64)>> {
+        let mut by_delay: BTreeMap<Duration, Vec<(String, u64)>> = BTreeMap::new();
         for path in paths {
             let ticket = self.failed(path.clone());
-            delay = delay.max(ticket.delay);
-            tokens.push((path, ticket.token));
+            by_delay.entry(ticket.delay).or_default().push((path, ticket.token));
         }
-        (delay, tokens)
+        by_delay
     }
 
     pub fn reset(&mut self) -> Vec<String> {

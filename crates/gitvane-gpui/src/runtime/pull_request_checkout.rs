@@ -105,6 +105,38 @@ pub(super) async fn check_out_pull_request(
     run_pull_request_checkout(&SessionCheckoutHost { session, path }, &plan).await
 }
 
+pub(super) async fn fetch_pull_request_head(
+    session: Arc<DashboardSession>,
+    path: PathBuf,
+    connection_id: &str,
+    number: u64,
+    head: String,
+) -> Result<()> {
+    let present =
+        session.read(path.clone(), ReadOperation::ResolveRevision { revision: head.clone() }).await;
+    match present {
+        Ok(_) => return Ok(()),
+        Err(Error::RevisionNotFound { .. }) => {}
+        Err(error) => return Err(error),
+    }
+    let provider = provider_kind(&session, connection_id).await?;
+    let remotes =
+        session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
+    let remote_name = default_remote_name(&remotes, None)
+        .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_REMOTE.to_owned() })?
+        .to_owned();
+    let plan = plan_pull_request_checkout(PullRequestCheckoutInput {
+        provider,
+        remote_name,
+        number,
+        head_branch: None,
+        expected_head: head,
+    })?;
+    let host = SessionCheckoutHost { session, path };
+    host.fetch(plan.fetch).await?;
+    host.resolve(plan.expected_head).await.map(drop)
+}
+
 pub(super) async fn provider_kind(
     session: &DashboardSession,
     connection_id: &str,

@@ -302,7 +302,8 @@ impl ReviewView {
         let Some(save) = self.drafts.begin_save(base, head) else {
             return;
         };
-        let saving = self.runtime.save_review_draft_comment(save);
+        let saving =
+            self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

@@ -26,6 +26,7 @@ use shared_types::review_draft_ipc::{
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
 
+use super::pull_request_checkout::fetch_pull_request_head;
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
 use crate::model::{
@@ -191,10 +192,23 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn save_review_draft_comment(&self, save: DraftSave) -> RuntimeFuture<ReviewDraftDto> {
+    pub fn save_review_draft_comment(
+        &self,
+        review: WorkspaceReview,
+        save: DraftSave,
+    ) -> RuntimeFuture<ReviewDraftDto> {
         let providers = self.providers();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
+            fetch_pull_request_head(
+                session,
+                PathBuf::from(&save.binding.repo_path),
+                &review.connection_id,
+                review.number,
+                save.head_oid.clone(),
+            )
+            .await?;
             let request = save_request(environment.store(), save).await?;
             save_review_draft_impl(environment.store(), request).await
         })

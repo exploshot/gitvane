@@ -1882,6 +1882,39 @@ fn validate_merge_cleanup_scope(
 }
 
 #[cfg(unix)]
+fn remove_guarded_checkout(
+    path: &std::path::Path,
+    identity: (u64, u64),
+    snapshot: &[SnapshotEntry],
+) -> std::io::Result<()> {
+    let mut ordered = snapshot.to_vec();
+    ordered.sort_by_key(|entry| entry.relative == std::path::Path::new(CHECKOUT_GITLINK));
+    remove_recorded_snapshot_directory(path, identity, &ordered)
+        .map_err(|error| cleanup_step(path, cleanup_check::SNAPSHOT_REMOVAL, error))
+}
+
+#[cfg(unix)]
+fn restored_backup_identity(
+    backup: Option<&MergeCleanupBackupRecord>,
+    checkout: &std::path::Path,
+) -> std::io::Result<Option<(u64, u64)>> {
+    use std::os::unix::fs::MetadataExt;
+
+    let Some(backup) = backup else {
+        return Ok(None);
+    };
+    let Some(identity) = backup.identity else {
+        return Ok(None);
+    };
+    if merge_cleanup_metadata(&backup.path)?.is_some() {
+        return Ok(None);
+    }
+    let restored = merge_cleanup_metadata(checkout)?
+        .is_some_and(|metadata| metadata.is_dir() && (metadata.dev(), metadata.ino()) == identity);
+    Ok(restored.then_some(identity))
+}
+
+#[cfg(unix)]
 fn replay_merge_cleanup_record(
     repo: &Repository,
     root: &std::path::Path,
@@ -2134,7 +2167,14 @@ fn replay_merge_cleanup_record(
             &staging,
             cleanup_check::SINGLE_CHECKOUT,
         )?;
-        if let Some(moved) = moved {
+        let restored_backup = restored_backup_identity(record.backup.as_ref(), &record.checkout)?;
+        if let (Some(moved), Some(_)) = (moved, restored_backup) {
+            let snapshot = record
+                .snapshot
+                .as_deref()
+                .ok_or_else(|| invalid_cleanup(&record.staging, cleanup_check::SNAPSHOT_PRESENT))?;
+            remove_guarded_checkout(moved, record.checkout_identity, snapshot)?;
+        } else if let Some(moved) = moved {
             let metadata = std::fs::symlink_metadata(moved)
                 .map_err(|error| cleanup_step(moved, cleanup_check::METADATA, error))?;
             validate_cleanup(metadata.is_dir(), moved, cleanup_check::DIRECTORY)?;
@@ -2156,7 +2196,8 @@ fn replay_merge_cleanup_record(
             })?;
             validate_cleanup(metadata.is_dir(), &record.checkout, cleanup_check::DIRECTORY)?;
             validate_cleanup(
-                (metadata.dev(), metadata.ino()) == record.checkout_identity,
+                (metadata.dev(), metadata.ino())
+                    == restored_backup.unwrap_or(record.checkout_identity),
                 &record.checkout,
                 cleanup_check::CHECKOUT_IDENTITY,
             )?;
@@ -2186,22 +2227,17 @@ fn replay_merge_cleanup_record(
             && let Some(directory_identity) = backup.directory_identity
         {
             if merge_cleanup_metadata(&backup.path)?.is_some() {
-                let mut snapshot = backup
+                let snapshot = backup
                     .snapshot
-                    .clone()
+                    .as_deref()
                     .ok_or_else(|| invalid_cleanup(&backup.path, cleanup_check::BACKUP_SNAPSHOT))?;
-                snapshot
-                    .sort_by_key(|entry| entry.relative == std::path::Path::new(CHECKOUT_GITLINK));
-                remove_recorded_snapshot_directory(
+                remove_guarded_checkout(
                     &backup.path,
                     backup.identity.ok_or_else(|| {
                         invalid_cleanup(&backup.path, cleanup_check::BACKUP_IDENTITY)
                     })?,
-                    &snapshot,
-                )
-                .map_err(|error| {
-                    cleanup_step(&backup.path, cleanup_check::SNAPSHOT_REMOVAL, error)
-                })?;
+                    snapshot,
+                )?;
             }
             remove_unrecorded_merge_cleanup_staging(backup_staging, directory_identity)?;
         }

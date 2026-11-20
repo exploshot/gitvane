@@ -989,12 +989,10 @@ pub struct WatchStartEffect {
 }
 
 pub fn watch_start_effect(error: &Error) -> WatchStartEffect {
-    let unavailable = unavailable_reason(error);
-    let reported_by_load =
-        !matches!(unavailable, None | Some(RepositoryUnavailableReason::InvalidRepository));
+    let unavailable = mutation_unavailable_reason(error);
     WatchStartEffect {
         unavailable,
-        toast: if reported_by_load { None } else { Some(error.to_string()) },
+        toast: if unavailable.is_some() { None } else { Some(error.to_string()) },
     }
 }
 

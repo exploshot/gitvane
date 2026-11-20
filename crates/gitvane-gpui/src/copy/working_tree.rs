@@ -4,6 +4,7 @@ pub const WORKING_CLEAN: &str = "Working tree clean";
 pub const WORKING_UNAVAILABLE: &str = "Working tree unavailable";
 pub const JOB_LOADING_WORKING: &str = "Loading working tree";
 pub const JOB_LOADING_WORKTREE_STATUS: &str = "Loading worktree status";
+pub const WORKTREE_STATE_MISSING: &str = "The worktree state read returned no state";
 pub const WORKTREE_STATUS_FAILED: &str = "Could not load a worktree status";
 pub const WORKTREE_PATH_LIST_SEPARATOR: &str = "\n";
 pub const JOB_LOADING_WORKING_DIFF: &str = "Loading working tree diff";

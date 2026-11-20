@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use shared_errors::Error;
-use shared_types::RepositoryUnavailableReason;
+use shared_types::{RepositoryStatus, RepositoryUnavailableReason, WorktreeStateRead};
 
 use super::unavailable_reason;
 use crate::copy;
@@ -21,6 +21,20 @@ impl WorktreeFailure {
         match unavailable_reason(error) {
             Some(reason) if !matches!(error, Error::Validation { .. }) => Self::Unavailable(reason),
             _ => Self::Unreadable { detail: error.to_string() },
+        }
+    }
+
+    pub fn of_read(read: WorktreeStateRead) -> Result<RepositoryStatus, Self> {
+        match (read.state, read.unavailable_reason, read.error) {
+            (Some(state), _, _) => match state.worktree.unavailable_reason {
+                Some(reason) => Err(Self::Unavailable(reason.into())),
+                None => Ok(state.status),
+            },
+            (None, Some(reason), _) => Err(Self::Unavailable(reason.into())),
+            (None, None, Some(detail)) => Err(Self::Unreadable { detail }),
+            (None, None, None) => {
+                Err(Self::Unreadable { detail: copy::WORKTREE_STATE_MISSING.to_owned() })
+            }
         }
     }
 
@@ -100,6 +114,11 @@ impl WorktreeHealth {
 
     pub fn recovered(&mut self, path: &str) {
         self.failing.remove(path);
+    }
+
+    pub fn stop(&mut self) -> Vec<String> {
+        self.reading.clear();
+        self.retarget(&[])
     }
 
     pub fn retarget(&mut self, listed: &[String]) -> Vec<String> {

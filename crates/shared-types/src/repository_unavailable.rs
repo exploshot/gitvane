@@ -24,6 +24,16 @@ impl RepositoryUnavailableReason {
     }
 }
 
+impl From<crate::WorktreeUnavailableReason> for RepositoryUnavailableReason {
+    fn from(reason: crate::WorktreeUnavailableReason) -> Self {
+        match reason {
+            crate::WorktreeUnavailableReason::Missing => Self::Missing,
+            crate::WorktreeUnavailableReason::InvalidRepository => Self::InvalidRepository,
+            crate::WorktreeUnavailableReason::PermissionDenied => Self::PermissionDenied,
+        }
+    }
+}
+
 impl From<RepositoryUnavailableReason> for crate::WorktreeUnavailableReason {
     fn from(reason: RepositoryUnavailableReason) -> Self {
         match reason {

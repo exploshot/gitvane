@@ -8,14 +8,15 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
     FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful, Task,
     WeakEntity, Window, deferred, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
     ImageBlobRead, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
-    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeUnavailableReason,
+    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::mutations::MutationOperation;
@@ -44,7 +45,7 @@ use crate::element_ids::{
     WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
     hunk_unstage_id,
 };
-use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, is_cancelled, is_superseded, settle, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::SidebarFocus;
 use crate::model::preview_files;
@@ -258,6 +259,7 @@ pub struct RepositoryView {
     inspected_working: WorkingTreeModel,
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
+    worktree_loads: BTreeMap<u64, Task<()>>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
     noticed: NoticedComposer,
@@ -454,6 +456,7 @@ impl RepositoryView {
             inspected_working: WorkingTreeModel::default(),
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
+            worktree_loads: BTreeMap::new(),
             coupling_paths: Vec::new(),
             ownership: OwnershipGapsModel::default(),
             noticed: NoticedComposer::QUIET,
@@ -1027,6 +1030,7 @@ impl RepositoryView {
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason, cx: &mut Context<Self>) {
         self.selection_checks.cancel();
+        self.cancel_worktree_loads(cx);
         self.close_panels();
         self.close_subviews();
         self.subview = RepositorySubview::History;
@@ -2029,15 +2033,29 @@ impl RepositoryView {
         self.dismiss_worktree_messages(&departed, cx);
         let rows = worktree_rows(&self.path, None, worktrees, &self.worktree_counts);
         self.report_unavailable_worktrees(&rows, cx);
-        for path in targets {
-            if self.worktree_health.begin_read(&path) {
-                self.read_worktree_status(path, cx);
-            }
+        let pending = targets
+            .into_iter()
+            .filter(|path| self.worktree_health.begin_read(path))
+            .collect::<Vec<_>>();
+        self.read_worktree_states(&pending, cx);
+    }
+
+    fn cancel_worktree_loads(&mut self, cx: &mut Context<Self>) -> Vec<String> {
+        let ids = std::mem::take(&mut self.worktree_loads).into_keys().collect::<Vec<_>>();
+        let failures = self.jobs.update(cx, |jobs, cx| {
+            ids.into_iter()
+                .filter_map(|id| jobs.finish(id, JobOutcome::Cancelled, cx).err())
+                .collect::<Vec<_>>()
+        });
+        for error in failures {
+            self.messages
+                .update(cx, |messages, cx| messages.push_error(copy::JOB_UNTRACKED, &error, cx));
         }
+        self.worktree_health.stop()
     }
 
     pub fn retire_worktree_messages(&mut self, cx: &mut Context<Self>) {
-        let mut paths = self.worktree_health.retarget(&[]);
+        let mut paths = self.cancel_worktree_loads(cx);
         paths.push(self.path.display().to_string());
         paths.push(self.shown_path().display().to_string());
         self.dismiss_worktree_messages(&paths, cx);
@@ -2052,34 +2070,65 @@ impl RepositoryView {
         });
     }
 
-    fn read_worktree_status(&mut self, path: String, cx: &mut Context<Self>) {
-        let loading = self.runtime.status(PathBuf::from(&path));
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(
-                &jobs,
-                &messages,
-                copy::JOB_LOADING_WORKTREE_STATUS,
-                async { Ok::<_, Error>(loading.await) },
-                cx,
-            )
-            .await
-            .and_then(|status| status);
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_worktree_counts(path, outcome, cx));
+    fn read_worktree_states(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        for batch in paths.chunks(git_engine::MAX_WORKTREE_STATE_PATHS) {
+            let batch = batch.to_vec();
+            let loading = self.runtime.worktree_states(self.path.clone(), batch.clone());
+            let jobs = self.jobs.clone();
+            let messages = self.messages.clone();
+            let id = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_WORKTREE_STATUS, cx));
+            let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let outcome = loading.await;
+                let job_outcome = match &outcome {
+                    Ok(_) => JobOutcome::Finished,
+                    Err(error) if is_cancelled(error) => JobOutcome::Cancelled,
+                    Err(_) => JobOutcome::Failed,
+                };
+                settle(&jobs, &messages, id, job_outcome, cx);
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.apply_worktree_states(id, batch, outcome, cx));
+                }
+            });
+            self.worktree_loads.insert(id, task);
+        }
+    }
+
+    fn apply_worktree_states(
+        &mut self,
+        id: u64,
+        batch: Vec<String>,
+        outcome: Result<Vec<WorktreeStateRead>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(task) = self.worktree_loads.remove(&id) {
+            task.detach();
+        }
+        for path in &batch {
+            self.worktree_health.finish_read(path);
+        }
+        match outcome {
+            Ok(reads) => {
+                for read in reads {
+                    let path = read.path.clone();
+                    self.apply_worktree_counts(path, WorktreeFailure::of_read(read), cx);
+                }
             }
-        })
-        .detach();
+            Err(error) if is_cancelled(&error) => {}
+            Err(error) => {
+                let failure = WorktreeFailure::classify(&error);
+                for path in batch {
+                    self.apply_worktree_counts(path, Err(failure.clone()), cx);
+                }
+            }
+        }
     }
 
     fn apply_worktree_counts(
         &mut self,
         path: String,
-        outcome: Result<RepositoryStatus>,
+        outcome: std::result::Result<RepositoryStatus, WorktreeFailure>,
         cx: &mut Context<Self>,
     ) {
-        self.worktree_health.finish_read(&path);
         if !self.worktree_health.is_target(&path) {
             return;
         }
@@ -2095,15 +2144,19 @@ impl RepositoryView {
                     cx.notify();
                 }
             }
-            Err(error) => {
-                self.fail_worktree_status(path, &error, cx);
+            Err(failure) => {
+                self.fail_worktree_status(path, failure, cx);
                 cx.notify();
             }
         }
     }
 
-    fn fail_worktree_status(&mut self, path: String, error: &Error, cx: &mut Context<Self>) {
-        let failure = WorktreeFailure::classify(error);
+    fn fail_worktree_status(
+        &mut self,
+        path: String,
+        failure: WorktreeFailure,
+        cx: &mut Context<Self>,
+    ) {
         let reason = failure.unavailable_reason();
         if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
             self.inspected_working.mark_unavailable(reason);
@@ -2139,8 +2192,8 @@ impl RepositoryView {
     }
 
     fn retry_worktree_due(&mut self, path: String, token: u64, cx: &mut Context<Self>) {
-        if self.worktree_health.retry_due(&path, token) {
-            self.read_worktree_status(path, cx);
+        if self.worktree_health.retry_due(&path, token) && self.worktree_health.begin_read(&path) {
+            self.read_worktree_states(&[path], cx);
         }
     }
 

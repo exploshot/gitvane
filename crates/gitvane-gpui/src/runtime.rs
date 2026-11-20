@@ -48,6 +48,7 @@ use providers::git_config_credentials::GitConfigCredentials;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
+use shared_types::WorktreeStateRead;
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
@@ -2153,6 +2154,19 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             read_superseding(&session, path, ReadOperation::Status {}).await?.into_status()
+        })
+    }
+
+    pub fn worktree_states(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<Vec<WorktreeStateRead>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            read_superseding(&session, path, ReadOperation::WorktreeStates { paths })
+                .await?
+                .into_get_worktree_states()
         })
     }
 

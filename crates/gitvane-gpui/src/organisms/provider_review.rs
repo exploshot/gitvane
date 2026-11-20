@@ -7,14 +7,15 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, IconSize, action_click, back_action, badge, control_button,
-    count_badge, heading, icon, markdown_text, muted_text, scrolled_rows, section_title,
-    skeleton_line, text_action, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt,
+    action_click, back_action, badge, button, control_button, heading, icon, icon_button,
+    markdown_text, muted_text, scrolled_rows, section_title, skeleton_line, text_action,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     NODE_CANVAS_MORE_STACKS_ID, REVIEW_BACK_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
-    REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_ID, REVIEW_FILES_EMPTY_SELECTOR,
+    REVIEW_COPY_OID_MENU_ID, REVIEW_DESCRIPTION_ID, REVIEW_DRAFTS_ID, REVIEW_FILES_EMPTY_SELECTOR,
     REVIEW_HEADER_SELECTOR, REVIEW_LOADING_SELECTOR, REVIEW_MARK_BAR_SELECTOR,
     REVIEW_MARK_TOGGLE_ID, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
     REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PREVIOUS_FILE_ID,
@@ -140,14 +141,6 @@ pub(super) fn action_button(
         .into_any_element()
 }
 
-fn verdict_glyph(verdict: ReviewVerdict) -> IconName {
-    match verdict {
-        ReviewVerdict::Approve => IconName::Check,
-        ReviewVerdict::RequestChanges => IconName::X,
-        ReviewVerdict::Comment => IconName::MessageSquare,
-    }
-}
-
 pub(super) fn action_group(buttons: impl IntoIterator<Item = AnyElement>) -> Div {
     div().flex().items_center().gap(px(theme::REVIEW_ACTION_GROUP_GAP_PX)).children(buttons)
 }
@@ -187,6 +180,20 @@ fn overflow_menu(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div 
                 has_link,
                 false,
                 action_click(on_action, ReviewAction::CopyLink),
+            ))
+            .child(menu_row(
+                REVIEW_OPEN_PROVIDER_ID,
+                copy::REVIEW_OPEN_BROWSER,
+                has_link,
+                false,
+                action_click(on_action, ReviewAction::OpenProvider),
+            ))
+            .child(menu_row(
+                REVIEW_REFRESH_ID,
+                copy::REVIEW_REFRESH,
+                !props.loading,
+                false,
+                action_click(on_action, ReviewAction::Refresh),
             ))
             .into_any_element()
     });
@@ -229,61 +236,60 @@ fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
 
 fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
     let review = props.verdicts.iter().map(|control| {
-        let id = verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug());
-        action_button(
-            id,
-            verdict_glyph(control.verdict),
+        let kind = match control.verdict {
+            ReviewVerdict::Approve => ButtonKind::Primary,
+            ReviewVerdict::Comment | ReviewVerdict::RequestChanges => ButtonKind::Secondary,
+        };
+        let (enabled, tooltip) = gated_tooltip(props, control.verdict.label(), control.blocked);
+        button(
+            kind,
+            verdict_id(REVIEW_VERDICT_PREFIX, control.verdict.slug()),
             control.verdict.label(),
-            gated_tooltip(props, control.verdict.label(), control.blocked),
+            enabled,
             action_click(on_action, ReviewAction::OpenSubmit(control.verdict)),
         )
+        .hint(tooltip)
+        .into_any_element()
     });
-    let pending = (!props.side.pending.is_empty())
-        .then(|| count_badge(props.side.pending.len().to_string()).into_any_element());
+    let drafts = (!props.side.pending.is_empty()).then(|| {
+        muted_text(copy::review_drafts(props.side.pending.len()))
+            .id(REVIEW_DRAFTS_ID)
+            .hint(copy::REVIEW_DRAFTS_HINT)
+            .into_any_element()
+    });
     let (at_start, at_end) = step_bounds(props);
     let (previous_label, next_label) = step_labels(props.mode);
-    let previous = gated_tooltip(props, previous_label, at_start.then_some(previous_label));
-    let next = gated_tooltip(props, next_label, at_end.then_some(next_label));
-    let has_link = props.header.is_some_and(|header| !header.web_url.is_empty());
-    let browser = gated_tooltip(
-        props,
-        copy::REVIEW_OPEN_BROWSER,
-        (!has_link).then_some(copy::REVIEW_OPEN_BROWSER),
-    );
-    let refresh =
-        if props.loading { (false, copy::REVIEW_LOADING) } else { (true, copy::REVIEW_REFRESH) };
+    let step = |id: &'static str,
+                glyph: IconName,
+                label: &'static str,
+                at_limit: bool,
+                action: ReviewAction| {
+        let (enabled, tooltip) = gated_tooltip(props, label, at_limit.then_some(label));
+        icon_button(
+            id,
+            glyph,
+            tooltip,
+            IconButtonKind::Chrome { enabled },
+            action_click(on_action, action),
+        )
+        .into_any_element()
+    };
     grouped_actions([
-        action_group(review.chain(pending)),
+        action_group(drafts.into_iter().chain(review)),
         action_group([
-            action_button(
+            step(
                 REVIEW_PREVIOUS_FILE_ID,
                 IconName::ChevronUp,
                 previous_label,
-                previous,
-                action_click(on_action, ReviewAction::PreviousFile),
+                at_start,
+                ReviewAction::PreviousFile,
             ),
-            action_button(
+            step(
                 REVIEW_NEXT_FILE_ID,
                 IconName::ChevronDown,
                 next_label,
-                next,
-                action_click(on_action, ReviewAction::NextFile),
-            ),
-        ]),
-        action_group([
-            action_button(
-                REVIEW_OPEN_PROVIDER_ID,
-                IconName::ExternalLink,
-                copy::REVIEW_OPEN_BROWSER,
-                browser,
-                action_click(on_action, ReviewAction::OpenProvider),
-            ),
-            action_button(
-                REVIEW_REFRESH_ID,
-                IconName::RefreshCw,
-                copy::REVIEW_REFRESH,
-                refresh,
-                action_click(on_action, ReviewAction::Refresh),
+                at_end,
+                ReviewAction::NextFile,
             ),
             overflow_menu(props, on_action).into_any_element(),
         ]),

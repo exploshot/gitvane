@@ -1096,8 +1096,14 @@ impl ReviewView {
         match action {
             ReviewAction::Back => cx.emit(ReviewEvent::Closed),
             ReviewAction::ToggleReviewed => self.toggle_reviewed(cx),
-            ReviewAction::Refresh => self.refresh(cx),
-            ReviewAction::OpenProvider => self.open_provider(cx),
+            ReviewAction::Refresh => {
+                self.overflow_open = false;
+                self.refresh(cx);
+            }
+            ReviewAction::OpenProvider => {
+                self.overflow_open = false;
+                self.open_provider(cx);
+            }
             ReviewAction::CopyOid => {
                 self.overflow_open = false;
                 if let Some(request) = self.model.request() {

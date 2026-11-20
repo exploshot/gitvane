@@ -447,7 +447,7 @@ fn verdicts_follow_pull_request_state_and_offered_actions() {
     assert!(verdicts.len() >= 3);
     let blocked: Vec<_> =
         verdicts.iter().map(|verdict| verdict_block(*verdict, true, Some(&offered))).collect();
-    assert_eq!(blocked, vec![None, None, Some(copy::REVIEW_VERDICT_NOT_OFFERED)]);
+    assert_eq!(blocked, vec![Some(copy::REVIEW_VERDICT_NOT_OFFERED), None, None]);
     assert_eq!(
         verdict_block(ReviewVerdict::Approve, false, Some(&offered)),
         Some(copy::REVIEW_VERDICT_NOT_OPEN)

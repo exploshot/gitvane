@@ -1795,6 +1795,7 @@ pub const REVIEW_STATUS_SELECTOR: &str = "review-status";
 pub const REVIEW_PROGRESS_SELECTOR: &str = "review-progress";
 pub const REVIEW_TREE_HANDLE_ID: &str = "review-tree-handle";
 pub const REVIEW_SIDE_HANDLE_ID: &str = "review-side-handle";
+pub const REVIEW_DRAFTS_ID: &str = "review-drafts";
 pub const REVIEW_MORE_ID: &str = "review-more";
 pub const REVIEW_COPY_OID_MENU_ID: &str = "review-copy-oid-menu";
 pub const REVIEW_COPY_LINK_ID: &str = "review-copy-link";

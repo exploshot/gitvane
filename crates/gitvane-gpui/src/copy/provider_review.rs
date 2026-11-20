@@ -35,6 +35,14 @@ pub const REVIEW_COPY_OID: &str = "Copy head commit";
 pub const REVIEW_FORK: &str = "Fork";
 pub const REVIEW_OPEN_BROWSER: &str = "Browser";
 pub const REVIEW_COPY_LINK: &str = "Copy link";
+pub const REVIEW_DRAFTS_HINT: &str = "Unsent comments are posted with your review";
+
+pub fn review_drafts(count: usize) -> String {
+    match count {
+        1 => "1 draft".to_owned(),
+        _ => format!("{count} drafts"),
+    }
+}
 pub const REVIEW_MORE: &str = "More actions";
 pub const REVIEW_LOADING: &str = "Loading review";
 pub const REVIEW_STATUS_REFRESHING: &str = "Refreshing";

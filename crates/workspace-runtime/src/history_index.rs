@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, sample};
@@ -19,6 +19,11 @@ use shared_types::{
 };
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
+const STARTUP_TARGET: &str = "gitvane::startup";
+const WORKER_STARTED_EVENT: &str = "history_worker_started";
+const FIRST_BATCH_EVENT: &str = "history_first_batch_emitted";
+const POPULATION_READY_EVENT: &str = "history_population_ready";
+const MILLIS_PER_SECOND: f64 = 1000.0;
 const MAX_INDEXERS: usize = 1;
 const HISTORY_ADMISSION_MAX_ATTEMPTS: usize = 120;
 const HISTORY_ADMISSION_RETRY_DELAY: Duration = Duration::from_millis(250);
@@ -285,6 +290,16 @@ fn retain_retirement_failures(
     Ok(())
 }
 
+fn trace_history(event: &'static str, since: Instant, rows: Option<u64>) {
+    tracing::event!(
+        target: STARTUP_TARGET,
+        tracing::Level::INFO,
+        event,
+        rows,
+        elapsed_ms = since.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+    );
+}
+
 fn live_status(
     status: CommitIndexStatus,
     total: &AtomicU64,
@@ -435,6 +450,7 @@ where
 }
 
 struct IndexWork {
+    spawned: Instant,
     snapshot: Arc<git_engine::CommitHistorySnapshot>,
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
@@ -724,6 +740,7 @@ fn index_snapshot(
     context: &JobContext,
 ) -> Result<()> {
     let IndexWork {
+        spawned,
         snapshot,
         db,
         progress,
@@ -742,6 +759,8 @@ fn index_snapshot(
         worker_failure,
     } = work;
     let checkpoints = std::sync::atomic::AtomicUsize::new(0);
+    trace_history(WORKER_STARTED_EVENT, spawned, None);
+    let mut first_batch_traced = false;
     context.checkpoint()?;
     admission.checkpoint()?;
     ensure_live(&cancel)?;
@@ -1055,6 +1074,7 @@ fn index_snapshot(
             context.checkpoint()?;
             ensure_live(&cancel)?;
             total.store(population, Ordering::Release);
+            trace_history(POPULATION_READY_EVENT, spawned, Some(population));
             progress(IndexProgress {
                 repo_path: event_repo.clone(),
                 snapshot: token.clone(),
@@ -1084,6 +1104,10 @@ fn index_snapshot(
             let end = start
                 .checked_add(nodes.len() as u64)
                 .ok_or_else(|| invalid("history index ordinal overflow"))?;
+            if !first_batch_traced {
+                first_batch_traced = true;
+                trace_history(FIRST_BATCH_EVENT, spawned, Some(nodes.len() as u64));
+            }
             let (rows, resolved) = layout.push_batch(start, nodes, contains)?;
             let pinned = match pinned_layout.as_mut() {
                 Some(pinned) => Some(pinned.push_batch(start, nodes, contains)?),
@@ -1838,9 +1862,11 @@ impl HistoryIndexService {
                         }
                     }
                     let worker_cancel = Arc::clone(&cancel);
+                    let spawned = Instant::now();
                     let operation_cancel = Arc::clone(&cancel);
                     let worker_failure = Arc::clone(&failure);
                     let index_work = IndexWork {
+                        spawned,
                         snapshot,
                         db,
                         progress,

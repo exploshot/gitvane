@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
 use shared_types::{CommitRange, GraphCursor, GraphPage, GraphSeedFilter, HistoryIndexStatus};
@@ -14,6 +14,9 @@ pub const INDEX_RETRY_LIMIT: u32 = 100;
 pub const INDEX_REOPEN_LIMIT: u32 = 3;
 pub const INDEX_SETTLE_DEADLINE: Duration = Duration::from_secs(120);
 
+const STARTUP_TARGET: &str = "gitvane::startup";
+const FIRST_RANGE_DECISION_EVENT: &str = "history_first_range_decision";
+const MILLIS_PER_SECOND: f64 = 1000.0;
 const WINDOW_MISSES_COMMIT: &str = "history window does not contain the revealed commit";
 const WINDOW_LAYOUT_MISMATCH: &str = "history window layout does not match its commits";
 const INDEX_NOT_SETTLED: &str = "history index did not settle before the deadline";
@@ -86,11 +89,21 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let deadline = tokio::time::Instant::now() + INDEX_SETTLE_DEADLINE;
+    let waiting = Instant::now();
     loop {
         let progress = read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
             .await?
             .into_commit_index_progress()?;
         if progress.is_complete || progress.indexed_count >= rows {
+            tracing::event!(
+                target: STARTUP_TARGET,
+                tracing::Level::INFO,
+                event = FIRST_RANGE_DECISION_EVENT,
+                required_rows = rows,
+                indexed_count = progress.indexed_count,
+                is_complete = progress.is_complete,
+                elapsed_ms = waiting.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+            );
             return Ok(progress);
         }
         if tokio::time::Instant::now() >= deadline {

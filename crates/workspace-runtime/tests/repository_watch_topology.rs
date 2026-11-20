@@ -2,11 +2,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use workspace_runtime::repository_watch::{
-    RepositoryWatchEvent, RepositoryWatchService, WatchProfile, topology_invalidated,
+    RepositoryWatchEvent, RepositoryWatchService, TopologyScope, WatchProfile, topology_invalidated,
 };
 
 const WATCH_DEADLINE: Duration = Duration::from_secs(10);
@@ -35,15 +35,17 @@ fn subscribe(
     (service, receiver)
 }
 
+#[cfg(target_os = "linux")]
 fn assert_terminal(
     service: &Arc<RepositoryWatchService>,
     receiver: &Receiver<RepositoryWatchEvent>,
     path: &Path,
 ) {
-    let deadline = Instant::now() + WATCH_DEADLINE;
+    let deadline = std::time::Instant::now() + WATCH_DEADLINE;
     let terminal = loop {
-        let remaining =
-            deadline.checked_duration_since(Instant::now()).expect("topology resync deadline");
+        let remaining = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .expect("topology resync deadline");
         let event = receiver.recv_timeout(remaining).expect("native topology invalidation");
         if event.error.is_some() {
             break event;
@@ -56,9 +58,10 @@ fn assert_terminal(
     std::fs::write(path.join("after/nested/changed.txt"), "must not emit old epoch").unwrap();
     std::fs::write(path.join("top-level.txt"), "old watcher also stopped").unwrap();
     service.wait_for_subscription_completion(terminal.subscription).unwrap();
-    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+    assert!(matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn remote_new_nested_directory_requires_resync_and_stops_old_subscription() {
     let directory = fixture();
@@ -69,6 +72,7 @@ fn remote_new_nested_directory_requires_resync_and_stops_old_subscription() {
     service.shutdown().unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn remote_renamed_watched_directory_requires_resync() {
     let directory = fixture();
@@ -78,6 +82,7 @@ fn remote_renamed_watched_directory_requires_resync() {
     service.shutdown().unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn remote_removed_watched_directory_requires_resync_without_statting_deleted_path() {
     let directory = fixture();
@@ -96,10 +101,13 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
         notify::Event::new(notify::EventKind::Remove(RemoveKind::Folder)).add_path(root.clone());
     let root_invalidated = topology_invalidated(
         &removed_root,
-        &HashSet::new(),
-        std::slice::from_ref(&root),
-        &[],
-        &[],
+        TopologyScope {
+            watched: &HashSet::new(),
+            git_dir: std::path::Path::new("repository/.git"),
+            content_roots: std::slice::from_ref(&root),
+            expected_creation: &[],
+            recovery_ancestors: &[],
+        },
         |_| Ok(true),
         |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
     )
@@ -111,10 +119,13 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
         notify::Event::new(notify::EventKind::Remove(RemoveKind::File)).add_path(descendant);
     let content_invalidated = topology_invalidated(
         &removed_content,
-        &HashSet::new(),
-        std::slice::from_ref(&root),
-        &[],
-        &[],
+        TopologyScope {
+            watched: &HashSet::new(),
+            git_dir: std::path::Path::new("repository/.git"),
+            content_roots: std::slice::from_ref(&root),
+            expected_creation: &[],
+            recovery_ancestors: &[],
+        },
         |_| Ok(true),
         |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
     )
@@ -126,10 +137,13 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
             .add_path(root.clone());
     let rename_invalidated = topology_invalidated(
         &renamed_root,
-        &HashSet::new(),
-        &[root],
-        &[],
-        &[],
+        TopologyScope {
+            watched: &HashSet::new(),
+            git_dir: std::path::Path::new("repository/.git"),
+            content_roots: &[root],
+            expected_creation: &[],
+            recovery_ancestors: &[],
+        },
         |_| Ok(true),
         |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
     )
@@ -137,16 +151,20 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
     assert!(rename_invalidated);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn remote_rename_metadata_permission_error_propagates_for_resync() {
     let removed = notify::Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
         .add_path(std::path::PathBuf::from("removed-file"));
     let invalidated = topology_invalidated(
         &removed,
-        &HashSet::new(),
-        &[],
-        &[],
-        &[],
+        TopologyScope {
+            watched: &HashSet::new(),
+            git_dir: std::path::Path::new("repository/.git"),
+            content_roots: &[],
+            expected_creation: &[],
+            recovery_ancestors: &[],
+        },
         |_| Ok(true),
         |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
     )
@@ -157,10 +175,13 @@ fn remote_rename_metadata_permission_error_propagates_for_resync() {
         .add_path(std::path::PathBuf::from("vanished-lock"));
     let invalidated = topology_invalidated(
         &vanished,
-        &HashSet::new(),
-        &[],
-        &[],
-        &[],
+        TopologyScope {
+            watched: &HashSet::new(),
+            git_dir: std::path::Path::new("repository/.git"),
+            content_roots: &[],
+            expected_creation: &[],
+            recovery_ancestors: &[],
+        },
         |_| Ok(true),
         |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
     )
@@ -174,10 +195,13 @@ fn remote_rename_metadata_permission_error_propagates_for_resync() {
     .add_path(path.clone());
     let error = topology_invalidated(
         &event,
-        &HashSet::new(),
-        &[],
-        &[],
-        &[],
+        TopologyScope {
+            watched: &HashSet::new(),
+            git_dir: std::path::Path::new("repository/.git"),
+            content_roots: &[],
+            expected_creation: &[],
+            recovery_ancestors: &[],
+        },
         |_| Ok(true),
         |_| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
     )

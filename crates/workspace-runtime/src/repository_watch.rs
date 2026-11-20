@@ -13,6 +13,7 @@ use specta::Type;
 
 pub const MAX_SUBSCRIPTIONS: usize = shared_types::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
 const NATIVE_RECURSION: bool = !cfg!(target_os = "linux");
+const GIT_ENTRY: &str = ".git";
 const MAX_REF_CHANGES: usize = 4096;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const TOPOLOGY_RESYNC: &str = "Native watch topology changed; resynchronization required";
@@ -479,13 +480,16 @@ impl RepositoryWatchService {
                 match result {
                     Ok(event) => {
                         queue_directories(&callback_new_directories, &event, &callback_error);
-                        if remote {
+                        if let Some(common) = &callback_common {
                             match topology_invalidated(
                                 &event,
-                                &watched_paths,
-                                &content_roots,
-                                &expected_creation,
-                                &recovery_ancestor_paths,
+                                TopologyScope {
+                                    watched: &watched_paths,
+                                    git_dir: common,
+                                    content_roots: &content_roots,
+                                    expected_creation: &expected_creation,
+                                    recovery_ancestors: &recovery_ancestor_paths,
+                                },
                                 |path| {
                                     relevance.affects_repository(std::slice::from_ref(
                                         &path.to_path_buf(),
@@ -756,15 +760,22 @@ fn validate_request(
     Ok(())
 }
 
+pub struct TopologyScope<'a> {
+    pub watched: &'a HashSet<PathBuf>,
+    pub git_dir: &'a std::path::Path,
+    pub content_roots: &'a [PathBuf],
+    pub expected_creation: &'a [PathBuf],
+    pub recovery_ancestors: &'a [PathBuf],
+}
+
 pub fn topology_invalidated(
     event: &notify::Event,
-    watched: &HashSet<PathBuf>,
-    content_roots: &[PathBuf],
-    expected_creation: &[PathBuf],
-    recovery_ancestors: &[PathBuf],
+    scope: TopologyScope<'_>,
     is_relevant: impl Fn(&std::path::Path) -> Result<bool, Error>,
     metadata_is_dir: impl Fn(&std::path::Path) -> std::io::Result<bool>,
 ) -> Result<bool, Error> {
+    let TopologyScope { watched, git_dir, content_roots, expected_creation, recovery_ancestors } =
+        scope;
     if event.need_rescan() {
         return Ok(true);
     }
@@ -800,13 +811,20 @@ pub fn topology_invalidated(
     {
         return Ok(false);
     }
+    let is_topology_path = |path: &PathBuf| {
+        !NATIVE_RECURSION
+            || watched.contains(path)
+            || recovery_ancestors.contains(path)
+            || path.starts_with(git_dir)
+            || is_checkout_link(path, watched)
+    };
     if matches!(
         event.kind,
         EventKind::Any
             | EventKind::Create(CreateKind::Folder)
             | EventKind::Remove(RemoveKind::Folder)
     ) {
-        return Ok(true);
+        return Ok(relevant.is_empty() || relevant.iter().any(|path| is_topology_path(path)));
     }
     if !matches!(
         event.kind,
@@ -814,7 +832,7 @@ pub fn topology_invalidated(
     ) {
         return Ok(false);
     }
-    for path in relevant {
+    for path in relevant.into_iter().filter(|path| is_topology_path(path)) {
         if watched.contains(path) {
             return Ok(true);
         }
@@ -839,6 +857,11 @@ pub fn topology_invalidated(
         }
     }
     Ok(false)
+}
+
+fn is_checkout_link(path: &std::path::Path, watched: &HashSet<PathBuf>) -> bool {
+    path.file_name().is_some_and(|name| name == GIT_ENTRY)
+        && path.parent().is_some_and(|parent| watched.contains(parent))
 }
 
 fn event_ref_changes(event: &notify::Event, common: &std::path::Path) -> Option<Vec<String>> {
@@ -1222,6 +1245,9 @@ fn invalid(detail: &str) -> Error {
     Error::Ipc { detail: detail.to_string() }
 }
 pub(crate) fn watch_error(error: notify::Error) -> Error {
+    if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) {
+        return Error::WatchBudgetExceeded;
+    }
     invalid(&format!(
         "native repository watcher unavailable: {error}; token polling remains available"
     ))

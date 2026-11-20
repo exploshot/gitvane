@@ -641,6 +641,7 @@ define_ipc_error_codes! {
     shared_errors::Error::OutputLimitExceeded { .. } => Git,
     shared_errors::Error::GitSubprocessTimeout { .. } => Git,
     shared_errors::Error::OperationTimedOut { .. } => Ipc,
+    shared_errors::Error::WatchBudgetExceeded => Ipc,
     shared_errors::Error::TagCountLimitExceeded { .. } => Git,
     shared_errors::Error::BranchRemovalBackupRefMalformed { .. } => BranchRemovalBackupRefMalformed,
     shared_errors::Error::GitExit { .. } => Git,

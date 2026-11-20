@@ -418,7 +418,7 @@ fn unavailable_load_failures_do_not_become_failed() {
     let mut gate = LoadGate::default();
     let generation = gate.begin();
     let outcome = gate.resolve(generation, Err(Error::RepositoryNotFound { path: "/gone".into() }));
-    assert!(matches!(outcome, LoadEffect::Unavailable(RepositoryUnavailableReason::Missing)));
+    assert!(matches!(outcome, LoadEffect::Unavailable(RepositoryUnavailableReason::Missing, _)));
 }
 
 #[test]

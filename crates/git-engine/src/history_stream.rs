@@ -1,11 +1,11 @@
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-use git2::{ObjectType, Oid, Repository, Sort};
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::{Error, HistoryIndexRetry};
 use shared_types::{CommitNode, GraphSeedFilter};
 
 use crate::commit_graph::capture_unfiltered_and_selected_refs;
-use crate::commit_graph::commit_node;
+use crate::commit_graph::{commit_node, commit_node_from};
 use crate::repository::{git_err, open_captured_repository};
 use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
 
@@ -754,10 +754,11 @@ pub fn capture_first_window_preview(
     {
         return Ok((Vec::new(), snapshot.graph_refs()));
     }
-    let mut walk = repository.revwalk().map_err(|error| git_err(PREVIEW_OPERATION, error))?;
-    walk.set_sorting(Sort::TIME).map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+    let mut queued = HashSet::with_capacity(PREVIEW_WINDOW_ROWS);
+    let mut frontier = BinaryHeap::new();
+    let mut pending = HashMap::new();
     for tip in &tips {
-        walk.push(*tip).map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+        enqueue_preview_commit(&repository, *tip, &mut queued, &mut frontier, &mut pending)?;
     }
     tracing::event!(
         target: STARTUP_TARGET,
@@ -765,20 +766,20 @@ pub fn capture_first_window_preview(
         event = PREVIEW_WALK_PREPARED_EVENT,
         elapsed_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
     );
-    let mut seen = HashSet::with_capacity(PREVIEW_WINDOW_ROWS);
+    let mut emitted = HashSet::with_capacity(PREVIEW_WINDOW_ROWS);
     let mut nodes = Vec::with_capacity(PREVIEW_WINDOW_ROWS);
-    for oid in walk.take(PREVIEW_WINDOW_ROWS) {
-        let oid = oid.map_err(|error| git_err(PREVIEW_OPERATION, error))?;
-        let node = commit_node(&repository, oid)?;
-        let parent_first = node
-            .parents
-            .iter()
-            .any(|parent| Oid::from_str(parent).is_ok_and(|parent| seen.contains(&parent)));
-        if parent_first {
+    while nodes.len() < PREVIEW_WINDOW_ROWS {
+        let Some((_, oid)) = frontier.pop() else { break };
+        let commit = pending.remove(&oid).ok_or_else(|| invalid(INVALID_ORDER))?;
+        let parent_ids = commit.parent_ids().collect::<Vec<_>>();
+        if parent_ids.iter().any(|parent| emitted.contains(parent)) {
             return Ok((Vec::new(), snapshot.graph_refs()));
         }
-        seen.insert(oid);
-        nodes.push(node);
+        nodes.push(commit_node_from(&commit)?);
+        emitted.insert(oid);
+        for parent in parent_ids {
+            enqueue_preview_commit(&repository, parent, &mut queued, &mut frontier, &mut pending)?;
+        }
     }
     tracing::event!(
         target: STARTUP_TARGET,
@@ -788,6 +789,22 @@ pub fn capture_first_window_preview(
         elapsed_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
     );
     Ok((nodes, snapshot.graph_refs()))
+}
+
+fn enqueue_preview_commit<'repo>(
+    repository: &'repo Repository,
+    oid: Oid,
+    queued: &mut HashSet<Oid>,
+    frontier: &mut BinaryHeap<(i64, Oid)>,
+    pending: &mut HashMap<Oid, git2::Commit<'repo>>,
+) -> Result<(), Error> {
+    if !queued.insert(oid) {
+        return Ok(());
+    }
+    let commit = repository.find_commit(oid).map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+    frontier.push((commit.time().seconds(), oid));
+    pending.insert(oid, commit);
+    Ok(())
 }
 
 #[cfg(unix)]

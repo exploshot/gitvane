@@ -923,7 +923,11 @@ fn push_seed_tip(seed_tips: &mut Vec<SeedTip>, name: &str, oid: Oid) -> Result<(
 
 pub(crate) fn commit_node(repo: &Repository, oid: Oid) -> Result<CommitNode, Error> {
     let commit = repo.find_commit(oid).map_err(|err| git_err(FIND_COMMIT_OPERATION, err))?;
+    commit_node_from(&commit)
+}
 
+pub(crate) fn commit_node_from(commit: &git2::Commit<'_>) -> Result<CommitNode, Error> {
+    let oid = commit.id();
     let parent_oids: Vec<Oid> = commit.parent_ids().collect();
     let parents = parent_oids.iter().map(Oid::to_string).collect();
     let author = signature(&commit.author())?;

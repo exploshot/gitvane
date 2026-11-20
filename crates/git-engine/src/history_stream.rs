@@ -719,6 +719,24 @@ where
     Ok((metadata, nodes))
 }
 
+const PREVIEW_OPERATION: &str = "capture_first_window_preview";
+
+pub fn capture_first_window_preview(
+    repo_path: &str,
+) -> Result<(Vec<CommitNode>, Vec<shared_types::GraphPageRef>), Error> {
+    let snapshot = capture_commit_graph_refs_filtered(repo_path, None)?;
+    let repository = open_captured_repository(snapshot.repository_id(), PREVIEW_OPERATION)?;
+    let tips = snapshot
+        .tips()
+        .iter()
+        .map(|tip| Oid::from_str(tip.target_oid()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+    let shallow = snapshot.shallow_boundaries().next().is_some();
+    let nodes = first_window(&repository, &tips, shallow, &mut || Ok(()))?;
+    Ok((nodes, snapshot.graph_refs()))
+}
+
 #[cfg(unix)]
 fn first_window<C>(
     repository: &Repository,

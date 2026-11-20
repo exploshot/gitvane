@@ -85,6 +85,20 @@ fn commit_range(
                 })
         })
 }
+fn first_window_preview(value: &shared_types::GraphPage) -> bool {
+    value.nodes.len() <= RANGE_COUNT as usize
+        && value.layout.len() == value.nodes.len()
+        && value.snapshot_id.is_empty()
+        && value.next_cursor.is_none()
+        && !value.has_more
+        && value.nodes.iter().all(|node| sha(&node.sha) && node.parents.iter().all(|p| sha(p)))
+        && value
+            .layout
+            .iter()
+            .zip(&value.nodes)
+            .enumerate()
+            .all(|(offset, (row, node))| row.sha == node.sha && row.row == offset)
+}
 fn status(value: &HistoryIndexStatus) -> bool {
     snapshot(&value.snapshot)
         && value.total_count.is_none_or(|total| total >= value.indexed_count)
@@ -204,6 +218,7 @@ impl ReadOperation {
                 })
             }
             Self::CommitIndexProgress { snapshot: value } => snapshot(value),
+            Self::FirstWindowPreview {} => true,
             Self::CommitRange { snapshot: value, start, count, pinned_sha } => {
                 snapshot(value)
                     && (1..=RANGE_COUNT).contains(count)
@@ -484,6 +499,9 @@ impl ReadResult {
                 Self::CommitRange(value),
                 ReadOperation::CommitRange { snapshot, start, count, pinned_sha },
             ) => commit_range(value, snapshot, *start, *count, pinned_sha.is_some()),
+            (Self::FirstWindowPreview(value), ReadOperation::FirstWindowPreview {}) => {
+                first_window_preview(value)
+            }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (Self::RevealCommit(value), ReadOperation::RevealCommit { snapshot, .. }) => {
                 sha(&value.sha)

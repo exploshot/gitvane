@@ -109,6 +109,7 @@ pub enum ReadOperation {
     CommitIndexProgress {
         snapshot: String,
     },
+    FirstWindowPreview {},
     CommitRange {
         snapshot: String,
         start: u64,
@@ -352,6 +353,7 @@ pub enum ReadResult {
     Coupling(crate::repository_insights::CouplingSample),
     CommitIndexStatus(HistoryIndexStatus),
     CommitIndexProgress(HistoryIndexStatus),
+    FirstWindowPreview(shared_types::GraphPage),
     CommitRange(CommitRange),
     CommitPosition(Option<u64>),
     RevealCommit(RevealRead),
@@ -442,6 +444,7 @@ impl ReadOperation {
             Self::Coupling { .. } => "get_repository_coupling",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
+            Self::FirstWindowPreview {} => "get_first_window_preview",
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
             Self::RevealCommit { .. } => "reveal_commit",
@@ -535,6 +538,7 @@ impl ReadOperation {
             | Self::GraphDateMap { .. }
             | Self::GraphDateSelection { .. }
             | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
+            Self::FirstWindowPreview {} => GitOperationKind::Read,
             Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
                 GitOperationKind::Read
             }
@@ -614,6 +618,7 @@ impl ReadResult {
         into_file_hotspots => FileHotspots: crate::file_hotspots::FileHotspots,
         into_commit_index_status => CommitIndexStatus: HistoryIndexStatus,
         into_commit_index_progress => CommitIndexProgress: HistoryIndexStatus,
+        into_first_window_preview => FirstWindowPreview: shared_types::GraphPage,
         into_commit_range => CommitRange: CommitRange,
         into_commit_position => CommitPosition: Option<u64>,
         into_reveal_commit => RevealCommit: RevealRead,
@@ -708,6 +713,7 @@ impl ReadResult {
                 | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
                 | (Self::Coupling(_), ReadOperation::Coupling { .. })
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
+                | (Self::FirstWindowPreview(_), ReadOperation::FirstWindowPreview {})
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
                 | (Self::RevealCommit(_), ReadOperation::RevealCommit { .. })
@@ -1200,6 +1206,10 @@ fn dispatch_read(
                 history_index(services)?.progress(&authority.history_admission(), &snapshot)?;
             validated(ReadResult::CommitIndexProgress(status), &request)
         }
+        ReadOperation::FirstWindowPreview {} => validated(
+            ReadResult::FirstWindowPreview(crate::history_reveal::first_window_preview(path)?),
+            &ReadOperation::FirstWindowPreview {},
+        ),
         ReadOperation::CommitRange { snapshot, start, count, pinned_sha } => {
             let request = ReadOperation::CommitRange {
                 snapshot: snapshot.clone(),

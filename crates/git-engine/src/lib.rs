@@ -371,8 +371,8 @@ mod history_stream;
 mod history_topology;
 pub use history_stream::{
     CommitHistorySnapshot, cached_history_matches, capture_commit_history_snapshot,
-    capture_commit_history_snapshot_trusting, preserved_tip_history, stream_commit_history,
-    stream_commit_history_from_cache, stream_commit_history_with_membership,
+    capture_commit_history_snapshot_trusting, capture_first_window_preview, preserved_tip_history,
+    stream_commit_history, stream_commit_history_from_cache, stream_commit_history_with_membership,
     stream_commit_history_with_membership_ready, stream_commit_history_with_progress,
     stream_first_parent_history,
 };

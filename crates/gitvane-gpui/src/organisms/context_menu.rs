@@ -98,7 +98,7 @@ fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
             let separator = item.separated.then(menu_separator);
             let row = reason_menu_row(
                 context_item_id(item.command.slug()),
-                SharedString::from(item.command.label()),
+                SharedString::from(item.label()),
                 item.reason.map(SharedString::from),
                 shortcut.clone(),
                 item.command.danger(),

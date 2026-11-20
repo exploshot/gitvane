@@ -125,9 +125,16 @@ fn group(
     div().flex().flex_col().children(heading).children(rows.iter().map(|entry| match entry {
         RefEntry::Folder(folder) => {
             let toggle = Rc::clone(&actions.toggle_folder);
+            let context = Rc::clone(&actions.context);
             let key = folder.key.clone();
+            let context_key = key.clone();
             let target = SidebarTarget::Folder(key.clone());
-            focus_marked(ref_folder_row(folder, move |_, _, cx| toggle(&key, cx)), target, frame)
+            let row = ref_folder_row(
+                folder,
+                move |_, _, cx| toggle(&key, cx),
+                move |event, _, cx| context(&context_key, event.position, cx),
+            );
+            focus_marked(row, target, frame)
         }
         RefEntry::Leaf { row, depth } => {
             let confirming = frame.confirming_stash == Some(row.id.as_str());

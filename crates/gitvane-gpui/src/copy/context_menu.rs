@@ -193,3 +193,32 @@ pub const REFUSAL_DROP_NO_BRANCH: &str = "This worktree has no branch to integra
 pub const REFUSAL_DROP_DETACHED: &str = "Check out a branch before integrating branches";
 pub const REFUSAL_DROP_REMOTE_NOT_CURRENT: &str =
     "Only the current branch can be dropped onto a remote branch";
+
+pub const MENU_EXPAND_ALL_FOLDERS: &str = "Expand all";
+pub const MENU_COLLAPSE_ALL_FOLDERS: &str = "Collapse all";
+pub const MENU_COPY_FOLDER_PREFIX: &str = "Copy folder prefix";
+pub const MENU_DELETE_FOLDER_BRANCHES: &str = "Delete local branches in folder";
+pub const MENU_DELETE_FOLDER_REMOTE_BRANCHES: &str = "Delete remote branches in folder";
+pub const MENU_REASON_FOLDER_NOTHING_DELETABLE: &str = "No branch in this folder can be deleted";
+
+fn plural_branches(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "branch" } else { "branches" })
+}
+
+pub fn menu_delete_folder_branches(count: usize) -> String {
+    format!("Delete {} in folder", plural_branches(count))
+}
+
+pub fn menu_delete_folder_remote_branches(count: usize) -> String {
+    format!("Delete {} on remote in folder", plural_branches(count))
+}
+
+pub fn folder_subject(prefix: &str, count: usize, remote: Option<&str>, skipped: usize) -> String {
+    let location = remote.map_or_else(String::new, |remote| format!(" on remote {remote}"));
+    let skipped = if skipped == 0 {
+        String::new()
+    } else {
+        format!(", {skipped} skipped (checked out or in a worktree)")
+    };
+    format!("{} in {prefix}{location}{skipped}", plural_branches(count))
+}

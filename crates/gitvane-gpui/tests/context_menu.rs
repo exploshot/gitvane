@@ -364,10 +364,11 @@ fn deleting_a_remote_branch_is_gated_and_confirmed() {
     let confirmed = menu.confirm(None).expect("confirmed").expect("effect");
     assert!(matches!(
         confirmed,
-        ContextEffect::DeleteRemoteBranch(request)
-            if request.remote_name == "origin"
-                && request.branch_name == "feature"
-                && request.expected_remote_oid.as_deref() == Some(FEATURE_OID)
+        ContextEffect::DeleteRemoteBranches(requests)
+            if requests.len() == 1
+                && requests[0].remote_name == "origin"
+                && requests[0].branch_name == "feature"
+                && requests[0].expected_remote_oid.as_deref() == Some(FEATURE_OID)
     ));
 }
 

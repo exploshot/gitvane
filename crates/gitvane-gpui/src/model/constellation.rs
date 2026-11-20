@@ -120,13 +120,19 @@ pub struct CardNote {
     pub body: SharedString,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardRows {
+    pub lines: usize,
+    pub notes: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Constellation {
     last_ordinal: Option<u32>,
     walk: HunkWalk,
     expanded: Vec<bool>,
     open_hunks: HashSet<usize>,
-    note_rows: HashMap<usize, usize>,
+    card_rows: HashMap<usize, CardRows>,
     drawable: HashSet<String>,
     visible_stacks: usize,
 }
@@ -364,9 +370,9 @@ impl Constellation {
         self.open_hunks.contains(&unit)
     }
 
-    pub fn set_note_rows(&mut self, rows: HashMap<usize, usize>) -> bool {
-        let changed = self.note_rows != rows;
-        self.note_rows = rows;
+    pub fn set_card_rows(&mut self, rows: HashMap<usize, CardRows>) -> bool {
+        let changed = self.card_rows != rows;
+        self.card_rows = rows;
         changed
     }
 
@@ -397,10 +403,11 @@ impl Constellation {
                 _ => CARD_FAR,
             };
         }
-        let total = Self::hunk_rows(node);
+        let measured = self.card_rows.get(&unit);
+        let total = measured.map_or_else(|| Self::hunk_rows(node), |rows| rows.lines.max(1));
         let shown = if self.hunk_open(unit) { total } else { total.min(NEAR_DIFF_LINES) };
         let control = usize::from(total > NEAR_DIFF_LINES);
-        let notes = self.note_rows.get(&unit).map_or(0, |rows| *rows);
+        let notes = measured.map_or(0, |rows| rows.notes);
         (
             CARD_NEAR_WIDTH_PX,
             NEAR_HEADER_PX + (shown + control + notes) as f32 * theme::DIFF_ROW_HEIGHT_PX,
@@ -771,9 +778,9 @@ impl ConstellationSession {
         }
     }
 
-    pub fn set_note_rows(&mut self, rows: HashMap<usize, usize>) {
+    pub fn set_card_rows(&mut self, rows: HashMap<usize, CardRows>) {
         let changed = match &mut self.state {
-            AnalysisState::Ready(constellation) => constellation.set_note_rows(rows),
+            AnalysisState::Ready(constellation) => constellation.set_card_rows(rows),
             _ => false,
         };
         if changed && self.scene.is_some() {

@@ -23,7 +23,7 @@ use crate::model::{
     SplitDrag, SplitLayout, SplitSide, SubmitRoute, is_browsable, node_file,
     ownership_window_start,
 };
-use crate::model::{CardNote, LineAnchor};
+use crate::model::{CardNote, CardRows, LineAnchor};
 use crate::molecules::{CardReview, DiffScrolls, GapAction};
 use crate::organisms::{
     CanvasAction, CanvasHandler, CloseAction, DiffViewer, FocusAction, HunkStepAction,
@@ -1279,7 +1279,8 @@ impl Render for ReviewView {
                 entity.update(cx, |view, cx| view.canvas_action(action, cx))
             })
         };
-        let note_rows: HashMap<usize, usize> = self
+        let (level, selected) = (self.constellation.level(), self.constellation.selected());
+        let card_rows: HashMap<usize, CardRows> = self
             .constellation
             .constellation()
             .map(|constellation| {
@@ -1287,14 +1288,17 @@ impl Render for ReviewView {
                     .nodes()
                     .iter()
                     .enumerate()
-                    .map(|(unit, node)| (unit, self.card_notes(node).len()))
-                    .filter(|(_, rows)| *rows > 0)
+                    .filter(|(unit, _)| constellation.detailed(*unit, level, selected))
+                    .filter_map(|(unit, node)| {
+                        let lines = self.model.hunk_lines(&node.path, node.lines)?.len();
+                        Some((unit, CardRows { lines, notes: self.card_notes(node).len() }))
+                    })
                     .collect::<Vec<_>>()
             })
             .into_iter()
             .flatten()
             .collect();
-        self.constellation.set_note_rows(note_rows);
+        self.constellation.set_card_rows(card_rows);
         let canvas = (self.mode == ReviewMode::Constellation).then(|| {
             node_canvas(
                 &NodeCanvas {

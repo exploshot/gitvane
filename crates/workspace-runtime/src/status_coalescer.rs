@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures_util::FutureExt;
@@ -13,51 +14,112 @@ const COALESCER_POISONED: &str = "status coalescer lock poisoned";
 const STATUS_TASK_FAILED: &str = "status read task failed";
 
 type Flight = Shared<BoxFuture<'static, Result<RepositoryStatus>>>;
-type Flights = Arc<Mutex<HashMap<PathBuf, Flight>>>;
+
+struct FollowUp {
+    id: u64,
+    flight: Flight,
+}
+
+struct Entry {
+    id: u64,
+    current: Flight,
+    next: Option<FollowUp>,
+}
+
+#[derive(Default)]
+struct Inner {
+    entries: Mutex<HashMap<PathBuf, Entry>>,
+    ids: AtomicU64,
+}
+
+impl Inner {
+    fn locked(&self) -> Result<MutexGuard<'_, HashMap<PathBuf, Entry>>> {
+        self.entries.lock().map_err(|_| Error::Git {
+            operation: COALESCER_OPERATION,
+            detail: COALESCER_POISONED.to_owned(),
+        })
+    }
+
+    fn next_id(&self) -> u64 {
+        self.ids.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn finish(&self, path: &Path, id: u64) -> Result<()> {
+        let mut entries = self.locked()?;
+        let Some(entry) = entries.get_mut(path) else {
+            return Ok(());
+        };
+        if entry.id != id {
+            return Ok(());
+        }
+        match entry.next.take() {
+            Some(follow_up) => {
+                entry.id = follow_up.id;
+                entry.current = follow_up.flight;
+            }
+            None => {
+                entries.remove(path);
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 pub struct StatusCoalescer {
-    flights: Flights,
+    inner: Arc<Inner>,
 }
 
-fn locked(
-    flights: &Mutex<HashMap<PathBuf, Flight>>,
-) -> Result<MutexGuard<'_, HashMap<PathBuf, Flight>>> {
-    flights.lock().map_err(|_| Error::Git {
-        operation: COALESCER_OPERATION,
-        detail: COALESCER_POISONED.to_owned(),
-    })
+fn launch<Read, Reading>(
+    inner: &Arc<Inner>,
+    path: PathBuf,
+    id: u64,
+    after: Option<Flight>,
+    read: Read,
+) -> Flight
+where
+    Read: FnOnce() -> Reading + Send + 'static,
+    Reading: Future<Output = Result<RepositoryStatus>> + Send + 'static,
+{
+    let inner = Arc::clone(inner);
+    let task = tokio::spawn(async move {
+        if let Some(previous) = after {
+            previous.await.ok();
+        }
+        let result = read().await;
+        inner.finish(&path, id)?;
+        result
+    });
+    async move {
+        task.await
+            .map_err(|error| Error::Ipc { detail: format!("{STATUS_TASK_FAILED}: {error}") })?
+    }
+    .boxed()
+    .shared()
 }
 
 impl StatusCoalescer {
     pub async fn join<Read, Reading>(&self, path: PathBuf, read: Read) -> Result<RepositoryStatus>
     where
-        Read: FnOnce() -> Reading,
+        Read: FnOnce() -> Reading + Send + 'static,
         Reading: Future<Output = Result<RepositoryStatus>> + Send + 'static,
     {
         let flight = {
-            let mut flights = locked(&self.flights)?;
-            match flights.get(&path) {
-                Some(flight) => flight.clone(),
-                None => {
-                    let released = Arc::clone(&self.flights);
-                    let key = path.clone();
-                    let reading = read();
-                    let task = tokio::spawn(async move {
-                        let result = reading.await;
-                        if let Ok(mut flights) = locked(&released) {
-                            flights.remove(&key);
-                        }
-                        result
-                    });
-                    let flight = async move {
-                        task.await.map_err(|error| Error::Ipc {
-                            detail: format!("{STATUS_TASK_FAILED}: {error}"),
-                        })?
+            let mut entries = self.inner.locked()?;
+            let id = self.inner.next_id();
+            match entries.get_mut(&path) {
+                Some(entry) => match &entry.next {
+                    Some(follow_up) => follow_up.flight.clone(),
+                    None => {
+                        let flight =
+                            launch(&self.inner, path, id, Some(entry.current.clone()), read);
+                        entry.next = Some(FollowUp { id, flight: flight.clone() });
+                        flight
                     }
-                    .boxed()
-                    .shared();
-                    flights.insert(path, flight.clone());
+                },
+                None => {
+                    let flight = launch(&self.inner, path.clone(), id, None, read);
+                    entries.insert(path, Entry { id, current: flight.clone(), next: None });
                     flight
                 }
             }
@@ -66,7 +128,7 @@ impl StatusCoalescer {
     }
 
     pub fn forget(&self) -> Result<()> {
-        locked(&self.flights)?.clear();
+        self.inner.locked()?.clear();
         Ok(())
     }
 }

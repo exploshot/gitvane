@@ -639,7 +639,6 @@ fn resolve_run_services(
     Ok(Arc::clone(cell.get_or_init(|| built)))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryPreview {
     Ready(GraphPage),
     Unavailable,

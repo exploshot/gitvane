@@ -74,22 +74,29 @@ impl TrackingIndex {
         let names = repo.remotes().map_err(|err| git_err("branches_remotes", err))?;
         let mut remotes = Vec::new();
         for name in names.iter() {
-            let name = name.ok_or_else(|| Error::Git {
+            let invalid = || Error::Git {
                 operation: "branches_remotes",
                 detail: "remote name is not valid UTF-8".to_owned(),
-            })?;
+            };
+            let name = name.map_err(|_| invalid())?.ok_or_else(invalid)?;
             let remote =
                 repo.find_remote(name).map_err(|err| git_err("branches_find_remote", err))?;
             let fetch = remote
                 .refspecs()
                 .filter(|spec| spec.direction() == Direction::Fetch)
-                .filter_map(|spec| {
-                    Some(FetchMapping {
-                        source: spec.src()?.to_owned(),
-                        destination: spec.dst()?.to_owned(),
+                .map(|spec| {
+                    Ok(FetchMapping {
+                        source: spec
+                            .src()
+                            .map_err(|err| git_err("branches_refspec", err))?
+                            .to_owned(),
+                        destination: spec
+                            .dst()
+                            .map_err(|err| git_err("branches_refspec", err))?
+                            .to_owned(),
                     })
                 })
-                .collect();
+                .collect::<Result<Vec<_>, Error>>()?;
             remotes.push(RemoteMappings { name: name.to_owned(), fetch });
         }
         Ok(Self { config, remotes })

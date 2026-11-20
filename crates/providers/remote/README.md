@@ -45,8 +45,10 @@ connection acceptance.
 `discover_ssh_host` selects a supported Linux or macOS utility and architecture profile after
 deployment consent, using strict SSH host-key policy. `discover_ssh_host_for_consent` performs
 read-only discovery before consent so the approval request can name the exact runtime path.
-`stage_daemon` uploads an immutable verified artifact snapshot into an exclusive
-private directory, checks its remote length and checksum, and runs its probe before handoff.
+Discovery also checks `~/.gitvane/bin/<sha256>` for each artifact of the host target and reports
+an installed copy whose owner, mode, length and checksum match. `stage_daemon` reuses that copy
+without upload or probe; otherwise it uploads an immutable verified artifact snapshot into an
+exclusive private directory, checks its remote length and checksum, and runs its probe before handoff.
 Capabilities remain bound to their SSH destination. The staged owner checks recorded identities
 before cleanup and preserves replaced or unknown files. This stage creates no runtime token and
 does not start the daemon; preparation and desktop connection coordination remain separate work.

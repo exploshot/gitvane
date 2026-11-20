@@ -1,4 +1,3 @@
-digest_hex_bytes=64
 nonce_hex_bytes=32
 private_file_mode=384
 private_executable_mode=448
@@ -21,13 +20,7 @@ destination_matches() {
         sidecars/cloud-hypervisor|sidecars/virtiofsd) [ "$mode" -eq "$private_executable_mode" ] || return 1 ;;
         *) [ "$mode" -eq "$private_file_mode" ] || return 1 ;;
     esac
-    size=$(wc -c < "$destination")
-    [ "$size" -eq "$resource_length" ] || return 1
-    case "$os" in
-        linux) found=$(sha256sum < "$destination") ;;
-        macos) found=$(shasum -a 256 < "$destination") ;;
-    esac
-    [ "$found" = "$resource_digest  -" ] || return 1
+    file_matches "$destination" "$resource_length" "$resource_digest"
 }
 probe_directories() {
     for directory in $probe_chain; do
@@ -37,17 +30,14 @@ probe_directories() {
 }
 [ "$#" = 9 ] || fail
 [ "$1" = "$arch" ] && [ "$2" = "$uid" ] && [ "$3" = "$home" ] && [ "$4" = "$runtime" ] || fail
-[ "${#5}" = "$digest_hex_bytes" ] || fail
-case "$5" in *[!0-9a-f]*|'') fail ;; esac
+require_hex "$5" "$digest_hex_bytes"
 case "$6" in
     guest-image/kernel|guest-image/rootfs.squashfs|guest-image/manifest.json|sidecars/cloud-hypervisor|sidecars/virtiofsd|sidecars/manifest.json) ;;
     *) fail ;;
 esac
 case "$7" in ''|*[!0-9]*) fail ;; esac
-[ "${#8}" = "$digest_hex_bytes" ] || fail
-case "$8" in *[!0-9a-f]*|'') fail ;; esac
-[ "${#9}" = "$nonce_hex_bytes" ] || fail
-case "$9" in *[!0-9a-f]*|'') fail ;; esac
+require_hex "$8" "$digest_hex_bytes"
+require_hex "$9" "$nonce_hex_bytes"
 resource_name=$6
 resource_length=$7
 resource_digest=$8
@@ -69,10 +59,7 @@ if [ "$kind" = sidecars ] && [ "$os" = linux ] && { [ -e "$system_sidecar_root" 
     [ -f "$destination" ] && [ -r "$destination" ] && [ ! -L "$destination" ] || resource_directory_refusal "$resource_name"
     (metadata "$destination"; [ "$owner" = "$root_uid" ] && [ "$links" = "$single_link" ] && [ "$((mode & non_root_write_mode))" -eq 0 ]) || resource_directory_refusal "$resource_name"
     case "$resource_name" in sidecars/cloud-hypervisor|sidecars/virtiofsd) [ -x "$destination" ] || resource_directory_refusal "$resource_name" ;; esac
-    size=$(wc -c < "$destination")
-    [ "$size" -eq "$resource_length" ] || fail
-    checksum=$(sha256sum < "$destination")
-    [ "$checksum" = "$resource_digest  -" ] || fail
+    file_matches "$destination" "$resource_length" "$resource_digest" || fail
     report installed
     exit 0
 fi
@@ -110,13 +97,7 @@ temporary="$parent/.resource-$9"
 (set -C; : > "$temporary") || fail
 trap 'rm -f -- "$temporary"' EXIT
 cat > "$temporary" || fail
-size=$(wc -c < "$temporary")
-[ "$size" -eq "$resource_length" ] || fail
-case "$os" in
-    linux) checksum=$(sha256sum < "$temporary") ;;
-    macos) checksum=$(shasum -a 256 < "$temporary") ;;
-esac
-[ "$checksum" = "$resource_digest  -" ] || fail
+file_matches "$temporary" "$resource_length" "$resource_digest" || fail
 case "$resource_name" in sidecars/cloud-hypervisor|sidecars/virtiofsd) chmod 700 -- "$temporary" || fail ;; esac
 if [ -e "$destination" ] || [ -L "$destination" ]; then
     destination_matches || fail

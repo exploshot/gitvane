@@ -445,10 +445,7 @@ async fn available_guest_bundle_reaches_authenticated_catalog_without_upload() {
     let resource_dir = resources::resource_fixture(fixture.root.path());
     let config = daemon_only_config(&fixture, ResourceBundleStatus::Available);
     let target = config.artifacts[0].manifest().target();
-    assert_eq!(
-        VerifiedResourceBundle::status(&resource_dir, target),
-        ResourceBundleStatus::Available
-    );
+    assert!(VerifiedResourceBundle::inspect(&resource_dir, target).is_ok());
     let owned = connect_owned_remote_with_resources::<Operation, u32>(
         config,
         fixture.config.intent.clone(),
@@ -475,7 +472,10 @@ async fn missing_guest_bundle_connects_and_authenticates_daemon_only() {
     fs::create_dir(&resources).unwrap();
     let config = daemon_only_config(&fixture, ResourceBundleStatus::Missing);
     let target = config.artifacts[0].manifest().target();
-    assert_eq!(VerifiedResourceBundle::status(&resources, target), ResourceBundleStatus::Missing);
+    assert_eq!(
+        VerifiedResourceBundle::inspect(&resources, target).err(),
+        Some(ResourceBundleStatus::Missing)
+    );
     let owned = connect_owned_remote_with_resources::<Operation, u32>(
         config,
         fixture.config.intent.clone(),
@@ -504,12 +504,12 @@ async fn tampered_guest_bundle_connects_and_authenticates_daemon_only() {
     std::os::unix::fs::symlink(fixture.root.path().join("absent-resources"), &dangling_resources)
         .unwrap();
     assert_eq!(
-        VerifiedResourceBundle::status(&dangling_resources, target),
-        ResourceBundleStatus::FailedVerification
+        VerifiedResourceBundle::inspect(&dangling_resources, target).err(),
+        Some(ResourceBundleStatus::FailedVerification)
     );
     assert_eq!(
-        VerifiedResourceBundle::status(&resources, target),
-        ResourceBundleStatus::FailedVerification
+        VerifiedResourceBundle::inspect(&resources, target).err(),
+        Some(ResourceBundleStatus::FailedVerification)
     );
     let owned = connect_owned_remote_with_resources::<Operation, u32>(
         config,

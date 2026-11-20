@@ -23,6 +23,20 @@ metadata() {
     identity="$3:$4"
     links=$5
 }
+digest_hex_bytes=64
+require_hex() {
+    [ "${#1}" = "$2" ] || fail
+    case "$1" in *[!0-9a-f]*) fail ;; esac
+}
+file_matches() {
+    size=$(wc -c < "$1") || return 1
+    [ "$size" -eq "$2" ] || return 1
+    case "$os" in
+        linux) found=$(sha256sum < "$1") || return 1 ;;
+        macos) found=$(shasum -a 256 < "$1") || return 1 ;;
+    esac
+    [ "$found" = "$3  -" ]
+}
 private_directory() {
     [ -d "$1" ] || fail
     metadata "$1"

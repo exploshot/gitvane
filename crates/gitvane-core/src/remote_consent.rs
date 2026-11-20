@@ -204,13 +204,12 @@ impl DeploymentConsentService {
             let directory = directory.clone();
             let target = host.target();
             tokio::task::spawn_blocking(move || {
-                let status = VerifiedResourceBundle::status(&directory, target);
-                if !include_resources || status != ResourceBundleStatus::Available {
-                    return (status, None);
-                }
-                match VerifiedResourceBundle::open(&directory, target) {
-                    Ok(bundle) => (status, Some(bundle.consent_resources())),
-                    Err(_) => (ResourceBundleStatus::FailedVerification, None),
+                match VerifiedResourceBundle::inspect(&directory, target) {
+                    Ok(bundle) => (
+                        ResourceBundleStatus::Available,
+                        include_resources.then(|| bundle.consent_resources()),
+                    ),
+                    Err(status) => (status, None),
                 }
             })
             .await

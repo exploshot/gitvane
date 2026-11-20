@@ -32,13 +32,7 @@ metadata "$candidate/gitvane-daemon"
 created_file=$identity
 printf '%s\n' "$created_file"
 cat > "$candidate/gitvane-daemon" || fail
-size=$(wc -c < "$candidate/gitvane-daemon")
-[ "$size" -eq "$6" ] || fail
-case "$os" in
-    linux) checksum=$(sha256sum < "$candidate/gitvane-daemon") ;;
-    macos) checksum=$(shasum -a 256 < "$candidate/gitvane-daemon") ;;
-esac
-[ "$checksum" = "$7  -" ] || fail
+file_matches "$candidate/gitvane-daemon" "$6" "$7" || fail
 chmod 700 -- "$candidate/gitvane-daemon" || fail
 "$candidate/gitvane-daemon" --probe || fail
 trap - EXIT HUP INT TERM

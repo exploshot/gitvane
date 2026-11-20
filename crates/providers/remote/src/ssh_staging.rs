@@ -411,7 +411,12 @@ pub async fn discover_ssh_host_for_consent(
         .iter()
         .flat_map(|artifact| {
             let manifest = artifact.manifest();
-            [manifest.sha256().to_owned(), manifest.byte_length().to_string()]
+            let target = manifest.target();
+            [
+                format!("{}:{}", target.os(), target.arch()),
+                manifest.sha256().to_owned(),
+                manifest.byte_length().to_string(),
+            ]
         })
         .collect();
     discover_with_trust(trust, installed).await
@@ -667,9 +672,7 @@ fn valid_identity(identity: &str) -> bool {
     let parts: Vec<_> = identity.split(':').collect();
     parts.len() == 2
         && parts.iter().all(|part| {
-            !part.is_empty()
-                && part.bytes().all(|byte| byte.is_ascii_digit())
-                && part.parse::<u64>().is_ok()
+            part.bytes().all(|byte| byte.is_ascii_digit()) && part.parse::<u64>().is_ok()
         })
 }
 pub fn decode_stage(bytes: &[u8]) -> Result<(String, String, Result<DaemonProbeIdentity>)> {

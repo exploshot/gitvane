@@ -121,8 +121,8 @@ fn self_consistent_unpinned_guest_bundle_is_not_available() {
     let resources = resource_fixture(root.path());
     providers_remote::clear_resource_bundle_test_pin(&resources).unwrap();
     assert_eq!(
-        VerifiedResourceBundle::status(&resources, resource_target()),
-        shared_types::remote_consent::ResourceBundleStatus::FailedVerification
+        VerifiedResourceBundle::inspect(&resources, resource_target()).err(),
+        Some(shared_types::remote_consent::ResourceBundleStatus::FailedVerification)
     );
     assert!(matches!(
         VerifiedResourceBundle::open(&resources, resource_target()),
@@ -270,10 +270,7 @@ async fn daemon_only_grant_refuses_guest_resource_upload() {
     let owner =
         prepare_and_launch(fixture.staged().await, fixture.config.intent.clone()).await.unwrap();
     // see NGG-1817
-    assert_eq!(
-        VerifiedResourceBundle::status(&resources, resource_target()),
-        shared_types::remote_consent::ResourceBundleStatus::Available
-    );
+    assert!(VerifiedResourceBundle::inspect(&resources, resource_target()).is_ok());
     fixture.marker("serving").await;
     let capabilities = discover_ssh_host(&fixture.config, &token).await.unwrap();
     let commands_path = fixture.root.path().join("commands");

@@ -2,13 +2,10 @@
 [ "$1" = "$arch" ] && [ "$2" = "$uid" ] && [ "$3" = "$home" ] && [ "$4" = "$runtime" ] || fail
 candidate=$5
 safe_path "$candidate"
-digest_hex_bytes=64
 case "$candidate" in
     "$home"/.gitvane-stage-*) ;;
     "$home"/.gitvane/bin/*)
-        digest=${candidate#"$home"/.gitvane/bin/}
-        [ "${#digest}" = "$digest_hex_bytes" ] || fail
-        case "$digest" in *[!0-9a-f]*) fail ;; esac
+        require_hex "${candidate#"$home"/.gitvane/bin/}" "$digest_hex_bytes"
         private_directory "$home/.gitvane"
         private_directory "$home/.gitvane/bin"
         ;;

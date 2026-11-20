@@ -773,11 +773,8 @@ async fn staged_connector_without_a_grant_refuses_before_staging() {
     let calls = fs::read_to_string(root.join(SSH_CALLS)).unwrap();
     let invocations: Vec<&str> = calls.lines().collect();
     assert!(!invocations.is_empty());
-    let digest = fixture.first_artifact.manifest().sha256();
-    let staged: Vec<&&str> = invocations
-        .iter()
-        .filter(|line| line.contains(STAGING_MARKER) || line.contains(digest))
-        .collect();
+    let staged: Vec<&&str> =
+        invocations.iter().filter(|line| line.contains(STAGING_MARKER)).collect();
     assert!(staged.is_empty(), "staging ran before consent: {staged:?}");
 }
 

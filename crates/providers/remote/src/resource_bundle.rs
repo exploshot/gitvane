@@ -47,13 +47,6 @@ pub struct VerifiedResourceBundle {
 }
 
 impl VerifiedResourceBundle {
-    pub fn status(path: &Path, target: DaemonArtifactTarget) -> ResourceBundleStatus {
-        match Self::inspect(path, target) {
-            Ok(_) => ResourceBundleStatus::Available,
-            Err(status) => status,
-        }
-    }
-
     pub fn inspect(
         path: &Path,
         target: DaemonArtifactTarget,

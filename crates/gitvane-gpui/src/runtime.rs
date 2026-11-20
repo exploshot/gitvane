@@ -2161,15 +2161,22 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         paths: Vec<String>,
-    ) -> Result<(JobId, RuntimeFuture<Vec<WorktreeStateRead>>)> {
+    ) -> (Option<JobId>, RuntimeFuture<Vec<WorktreeStateRead>>) {
         let operation = ReadOperation::WorktreeStates { paths };
-        let job = named_job_for_request(operation.command_name(), &path, &operation)?;
         let session = Arc::clone(&self.session);
-        let reading = job.clone();
-        let read = run_on(&self.handle, async move {
-            session.read_as(path, operation, Some(reading)).await?.into_get_worktree_states()
-        });
-        Ok((job, read))
+        match named_job_for_request(operation.command_name(), &path, &operation) {
+            Ok(job) => {
+                let reading = job.clone();
+                let read = run_on(&self.handle, async move {
+                    session
+                        .read_as(path, operation, Some(reading))
+                        .await?
+                        .into_get_worktree_states()
+                });
+                (Some(job), read)
+            }
+            Err(error) => (None, Box::pin(async move { Err(error) })),
+        }
     }
 
     pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {

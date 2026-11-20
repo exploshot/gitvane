@@ -4634,7 +4634,7 @@ pub fn get_worktree_states(
     get_worktree_states_with_hook(repo_path, paths, |_| Ok(()))
 }
 
-fn get_worktree_states_with_hook(
+pub fn get_worktree_states_with_hook(
     repo_path: &str,
     paths: &[String],
     before_status: impl Fn(&Path) -> Result<(), Error>,
@@ -4680,6 +4680,7 @@ fn get_worktree_states_with_hook(
                     }
                 }
             }
+            before_status(Path::new(&resolved))?;
             let result = match records.get(&resolved) {
                 Some(record) => {
                     let status = if record.prunable || record.unavailable_reason.is_some() {
@@ -4695,10 +4696,7 @@ fn get_worktree_states_with_hook(
                                     with_admitted_worktree(
                                         Path::new(&resolved),
                                         STATE_OPERATION,
-                                        || {
-                                            before_status(Path::new(&resolved))?;
-                                            get_repository_status(&resolved)
-                                        },
+                                        || get_repository_status(&resolved),
                                     )
                                 }
                             },
@@ -4720,6 +4718,7 @@ fn get_worktree_states_with_hook(
                     error: None,
                     unavailable_reason: None,
                 }),
+                Err(error @ Error::RepositoryMetadataChanged { .. }) => Err(error),
                 Err(error) => Ok(WorktreeStateRead {
                     path: resolved.clone(),
                     state: None,

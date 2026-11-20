@@ -68,15 +68,14 @@ use crate::model::{
     RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
     RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, RetryTicket, ReviewTarget, RowView, RunDraft, SectionStates,
-    SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, TrackerIndex, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
-    WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, remote_host_label,
-    reorder_block, row_scroll_offset_px, short_oid, sidebar_sections, stash_label,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    RepositorySurfaces, ReviewTarget, RowView, RunDraft, SectionStates, SelectionChecks,
+    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
+    SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, TrackerIndex, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
+    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, unavailable_line,
+    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DropdownAlign, GapAction,
@@ -262,7 +261,7 @@ pub struct RepositoryView {
     inspected_working: WorkingTreeModel,
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
-    worktree_loads: BTreeMap<u64, (Task<()>, JobId)>,
+    worktree_loads: BTreeMap<u64, (Task<()>, Option<JobId>)>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
     noticed: NoticedComposer,
@@ -2045,11 +2044,14 @@ impl RepositoryView {
 
     fn cancel_worktree_loads(&mut self, cx: &mut Context<Self>) {
         for (id, (_, job)) in std::mem::take(&mut self.worktree_loads) {
-            let cancelling = self.runtime.cancel_job(job);
+            let cancelling = job.map(|job| self.runtime.cancel_job(job));
             let jobs = self.jobs.clone();
             let messages = self.messages.clone();
             cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let cancelled = cancelling.await;
+                let cancelled = match cancelling {
+                    Some(cancelling) => cancelling.await.map(drop),
+                    None => Ok(()),
+                };
                 settle(&jobs, &messages, id, JobOutcome::Cancelled, cx);
                 if let Err(error) = cancelled {
                     let detail = Some(error.to_string());
@@ -2058,8 +2060,7 @@ impl RepositoryView {
             })
             .detach();
         }
-        let mut departed =
-            std::mem::take(&mut self.worktree_health).targets.into_iter().collect::<Vec<_>>();
+        let mut departed = self.worktree_health.reset();
         departed.push(self.path.display().to_string());
         self.dismiss_worktree_messages(&departed, cx);
     }
@@ -2082,17 +2083,7 @@ impl RepositoryView {
     fn read_worktree_states(&mut self, paths: &[String], cx: &mut Context<Self>) {
         for batch in paths.chunks(git_engine::MAX_WORKTREE_STATE_PATHS) {
             let batch = batch.to_vec();
-            let (job, loading) =
-                match self.runtime.worktree_states(self.path.clone(), batch.clone()) {
-                    Ok(started) => started,
-                    Err(error) => {
-                        batch.iter().for_each(|path| self.worktree_health.finish_read(path));
-                        self.messages.update(cx, |messages, cx| {
-                            messages.push_error(copy::WORKTREE_STATUS_FAILED, &error, cx)
-                        });
-                        continue;
-                    }
-                };
+            let (job, loading) = self.runtime.worktree_states(self.path.clone(), batch.clone());
             let jobs = self.jobs.clone();
             let messages = self.messages.clone();
             let id = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_WORKTREE_STATUS, cx));
@@ -2118,9 +2109,7 @@ impl RepositoryView {
     ) {
         batch.iter().for_each(|path| self.worktree_health.finish_read(path));
         let Some((task, _)) = self.worktree_loads.remove(&id) else {
-            let error = Error::Validation { reason: copy::JOB_UNTRACKED.to_owned() };
-            self.messages
-                .update(cx, |messages, cx| messages.push_error(copy::JOB_UNTRACKED, &error, cx));
+            self.messages.update(cx, |messages, cx| messages.push(copy::JOB_UNTRACKED, None, cx));
             return;
         };
         task.detach();
@@ -2190,15 +2179,7 @@ impl RepositoryView {
         if paths.is_empty() {
             return;
         }
-        let tickets = paths
-            .into_iter()
-            .map(|path| {
-                let ticket = self.worktree_health.failed(path.clone());
-                (path, ticket)
-            })
-            .collect::<Vec<_>>();
-        let delay =
-            tickets.iter().map(|(_, ticket)| ticket.delay).fold(Duration::ZERO, Duration::max);
+        let (delay, tickets) = self.worktree_health.failed_all(paths);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(delay).await;
             if let Some(view) = this.upgrade() {
@@ -2208,11 +2189,11 @@ impl RepositoryView {
         .detach();
     }
 
-    fn retry_worktrees_due(&mut self, tickets: Vec<(String, RetryTicket)>, cx: &mut Context<Self>) {
+    fn retry_worktrees_due(&mut self, tickets: Vec<(String, u64)>, cx: &mut Context<Self>) {
         let due = tickets
             .into_iter()
-            .filter(|(path, ticket)| {
-                self.worktree_health.retry_due(path, ticket.token)
+            .filter(|(path, token)| {
+                self.worktree_health.retry_due(path, *token)
                     && self.worktree_health.begin_read(path)
             })
             .map(|(path, _)| path)

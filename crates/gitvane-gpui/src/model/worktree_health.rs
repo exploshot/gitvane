@@ -82,7 +82,7 @@ pub struct RetryTicket {
 pub struct WorktreeHealth {
     failing: BTreeMap<String, Failing>,
     reading: BTreeSet<String>,
-    pub targets: BTreeSet<String>,
+    targets: BTreeSet<String>,
     issued: u64,
 }
 
@@ -106,6 +106,23 @@ impl WorktreeHealth {
         failing.attempts = failing.attempts.saturating_add(1);
         failing.token = token;
         RetryTicket { delay: retry_delay(failing.attempts), token }
+    }
+
+    pub fn failed_all(&mut self, paths: Vec<String>) -> (Duration, Vec<(String, u64)>) {
+        let mut delay = Duration::ZERO;
+        let mut tokens = Vec::with_capacity(paths.len());
+        for path in paths {
+            let ticket = self.failed(path.clone());
+            delay = delay.max(ticket.delay);
+            tokens.push((path, ticket.token));
+        }
+        (delay, tokens)
+    }
+
+    pub fn reset(&mut self) -> Vec<String> {
+        self.failing.clear();
+        self.reading.clear();
+        std::mem::take(&mut self.targets).into_iter().collect()
     }
 
     pub fn retry_due(&self, path: &str, token: u64) -> bool {

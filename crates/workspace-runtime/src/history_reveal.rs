@@ -9,7 +9,7 @@ use crate::reads::{ReadOperation, ReadResult};
 pub const REVEAL_WINDOW_ROWS: u32 = 240;
 pub const REVEAL_LEAD_ROWS: u64 = 80;
 pub const INDEX_POLL_INTERVAL: Duration = Duration::from_millis(100);
-pub const INDEX_PROGRESS_POLL_INTERVAL: Duration = Duration::from_millis(10);
+pub const INDEX_PROGRESS_POLL_INTERVAL: Duration = Duration::from_millis(2);
 pub const INDEX_RETRY_LIMIT: u32 = 100;
 pub const INDEX_REOPEN_LIMIT: u32 = 3;
 pub const INDEX_SETTLE_DEADLINE: Duration = Duration::from_secs(120);

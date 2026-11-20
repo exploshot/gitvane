@@ -23,6 +23,7 @@ const STARTUP_TARGET: &str = "gitvane::startup";
 const WORKER_STARTED_EVENT: &str = "history_worker_started";
 const FIRST_BATCH_EVENT: &str = "history_first_batch_emitted";
 const FIRST_BATCH_STEPS_EVENT: &str = "history_first_batch_steps";
+const STREAM_STARTING_EVENT: &str = "history_stream_starting";
 const POPULATION_READY_EVENT: &str = "history_population_ready";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 const MAX_INDEXERS: usize = 1;
@@ -1052,6 +1053,7 @@ fn index_snapshot(
             .insert(worker_key);
         return Ok(());
     }
+    trace_history(STREAM_STARTING_EVENT, spawned, None);
     let resumed = initialized.indexed_count;
     let cached_nodes = store::get_repository_indexed_commit_nodes(&db, &worker_key)?;
     let initial_activity_coverage = activity_coverage;

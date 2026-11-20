@@ -138,6 +138,7 @@ mod review_drafts;
 mod review_hotspots;
 
 const DIVERGENCE_RETRY_LIMIT: u32 = 1;
+const HISTORY_WARM_FAILED: &str = "history index warm-up failed";
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
@@ -1540,6 +1541,19 @@ impl RepositoryRuntime {
         session.invalidate_reads();
         run_on(&self.handle, async move {
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
+            let warming = Arc::clone(&session);
+            let warming_path = path.clone();
+            tokio::spawn(async move {
+                let started = warming
+                    .load(
+                        warming_path,
+                        ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+                    )
+                    .await;
+                if let Err(error) = started {
+                    tracing::debug!(%error, "{HISTORY_WARM_FAILED}");
+                }
+            });
             let branches = read_retried(
                 &session,
                 &path,

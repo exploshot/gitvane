@@ -24,6 +24,7 @@ const MAX_REF_CAPTURE_ATTEMPTS: usize = 4;
 const FIRST_WINDOW_ROWS: usize = 600;
 const REPLACE_REFS_GLOB: &str = "refs/replace/*";
 const STARTUP_TARGET: &str = "gitvane::startup";
+const STREAM_OPENED_EVENT: &str = "history_stream_opened";
 const PREFIX_BUILT_EVENT: &str = "history_prefix_built";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 
@@ -447,6 +448,7 @@ where
         return Err(invalid(INVALID_BATCH));
     }
     let cached_nodes = cached_nodes.filter(|nodes| !nodes.is_empty());
+    let opening = std::time::Instant::now();
     checkpoint()?;
     let repository = open_captured_repository(snapshot.repository_id(), OPERATION)?;
     let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;
@@ -463,6 +465,12 @@ where
         .map(|tip| Oid::from_str(tip.target_oid()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(OPERATION, error))?;
+    tracing::event!(
+        target: STARTUP_TARGET,
+        tracing::Level::INFO,
+        event = STREAM_OPENED_EVENT,
+        elapsed_ms = opening.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+    );
     let prefix = match cached_nodes {
         Some(_) => Vec::new(),
         None => first_window(&repository, &pending, !shallow.is_empty(), &mut checkpoint)?,

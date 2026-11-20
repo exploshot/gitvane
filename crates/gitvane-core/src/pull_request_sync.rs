@@ -469,9 +469,35 @@ async fn run_sync_attempt<S: PullRequestPageSource>(
             }
         }
 
-        let open_pass_switch = match open_pass_checkpoint {
-            Some(checkpoint) if is_unchanged_history(store, scope, &observations).await? => {
-                Some(checkpoint)
+        let open_pass_switch = match (open_pass_checkpoint, page.next.as_ref()) {
+            (Some(checkpoint), Some(_)) => {
+                match is_unchanged_history(store, scope, &observations).await {
+                    Ok(true) => Some(checkpoint),
+                    Ok(false) => None,
+                    Err(err) => {
+                        let failure = classify_error_to_sync_failure(&err);
+                        let failed_at = clock_or_fail_refresh(
+                            store,
+                            scope,
+                            generation,
+                            expected_revision,
+                            last_valid_timestamp,
+                            clock,
+                        )
+                        .await?;
+                        let error = fail_refresh_or_compose(
+                            store,
+                            scope.clone(),
+                            generation,
+                            expected_revision,
+                            failure,
+                            failed_at,
+                            err,
+                        )
+                        .await;
+                        return Err(error);
+                    }
+                }
             }
             _ => None,
         };

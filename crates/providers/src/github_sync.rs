@@ -83,11 +83,14 @@ impl GithubAdapter {
         cursor.verify(self.scope(), repository.remote_id())?;
         let (owner, name) = repository.locator().require_flat()?;
         let prefix = crate::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX;
-        let open_only = cursor.end_cursor().is_some_and(|value| value.starts_with(prefix));
-        let remote_cursor = cursor
-            .end_cursor()
-            .map(|value| value.strip_prefix(prefix).unwrap_or(value))
-            .filter(|value| !value.is_empty());
+        let (open_only, remote_cursor) = match cursor.end_cursor() {
+            Some(value) => match value.strip_prefix(prefix) {
+                Some(rest) => (true, Some(rest)),
+                None => (false, Some(value)),
+            },
+            None => (false, None),
+        };
+        let remote_cursor = remote_cursor.filter(|value| !value.is_empty());
         let request = GitHubSyncRequest::new(owner, name, remote_cursor)?.open_only(open_only);
         let response = self.client().execute_github_sync(&request).await?;
         let (items, skipped, next) =

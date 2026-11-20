@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -10,7 +11,8 @@ use gpui::{
 use workspace_runtime::workdir_files::WorkdirFileAction;
 
 use shared_errors::Error;
-use shared_types::{DeleteRemoteBranchRequest, DiffTarget};
+use shared_types::{BranchDeleteRequest, DeleteRemoteBranchRequest, DiffTarget};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use super::{DiffSlot, RepositoryEvent, RepositoryState, RepositoryView};
@@ -19,13 +21,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
-use crate::jobs::track;
+use crate::jobs::{JobOutcome, track, track_classified};
 use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
     Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
-    TipCommit, apply_patch_plan, is_browsable, items as context_items, push_warning_lines,
-    short_oid, sidebar_sections,
+    TipCommit, apply_patch_plan, is_browsable, items as context_items, names_folder,
+    push_warning_lines, short_oid, sidebar_sections,
 };
 use crate::organisms::{
     ContextHandler, ContextMenuView, DetailIntent, confirmation_modal, context_menu, reword_modal,
@@ -43,7 +45,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let target = match &self.state {
-            RepositoryState::Ready(data) if data.names_folder(id) => {
+            RepositoryState::Ready(data) if names_folder(id) => {
                 data.folder_target(&sidebar_sections(data, &self.filter), id)
             }
             RepositoryState::Ready(data) if data.names_registered_only(id) => return,
@@ -310,71 +312,128 @@ impl RepositoryView {
         .detach();
     }
 
+    fn delete_local_branches(
+        &mut self,
+        requests: Vec<BranchDeleteRequest>,
+        cx: &mut Context<Self>,
+    ) {
+        let names = requests.iter().map(|request| request.branch_name.clone()).collect();
+        let operations = requests
+            .into_iter()
+            .map(|request| MutationOperation::DeleteBranch { request })
+            .collect();
+        let deleting = self.runtime.mutate_each(self.path.clone(), operations);
+        self.delete_each(
+            copy::JOB_CONTEXT_DELETE,
+            copy::DELETE_FAILED,
+            names,
+            deleting,
+            |_, _, _| {},
+            cx,
+        );
+    }
+
     fn delete_remote_branches(
         &mut self,
         requests: Vec<DeleteRemoteBranchRequest>,
         cx: &mut Context<Self>,
     ) {
         let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let names = requests
+            .iter()
+            .map(|request| format!("{}/{}", request.remote_name, request.branch_name))
+            .collect();
+        let deleting = async move {
+            let mut settled = Vec::with_capacity(requests.len());
+            for request in requests {
+                let deleted = async {
+                    let settlement = runtime
+                        .transport(
+                            path.clone(),
+                            TransportOperation::DeleteRemoteBranch { request },
+                            None,
+                        )
+                        .await?;
+                    match settlement.result? {
+                        TransportResult::DeleteRemoteBranch(outcome) => Ok(outcome),
+                        _ => Err(Error::Validation {
+                            reason: copy::COMMAND_OUTCOME_INVALID.to_owned(),
+                        }),
+                    }
+                };
+                settled.push(deleted.await);
+            }
+            Ok(settled)
+        };
+        self.delete_each(
+            copy::JOB_DELETING_REMOTE_BRANCH,
+            copy::REMOTE_DELETE_FAILED,
+            names,
+            deleting,
+            |view, outcome, cx| {
+                let severity = if outcome.warnings.is_empty() {
+                    MessageSeverity::Info
+                } else {
+                    MessageSeverity::Warning
+                };
+                let lines = push_warning_lines(&outcome.warnings);
+                view.messages.update(cx, |messages, cx| {
+                    messages.push_lines(
+                        severity,
+                        copy::remote_branch_deleted(&outcome.remote_name, &outcome.branch_name),
+                        &lines,
+                        cx,
+                    )
+                });
+            },
+            cx,
+        );
+    }
+
+    fn delete_each<T: 'static>(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        names: Vec<String>,
+        deleting: impl Future<Output = shared_errors::Result<Vec<shared_errors::Result<T>>>> + 'static,
+        report: impl Fn(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        let path = self.path.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let deleting = async {
-                let mut settled = Vec::with_capacity(requests.len());
-                for request in requests {
-                    let deleted = async {
-                        let settlement = runtime
-                            .transport(
-                                path.clone(),
-                                TransportOperation::DeleteRemoteBranch { request },
-                                None,
-                            )
-                            .await?;
-                        match settlement.result? {
-                            TransportResult::DeleteRemoteBranch(outcome) => Ok(outcome),
-                            _ => Err(Error::Validation {
-                                reason: copy::COMMAND_OUTCOME_INVALID.to_owned(),
-                            }),
-                        }
-                    };
-                    settled.push(deleted.await);
-                }
-                Ok(settled)
-            };
-            let settled =
-                track(&jobs, &messages, copy::JOB_DELETING_REMOTE_BRANCH, deleting, cx).await;
+            let settled = track_classified(
+                &jobs,
+                &messages,
+                job,
+                deleting,
+                |settled| {
+                    if settled.iter().any(|item| item.is_err()) {
+                        JobOutcome::Failed
+                    } else {
+                        JobOutcome::Finished
+                    }
+                },
+                cx,
+            )
+            .await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    let settled = match settled {
-                        Ok(settled) => settled,
-                        Err(error) => vec![Err(error)],
-                    };
-                    for outcome in settled {
-                        match outcome {
-                            Ok(outcome) => {
-                                let severity = if outcome.warnings.is_empty() {
-                                    MessageSeverity::Info
-                                } else {
-                                    MessageSeverity::Warning
-                                };
-                                let lines = push_warning_lines(&outcome.warnings);
-                                view.messages.update(cx, |messages, cx| {
-                                    messages.push_lines(
-                                        severity,
-                                        copy::remote_branch_deleted(
-                                            &outcome.remote_name,
-                                            &outcome.branch_name,
-                                        ),
-                                        &lines,
+                    match settled {
+                        Ok(settled) => {
+                            for (name, outcome) in names.iter().zip(settled) {
+                                match outcome {
+                                    Ok(outcome) => report(view, outcome, cx),
+                                    Err(error) => view.report_operation_error(
+                                        copy::batch_item_failed(failure, name),
+                                        &error,
                                         cx,
-                                    )
-                                });
-                            }
-                            Err(error) => {
-                                view.report_operation_error(copy::REMOTE_DELETE_FAILED, &error, cx)
+                                    ),
+                                }
                             }
                         }
+                        Err(error) => view.report_operation_error(failure, &error, cx),
                     }
                     view.reload(cx);
                 });
@@ -633,6 +692,9 @@ impl RepositoryView {
                 self.spawn_rebase_build(upstream, head, cx)
             }
             ContextEffect::SelectCommit(sha) => self.detail_intent(DetailIntent::Navigate(sha), cx),
+            ContextEffect::DeleteLocalBranches(requests) => {
+                self.delete_local_branches(requests, cx)
+            }
             ContextEffect::DeleteRemoteBranches(requests) => {
                 self.delete_remote_branches(requests, cx)
             }

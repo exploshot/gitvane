@@ -613,6 +613,7 @@ pub enum ContextEffect {
     OpenFile(usize),
     Rebase { upstream: String, head: String },
     SelectCommit(String),
+    DeleteLocalBranches(Vec<BranchDeleteRequest>),
     DeleteRemoteBranches(Vec<DeleteRemoteBranchRequest>),
     SetFolders { keys: Vec<String>, collapsed: bool },
     CompareWithWorkdir(String),
@@ -993,14 +994,16 @@ fn folder_deletion(target: &ContextTarget, command: ContextCommand) -> Option<&F
     }
 }
 
-fn delete_branch(branch: &BranchRef) -> MutationOperation {
-    MutationOperation::DeleteBranch {
-        request: BranchDeleteRequest {
-            branch_name: branch.name.clone(),
-            force: false,
-            expected_tip_oid: Some(branch.target_sha.clone()),
-        },
+fn branch_delete_request(branch: &BranchRef) -> BranchDeleteRequest {
+    BranchDeleteRequest {
+        branch_name: branch.name.clone(),
+        force: false,
+        expected_tip_oid: Some(branch.target_sha.clone()),
     }
+}
+
+fn delete_branch(branch: &BranchRef) -> MutationOperation {
+    MutationOperation::DeleteBranch { request: branch_delete_request(branch) }
 }
 
 fn operation_plan(
@@ -1109,8 +1112,9 @@ fn effect_on_mainline(
         }
         (ContextTarget::Branch(branch, _), C::Delete) => plan(command, delete_branch(branch)),
         (ContextTarget::Folder { deletion: Some(deletion), .. }, C::DeleteFolderBranches) => {
-            operation_plan(command, deletion.branches.iter().map(delete_branch).collect())
-                .map(ContextEffect::Plan)
+            Ok(ContextEffect::DeleteLocalBranches(
+                deletion.branches.iter().map(branch_delete_request).collect(),
+            ))
         }
         (ContextTarget::Folder { deletion: Some(deletion), .. }, C::DeleteFolderRemoteBranches) => {
             Ok(ContextEffect::DeleteRemoteBranches(
@@ -1496,12 +1500,15 @@ fn subject(target: &ContextTarget) -> Option<String> {
         | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
         ContextTarget::Header { .. } => return None,
-        ContextTarget::Folder { prefix, deletion, .. } => copy::folder_subject(
-            prefix,
-            deletion.as_ref().map_or(0, |deletion| deletion.branches.len()),
-            deletion.as_ref().and_then(|deletion| deletion.remote.as_deref()),
-            deletion.as_ref().map_or(0, |deletion| deletion.skipped),
-        ),
+        ContextTarget::Folder { prefix, deletion, .. } => {
+            let deletion = deletion.as_ref()?;
+            copy::folder_subject(
+                prefix,
+                deletion.branches.len(),
+                deletion.remote.as_deref(),
+                deletion.skipped,
+            )
+        }
     })
 }
 

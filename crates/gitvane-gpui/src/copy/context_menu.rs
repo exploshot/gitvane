@@ -6,6 +6,10 @@ pub const JOB_DELETING_REMOTE_BRANCH: &str = "Deleting remote branch";
 pub const REMOTE_DELETE_FAILED: &str = "Could not delete the remote branch";
 pub const CONFIRM_WARNING_DELETE_REMOTE_BRANCH: &str = "The branch is deleted on the remote for everyone; commits only it holds can become unreachable.";
 
+pub fn batch_item_failed(failure: &str, name: &str) -> String {
+    format!("{failure}: {name}")
+}
+
 pub fn remote_branch_deleted(remote: &str, branch: &str) -> String {
     format!("Deleted {branch} on {remote}")
 }

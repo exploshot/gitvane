@@ -7,7 +7,7 @@ use shared_types::{
 };
 
 use super::context_menu::{FolderDeletion, remote_delete_request};
-use super::ref_folders::{SCOPE_SEPARATOR, folder_scope, folder_subtree};
+use super::ref_folders::{folder_scope, folder_subtree};
 use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
 use crate::model::times::relative_short;
@@ -362,10 +362,6 @@ impl RepositoryData {
         self.branches.iter().find(|branch| branch.full_name == full_name)
     }
 
-    pub fn names_folder(&self, id: &str) -> bool {
-        id.contains(SCOPE_SEPARATOR)
-    }
-
     pub fn folder_target(&self, sections: &[RefSection], key: &str) -> Option<ContextTarget> {
         sections.iter().find_map(|section| {
             section.groups.iter().find_map(|group| {
@@ -388,7 +384,7 @@ impl RepositoryData {
         heading: Option<&str>,
         rows: &[RefRowView],
     ) -> Option<FolderDeletion> {
-        let (remote, branches): (Option<String>, Vec<BranchRef>) = match kind {
+        let (remote, branches, skipped): (Option<String>, Vec<BranchRef>, usize) = match kind {
             RefSectionKind::Branches => {
                 let deletable = self.deletable_branches();
                 let listed = rows.iter().filter_map(|row| self.branch_by_row_id(&row.id));
@@ -397,18 +393,19 @@ impl RepositoryData {
                         deletable.iter().any(|kept| kept.full_name == branch.full_name)
                     })
                     .cloned()
-                    .collect();
-                (None, branches)
+                    .collect::<Vec<_>>();
+                let skipped = rows.len() - branches.len();
+                (None, branches, skipped)
             }
             RefSectionKind::Remotes => {
                 let listed = rows.iter().filter_map(|row| self.branch_by_row_id(&row.id));
                 let branches =
                     listed.filter(|branch| remote_delete_request(branch).is_some()).cloned();
-                (Some(heading?.to_owned()), branches.collect())
+                (Some(heading?.to_owned()), branches.collect(), 0)
             }
             _ => return None,
         };
-        Some(FolderDeletion { remote, skipped: rows.len() - branches.len(), branches })
+        Some(FolderDeletion { remote, skipped, branches })
     }
 
     fn linked_worktree(&self, branch: &BranchRef) -> Option<BranchWorktree> {

@@ -29,6 +29,10 @@ pub fn folder_scope(section: &str, heading: Option<&str>) -> String {
     }
 }
 
+pub fn names_folder(id: &str) -> bool {
+    id.contains(SCOPE_SEPARATOR)
+}
+
 pub fn group_entries(
     kind: RefSectionKind,
     group: &RefGroup,

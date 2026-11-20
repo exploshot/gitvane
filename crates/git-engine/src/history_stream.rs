@@ -148,13 +148,9 @@ where
 {
     for attempt in 0..MAX_REF_CAPTURE_ATTEMPTS {
         checkpoint()?;
-        let first_scan = std::time::Instant::now();
         let (before, selected) = capture_unfiltered_and_selected_refs(repo_path, filter)?;
-        crate::commit_graph::emit_capture_phase("first_scan", first_scan);
         checkpoint()?;
-        let stability_scan = std::time::Instant::now();
         let after = capture_commit_graph_refs_filtered(repo_path, None)?;
-        crate::commit_graph::emit_capture_phase("stability_scan", stability_scan);
         let before_tips =
             before.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<HashSet<_>>();
         if before != after

@@ -421,18 +421,14 @@ fn capture_commit_graph_refs_internal(
     Ok(snapshot)
 }
 
-pub(crate) fn emit_capture_phase(phase: &'static str, started: std::time::Instant) {
-    tracing::info!(
-        target: "gitvane::jobs",
-        phase,
-        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0
-    );
-}
-
 pub(crate) fn capture_unfiltered_and_selected_refs(
     repo_path: &str,
     seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<(CommitGraphRefSnapshot, CommitGraphRefSnapshot), Error> {
+    if seed_filter.is_none() {
+        let [all] = capture_ref_views(repo_path, [None], UNBOUNDED_REFERENCE_SCAN)?;
+        return Ok((all.clone(), all));
+    }
     let [all, selected] =
         capture_ref_views(repo_path, [None, seed_filter], UNBOUNDED_REFERENCE_SCAN)?;
     Ok((all, selected))
@@ -703,16 +699,6 @@ impl SeedSink<'_, '_> {
 }
 
 fn collect_worktree_head_seeds(
-    repo: &Repository,
-    sink: &mut SeedSink<'_, '_>,
-) -> Result<(), Error> {
-    let started = std::time::Instant::now();
-    let result = collect_worktree_head_seeds_timed(repo, sink);
-    emit_capture_phase("worktree_head_seeds", started);
-    result
-}
-
-fn collect_worktree_head_seeds_timed(
     repo: &Repository,
     sink: &mut SeedSink<'_, '_>,
 ) -> Result<(), Error> {

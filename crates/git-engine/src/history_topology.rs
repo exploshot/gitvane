@@ -264,25 +264,25 @@ where
                 return Err(invalid("history topology omitted a parent"));
             }
         }
-    }
-    let mut checked = HashSet::new();
-    stream(
-        program,
-        directory,
-        worktree,
-        &["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
-        order.iter().copied(),
-        checkpoint,
-        |line| {
-            let id = parse_size(line)?;
-            if !metadata.contains_key(&id) || !checked.insert(id) {
-                return Err(invalid("history object validation identity mismatch"));
-            }
-            Ok(())
-        },
-    )?;
-    if checked.len() != metadata.len() {
-        return Err(invalid("history object validation is incomplete"));
+        let mut checked = HashSet::new();
+        stream(
+            program,
+            directory,
+            worktree,
+            &["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+            order.iter().copied(),
+            checkpoint,
+            |line| {
+                let id = parse_size(line)?;
+                if !metadata.contains_key(&id) || !checked.insert(id) {
+                    return Err(invalid("history object validation identity mismatch"));
+                }
+                Ok(())
+            },
+        )?;
+        if checked.len() != metadata.len() {
+            return Err(invalid("history object validation is incomplete"));
+        }
     }
     checkpoint()?;
     Ok((order, metadata))

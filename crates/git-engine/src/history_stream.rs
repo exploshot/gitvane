@@ -742,8 +742,13 @@ where
     let topology_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
     let mut seen = HashSet::with_capacity(order.len());
     let mut nodes = Vec::with_capacity(order.len());
+    let odb = repository.odb().map_err(|error| git_err(OPERATION, error))?;
     for oid in order {
         checkpoint()?;
+        let (bytes, kind) = odb.read_header(oid).map_err(|error| git_err(OPERATION, error))?;
+        if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
+            return Err(invalid(OVERSIZED_COMMIT));
+        }
         let node = commit_node(repository, oid)?;
         let entry = topology.get(&oid).ok_or_else(|| invalid(INVALID_ORDER))?;
         let parents = entry.parents.iter().map(Oid::to_string).collect::<Vec<_>>();

@@ -558,9 +558,7 @@ impl ContextCommand {
                 Some((copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED))
             }
             Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
-            Self::Delete | Self::DeleteTag | Self::DeleteFolderBranches => {
-                Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED))
-            }
+            Self::Delete | Self::DeleteTag => Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED)),
             Self::SetUpstream => Some((copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED)),
             Self::CreateTag | Self::CreateAnnotatedTag => {
                 Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED))
@@ -1008,11 +1006,11 @@ fn delete_branch(branch: &BranchRef) -> MutationOperation {
 
 fn operation_plan(
     command: ContextCommand,
-    operations: Vec<MutationOperation>,
+    operation: MutationOperation,
 ) -> Result<OperationPlan, OperationRefusal> {
     let (job, failure) = command.job().ok_or(OperationRefusal::ActionUnsupported)?;
     Ok(OperationPlan {
-        operations,
+        operations: vec![operation],
         job,
         failure,
         checkout: matches!(command, ContextCommand::Checkout | ContextCommand::CheckoutCommit),
@@ -1023,7 +1021,7 @@ fn plan(
     command: ContextCommand,
     operation: MutationOperation,
 ) -> Result<ContextEffect, OperationRefusal> {
-    operation_plan(command, vec![operation]).map(ContextEffect::Plan)
+    operation_plan(command, operation).map(ContextEffect::Plan)
 }
 
 fn reset(

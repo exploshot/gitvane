@@ -5,7 +5,7 @@ use super::repository::{RefGroup, RefRowView, RefSectionKind};
 const FOLDED_SECTIONS: [RefSectionKind; 3] =
     [RefSectionKind::Branches, RefSectionKind::Remotes, RefSectionKind::Tags];
 const FOLDER_SEPARATOR: char = '/';
-pub(super) const SCOPE_SEPARATOR: &str = "\u{1f}";
+const SCOPE_SEPARATOR: &str = "\u{1f}";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefFolder {

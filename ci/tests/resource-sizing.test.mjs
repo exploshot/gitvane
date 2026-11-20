@@ -69,8 +69,8 @@ test('sizing counts the one shared generated bindings job across frontend lanes'
     { cargoJobs: 10, laneConcurrency: 4 })
 })
 
-test('production sixteen lanes count the shared Rust target once', () => {
-  assert.equal(VERIFY_LANE_NAMES.length, 16)
+test('production seventeen lanes count the shared Rust target once', () => {
+  assert.equal(VERIFY_LANE_NAMES.length, 17)
   assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 5, laneConcurrency: 15 })
 })

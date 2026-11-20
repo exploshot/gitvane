@@ -1717,6 +1717,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       tauriWdio: () => this.tauriWdioBody(source, runId, sizing.cargoJobs),
       ciTests: () => this.ciTests(source, runId),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
+      ipcBindings: () => this.checkIpcBindingsBody(source),
       repositoryLeaseTests: () => this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust),
     }
     const macosClippyRunner = macosSdk === undefined

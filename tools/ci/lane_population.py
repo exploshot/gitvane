@@ -380,7 +380,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
     'gitvane-gpui/window_placement': '810db3f8c17145fe1c39bdb0110fcb53979287c26812a4a80fb1a5fd7b3f1d22',
     'gitvane-gpui/pull_request_card': 'b41f2049bffff4027bab1f48907f0dd31b089483fce557db5d4652b3a140865a',
-    'gitvane-gpui/repository_model': '3bbe2c43f6da6f31669643d46390bf8417ca6af80e11207f400d1d4d712d89ec',
+    'gitvane-gpui/repository_model': '996bc35680ec02dee81c5ce901fd69ac98ad4c8fce6dd0e4f53d4f73c05bd041',
     'gitvane-gpui/repository_pull_requests': 'bbf9bf837aad309c9bd463037ad2fc6b17a7724c4aefe125bd123fe76676c2a3',
     'gitvane-gpui/diff_viewer': '872ff08a96893e405b39246d78900f046bd48f08b1026f6b34849d0c7a54565a',
     'gitvane-gpui/diff_presentation': '3c361a439c6ebe060e099a1941f04b23629e28c518b6af11cbd3160fe4e360c7',

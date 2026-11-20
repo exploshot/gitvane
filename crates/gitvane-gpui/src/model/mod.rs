@@ -382,7 +382,8 @@ pub use shell_chrome::{
 };
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use sidebar_focus::{
-    SidebarFocus, SidebarKey, SidebarStep, SidebarStop, SidebarTarget, sidebar_stops,
+    SidebarFocus, SidebarKey, SidebarRow, SidebarStep, SidebarStop, SidebarTarget, sidebar_rows,
+    sidebar_stops,
 };
 pub use source_dialog::{
     CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,

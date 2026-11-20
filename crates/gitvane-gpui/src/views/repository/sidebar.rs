@@ -216,20 +216,11 @@ impl RepositoryView {
     }
 
     fn reveal_sidebar_stop(&self, stop: &SidebarStop) {
-        if stop.rows_above == 0 {
-            self.sidebar_scroll.scroll_to_item(stop.section);
-            return;
-        }
-        let Some(section) = self.sidebar_scroll.bounds_for_item(stop.section) else {
-            return;
-        };
-        let viewport = self.sidebar_scroll.bounds();
-        let top = f32::from(section.origin.y) + stop.rows_above as f32 * theme::REF_ROW_HEIGHT_PX;
-        let bottom = top + theme::REF_ROW_HEIGHT_PX;
-        let above = f32::from(viewport.origin.y) - top;
-        let below = bottom - f32::from(viewport.origin.y + viewport.size.height);
-        let shift = if above > 0.0 { above } else { -below.max(0.0) };
         let offset = self.sidebar_scroll.offset();
+        let top = stop.row as f32 * theme::REF_ROW_HEIGHT_PX + f32::from(offset.y);
+        let bottom = top + theme::REF_ROW_HEIGHT_PX;
+        let below = bottom - f32::from(self.sidebar_scroll.bounds().size.height);
+        let shift = if top < 0.0 { -top } else { -below.max(0.0) };
         self.sidebar_scroll.set_offset(point(offset.x, offset.y + px(shift)));
     }
 }

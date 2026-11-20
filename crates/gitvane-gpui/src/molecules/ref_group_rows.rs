@@ -182,7 +182,7 @@ pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
         .flex()
         .items_center()
         .px(px(theme::PANEL_PADDING_X_PX))
-        .py_1()
+        .h(px(theme::SIDEBAR_GROUP_HEADING_HEIGHT_PX))
         .text_xs()
         .text_color(rgb(theme::palette().text_muted))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label.to_owned())))

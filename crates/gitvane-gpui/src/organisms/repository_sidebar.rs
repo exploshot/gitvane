@@ -3,20 +3,20 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle, Stateful, div,
+    AnyElement, App, Div, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle, div,
     px, rgb,
 };
 
-use crate::atoms::{IconName, SurfaceVariant, surface};
+use crate::atoms::{IconName, SurfaceVariant, scrolled_rows, surface, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
     SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
 };
 use crate::model::{
-    HeadChip, ManagementAction, ManagementTab, RefEntry, RefGroup, RefRowKind, RefRowView,
-    RefSection, RefSectionKind, SectionStates, SidebarTarget, SplitLayout, StashDropStep,
-    StashRowAction, group_entries, stash_index, sticky_section,
+    HeadChip, ManagementAction, ManagementTab, RefEntry, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, SectionStates, SidebarRow, SidebarTarget, SplitLayout, StashDropStep,
+    StashRowAction, sidebar_rows, stash_index, sticky_section,
 };
 use crate::molecules::{
     BranchDropWiring, ContextRequest, HeaderButton, STASH_ROW_GROUP, SectionAction, SidebarHeader,
@@ -112,17 +112,13 @@ fn heading_row(
     group_heading(heading, fetch)
 }
 
-fn group(
-    kind: RefSectionKind,
-    group: &RefGroup,
+fn entry_row(
+    entry: &RefEntry,
+    indented: bool,
     frame: &SidebarFrame,
     actions: &SidebarActions,
 ) -> Div {
-    let indented = group.heading.is_some();
-    let heading =
-        group.heading.as_ref().map(|heading| heading_row(kind, heading, frame.can_fetch, actions));
-    let rows = group_entries(kind, group, frame.collapsed_folders);
-    div().flex().flex_col().children(heading).children(rows.iter().map(|entry| match entry {
+    match entry {
         RefEntry::Folder(folder) => {
             let toggle = Rc::clone(&actions.toggle_folder);
             let context = Rc::clone(&actions.context);
@@ -141,7 +137,35 @@ fn group(
             let leaf = leaf_row(row, *depth, frame.selected, indented, confirming, actions);
             focus_marked(leaf, SidebarTarget::Row(row.id.clone()), frame)
         }
-    }))
+    }
+}
+
+fn sidebar_row(
+    row: &SidebarRow,
+    frame: &SidebarFrame,
+    actions: &SidebarActions,
+) -> Option<AnyElement> {
+    Some(match row {
+        SidebarRow::Header { section } => {
+            let entry = frame.sections.get(*section)?;
+            header(
+                SIDEBAR_SECTION_PREFIX,
+                *section,
+                entry,
+                entry.expanded(frame.section_states),
+                frame,
+                actions,
+            )
+            .into_any_element()
+        }
+        SidebarRow::Heading { section, label } => {
+            let kind = frame.sections.get(*section)?.kind;
+            heading_row(kind, label, frame.can_fetch, actions).into_any_element()
+        }
+        SidebarRow::Entry { entry, indented, .. } => {
+            entry_row(entry, *indented, frame, actions).into_any_element()
+        }
+    })
 }
 
 fn focus_marked(element: impl IntoElement, target: SidebarTarget, frame: &SidebarFrame) -> Div {
@@ -220,30 +244,19 @@ fn section_action_spec(kind: RefSectionKind) -> Option<(IconName, &'static str, 
     }
 }
 
-fn section(
-    index: usize,
-    section: &RefSection,
-    expanded: bool,
+fn sticky_header(
+    rows: &[SidebarRow],
     frame: &SidebarFrame,
     actions: &SidebarActions,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .child(header(SIDEBAR_SECTION_PREFIX, index, section, expanded, frame, actions))
-        .when(expanded, |body| {
-            body.children(
-                section.groups.iter().map(|entry| group(section.kind, entry, frame, actions)),
-            )
-        })
-}
-
-fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> {
-    let tops = (0..frame.sections.len())
-        .map(|index| frame.scroll.bounds_for_item(index).map(|bounds| f32::from(bounds.origin.y)))
-        .collect::<Option<Vec<f32>>>()?;
-    let viewport_top = f32::from(frame.scroll.bounds().origin.y);
-    let sticky = sticky_section(&tops, viewport_top, theme::SECTION_HEADER_HEIGHT_PX)?;
+) -> Option<Div> {
+    let scrolled = f32::from(frame.scroll.offset().y);
+    let tops = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| matches!(row, SidebarRow::Header { .. }))
+        .map(|(position, _)| position as f32 * theme::REF_ROW_HEIGHT_PX + scrolled)
+        .collect::<Vec<f32>>();
+    let sticky = sticky_section(&tops, 0.0, theme::SECTION_HEADER_HEIGHT_PX)?;
     let entry = frame.sections.get(sticky.index)?;
     let expanded = entry.expanded(frame.section_states);
     Some(
@@ -332,6 +345,8 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
     if collapsed {
         return shell.child(rail(frame, actions));
     }
+    let rows = sidebar_rows(frame.sections, frame.section_states, frame.collapsed_folders);
+    let window = scrolled_rows(frame.scroll, rows.len(), theme::REF_ROW_HEIGHT_PX);
     let body = if frame.sections.is_empty() {
         empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
             .px(px(theme::PANEL_PADDING_X_PX))
@@ -353,13 +368,22 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                     })
                     .on_key_down(move |event, _, cx| on_key(event, cx))
             })
-            .child(scroll_body(frame.scroll).pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)).children(
-                frame.sections.iter().enumerate().map(|(index, entry)| {
-                    let expanded = entry.expanded(frame.section_states);
-                    section(index, entry, expanded, frame, actions)
-                }),
-            ))
-            .children(sticky_header(frame, actions))
+            .child(
+                virtual_list(
+                    REPOSITORY_SIDEBAR_SCROLL_ID,
+                    frame.scroll,
+                    rows.len(),
+                    window.clone(),
+                    theme::REF_ROW_HEIGHT_PX,
+                    rows.get(window)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|row| sidebar_row(row, frame, actions))
+                        .collect(),
+                )
+                .pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)),
+            )
+            .children(sticky_header(&rows, frame, actions))
             .into_any_element()
     };
     shell
@@ -410,15 +434,4 @@ fn menu_button(enabled: bool, open: &OpenHeaderMenu) -> HeaderButton {
 fn header_button(enabled: bool, action: &ToggleSidebar) -> HeaderButton {
     let action = Rc::clone(action);
     HeaderButton { enabled, on_click: Box::new(move |_, _, cx| action(cx)) }
-}
-
-fn scroll_body(handle: &ScrollHandle) -> Stateful<Div> {
-    div()
-        .id(REPOSITORY_SIDEBAR_SCROLL_ID)
-        .track_scroll(handle)
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
 }

@@ -16,8 +16,7 @@ pub enum SidebarTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SidebarStop {
     pub target: SidebarTarget,
-    pub section: usize,
-    pub rows_above: usize,
+    pub row: usize,
     level: usize,
     expanded: Option<bool>,
 }
@@ -61,40 +60,74 @@ impl SidebarKey {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidebarRow {
+    Header { section: usize },
+    Heading { section: usize, label: String },
+    Entry { section: usize, entry: RefEntry, indented: bool },
+}
+
+pub fn sidebar_rows(
+    sections: &[RefSection],
+    states: &SectionStates,
+    collapsed_folders: &HashSet<String>,
+) -> Vec<SidebarRow> {
+    let mut rows = Vec::new();
+    for (section, entry) in sections.iter().enumerate() {
+        rows.push(SidebarRow::Header { section });
+        if !entry.expanded(states) {
+            continue;
+        }
+        for group in &entry.groups {
+            if let Some(label) = &group.heading {
+                rows.push(SidebarRow::Heading { section, label: label.clone() });
+            }
+            let indented = group.heading.is_some();
+            rows.extend(
+                group_entries(entry.kind, group, collapsed_folders)
+                    .into_iter()
+                    .map(|entry| SidebarRow::Entry { section, entry, indented }),
+            );
+        }
+    }
+    rows
+}
+
 pub fn sidebar_stops(
     sections: &[RefSection],
     states: &SectionStates,
     collapsed_folders: &HashSet<String>,
 ) -> Vec<SidebarStop> {
-    let mut stops = Vec::new();
-    for (section, entry) in sections.iter().enumerate() {
-        let expanded = entry.expanded(states);
-        stops.push(SidebarStop {
-            target: SidebarTarget::Section(entry.kind),
-            section,
-            rows_above: 0,
-            level: 0,
-            expanded: Some(expanded),
-        });
-        if !expanded {
-            continue;
-        }
-        let mut rows_above = 1;
-        for group in &entry.groups {
-            rows_above += usize::from(group.heading.is_some());
-            for item in group_entries(entry.kind, group, collapsed_folders) {
-                let (target, level, expanded) = match item {
-                    RefEntry::Folder(folder) => {
-                        (SidebarTarget::Folder(folder.key), folder.depth + 1, Some(folder.expanded))
-                    }
-                    RefEntry::Leaf { row, depth } => (SidebarTarget::Row(row.id), depth + 1, None),
-                };
-                stops.push(SidebarStop { target, section, rows_above, level, expanded });
-                rows_above += 1;
+    sidebar_rows(sections, states, collapsed_folders)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(row, item)| match item {
+            SidebarRow::Header { section } => {
+                let entry = sections.get(section)?;
+                Some(SidebarStop {
+                    target: SidebarTarget::Section(entry.kind),
+                    row,
+                    level: 0,
+                    expanded: Some(entry.expanded(states)),
+                })
             }
-        }
-    }
-    stops
+            SidebarRow::Heading { .. } => None,
+            SidebarRow::Entry { entry: RefEntry::Folder(folder), .. } => Some(SidebarStop {
+                target: SidebarTarget::Folder(folder.key),
+                row,
+                level: folder.depth + 1,
+                expanded: Some(folder.expanded),
+            }),
+            SidebarRow::Entry { entry: RefEntry::Leaf { row: leaf, depth }, .. } => {
+                Some(SidebarStop {
+                    target: SidebarTarget::Row(leaf.id),
+                    row,
+                    level: depth + 1,
+                    expanded: None,
+                })
+            }
+        })
+        .collect()
 }
 
 impl SidebarFocus {

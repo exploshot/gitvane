@@ -951,6 +951,7 @@ async fn execute_read_in_lane_with_hook(
                     None => scope.admit(&path)?,
                 });
                 let authority = ReadAuthority::new(scope, admission, HistoryOwner::in_process());
+                let reported_units = Cell::new(0_u32);
                 let mut read = || {
                     if revalidate_before_read {
                         authority.scope.validate_repository_admission(&authority.admission)?;
@@ -968,7 +969,13 @@ async fn execute_read_in_lane_with_hook(
                             &authority,
                             environment,
                             &|| context.checkpoint(),
-                            &|completed, total| context.report(completed, total),
+                            &|completed, total| {
+                                if completed < reported_units.get() {
+                                    return Ok(());
+                                }
+                                reported_units.set(completed);
+                                context.report(completed, total)
+                            },
                         )
                     })?;
                     authority.scope.validate_repository_admission(&authority.admission)?;
@@ -1397,8 +1404,16 @@ fn dispatch_read(
             Ok(ReadResult::WorktreeState(state))
         }
         ReadOperation::WorktreeStates { paths } => {
-            let mut states =
-                git_engine::get_worktree_states_with_hook(path, &paths, |_| progress_checkpoint())?;
+            let total = u32::try_from(paths.len())
+                .map_err(|_| Error::Validation { reason: READ_PROGRESS_TOO_LARGE.to_owned() })?;
+            let rows_started = Cell::new(0_u32);
+            let mut states = git_engine::get_worktree_states_with_hook(path, &paths, |_| {
+                checkpoint()?;
+                let rows_read = rows_started.get();
+                rows_started.set(rows_read.saturating_add(1));
+                progress(rows_read, Some(total))
+            })?;
+            progress(total, Some(total))?;
             grant_read_worktree_states(
                 &authority.scope,
                 authority.admission.canonical(),

@@ -102,8 +102,15 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
     let parked_during_read = root.path().join("parked-during-read");
     let attempts_during_read = Arc::clone(&read_attempts);
     let before_read_attempt = Arc::new(move || {
-        if attempts_during_read.fetch_add(1, Ordering::SeqCst) != 0 {
-            return Ok(());
+        match attempts_during_read.fetch_add(1, Ordering::SeqCst) {
+            0 => {}
+            1 => {
+                std::fs::remove_dir(&linked_during_read).expect("remove replacement checkout");
+                std::fs::rename(&parked_during_read, &linked_during_read)
+                    .expect("restore linked checkout after read");
+                return Ok(());
+            }
+            _ => return Ok(()),
         }
         let writer_path = linked_during_read.clone();
         let updated = std::thread::spawn(move || {
@@ -124,20 +131,15 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         .join()
         .expect("linked writer");
         updated_sender.send(updated).expect("updated commit channel");
-        let metadata =
-            git_engine::repository_metadata(linked_during_read.to_str().expect("linked path"))
-                .expect("linked metadata");
         std::fs::rename(&linked_during_read, &parked_during_read)
             .expect("park linked checkout during read");
         std::fs::create_dir(&linked_during_read).expect("replace linked checkout during read");
-        let failure =
-            git_engine::with_repository_binding(&linked_during_read, &metadata, || Ok(()));
-        std::fs::remove_dir(&linked_during_read).expect("remove replacement checkout");
-        std::fs::rename(&parked_during_read, &linked_during_read)
-            .expect("restore linked checkout after read");
-        failure
+        Ok(())
     });
-    let state_paths = vec![linked.to_str().expect("linked path").to_owned()];
+    let state_paths = vec![
+        checkout.to_str().expect("checkout path").to_owned(),
+        linked.to_str().expect("linked path").to_owned(),
+    ];
     let concurrent_states = execute_read_with_retry_hook(
         Arc::clone(&scope),
         &scheduler,
@@ -156,9 +158,9 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
     let updated_sha = updated.to_string();
     assert_eq!(concurrent_states.len(), state_paths.len());
     assert!(!concurrent_states.is_empty());
-    assert!(concurrent_states[0].error.is_none());
+    assert!(concurrent_states.iter().all(|row| row.error.is_none()));
     assert_eq!(
-        concurrent_states[0].state.as_ref().expect("linked state").worktree.head_oid.as_deref(),
+        concurrent_states[1].state.as_ref().expect("linked state").worktree.head_oid.as_deref(),
         Some(updated_sha.as_str())
     );
     let event = receiver.recv_timeout(WATCH_EVENT_DEADLINE).expect("watch invalidation");

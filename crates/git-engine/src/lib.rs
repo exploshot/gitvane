@@ -387,7 +387,6 @@ pub use staging::{
     StagePathspecOutcome, StagePathspecWarning, stage_file_with_retry, stage_pathspec_with_retry,
     unstage_file_with_retry, unstage_paths_with_retry,
 };
-pub use status::get_repository_status_with_retry;
 
 mod mode_evidence;
 pub use mode_evidence::is_mode_only_change;

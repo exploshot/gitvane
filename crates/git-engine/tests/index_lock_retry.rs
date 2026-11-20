@@ -173,15 +173,8 @@ fn randomized_wait_spans_full_jitter_range_and_status_is_populated() {
     assert!(values.iter().any(|value| *value < 12));
     assert!(values.iter().any(|value| *value > 12));
     let (root, _repo) = fixture();
-    let mut wait = Wait::default();
-    let status = git_engine::get_repository_status_with_retry(
-        root.path().to_str().unwrap(),
-        &mut wait,
-        || Ok(()),
-    )
-    .unwrap();
+    let status = git_engine::get_repository_status(root.path().to_str().unwrap()).unwrap();
     assert_eq!(status.entries.len(), 1);
-    assert!(wait.waits.is_empty());
 }
 
 #[test]

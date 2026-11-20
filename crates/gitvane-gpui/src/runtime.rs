@@ -1562,21 +1562,11 @@ impl RepositoryRuntime {
                     ReadResult::into_list_subtrees
                 ),
             );
-            let status = read_superseding(&session, path.clone(), ReadOperation::Status {})
-                .await?
-                .into_status()?;
-            let rebasing = read_retried(
+            let progress = read_retried(
                 &session,
                 &path,
-                ReadOperation::NativeRebaseInProgress {},
-                ReadResult::into_native_rebase_in_progress,
-            )
-            .await?;
-            let cherry_picking = read_retried(
-                &session,
-                &path,
-                ReadOperation::CherryPickInProgress {},
-                ReadResult::into_cherry_pick_in_progress,
+                ReadOperation::InProgressOperations {},
+                ReadResult::into_in_progress_operations,
             )
             .await?;
             Ok(RepositoryData {
@@ -1588,9 +1578,9 @@ impl RepositoryRuntime {
                 submodules,
                 subtrees,
                 uncounted,
-                merging: status.merge_state.is_some(),
-                rebasing,
-                cherry_picking,
+                merging: progress.merging,
+                rebasing: progress.rebasing,
+                cherry_picking: progress.cherry_picking,
             })
         })
     }

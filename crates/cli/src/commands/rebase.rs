@@ -4,6 +4,7 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
+use git_engine::InProgressOperations;
 use shared_errors::Error;
 use shared_types::{RebasePause, RebaseRecoveryEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -123,8 +124,10 @@ async fn run_rebase(
 }
 
 async fn paused(target: &Target, command: &'static str) -> Result<Option<RebasePause>, Failure> {
-    let native = target.read(ReadOperation::NativeRebaseInProgress {}).await?;
-    let ReadResult::NativeRebaseInProgress(native_active) = native else {
+    let progress = target.read(ReadOperation::InProgressOperations {}).await?;
+    let ReadResult::InProgressOperations(InProgressOperations { rebasing: native_active, .. }) =
+        progress
+    else {
         return Err(result_mismatch(command));
     };
     let result = target.read(ReadOperation::RebaseRecoveries {}).await?;

@@ -158,7 +158,7 @@ fn stopped_on_conflict(repo: &Repository) -> Result<bool, Error> {
     Ok(index.has_conflicts())
 }
 
-fn is_cherry_pick(repo: &Repository) -> bool {
+pub(crate) fn is_cherry_pick(repo: &Repository) -> bool {
     matches!(repo.state(), RepositoryState::CherryPick | RepositoryState::CherryPickSequence)
 }
 

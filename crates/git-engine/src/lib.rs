@@ -326,9 +326,9 @@ pub use stash::{
     stash_show_config, stash_show_patch,
 };
 pub use status::{
-    MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot,
-    get_repository_status, get_status_snapshot, get_status_snapshot_with_checkpoint,
-    ignored_worktree_top_level_paths,
+    InProgressOperations, MAX_STATUS_SNAPSHOT_HASH_BYTES, MAX_STATUS_SNAPSHOT_PATHS,
+    StatusIdentity, StatusSnapshot, get_repository_status, get_status_snapshot,
+    get_status_snapshot_with_checkpoint, ignored_worktree_top_level_paths, in_progress_operations,
 };
 pub use submodules::{
     init_submodule, inspect_submodule, list_submodules, remove_submodule,

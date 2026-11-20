@@ -99,14 +99,15 @@ impl Fixture {
             &self.scheduler,
             ReadServices::default(),
             self.path.clone(),
-            ReadOperation::CherryPickInProgress {},
+            ReadOperation::InProgressOperations {},
             None,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
         )
         .await
         .unwrap()
-        .into_cherry_pick_in_progress()
+        .into_in_progress_operations()
         .unwrap()
+        .cherry_picking
     }
 }
 
@@ -229,19 +230,19 @@ fn remote_cherry_pick_envelopes_round_trip_and_reject_mismatched_controls() {
     }
     assert!(checked >= PROTOCOL_PAIRINGS);
     let operation: RepositoryOperation = serde_json::from_value(
-        serde_json::to_value(RepositoryOperation::Read(ReadOperation::CherryPickInProgress {}))
+        serde_json::to_value(RepositoryOperation::Read(ReadOperation::InProgressOperations {}))
             .unwrap(),
     )
     .unwrap();
     let result: RepositoryResult = serde_json::from_value(
-        serde_json::to_value(RepositoryResult::Read(ReadResult::CherryPickInProgress(true)))
-            .unwrap(),
+        serde_json::to_value(RepositoryResult::Read(ReadResult::InProgressOperations(
+            git_engine::InProgressOperations::default(),
+        )))
+        .unwrap(),
     )
     .unwrap();
     assert_eq!(operation.method(), RpcMethod::RepositoryRead);
     assert!(result.matches(&operation));
     assert!(!result.matches(&decoded[0].0));
     assert!(!decoded[0].1.matches(&operation));
-    assert!(ReadResult::CherryPickInProgress(true).into_cherry_pick_in_progress().unwrap());
-    assert!(ReadResult::NativeRebaseInProgress(true).into_cherry_pick_in_progress().is_err());
 }

@@ -195,6 +195,7 @@ pub struct RepositoryView {
     insight_loads: LoadGate,
     history_reorder: HistoryReorder,
     reorder_loads: LoadGate,
+    reorder_due: bool,
     divergence_loads: LoadGate,
     divergence_requested: Vec<[String; 4]>,
     selection_checks: SelectionChecks,
@@ -393,6 +394,7 @@ impl RepositoryView {
             insight_loads: LoadGate::default(),
             history_reorder: HistoryReorder::default(),
             reorder_loads: LoadGate::default(),
+            reorder_due: false,
             divergence_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
@@ -691,7 +693,6 @@ impl RepositoryView {
                 self.refresh_working(cx);
                 self.load_identity(cx);
                 self.load_commit_prefix(cx);
-                self.load_history_reorder(data.current_branch().map(str::to_owned), cx);
                 self.load_command_options(cx);
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if pin.cleared {
@@ -711,8 +712,12 @@ impl RepositoryView {
                 if pin.moved || pin.filter_dropped || self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
                     self.restart_history(cx);
-                } else if self.selection_checks.take_deferred() {
-                    self.check_selection(cx);
+                    self.reorder_due = true;
+                } else {
+                    self.load_history_reorder(data.current_branch().map(str::to_owned), cx);
+                    if self.selection_checks.take_deferred() {
+                        self.check_selection(cx);
+                    }
                 }
                 RepositoryState::Ready(data)
             }
@@ -840,6 +845,13 @@ impl RepositoryView {
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => {
+                if std::mem::take(&mut self.reorder_due) {
+                    let branch = match &self.state {
+                        RepositoryState::Ready(data) => data.current_branch().map(str::to_owned),
+                        _ => None,
+                    };
+                    self.load_history_reorder(branch, cx);
+                }
                 self.restore_scroll();
                 if was_staging {
                     self.verify_selection(cx);

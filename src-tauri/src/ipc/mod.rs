@@ -1474,12 +1474,13 @@ pub async fn cherry_pick_in_progress(
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
-        ReadOperation::CherryPickInProgress {},
+        ReadOperation::InProgressOperations {},
         ReadServices::default(),
         None,
     )
     .await?
-    .into_cherry_pick_in_progress()
+    .into_in_progress_operations()
+    .map(|progress| progress.cherry_picking)
     .map_err(IpcError::from)
 }
 

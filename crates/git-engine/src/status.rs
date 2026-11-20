@@ -312,6 +312,22 @@ pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Erro
     })
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InProgressOperations {
+    pub merging: bool,
+    pub rebasing: bool,
+    pub cherry_picking: bool,
+}
+
+pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, Error> {
+    let repo = open_repository(repo_path)?;
+    Ok(InProgressOperations {
+        merging: repo.state() == RepositoryState::Merge,
+        rebasing: crate::native_rebase::native_rebase_state(&repo),
+        cherry_picking: crate::cherry_pick::is_cherry_pick(&repo),
+    })
+}
+
 fn merge_state(repo: &Repository) -> Result<Option<MergeState>, Error> {
     if repo.state() != RepositoryState::Merge {
         return Ok(None);

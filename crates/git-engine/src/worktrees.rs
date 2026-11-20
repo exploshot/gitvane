@@ -4716,11 +4716,15 @@ pub fn get_worktree_states_with_hook(
                     path: resolved.clone(),
                     state: None,
                     error: Some(error.to_string()),
-                    unavailable_reason: matches!(
-                        error,
-                        Error::RepositoryPathUnavailable { .. }
-                            | Error::PreviewSourceUnavailable { .. }
-                    )
+                    unavailable_reason: (error.is_repository_unavailable()
+                        || matches!(
+                            error,
+                            Error::RepositoryPathUnavailable { .. }
+                                | Error::PreviewSourceUnavailable { .. }
+                                | Error::Repo { .. }
+                                | Error::Validation { .. }
+                                | Error::Git { .. }
+                        ))
                     .then(|| worktree_unavailable_reason(Path::new(&resolved))),
                 }),
             }
@@ -4981,22 +4985,15 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
     let prunable = prunable || (missing && !locked);
     let unavailable_reason = if missing {
         Some(WorktreeUnavailableReason::Missing)
-    } else if lock_unavailable || metadata_unavailable || head_unavailable || prunable {
+    } else if lock_unavailable
+        || metadata_unavailable
+        || head_unavailable
+        || prunable
+        || gitlink_target_missing(worktree.path())?
+    {
         Some(worktree_unavailable_reason(worktree.path()))
     } else {
-        match open_admitted_linked_worktree(&canonical, STATE_OPERATION) {
-            Ok(_) => None,
-            Err(error)
-                if error.is_repository_unavailable()
-                    || matches!(
-                        error,
-                        Error::Repo { .. } | Error::Validation { .. } | Error::Git { .. }
-                    ) =>
-            {
-                Some(worktree_unavailable_reason(worktree.path()))
-            }
-            Err(error) => return Err(error),
-        }
+        None
     };
     Ok(Worktree {
         path: path_as_string(&canonical, STATE_OPERATION)?,
@@ -5044,6 +5041,16 @@ fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
         prunable: false,
         unavailable_reason: None,
     })
+}
+
+fn gitlink_target_missing(worktree: &Path) -> Result<bool, Error> {
+    let Ok(link) = std::fs::read_to_string(worktree.join(GITLINK_FILE)) else {
+        return Ok(true);
+    };
+    let Some(target) = link.trim().strip_prefix(GITDIR_PREFIX) else {
+        return Ok(true);
+    };
+    directory_missing(&worktree.join(target.trim()), STATE_OPERATION)
 }
 
 pub(crate) fn linked_worktree_access_denied(

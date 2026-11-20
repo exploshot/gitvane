@@ -722,9 +722,7 @@ fn collect_worktree_head_seeds(
             continue;
         }
         let seed_name = format!("worktree:{worktree_name}:{HEAD_REF_NAME}");
-        if !crate::repository::repository_binding_active()
-            && unbound_worktree_head_seed(repo, worktree_name, &seed_name, sink)?
-        {
+        if worktree_head_seed(repo, worktree_name, &seed_name, sink)? {
             continue;
         }
         let worktree_repo =
@@ -734,7 +732,7 @@ fn collect_worktree_head_seeds(
     Ok(())
 }
 
-fn unbound_worktree_head_seed(
+fn worktree_head_seed(
     repo: &Repository,
     worktree_name: &str,
     seed_name: &str,

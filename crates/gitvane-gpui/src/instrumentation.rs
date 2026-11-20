@@ -12,6 +12,7 @@ pub const REPOSITORY_BRANCH_REFS_READ_EVENT: &str = "repository_branch_refs_read
 pub const REPOSITORY_SECONDARY_READS_EVENT: &str = "repository_secondary_reads_read";
 pub const REPOSITORY_APPLY_LOAD_EVENT: &str = "repository_apply_load_started";
 pub const REPOSITORY_PAGE_READ_EVENT: &str = "repository_page_read";
+pub const GRAPH_PAGE_DONE_OPERATION: &str = "graph_page_done";
 pub const REPOSITORY_PAGE_RESULT_EVENT: &str = "repository_page_result";
 pub const REPOSITORY_FIRST_RENDER_EVENT: &str = "repository_first_render";
 const MILLIS_PER_SECOND: f64 = 1000.0;

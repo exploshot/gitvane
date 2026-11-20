@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::instrumentation::{
-    REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
+    GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
 use git_engine::GitEnvironmentPolicy;
@@ -2038,14 +2038,18 @@ impl RepositoryRuntime {
                     result
                 }
             };
-            index_page(
+            let page = index_page(
                 &read,
                 request.cursor.as_ref(),
                 request.limit,
                 request.pinned_sha.as_deref(),
                 request.seed_filter.as_ref(),
             )
-            .await
+            .await;
+            if let Some(clock) = clock {
+                clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
+            }
+            page
         })
     }
 

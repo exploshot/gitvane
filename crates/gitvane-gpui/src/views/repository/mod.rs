@@ -563,6 +563,9 @@ impl RepositoryView {
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop: None,
         };
+        if !remote {
+            view.load_history_preview(cx);
+        }
         view.dismiss_notices_on_release(cx);
         view.load_workers(cx);
         view.load_host(cx);
@@ -574,7 +577,6 @@ impl RepositoryView {
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
-        view.load_history_preview(cx);
         view.restart_history(cx);
         view.load_recoverable(cx);
         let generation = view.loads.current();

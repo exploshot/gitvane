@@ -22,6 +22,7 @@ const OVERSIZED_COMMIT: &str = "history commit exceeds the bounded batch payload
 const MAX_TIP_REACHABILITY_CHECKS: usize = 4_096;
 const MAX_REF_CAPTURE_ATTEMPTS: usize = 4;
 const FIRST_WINDOW_ROWS: usize = 600;
+const PREVIEW_WINDOW_ROWS: usize = 120;
 const REPLACE_REFS_GLOB: &str = "refs/replace/*";
 const STARTUP_TARGET: &str = "gitvane::startup";
 const STREAM_OPENED_EVENT: &str = "history_stream_opened";
@@ -473,7 +474,13 @@ where
     );
     let prefix = match cached_nodes {
         Some(_) => Vec::new(),
-        None => first_window(&repository, &pending, !shallow.is_empty(), &mut checkpoint)?,
+        None => first_window(
+            &repository,
+            &pending,
+            !shallow.is_empty(),
+            FIRST_WINDOW_ROWS,
+            &mut checkpoint,
+        )?,
     };
     if !prefix.is_empty() {
         checkpoint()?;
@@ -733,7 +740,7 @@ pub fn capture_first_window_preview(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     let shallow = snapshot.shallow_boundaries().next().is_some();
-    let nodes = first_window(&repository, &tips, shallow, &mut || Ok(()))?;
+    let nodes = first_window(&repository, &tips, shallow, PREVIEW_WINDOW_ROWS, &mut || Ok(()))?;
     Ok((nodes, snapshot.graph_refs()))
 }
 
@@ -742,6 +749,7 @@ fn first_window<C>(
     repository: &Repository,
     tips: &[Oid],
     shallow: bool,
+    rows: usize,
     checkpoint: &mut C,
 ) -> Result<Vec<CommitNode>, Error>
 where
@@ -759,13 +767,8 @@ where
     }
     let Some(program) = crate::history_topology::executable()? else { return Ok(Vec::new()) };
     let setup_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
-    let (order, topology) = crate::history_topology::read_prefix(
-        repository,
-        tips,
-        FIRST_WINDOW_ROWS,
-        checkpoint,
-        &program,
-    )?;
+    let (order, topology) =
+        crate::history_topology::read_prefix(repository, tips, rows, checkpoint, &program)?;
     let topology_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
     let mut seen = HashSet::with_capacity(order.len());
     let mut nodes = Vec::with_capacity(order.len());
@@ -801,6 +804,7 @@ fn first_window<C>(
     _repository: &Repository,
     _tips: &[Oid],
     _shallow: bool,
+    _rows: usize,
     _checkpoint: &mut C,
 ) -> Result<Vec<CommitNode>, Error>
 where

@@ -160,27 +160,31 @@ pub struct MessageInsightsSample {
 
 pub fn sample(
     nodes: &[CommitNode],
-    status: &RepositoryStatus,
+    staged_paths: Vec<String>,
     history_complete: bool,
 ) -> MessageInsightsSample {
     MessageInsightsSample {
         bound: SAMPLE_LIMIT,
         history_complete,
         subjects: nodes.iter().map(|node| node.summary.clone()).collect(),
-        staged_paths: status
-            .entries
-            .iter()
-            .filter(|entry| {
-                !matches!(
-                    entry.index_status,
-                    WorkingTreeStatus::Unmodified
-                        | WorkingTreeStatus::Ignored
-                        | WorkingTreeStatus::Untracked
-                )
-            })
-            .map(|entry| entry.path.clone())
-            .collect(),
+        staged_paths,
     }
+}
+
+fn staged_status_paths(status: &RepositoryStatus) -> Vec<String> {
+    status
+        .entries
+        .iter()
+        .filter(|entry| {
+            !matches!(
+                entry.index_status,
+                WorkingTreeStatus::Unmodified
+                    | WorkingTreeStatus::Ignored
+                    | WorkingTreeStatus::Untracked
+            )
+        })
+        .map(|entry| entry.path.clone())
+        .collect()
 }
 
 pub fn analyze(
@@ -188,7 +192,7 @@ pub fn analyze(
     status: &RepositoryStatus,
     message: Option<&str>,
 ) -> MessageInsights {
-    analyze_sample(&sample(nodes, status, false), message)
+    analyze_sample(&sample(nodes, staged_status_paths(status), false), message)
 }
 
 pub fn analyze_sample(sample: &MessageInsightsSample, message: Option<&str>) -> MessageInsights {

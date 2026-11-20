@@ -217,6 +217,12 @@ fn failure(error: impl std::fmt::Display) -> Error {
     crate::error::store_err(COMMIT_INDEX_OPERATION, COMMIT_INDEX_SUBJECT)(error)
 }
 
+pub(crate) fn begin_rebuildable_write(db: &Database) -> Result<redb::WriteTransaction, Error> {
+    let mut write = db.begin_write().map_err(failure)?;
+    write.set_durability(redb::Durability::None).map_err(failure)?;
+    Ok(write)
+}
+
 fn key(repo_id: &str) -> Result<[u8; 32], Error> {
     if repo_id.is_empty() || repo_id.len() > MAX_REPOSITORY_BYTES {
         return Err(failure("invalid repository identity length"));
@@ -557,7 +563,7 @@ pub fn append_indexed_commits(
         }
     }
     make_room_for_append(db, &key, snapshot, bytes_total)?;
-    let write = db.begin_write().map_err(failure)?;
+    let write = begin_rebuildable_write(db)?;
     let status;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;

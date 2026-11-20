@@ -21,6 +21,8 @@ use crate::{
     validation::{existing_repo_file_metadata_raw, validated_diff_path, validated_oid},
 };
 
+const STAGED_PATHS_OPERATION: &str = "staged_paths";
+const STAGED_PATH_MISSING: &str = "staged delta has no path";
 const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
 const MAX_TARGET_REF_BYTES: usize = 4096;
 const CONTENT_ATTRIBUTES: [&str; 7] = ["text", "eol", "crlf", "diff", "binary", "filter", "ident"];
@@ -343,6 +345,25 @@ fn single_modified_path(diff: &Diff<'_>) -> Option<String> {
         return None;
     }
     delta.new_file().path_bytes().map(crate::path_identity::encode)
+}
+
+pub fn staged_paths(repo_path: &str) -> Result<Vec<String>, Error> {
+    with_read_repository(repo_path, |repo| {
+        let tree = head_tree(repo)?;
+        let diff = repo
+            .diff_tree_to_index(tree.as_ref(), None, None)
+            .map_err(|err| git_err(STAGED_PATHS_OPERATION, err))?;
+        diff.deltas()
+            .map(|delta| {
+                delta.new_file().path_bytes().map(crate::path_identity::encode).ok_or_else(|| {
+                    Error::Git {
+                        operation: STAGED_PATHS_OPERATION,
+                        detail: STAGED_PATH_MISSING.to_owned(),
+                    }
+                })
+            })
+            .collect()
+    })
 }
 
 pub(crate) fn live_diff<'repo>(

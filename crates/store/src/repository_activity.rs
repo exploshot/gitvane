@@ -229,7 +229,7 @@ pub fn append_repository_activity_lines(
     let end = start
         .checked_add(commits.len() as u64)
         .ok_or_else(|| failure("activity line coverage overflow"))?;
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
     let mut current: LineMeta = decode(
         lines

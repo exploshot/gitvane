@@ -27,6 +27,7 @@ pub enum GitOperationKind {
     InitialGraph,
     BackgroundRead,
     BranchDivergence,
+    IndexBuild,
     DiffFiles,
     Mutation,
     TransportMutation,
@@ -45,9 +46,10 @@ pub enum JobLane {
 impl GitOperationKind {
     pub fn lane(self) -> JobLane {
         match self {
-            Self::BackgroundRead | Self::BranchDivergence | Self::BackgroundTransportMutation => {
-                JobLane::Background
-            }
+            Self::BackgroundRead
+            | Self::BranchDivergence
+            | Self::IndexBuild
+            | Self::BackgroundTransportMutation => JobLane::Background,
             _ => JobLane::Interactive,
         }
     }
@@ -76,6 +78,7 @@ const BACKGROUND_SLOT_CAP: usize = 8;
 const BACKGROUND_SLOT_DIVISOR: usize = 4;
 const DIFF_FILES_SLOT_CAPACITY: usize = 1;
 const INDEXED_READ_SLOT_CAPACITY: usize = 2;
+const INDEX_BUILD_SLOT_CAPACITY: usize = 1;
 const HEAVY_SLOT_CAPACITY: usize = 2;
 const INITIAL_GRAPH_SLOT_CAPACITY: usize = 2;
 const REFRESH_SLOT_CAPACITY: usize = 2;
@@ -203,6 +206,7 @@ struct Inner {
     heavy: Arc<Semaphore>,
     initial_graph: Arc<Semaphore>,
     background: Arc<Semaphore>,
+    index_build: Arc<Semaphore>,
     diff_files: Arc<Semaphore>,
     mutations: Arc<Semaphore>,
     background_transport: Arc<Semaphore>,
@@ -456,6 +460,7 @@ impl GitScheduler {
                 heavy: Arc::new(Semaphore::new(HEAVY_SLOT_CAPACITY)),
                 initial_graph: Arc::new(Semaphore::new(INITIAL_GRAPH_SLOT_CAPACITY)),
                 background: Arc::new(Semaphore::new(background)),
+                index_build: Arc::new(Semaphore::new(INDEX_BUILD_SLOT_CAPACITY)),
                 diff_files: Arc::new(Semaphore::new(DIFF_FILES_SLOT_CAPACITY)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
                 background_transport: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
@@ -1108,6 +1113,7 @@ impl GitScheduler {
                 &self.inner.mutations
             }
             (_, GitOperationKind::DiffFiles) => &self.inner.diff_files,
+            (_, GitOperationKind::IndexBuild) => &self.inner.index_build,
             (JobLane::Background, _) => &self.inner.background,
             (_, GitOperationKind::Read | GitOperationKind::ExclusiveRead) => &self.inner.reads,
             (_, GitOperationKind::Refresh) => &self.inner.refresh,

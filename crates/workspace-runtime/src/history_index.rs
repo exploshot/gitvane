@@ -16,7 +16,6 @@ use shared_types::repository_insights::{
 use shared_types::{
     CommitIndexStatus, CommitNode, CommitRange, GraphDateMap, GraphDateSelection, GraphHeatMetric,
     GraphHeatPoint, GraphHeatRange, GraphPageRef, GraphSeedFilter, HistoryIndexStatus,
-    RepositoryStatus,
 };
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
@@ -1851,7 +1850,7 @@ impl HistoryIndexService {
                         let operation = async move {
                             run_history_operation(
                                 &scheduler,
-                                GitOperationKind::BackgroundRead,
+                                GitOperationKind::IndexBuild,
                                 admission,
                                 &operation_cancel,
                                 work,
@@ -2145,15 +2144,15 @@ impl HistoryIndexService {
         &self,
         admission: &HistoryAdmission,
         snapshot: &str,
-        status: &RepositoryStatus,
+        staged_paths: Vec<String>,
     ) -> Result<MessageInsightsSample> {
         let progress = self.progress(admission, snapshot)?;
         let count = progress.indexed_count.min(u64::from(SAMPLE_LIMIT)) as u32;
         let sample = if count == 0 {
-            sample(&[], status, progress.is_complete)
+            sample(&[], staged_paths, progress.is_complete)
         } else {
             let range = self.range(admission, snapshot, 0, count, None)?;
-            sample(&range.nodes, status, progress.is_complete)
+            sample(&range.nodes, staged_paths, progress.is_complete)
         };
         Ok(sample)
     }

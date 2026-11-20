@@ -1126,8 +1126,9 @@ fn dispatch_read(
             let history = history_index(services)?;
             let index =
                 history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
-            let status = git_engine::get_repository_status(path)?;
-            let sample = history.message_insights_sample(&admission, &index.snapshot, &status)?;
+            let staged_paths = git_engine::staged_paths(path)?;
+            let sample =
+                history.message_insights_sample(&admission, &index.snapshot, staged_paths)?;
             Ok(ReadResult::MessageInsights(analyze_sample(&sample, message.as_deref())))
         }
         ReadOperation::MessageInsightsSample {} => {
@@ -1135,8 +1136,9 @@ fn dispatch_read(
             let history = history_index(services)?;
             let index =
                 history.start_admitted_history(path.to_owned(), None, admission.clone(), false)?;
-            let status = git_engine::get_repository_status(path)?;
-            let sample = history.message_insights_sample(&admission, &index.snapshot, &status)?;
+            let staged_paths = git_engine::staged_paths(path)?;
+            let sample =
+                history.message_insights_sample(&admission, &index.snapshot, staged_paths)?;
             Ok(ReadResult::MessageInsightsSample(sample))
         }
         ReadOperation::HistorySearch { request } => {

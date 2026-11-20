@@ -641,9 +641,7 @@ impl GraphModel {
     pub fn status(&self) -> GraphStatus {
         if self.failed {
             GraphStatus::Failed
-        } else if self.previewing {
-            GraphStatus::Loading
-        } else if self.loading && !self.fresh || self.fresh && self.is_empty() {
+        } else if self.previewing || self.loading && !self.fresh || self.fresh && self.is_empty() {
             GraphStatus::Loading
         } else if self.is_empty() {
             GraphStatus::Empty

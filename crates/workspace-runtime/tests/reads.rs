@@ -491,6 +491,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::DestructivePreview(_)
             | ReadResult::CommitIndexStatus(_)
             | ReadResult::CommitIndexProgress(_)
+            | ReadResult::FirstWindowPreview(_)
             | ReadResult::CommitRange(_)
             | ReadResult::CommitPosition(_)
             | ReadResult::RevealCommit(_)

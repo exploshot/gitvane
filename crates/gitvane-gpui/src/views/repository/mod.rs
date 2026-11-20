@@ -743,7 +743,7 @@ impl RepositoryView {
         self.load_command_options(cx);
     }
 
-    fn finish_open(&mut self, cx: &mut Context<Self>) {
+    fn finish_first_page(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.open_deferred) {
             self.load_deferred_open(cx);
         }
@@ -848,7 +848,7 @@ impl RepositoryView {
             PageEffect::Restart => self.restart_history(cx),
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                 self.report_history_failure(detail, cx);
-                self.finish_open(cx);
+                self.finish_first_page(cx);
             }
             PageEffect::Prepended => {
                 let added = self.graph.match_count(&self.graph_query).saturating_sub(shown_before);
@@ -857,7 +857,7 @@ impl RepositoryView {
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => {
-                self.finish_open(cx);
+                self.finish_first_page(cx);
                 self.restore_scroll();
                 if was_staging {
                     self.verify_selection(cx);

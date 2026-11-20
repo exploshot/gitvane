@@ -467,7 +467,7 @@ impl RepositoryWatchService {
         let callback_ref_changes = ref_changes.clone();
         let callback_common =
             if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
-        let relevance = git_engine::repository_watch_relevance(repo_path)?;
+        let relevance = WatchFilter::new(repo_path, remote)?;
         let new_directories: NewDirectories = Arc::new(Mutex::new(Vec::new()));
         let callback_new_directories = Arc::clone(&new_directories);
         let mut watcher =
@@ -487,7 +487,7 @@ impl RepositoryWatchService {
                                 &content_roots,
                                 &expected_creation,
                                 &recovery_ancestor_paths,
-                                |path| relevance.affects_repository(&[path.to_path_buf()]),
+                                |path| relevance.affects(std::slice::from_ref(&path.to_path_buf())),
                                 |path| {
                                     std::fs::symlink_metadata(path)
                                         .map(|metadata| metadata.is_dir())
@@ -507,7 +507,7 @@ impl RepositoryWatchService {
                             return;
                         }
                         if !callback_topology.load(Ordering::Acquire) {
-                            match relevance.affects_repository(&event.paths) {
+                            match relevance.affects(&event.paths) {
                                 Ok(true) => {}
                                 Ok(false) => return,
                                 Err(error) => {
@@ -561,7 +561,7 @@ impl RepositoryWatchService {
                 }
             })
             .map_err(watch_error)?;
-        let worker_relevance = git_engine::repository_watch_relevance(repo_path)?;
+        let worker_relevance = WatchFilter::new(repo_path, remote)?;
         let mut watched_directories = 0;
         for path in paths {
             watched_directories += watch_tree(&mut watcher, &worker_relevance, path.clone())?;
@@ -894,7 +894,7 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
 struct RecoveryWorker {
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
-    relevance: git_engine::RepositoryWatchRelevance,
+    relevance: WatchFilter,
     new_directories: NewDirectories,
     recovery: Option<RecoveryCoverage>,
     ref_changes: Option<RefChanges>,
@@ -1026,7 +1026,7 @@ fn run_events(
                         return Ok(());
                     }
                     match receiver.recv_timeout(wait) {
-                        Ok(()) => {}
+                        Ok(()) => watch_new_directories(&mut worker, &last_error)?,
                         Err(mpsc::RecvTimeoutError::Timeout) => break,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     }
@@ -1084,6 +1084,31 @@ fn run_events(
     Ok(())
 }
 
+struct WatchFilter {
+    relevance: git_engine::RepositoryWatchRelevance,
+    unfiltered_git_dir: Option<PathBuf>,
+}
+
+impl WatchFilter {
+    fn new(repo_path: &str, remote: bool) -> Result<Self, Error> {
+        let unfiltered_git_dir =
+            if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
+        Ok(Self {
+            relevance: git_engine::repository_watch_relevance(repo_path)?,
+            unfiltered_git_dir,
+        })
+    }
+
+    fn affects(&self, paths: &[PathBuf]) -> Result<bool, Error> {
+        if let Some(git_dir) = &self.unfiltered_git_dir
+            && paths.iter().any(|path| path.starts_with(git_dir))
+        {
+            return Ok(true);
+        }
+        self.relevance.affects_repository(paths)
+    }
+}
+
 fn queue_directories(
     queue: &NewDirectories,
     event: &notify::Event,
@@ -1111,7 +1136,7 @@ fn skip_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
 
 fn watch_tree(
     watcher: &mut RecommendedWatcher,
-    relevance: &git_engine::RepositoryWatchRelevance,
+    relevance: &WatchFilter,
     start: PathBuf,
 ) -> Result<u32, Error> {
     if NATIVE_RECURSION {
@@ -1121,7 +1146,7 @@ fn watch_tree(
     let mut watched = 0;
     let mut pending = vec![start];
     while let Some(directory) = pending.pop() {
-        if !relevance.affects_repository(std::slice::from_ref(&directory))? {
+        if !relevance.affects(std::slice::from_ref(&directory))? {
             continue;
         }
         match watcher.watch(&directory, RecursiveMode::NonRecursive) {

@@ -11,8 +11,8 @@ use shared_types::{
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::pull_request_checkout::{
-    PullRequestCheckoutHost, PullRequestCheckoutInput, plan_pull_request_checkout,
-    run_pull_request_checkout,
+    PullRequestCheckoutHost, PullRequestCheckoutInput, PullRequestCheckoutPlan,
+    plan_pull_request_checkout, run_pull_request_checkout,
 };
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportOperation;
@@ -84,55 +84,47 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
     }
 }
 
-pub(super) async fn check_out_pull_request(
-    session: Arc<DashboardSession>,
-    path: PathBuf,
+async fn plan_checkout(
+    session: &DashboardSession,
+    path: &PathBuf,
     target: PullRequestCheckoutTarget,
-) -> Result<()> {
-    let provider = provider_kind(&session, &target.connection_id).await?;
+) -> Result<PullRequestCheckoutPlan> {
+    let provider = provider_kind(session, &target.connection_id).await?;
     let remotes =
         session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
     let remote_name = default_remote_name(&remotes, None)
         .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_REMOTE.to_owned() })?
         .to_owned();
-    let plan = plan_pull_request_checkout(PullRequestCheckoutInput {
+    plan_pull_request_checkout(PullRequestCheckoutInput {
         provider,
         remote_name,
         number: target.number,
         head_branch: target.head_branch,
         expected_head: target.expected_head,
-    })?;
+    })
+}
+
+pub(super) async fn check_out_pull_request(
+    session: Arc<DashboardSession>,
+    path: PathBuf,
+    target: PullRequestCheckoutTarget,
+) -> Result<()> {
+    let plan = plan_checkout(&session, &path, target).await?;
     run_pull_request_checkout(&SessionCheckoutHost { session, path }, &plan).await
 }
 
-pub(super) async fn fetch_pull_request_head(
+pub(super) async fn ensure_pull_request_head(
     session: Arc<DashboardSession>,
     path: PathBuf,
-    connection_id: &str,
-    number: u64,
-    head: String,
+    target: PullRequestCheckoutTarget,
 ) -> Result<()> {
-    let present =
-        session.read(path.clone(), ReadOperation::ResolveRevision { revision: head.clone() }).await;
-    match present {
+    let host = SessionCheckoutHost { session, path };
+    match host.resolve(target.expected_head.clone()).await {
         Ok(_) => return Ok(()),
         Err(Error::RevisionNotFound { .. }) => {}
         Err(error) => return Err(error),
     }
-    let provider = provider_kind(&session, connection_id).await?;
-    let remotes =
-        session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
-    let remote_name = default_remote_name(&remotes, None)
-        .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_REMOTE.to_owned() })?
-        .to_owned();
-    let plan = plan_pull_request_checkout(PullRequestCheckoutInput {
-        provider,
-        remote_name,
-        number,
-        head_branch: None,
-        expected_head: head,
-    })?;
-    let host = SessionCheckoutHost { session, path };
+    let plan = plan_checkout(&host.session, &host.path, target).await?;
     host.fetch(plan.fetch).await?;
     host.resolve(plan.expected_head).await.map(drop)
 }

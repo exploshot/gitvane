@@ -26,12 +26,12 @@ use shared_types::review_draft_ipc::{
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
 
-use super::pull_request_checkout::fetch_pull_request_head;
+use super::pull_request_checkout::ensure_pull_request_head;
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
 use crate::model::{
     DraftBinding, DraftCommentEdit, DraftRecoveryAction, DraftRecoveryRequest, DraftSave,
-    DraftSnapshot, DraftSubmit,
+    DraftSnapshot, DraftSubmit, PullRequestCheckoutTarget,
 };
 use crate::pull_requests::now_seconds;
 
@@ -201,12 +201,15 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            fetch_pull_request_head(
+            ensure_pull_request_head(
                 session,
                 PathBuf::from(&save.binding.repo_path),
-                &review.connection_id,
-                review.number,
-                save.head_oid.clone(),
+                PullRequestCheckoutTarget {
+                    connection_id: review.connection_id,
+                    number: review.number,
+                    head_branch: None,
+                    expected_head: save.head_oid.clone(),
+                },
             )
             .await?;
             let request = save_request(environment.store(), save).await?;

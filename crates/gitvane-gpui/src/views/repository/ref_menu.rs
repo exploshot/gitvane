@@ -22,6 +22,7 @@ impl RepositoryView {
         if !entered {
             return;
         }
+        self.ensure_history_reorder(cx);
         let sha = sha.to_owned();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor()

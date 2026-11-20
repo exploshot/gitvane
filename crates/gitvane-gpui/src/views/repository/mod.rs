@@ -196,6 +196,7 @@ pub struct RepositoryView {
     history_reorder: HistoryReorder,
     reorder_loads: LoadGate,
     reorder_due: bool,
+    open_deferred: bool,
     divergence_loads: LoadGate,
     divergence_requested: Vec<[String; 4]>,
     selection_checks: SelectionChecks,
@@ -395,6 +396,7 @@ impl RepositoryView {
             history_reorder: HistoryReorder::default(),
             reorder_loads: LoadGate::default(),
             reorder_due: false,
+            open_deferred: true,
             divergence_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
@@ -690,10 +692,9 @@ impl RepositoryView {
                     let wanted = self.stack.selected_id();
                     self.load_stacks(wanted, cx);
                 }
-                self.refresh_working(cx);
-                self.load_identity(cx);
-                self.load_commit_prefix(cx);
-                self.load_command_options(cx);
+                if !self.open_deferred {
+                    self.load_deferred_open(cx);
+                }
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if pin.cleared {
                     self.persist_pin(None, cx);
@@ -712,13 +713,10 @@ impl RepositoryView {
                 if pin.moved || pin.filter_dropped || self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
                     self.restart_history(cx);
-                    self.reorder_due = true;
-                } else {
-                    self.load_history_reorder(data.current_branch().map(str::to_owned), cx);
-                    if self.selection_checks.take_deferred() {
-                        self.check_selection(cx);
-                    }
+                } else if self.selection_checks.take_deferred() {
+                    self.check_selection(cx);
                 }
+                self.reorder_due = true;
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
@@ -736,6 +734,19 @@ impl RepositoryView {
         };
         self.load_divergence(cx);
         cx.notify();
+    }
+
+    fn load_deferred_open(&mut self, cx: &mut Context<Self>) {
+        self.refresh_working(cx);
+        self.load_identity(cx);
+        self.load_commit_prefix(cx);
+        self.load_command_options(cx);
+    }
+
+    fn finish_open(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.open_deferred) {
+            self.load_deferred_open(cx);
+        }
     }
 
     fn restart_history(&mut self, cx: &mut Context<Self>) {
@@ -836,7 +847,8 @@ impl RepositoryView {
         match effect {
             PageEffect::Restart => self.restart_history(cx),
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
-                self.report_history_failure(detail, cx)
+                self.report_history_failure(detail, cx);
+                self.finish_open(cx);
             }
             PageEffect::Prepended => {
                 let added = self.graph.match_count(&self.graph_query).saturating_sub(shown_before);
@@ -845,13 +857,7 @@ impl RepositoryView {
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
             PageEffect::Applied => {
-                if std::mem::take(&mut self.reorder_due) {
-                    let branch = match &self.state {
-                        RepositoryState::Ready(data) => data.current_branch().map(str::to_owned),
-                        _ => None,
-                    };
-                    self.load_history_reorder(branch, cx);
-                }
+                self.finish_open(cx);
                 self.restore_scroll();
                 if was_staging {
                     self.verify_selection(cx);

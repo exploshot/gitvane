@@ -253,7 +253,19 @@ impl RepositoryView {
         }
     }
 
-    pub(super) fn load_history_reorder(&mut self, branch: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn ensure_history_reorder(&mut self, cx: &mut Context<Self>) {
+        if !self.reorder_due {
+            return;
+        }
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let branch = data.current_branch().map(str::to_owned);
+        self.reorder_due = false;
+        self.load_history_reorder(branch, cx);
+    }
+
+    fn load_history_reorder(&mut self, branch: Option<String>, cx: &mut Context<Self>) {
         let generation = self.reorder_loads.begin();
         let Some(branch) = branch else {
             self.history_reorder.refuse(ReorderReason::NoUpstream);
@@ -336,6 +348,7 @@ impl RepositoryView {
         let Some(source) = self.graph_selected.clone() else {
             return;
         };
+        self.ensure_history_reorder(cx);
         let gate = self.history_reorder.gate(reorder_block(&self.operations));
         match gate.neighbor(&source, direction) {
             Ok(target) => self.reorder_commits(&source, &target, cx),

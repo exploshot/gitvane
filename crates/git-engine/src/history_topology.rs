@@ -408,8 +408,7 @@ where
         .env("LC_ALL", "C")
         .arg("--no-replace-objects")
         .arg("--git-dir")
-        .arg(directory)
-        .args(["--shallow-file", "/dev/null"]);
+        .arg(directory);
     if let Some(worktree) = worktree {
         command.arg("--work-tree").arg(worktree);
     }

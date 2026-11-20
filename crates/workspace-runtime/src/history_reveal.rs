@@ -124,7 +124,7 @@ where
                 detail: INDEX_NOT_SETTLED.to_owned(),
             });
         } else {
-            tokio::time::sleep(INDEX_POLL_INTERVAL).await;
+            tokio::time::sleep(INDEX_PROGRESS_POLL_INTERVAL).await;
         }
     }
 }

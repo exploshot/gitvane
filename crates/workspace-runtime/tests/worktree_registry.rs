@@ -469,7 +469,9 @@ fn batch_worktree_grant_keeps_healthy_rows_when_one_checkout_disappears() {
     repository.worktree("batch-missing", &missing, None).unwrap();
     repository.worktree("batch-healthy", &healthy, None).unwrap();
     let paths = [missing.to_str().unwrap().to_owned(), healthy.to_str().unwrap().to_owned()];
-    let mut states = git_engine::get_worktree_states(main.to_str().unwrap(), &paths).unwrap();
+    let mut states =
+        git_engine::get_worktree_states_with_hook(main.to_str().unwrap(), &paths, |_| Ok(()))
+            .unwrap();
     let populated = states.iter().filter(|read| read.state.is_some()).count();
     assert_eq!(populated, paths.len());
     let common = git_engine::repository_identity(main.to_str().unwrap()).unwrap();

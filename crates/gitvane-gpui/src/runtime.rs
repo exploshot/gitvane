@@ -48,6 +48,7 @@ use providers::git_config_credentials::GitConfigCredentials;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
+use shared_types::WorktreeStateRead;
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
@@ -104,7 +105,7 @@ use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
-use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::jobs::{MutationInterruption, named_job_for_request};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -2163,6 +2164,28 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             read_superseding(&session, path, ReadOperation::Status {}).await?.into_status()
         })
+    }
+
+    pub fn worktree_states(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> (Option<JobId>, RuntimeFuture<Vec<WorktreeStateRead>>) {
+        let operation = ReadOperation::WorktreeStates { paths };
+        let session = Arc::clone(&self.session);
+        match named_job_for_request(operation.command_name(), &path, &operation) {
+            Ok(job) => {
+                let reading = job.clone();
+                let read = run_on(&self.handle, async move {
+                    session
+                        .read_as(path, operation, Some(reading))
+                        .await?
+                        .into_get_worktree_states()
+                });
+                (Some(job), read)
+            }
+            Err(error) => (None, Box::pin(async move { Err(error) })),
+        }
     }
 
     pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {

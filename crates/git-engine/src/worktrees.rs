@@ -4627,14 +4627,7 @@ fn staging_repository_identity_matches(path: &Path, common: &Path) -> Result<boo
     Ok(bytes == expected)
 }
 
-pub fn get_worktree_states(
-    repo_path: &str,
-    paths: &[String],
-) -> Result<Vec<WorktreeStateRead>, Error> {
-    get_worktree_states_with_hook(repo_path, paths, |_| Ok(()))
-}
-
-fn get_worktree_states_with_hook(
+pub fn get_worktree_states_with_hook(
     repo_path: &str,
     paths: &[String],
     before_status: impl Fn(&Path) -> Result<(), Error>,
@@ -4680,6 +4673,7 @@ fn get_worktree_states_with_hook(
                     }
                 }
             }
+            before_status(Path::new(&resolved))?;
             let result = match records.get(&resolved) {
                 Some(record) => {
                     let status = if record.prunable || record.unavailable_reason.is_some() {
@@ -4688,15 +4682,14 @@ fn get_worktree_states_with_hook(
                         directory_missing(Path::new(&resolved), STATE_OPERATION).and_then(
                             |missing| {
                                 if missing {
-                                    Ok(unavailable_status())
+                                    Err(Error::RepositoryPathUnavailable {
+                                        path: PathBuf::from(&resolved),
+                                    })
                                 } else {
                                     with_admitted_worktree(
                                         Path::new(&resolved),
                                         STATE_OPERATION,
-                                        || {
-                                            before_status(Path::new(&resolved))?;
-                                            get_repository_status(&resolved)
-                                        },
+                                        || get_repository_status(&resolved),
                                     )
                                 }
                             },
@@ -4723,9 +4716,12 @@ fn get_worktree_states_with_hook(
                     path: resolved.clone(),
                     state: None,
                     error: Some(error.to_string()),
-                    unavailable_reason: records
-                        .contains_key(&resolved)
-                        .then(|| worktree_unavailable_reason(Path::new(&resolved))),
+                    unavailable_reason: matches!(
+                        error,
+                        Error::RepositoryPathUnavailable { .. }
+                            | Error::PreviewSourceUnavailable { .. }
+                    )
+                    .then(|| worktree_unavailable_reason(Path::new(&resolved))),
                 }),
             }
         })

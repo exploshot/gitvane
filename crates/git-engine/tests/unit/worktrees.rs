@@ -1,4 +1,4 @@
-use super::{get_worktree_states, get_worktree_states_with_hook};
+use super::get_worktree_states_with_hook;
 use crate::repository::{repository_metadata, with_repository_binding};
 use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_errors::Error;
@@ -267,6 +267,7 @@ fn libgit2_worktree_iteration_skips_admin_removed_after_listing() {
     assert_eq!(state.linked_seen, EXPECTED_VISITED_LINKED_WORKTREES);
 }
 
+#[cfg(unix)]
 #[test]
 fn bulk_worktree_states_propagates_linked_metadata_race_without_row_error() {
     let root = tempfile::tempdir().expect("temporary directory");
@@ -288,8 +289,6 @@ fn bulk_worktree_states_propagates_linked_metadata_race_without_row_error() {
     let linked = linked.canonicalize().expect("canonical linked checkout");
     let selected_metadata =
         repository_metadata(checkout.to_str().expect("checkout path")).expect("selected metadata");
-    let linked_metadata =
-        repository_metadata(linked.to_str().expect("linked path")).expect("linked metadata");
     let parked = root.path().join("parked-linked");
     let paths = vec![linked.to_str().expect("linked path").to_owned()];
     let registered_population = repository.worktrees().expect("registered worktrees").len();
@@ -303,15 +302,18 @@ fn bulk_worktree_states_propagates_linked_metadata_race_without_row_error() {
             |path| {
                 assert_eq!(path, linked.as_path());
                 std::fs::rename(&linked, &parked).expect("park linked checkout");
-                std::fs::create_dir(&linked).expect("replace linked checkout");
-                let failure = with_repository_binding(&linked, &linked_metadata, || Ok(()));
-                std::fs::remove_dir(&linked).expect("remove replacement checkout");
-                std::fs::rename(&parked, &linked).expect("restore linked checkout");
-                failure
+                std::os::unix::fs::symlink(&parked, &linked).expect("alias linked checkout");
+                Ok(())
             },
         );
         assert!(matches!(raced, Err(Error::RepositoryMetadataChanged { .. })));
-        let restored = get_worktree_states(checkout.to_str().expect("checkout path"), &paths)?;
+        std::fs::remove_file(&linked).expect("remove alias");
+        std::fs::rename(&parked, &linked).expect("restore linked checkout");
+        let restored = get_worktree_states_with_hook(
+            checkout.to_str().expect("checkout path"),
+            &paths,
+            |_| Ok(()),
+        )?;
         assert_eq!(restored.len(), registered_population);
         assert!(restored[0].state.is_some());
         assert!(restored[0].error.is_none());

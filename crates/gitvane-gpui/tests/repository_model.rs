@@ -422,10 +422,10 @@ fn unavailable_load_failures_do_not_become_failed() {
 }
 
 #[test]
-fn watch_validation_failure_is_a_toast_and_an_unavailable_state() {
+fn watch_validation_failure_is_a_toast_and_keeps_the_repository_available() {
     let error = Error::Validation { reason: "path is not utf-8".to_owned() };
     let effect = watch_start_effect(&error);
-    assert_eq!(effect.unavailable, Some(RepositoryUnavailableReason::InvalidRepository));
+    assert_eq!(effect.unavailable, None);
     assert_eq!(effect.toast, Some(error.to_string()));
 }
 

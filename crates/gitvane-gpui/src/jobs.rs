@@ -271,11 +271,14 @@ async fn settle_work<T>(
     let result = work.await;
     let outcome = match &result {
         Ok(value) => classify(value),
-        Err(error) if is_cancelled(error) => JobOutcome::Cancelled,
-        Err(_) => JobOutcome::Failed,
+        Err(error) => failure_outcome(error),
     };
     settle(jobs, messages, id, outcome, cx);
     result
+}
+
+pub fn failure_outcome(error: &Error) -> JobOutcome {
+    if is_cancelled(error) { JobOutcome::Cancelled } else { JobOutcome::Failed }
 }
 
 pub fn is_cancelled(error: &Error) -> bool {

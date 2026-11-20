@@ -137,7 +137,10 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
             .expect("restore linked checkout after read");
         failure
     });
-    let state_paths = vec![linked.to_str().expect("linked path").to_owned()];
+    let state_paths = vec![
+        checkout.to_str().expect("checkout path").to_owned(),
+        linked.to_str().expect("linked path").to_owned(),
+    ];
     let concurrent_states = execute_read_with_retry_hook(
         Arc::clone(&scope),
         &scheduler,
@@ -156,9 +159,9 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
     let updated_sha = updated.to_string();
     assert_eq!(concurrent_states.len(), state_paths.len());
     assert!(!concurrent_states.is_empty());
-    assert!(concurrent_states[0].error.is_none());
+    assert!(concurrent_states.iter().all(|row| row.error.is_none()));
     assert_eq!(
-        concurrent_states[0].state.as_ref().expect("linked state").worktree.head_oid.as_deref(),
+        concurrent_states[1].state.as_ref().expect("linked state").worktree.head_oid.as_deref(),
         Some(updated_sha.as_str())
     );
     let event = receiver.recv_timeout(WATCH_EVENT_DEADLINE).expect("watch invalidation");

@@ -8,14 +8,15 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
     FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful, Task,
     WeakEntity, Window, deferred, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
-    ImageBlobRead, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
-    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeUnavailableReason,
+    ImageBlobRead, JobId, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
+    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::mutations::MutationOperation;
@@ -44,7 +45,9 @@ use crate::element_ids::{
     WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
     hunk_unstage_id,
 };
-use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
+use crate::jobs::{
+    BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
+};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::SidebarFocus;
 use crate::model::preview_files;
@@ -261,6 +264,7 @@ pub struct RepositoryView {
     inspected_working: WorkingTreeModel,
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
+    worktree_loads: BTreeMap<u64, (Task<()>, Option<JobId>)>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
     noticed: NoticedComposer,
@@ -459,6 +463,7 @@ impl RepositoryView {
             inspected_working: WorkingTreeModel::default(),
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
+            worktree_loads: BTreeMap::new(),
             coupling_paths: Vec::new(),
             ownership: OwnershipGapsModel::default(),
             noticed: NoticedComposer::QUIET,
@@ -1075,6 +1080,7 @@ impl RepositoryView {
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason, cx: &mut Context<Self>) {
         self.selection_checks.cancel();
+        self.cancel_worktree_loads(cx);
         self.close_panels();
         self.close_subviews();
         self.subview = RepositorySubview::History;
@@ -2077,18 +2083,40 @@ impl RepositoryView {
         self.dismiss_worktree_messages(&departed, cx);
         let rows = worktree_rows(&self.path, None, worktrees, &self.worktree_counts);
         self.report_unavailable_worktrees(&rows, cx);
-        for path in targets {
-            if self.worktree_health.begin_read(&path) {
-                self.read_worktree_status(path, cx);
-            }
+        let pending = targets
+            .into_iter()
+            .filter(|path| self.worktree_health.begin_read(path))
+            .collect::<Vec<_>>();
+        self.read_worktree_states(&pending, cx);
+    }
+
+    fn cancel_worktree_loads(&mut self, cx: &mut Context<Self>) {
+        for (id, (_, job)) in std::mem::take(&mut self.worktree_loads) {
+            let cancelling = job.map(|job| self.runtime.cancel_job(job));
+            let jobs = self.jobs.clone();
+            let messages = self.messages.clone();
+            cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let cancelled = match cancelling {
+                    Some(cancelling) => cancelling.await.map(drop),
+                    None => Ok(()),
+                };
+                settle(&jobs, &messages, id, JobOutcome::Cancelled, cx);
+                if let Err(error) = cancelled {
+                    let detail = Some(error.to_string());
+                    deliver_from_task(&messages, copy::WORKTREE_LOAD_CANCEL_FAILED, detail, cx);
+                }
+            })
+            .detach();
         }
+        let mut departed = self.worktree_health.reset();
+        departed.push(self.path.display().to_string());
+        self.dismiss_worktree_messages(&departed, cx);
     }
 
     pub fn retire_worktree_messages(&mut self, cx: &mut Context<Self>) {
-        let mut paths = self.worktree_health.retarget(&[]);
-        paths.push(self.path.display().to_string());
-        paths.push(self.shown_path().display().to_string());
-        self.dismiss_worktree_messages(&paths, cx);
+        self.cancel_worktree_loads(cx);
+        let shown = [self.shown_path().display().to_string()];
+        self.dismiss_worktree_messages(&shown, cx);
         self.report_unavailable_worktrees(&[], cx);
     }
 
@@ -2100,96 +2128,126 @@ impl RepositoryView {
         });
     }
 
-    fn read_worktree_status(&mut self, path: String, cx: &mut Context<Self>) {
-        let loading = self.runtime.status(PathBuf::from(&path));
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(
-                &jobs,
-                &messages,
-                copy::JOB_LOADING_WORKTREE_STATUS,
-                async { Ok::<_, Error>(loading.await) },
-                cx,
-            )
-            .await
-            .and_then(|status| status);
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_worktree_counts(path, outcome, cx));
-            }
-        })
-        .detach();
+    fn read_worktree_states(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        for batch in paths.chunks(git_engine::MAX_WORKTREE_STATE_PATHS) {
+            let batch = batch.to_vec();
+            let (job, loading) = self.runtime.worktree_states(self.path.clone(), batch.clone());
+            let jobs = self.jobs.clone();
+            let messages = self.messages.clone();
+            let id = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_WORKTREE_STATUS, cx));
+            let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let outcome = loading.await;
+                let settled =
+                    outcome.as_ref().map_or_else(failure_outcome, |_| JobOutcome::Finished);
+                settle(&jobs, &messages, id, settled, cx);
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.apply_worktree_states(id, batch, outcome, cx));
+                }
+            });
+            self.worktree_loads.insert(id, (task, job));
+        }
     }
 
-    fn apply_worktree_counts(
+    fn apply_worktree_states(
         &mut self,
-        path: String,
-        outcome: Result<RepositoryStatus>,
+        id: u64,
+        batch: Vec<String>,
+        outcome: Result<Vec<WorktreeStateRead>>,
         cx: &mut Context<Self>,
     ) {
-        self.worktree_health.finish_read(&path);
-        if !self.worktree_health.is_target(&path) {
+        batch.iter().for_each(|path| self.worktree_health.finish_read(path));
+        let Some((task, _)) = self.worktree_loads.remove(&id) else {
+            self.messages.update(cx, |messages, cx| messages.push(copy::JOB_UNTRACKED, None, cx));
             return;
-        }
-        match outcome {
-            Ok(status) => {
-                let readout = WorktreeReadout::Counts(ChangeCounts::of_status(&status));
-                let changed = self.worktree_counts.insert(path.clone(), readout) != Some(readout);
-                self.worktree_health.recovered(&path);
-                self.dismiss_worktree_messages(std::slice::from_ref(&path), cx);
-                let rows = self.graph_worktrees();
-                self.report_unavailable_worktrees(&rows, cx);
-                if changed {
-                    cx.notify();
-                }
+        };
+        task.detach();
+        let paired = outcome.and_then(|reads| {
+            if reads.len() == batch.len() {
+                Ok(batch.iter().cloned().zip(reads).collect::<Vec<_>>())
+            } else {
+                Err(Error::Validation { reason: copy::WORKTREE_STATE_MISMATCH.to_owned() })
             }
+        });
+        let outcomes = match paired {
+            Ok(reads) => reads
+                .into_iter()
+                .map(|(path, read)| (path, WorktreeFailure::of_read(read)))
+                .collect(),
+            Err(error) if is_cancelled(&error) => return,
             Err(error) => {
-                self.fail_worktree_status(path, &error, cx);
-                cx.notify();
+                let failure = WorktreeFailure::classify(&error);
+                batch.into_iter().map(|path| (path, Err(failure.clone()))).collect()
             }
-        }
+        };
+        self.apply_worktree_outcomes(outcomes, cx);
     }
 
-    fn fail_worktree_status(&mut self, path: String, error: &Error, cx: &mut Context<Self>) {
-        let failure = WorktreeFailure::classify(error);
-        let reason = failure.unavailable_reason();
-        if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
-            self.inspected_working.mark_unavailable(reason);
-        }
-        self.worktree_counts.insert(
-            path.clone(),
-            WorktreeReadout::Unavailable(reason.map(WorktreeUnavailableReason::from)),
-        );
-        match reason {
-            Some(_) => {
-                let rows = self.graph_worktrees();
-                self.report_unavailable_worktrees(&rows, cx);
+    fn apply_worktree_outcomes(
+        &mut self,
+        outcomes: Vec<(String, std::result::Result<RepositoryStatus, WorktreeFailure>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let (mut failed, mut reported) = (Vec::new(), Vec::new());
+        for (path, outcome) in outcomes {
+            if !self.worktree_health.is_target(&path) {
+                continue;
             }
-            None => {
+            let failure = match outcome {
+                Ok(status) => {
+                    let readout = WorktreeReadout::Counts(ChangeCounts::of_status(&status));
+                    self.worktree_counts.insert(path.clone(), readout);
+                    self.worktree_health.recovered(&path);
+                    self.dismiss_worktree_messages(std::slice::from_ref(&path), cx);
+                    continue;
+                }
+                Err(failure) => failure,
+            };
+            let reason = failure.unavailable_reason();
+            if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
+                self.inspected_working.mark_unavailable(reason);
+            }
+            let readout = WorktreeReadout::Unavailable(reason.map(WorktreeUnavailableReason::from));
+            self.worktree_counts.insert(path.clone(), readout);
+            if reason.is_none() && !reported.contains(&failure) {
                 let repository = self.repository_label.clone();
                 self.messages.update(cx, |messages, cx| {
                     messages.report_worktree_status(repository, &path, &failure, cx)
                 });
+                reported.push(failure);
             }
+            failed.push(path);
         }
-        self.retry_worktree_status(path, cx);
+        let rows = self.graph_worktrees();
+        self.report_unavailable_worktrees(&rows, cx);
+        self.retry_worktree_statuses(failed, cx);
+        cx.notify();
     }
 
-    fn retry_worktree_status(&mut self, path: String, cx: &mut Context<Self>) {
-        let ticket = self.worktree_health.failed(path.clone());
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(ticket.delay).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.retry_worktree_due(path, ticket.token, cx));
-            }
-        })
-        .detach();
+    fn retry_worktree_statuses(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        for (delay, tickets) in self.worktree_health.failed_all(paths) {
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                cx.background_executor().timer(delay).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.retry_worktrees_due(tickets, cx));
+                }
+            })
+            .detach();
+        }
     }
 
-    fn retry_worktree_due(&mut self, path: String, token: u64, cx: &mut Context<Self>) {
-        if self.worktree_health.retry_due(&path, token) {
-            self.read_worktree_status(path, cx);
-        }
+    fn retry_worktrees_due(&mut self, tickets: Vec<(String, u64)>, cx: &mut Context<Self>) {
+        let due = tickets
+            .into_iter()
+            .filter(|(path, token)| {
+                self.worktree_health.retry_due(path, *token)
+                    && self.worktree_health.begin_read(path)
+            })
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>();
+        self.read_worktree_states(&due, cx);
     }
 
     fn load_identity(&mut self, cx: &mut Context<Self>) {

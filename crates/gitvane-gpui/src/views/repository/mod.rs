@@ -979,7 +979,7 @@ impl RepositoryView {
             || self.graph.reload_pending()
             || match &self.state {
                 RepositoryState::Ready(previous) => data.moves_graph(previous),
-                _ => self.graph.is_empty() && !self.graph.in_flight(),
+                _ => !self.open_deferred || (self.graph.is_empty() && !self.graph.in_flight()),
             }
     }
 

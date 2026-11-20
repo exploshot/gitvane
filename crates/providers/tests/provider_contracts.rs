@@ -382,11 +382,9 @@ async fn github_hover_uses_the_authoritative_review_decision() {
     let mut observed = 0;
     for (wire_decision, expected, rejected) in cases {
         let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
-        let transport = ScriptedTransport::new(vec![
-            response(github_repository(scope.instance())),
-            response(json!({"data":{"repository":{"databaseId":42,
-                "pullRequest":{"number":7,"reviewDecision":wire_decision}}}})),
-        ]);
+        let transport =
+            ScriptedTransport::new(vec![response(json!({"data":{"repository":{"databaseId":42,
+                "pullRequest":{"number":7,"reviewDecision":wire_decision}}}}))]);
         let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
         let result = adapter.hover_review_decision(&identity(&scope), 7).await;
         if rejected {
@@ -394,11 +392,11 @@ async fn github_hover_uses_the_authoritative_review_decision() {
         } else {
             assert_eq!(result.unwrap(), expected);
         }
-        transport.assert_exhausted(2);
+        transport.assert_exhausted(1);
         let requests = transport.requests.lock().unwrap();
-        assert_eq!(requests[1].url().path(), "/graphql");
+        assert_eq!(requests[0].url().path(), "/graphql");
         let body: Value =
-            serde_json::from_slice(requests[1].body().unwrap().as_bytes().unwrap()).unwrap();
+            serde_json::from_slice(requests[0].body().unwrap().as_bytes().unwrap()).unwrap();
         assert_eq!(body["variables"]["number"], 7);
         assert!(body["query"].as_str().unwrap().contains("reviewDecision"));
         observed += 1;

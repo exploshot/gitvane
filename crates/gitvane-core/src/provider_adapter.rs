@@ -1397,6 +1397,11 @@ impl<'a> AdapterPageSource<'a> {
 }
 
 impl PullRequestPageSource for AdapterPageSource<'_> {
+    fn open_pass_checkpoint(&self) -> Option<&'static str> {
+        matches!(self.adapter, Adapter::GitHub(_))
+            .then_some(providers::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX)
+    }
+
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
         match checkpoint {
             Some(cursor) => {
@@ -1664,6 +1669,10 @@ impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, 
 
     fn take_page_error(&self) -> Result<Option<Error>, Error> {
         self.inner.take_page_error()
+    }
+
+    fn open_pass_checkpoint(&self) -> Option<&'static str> {
+        self.inner.open_pass_checkpoint()
     }
 }
 

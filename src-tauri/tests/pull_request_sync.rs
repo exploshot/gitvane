@@ -1443,21 +1443,6 @@ impl HttpTransport for FixtureTransport {
     }
 }
 
-fn fixture_repo_response(id: u64, full_name: &str) -> TransportResult {
-    Ok(HttpResponse {
-        status: StatusCode::OK,
-        headers: HeaderMap::new(),
-        body: serde_json::to_vec(&serde_json::json!({
-            "id": id,
-            "full_name": full_name,
-            "default_branch": "main",
-            "fork": false,
-            "html_url": format!("https://github.com/{full_name}"),
-        }))
-        .unwrap(),
-    })
-}
-
 fn fixture_graphql_response(data: serde_json::Value) -> TransportResult {
     Ok(HttpResponse {
         status: StatusCode::OK,
@@ -1627,13 +1612,11 @@ fn fixture_gitlab_adapter(transport: Arc<FixtureTransport>) -> (GitlabAdapter, R
 
 #[tokio::test]
 async fn a_gitlab_page_and_a_github_page_produce_the_same_store_observations() {
-    let github_transport = FixtureTransport::new(vec![
-        fixture_repo_response(42, "octocat/hello-world"),
-        fixture_graphql_response(fixture_github_page(vec![
+    let github_transport =
+        FixtureTransport::new(vec![fixture_graphql_response(fixture_github_page(vec![
             fixture_github_pr_node(),
             fixture_github_pr_node_merged(),
-        ])),
-    ]);
+        ]))]);
     let (github_adapter, github_repo) = fixture_github_adapter(github_transport.clone());
     let github_cursor =
         PullRequestSyncCursor::first(github_adapter.scope(), github_repo.remote_id());
@@ -1665,12 +1648,12 @@ async fn a_gitlab_page_and_a_github_page_produce_the_same_store_observations() {
 
     let github_requests = github_transport.requests.lock().unwrap();
     let github_req_population = github_requests.len();
-    assert_eq!(github_req_population, 2);
-    let gql_req = &github_requests[1];
+    assert_eq!(github_req_population, 1);
+    let gql_req = &github_requests[0];
     let gql_body: serde_json::Value =
         serde_json::from_slice(gql_req.body().unwrap().as_bytes().unwrap()).unwrap();
     let query_str = gql_body["query"].as_str().unwrap();
-    assert!(query_str.contains("OPEN, MERGED, CLOSED"));
+    assert!(query_str.contains("$states"));
 
     let gitlab_requests = gitlab_transport.requests.lock().unwrap();
     let gitlab_req_population = gitlab_requests.len();

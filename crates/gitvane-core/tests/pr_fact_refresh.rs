@@ -161,9 +161,7 @@ async fn github_base_change_resets_pending_conflict_retry_deadline() {
         replies: Mutex::new(
             vec![
                 response(json!([])),
-                github_repository_response(),
                 github_page(json!(null)),
-                github_repository_response(),
                 github_page_with_base(json!(null), changed_base),
             ]
             .into(),
@@ -224,14 +222,7 @@ async fn github_base_change_resets_pending_conflict_retry_deadline() {
 #[tokio::test]
 async fn pull_request_sync_clock_failure_records_failed_state_at_last_valid_time() {
     let transport = Arc::new(ScriptedTransport {
-        replies: Mutex::new(
-            vec![
-                response(json!([])),
-                github_repository_response(),
-                github_page(json!("MERGEABLE")),
-            ]
-            .into(),
-        ),
+        replies: Mutex::new(vec![response(json!([])), github_page(json!("MERGEABLE"))].into()),
         requests: Mutex::new(Vec::new()),
     });
     let connected = github_connection_with_transport(transport);
@@ -268,16 +259,6 @@ async fn pull_request_sync_clock_failure_records_failed_state_at_last_valid_time
     assert_eq!(sync.status, store::PullRequestSyncStatus::Failed);
     assert!(sync.failure.is_some());
     assert_eq!(sync.last_attempt_at, TEST_TIMESTAMP);
-}
-
-fn github_repository_response() -> TransportResult {
-    response(json!({
-        "id": 42,
-        "full_name": "example/project",
-        "default_branch": "main",
-        "fork": false,
-        "html_url": "https://github.com/example/project"
-    }))
 }
 
 fn gitlab_complete_changes() -> Value {
@@ -1127,11 +1108,8 @@ async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
         replies: Mutex::new(
             vec![
                 response(json!([])),
-                github_repository_response(),
                 github_page(json!("UNKNOWN")),
-                github_repository_response(),
                 failed_response(),
-                github_repository_response(),
                 github_page(json!("UNKNOWN")),
             ]
             .into(),
@@ -1216,9 +1194,9 @@ async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
     assert_eq!(settled.targets.len(), targets.targets.len());
     assert!(!settled.targets[0].needs_fact_refresh);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 7);
-    assert_eq!(requests[4].url().path(), "/graphql");
-    assert_eq!(requests[6].url().path(), requests[4].url().path());
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[2].url().path(), "/graphql");
+    assert_eq!(requests[3].url().path(), requests[2].url().path());
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -1226,14 +1204,7 @@ async fn failed_github_unknown_refresh_preserves_the_scheduled_retry() {
 async fn queued_fact_refresh_emits_the_provider_error_code() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
-            vec![
-                response(json!([])),
-                github_repository_response(),
-                github_page(json!("UNKNOWN")),
-                github_repository_response(),
-                failed_response(),
-            ]
-            .into(),
+            vec![response(json!([])), github_page(json!("UNKNOWN")), failed_response()].into(),
         ),
         requests: Mutex::new(Vec::new()),
     });
@@ -1283,14 +1254,7 @@ async fn queued_fact_refresh_emits_the_provider_error_code() {
 async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
-            vec![
-                response(json!([])),
-                github_repository_response(),
-                github_page(json!(null)),
-                github_repository_response(),
-                github_page(json!(null)),
-            ]
-            .into(),
+            vec![response(json!([])), github_page(json!(null)), github_page(json!(null))].into(),
         ),
         requests: Mutex::new(Vec::new()),
     });
@@ -1353,7 +1317,7 @@ async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
     let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(waiting.targets.len(), targets.targets.len());
     assert!(!waiting.targets[0].needs_fact_refresh);
-    assert_eq!(transport.requests.lock().unwrap().len(), 5);
+    assert_eq!(transport.requests.lock().unwrap().len(), 3);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -1361,14 +1325,8 @@ async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
 async fn basic_github_sync_schedules_unknown_and_refreshes_due_mergeability() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
-            vec![
-                response(json!([])),
-                github_repository_response(),
-                github_page(json!(null)),
-                github_repository_response(),
-                github_page(json!("MERGEABLE")),
-            ]
-            .into(),
+            vec![response(json!([])), github_page(json!(null)), github_page(json!("MERGEABLE"))]
+                .into(),
         ),
         requests: Mutex::new(Vec::new()),
     });
@@ -1442,11 +1400,8 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
         replies: Mutex::new(
             vec![
                 response(json!([])),
-                github_repository_response(),
                 github_page(json!(null)),
-                github_repository_response(),
                 github_page(json!(null)),
-                github_repository_response(),
                 github_page(json!("MERGEABLE")),
             ]
             .into(),
@@ -1535,7 +1490,7 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     assert_eq!(settled.targets.len(), population);
     assert!(!settled.targets[0].needs_fact_refresh);
     let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 7);
+    assert_eq!(requests.len(), 4);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 
@@ -1570,11 +1525,8 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
         replies: Mutex::new(
             vec![
                 response(json!([])),
-                github_repository_response(),
                 github_page(json!(null)),
-                github_repository_response(),
                 github_page(json!(null)),
-                github_repository_response(),
                 github_page(json!("MERGEABLE")),
             ]
             .into(),
@@ -1814,7 +1766,7 @@ fn a_validation_reason_reaches_the_failure_outcome_bounded_and_sanitised() {
                 detail: "slow".to_owned(),
                 reset_at: None,
             },
-            None,
+            Some("slow".to_owned()),
         ),
     ];
     let population = cases.len();

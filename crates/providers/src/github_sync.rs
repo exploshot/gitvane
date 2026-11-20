@@ -39,7 +39,9 @@ impl GithubAdapter {
         if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return Err(wire::rejected("reviewDecision unavailable for this GitHub origin"));
         }
-        self.repository_path(repository).await?;
+        if repository.scope() != self.scope() {
+            return Err(wire::rejected("repository account scope"));
+        }
         let (owner, name) = repository.locator().require_flat()?;
         let request = GitHubHoverReviewRequest::new(owner, name, number)?;
         let response = self
@@ -79,12 +81,20 @@ impl GithubAdapter {
             return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
         }
         cursor.verify(self.scope(), repository.remote_id())?;
-        self.repository_path(repository).await?;
         let (owner, name) = repository.locator().require_flat()?;
-        let request = GitHubSyncRequest::new(owner, name, cursor.end_cursor())?;
+        let prefix = crate::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX;
+        let (open_only, remote_cursor) = match cursor.end_cursor() {
+            Some(value) => match value.strip_prefix(prefix) {
+                Some(rest) => (true, Some(rest)),
+                None => (false, Some(value)),
+            },
+            None => (false, None),
+        };
+        let remote_cursor = remote_cursor.filter(|value| !value.is_empty());
+        let request = GitHubSyncRequest::new(owner, name, remote_cursor)?.open_only(open_only);
         let response = self.client().execute_github_sync(&request).await?;
         let (items, skipped, next) =
-            parse_sync_page(&response.value, self.scope(), repository, &cursor)?;
+            parse_sync_page(&response.value, self.scope(), repository, &cursor, open_only)?;
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
             skipped,
@@ -527,6 +537,7 @@ fn parse_sync_page(
     scope: &AccountScope,
     repository: &RepositoryIdentity,
     cursor: &PullRequestSyncCursor,
+    open_only: bool,
 ) -> Result<ParsedSyncPage> {
     let data = required(value, "data")?;
     let repository_value =
@@ -550,10 +561,15 @@ fn parse_sync_page(
         .map(|value| {
             let end_cursor =
                 value.as_str().ok_or_else(|| wire::rejected("pullRequests.pageInfo.endCursor"))?;
-            if has_next {
-                cursor.next_page(scope, repository.remote_id(), end_cursor)
+            let checkpoint = if open_only {
+                format!("{}{end_cursor}", crate::contract::sync::OPEN_PASS_CHECKPOINT_PREFIX)
             } else {
-                PullRequestSyncCursor::next(scope, repository.remote_id(), end_cursor)
+                end_cursor.to_owned()
+            };
+            if has_next {
+                cursor.next_page(scope, repository.remote_id(), &checkpoint)
+            } else {
+                PullRequestSyncCursor::next(scope, repository.remote_id(), &checkpoint)
             }
         })
         .transpose()?;

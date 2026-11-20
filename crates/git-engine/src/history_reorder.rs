@@ -35,7 +35,10 @@ pub fn history_reorder_preflight(
         return Ok(refused(HistoryReorderRefusal::NoUpstream));
     };
     let (ahead, behind) = open_repository(repo_path)?
-        .graph_ahead_behind(validated_oid(&branch.target_sha)?, validated_oid(&upstream.target_sha)?)
+        .graph_ahead_behind(
+            validated_oid(&branch.target_sha)?,
+            validated_oid(&upstream.target_sha)?,
+        )
         .map_err(|err| git_err(HISTORY_REORDER_STEP, err))?;
     if behind > 0 {
         return Ok(refused(HistoryReorderRefusal::BehindUpstream));

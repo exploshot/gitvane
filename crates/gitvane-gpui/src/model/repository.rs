@@ -262,7 +262,7 @@ pub type DivergenceKey = [String; 4];
 fn remote_targets(branches: &[BranchRef]) -> HashMap<&str, &str> {
     branches
         .iter()
-        .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
+        .filter(|branch| !matches!(branch.kind, RefKind::Tag))
         .map(|branch| (branch.name.as_str(), branch.target_sha.as_str()))
         .collect()
 }
@@ -307,19 +307,12 @@ impl RepositoryData {
             })
             .collect();
         let remotes = remote_targets(&self.branches);
-        let updates: Vec<(usize, (u32, u32))> = self
-            .branches
-            .iter()
-            .enumerate()
-            .filter_map(|(index, branch)| {
-                let key = divergence_key(branch, &remotes)?;
-                known.get(&key).map(|counts| (index, *counts))
-            })
-            .collect();
-        for (index, (ahead, behind)) in updates {
-            let branch = &mut self.branches[index];
-            branch.ahead = ahead;
-            branch.behind = behind;
+        for branch in &mut self.branches {
+            let Some(counts) = divergence_key(branch, &remotes).and_then(|key| known.get(&key))
+            else {
+                continue;
+            };
+            (branch.ahead, branch.behind) = *counts;
             self.uncounted.remove(&branch.full_name);
         }
     }
@@ -616,10 +609,9 @@ fn branch_card(full_name: &str, link: BranchLink, counted: Option<(u32, u32)>) -
     }
 }
 
-#[derive(Default)]
 pub(crate) struct TrackerIndex<'a> {
     locals: HashMap<&'a str, &'a BranchRef>,
-    uncounted: Option<&'a HashSet<String>>,
+    uncounted: &'a HashSet<String>,
 }
 
 impl<'a> TrackerIndex<'a> {
@@ -628,7 +620,7 @@ impl<'a> TrackerIndex<'a> {
     }
 
     pub(crate) fn pending(&self, local: &BranchRef) -> bool {
-        self.uncounted.is_some_and(|uncounted| uncounted.contains(&local.full_name))
+        self.uncounted.contains(&local.full_name)
     }
 }
 
@@ -642,7 +634,7 @@ pub(crate) fn tracker_index<'a>(
             locals.entry(upstream).or_insert(local);
         }
     }
-    TrackerIndex { locals, uncounted: Some(uncounted) }
+    TrackerIndex { locals, uncounted }
 }
 
 fn branch_tracking(trackers: &TrackerIndex, branch: &BranchRef) -> (u32, u32, TooltipCard) {

@@ -573,7 +573,7 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::ContextTarget { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
-            Self::Branches { .. } => GitOperationKind::IndexedRead,
+            Self::Branches { .. } => GitOperationKind::BranchDivergence,
             Self::BranchRefs { .. } => GitOperationKind::Read,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
@@ -1485,7 +1485,9 @@ fn dispatch_read(
                 git_engine::capture_commit_graph_refs_filtered(path, seed_filter.as_ref())?;
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
-        ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
+        ReadOperation::Branches {} => {
+            Ok(ReadResult::Branches(git_engine::list_branches_with_checkpoint(path, checkpoint)?))
+        }
         ReadOperation::BranchRefs {} => {
             Ok(ReadResult::Branches(git_engine::list_branch_refs(path)?))
         }

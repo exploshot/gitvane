@@ -714,7 +714,7 @@ async fn cleanup_branches(
     let branches = if run_failures.is_empty() {
         None
     } else {
-        Some(target.read(ReadOperation::Branches {}).await)
+        Some(target.read(ReadOperation::BranchRefs {}).await)
     };
     let worktrees = if run_failures.is_empty() {
         None

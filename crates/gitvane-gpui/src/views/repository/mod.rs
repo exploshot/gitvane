@@ -68,11 +68,12 @@ use crate::model::{
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SectionStates, SelectionChecks,
     SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
     SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, TrackerIndex, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
     WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
-    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, unavailable_line,
-    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DropdownAlign, GapAction,
@@ -2611,7 +2612,7 @@ impl RepositoryView {
         local
             .into_iter()
             .map(|branch| {
-                let mut entry = GraphRefView::of(branch, &TrackerIndex::default());
+                let mut entry = GraphRefView::of(branch, &tracker_index(&[], &data.uncounted));
                 entry.occupy(&self.path, worktrees);
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {

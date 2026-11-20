@@ -26,6 +26,7 @@ pub enum GitOperationKind {
     HeavyRead,
     InitialGraph,
     BackgroundRead,
+    BranchDivergence,
     DiffFiles,
     Mutation,
     TransportMutation,
@@ -44,7 +45,9 @@ pub enum JobLane {
 impl GitOperationKind {
     pub fn lane(self) -> JobLane {
         match self {
-            Self::BackgroundRead | Self::BackgroundTransportMutation => JobLane::Background,
+            Self::BackgroundRead | Self::BranchDivergence | Self::BackgroundTransportMutation => {
+                JobLane::Background
+            }
             _ => JobLane::Interactive,
         }
     }
@@ -72,6 +75,7 @@ const BACKGROUND_SLOT_FLOOR: usize = 1;
 const BACKGROUND_SLOT_CAP: usize = 8;
 const BACKGROUND_SLOT_DIVISOR: usize = 4;
 const DIFF_FILES_SLOT_CAPACITY: usize = 1;
+const BRANCH_DIVERGENCE_SLOT_CAPACITY: usize = 1;
 const INDEXED_READ_SLOT_CAPACITY: usize = 2;
 const HEAVY_SLOT_CAPACITY: usize = 2;
 const INITIAL_GRAPH_SLOT_CAPACITY: usize = 2;
@@ -200,6 +204,7 @@ struct Inner {
     heavy: Arc<Semaphore>,
     initial_graph: Arc<Semaphore>,
     background: Arc<Semaphore>,
+    branch_divergence: Arc<Semaphore>,
     diff_files: Arc<Semaphore>,
     mutations: Arc<Semaphore>,
     background_transport: Arc<Semaphore>,
@@ -453,6 +458,7 @@ impl GitScheduler {
                 heavy: Arc::new(Semaphore::new(HEAVY_SLOT_CAPACITY)),
                 initial_graph: Arc::new(Semaphore::new(INITIAL_GRAPH_SLOT_CAPACITY)),
                 background: Arc::new(Semaphore::new(background)),
+                branch_divergence: Arc::new(Semaphore::new(BRANCH_DIVERGENCE_SLOT_CAPACITY)),
                 diff_files: Arc::new(Semaphore::new(DIFF_FILES_SLOT_CAPACITY)),
                 mutations: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
                 background_transport: Arc::new(Semaphore::new(MUTATION_CAPACITY)),
@@ -1105,6 +1111,7 @@ impl GitScheduler {
                 &self.inner.mutations
             }
             (_, GitOperationKind::DiffFiles) => &self.inner.diff_files,
+            (_, GitOperationKind::BranchDivergence) => &self.inner.branch_divergence,
             (JobLane::Background, _) => &self.inner.background,
             (_, GitOperationKind::Read | GitOperationKind::ExclusiveRead) => &self.inner.reads,
             (_, GitOperationKind::Refresh) => &self.inner.refresh,
@@ -1448,16 +1455,25 @@ impl GitScheduler {
         if !lock(ledger)?.accept(&key, job.sequence)? {
             return Err(stale_submission(kind, &job));
         }
-        if kind.is_mutation() {
+        if kind.is_mutation() || kind == GitOperationKind::BranchDivergence {
             for existing_id in &state.order {
                 let existing = state
                     .records
                     .get(existing_id)
                     .ok_or_else(|| invalid("job registry is inconsistent"))?;
+                let superseded_phase = if kind.is_mutation() {
+                    matches!(lock(&existing.state)?.progress.phase, JobPhase::Queued)
+                } else {
+                    existing.kind == kind
+                        && matches!(
+                            lock(&existing.state)?.progress.phase,
+                            JobPhase::Queued | JobPhase::Running
+                        )
+                };
                 if existing_id.query_key == job.query_key
                     && existing.repository == repository
                     && !existing.kind.is_mutation()
-                    && matches!(lock(&existing.state)?.progress.phase, JobPhase::Queued)
+                    && superseded_phase
                 {
                     request_cancellation(
                         existing,

@@ -8,43 +8,51 @@ use crate::repository::{git_err, open_repository};
 
 const UNBOUNDED: usize = usize::MAX;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Divergence {
-    Skip,
-    All,
-}
+type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 
 pub fn list_branches(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, Divergence::All, UNBOUNDED)
+    list_branches_with_checkpoint(repo_path, || Ok(()))
+}
+
+pub fn list_branches_with_checkpoint<F>(
+    repo_path: &str,
+    checkpoint: F,
+) -> Result<Vec<BranchRef>, Error>
+where
+    F: Fn() -> Result<(), Error>,
+{
+    list_refs(repo_path, UNBOUNDED, Some(&checkpoint))
 }
 
 pub fn list_branch_refs(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, Divergence::Skip, UNBOUNDED)
+    list_refs(repo_path, UNBOUNDED, None)
 }
 
 pub fn list_branch_refs_bounded(repo_path: &str, limit: usize) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, Divergence::Skip, limit)
+    list_refs(repo_path, limit, None)
 }
 
 fn list_refs(
     repo_path: &str,
-    divergence: Divergence,
     limit: usize,
+    counting: Option<Checkpoint>,
 ) -> Result<Vec<BranchRef>, Error> {
     let repo = open_repository(repo_path)?;
 
     let mut refs = Vec::new();
-    collect_local_branches(&repo, &mut refs, divergence, limit)?;
+    collect_local_branches(&repo, &mut refs, limit, counting)?;
     collect_remote_branches(&repo, &mut refs, limit)?;
-    collect_tags(&repo, &mut refs, limit)?;
+    if limit == UNBOUNDED {
+        collect_tags(&repo, &mut refs)?;
+    }
     Ok(refs)
 }
 
 fn collect_local_branches(
     repo: &Repository,
     out: &mut Vec<BranchRef>,
-    divergence: Divergence,
     limit: usize,
+    counting: Option<Checkpoint>,
 ) -> Result<(), Error> {
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;
@@ -59,9 +67,10 @@ fn collect_local_branches(
             continue;
         };
 
-        let (upstream, upstream_target) = local_branch_upstream_info(&branch)?;
+        let (upstream, upstream_target) =
+            if limit == UNBOUNDED { local_branch_upstream_info(&branch)? } else { (None, None) };
         if let Some(upstream_target) = upstream_target
-            && divergence == Divergence::All
+            && counting.is_some()
         {
             upstream_pairs.push((out.len(), target, upstream_target));
         }
@@ -79,9 +88,12 @@ fn collect_local_branches(
         });
     }
 
+    let Some(checkpoint) = counting else {
+        return Ok(());
+    };
     let pairs: Vec<_> =
         upstream_pairs.iter().map(|(_, local, upstream)| (*local, *upstream)).collect();
-    let counts = batched_ahead_behind(repo, &pairs)?;
+    let counts = batched_ahead_behind(repo, &pairs, checkpoint)?;
     for ((index, _, _), (ahead, behind)) in upstream_pairs.into_iter().zip(counts) {
         let branch = out.get_mut(index).ok_or_else(|| Error::Git {
             operation: "branches_assign_counts",
@@ -132,13 +144,10 @@ fn collect_remote_branches(
     Ok(())
 }
 
-fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>, limit: usize) -> Result<(), Error> {
+fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error> {
     let tag_names = repo.tag_names(None).map_err(|err| git_err("tag_names", err))?;
 
     for name in tag_names.iter() {
-        if out.len() >= limit {
-            break;
-        }
         let name = name.map_err(|err| git_err("tag_name", err))?.ok_or_else(|| Error::Git {
             operation: "tag_name",
             detail: "tag name is missing".to_string(),
@@ -200,7 +209,11 @@ fn local_branch_upstream_info(branch: &Branch) -> Result<(Option<String>, Option
     Ok((upstream_name, upstream_branch.get().target()))
 }
 
-fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(u32, u32)>, Error> {
+fn batched_ahead_behind(
+    repo: &Repository,
+    pairs: &[(Oid, Oid)],
+    checkpoint: Checkpoint,
+) -> Result<Vec<(u32, u32)>, Error> {
     let active: Vec<_> =
         pairs.iter().enumerate().filter(|(_, (local, upstream))| local != upstream).collect();
     if active.is_empty() {
@@ -219,6 +232,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
     let mut incomplete_counts = HashMap::new();
     let mut known_histories = HashMap::new();
     for (pair_index, &(local, upstream)) in endpoints.iter().enumerate() {
+        checkpoint()?;
         connections[local].push((pair_index, upstream, true));
         connections[upstream].push((pair_index, local, false));
         let bases = match repo.merge_bases(tips[local], tips[upstream]) {
@@ -259,6 +273,7 @@ fn batched_ahead_behind(repo: &Repository, pairs: &[(Oid, Oid)]) -> Result<Vec<(
 
     let reachability = collect_reachability(
         repo,
+        checkpoint,
         &tips,
         word_count,
         &connections,
@@ -400,6 +415,7 @@ fn count_known_difference(
 
 fn collect_reachability(
     repo: &Repository,
+    checkpoint: Checkpoint,
     tips: &[Oid],
     word_count: usize,
     connections: &[Vec<(usize, usize, bool)>],
@@ -430,6 +446,7 @@ fn collect_reachability(
     }
 
     while let Some(oid) = ready.pop_front() {
+        checkpoint()?;
         queued.remove(&oid);
         let state = states.get_mut(&oid).ok_or_else(|| Error::Git {
             operation: "branches_reachability",

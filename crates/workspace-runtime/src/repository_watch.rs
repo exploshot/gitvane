@@ -14,12 +14,9 @@ use specta::Type;
 pub const MAX_SUBSCRIPTIONS: usize = shared_types::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
 const MAX_WATCH_PATHS: usize = 4096;
 const MAX_REF_CHANGES: usize = 4096;
-const MAX_RECOVERY_PARENT_ENTRIES: usize = MAX_WATCH_PATHS;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const TOPOLOGY_RESYNC: &str = "Native watch topology changed; resynchronization required";
 const ERR_RECOVERY_ROOT_NO_PARENT: &str = "repository recovery-ref root has no parent directory";
-const ERR_RECOVERY_PARENT_SCAN_BUDGET: &str =
-    "repository recovery-ref parent exceeds the watch scan budget";
 const ERR_ANCESTOR_SYMLINK: &str = "repository watch ancestor path must not be a symlink";
 const ERR_ANCESTOR_NOT_DIR: &str = "repository watch ancestor path must be a directory";
 const ERR_EVENT_PATH_METADATA: &str = "inspect repository watcher event path";
@@ -121,89 +118,27 @@ struct Subscription {
 struct RecoveryCoverage {
     parent: PathBuf,
     root: PathBuf,
-    baseline: HashSet<PathBuf>,
     parent_attached: bool,
     root_attached: bool,
-    parent_scanned: bool,
     parent_identity: Option<DirectoryIdentity>,
     root_identity: Option<DirectoryIdentity>,
 }
 
 impl RecoveryCoverage {
-    fn attempt_attach(&mut self, watcher: &mut RecommendedWatcher) -> Result<bool, Error> {
-        if self.parent_attached {
-            match dir_state(&self.parent)? {
-                Some(identity) if Some(identity) == self.parent_identity => {}
-                _ => return Ok(true),
-            }
+    fn identity_changed(&mut self) -> Result<bool, Error> {
+        if self.parent_attached && dir_state(&self.parent)? != self.parent_identity {
+            return Ok(true);
         }
-        if self.root_attached {
-            match dir_state(&self.root)? {
-                Some(identity) if Some(identity) == self.root_identity => {}
-                _ => return Ok(true),
-            }
+        if self.root_attached && dir_state(&self.root)? != self.root_identity {
+            return Ok(true);
         }
         if !self.parent_attached {
-            match dir_state(&self.parent)? {
-                Some(identity) => {
-                    watcher
-                        .watch(&self.parent, RecursiveMode::NonRecursive)
-                        .map_err(watch_error)?;
-                    match dir_state(&self.parent)? {
-                        Some(post) if post == identity => {}
-                        _ => return Ok(true),
-                    }
-                    self.parent_attached = true;
-                    self.parent_identity = Some(identity);
-                }
-                None => return Ok(false),
-            }
+            self.parent_identity = dir_state(&self.parent)?;
+            self.parent_attached = self.parent_identity.is_some();
         }
-        if self.parent_attached && !self.parent_scanned {
-            if self.parent_has_unknown_child()? {
-                return Ok(true);
-            }
-            match dir_state(&self.parent)? {
-                Some(post) if Some(post) == self.parent_identity => {}
-                _ => return Ok(true),
-            }
-            self.parent_scanned = true;
-        }
-        if self.parent_attached
-            && !self.root_attached
-            && let Some(identity) = dir_state(&self.root)?
-        {
-            watcher.watch(&self.root, RecursiveMode::NonRecursive).map_err(watch_error)?;
-            match dir_state(&self.root)? {
-                Some(post) if post == identity => {}
-                _ => return Ok(true),
-            }
-            self.root_attached = true;
-            self.root_identity = Some(identity);
-        }
-        Ok(false)
-    }
-
-    fn parent_has_unknown_child(&self) -> Result<bool, Error> {
-        let entries = std::fs::read_dir(&self.parent).map_err(io_error)?;
-        let mut scanned = 0usize;
-        for entry in entries {
-            scanned += 1;
-            if scanned > MAX_RECOVERY_PARENT_ENTRIES {
-                return Err(invalid(ERR_RECOVERY_PARENT_SCAN_BUDGET));
-            }
-            let entry = entry.map_err(io_error)?;
-            let path = entry.path();
-            let file_type = entry.file_type().map_err(io_error)?;
-            if file_type.is_symlink() {
-                return Ok(true);
-            }
-            if path == self.root || self.baseline.contains(&path) {
-                continue;
-            }
-            if file_type.is_dir() {
-                return Ok(true);
-            }
+        if self.parent_attached && !self.root_attached {
+            self.root_identity = dir_state(&self.root)?;
+            self.root_attached = self.root_identity.is_some();
         }
         Ok(false)
     }
@@ -310,29 +245,34 @@ fn reserve_capacity(
     Ok((previous_id, subscription))
 }
 
+fn is_covered(roots: &[PathBuf], path: &std::path::Path) -> bool {
+    roots.iter().any(|root| path.starts_with(root))
+}
+
 fn build_recovery_coverage(
     common: PathBuf,
     paths: &[PathBuf],
-    watched_paths: &HashSet<PathBuf>,
     recovery_ancestors: Option<(PathBuf, PathBuf)>,
     recovery_watch_roots: Vec<PathBuf>,
 ) -> Result<WatchCoverage, Error> {
     let mut content_roots = vec![common.join("objects"), common.join("logs")];
-    let worktree_metadata = common.join("worktrees");
-    for path in paths {
-        if path.parent() == Some(worktree_metadata.as_path()) {
-            content_roots.push(path.join("logs"));
+    match std::fs::read_dir(common.join("worktrees")) {
+        Ok(entries) => {
+            for entry in entries {
+                content_roots.push(entry.map_err(io_error)?.path().join("logs"));
+            }
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io_error(error)),
     }
-    let recovery_baseline = watched_paths.clone();
     // see NGG-302
     let (expected_creation, recovery_ancestor_paths, recovery) = match recovery_ancestors {
         Some((recovery_parent, recovery_root)) => {
             // see NGG-302
             content_roots.extend(recovery_watch_roots);
             content_roots.push(recovery_root.clone());
-            let parent_already_watched = watched_paths.contains(&recovery_parent);
-            let root_already_watched = watched_paths.contains(&recovery_root);
+            let parent_already_watched = is_covered(paths, &recovery_parent);
+            let root_already_watched = is_covered(paths, &recovery_root);
             let parent_identity = dir_state(&recovery_parent)?;
             let root_identity = dir_state(&recovery_root)?;
             let expected_creation =
@@ -341,10 +281,8 @@ fn build_recovery_coverage(
             let coverage = RecoveryCoverage {
                 parent: recovery_parent,
                 root: recovery_root,
-                baseline: recovery_baseline,
                 parent_attached: parent_already_watched && parent_identity.is_some(),
                 root_attached: root_already_watched && root_identity.is_some(),
-                parent_scanned: false,
                 parent_identity,
                 root_identity,
             };
@@ -485,7 +423,7 @@ impl RepositoryWatchService {
         };
         let reserved_recovery_paths = match &recovery_ancestors {
             Some((parent, root)) => {
-                [parent, root].into_iter().filter(|path| !watched_paths.contains(*path)).count()
+                [parent, root].into_iter().filter(|path| !is_covered(&paths, path)).count()
             }
             None => 0,
         };
@@ -503,13 +441,8 @@ impl RepositoryWatchService {
         } else {
             Vec::new()
         };
-        let coverage = build_recovery_coverage(
-            common,
-            &paths,
-            &watched_paths,
-            recovery_ancestors,
-            recovery_watch_roots,
-        )?;
+        let coverage =
+            build_recovery_coverage(common, &paths, recovery_ancestors, recovery_watch_roots)?;
         let (stop, worker, ref_changes) = self.spawn_watch_worker(
             repo_path,
             generation,
@@ -659,7 +592,7 @@ impl RepositoryWatchService {
             })
             .map_err(watch_error)?;
         for path in paths {
-            watcher.watch(path, RecursiveMode::NonRecursive).map_err(watch_error)?;
+            watcher.watch(path, RecursiveMode::Recursive).map_err(watch_error)?;
         }
         let worker_stop = Arc::clone(&stop);
         let state = Arc::downgrade(&self.state);
@@ -674,8 +607,12 @@ impl RepositoryWatchService {
             ref_changes: None,
         };
         let policy = self.profile.policy();
-        let worker_context =
-            RecoveryWorker { policy, watcher, recovery, ref_changes: ref_changes.clone() };
+        let worker_context = RecoveryWorker {
+            policy,
+            _watcher: watcher,
+            recovery,
+            ref_changes: ref_changes.clone(),
+        };
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
@@ -980,7 +917,7 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
 // see NGG-302
 struct RecoveryWorker {
     policy: CoalescePolicy,
-    watcher: RecommendedWatcher,
+    _watcher: RecommendedWatcher,
     recovery: Option<RecoveryCoverage>,
     ref_changes: Option<RefChanges>,
 }
@@ -990,7 +927,7 @@ fn reconcile_recovery(
     topology_changed: &Arc<AtomicBool>,
 ) -> Result<(), Error> {
     let Some(coverage) = worker.recovery.as_mut() else { return Ok(()) };
-    if coverage.attempt_attach(&mut worker.watcher)? {
+    if coverage.identity_changed()? {
         topology_changed.store(true, Ordering::Release);
     }
     Ok(())

@@ -365,10 +365,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
         names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
         self.assertIsNotNone(names)
         cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
-        self.assertEqual(len(cargo_lanes), 9)
+        self.assertEqual(len(cargo_lanes), 10)
         self.assertEqual(
             set(cargo_lanes),
-            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit'},
+            {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit', 'ipcBindings'},
         )
         self.assertIn('  PRODUCTION_CHECK_LANE,\n', names.group(1))
         for lane in ('typecheck', 'vitest'):

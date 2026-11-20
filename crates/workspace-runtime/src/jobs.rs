@@ -26,7 +26,6 @@ pub enum GitOperationKind {
     HeavyRead,
     InitialGraph,
     BackgroundRead,
-    BranchDivergence,
     IndexBuild,
     DiffFiles,
     Mutation,
@@ -46,10 +45,9 @@ pub enum JobLane {
 impl GitOperationKind {
     pub fn lane(self) -> JobLane {
         match self {
-            Self::BackgroundRead
-            | Self::BranchDivergence
-            | Self::IndexBuild
-            | Self::BackgroundTransportMutation => JobLane::Background,
+            Self::BackgroundRead | Self::IndexBuild | Self::BackgroundTransportMutation => {
+                JobLane::Background
+            }
             _ => JobLane::Interactive,
         }
     }
@@ -1122,9 +1120,7 @@ impl GitScheduler {
             (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
             (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
             (_, GitOperationKind::InitialGraph) => &self.inner.initial_graph,
-            (_, GitOperationKind::BackgroundRead | GitOperationKind::BranchDivergence) => {
-                &self.inner.background
-            }
+            (_, GitOperationKind::BackgroundRead) => &self.inner.background,
         };
         let class_slots = Arc::clone(class_slots);
         let inner = Arc::clone(&self.inner);
@@ -1461,26 +1457,28 @@ impl GitScheduler {
         if !lock(ledger)?.accept(&key, job.sequence)? {
             return Err(stale_submission(kind, &job));
         }
-        if kind.is_mutation() {
-            for existing_id in &state.order {
-                let existing = state
-                    .records
-                    .get(existing_id)
-                    .ok_or_else(|| invalid("job registry is inconsistent"))?;
-                if existing_id.query_key != job.query_key
-                    || existing.repository != repository
-                    || existing.kind.is_mutation()
-                {
-                    continue;
-                }
-                let superseded = matches!(lock(&existing.state)?.progress.phase, JobPhase::Queued);
-                if superseded {
-                    request_cancellation(
-                        existing,
-                        JobCancellationReason::SupersededByNewerRequest,
-                        RunningMutationPolicy::Leave,
-                    )?;
-                }
+        for existing_id in &state.order {
+            let existing = state
+                .records
+                .get(existing_id)
+                .ok_or_else(|| invalid("job registry is inconsistent"))?;
+            if existing_id.query_key != job.query_key
+                || existing.repository != repository
+                || existing.kind.is_mutation()
+                || !(kind.is_mutation()
+                    || (existing.kind == kind
+                        && existing.lane == lane
+                        && existing.result_type == result_type))
+            {
+                continue;
+            }
+            let superseded = matches!(lock(&existing.state)?.progress.phase, JobPhase::Queued);
+            if superseded {
+                request_cancellation(
+                    existing,
+                    JobCancellationReason::SupersededByNewerRequest,
+                    RunningMutationPolicy::Leave,
+                )?;
             }
         }
         for id in removable {

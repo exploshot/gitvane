@@ -123,7 +123,7 @@ use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
 };
 
-use crate::jobs::retry_superseded;
+use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     FileInspection, FlowDecision, InspectionMode, InspectionRequest, Listing,
     LocalPullRequestDraft, MarkChange, PageRequest, PreviewTarget, ProviderReference,
@@ -137,6 +137,7 @@ mod pull_request_checkout;
 mod review_drafts;
 mod review_hotspots;
 
+const DIVERGENCE_RETRY_LIMIT: u32 = 1;
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
@@ -1624,7 +1625,17 @@ impl RepositoryRuntime {
     pub fn branch_divergence(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            session.load(path, ReadOperation::Branches {}).await?.into_branches()
+            let mut retries = 0;
+            loop {
+                let counted =
+                    session.load(path.clone(), ReadOperation::Branches {}).await?.into_branches();
+                match counted {
+                    Err(error) if !is_cancelled(&error) && retries < DIVERGENCE_RETRY_LIMIT => {
+                        retries += 1;
+                    }
+                    result => return result,
+                }
+            }
         })
     }
 

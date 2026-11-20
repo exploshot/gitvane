@@ -214,6 +214,7 @@ pub struct DetailModel {
     files: Vec<FileEntry>,
     paths: Vec<TreePath>,
     selected: Option<usize>,
+    cursor: Option<usize>,
     truncation: Option<StatsTruncation>,
     inspection: InspectionModel,
     tree: bool,
@@ -288,6 +289,7 @@ impl DetailModel {
         self.files.clear();
         self.paths.clear();
         self.selected = None;
+        self.cursor = None;
         self.truncation = None;
         self.collapsed.clear();
         self.rows.clear();
@@ -436,6 +438,7 @@ impl DetailModel {
     pub fn select(&mut self, index: usize) -> Option<&FileEntry> {
         let file = self.files.get(index)?;
         self.selected = Some(index);
+        self.cursor = None;
         Some(file)
     }
 
@@ -449,7 +452,42 @@ impl DetailModel {
 
     pub fn toggle_tree(&mut self) {
         self.tree = !self.tree;
+        self.cursor = None;
         self.rebuild_rows();
+    }
+
+    pub fn cursor(&self) -> Option<usize> {
+        if self.cursor.is_some() {
+            return self.cursor;
+        }
+        let selected = self.selected?;
+        if !self.tree {
+            return Some(selected);
+        }
+        self.rows
+            .iter()
+            .position(|row| matches!(row, DetailRow::File { index, .. } if *index == selected))
+    }
+
+    pub fn row(&self, position: usize) -> Option<DetailRow> {
+        self.visible_rows(position..position + 1).pop()
+    }
+
+    pub fn set_cursor(&mut self, position: usize) {
+        self.cursor = Some(position);
+    }
+
+    pub fn fold_cursor(&mut self, collapsed: bool) -> bool {
+        let Some(DetailRow::Directory { path, collapsed: current, .. }) =
+            self.cursor().and_then(|position| self.row(position))
+        else {
+            return false;
+        };
+        if current == collapsed {
+            return false;
+        }
+        self.toggle_directory(&path);
+        true
     }
 
     pub fn toggle_directory(&mut self, path: &str) {

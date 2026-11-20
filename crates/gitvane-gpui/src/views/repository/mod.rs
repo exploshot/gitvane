@@ -219,6 +219,7 @@ pub struct RepositoryView {
     graph_query: String,
     graph_insights: GraphInsights,
     graph_focus: FocusHandle,
+    files_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_members: CommitSelection,
     graph_columns: GraphColumns,
@@ -422,6 +423,7 @@ impl RepositoryView {
             graph_query: String::new(),
             graph_insights: GraphInsights::default(),
             graph_focus: cx.focus_handle(),
+            files_focus: cx.focus_handle(),
             graph_selected: None,
             graph_members: CommitSelection::default(),
             graph_columns: GraphColumns::default(),
@@ -4724,7 +4726,7 @@ impl RepositoryView {
                 self.status_column(window, cx).into_any_element(),
             )
         } else {
-            commit_detail(
+            let panel = commit_detail(
                 &CommitDetail {
                     model: &self.detail,
                     scroll: &self.detail_scroll,
@@ -4740,7 +4742,18 @@ impl RepositoryView {
                     on_issue: Rc::clone(&on_issue),
                     on_issue_hover: Rc::clone(&on_issue_hover),
                 },
-            )
+            );
+            panel
+                .track_focus(&self.files_focus)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        window.focus(&this.files_focus, cx)
+                    }),
+                )
+                .on_key_down(
+                    cx.listener(|this, event: &KeyDownEvent, _, cx| this.files_key(event, cx)),
+                )
         };
         let body = match self.centre_tab {
             CentreTab::Commits => history

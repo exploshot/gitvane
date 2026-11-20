@@ -4,6 +4,7 @@ use git2::{ObjectType, Oid, Repository};
 use shared_errors::{Error, HistoryIndexRetry};
 use shared_types::{CommitNode, GraphSeedFilter};
 
+use crate::commit_graph::capture_unfiltered_and_selected_refs;
 use crate::commit_graph::commit_node;
 use crate::repository::{git_err, open_captured_repository};
 use crate::{CommitGraphRefSnapshot, capture_commit_graph_refs_filtered};
@@ -147,12 +148,7 @@ where
 {
     for attempt in 0..MAX_REF_CAPTURE_ATTEMPTS {
         checkpoint()?;
-        let before = capture_commit_graph_refs_filtered(repo_path, None)?;
-        checkpoint()?;
-        let selected = match filter {
-            Some(filter) => capture_commit_graph_refs_filtered(repo_path, Some(filter))?,
-            None => before.clone(),
-        };
+        let (before, selected) = capture_unfiltered_and_selected_refs(repo_path, filter)?;
         checkpoint()?;
         let after = capture_commit_graph_refs_filtered(repo_path, None)?;
         let before_tips =

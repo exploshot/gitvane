@@ -2242,6 +2242,10 @@ fn verify_sequencer_repository_metadata(
     Ok(())
 }
 
+pub(crate) fn repository_binding_active() -> bool {
+    REPOSITORY_BINDING.with(|binding| binding.borrow().is_some())
+}
+
 pub(crate) fn open_repository_from_worktree(
     worktree: &Worktree,
     operation: &'static str,

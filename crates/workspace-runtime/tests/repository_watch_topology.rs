@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use workspace_runtime::repository_watch::{
     RepositoryWatchEvent, RepositoryWatchService, WatchProfile, topology_invalidated,
@@ -41,10 +41,11 @@ fn assert_terminal(
     receiver: &Receiver<RepositoryWatchEvent>,
     path: &Path,
 ) {
-    let deadline = Instant::now() + WATCH_DEADLINE;
+    let deadline = std::time::Instant::now() + WATCH_DEADLINE;
     let terminal = loop {
-        let remaining =
-            deadline.checked_duration_since(Instant::now()).expect("topology resync deadline");
+        let remaining = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .expect("topology resync deadline");
         let event = receiver.recv_timeout(remaining).expect("native topology invalidation");
         if event.error.is_some() {
             break event;
@@ -57,7 +58,7 @@ fn assert_terminal(
     std::fs::write(path.join("after/nested/changed.txt"), "must not emit old epoch").unwrap();
     std::fs::write(path.join("top-level.txt"), "old watcher also stopped").unwrap();
     service.wait_for_subscription_completion(terminal.subscription).unwrap();
-    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+    assert!(matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)));
 }
 
 #[cfg(target_os = "linux")]

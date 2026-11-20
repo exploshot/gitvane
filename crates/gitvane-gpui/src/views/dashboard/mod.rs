@@ -488,6 +488,7 @@ impl DashboardView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_REOPENING_REMOTE, reopening, cx).await;
             let consent_requested = matches!(&outcome, Ok(ReopenOutcome::ConsentRequired(_)));
+            let reopened = matches!(&outcome, Ok(ReopenOutcome::Reopened { .. }));
             let consent_opened = consent_requested
                 && match this.upgrade() {
                     Some(view) => view.update(cx, |view, cx| view.open_consent(path.clone(), cx)),
@@ -500,6 +501,9 @@ impl DashboardView {
                 view.update(cx, |view, cx| {
                     view.reopening.remove(&path);
                     view.report_cleanup_failures(cx);
+                    if reopened {
+                        view.open_row(path, RowFailureSource::Open, cx);
+                    }
                     cx.notify();
                 });
             }

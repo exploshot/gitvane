@@ -146,7 +146,7 @@ pub fn begin_repository_activity_lines(
 ) -> Result<(u64, bool), Error> {
     let repository_key = key(repository)?;
     validate_snapshot(snapshot)?;
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
     let previous = lines
         .get(repository_key.as_slice())
@@ -384,7 +384,7 @@ where
     let grouped = grouped.into_iter().collect::<Vec<_>>();
     for batch in grouped.chunks(LINE_DAY_BATCH) {
         checkpoint()?;
-        let write = db.begin_write().map_err(failure)?;
+        let write = crate::commit_index::begin_rebuildable_write(db)?;
         let mut days = write.open_table(DAYS).map_err(failure)?;
         for (day, (additions, deletions, largest)) in batch {
             let mut cached: ActivityCachedDay = decode(
@@ -410,7 +410,7 @@ where
         write.commit().map_err(failure)?;
     }
     checkpoint()?;
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
     let mut current: LineMeta = decode(
         lines
@@ -542,7 +542,7 @@ pub(crate) fn evict_repository_activity(
 }
 
 fn reset_activity(db: &Database, repository_key: &[u8; 32], snapshot: &str) -> Result<(), Error> {
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     clear_activity(&write, repository_key)?;
     write
         .open_table(META)
@@ -572,7 +572,7 @@ pub fn begin_repository_activity(
 ) -> Result<(u64, bool), Error> {
     let repository_key = key(repository)?;
     validate_snapshot(snapshot)?;
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     let coverage;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;
@@ -668,7 +668,7 @@ pub fn rebind_repository_activity_snapshot(
     validate_snapshot(previous)?;
     validate_snapshot(snapshot)?;
     let repository_key = key(repository)?;
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     {
         let mut counts = write.open_table(META).map_err(failure)?;
         let mut lines = write.open_table(LINE_META).map_err(failure)?;
@@ -765,7 +765,7 @@ pub fn replace_repository_activity_prefix(
         .checked_sub(removed.len() as u64)
         .and_then(|count| count.checked_add(added.len() as u64))
         .ok_or_else(|| failure("activity delta count overflow"))?;
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     let mut counts = write.open_table(META).map_err(failure)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
     let mut count: ActivityMeta = decode(
@@ -1031,7 +1031,7 @@ pub fn append_repository_activity(
     for commit in commits {
         grouped.entry(commit.timestamp.div_euclid(SECONDS_PER_DAY)).or_default().push(commit);
     }
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;
         let mut current: ActivityMeta = decode(
@@ -1199,7 +1199,7 @@ pub fn finish_repository_activity(
             return Err(failure("activity cache rebuild coverage is incomplete"));
         }
     }
-    let write = db.begin_write().map_err(failure)?;
+    let write = crate::commit_index::begin_rebuildable_write(db)?;
     let mut metadata = write.open_table(META).map_err(failure)?;
     let mut current: ActivityMeta = decode(
         metadata

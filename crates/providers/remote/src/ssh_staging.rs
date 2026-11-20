@@ -16,7 +16,7 @@ use shared_types::daemon_bootstrap::{
 };
 use shared_types::daemon_probe::DaemonProbeIdentity;
 use shared_types::remote_connect::RemoteConnectIntent;
-use shared_types::remote_connect::valid_ssh_host;
+use shared_types::remote_connect::{duration_ms, valid_ssh_host};
 use shared_types::remote_consent::{
     LINUX_RUNTIME_ROOT, MACOS_RUNTIME_ROOT, RemoteDeploymentTarget,
 };
@@ -24,7 +24,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::oneshot;
@@ -51,6 +51,10 @@ const OWNER_GRACE: Duration = Duration::from_secs(5);
 const HOST_HEADER: &str = "GITVANE_HOST_V2";
 const HOST_FIELDS: usize = 7;
 const STAGE_HEADER: &str = "GITVANE_STAGE_V1";
+const DAEMON_HEADER: &str = "GITVANE_DAEMON_V1";
+const INSTALL_BIN: &str = ".gitvane/bin";
+const DAEMON_INSTALLED: &str = "installed";
+const DAEMON_UPLOADED: &str = "uploaded";
 const COLLISION_EXIT: i32 = 124;
 const POLICY_REFUSAL_EXIT: i32 = 125;
 pub const STAGING_UPLOAD_CONCURRENCY: usize = 3;
@@ -75,12 +79,25 @@ struct Trust {
     pinned_proxy_command: Option<String>,
     pinned_proxy_jump: Option<String>,
 }
+#[derive(Clone)]
 pub struct SshHostCapabilities {
     trust: Trust,
     target: DaemonArtifactTarget,
     uid: u32,
     home: String,
     runtime: String,
+    installed: Option<InstalledDaemon>,
+}
+#[derive(Clone)]
+struct InstalledDaemon {
+    digest: String,
+    directory_identity: String,
+    file_identity: String,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Staged,
+    Installed,
 }
 impl SshHostCapabilities {
     pub fn target(&self) -> DaemonArtifactTarget {
@@ -111,6 +128,7 @@ struct Lease {
     file_identity: String,
     artifact: Arc<VerifiedDaemonArtifact>,
     runtime_handle: tokio::runtime::Handle,
+    placement: Placement,
 }
 pub struct StagedDaemon {
     lease: Option<Lease>,
@@ -367,7 +385,7 @@ pub async fn discover_ssh_host(
 ) -> Result<SshHostCapabilities> {
     let trust = validate(config)?;
     ensure_consent_target(consent, &trust)?;
-    discover_with_trust(trust).await
+    discover_with_trust(trust, Vec::new()).await
 }
 
 pub async fn discover_ssh_host_for_consent(
@@ -375,6 +393,7 @@ pub async fn discover_ssh_host_for_consent(
     resolved: &RemoteDeploymentTarget,
     ssh_binary: PathBuf,
     known_hosts: PathBuf,
+    artifacts: &[Arc<VerifiedDaemonArtifact>],
 ) -> Result<SshHostCapabilities> {
     let trust = Trust {
         executable: ssh_binary,
@@ -388,15 +407,23 @@ pub async fn discover_ssh_host_for_consent(
     };
     validate_pinned_host(&trust)?;
     validate_trust_paths(&trust)?;
-    discover_with_trust(trust).await
+    let installed = artifacts
+        .iter()
+        .flat_map(|artifact| {
+            let manifest = artifact.manifest();
+            [manifest.sha256().to_owned(), manifest.byte_length().to_string()]
+        })
+        .collect();
+    discover_with_trust(trust, installed).await
 }
 
-async fn discover_with_trust(trust: Trust) -> Result<SshHostCapabilities> {
+async fn discover_with_trust(trust: Trust, arguments: Vec<String>) -> Result<SshHostCapabilities> {
     tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     let stop = Cancellation::default();
     let _cancel = CancelOnDrop(stop.clone());
     let task = tokio::spawn(async move {
-        let capture = execute(&trust, DISCOVER, &[], Input::Empty, stop, Phase::Capability).await?;
+        let capture =
+            execute(&trust, DISCOVER, &arguments, Input::Empty, stop, Phase::Capability).await?;
         capture.status?;
         decode_capabilities(&capture.stdout, trust)
     });
@@ -405,11 +432,13 @@ async fn discover_with_trust(trust: Trust) -> Result<SshHostCapabilities> {
 
 pub async fn stage_daemon(
     config: SshStagingConfig,
-    capabilities: SshHostCapabilities,
+    mut capabilities: SshHostCapabilities,
     artifact: Arc<VerifiedDaemonArtifact>,
     consent: &DeploymentConsentToken,
 ) -> Result<StagedDaemon> {
-    tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
+    let started = Instant::now();
+    let runtime_handle =
+        tokio::runtime::Handle::try_current().map_err(|_| Error::SupervisorStopped)?;
     if validate(&config)? != capabilities.trust {
         return Err(invalid("capability_destination"));
     }
@@ -418,6 +447,25 @@ pub async fn stage_daemon(
         return Err(shared_errors::DaemonArtifactError::TargetMismatch.into());
     }
     consent.ensure_artifact(&artifact)?;
+    let host = capabilities.trust.host.clone();
+    if let Some(installed) =
+        capabilities.installed.take().filter(|found| found.digest == artifact.manifest().sha256())
+    {
+        let directory = format!("{}/{INSTALL_BIN}/{}", capabilities.home, installed.digest);
+        path(&directory)?;
+        staging_finished(&host, DAEMON_INSTALLED, started);
+        return Ok(StagedDaemon {
+            lease: Some(Lease {
+                capabilities,
+                directory,
+                directory_identity: installed.directory_identity,
+                file_identity: installed.file_identity,
+                artifact,
+                runtime_handle,
+                placement: Placement::Installed,
+            }),
+        });
+    }
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| {
         io(Phase::Upload, "staging_nonce", std::io::Error::from(std::io::ErrorKind::Other))
@@ -433,10 +481,20 @@ pub async fn stage_daemon(
         let result = upload(capabilities, directory, artifact, stop).await;
         deliver_staged(sender, result).await
     });
-    tokio::time::timeout(observer_limit, receiver)
+    let staged = tokio::time::timeout(observer_limit, receiver)
         .await
         .map_err(|_| Error::Timeout { phase: Phase::Upload, budget: observer_limit })?
-        .map_err(|_| Error::SupervisorStopped)?
+        .map_err(|_| Error::SupervisorStopped)?;
+    staged.inspect(|_| staging_finished(&host, DAEMON_UPLOADED, started))
+}
+
+fn staging_finished(host: &str, daemon: &'static str, started: Instant) {
+    tracing::info!(
+        host = %host,
+        daemon,
+        elapsed_ms = duration_ms(started.elapsed()),
+        "remote daemon staging finished"
+    );
 }
 
 fn upload_allowance(artifact: &VerifiedDaemonArtifact) -> Duration {
@@ -501,6 +559,7 @@ async fn upload(
         artifact,
         runtime_handle: tokio::runtime::Handle::try_current()
             .map_err(|_| Error::SupervisorStopped)?,
+        placement: Placement::Staged,
     };
     let status = capture.status.and_then(|()| {
         let identity = identity?;
@@ -532,6 +591,9 @@ async fn cleanup_lease(lease: Lease) -> Result<()> {
 }
 
 async fn cleanup_lease_inner(lease: Lease) -> Result<()> {
+    if lease.placement == Placement::Installed {
+        return Ok(());
+    }
     let mut arguments = lease.capabilities.arguments();
     arguments.extend([lease.directory, lease.directory_identity, lease.file_identity]);
     let capture = execute(
@@ -559,13 +621,26 @@ pub fn decode_host_capabilities(
 
 fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities> {
     let text = std::str::from_utf8(bytes).map_err(|_| Error::UnsupportedHost)?;
-    let fields: Vec<_> = text.split('\n').collect();
-    if fields.len() != HOST_FIELDS
-        || fields[0] != HOST_HEADER
-        || !fields[HOST_FIELDS - 1].is_empty()
-    {
+    let lines: Vec<_> = text.split('\n').collect();
+    let (fields, rest) = lines.split_at_checked(HOST_FIELDS - 1).ok_or(Error::UnsupportedHost)?;
+    if fields[0] != HOST_HEADER {
         return Err(Error::UnsupportedHost);
     }
+    let installed = match rest {
+        [""] => None,
+        [header, digest, directory_identity, file_identity, ""]
+            if *header == DAEMON_HEADER
+                && valid_identity(directory_identity)
+                && valid_identity(file_identity) =>
+        {
+            Some(InstalledDaemon {
+                digest: (*digest).to_owned(),
+                directory_identity: (*directory_identity).to_owned(),
+                file_identity: (*file_identity).to_owned(),
+            })
+        }
+        _ => return Err(Error::UnsupportedHost),
+    };
     let (target, runtime_root) = match (fields[1], fields[2]) {
         ("linux", "aarch64") => (DaemonArtifactTarget::Aarch64UnknownLinuxMusl, LINUX_RUNTIME_ROOT),
         ("linux", "x86_64") => (DaemonArtifactTarget::X86_64UnknownLinuxMusl, LINUX_RUNTIME_ROOT),
@@ -585,7 +660,17 @@ fn decode_capabilities(bytes: &[u8], trust: Trust) -> Result<SshHostCapabilities
         uid,
         home: fields[4].to_owned(),
         runtime: fields[5].to_owned(),
+        installed,
     })
+}
+fn valid_identity(identity: &str) -> bool {
+    let parts: Vec<_> = identity.split(':').collect();
+    parts.len() == 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && part.parse::<u64>().is_ok()
+        })
 }
 pub fn decode_stage(bytes: &[u8]) -> Result<(String, String, Result<DaemonProbeIdentity>)> {
     let mut lines = bytes.splitn(4, |byte| *byte == b'\n');
@@ -597,17 +682,8 @@ pub fn decode_stage(bytes: &[u8]) -> Result<(String, String, Result<DaemonProbeI
             .map_err(|_| uncertain("staging_directory_identity"))?;
     let file = std::str::from_utf8(lines.next().ok_or_else(|| uncertain("staging_file_identity"))?)
         .map_err(|_| uncertain("staging_file_identity"))?;
-    for identity in [directory, file] {
-        let parts: Vec<_> = identity.split(':').collect();
-        if parts.len() != 2
-            || parts.iter().any(|part| {
-                part.is_empty()
-                    || !part.bytes().all(|byte| byte.is_ascii_digit())
-                    || part.parse::<u64>().is_err()
-            })
-        {
-            return Err(uncertain("staging_identity"));
-        }
+    if !valid_identity(directory) || !valid_identity(file) {
+        return Err(uncertain("staging_identity"));
     }
     let probe = lines
         .next()

@@ -4,16 +4,17 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::agent_run_setup::ResolvedResourceDirectory;
 use providers_remote::{
-    ClientCloneProgress, ClientWorkerOutput, DaemonArtifactCatalog, DaemonDeploymentConsent,
-    OwnedRemoteConnection, REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT,
-    RejectedDaemonArtifact, ResourceStagedObserver, SshConnectConfig, SshDirectoryConfig,
-    SshHostSpecsConfig, SshStagingConfig, TransportLimits, VerifiedDaemonArtifact,
-    VerifiedResourceBundle, daemon_artifact_unavailability, daemon_deployment_consent_request,
-    discover_ssh_host_for_consent, resolve_ssh_deployment_target, select_daemon_artifact,
-    stage_remote_resources,
+    ClientCloneProgress, ClientWorkerOutput, ConnectedDeployment, DaemonArtifactCatalog,
+    DaemonDeploymentConsent, OwnedRemoteConnection, REMOTE_DIRECTORY_LISTING_LIMIT,
+    REMOTE_HOST_SPECS_PROBE_LIMIT, RejectedDaemonArtifact, ResourceStagedObserver,
+    SshConnectConfig, SshDirectoryConfig, SshHostSpecsConfig, SshStagingConfig, TransportLimits,
+    VerifiedDaemonArtifact, VerifiedResourceBundle, daemon_artifact_unavailability,
+    daemon_deployment_consent_request, discover_ssh_host_for_consent,
+    resolve_ssh_deployment_target, select_daemon_artifact, stage_remote_resources,
 };
 use shared_errors::{
     DaemonArtifactSearch, Error, ErrorClass, RemoteConnectError, ResourceDirectoryUnresolved,
@@ -23,7 +24,7 @@ use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing, RemoteDirectoryRequest,
-    SshConfigHosts,
+    SshConfigHosts, duration_ms,
 };
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
@@ -245,23 +246,30 @@ pub async fn provision_remote_resources(
         &resolved,
         ssh.ssh_binary.clone(),
         ssh.known_hosts.clone(),
+        &[],
     )
     .await?;
     let artifact =
         select_daemon_artifact(&ssh.artifacts, &ssh.rejected_artifacts, capabilities.target())?;
     let bundle_target = capabilities.target();
-    let bundle = tokio::task::spawn_blocking(move || {
-        match VerifiedResourceBundle::status(&resource_dir, bundle_target) {
-            ResourceBundleStatus::Available => {
-                VerifiedResourceBundle::open(&resource_dir, bundle_target)
-                    .map_err(|_| ResourceBundleStatus::FailedVerification)
-            }
-            status => Err(status),
-        }
+    let resources = tokio::task::spawn_blocking(move || {
+        VerifiedResourceBundle::inspect(&resource_dir, bundle_target)
     })
     .await
     .map_err(|_| RemoteConnectError::SupervisorStopped)?;
-    let bundle = match bundle {
+    let deployment = ConnectedDeployment { capabilities, artifact, resources };
+    stage_deployment_resources(ssh, intent, connected_destination, deployment, observer).await
+}
+
+async fn stage_deployment_resources(
+    ssh: SshConnectConfig,
+    intent: &RemoteConnectIntent,
+    connected_destination: &RemoteDeploymentTarget,
+    deployment: ConnectedDeployment,
+    observer: Option<&ResourceStagedObserver>,
+) -> Result<ResourceBundleStatus, RemoteConnectError> {
+    let ConnectedDeployment { capabilities, artifact, resources } = deployment;
+    let bundle = match resources {
         Ok(bundle) => bundle,
         Err(status) => return Ok(status),
     };
@@ -508,17 +516,52 @@ pub async fn connect_headless_staged(
     config: &RemoteTransportConfig,
     intent: RemoteConnectIntent,
 ) -> Result<HeadlessRemoteConnection, RemoteConnectError> {
-    let connection = connect_headless_with_resources(
+    let mut connection = connect_headless_with_resources(
         config.resolve()?,
         intent.clone(),
         config.resource_dir.clone(),
     )
     .await?;
-    let staged =
-        provision_remote_resources(config, &intent, connection.connected_destination(), None).await;
+    let started = Instant::now();
+    let staged = async {
+        let deployment = connection.owned.take_deployment()?;
+        stage_deployment_resources(
+            config.resolve()?,
+            &intent,
+            connection.connected_destination(),
+            deployment,
+            None,
+        )
+        .await
+    }
+    .await;
+    trace_provisioning(intent.host(), started, &staged);
     let (connection, status) =
         settle_staged_connection(connection, staged, HeadlessRemoteConnection::shutdown).await?;
     Ok(connection.with_resource_bundle_status(status))
+}
+
+fn trace_provisioning(
+    host: &str,
+    started: Instant,
+    staged: &Result<ResourceBundleStatus, RemoteConnectError>,
+) {
+    let elapsed_ms = duration_ms(started.elapsed());
+    match staged {
+        Ok(status) => tracing::info!(
+            host = %host,
+            status = ?status,
+            elapsed_ms,
+            "remote resource provisioning finished"
+        ),
+        Err(error) => tracing::warn!(
+            host = %host,
+            elapsed_ms,
+            code = error.typed_code_class().0,
+            cause = %error,
+            "remote resource provisioning failed"
+        ),
+    }
 }
 
 pub async fn settle_staged_connection<C, S, F>(

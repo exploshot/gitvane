@@ -264,6 +264,7 @@ async fn read_only_consent_discovery_selects_the_native_runtime_path() {
         &destination,
         fixture.config.ssh_binary.clone(),
         fixture.config.known_hosts.clone(),
+        &[],
     )
     .await
     .unwrap();

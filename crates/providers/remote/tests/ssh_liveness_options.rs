@@ -113,6 +113,7 @@ async fn staging_arguments() -> Vec<String> {
         &target(),
         recorder.ssh_binary(),
         recorder.known_hosts(),
+        &[],
     )
     .await;
     assert!(outcome.is_err());

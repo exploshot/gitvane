@@ -192,7 +192,7 @@ impl DeploymentConsentService {
         })
         .await
         .map_err(|_| Error::Ipc { detail: PREVIEW_TASK_FAILED.to_owned() })??;
-        let host = discover_ssh_host_for_consent(&target, &resolved, ssh_binary, known_hosts)
+        let host = discover_ssh_host_for_consent(&target, &resolved, ssh_binary, known_hosts, &[])
             .await
             .map_err(ConsentPreviewFailure::Discovery)?;
         select_daemon_artifact(&self.artifacts, &self.rejected_artifacts, host.target())

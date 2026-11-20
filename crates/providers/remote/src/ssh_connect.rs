@@ -2,10 +2,10 @@ use crate::remote_consent::DaemonDeploymentConsent;
 use crate::ssh_connect_trace::ConnectTrace;
 use crate::ssh_tail::loss_tail;
 use crate::{
-    Cancellation, OwnedRemoteDaemon, RejectedDaemonArtifact, RemoteClient, SshStagingConfig,
-    SshTunnel, SshTunnelConfig, TransportLimits, VerifiedDaemonArtifact, VerifiedResourceBundle,
-    discover_ssh_host_for_consent, prepare_and_launch, resolve_ssh_deployment_target,
-    select_daemon_artifact, stage_daemon,
+    Cancellation, OwnedRemoteDaemon, RejectedDaemonArtifact, RemoteClient, SshHostCapabilities,
+    SshStagingConfig, SshTunnel, SshTunnelConfig, TransportLimits, VerifiedDaemonArtifact,
+    VerifiedResourceBundle, discover_ssh_host_for_consent, prepare_and_launch,
+    resolve_ssh_deployment_target, select_daemon_artifact, stage_daemon,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -54,6 +54,12 @@ where
     catalog: RemoteConnectionCatalog,
     connected_destination: RemoteDeploymentTarget,
     runtime: Handle,
+    deployment: Option<ConnectedDeployment>,
+}
+pub struct ConnectedDeployment {
+    pub capabilities: SshHostCapabilities,
+    pub artifact: Arc<VerifiedDaemonArtifact>,
+    pub resources: std::result::Result<VerifiedResourceBundle, ResourceBundleStatus>,
 }
 impl<P, R> OwnedRemoteConnection<P, R>
 where
@@ -62,6 +68,9 @@ where
 {
     pub fn catalog(&self) -> &RemoteConnectionCatalog {
         &self.catalog
+    }
+    pub fn take_deployment(&mut self) -> Result<ConnectedDeployment> {
+        self.deployment.take().ok_or(Error::SupervisorStopped)
     }
     pub fn connected_destination(&self) -> &RemoteDeploymentTarget {
         &self.connected_destination
@@ -222,6 +231,7 @@ where
                 &resolved,
                 config.ssh_binary.clone(),
                 config.known_hosts.clone(),
+                &config.artifacts,
             ),
         )
         .await?;
@@ -231,14 +241,23 @@ where
         &config.rejected_artifacts,
         capabilities.target(),
     )?;
-    let resource_bundle_status = match resource_dir {
+    let resources = match resource_dir {
         Some(directory) => {
             let target = capabilities.target();
-            tokio::task::spawn_blocking(move || VerifiedResourceBundle::status(&directory, target))
+            tokio::task::spawn_blocking(move || VerifiedResourceBundle::inspect(&directory, target))
                 .await
                 .map_err(|_| Error::SupervisorStopped)?
         }
-        None => ResourceBundleStatus::Missing,
+        None => Err(ResourceBundleStatus::Missing),
+    };
+    let resource_bundle_status = match &resources {
+        Ok(_) => ResourceBundleStatus::Available,
+        Err(status) => *status,
+    };
+    let deployment = ConnectedDeployment {
+        capabilities: capabilities.clone(),
+        artifact: Arc::clone(&artifact),
+        resources,
     };
     let request = crate::daemon_deployment_consent_request(resolved.clone(), &config.artifacts)?
         .for_discovered_host(
@@ -353,6 +372,7 @@ where
         catalog: catalog.with_resource_bundle_status(resource_bundle_status),
         connected_destination: resolved,
         runtime: Handle::current(),
+        deployment: Some(deployment),
     })
 }
 fn validate_artifacts(artifacts: &[Arc<VerifiedDaemonArtifact>]) -> Result<()> {

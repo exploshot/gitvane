@@ -48,19 +48,23 @@ pub struct VerifiedResourceBundle {
 
 impl VerifiedResourceBundle {
     pub fn status(path: &Path, target: DaemonArtifactTarget) -> ResourceBundleStatus {
-        let root = match directory(path) {
-            Ok(root) => root,
-            Err(_) => return ResourceBundleStatus::FailedVerification,
-        };
+        match Self::inspect(path, target) {
+            Ok(_) => ResourceBundleStatus::Available,
+            Err(status) => status,
+        }
+    }
+
+    pub fn inspect(
+        path: &Path,
+        target: DaemonArtifactTarget,
+    ) -> Result<Self, ResourceBundleStatus> {
+        let root = directory(path).map_err(|_| ResourceBundleStatus::FailedVerification)?;
         let guest = statat(&root, GUEST_DIRECTORY, AtFlags::SYMLINK_NOFOLLOW);
         let sidecars = statat(&root, SIDECAR_DIRECTORY, AtFlags::SYMLINK_NOFOLLOW);
         if matches!(guest, Err(Errno::NOENT)) && matches!(sidecars, Err(Errno::NOENT)) {
-            return ResourceBundleStatus::Missing;
+            return Err(ResourceBundleStatus::Missing);
         }
-        match Self::open(path, target) {
-            Ok(_) => ResourceBundleStatus::Available,
-            Err(_) => ResourceBundleStatus::FailedVerification,
-        }
+        Self::open(path, target).map_err(|_| ResourceBundleStatus::FailedVerification)
     }
 
     pub fn open(path: &Path, target: DaemonArtifactTarget) -> Result<Self, RemoteConnectError> {

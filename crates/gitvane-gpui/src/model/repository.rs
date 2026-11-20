@@ -199,6 +199,7 @@ impl OperationKind {
 
 #[derive(Debug, Clone)]
 pub enum Listing<T> {
+    Pending,
     Listed(T),
     Unavailable(Error),
 }
@@ -214,27 +215,19 @@ impl<T> Listing<T> {
     pub fn listed(&self) -> Option<&T> {
         match self {
             Self::Listed(listed) => Some(listed),
-            Self::Unavailable(_) => None,
+            Self::Pending | Self::Unavailable(_) => None,
         }
     }
 
     pub fn failure(&self) -> Option<&Error> {
         match self {
-            Self::Listed(_) => None,
+            Self::Pending | Self::Listed(_) => None,
             Self::Unavailable(error) => Some(error),
         }
     }
 
     pub fn superseded(&self) -> bool {
         self.failure().is_some_and(is_superseded)
-    }
-}
-
-impl<T: Clone> Listing<T> {
-    pub fn keep_previous_when_superseded(&mut self, previous: &Self) {
-        if self.superseded() {
-            *self = previous.clone();
-        }
     }
 }
 
@@ -278,6 +271,17 @@ fn divergence_key<'a>(
     Some([branch.full_name.as_str(), branch.target_sha.as_str(), upstream, target])
 }
 
+fn worktree_heads(worktrees: &Listing<Vec<Worktree>>) -> Vec<(&str, &str)> {
+    let mut heads: Vec<_> = worktrees
+        .listed()
+        .into_iter()
+        .flatten()
+        .filter_map(|worktree| Some((worktree.path.as_str(), worktree.head_oid.as_deref()?)))
+        .collect();
+    heads.sort_unstable();
+    heads
+}
+
 impl RepositoryData {
     pub fn uncounted_branches(branches: &[BranchRef]) -> HashSet<String> {
         let remotes = remote_targets(branches);
@@ -304,11 +308,16 @@ impl RepositoryData {
         keys
     }
 
-    pub fn keep_superseded_listings(&mut self, previous: &Self) {
-        self.tags.keep_previous_when_superseded(&previous.tags);
-        self.worktrees.keep_previous_when_superseded(&previous.worktrees);
-        self.submodules.keep_previous_when_superseded(&previous.submodules);
+    pub fn keep_listings(&mut self, previous: &Self) {
+        self.tags = previous.tags.clone();
+        self.worktrees = previous.worktrees.clone();
+        self.submodules = previous.submodules.clone();
         self.subtrees = previous.subtrees.clone();
+    }
+
+    pub fn replace_worktrees(&mut self, next: Listing<Vec<Worktree>>) -> bool {
+        let previous = std::mem::replace(&mut self.worktrees, next);
+        previous.listed().is_some() && worktree_heads(&previous) != worktree_heads(&self.worktrees)
     }
 
     pub fn adopt_divergence(&mut self, source: &[BranchRef], source_uncounted: &HashSet<String>) {
@@ -346,16 +355,8 @@ impl RepositoryData {
             .iter()
             .map(|branch| (branch.full_name.as_str(), branch.target_sha.as_str(), branch.is_head))
             .collect();
-        let mut heads: Vec<_> = self
-            .worktrees
-            .listed()
-            .into_iter()
-            .flatten()
-            .filter_map(|worktree| Some((worktree.path.as_str(), worktree.head_oid.as_deref()?)))
-            .collect();
         refs.sort_unstable();
-        heads.sort_unstable();
-        GraphSeeds { refs, heads }
+        GraphSeeds { refs, heads: worktree_heads(&self.worktrees) }
     }
 
     pub fn operation(&self) -> Option<OperationKind> {

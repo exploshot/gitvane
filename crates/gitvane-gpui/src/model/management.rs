@@ -1498,7 +1498,7 @@ impl ManagementModel {
 
     pub fn submodules_body(&self) -> ManagementBody {
         match &self.submodules {
-            None => ManagementBody::Loading,
+            None | Some(Listing::Pending) => ManagementBody::Loading,
             Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBMODULES_UNAVAILABLE),
             Some(Listing::Listed(listing)) => {
                 let entries = listing
@@ -1525,7 +1525,7 @@ impl ManagementModel {
 
     pub fn subtrees_body(&self) -> ManagementBody {
         match &self.subtrees {
-            None => ManagementBody::Loading,
+            None | Some(Listing::Pending) => ManagementBody::Loading,
             Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREES_UNAVAILABLE),
             Some(Listing::Listed(listing)) => {
                 let entries = listing.entries.iter().enumerate().map(subtree_row);
@@ -1573,7 +1573,7 @@ impl ManagementModel {
         match self.tab {
             None => ManagementBody::Notice(copy::MANAGEMENT_PLACEHOLDER),
             Some(ManagementTab::Worktrees) => match &self.worktrees {
-                None => ManagementBody::Loading,
+                None | Some(Listing::Pending) => ManagementBody::Loading,
                 Some(Listing::Unavailable(_)) => {
                     ManagementBody::Notice(copy::WORKTREES_UNAVAILABLE)
                 }

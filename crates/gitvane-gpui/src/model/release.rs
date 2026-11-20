@@ -195,7 +195,7 @@ impl ReleaseModel {
     pub fn set_tags(&mut self, listing: &Listing<Vec<String>>) {
         let next = match listing {
             Listing::Listed(tags) => Some(release_tags(tags)),
-            Listing::Unavailable(_) => None,
+            Listing::Pending | Listing::Unavailable(_) => None,
         };
         if next == self.tags {
             return;

@@ -106,7 +106,9 @@ use crate::organisms::{
     source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
-use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
+use crate::runtime::{
+    DeferredListings, RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop,
+};
 use crate::shortcuts::{
     FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry, TEXT_FIELD_CONTEXT,
 };
@@ -205,6 +207,7 @@ pub struct RepositoryView {
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
     subtree_loads: LoadGate,
+    listing_loads: LoadGate,
     divergence_requested: Vec<[String; 4]>,
     selection_checks: SelectionChecks,
     filter: String,
@@ -408,6 +411,7 @@ impl RepositoryView {
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
             subtree_loads: LoadGate::default(),
+            listing_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
@@ -642,55 +646,13 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(mut data) => {
-                let listings = [
-                    (
-                        TAGS_MESSAGE_GROUP,
-                        MessageKind::RepositoryTagsFailed,
-                        copy::TAGS_LOAD_FAILED,
-                        data.tags.failure(),
-                    ),
-                    (
-                        WORKTREES_MESSAGE_GROUP,
-                        MessageKind::RepositoryWorktreesFailed,
-                        copy::WORKTREES_LOAD_FAILED,
-                        data.worktrees.failure(),
-                    ),
-                    (
-                        SUBMODULES_MESSAGE_GROUP,
-                        MessageKind::RepositorySubmodulesFailed,
-                        copy::SUBMODULES_LOAD_FAILED,
-                        data.submodules.failure(),
-                    ),
-                ];
-                let repository = Some(self.repository_label.clone());
-                let has_previous = matches!(self.state, RepositoryState::Ready(_));
-                self.messages.update(cx, |messages, cx| {
-                    for (group, kind, summary, failure) in listings {
-                        if !(has_previous && failure.is_some_and(is_superseded)) {
-                            messages.report_listing(
-                                group,
-                                kind,
-                                repository.clone(),
-                                summary,
-                                failure,
-                                cx,
-                            );
-                        }
-                    }
-                });
                 if let RepositoryState::Ready(previous) = &self.state {
-                    data.keep_superseded_listings(previous);
+                    data.keep_listings(previous);
                     data.adopt_divergence(&previous.branches, &previous.uncounted);
                 }
                 self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
-                self.management.set_worktrees(data.worktrees.clone(), &self.path);
-                let reinspect = self.management.set_submodules(data.submodules.clone());
-                if let Some(index) = reinspect {
-                    self.management_action(ManagementAction::InspectSubmodule(index), cx);
-                }
                 self.management.set_subtrees(data.subtrees.clone());
-                self.release.set_tags(&data.tags);
                 if self.management.tab() == Some(ManagementTab::Worktrees) {
                     self.load_management(ManagementTab::Worktrees, cx);
                 }
@@ -700,6 +662,7 @@ impl RepositoryView {
                 }
                 if !self.open_deferred {
                     self.load_deferred_open(cx);
+                    self.load_listings(cx);
                 }
                 let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if pin.cleared {
@@ -714,9 +677,6 @@ impl RepositoryView {
                 }
                 if let Listing::Listed(worktrees) = &data.worktrees {
                     self.graph.set_worktrees(&self.path, worktrees);
-                    if !self.open_deferred {
-                        self.load_worktree_counts(worktrees, cx);
-                    }
                 }
                 if pin.moved || pin.filter_dropped || self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
@@ -783,18 +743,77 @@ impl RepositoryView {
         });
     }
 
-    fn load_listing_reads(&mut self, cx: &mut Context<Self>) {
-        let worktrees = match &self.state {
-            RepositoryState::Ready(data) => match &data.worktrees {
-                Listing::Listed(worktrees) => Some(worktrees.clone()),
-                _ => None,
-            },
-            _ => None,
+    fn load_listings(&mut self, cx: &mut Context<Self>) {
+        let generation = self.listing_loads.begin();
+        let loading = self.runtime.load_listings(self.path.clone());
+        self.spawn_tracked(copy::JOB_LOADING_LISTINGS, loading, cx, move |view, outcome, cx| {
+            if !view.listing_loads.admits(generation) {
+                return;
+            }
+            match outcome {
+                Ok(listings) => view.apply_listings(listings, cx),
+                Err(error) if is_superseded(&error) => {}
+                Err(error) => view.report_operation_error(copy::LISTINGS_LOAD_FAILED, &error, cx),
+            }
+        });
+    }
+
+    fn apply_listings(&mut self, listings: DeferredListings, cx: &mut Context<Self>) {
+        let DeferredListings { tags, worktrees, submodules } = listings;
+        let repository = Some(self.repository_label.clone());
+        self.messages.update(cx, |messages, cx| {
+            let reports = [
+                (
+                    TAGS_MESSAGE_GROUP,
+                    MessageKind::RepositoryTagsFailed,
+                    copy::TAGS_LOAD_FAILED,
+                    tags.failure(),
+                ),
+                (
+                    WORKTREES_MESSAGE_GROUP,
+                    MessageKind::RepositoryWorktreesFailed,
+                    copy::WORKTREES_LOAD_FAILED,
+                    worktrees.failure(),
+                ),
+                (
+                    SUBMODULES_MESSAGE_GROUP,
+                    MessageKind::RepositorySubmodulesFailed,
+                    copy::SUBMODULES_LOAD_FAILED,
+                    submodules.failure(),
+                ),
+            ];
+            for (group, kind, summary, failure) in reports {
+                if !failure.is_some_and(is_superseded) {
+                    messages.report_listing(group, kind, repository.clone(), summary, failure, cx);
+                }
+            }
+        });
+        let RepositoryState::Ready(data) = &mut self.state else {
+            return;
         };
-        if let Some(worktrees) = worktrees {
-            self.load_worktree_counts(&worktrees, cx);
+        if !tags.superseded() {
+            data.tags = tags;
         }
-        self.load_divergence(cx);
+        if !submodules.superseded() {
+            data.submodules = submodules;
+        }
+        let moved = !worktrees.superseded() && data.replace_worktrees(worktrees);
+        let (tags, worktrees, submodules) =
+            (data.tags.clone(), data.worktrees.clone(), data.submodules.clone());
+        self.management.set_worktrees(worktrees.clone(), &self.path);
+        if let Some(index) = self.management.set_submodules(submodules) {
+            self.management_action(ManagementAction::InspectSubmodule(index), cx);
+        }
+        self.release.set_tags(&tags);
+        if let Listing::Listed(worktrees) = &worktrees {
+            self.graph.set_worktrees(&self.path, worktrees);
+            self.load_worktree_counts(worktrees, cx);
+        }
+        if moved {
+            self.scroll_anchor = self.first_visible_anchor();
+            self.restart_history(cx);
+        }
+        cx.notify();
     }
 
     fn load_deferred_open(&mut self, cx: &mut Context<Self>) {
@@ -812,7 +831,8 @@ impl RepositoryView {
             self.open_probe.mark(REPOSITORY_FIRST_PAGE_EVENT);
             self.reorder_due = true;
             self.load_deferred_open(cx);
-            self.load_listing_reads(cx);
+            self.load_listings(cx);
+            self.load_divergence(cx);
         }
     }
 

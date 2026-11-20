@@ -65,7 +65,7 @@ fn note(id: &str, label: String) -> RefRowView {
 
 fn specs_label(specs: Option<&Listing<RemoteHostSpecs>>) -> String {
     match specs {
-        None => copy::HOST_SPECS_UNKNOWN.to_owned(),
+        None | Some(Listing::Pending) => copy::HOST_SPECS_UNKNOWN.to_owned(),
         Some(Listing::Listed(specs)) => {
             copy::host_specs(specs.cpu_count, specs.total_memory_bytes, &specs.os_kernel)
         }

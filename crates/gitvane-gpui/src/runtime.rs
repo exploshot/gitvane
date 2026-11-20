@@ -48,7 +48,6 @@ use providers::git_config_credentials::GitConfigCredentials;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
-use shared_types::SubtreeListing;
 use shared_types::WorktreeStateRead;
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
@@ -87,6 +86,7 @@ use shared_types::{
     AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
     RepositoryTrackerBinding, TrackerIssueOutcome,
 };
+use shared_types::{SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -384,6 +384,12 @@ async fn read_retried<T: Send + 'static>(
     extract: fn(ReadResult) -> Result<T>,
 ) -> Result<T> {
     extract(session.load(path.to_path_buf(), operation).await?)
+}
+
+pub struct DeferredListings {
+    pub tags: Listing<Vec<String>>,
+    pub worktrees: Listing<Vec<Worktree>>,
+    pub submodules: Listing<SubmoduleListing>,
 }
 
 async fn read_listing<T: Send + 'static>(
@@ -1535,8 +1541,7 @@ impl RepositoryRuntime {
                 ReadResult::into_branches,
             )
             .await?;
-            let (tags, remotes, stashes, worktrees, submodules, progress) = tokio::join!(
-                read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags),
+            let (remotes, stashes, progress) = tokio::join!(
                 read_retried(
                     &session,
                     &path,
@@ -1548,18 +1553,6 @@ impl RepositoryRuntime {
                     &path,
                     ReadOperation::Stashes {},
                     ReadResult::into_list_stashes
-                ),
-                read_listing(
-                    &session,
-                    &path,
-                    ReadOperation::Worktrees {},
-                    ReadResult::into_list_worktrees
-                ),
-                read_listing(
-                    &session,
-                    &path,
-                    ReadOperation::Submodules {},
-                    ReadResult::into_list_submodules
                 ),
                 read_retried(
                     &session,
@@ -1574,11 +1567,11 @@ impl RepositoryRuntime {
             let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
                 branches,
-                tags,
+                tags: Listing::Pending,
                 remotes,
                 stashes: stashes.entries,
-                worktrees,
-                submodules,
+                worktrees: Listing::Pending,
+                submodules: Listing::Pending,
                 subtrees: Listing::Listed(SubtreeListing {
                     entries: Vec::new(),
                     complete: true,
@@ -1589,6 +1582,28 @@ impl RepositoryRuntime {
                 rebasing: progress.rebasing,
                 cherry_picking: progress.cherry_picking,
             })
+        })
+    }
+
+    pub fn load_listings(&self, path: PathBuf) -> RuntimeFuture<DeferredListings> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let (tags, worktrees, submodules) = tokio::join!(
+                read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags),
+                read_listing(
+                    &session,
+                    &path,
+                    ReadOperation::Worktrees {},
+                    ReadResult::into_list_worktrees
+                ),
+                read_listing(
+                    &session,
+                    &path,
+                    ReadOperation::Submodules {},
+                    ReadResult::into_list_submodules
+                ),
+            );
+            Ok(DeferredListings { tags, worktrees, submodules })
         })
     }
 

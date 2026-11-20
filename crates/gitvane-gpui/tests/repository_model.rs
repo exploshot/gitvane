@@ -159,7 +159,7 @@ fn listed_subtree_count(data: &RepositoryData) -> usize {
 fn listed_tag_count(data: &RepositoryData) -> usize {
     match &data.tags {
         Listing::Listed(tags) => tags.len(),
-        Listing::Unavailable(_) => 0,
+        Listing::Pending | Listing::Unavailable(_) => 0,
     }
 }
 

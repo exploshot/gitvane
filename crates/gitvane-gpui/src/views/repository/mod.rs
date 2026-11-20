@@ -724,7 +724,7 @@ impl RepositoryView {
                 } else if self.selection_checks.take_deferred() {
                     self.check_selection(cx);
                 }
-                self.reorder_due = true;
+                self.reorder_due = !self.open_deferred;
                 self.open_probe.mark(REPOSITORY_REFS_LOADED_EVENT);
                 RepositoryState::Ready(data)
             }
@@ -810,6 +810,7 @@ impl RepositoryView {
         }
         if std::mem::take(&mut self.open_deferred) {
             self.open_probe.mark(REPOSITORY_FIRST_PAGE_EVENT);
+            self.reorder_due = true;
             self.load_deferred_open(cx);
             self.load_listing_reads(cx);
         }

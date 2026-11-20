@@ -25,6 +25,7 @@ use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
+const FIRST_PAGE_ROWS: u32 = 500;
 const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size range";
 const BACKWARD_SHRINK_LIMIT: u32 = 12;
 const SNAPSHOT_NOT_LOADED: &str = "history has no loaded snapshot to page backwards from";
@@ -491,11 +492,16 @@ impl GraphModel {
         };
         let remaining = u32::try_from(Self::node_limit().saturating_sub(loaded))
             .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })?;
+        let page_size = if loaded == 0 && self.staged.is_none() {
+            FIRST_PAGE_ROWS
+        } else {
+            DEFAULT_GRAPH_PAGE_SIZE
+        };
         self.loading = true;
         Ok(Some(PageRequest {
             generation: self.gate.current(),
             cursor,
-            limit: remaining.min(DEFAULT_GRAPH_PAGE_SIZE),
+            limit: remaining.min(page_size),
             pinned_sha: self.pinned_sha.clone(),
             seed_filter: self.seed_filter(),
         }))

@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -300,9 +300,13 @@ impl GraphModel {
         self.len() + self.slots("").len()
     }
 
-    pub fn set_refs(&mut self, branches: &[BranchRef]) -> ViewReconcile {
+    pub fn set_refs(
+        &mut self,
+        branches: &[BranchRef],
+        uncounted: &HashSet<String>,
+    ) -> ViewReconcile {
         self.refs.clear();
-        let trackers = tracker_index(branches);
+        let trackers = tracker_index(branches, uncounted);
         for branch in branches {
             self.refs
                 .entry(branch.target_sha.clone())

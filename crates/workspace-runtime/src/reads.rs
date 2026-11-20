@@ -398,7 +398,6 @@ pub enum ReadResult {
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
-    BranchRefs(Vec<BranchRef>),
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
@@ -574,7 +573,7 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::ContextTarget { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
-            Self::Branches { .. } => GitOperationKind::BackgroundRead,
+            Self::Branches { .. } => GitOperationKind::IndexedRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
@@ -659,7 +658,6 @@ impl ReadResult {
         into_context_target => ContextTarget: ContextTargetState,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
-        into_branch_refs => BranchRefs: Vec<BranchRef>,
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
         into_prepare_branch_cleanup => PrepareBranchCleanup: crate::branch_hygiene::BranchCleanupPreparation,
         into_tags => Tags: Vec<String>,
@@ -771,8 +769,10 @@ impl ReadResult {
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
-                | (Self::Branches(_), ReadOperation::Branches { .. })
-                | (Self::BranchRefs(_), ReadOperation::BranchRefs { .. })
+                | (
+                    Self::Branches(_),
+                    ReadOperation::Branches { .. } | ReadOperation::BranchRefs { .. }
+                )
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
@@ -1487,7 +1487,7 @@ fn dispatch_read(
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
         ReadOperation::BranchRefs {} => {
-            Ok(ReadResult::BranchRefs(git_engine::list_branch_refs(path)?))
+            Ok(ReadResult::Branches(git_engine::list_branch_refs(path)?))
         }
         ReadOperation::PrepareBranchCleanup {
             base_ref,

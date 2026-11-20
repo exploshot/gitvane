@@ -699,7 +699,6 @@ impl ReadResult {
                 | Self::ContextTarget(_)
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
-                | Self::BranchRefs(_)
                 | Self::BranchHygiene(_)
                 | Self::PrepareBranchCleanup(_)
                 | Self::Tags(_)

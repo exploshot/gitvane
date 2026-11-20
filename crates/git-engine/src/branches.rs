@@ -6,135 +6,54 @@ use shared_types::{BranchRef, RefKind};
 
 use crate::repository::{git_err, open_repository};
 
-#[derive(Clone, Copy)]
-enum Divergence<'a> {
+const UNBOUNDED: usize = usize::MAX;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Divergence {
     Skip,
     All,
-    Branch(&'a str),
-}
-
-impl Divergence<'_> {
-    fn wants(self, branch_name: &str) -> bool {
-        match self {
-            Self::Skip => false,
-            Self::All => true,
-            Self::Branch(wanted) => wanted == branch_name,
-        }
-    }
 }
 
 pub fn list_branches(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, Divergence::All)
+    list_refs(repo_path, Divergence::All, UNBOUNDED)
 }
 
 pub fn list_branch_refs(repo_path: &str) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, Divergence::Skip)
-}
-
-pub fn list_branches_with_divergence_of(
-    repo_path: &str,
-    branch_name: &str,
-) -> Result<Vec<BranchRef>, Error> {
-    list_refs(repo_path, Divergence::Branch(branch_name))
-}
-
-fn list_refs(repo_path: &str, divergence: Divergence) -> Result<Vec<BranchRef>, Error> {
-    let repo = open_repository(repo_path)?;
-
-    let mut refs = Vec::new();
-    collect_local_branches(&repo, &mut refs, divergence)?;
-    collect_remote_branches(&repo, &mut refs)?;
-    collect_tags(&repo, &mut refs)?;
-    Ok(refs)
+    list_refs(repo_path, Divergence::Skip, UNBOUNDED)
 }
 
 pub fn list_branch_refs_bounded(repo_path: &str, limit: usize) -> Result<Vec<BranchRef>, Error> {
+    list_refs(repo_path, Divergence::Skip, limit)
+}
+
+fn list_refs(
+    repo_path: &str,
+    divergence: Divergence,
+    limit: usize,
+) -> Result<Vec<BranchRef>, Error> {
     let repo = open_repository(repo_path)?;
-    let mut refs = Vec::with_capacity(limit);
-    collect_local_branch_refs(&repo, &mut refs, limit)?;
-    if refs.len() < limit {
-        collect_remote_branch_refs(&repo, &mut refs, limit)?;
-    }
+
+    let mut refs = Vec::new();
+    collect_local_branches(&repo, &mut refs, divergence, limit)?;
+    collect_remote_branches(&repo, &mut refs, limit)?;
+    collect_tags(&repo, &mut refs, limit)?;
     Ok(refs)
-}
-
-fn collect_local_branch_refs(
-    repo: &Repository,
-    out: &mut Vec<BranchRef>,
-    limit: usize,
-) -> Result<(), Error> {
-    let branches =
-        repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;
-    for entry in branches.take(limit) {
-        let (branch, _) = entry.map_err(|err| git_err("branches_local_next", err))?;
-        let Some((name, full_name, target)) = branch_identity(&branch)? else {
-            continue;
-        };
-        out.push(BranchRef {
-            name,
-            full_name,
-            kind: RefKind::LocalBranch,
-            remote_name: None,
-            target_sha: target.to_string(),
-            is_head: branch.is_head(),
-            upstream: None,
-            ahead: 0,
-            behind: 0,
-        });
-        if out.len() == limit {
-            break;
-        }
-    }
-    Ok(())
-}
-
-fn collect_remote_branch_refs(
-    repo: &Repository,
-    out: &mut Vec<BranchRef>,
-    limit: usize,
-) -> Result<(), Error> {
-    let branches =
-        repo.branches(Some(BranchType::Remote)).map_err(|err| git_err("branches_remote", err))?;
-    for entry in branches.take(limit.saturating_sub(out.len())) {
-        let (branch, _) = entry.map_err(|err| git_err("branches_remote_next", err))?;
-        let Some((name, full_name, target)) = branch_identity(&branch)? else {
-            continue;
-        };
-        let remote_name = match repo.branch_remote_name(&full_name) {
-            Ok(name) => Some(
-                name.as_str().map_err(|err| git_err("branch_remote_name_utf8", err))?.to_string(),
-            ),
-            Err(err) if err.code() == ErrorCode::NotFound => None,
-            Err(err) => return Err(git_err("branch_remote_name", err)),
-        };
-        out.push(BranchRef {
-            name,
-            full_name,
-            kind: RefKind::RemoteBranch,
-            remote_name,
-            target_sha: target.to_string(),
-            is_head: false,
-            upstream: None,
-            ahead: 0,
-            behind: 0,
-        });
-        if out.len() == limit {
-            break;
-        }
-    }
-    Ok(())
 }
 
 fn collect_local_branches(
     repo: &Repository,
     out: &mut Vec<BranchRef>,
     divergence: Divergence,
+    limit: usize,
 ) -> Result<(), Error> {
     let branches =
         repo.branches(Some(BranchType::Local)).map_err(|err| git_err("branches_local", err))?;
     let mut upstream_pairs = Vec::new();
 
     for entry in branches {
+        if out.len() >= limit {
+            break;
+        }
         let (branch, _) = entry.map_err(|err| git_err("branches_local_next", err))?;
         let Some((name, full_name, target)) = branch_identity(&branch)? else {
             continue;
@@ -142,7 +61,7 @@ fn collect_local_branches(
 
         let (upstream, upstream_target) = local_branch_upstream_info(&branch)?;
         if let Some(upstream_target) = upstream_target
-            && divergence.wants(&name)
+            && divergence == Divergence::All
         {
             upstream_pairs.push((out.len(), target, upstream_target));
         }
@@ -174,11 +93,18 @@ fn collect_local_branches(
     Ok(())
 }
 
-fn collect_remote_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error> {
+fn collect_remote_branches(
+    repo: &Repository,
+    out: &mut Vec<BranchRef>,
+    limit: usize,
+) -> Result<(), Error> {
     let branches =
         repo.branches(Some(BranchType::Remote)).map_err(|err| git_err("branches_remote", err))?;
 
     for entry in branches {
+        if out.len() >= limit {
+            break;
+        }
         let (branch, _) = entry.map_err(|err| git_err("branches_remote_next", err))?;
         let Some((name, full_name, target)) = branch_identity(&branch)? else {
             continue;
@@ -206,10 +132,13 @@ fn collect_remote_branches(repo: &Repository, out: &mut Vec<BranchRef>) -> Resul
     Ok(())
 }
 
-fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>) -> Result<(), Error> {
+fn collect_tags(repo: &Repository, out: &mut Vec<BranchRef>, limit: usize) -> Result<(), Error> {
     let tag_names = repo.tag_names(None).map_err(|err| git_err("tag_names", err))?;
 
     for name in tag_names.iter() {
+        if out.len() >= limit {
+            break;
+        }
         let name = name.map_err(|err| git_err("tag_name", err))?.ok_or_else(|| Error::Git {
             operation: "tag_name",
             detail: "tag name is missing".to_string(),

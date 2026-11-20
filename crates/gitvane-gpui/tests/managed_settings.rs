@@ -700,6 +700,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
             complete: true,
             malformed_count: 0,
         }),
+        uncounted: Default::default(),
         merging: false,
         rebasing: false,
         cherry_picking: false,

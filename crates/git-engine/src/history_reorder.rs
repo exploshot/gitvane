@@ -10,20 +10,20 @@ use shared_types::{
 };
 
 use crate::{
-    branches::list_branches_with_divergence_of,
+    branches::list_branch_refs,
     rebase::{build_rebase_plan, rebase_availability},
     repository::{git_err, open_repository},
     validation::validated_oid,
 };
 
 const HISTORY_REORDER_STEP: &str = "history_reorder_preflight";
-const MIN_REORDERABLE_COMMITS: u32 = 2;
+const MIN_REORDERABLE_COMMITS: usize = 2;
 
 pub fn history_reorder_preflight(
     repo_path: &str,
     branch_name: &str,
 ) -> Result<HistoryReorderPreflight, Error> {
-    let branches = list_branches_with_divergence_of(repo_path, branch_name)?;
+    let branches = list_branch_refs(repo_path)?;
     let branch = branches
         .iter()
         .find(|candidate| {
@@ -34,10 +34,13 @@ pub fn history_reorder_preflight(
     else {
         return Ok(refused(HistoryReorderRefusal::NoUpstream));
     };
-    if branch.behind > 0 {
+    let (ahead, behind) = open_repository(repo_path)?
+        .graph_ahead_behind(validated_oid(&branch.target_sha)?, validated_oid(&upstream.target_sha)?)
+        .map_err(|err| git_err(HISTORY_REORDER_STEP, err))?;
+    if behind > 0 {
         return Ok(refused(HistoryReorderRefusal::BehindUpstream));
     }
-    if branch.ahead < MIN_REORDERABLE_COMMITS {
+    if ahead < MIN_REORDERABLE_COMMITS {
         return Ok(refused(HistoryReorderRefusal::NoRange));
     }
     if let RebaseAvailability::BlockedByMergeCommit { merge_oid } =

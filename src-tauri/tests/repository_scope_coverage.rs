@@ -237,8 +237,8 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
-const CLI_TYPED_READ_COMMANDS: usize = 21;
-const RUNTIME_ONLY_READ_COMMANDS: usize = 5;
+const CLI_TYPED_READ_COMMANDS: usize = 22;
+const RUNTIME_ONLY_READ_COMMANDS: usize = 4;
 const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_COMMANDS] = [
     (
         "RevealCommit",
@@ -264,18 +264,18 @@ const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_CO
         "../crates/workspace-runtime/src/history_reorder.rs",
         "history_reorder_preflight",
     ),
-    (
-        "BranchRefs",
-        "list_branch_refs",
-        "../crates/workspace-runtime/src/branch_refs.rs",
-        "branch_refs",
-    ),
 ];
 const CLI_LOG_PAGE_VARIANT: &str = "LogPage";
 const CLI_LOG_PAGE_BUILDER: &str = "checked_log_operation";
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
 const STATUS_SNAPSHOT_CHUNK_HELPER: &str = "status_snapshot_chunk";
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
+    (
+        "BranchRefs",
+        "list_branch_refs",
+        "../crates/cli/src/commands/transport.rs",
+        "source_names_a_local_branch",
+    ),
     (
         "MergeRecovery",
         "merge_recovery_state",

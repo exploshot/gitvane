@@ -126,9 +126,7 @@ pub use branch_integration::{
 };
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
-pub use branches::{
-    list_branch_refs, list_branch_refs_bounded, list_branches, list_branches_with_divergence_of,
-};
+pub use branches::{list_branch_refs, list_branch_refs_bounded, list_branches};
 pub use change_token::get_repository_change_token;
 pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::inspect_context_target;

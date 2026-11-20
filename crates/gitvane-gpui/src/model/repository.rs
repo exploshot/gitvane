@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -160,7 +160,11 @@ impl HeadChip {
         Some(Self {
             id: format!("{BRANCH_ID_PREFIX}{}", head.full_name),
             name: head.name.clone(),
-            tracking: head.upstream.as_ref().map(|_| (head.ahead, head.behind)),
+            tracking: head
+                .upstream
+                .as_ref()
+                .filter(|_| !data.uncounted.contains(&head.full_name))
+                .map(|_| (head.ahead, head.behind)),
             changes,
         })
     }
@@ -247,12 +251,44 @@ pub struct RepositoryData {
     pub worktrees: Listing<Vec<Worktree>>,
     pub submodules: Listing<SubmoduleListing>,
     pub subtrees: Listing<SubtreeListing>,
+    pub uncounted: HashSet<String>,
     pub merging: bool,
     pub rebasing: bool,
     pub cherry_picking: bool,
 }
 
+pub type DivergenceKey = [String; 4];
+
+fn remote_targets(branches: &[BranchRef]) -> HashMap<&str, &str> {
+    branches
+        .iter()
+        .filter(|branch| matches!(branch.kind, RefKind::RemoteBranch))
+        .map(|branch| (branch.name.as_str(), branch.target_sha.as_str()))
+        .collect()
+}
+
+fn divergence_key(branch: &BranchRef, remotes: &HashMap<&str, &str>) -> Option<DivergenceKey> {
+    let upstream = branch.upstream.as_deref()?;
+    let target = remotes.get(upstream)?;
+    Some([
+        branch.full_name.clone(),
+        branch.target_sha.clone(),
+        upstream.to_owned(),
+        (*target).to_owned(),
+    ])
+}
+
 impl RepositoryData {
+    pub fn uncounted_branches(branches: &[BranchRef]) -> HashSet<String> {
+        branches
+            .iter()
+            .filter(|branch| {
+                matches!(branch.kind, RefKind::LocalBranch) && branch.upstream.is_some()
+            })
+            .map(|branch| branch.full_name.clone())
+            .collect()
+    }
+
     pub fn keep_superseded_listings(&mut self, previous: &Self) {
         self.tags.keep_previous_when_superseded(&previous.tags);
         self.worktrees.keep_previous_when_superseded(&previous.worktrees);
@@ -260,24 +296,31 @@ impl RepositoryData {
         self.subtrees.keep_previous_when_superseded(&previous.subtrees);
     }
 
-    pub fn adopt_divergence(&mut self, counted: &[BranchRef]) {
-        let known: HashMap<_, _> = counted
+    pub fn adopt_divergence(&mut self, source: &[BranchRef], source_uncounted: &HashSet<String>) {
+        let source_remotes = remote_targets(source);
+        let known: HashMap<DivergenceKey, (u32, u32)> = source
             .iter()
-            .filter(|branch| branch.upstream.is_some())
-            .map(|branch| {
-                (
-                    (branch.full_name.as_str(), branch.target_sha.as_str()),
-                    (branch.ahead, branch.behind),
-                )
+            .filter(|branch| !source_uncounted.contains(&branch.full_name))
+            .filter_map(|branch| {
+                divergence_key(branch, &source_remotes)
+                    .map(|key| (key, (branch.ahead, branch.behind)))
             })
             .collect();
-        for branch in &mut self.branches {
-            if let Some(&(ahead, behind)) =
-                known.get(&(branch.full_name.as_str(), branch.target_sha.as_str()))
-            {
-                branch.ahead = ahead;
-                branch.behind = behind;
-            }
+        let remotes = remote_targets(&self.branches);
+        let updates: Vec<(usize, (u32, u32))> = self
+            .branches
+            .iter()
+            .enumerate()
+            .filter_map(|(index, branch)| {
+                let key = divergence_key(branch, &remotes)?;
+                known.get(&key).map(|counts| (index, *counts))
+            })
+            .collect();
+        for (index, (ahead, behind)) in updates {
+            let branch = &mut self.branches[index];
+            branch.ahead = ahead;
+            branch.behind = behind;
+            self.uncounted.remove(&branch.full_name);
         }
     }
 
@@ -558,11 +601,13 @@ pub(super) fn matches_query(label: &str, query: &str) -> bool {
     query.is_empty() || label.to_lowercase().contains(&query.to_lowercase())
 }
 
-fn branch_card(full_name: &str, link: BranchLink, ahead: u32, behind: u32) -> TooltipCard {
+fn branch_card(full_name: &str, link: BranchLink, counted: Option<(u32, u32)>) -> TooltipCard {
     let card = TooltipCard::titled(full_name);
-    let counts = |card: TooltipCard| {
-        card.row(copy::BRANCH_TIP_AHEAD, copy::commit_count(ahead))
-            .row(copy::BRANCH_TIP_BEHIND, copy::commit_count(behind))
+    let counts = |card: TooltipCard| match counted {
+        Some((ahead, behind)) => card
+            .row(copy::BRANCH_TIP_AHEAD, copy::commit_count(ahead))
+            .row(copy::BRANCH_TIP_BEHIND, copy::commit_count(behind)),
+        None => card,
     };
     match link {
         BranchLink::Untracked => card.row(copy::BRANCH_TIP_UPSTREAM, copy::BRANCH_NO_UPSTREAM),
@@ -571,38 +616,69 @@ fn branch_card(full_name: &str, link: BranchLink, ahead: u32, behind: u32) -> To
     }
 }
 
-pub(crate) type TrackerIndex<'a> = HashMap<&'a str, &'a BranchRef>;
+#[derive(Default)]
+pub(crate) struct TrackerIndex<'a> {
+    locals: HashMap<&'a str, &'a BranchRef>,
+    uncounted: Option<&'a HashSet<String>>,
+}
 
-pub(crate) fn tracker_index(branches: &[BranchRef]) -> TrackerIndex<'_> {
-    let mut index = TrackerIndex::new();
+impl<'a> TrackerIndex<'a> {
+    pub(crate) fn tracker(&self, upstream: &str) -> Option<&'a BranchRef> {
+        self.locals.get(upstream).copied()
+    }
+
+    pub(crate) fn pending(&self, local: &BranchRef) -> bool {
+        self.uncounted.is_some_and(|uncounted| uncounted.contains(&local.full_name))
+    }
+}
+
+pub(crate) fn tracker_index<'a>(
+    branches: &'a [BranchRef],
+    uncounted: &'a HashSet<String>,
+) -> TrackerIndex<'a> {
+    let mut locals = HashMap::new();
     for local in branches.iter().filter(|local| matches!(local.kind, RefKind::LocalBranch)) {
         if let Some(upstream) = local.upstream.as_deref() {
-            index.entry(upstream).or_insert(local);
+            locals.entry(upstream).or_insert(local);
         }
     }
-    index
+    TrackerIndex { locals, uncounted: Some(uncounted) }
 }
 
 fn branch_tracking(trackers: &TrackerIndex, branch: &BranchRef) -> (u32, u32, TooltipCard) {
     let full_name = &branch.full_name;
     if matches!(branch.kind, RefKind::LocalBranch) {
         return match &branch.upstream {
+            Some(upstream) if trackers.pending(branch) => {
+                (0, 0, branch_card(full_name, BranchLink::Upstream(upstream), None))
+            }
             Some(upstream) => (
                 branch.ahead,
                 branch.behind,
-                branch_card(full_name, BranchLink::Upstream(upstream), branch.ahead, branch.behind),
+                branch_card(
+                    full_name,
+                    BranchLink::Upstream(upstream),
+                    Some((branch.ahead, branch.behind)),
+                ),
             ),
-            None => (0, 0, branch_card(full_name, BranchLink::Untracked, 0, 0)),
+            None => (0, 0, branch_card(full_name, BranchLink::Untracked, None)),
         };
     }
     if matches!(branch.kind, RefKind::Tag) {
         return (0, 0, TooltipCard::titled(full_name));
     }
-    match trackers.get(branch.name.as_str()) {
+    match trackers.tracker(branch.name.as_str()) {
+        Some(local) if trackers.pending(local) => {
+            (0, 0, branch_card(full_name, BranchLink::TrackedBy(&local.name), None))
+        }
         Some(local) => (
             local.ahead,
             local.behind,
-            branch_card(full_name, BranchLink::TrackedBy(&local.name), local.ahead, local.behind),
+            branch_card(
+                full_name,
+                BranchLink::TrackedBy(&local.name),
+                Some((local.ahead, local.behind)),
+            ),
         ),
         None => (0, 0, TooltipCard::titled(full_name)),
     }
@@ -629,6 +705,7 @@ fn branch_row(
 }
 
 fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
+    let trackers = tracker_index(&data.branches, &data.uncounted);
     let mut rows: Vec<RefRowView> = data
         .branches
         .iter()
@@ -636,7 +713,7 @@ fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
         .filter(|branch| matches_query(&branch.name, query))
         .map(|branch| {
             branch_row(
-                &TrackerIndex::new(),
+                &trackers,
                 branch,
                 branch.name.clone(),
                 RefRowKind::LocalBranch,
@@ -657,7 +734,7 @@ fn remote_branch_label<'a>(branch: &'a BranchRef, remote: &str) -> Option<&'a st
 fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
     let mut names: Vec<&str> = data.remotes.iter().map(|remote| remote.name.as_str()).collect();
     names.sort_unstable();
-    let trackers = tracker_index(&data.branches);
+    let trackers = tracker_index(&data.branches, &data.uncounted);
     names
         .into_iter()
         .map(|name| {

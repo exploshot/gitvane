@@ -92,7 +92,6 @@ use workspace_runtime::agent_leases::parse_agent_lease_id;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
-use workspace_runtime::branch_refs::branch_refs;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
@@ -1518,7 +1517,14 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();
         run_on(&self.handle, async move {
-            let branches = branch_refs(&|operation| session.load(path.clone(), operation)).await?;
+            let branches = read_retried(
+                &session,
+                &path,
+                ReadOperation::BranchRefs {},
+                ReadResult::into_branches,
+            )
+            .await?;
+            let uncounted = RepositoryData::uncounted_branches(&branches);
             let tags =
                 read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags).await;
             let remotes = read_retried(
@@ -1580,6 +1586,7 @@ impl RepositoryRuntime {
                 worktrees,
                 submodules,
                 subtrees,
+                uncounted,
                 merging: status.merge_state.is_some(),
                 rebasing,
                 cherry_picking,

@@ -261,7 +261,7 @@ async fn source_names_a_local_branch(
     target: &Target,
     source_branch: &str,
 ) -> Result<bool, Failure> {
-    let result = target.read(ReadOperation::Branches {}).await?;
+    let result = target.read(ReadOperation::BranchRefs {}).await?;
     let ReadResult::Branches(branches) = &result else {
         return Err(result_mismatch(PUSH_COMMAND));
     };

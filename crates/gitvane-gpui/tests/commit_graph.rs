@@ -1034,7 +1034,7 @@ fn a_query_removes_non_matching_rows_and_keeps_one_rail_per_row() {
 fn a_query_matches_the_names_of_the_refs_on_a_commit() {
     let mut model = loaded(PAGE_ROWS);
     assert_eq!(model.match_count("release"), 0);
-    model.set_refs(&[branch("Release-1", 9), branch("release-2", 30)]);
+    model.set_refs(&[branch("Release-1", 9), branch("release-2", 30)], &HashSet::new());
     let shown = model.visible(0..PAGE_ROWS, "RELEASE");
     let indices: Vec<usize> = shown.iter().map(|(row, _)| row.index).collect();
     assert_eq!(indices, vec![9, 30]);
@@ -1309,7 +1309,7 @@ fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usiz
 }
 fn model_with_refs(refs: &[BranchRef]) -> GraphModel {
     let mut model = loaded(PAGE_ROWS);
-    model.set_refs(refs);
+    model.set_refs(refs, &HashSet::new());
     model
 }
 #[test]
@@ -1319,11 +1319,11 @@ fn a_refs_reload_without_the_pinned_branch_clears_the_pin() {
     let mut model = model_with_refs(&[kept.clone(), doomed.clone()]);
     assert!(model.pin(Some(doomed.full_name.clone()), &[kept.clone(), doomed.clone()]));
     assert_eq!(model.pinned_ref(), Some(doomed.full_name.as_str()));
-    let reconciled = model.set_refs(std::slice::from_ref(&kept));
+    let reconciled = model.set_refs(std::slice::from_ref(&kept), &HashSet::new());
     assert!(reconciled.cleared && reconciled.moved);
     assert_eq!(model.pinned_ref(), None);
     assert_eq!(model.pinned_sha(), None);
-    let held = model.set_refs(&[kept]);
+    let held = model.set_refs(&[kept], &HashSet::new());
     assert!(!held.cleared && !held.moved);
 }
 #[test]

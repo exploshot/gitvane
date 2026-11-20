@@ -47,6 +47,7 @@ impl RefTracking {
         match branch.kind {
             RefKind::Tag => Self::NoRelation,
             RefKind::LocalBranch => match &branch.upstream {
+                Some(_) if trackers.pending(branch) => Self::NoRelation,
                 Some(upstream) => Self::Relation {
                     local: branch.name.clone(),
                     upstream: upstream.clone(),
@@ -55,7 +56,8 @@ impl RefTracking {
                 },
                 None => Self::Untracked,
             },
-            RefKind::RemoteBranch => match trackers.get(branch.name.as_str()) {
+            RefKind::RemoteBranch => match trackers.tracker(branch.name.as_str()) {
+                Some(local) if trackers.pending(local) => Self::NoRelation,
                 Some(local) => Self::Relation {
                     local: local.name.clone(),
                     upstream: branch.name.clone(),

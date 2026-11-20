@@ -191,6 +191,7 @@ pub struct RepositoryView {
     insight_loads: LoadGate,
     history_reorder: HistoryReorder,
     reorder_loads: LoadGate,
+    divergence_loads: LoadGate,
     selection_checks: SelectionChecks,
     filter: String,
     filter_focus: FocusHandle,
@@ -386,6 +387,7 @@ impl RepositoryView {
             insight_loads: LoadGate::default(),
             history_reorder: HistoryReorder::default(),
             reorder_loads: LoadGate::default(),
+            divergence_loads: LoadGate::default(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
@@ -567,18 +569,35 @@ impl RepositoryView {
     }
 
     fn load_divergence(&mut self, cx: &mut Context<Self>) {
+        let generation = self.divergence_loads.begin();
+        let pending =
+            matches!(&self.state, RepositoryState::Ready(data) if !data.uncounted.is_empty());
+        if !pending {
+            return;
+        }
         let counting = self.runtime.branch_divergence(self.path.clone());
-        self.spawn_tracked(copy::JOB_COUNTING_DIVERGENCE, counting, cx, |view, outcome, cx| {
-            match outcome {
-                Ok(counted) => {
-                    if let RepositoryState::Ready(data) = &mut view.state {
-                        data.adopt_divergence(&counted);
-                        view.graph.set_refs(&data.branches);
+        self.spawn_tracked(
+            copy::JOB_COUNTING_DIVERGENCE,
+            counting,
+            cx,
+            move |view, outcome, cx| {
+                if !view.divergence_loads.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(counted) => {
+                        if let RepositoryState::Ready(data) = &mut view.state {
+                            data.adopt_divergence(&counted, &HashSet::new());
+                            view.graph.set_refs(&data.branches, &data.uncounted);
+                        }
+                    }
+                    Err(error) if is_superseded(&error) => {}
+                    Err(error) => {
+                        view.report_operation_error(copy::DIVERGENCE_LOAD_FAILED, &error, cx)
                     }
                 }
-                Err(error) => view.report_operation_error(copy::DIVERGENCE_LOAD_FAILED, &error, cx),
-            }
-        });
+            },
+        );
     }
 
     fn apply_load(
@@ -634,7 +653,7 @@ impl RepositoryView {
                 });
                 if let RepositoryState::Ready(previous) = &self.state {
                     data.keep_superseded_listings(previous);
-                    data.adopt_divergence(&previous.branches);
+                    data.adopt_divergence(&previous.branches, &previous.uncounted);
                 }
                 self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
@@ -657,8 +676,7 @@ impl RepositoryView {
                 self.load_commit_prefix(cx);
                 self.load_history_reorder(data.current_branch().map(str::to_owned), cx);
                 self.load_command_options(cx);
-                self.load_divergence(cx);
-                let pin = self.graph.set_refs(&data.branches);
+                let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if pin.cleared {
                     self.persist_pin(None, cx);
                 }
@@ -694,6 +712,7 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
+        self.load_divergence(cx);
         cx.notify();
     }
 
@@ -2592,7 +2611,7 @@ impl RepositoryView {
         local
             .into_iter()
             .map(|branch| {
-                let mut entry = GraphRefView::of(branch, &TrackerIndex::new());
+                let mut entry = GraphRefView::of(branch, &TrackerIndex::default());
                 entry.occupy(&self.path, worktrees);
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {

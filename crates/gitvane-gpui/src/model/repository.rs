@@ -611,22 +611,22 @@ fn branch_card(full_name: &str, link: BranchLink, counted: Option<(u32, u32)>) -
     }
 }
 
-pub(crate) struct TrackerIndex<'a> {
+pub struct TrackerIndex<'a> {
     locals: HashMap<&'a str, &'a BranchRef>,
     uncounted: &'a HashSet<String>,
 }
 
 impl<'a> TrackerIndex<'a> {
-    pub(crate) fn tracker(&self, upstream: &str) -> Option<&'a BranchRef> {
+    pub fn tracker(&self, upstream: &str) -> Option<&'a BranchRef> {
         self.locals.get(upstream).copied()
     }
 
-    pub(crate) fn pending(&self, local: &BranchRef) -> bool {
+    pub fn pending(&self, local: &BranchRef) -> bool {
         self.uncounted.contains(&local.full_name)
     }
 }
 
-pub(crate) fn tracker_index<'a>(
+pub fn tracker_index<'a>(
     branches: &'a [BranchRef],
     uncounted: &'a HashSet<String>,
 ) -> TrackerIndex<'a> {

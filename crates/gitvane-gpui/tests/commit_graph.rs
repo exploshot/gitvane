@@ -26,7 +26,7 @@ use gitvane_gpui::model::{
     GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder,
     PageEffect, PageRequest, RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView,
     cursor_target, rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label,
-    worktree_rows, worktree_status_targets,
+    tracker_index, worktree_rows, worktree_status_targets,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
@@ -1344,10 +1344,14 @@ fn ref_tones_follow_kind_head_and_upstream() {
 }
 #[test]
 fn the_head_chip_label_is_prefixed_and_other_labels_are_not() {
-    let head =
-        GraphRefView::of(&ref_of("main", RefKind::LocalBranch, true, true, 0), &Default::default());
-    let other =
-        GraphRefView::of(&ref_of("dev", RefKind::LocalBranch, false, true, 0), &Default::default());
+    let head = GraphRefView::of(
+        &ref_of("main", RefKind::LocalBranch, true, true, 0),
+        &tracker_index(&[], &HashSet::new()),
+    );
+    let other = GraphRefView::of(
+        &ref_of("dev", RefKind::LocalBranch, false, true, 0),
+        &tracker_index(&[], &HashSet::new()),
+    );
     assert_eq!(head.label(), copy::head_ref("main"));
     assert_eq!(other.label(), "dev");
 }

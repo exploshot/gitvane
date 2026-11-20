@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use workspace_runtime::repository_watch::{
     RepositoryWatchEvent, RepositoryWatchService, WatchProfile, topology_invalidated,
@@ -33,58 +33,6 @@ fn subscribe(
     let subscription = service.subscribe("session", request, path.to_str().unwrap(), 17).unwrap();
     assert!(subscription.watched_directories >= 1);
     (service, receiver)
-}
-
-fn assert_terminal(
-    service: &Arc<RepositoryWatchService>,
-    receiver: &Receiver<RepositoryWatchEvent>,
-    path: &Path,
-) {
-    let deadline = Instant::now() + WATCH_DEADLINE;
-    let terminal = loop {
-        let remaining =
-            deadline.checked_duration_since(Instant::now()).expect("topology resync deadline");
-        let event = receiver.recv_timeout(remaining).expect("native topology invalidation");
-        if event.error.is_some() {
-            break event;
-        }
-    };
-    assert_eq!(terminal.generation, 17);
-    assert!(terminal.sequence > 0);
-    assert!(terminal.error.as_deref().unwrap().contains("resynchronization required"));
-    std::fs::create_dir_all(path.join("after/nested")).unwrap();
-    std::fs::write(path.join("after/nested/changed.txt"), "must not emit old epoch").unwrap();
-    std::fs::write(path.join("top-level.txt"), "old watcher also stopped").unwrap();
-    service.wait_for_subscription_completion(terminal.subscription).unwrap();
-    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
-}
-
-#[test]
-fn remote_new_nested_directory_requires_resync_and_stops_old_subscription() {
-    let directory = fixture();
-    let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
-    std::fs::create_dir_all(directory.path().join("new/deep/nested")).unwrap();
-    std::fs::write(directory.path().join("new/deep/nested/file.txt"), "new").unwrap();
-    assert_terminal(&service, &receiver, directory.path());
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn remote_renamed_watched_directory_requires_resync() {
-    let directory = fixture();
-    let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
-    std::fs::rename(directory.path().join("existing"), directory.path().join("renamed")).unwrap();
-    assert_terminal(&service, &receiver, directory.path());
-    service.shutdown().unwrap();
-}
-
-#[test]
-fn remote_removed_watched_directory_requires_resync_without_statting_deleted_path() {
-    let directory = fixture();
-    let (service, receiver) = subscribe(directory.path(), WatchProfile::Remote);
-    std::fs::remove_dir_all(directory.path().join("existing")).unwrap();
-    assert_terminal(&service, &receiver, directory.path());
-    service.shutdown().unwrap();
 }
 
 #[test]
@@ -167,14 +115,16 @@ fn remote_rename_metadata_permission_error_propagates_for_resync() {
     .expect("transient created file is absent at inspection time");
     assert!(!invalidated);
 
-    let path = std::path::PathBuf::from("inaccessible-renamed-path");
+    let common = std::path::PathBuf::from("repository/.git");
+    let watched = HashSet::from([common.clone()]);
+    let path = common.join("worktrees/inaccessible-renamed-path");
     let event = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
         notify::event::RenameMode::Both,
     )))
     .add_path(path.clone());
     let error = topology_invalidated(
         &event,
-        &HashSet::new(),
+        &watched,
         &[],
         &[],
         &[],

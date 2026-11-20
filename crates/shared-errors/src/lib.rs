@@ -460,6 +460,9 @@ pub enum Error {
     #[error("operation '{operation}' exceeded its {budget:?} budget")]
     OperationTimedOut { operation: &'static str, budget: std::time::Duration },
 
+    #[error("the native watch limit was reached; live refresh falls back to token polling")]
+    WatchBudgetExceeded,
+
     #[error("git operation '{operation}' exceeded its {limit}-byte output limit")]
     OutputLimitExceeded { operation: &'static str, limit: usize },
 

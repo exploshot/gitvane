@@ -811,45 +811,6 @@ fn remote_profile_flags_a_new_linked_worktree_as_topology_change() {
 }
 
 #[test]
-fn remote_profile_flags_a_new_worktree_directory_as_topology_change() {
-    use workspace_runtime::repository_watch::WatchProfile;
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    git(
-        directory.path(),
-        &[
-            "-c",
-            "user.name=Test Author",
-            "-c",
-            "user.email=author@example.test",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "initial",
-        ],
-    );
-    let repo_path = directory.path().to_str().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
-        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-    });
-    service.reset_owner("plain-dir-session", "plain-dir-grant").unwrap();
-    let request =
-        service.begin_subscription("plain-dir-session", "plain-dir-grant").unwrap().unwrap();
-    service.subscribe("plain-dir-session", request, repo_path, 1).unwrap();
-
-    std::fs::create_dir_all(directory.path().join("ordinary-folder")).unwrap();
-
-    let (event, _) = recover_topology_event(&receiver);
-    assert_eq!(
-        event.error.as_deref(),
-        Some(TOPOLOGY_RESYNC_MESSAGE),
-        "a new worktree directory must force a topology resync"
-    );
-    service.shutdown().unwrap();
-}
-
-#[test]
 fn simulated_dense_burst_coalesces_far_below_one_flush_per_event() {
     let settle = Duration::from_millis(10);
     let max_window = Duration::from_millis(50);

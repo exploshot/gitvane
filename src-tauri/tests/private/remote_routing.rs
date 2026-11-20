@@ -2386,6 +2386,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("output_limit_exceeded", IpcErrorCode::Git),
         ("git_subprocess_timeout", IpcErrorCode::Git),
         ("operation_timed_out", IpcErrorCode::Ipc),
+        ("watch_budget_exceeded", IpcErrorCode::Ipc),
         ("tag_count_limit_exceeded", IpcErrorCode::Git),
         ("structural_helper_unavailable", IpcErrorCode::StructuralHelperUnavailable),
         ("diff", IpcErrorCode::Diff),

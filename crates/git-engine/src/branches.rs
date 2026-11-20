@@ -8,14 +8,13 @@ use shared_types::{BranchRef, RefKind};
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output, select_repository_location_with_optional_worktree,
 };
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 
 const GIT_PROGRAM: &str = "git";
 const FOR_EACH_REF: &str = "for-each-ref";
 const FORMAT_ARGUMENT: &str = "--format=%(refname)%09%(upstream:track,nobracket)";
 const LOCAL_BRANCH_NAMESPACE: &str = "refs/heads";
-const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
-const REMOTE_BRANCH_NAMESPACE: &str = "refs/remotes/";
 const LOCAL_REMOTE_MARKER: &str = ".";
 const GLOB_SUFFIX: char = '*';
 const BRANCH_CONFIG_SECTION: &str = "branch";
@@ -342,8 +341,8 @@ fn local_branch_upstream_info(
         Err(err) => return Err(git_err("branch_upstream", err)),
     };
     let shown = reference
-        .strip_prefix(REMOTE_BRANCH_NAMESPACE)
-        .or_else(|| reference.strip_prefix(LOCAL_BRANCH_PREFIX))
+        .strip_prefix(REMOTE_BRANCH_REF_PREFIX)
+        .or_else(|| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
         .map(str::to_owned);
     Ok((shown, resolved.target().is_some()))
 }

@@ -77,8 +77,8 @@ const STAGING_INTENT_PREFIX: &str = "gitvane-merge-cleanup-intent-";
 const JOURNAL_SUFFIX: &str = ".json";
 #[cfg(unix)]
 const STAGING_NONCE_BYTES: usize = 16;
-#[cfg(unix)]
 const FINDER_FILE: &str = ".DS_Store";
+const APPLEDOUBLE_PREFIX: &str = "._";
 const STAGED_CHECKOUT: &str = "checkout";
 const RECOVERY_CHECKOUT: &str = "recovery";
 const WORKTREE_GIT_METADATA: &str = ".git";
@@ -243,6 +243,7 @@ fn rename_cleanup_checkout(
     source: &std::path::Path,
     target: &std::path::Path,
 ) -> std::io::Result<()> {
+    clear_finder_metadata_destination(target)?;
     std::fs::rename(source, target).map_err(|error| {
         cleanup_step(
             target,
@@ -488,12 +489,42 @@ struct ForeignEntrySearch<'a> {
     quarantine: Option<&'a std::path::Path>,
 }
 
+fn is_finder_metadata_name(name: &std::ffi::OsStr) -> bool {
+    let bytes = name.as_encoded_bytes();
+    bytes == FINDER_FILE.as_bytes() || bytes.starts_with(APPLEDOUBLE_PREFIX.as_bytes())
+}
+
+fn finder_metadata_only_tree(directory: &std::path::Path) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let finder_only = if kind.is_dir() {
+            finder_metadata_only_tree(&entry.path())?
+        } else {
+            kind.is_file() && is_finder_metadata_name(&entry.file_name())
+        };
+        if !finder_only {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn clear_finder_metadata_destination(path: &std::path::Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+        Ok(metadata) if !metadata.is_dir() || !finder_metadata_only_tree(path)? => Ok(false),
+        Ok(_) => std::fs::remove_dir_all(path).map(|()| true),
+    }
+}
+
 #[cfg(unix)]
 fn is_finder_metadata_file(
     directory: &std::path::Path,
     name: &std::ffi::OsStr,
 ) -> std::io::Result<bool> {
-    if name.as_encoded_bytes() != FINDER_FILE.as_bytes() {
+    if !is_finder_metadata_name(name) {
         return Ok(false);
     }
     let path = directory.join(name);
@@ -614,7 +645,10 @@ fn blocked_by_foreign_entry(
     check: &'static str,
     source: std::io::Error,
 ) -> std::io::Error {
-    if source.kind() != std::io::ErrorKind::DirectoryNotEmpty {
+    if !matches!(
+        source.kind(),
+        std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::PermissionDenied
+    ) {
         return cleanup_step(path, check, source);
     }
     match first_foreign_entry(search) {
@@ -1258,6 +1292,12 @@ fn verify_snapshot_checkout(
             if ignored(&relative, kind)? {
                 continue;
             }
+            if matches!(kind, SnapshotKind::File)
+                && is_finder_metadata_name(entry.file_name().as_os_str())
+                && !expected.contains_key(relative.as_path())
+            {
+                continue;
+            }
             let recorded = expected
                 .get(relative.as_path())
                 .ok_or_else(|| refused(branch_name, SNAPSHOT_CHANGED))?;
@@ -1319,6 +1359,8 @@ fn restore_staged_worktree(
     staged: &std::path::Path,
     branch_ref: &str,
 ) -> Result<(), Error> {
+    clear_finder_metadata_destination(std::path::Path::new(path))
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     std::fs::rename(staged, path)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     linked.set_head(branch_ref).map_err(|error| git_err(OPERATION, error))?;
@@ -1968,7 +2010,7 @@ fn replay_merge_cleanup_record(
         )?;
     } else if let Some(backup) = &record.backup {
         validate_cleanup(
-            merge_cleanup_metadata(&record.checkout)?.is_none(),
+            clear_finder_metadata_destination(&record.checkout)?,
             &record.checkout,
             cleanup_check::CHECKOUT_ABSENT,
         )?;
@@ -2102,7 +2144,7 @@ fn replay_merge_cleanup_record(
                 cleanup_check::CHECKOUT_IDENTITY,
             )?;
             validate_cleanup(
-                merge_cleanup_metadata(&record.checkout)?.is_none(),
+                clear_finder_metadata_destination(&record.checkout)?,
                 &record.checkout,
                 cleanup_check::CHECKOUT_ABSENT,
             )?;
@@ -2807,6 +2849,8 @@ fn restore_recovery_checkout(
     recovery: &std::path::Path,
     branch_ref: &str,
 ) -> Result<(), Error> {
+    clear_finder_metadata_destination(std::path::Path::new(path))
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     std::fs::rename(recovery, path)
         .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
     linked.set_head(branch_ref).map_err(|error| git_err(OPERATION, error))?;

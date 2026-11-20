@@ -2,6 +2,7 @@ use git2::{ErrorCode, Oid, Reference, Repository};
 use shared_errors::Error;
 use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
 
+use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 use crate::worktrees::list_worktrees;
@@ -11,8 +12,7 @@ const DELETE_REF: &str = "delete_ref";
 const READ_REF: &str = "read_ref";
 const HEAD_REF: &str = "HEAD";
 const REF_PREFIX: &str = "refs/";
-const HEADS_PREFIX: &str = "refs/heads/";
-const PROTECTED_PREFIXES: [&str; 2] = [HEADS_PREFIX, "refs/tags/"];
+const PROTECTED_PREFIXES: [&str; 2] = [LOCAL_BRANCH_REF_PREFIX, "refs/tags/"];
 const INVALID_REF_NAME: &str = "reference name is not valid";
 const MISSING_REF: &str = "reference does not exist";
 const ZERO_NEW_OID: &str = "new object id must not be all zeros; delete the reference instead";
@@ -86,7 +86,7 @@ fn strip_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str>
 }
 
 fn refuse_checked_out_branch(repo_path: &str, ref_name: &str) -> Result<(), Error> {
-    let Some(branch_name) = strip_prefix_ignore_case(ref_name, HEADS_PREFIX) else {
+    let Some(branch_name) = strip_prefix_ignore_case(ref_name, LOCAL_BRANCH_REF_PREFIX) else {
         return Ok(());
     };
     for worktree in list_worktrees(repo_path)? {

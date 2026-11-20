@@ -1192,7 +1192,8 @@ fn dispatch_read(
         ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
             let request =
                 ReadOperation::CommitIndexStatus { seed_filter: seed_filter.clone(), retry_failed };
-            let status = history_index(services)?.start_admitted_history(
+            let status = history_index(services)?.start_admitted_history_for(
+                request.command_name(),
                 path.to_owned(),
                 seed_filter,
                 authority.history_admission(),

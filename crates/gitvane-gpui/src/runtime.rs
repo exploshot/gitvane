@@ -1528,13 +1528,14 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();
         run_on(&self.handle, async move {
-            let (branches, tags, remotes, stashes, worktrees, submodules, progress) = tokio::join!(
-                read_retried(
-                    &session,
-                    &path,
-                    ReadOperation::BranchRefs {},
-                    ReadResult::into_branches
-                ),
+            let branches = read_retried(
+                &session,
+                &path,
+                ReadOperation::BranchRefs {},
+                ReadResult::into_branches,
+            )
+            .await?;
+            let (tags, remotes, stashes, worktrees, submodules, progress) = tokio::join!(
                 read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags),
                 read_retried(
                     &session,
@@ -1567,7 +1568,6 @@ impl RepositoryRuntime {
                     ReadResult::into_in_progress_operations
                 ),
             );
-            let branches = branches?;
             let remotes = remotes?;
             let stashes = stashes?;
             let progress = progress?;

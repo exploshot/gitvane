@@ -2152,7 +2152,12 @@ impl RepositoryRuntime {
     pub fn status(&self, path: PathBuf) -> RuntimeFuture<RepositoryStatus> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            read_superseding(&session, path, ReadOperation::Status {}).await?.into_status()
+            retry_superseded(|| {
+                let session = Arc::clone(&session);
+                let path = path.clone();
+                Box::pin(async move { session.read_status(path).await })
+            })
+            .await
         })
     }
 

@@ -45,6 +45,7 @@ use crate::element_ids::{
     WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
     hunk_unstage_id,
 };
+use crate::instrumentation::RepositoryOpenProbe;
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
 };
@@ -197,6 +198,7 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
+    open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
     divergence_requested: Vec<[String; 4]>,
     selection_checks: SelectionChecks,
@@ -397,6 +399,7 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
+            open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
@@ -4948,6 +4951,9 @@ impl Render for RepositoryView {
                 theme::COMMIT_ROW_HEIGHT_PX,
             );
             let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+            if !self.graph.is_empty() {
+                self.open_probe.rows_rendered();
+            }
             if self.graph.wants_more(window.end, viewport, &self.graph_query) {
                 self.load_page(cx);
             } else if self.graph.wants_before(window.start, viewport, &self.graph_query) {

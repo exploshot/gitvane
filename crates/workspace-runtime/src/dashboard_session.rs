@@ -11,7 +11,7 @@ use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryP
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     JobCancelRequest, JobCancellationReason, JobId, JobProgress, RepositoryCommandOptions,
-    RepositorySettings,
+    RepositorySettings, RepositoryStatus,
 };
 use tokio::sync::watch;
 
@@ -40,6 +40,7 @@ use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
 use crate::repository_settings;
 use crate::stack_mutation::execute_guarded_stack_mutation;
+use crate::status_coalescer::StatusCoalescer;
 use crate::transport::{
     TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
 };
@@ -85,6 +86,7 @@ pub struct DashboardSession {
     restorer: GrantRestorer,
     restoration: watch::Sender<GrantRestoration>,
     restore_timeout: Duration,
+    statuses: StatusCoalescer,
 }
 
 fn utf8_path(path: &Path) -> Result<&str> {
@@ -178,6 +180,7 @@ impl DashboardSession {
             restorer,
             restoration,
             restore_timeout,
+            statuses: StatusCoalescer::default(),
         })
     }
 
@@ -202,7 +205,29 @@ impl DashboardSession {
         self.scheduler.poll(job)
     }
 
+    pub async fn read_status(self: &Arc<Self>, path: PathBuf) -> Result<RepositoryStatus> {
+        let session = Arc::clone(self);
+        let key = path.clone();
+        self.statuses
+            .join(path, move || async move {
+                session.read(key, ReadOperation::Status {}).await?.into_status()
+            })
+            .await
+    }
+
     async fn mutate_scheduled(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        job: Option<JobId>,
+    ) -> Result<MutationResult> {
+        self.statuses.forget()?;
+        let outcome = self.mutate_guarded(path, operation, job).await;
+        self.statuses.forget()?;
+        outcome
+    }
+
+    async fn mutate_guarded(
         &self,
         path: PathBuf,
         operation: MutationOperation,

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::process::Command;
 
-use git2::{Branch, BranchType, ErrorCode, ObjectType, Oid, Repository};
+use git2::{Branch, BranchType, Direction, ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{BranchRef, RefKind};
 
@@ -14,6 +14,13 @@ const GIT_PROGRAM: &str = "git";
 const FOR_EACH_REF: &str = "for-each-ref";
 const FORMAT_ARGUMENT: &str = "--format=%(refname)%09%(upstream:track,nobracket)";
 const LOCAL_BRANCH_NAMESPACE: &str = "refs/heads";
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const REMOTE_BRANCH_NAMESPACE: &str = "refs/remotes/";
+const LOCAL_REMOTE_MARKER: &str = ".";
+const GLOB_SUFFIX: char = '*';
+const BRANCH_CONFIG_SECTION: &str = "branch";
+const BRANCH_REMOTE_KEY: &str = "remote";
+const BRANCH_MERGE_KEY: &str = "merge";
 const LOCALE_OVERRIDE: &str = "LC_ALL";
 const LANGUAGE_OVERRIDE: &str = "LANGUAGE";
 const C_LOCALE: &str = "C";
@@ -25,6 +32,103 @@ const GONE_LABEL: &str = "gone";
 const DIVERGENCE_OPERATION: &str = "branches_divergence";
 const MAX_DIVERGENCE_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DIVERGENCE_ERROR_BYTES: usize = 16 * 1024;
+
+struct FetchMapping {
+    source: String,
+    destination: String,
+}
+
+struct RemoteMappings {
+    name: String,
+    fetch: Vec<FetchMapping>,
+}
+
+struct TrackingIndex {
+    config: git2::Config,
+    remotes: Vec<RemoteMappings>,
+}
+
+fn glob_prefix(pattern: &str) -> Option<&str> {
+    pattern.strip_suffix(GLOB_SUFFIX)
+}
+
+fn mapped(mapping: &FetchMapping, reference: &str) -> Option<String> {
+    match (glob_prefix(&mapping.source), glob_prefix(&mapping.destination)) {
+        (Some(source), Some(destination)) => {
+            reference.strip_prefix(source).map(|rest| format!("{destination}{rest}"))
+        }
+        _ => (mapping.source == reference).then(|| mapping.destination.clone()),
+    }
+}
+
+fn tracks(mapping: &FetchMapping, tracking: &str) -> bool {
+    match glob_prefix(&mapping.destination) {
+        Some(destination) => tracking.starts_with(destination),
+        None => mapping.destination == tracking,
+    }
+}
+
+impl TrackingIndex {
+    fn load(repo: &Repository) -> Result<Self, Error> {
+        let config = repo.config().map_err(|err| git_err("branches_config", err))?;
+        let names = repo.remotes().map_err(|err| git_err("branches_remotes", err))?;
+        let mut remotes = Vec::new();
+        for name in names.iter() {
+            let name = name.ok_or_else(|| Error::Git {
+                operation: "branches_remotes",
+                detail: "remote name is not valid UTF-8".to_owned(),
+            })?;
+            let remote =
+                repo.find_remote(name).map_err(|err| git_err("branches_find_remote", err))?;
+            let fetch = remote
+                .refspecs()
+                .filter(|spec| spec.direction() == Direction::Fetch)
+                .filter_map(|spec| {
+                    Some(FetchMapping {
+                        source: spec.src()?.to_owned(),
+                        destination: spec.dst()?.to_owned(),
+                    })
+                })
+                .collect();
+            remotes.push(RemoteMappings { name: name.to_owned(), fetch });
+        }
+        Ok(Self { config, remotes })
+    }
+
+    fn remote_of(&self, tracking: &str) -> Option<&str> {
+        self.remotes
+            .iter()
+            .find(|remote| remote.fetch.iter().any(|mapping| tracks(mapping, tracking)))
+            .map(|remote| remote.name.as_str())
+    }
+
+    fn config_value(&self, branch: &str, key: &str) -> Result<Option<String>, Error> {
+        let entry = format!("{BRANCH_CONFIG_SECTION}.{branch}.{key}");
+        match self.config.get_string(&entry) {
+            Ok(value) => Ok(Some(value)),
+            Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
+            Err(err) => Err(git_err("branches_config_value", err)),
+        }
+    }
+
+    fn upstream_reference(&self, branch: &str) -> Result<Option<String>, Error> {
+        let (Some(remote), Some(merge)) = (
+            self.config_value(branch, BRANCH_REMOTE_KEY)?,
+            self.config_value(branch, BRANCH_MERGE_KEY)?,
+        ) else {
+            return Ok(None);
+        };
+        if remote == LOCAL_REMOTE_MARKER {
+            return Ok(Some(merge));
+        }
+        Ok(self
+            .remotes
+            .iter()
+            .filter(|candidate| candidate.name == remote)
+            .flat_map(|candidate| candidate.fetch.iter())
+            .find_map(|mapping| mapped(mapping, &merge)))
+    }
+}
 
 type Checkpoint<'a> = &'a dyn Fn() -> Result<(), Error>;
 
@@ -61,9 +165,10 @@ pub fn list_branch_refs_bounded(repo_path: &str, limit: usize) -> Result<Vec<Bra
 fn list_refs(repo_path: &str, listing: Listing) -> Result<Vec<BranchRef>, Error> {
     let repo = open_repository(repo_path)?;
 
+    let tracking = TrackingIndex::load(&repo)?;
     let mut refs = Vec::new();
-    collect_local_branches(&repo, &mut refs, listing)?;
-    collect_remote_branches(&repo, &mut refs, listing.limit())?;
+    collect_local_branches(&repo, &tracking, &mut refs, listing)?;
+    collect_remote_branches(&repo, &tracking, &mut refs, listing.limit())?;
     if matches!(listing, Listing::Complete { .. }) {
         collect_tags(&repo, &mut refs)?;
     }
@@ -72,6 +177,7 @@ fn list_refs(repo_path: &str, listing: Listing) -> Result<Vec<BranchRef>, Error>
 
 fn collect_local_branches(
     repo: &Repository,
+    tracking: &TrackingIndex,
     out: &mut Vec<BranchRef>,
     listing: Listing,
 ) -> Result<(), Error> {
@@ -89,11 +195,11 @@ fn collect_local_branches(
             continue;
         };
 
-        let (upstream, upstream_target) = match listing {
-            Listing::Complete { .. } => local_branch_upstream_info(&branch)?,
-            Listing::Bounded(_) => (None, None),
+        let (upstream, upstream_resolves) = match listing {
+            Listing::Complete { .. } => local_branch_upstream_info(repo, tracking, &name)?,
+            Listing::Bounded(_) => (None, false),
         };
-        if upstream_target.is_some() && matches!(listing, Listing::Complete { counting: Some(_) }) {
+        if upstream_resolves && matches!(listing, Listing::Complete { counting: Some(_) }) {
             tracked.push(out.len());
         }
 
@@ -134,6 +240,7 @@ fn collect_local_branches(
 
 fn collect_remote_branches(
     repo: &Repository,
+    tracking: &TrackingIndex,
     out: &mut Vec<BranchRef>,
     limit: usize,
 ) -> Result<(), Error> {
@@ -148,13 +255,7 @@ fn collect_remote_branches(
         let Some((name, full_name, target)) = branch_identity(&branch)? else {
             continue;
         };
-        let remote_name = match repo.branch_remote_name(&full_name) {
-            Ok(name) => Some(
-                name.as_str().map_err(|err| git_err("branch_remote_name_utf8", err))?.to_string(),
-            ),
-            Err(err) if err.code() == ErrorCode::NotFound => None,
-            Err(err) => return Err(git_err("branch_remote_name", err)),
-        };
+        let remote_name = tracking.remote_of(&full_name).map(str::to_owned);
 
         out.push(BranchRef {
             name,
@@ -220,20 +321,24 @@ fn branch_identity(branch: &Branch) -> Result<Option<(String, String, Oid)>, Err
     Ok(Some((name, full_name, target)))
 }
 
-fn local_branch_upstream_info(branch: &Branch) -> Result<(Option<String>, Option<Oid>), Error> {
-    let upstream_branch = match branch.upstream() {
-        Ok(upstream) => upstream,
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok((None, None)),
+fn local_branch_upstream_info(
+    repo: &Repository,
+    tracking: &TrackingIndex,
+    name: &str,
+) -> Result<(Option<String>, bool), Error> {
+    let Some(reference) = tracking.upstream_reference(name)? else {
+        return Ok((None, false));
+    };
+    let resolved = match repo.find_reference(&reference) {
+        Ok(found) => found,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok((None, false)),
         Err(err) => return Err(git_err("branch_upstream", err)),
     };
-
-    let upstream_name = match upstream_branch.name() {
-        Ok(Some(n)) => Some(n.to_string()),
-        Ok(None) => None,
-        Err(err) => return Err(git_err("upstream_branch_name", err)),
-    };
-
-    Ok((upstream_name, upstream_branch.get().target()))
+    let shown = reference
+        .strip_prefix(REMOTE_BRANCH_NAMESPACE)
+        .or_else(|| reference.strip_prefix(LOCAL_BRANCH_PREFIX))
+        .map(str::to_owned);
+    Ok((shown, resolved.target().is_some()))
 }
 
 fn upstream_divergence(repo: &Repository) -> Result<HashMap<String, Option<(u32, u32)>>, Error> {

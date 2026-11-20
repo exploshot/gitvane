@@ -37,6 +37,9 @@ use crate::message_insights::{MessageInsightsSample, analyze_sample};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_types::MessageInsights;
 
+const STARTUP_TARGET: &str = "gitvane::startup";
+const RANGE_READ_EVENT: &str = "history_range_read";
+const MILLIS_PER_SECOND: f64 = 1000.0;
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
 const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
@@ -1204,6 +1207,7 @@ fn dispatch_read(
                 count,
                 pinned_sha: pinned_sha.clone(),
             };
+            let timer = std::time::Instant::now();
             let range = history_index(services)?.range(
                 &authority.history_admission(),
                 &snapshot,
@@ -1211,6 +1215,13 @@ fn dispatch_read(
                 count,
                 pinned_sha.as_deref(),
             )?;
+            tracing::event!(
+                target: STARTUP_TARGET,
+                tracing::Level::INFO,
+                event = RANGE_READ_EVENT,
+                rows = range.nodes.len() as u64,
+                elapsed_ms = timer.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+            );
             validated(ReadResult::CommitRange(range), &request)
         }
         ReadOperation::CommitPosition { snapshot, sha } => {

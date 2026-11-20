@@ -22,6 +22,7 @@ const UNKNOWN_TOTAL: u64 = u64::MAX;
 const STARTUP_TARGET: &str = "gitvane::startup";
 const WORKER_STARTED_EVENT: &str = "history_worker_started";
 const FIRST_BATCH_EVENT: &str = "history_first_batch_emitted";
+const FIRST_BATCH_STEPS_EVENT: &str = "history_first_batch_steps";
 const POPULATION_READY_EVENT: &str = "history_population_ready";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 const MAX_INDEXERS: usize = 1;
@@ -1104,15 +1105,19 @@ fn index_snapshot(
             let end = start
                 .checked_add(nodes.len() as u64)
                 .ok_or_else(|| invalid("history index ordinal overflow"))?;
-            if !first_batch_traced {
+            let tracing_batch = !first_batch_traced;
+            if tracing_batch {
                 first_batch_traced = true;
                 trace_history(FIRST_BATCH_EVENT, spawned, Some(nodes.len() as u64));
             }
+            let step = Instant::now();
             let (rows, resolved) = layout.push_batch(start, nodes, contains)?;
             let pinned = match pinned_layout.as_mut() {
                 Some(pinned) => Some(pinned.push_batch(start, nodes, contains)?),
                 None => None,
             };
+            let layout_ms = step.elapsed();
+            let step = Instant::now();
             let indexed = if end > resumed {
                 let offset = resumed.saturating_sub(start) as usize;
                 let base_edges = resolved
@@ -1131,6 +1136,8 @@ fn index_snapshot(
             } else {
                 None
             };
+            let append_ms = step.elapsed();
+            let step = Instant::now();
             if end > activity_coverage {
                 let offset = activity_coverage.saturating_sub(start) as usize;
                 let fresh = &nodes[offset..];
@@ -1161,6 +1168,7 @@ fn index_snapshot(
                     &activity,
                 )?;
             }
+            let activity_ms = step.elapsed();
             let known_total = total.load(Ordering::Acquire);
             if known_total != UNKNOWN_TOTAL {
                 report_activity_progress(context, activity_coverage, known_total)?;
@@ -1199,6 +1207,7 @@ fn index_snapshot(
                     &edges,
                 )?;
             }
+            let step = Instant::now();
             let status = match indexed {
                 Some(status) => status,
                 None => CommitIndexStatus {
@@ -1220,6 +1229,17 @@ fn index_snapshot(
                 activity_failure: None,
                 activity_failure_code: None,
             })?;
+            if tracing_batch {
+                tracing::event!(
+                    target: STARTUP_TARGET,
+                    tracing::Level::INFO,
+                    event = FIRST_BATCH_STEPS_EVENT,
+                    layout_ms = layout_ms.as_secs_f64() * MILLIS_PER_SECOND,
+                    append_ms = append_ms.as_secs_f64() * MILLIS_PER_SECOND,
+                    activity_ms = activity_ms.as_secs_f64() * MILLIS_PER_SECOND,
+                    progress_ms = step.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+                );
+            }
             admission.checkpoint()?;
             context.checkpoint()?;
             Ok(())

@@ -23,6 +23,9 @@ const MAX_TIP_REACHABILITY_CHECKS: usize = 4_096;
 const MAX_REF_CAPTURE_ATTEMPTS: usize = 4;
 const FIRST_WINDOW_ROWS: usize = 600;
 const REPLACE_REFS_GLOB: &str = "refs/replace/*";
+const STARTUP_TARGET: &str = "gitvane::startup";
+const PREFIX_BUILT_EVENT: &str = "history_prefix_built";
+const MILLIS_PER_SECOND: f64 = 1000.0;
 
 #[derive(Debug, Clone)]
 pub struct CommitHistorySnapshot {
@@ -718,6 +721,7 @@ fn first_window<C>(
 where
     C: FnMut() -> Result<(), Error>,
 {
+    let started = std::time::Instant::now();
     if !crate::history_topology::eligible(repository, shallow)?
         || repository
             .references_glob(REPLACE_REFS_GLOB)
@@ -735,6 +739,7 @@ where
         checkpoint,
         &program,
     )?;
+    let topology_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
     let mut seen = HashSet::with_capacity(order.len());
     let mut nodes = Vec::with_capacity(order.len());
     for oid in order {
@@ -748,6 +753,14 @@ where
         seen.insert(oid);
         nodes.push(node);
     }
+    tracing::event!(
+        target: STARTUP_TARGET,
+        tracing::Level::INFO,
+        event = PREFIX_BUILT_EVENT,
+        rows = nodes.len() as u64,
+        topology_ms,
+        total_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+    );
     Ok(nodes)
 }
 #[cfg(not(unix))]

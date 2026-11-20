@@ -262,7 +262,7 @@ pub async fn run_subcommand(target: &Target, command: GraphCommand) -> Result<Ou
                 return Err(result_mismatch(INITIAL_COMMAND));
             };
             let graph = workspace_runtime::graph_layout::commit_graph(nodes, pinned.as_deref());
-            let refs = target.read(ReadOperation::Branches {}).await?;
+            let refs = target.read(ReadOperation::BranchRefs {}).await?;
             let ReadResult::Branches(branches) = &refs else {
                 return Err(result_mismatch(INITIAL_COMMAND));
             };
@@ -435,7 +435,7 @@ pub async fn run(
         return Err(result_mismatch(COMMAND));
     };
     let next_cursor = page.next_cursor.as_ref().map(super::log::cursor_hint);
-    let refs = target.read(ReadOperation::Branches {}).await?;
+    let refs = target.read(ReadOperation::BranchRefs {}).await?;
     let ReadResult::Branches(branches) = &refs else {
         return Err(result_mismatch(COMMAND));
     };

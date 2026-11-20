@@ -137,6 +137,7 @@ fn data() -> RepositoryData {
             complete: true,
             malformed_count: 0,
         }),
+        uncounted: Default::default(),
         merging: false,
         rebasing: false,
         cherry_picking: false,

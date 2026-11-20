@@ -359,7 +359,8 @@ fn unreadable_linked_worktree_does_not_block_main_history_refs_or_status() {
         let status =
             git_engine::get_repository_status(repo_path(&fixture)).expect("main status must load");
         assert_eq!(status.head_sha.as_deref(), Some(base_oid.to_string().as_str()));
-        let branches = git_engine::list_branches(repo_path(&fixture)).expect("main refs must load");
+        let branches = git_engine::list_branches_with_checkpoint(repo_path(&fixture), &|| Ok(()))
+            .expect("main refs must load");
         assert!(!branches.is_empty());
     }
 }

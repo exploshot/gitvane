@@ -178,7 +178,7 @@ impl PullRequestCheckoutHost for CliCheckoutHost<'_> {
     }
 
     async fn local_branch_tip(&self, branch_name: String) -> Result<Option<String>, Failure> {
-        let branches = self.target.read(ReadOperation::Branches {}).await?.into_branches()?;
+        let branches = self.target.read(ReadOperation::BranchRefs {}).await?.into_branches()?;
         Ok(branches
             .into_iter()
             .find(|branch| {

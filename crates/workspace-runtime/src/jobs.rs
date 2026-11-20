@@ -26,6 +26,7 @@ pub enum GitOperationKind {
     HeavyRead,
     InitialGraph,
     BackgroundRead,
+    BranchDivergence,
     DiffFiles,
     Mutation,
     TransportMutation,
@@ -44,7 +45,9 @@ pub enum JobLane {
 impl GitOperationKind {
     pub fn lane(self) -> JobLane {
         match self {
-            Self::BackgroundRead | Self::BackgroundTransportMutation => JobLane::Background,
+            Self::BackgroundRead | Self::BranchDivergence | Self::BackgroundTransportMutation => {
+                JobLane::Background
+            }
             _ => JobLane::Interactive,
         }
     }
@@ -1111,7 +1114,9 @@ impl GitScheduler {
             (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
             (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
             (_, GitOperationKind::InitialGraph) => &self.inner.initial_graph,
-            (_, GitOperationKind::BackgroundRead) => &self.inner.background,
+            (_, GitOperationKind::BackgroundRead | GitOperationKind::BranchDivergence) => {
+                &self.inner.background
+            }
         };
         let class_slots = Arc::clone(class_slots);
         let inner = Arc::clone(&self.inner);
@@ -1454,11 +1459,14 @@ impl GitScheduler {
                     .records
                     .get(existing_id)
                     .ok_or_else(|| invalid("job registry is inconsistent"))?;
-                if existing_id.query_key == job.query_key
-                    && existing.repository == repository
-                    && !existing.kind.is_mutation()
-                    && matches!(lock(&existing.state)?.progress.phase, JobPhase::Queued)
+                if existing_id.query_key != job.query_key
+                    || existing.repository != repository
+                    || existing.kind.is_mutation()
                 {
+                    continue;
+                }
+                let superseded = matches!(lock(&existing.state)?.progress.phase, JobPhase::Queued);
+                if superseded {
                     request_cancellation(
                         existing,
                         JobCancellationReason::SupersededByNewerRequest,

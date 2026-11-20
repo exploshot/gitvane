@@ -68,11 +68,12 @@ use crate::model::{
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SectionStates, SelectionChecks,
     SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
     SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, TrackerIndex, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
     WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
-    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, unavailable_line,
-    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DropdownAlign, GapAction,
@@ -191,6 +192,8 @@ pub struct RepositoryView {
     insight_loads: LoadGate,
     history_reorder: HistoryReorder,
     reorder_loads: LoadGate,
+    divergence_loads: LoadGate,
+    divergence_requested: Vec<[String; 4]>,
     selection_checks: SelectionChecks,
     filter: String,
     filter_focus: FocusHandle,
@@ -386,6 +389,8 @@ impl RepositoryView {
             insight_loads: LoadGate::default(),
             history_reorder: HistoryReorder::default(),
             reorder_loads: LoadGate::default(),
+            divergence_loads: LoadGate::default(),
+            divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
@@ -566,6 +571,47 @@ impl RepositoryView {
         });
     }
 
+    fn load_divergence(&mut self, cx: &mut Context<Self>) {
+        let pending = match &self.state {
+            RepositoryState::Ready(data) => data.pending_divergence(),
+            _ => Vec::new(),
+        };
+        if pending == self.divergence_requested {
+            return;
+        }
+        let generation = self.divergence_loads.begin();
+        self.divergence_requested = pending;
+        if self.divergence_requested.is_empty() {
+            return;
+        }
+        let counting = self.runtime.branch_divergence(self.path.clone());
+        self.spawn_tracked(
+            copy::JOB_COUNTING_DIVERGENCE,
+            counting,
+            cx,
+            move |view, outcome, cx| {
+                if !view.divergence_loads.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(counted) => {
+                        if let RepositoryState::Ready(data) = &mut view.state {
+                            data.adopt_divergence(&counted, &HashSet::new());
+                            view.graph.set_refs(&data.branches, &data.uncounted);
+                        }
+                        view.load_divergence(cx);
+                    }
+                    Err(error) => {
+                        view.divergence_requested.clear();
+                        if !is_superseded(&error) {
+                            view.report_operation_error(copy::DIVERGENCE_LOAD_FAILED, &error, cx)
+                        }
+                    }
+                }
+            },
+        );
+    }
+
     fn apply_load(
         &mut self,
         generation: u64,
@@ -619,6 +665,7 @@ impl RepositoryView {
                 });
                 if let RepositoryState::Ready(previous) = &self.state {
                     data.keep_superseded_listings(previous);
+                    data.adopt_divergence(&previous.branches, &previous.uncounted);
                 }
                 self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
@@ -641,7 +688,7 @@ impl RepositoryView {
                 self.load_commit_prefix(cx);
                 self.load_history_reorder(data.current_branch().map(str::to_owned), cx);
                 self.load_command_options(cx);
-                let pin = self.graph.set_refs(&data.branches);
+                let pin = self.graph.set_refs(&data.branches, &data.uncounted);
                 if pin.cleared {
                     self.persist_pin(None, cx);
                 }
@@ -677,6 +724,7 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
+        self.load_divergence(cx);
         cx.notify();
     }
 
@@ -2575,7 +2623,7 @@ impl RepositoryView {
         local
             .into_iter()
             .map(|branch| {
-                let mut entry = GraphRefView::of(branch, &TrackerIndex::new());
+                let mut entry = GraphRefView::of(branch, &tracker_index(&[], &data.uncounted));
                 entry.occupy(&self.path, worktrees);
                 let occupied = entry.worktree.clone().filter(|_| !entry.current());
                 let meta = match entry.action {

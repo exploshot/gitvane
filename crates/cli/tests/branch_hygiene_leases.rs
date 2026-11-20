@@ -917,9 +917,9 @@ impl ReadHandler for RemoteCleanupHost {
             RepositoryOperation::Read(ReadOperation::BranchHygiene { .. }) => Ok(
                 RepositoryResult::Read(ReadResult::BranchHygiene(self.preparation.report.clone())),
             ),
-            RepositoryOperation::Read(ReadOperation::Branches {}) => {
-                Ok(RepositoryResult::Read(ReadResult::Branches(self.branches.clone())))
-            }
+            RepositoryOperation::Read(
+                ReadOperation::Branches {} | ReadOperation::BranchRefs {},
+            ) => Ok(RepositoryResult::Read(ReadResult::Branches(self.branches.clone()))),
             RepositoryOperation::Read(ReadOperation::Worktrees {}) => {
                 Ok(RepositoryResult::Read(ReadResult::Worktrees(self.worktrees.clone())))
             }
@@ -1061,7 +1061,7 @@ async fn assert_remote_cleanup_uses_daemon_state(
         RemoteCleanupHost {
             repository: repository.to_str().unwrap().to_owned(),
             preparation,
-            branches: git_engine::list_branches(root).unwrap(),
+            branches: git_engine::list_branches_with_checkpoint(root, &|| Ok(())).unwrap(),
             worktrees,
             mutations: Arc::clone(&mutations),
         },

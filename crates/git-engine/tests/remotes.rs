@@ -1161,7 +1161,8 @@ fn successful_push_updates_tracking_ref_and_branch_list() {
     let initial = fixture.local.refname_to_id(TRACKING_REF).unwrap();
     let local = advance_local(&fixture);
     assert_ne!(local, initial);
-    let before = git_engine::list_branches(repo_path(&fixture)).unwrap();
+    let before =
+        git_engine::list_branches_with_checkpoint(repo_path(&fixture), &|| Ok(())).unwrap();
     let branch = before.iter().find(|branch| branch.full_name == MAIN_REF).unwrap();
     assert_eq!(branch.ahead, 1);
 
@@ -1174,7 +1175,7 @@ fn successful_push_updates_tracking_ref_and_branch_list() {
     .unwrap();
 
     assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), local);
-    let after = git_engine::list_branches(repo_path(&fixture)).unwrap();
+    let after = git_engine::list_branches_with_checkpoint(repo_path(&fixture), &|| Ok(())).unwrap();
     let branch = after.iter().find(|branch| branch.full_name == MAIN_REF).unwrap();
     assert_eq!(branch.ahead, 0);
     assert_eq!(branch.behind, 0);

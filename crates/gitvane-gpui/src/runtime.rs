@@ -82,8 +82,8 @@ use shared_types::{
     WorkingFileSaveRequest, WorkspaceReview,
 };
 use shared_types::{
-    AgentRunId, AgentWorktreeLease, CiInsights, ConflictAgentProposal, RepositoryTrackerBinding,
-    TrackerIssueOutcome,
+    AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
+    RepositoryTrackerBinding, TrackerIssueOutcome,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -1520,10 +1520,11 @@ impl RepositoryRuntime {
             let branches = read_retried(
                 &session,
                 &path,
-                ReadOperation::Branches {},
+                ReadOperation::BranchRefs {},
                 ReadResult::into_branches,
             )
             .await?;
+            let uncounted = RepositoryData::uncounted_branches(&branches);
             let tags =
                 read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags).await;
             let remotes = read_retried(
@@ -1585,10 +1586,18 @@ impl RepositoryRuntime {
                 worktrees,
                 submodules,
                 subtrees,
+                uncounted,
                 merging: status.merge_state.is_some(),
                 rebasing,
                 cherry_picking,
             })
+        })
+    }
+
+    pub fn branch_divergence(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::Branches {}).await?.into_branches()
         })
     }
 

@@ -338,7 +338,7 @@ pub use repository::{
     remote_branch_row_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
     unavailable_reason, watch_start_effect,
 };
-pub(crate) use repository::{TrackerIndex, tracker_index};
+pub use repository::{TrackerIndex, tracker_index};
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,

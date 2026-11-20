@@ -71,6 +71,8 @@ pub fn back_to_parent(label: &str) -> String {
 }
 pub const REPOSITORY_LOCATE: &str = "Locate repository";
 pub const JOB_LOADING_REPOSITORY: &str = "Loading repository";
+pub const JOB_COUNTING_DIVERGENCE: &str = "Counting branch divergence";
+pub const DIVERGENCE_LOAD_FAILED: &str = "Could not count branch divergence";
 pub const JOB_LOADING_REMOTES: &str = "Loading remotes";
 pub const REMOTES_LOAD_FAILED: &str = "Could not load the remotes";
 pub const REPOSITORY_LOAD_FAILED: &str = "Could not load the repository";

@@ -200,7 +200,7 @@ fn configuration_writes_invalidate_the_token() {
     let name = head.shorthand().unwrap().to_string();
     fixture.repo.remote("origin", "https://example.test/repository.git").unwrap();
     fixture.repo.reference("refs/remotes/origin/main", oid, false, "fixture remote").unwrap();
-    let branches = git_engine::list_branches(fixture.path()).unwrap();
+    let branches = git_engine::list_branches_with_checkpoint(fixture.path(), &|| Ok(())).unwrap();
     assert_eq!(branches.len(), 2, "local and remote branch population");
     let before = fixture.token();
 
@@ -208,7 +208,7 @@ fn configuration_writes_invalidate_the_token() {
     branch.set_upstream(Some("origin/main")).unwrap();
     let configured = fixture.token();
     assert_ne!(configured, before, "upstream configuration rewrote the config file");
-    let listed = git_engine::list_branches(fixture.path()).unwrap();
+    let listed = git_engine::list_branches_with_checkpoint(fixture.path(), &|| Ok(())).unwrap();
     assert_eq!(listed.len(), 2, "upstream configuration does not create references");
     let head_branch = listed.iter().find(|branch| branch.is_head).unwrap();
     assert_eq!(head_branch.upstream.as_deref(), Some("origin/main"));
@@ -228,7 +228,7 @@ fn packed_reference_updates_invalidate_the_token() {
     assert!(fixture.repo.commondir().join("packed-refs").is_file());
     let created = fixture.token();
     assert_ne!(created, before, "packing the new branch created reference metadata");
-    let branches = git_engine::list_branches(fixture.path()).unwrap();
+    let branches = git_engine::list_branches_with_checkpoint(fixture.path(), &|| Ok(())).unwrap();
     assert_eq!(branches.len(), 2, "branch population after creation");
 
     fixture.repo.find_branch("topic", git2::BranchType::Local).unwrap().delete().unwrap();

@@ -249,7 +249,7 @@ async fn path_history(
         if hidden.is_empty() {
             positive.push(resolve_revision(target, COMMAND, "HEAD").await?);
         } else {
-            let result = target.read(ReadOperation::Branches {}).await?;
+            let result = target.read(ReadOperation::BranchRefs {}).await?;
             let ReadResult::Branches(branches) = result else {
                 return Err(result_mismatch(COMMAND));
             };
@@ -746,7 +746,7 @@ async fn seed_filter(
 }
 
 async fn decorations(target: &Target) -> Result<HashMap<String, Vec<String>>, Failure> {
-    let result = target.read(ReadOperation::Branches {}).await?;
+    let result = target.read(ReadOperation::BranchRefs {}).await?;
     let ReadResult::Branches(branches) = &result else {
         return Err(result_mismatch(COMMAND));
     };

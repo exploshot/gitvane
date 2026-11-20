@@ -230,6 +230,7 @@ pub enum ReadOperation {
         seed_filter: Option<GraphSeedFilter>,
     },
     Branches {},
+    BranchRefs {},
     PrepareBranchCleanup {
         base_ref: String,
         stale_after_days: u32,
@@ -484,6 +485,7 @@ impl ReadOperation {
             Self::ContextTarget { .. } => "inspect_context_target",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
+            Self::BranchRefs { .. } => "list_branch_refs",
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
@@ -571,7 +573,8 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::ContextTarget { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
-            Self::Branches { .. } => GitOperationKind::Read,
+            Self::Branches { .. } => GitOperationKind::BranchDivergence,
+            Self::BranchRefs { .. } => GitOperationKind::Read,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
@@ -766,7 +769,10 @@ impl ReadResult {
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::ContextTarget(_), ReadOperation::ContextTarget { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
-                | (Self::Branches(_), ReadOperation::Branches { .. })
+                | (
+                    Self::Branches(_),
+                    ReadOperation::Branches { .. } | ReadOperation::BranchRefs { .. }
+                )
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
@@ -912,6 +918,7 @@ async fn execute_read_in_lane_with_hook(
     let automatic_refresh = matches!(
         &operation,
         ReadOperation::Branches {}
+            | ReadOperation::BranchRefs {}
             | ReadOperation::Status {}
             | ReadOperation::Worktrees {}
             | ReadOperation::WorktreeState { .. }
@@ -1478,7 +1485,12 @@ fn dispatch_read(
                 git_engine::capture_commit_graph_refs_filtered(path, seed_filter.as_ref())?;
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
-        ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
+        ReadOperation::Branches {} => {
+            Ok(ReadResult::Branches(git_engine::list_branches_with_checkpoint(path, checkpoint)?))
+        }
+        ReadOperation::BranchRefs {} => {
+            Ok(ReadResult::Branches(git_engine::list_branch_refs(path)?))
+        }
         ReadOperation::PrepareBranchCleanup {
             base_ref,
             stale_after_days,

@@ -51,7 +51,7 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
     async fn local_branch_tip(&self, branch_name: String) -> Result<Option<String>> {
         let branches = self
             .session
-            .read(self.path.clone(), ReadOperation::Branches {})
+            .read(self.path.clone(), ReadOperation::BranchRefs {})
             .await?
             .into_branches()?;
         Ok(branches

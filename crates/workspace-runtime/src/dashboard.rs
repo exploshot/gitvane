@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::stream::{self, StreamExt};
 use shared_errors::{
-    CredentialStoreUnavailableReason, Error, ErrorClass, Result, is_repository_unavailable_code,
+    CredentialStoreUnavailableReason, Error, ErrorClass, JobCancellationCause, Result,
+    is_repository_unavailable_code,
 };
 use shared_types::recent_repositories::{RecentRepositoryAvailability, RecentRepositoryEntry};
 use shared_types::{BranchRef, RefKind, RepositoryStatus, StatusEntry, WorkingTreeStatus};
@@ -72,6 +73,7 @@ pub fn is_transient(error: &Error) -> bool {
             error,
             Error::RepositoryIdentityChanged { .. }
                 | Error::RepositoryMetadataChanged { .. }
+                | Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. }
                 | Error::CredentialStoreUnavailable {
                     reason: CredentialStoreUnavailableReason::PromptPending
                 }

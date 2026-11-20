@@ -295,6 +295,7 @@ impl ReadOperation {
             | Self::ContextTarget { .. }
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
+            | Self::BranchRefs { .. }
             | Self::Tags { .. }
             | Self::Status { .. }
             | Self::StatusSnapshot { .. }

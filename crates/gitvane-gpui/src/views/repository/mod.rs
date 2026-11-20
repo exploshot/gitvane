@@ -690,7 +690,12 @@ impl RepositoryView {
                 self.open_probe.mark(REPOSITORY_REFS_LOADED_EVENT);
                 RepositoryState::Ready(data)
             }
-            LoadEffect::Unavailable(reason) => {
+            LoadEffect::Unavailable(reason, detail) => {
+                if reason == RepositoryUnavailableReason::PermissionDenied {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(unavailable_line(reason), Some(detail), cx)
+                    });
+                }
                 self.mark_unavailable(reason, cx);
                 cx.notify();
                 return;

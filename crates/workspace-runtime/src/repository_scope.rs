@@ -37,6 +37,8 @@ fn map_repository_identity_error(error: RepositoryIdentityError) -> shared_error
         RepositoryIdentityError::Metadata { path, kind, detail } => {
             if matches!(kind, std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) {
                 shared_errors::Error::RepositoryNotFound { path }
+            } else if let Some(unavailable) = unavailable_path_error(&path, kind) {
+                unavailable
             } else {
                 shared_errors::Error::Repo {
                     operation: REPOSITORY_SCOPE_IDENTITY_OPERATION,

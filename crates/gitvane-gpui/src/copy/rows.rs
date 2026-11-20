@@ -20,6 +20,9 @@ pub const REMOTE_HOST_UNREACHABLE: &str = "Remote host is unreachable.";
 pub const MISSING_PATH: &str =
     "This folder no longer exists. Remove it from recents or choose it again.";
 pub const INVALID_REPOSITORY: &str = "This folder is no longer a Git repository.";
+#[cfg(target_os = "macos")]
+pub const PERMISSION_DENIED: &str = "macOS blocked access to this location. Allow GitVane under System Settings > Privacy & Security > Files and Folders (Removable Volumes), then reopen the repository.";
+#[cfg(not(target_os = "macos"))]
 pub const PERMISSION_DENIED: &str = "GitVane cannot read this folder.";
 pub const IDENTITY_CHANGED: &str = "This folder now holds a different repository.";
 pub const ACCESS_NEEDED: &str = "Access not granted. Reopen this repository to continue.";

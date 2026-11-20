@@ -108,8 +108,7 @@ use crate::organisms::{
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
-    DeferredListings, HistoryPreview, RepositoryRuntime, RepositoryWatch, RuntimeFuture,
-    WatchMessage, WatchStop,
+    DeferredListings, RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop,
 };
 use crate::shortcuts::{
     FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry, TEXT_FIELD_CONTEXT,
@@ -877,14 +876,10 @@ impl RepositoryView {
         .detach();
     }
 
-    fn apply_history_preview(&mut self, outcome: Result<HistoryPreview>, cx: &mut Context<Self>) {
-        match outcome {
-            Ok(HistoryPreview::Ready(page)) => match self.graph.show_preview(page) {
-                Ok(true) => self.open_probe.mark(REPOSITORY_PREVIEW_APPLIED_EVENT),
-                Ok(false) => {}
-                Err(error) => self.report_history_failure(error.to_string(), cx),
-            },
-            Ok(HistoryPreview::Unavailable) => {}
+    fn apply_history_preview(&mut self, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
+        match outcome.and_then(|page| self.graph.show_preview(page)) {
+            Ok(true) => self.open_probe.mark(REPOSITORY_PREVIEW_APPLIED_EVENT),
+            Ok(false) => {}
             Err(error) if is_superseded(&error) => {}
             Err(error) => self.report_history_failure(error.to_string(), cx),
         }

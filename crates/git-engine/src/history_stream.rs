@@ -778,6 +778,13 @@ fn enqueue_preview_commit<'repo>(
     if !queued.insert(oid) {
         return Ok(());
     }
+    let (bytes, kind) = repository
+        .odb()
+        .and_then(|odb| odb.read_header(oid))
+        .map_err(|error| git_err(PREVIEW_OPERATION, error))?;
+    if kind != ObjectType::Commit || bytes > MAX_BATCH_BYTES {
+        return Err(invalid(OVERSIZED_COMMIT));
+    }
     let commit = repository.find_commit(oid).map_err(|error| git_err(PREVIEW_OPERATION, error))?;
     frontier.push((commit.time().seconds(), oid));
     pending.insert(oid, commit);

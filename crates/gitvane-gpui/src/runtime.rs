@@ -639,11 +639,6 @@ fn resolve_run_services(
     Ok(Arc::clone(cell.get_or_init(|| built)))
 }
 
-pub enum HistoryPreview {
-    Ready(GraphPage),
-    Unavailable,
-}
-
 pub struct SavedGraphView {
     pub pinned_ref: Option<String>,
     pub seed_filter: Option<GraphSeedFilter>,
@@ -1601,17 +1596,13 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         seed_filter: Option<GraphSeedFilter>,
-    ) -> RuntimeFuture<HistoryPreview> {
+    ) -> RuntimeFuture<GraphPage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let preview = session
+            session
                 .load(path, ReadOperation::FirstWindowPreview { seed_filter })
-                .await
-                .and_then(ReadResult::into_first_window_preview);
-            Ok(match preview {
-                Ok(page) => HistoryPreview::Ready(page),
-                Err(_) => HistoryPreview::Unavailable,
-            })
+                .await?
+                .into_first_window_preview()
         })
     }
 

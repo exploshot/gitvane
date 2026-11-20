@@ -11,9 +11,12 @@ use crate::blocking::run_blocking;
 use crate::dashboard::{DashboardFuture, DashboardSource};
 use crate::grant_restoration::GrantRestoration;
 use crate::jobs::GitScheduler;
+use crate::jobs::JobLane;
 use crate::operational_repository::{RepositoryGrantList, list_scoped_repository_grants};
 use crate::path_probe::repository_path_exists;
-use crate::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
+use crate::reads::{
+    LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
+};
 use crate::recent_repositories::{self, RemoteSessions};
 use crate::repository_scope::RepositoryScope;
 
@@ -90,7 +93,20 @@ impl DashboardSource for RuntimeDashboardSource {
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus> {
         Box::pin(async move {
             let source = PathBuf::from(&path);
-            match self.read(path, ReadOperation::Status {}).await? {
+            let read = execute_read_in_lane(
+                Arc::clone(&self.scope),
+                &self.scheduler,
+                self.services.clone(),
+                source.clone(),
+                LaneReadRequest {
+                    operation: ReadOperation::Status {},
+                    job: None,
+                    environment: self.environment,
+                    lane: JobLane::Background,
+                },
+            )
+            .await?;
+            match read {
                 ReadResult::Status(status) => Ok(status),
                 _ => Err(dashboard_error(Some(source), UNEXPECTED_READ_RESULT)),
             }

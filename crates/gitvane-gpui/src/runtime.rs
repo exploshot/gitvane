@@ -2163,13 +2163,13 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn status(&self, path: PathBuf) -> RuntimeFuture<RepositoryStatus> {
+    pub fn status(&self, path: PathBuf, lane: JobLane) -> RuntimeFuture<RepositoryStatus> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             retry_superseded(|| {
                 let session = Arc::clone(&session);
                 let path = path.clone();
-                Box::pin(async move { session.read_status(path).await })
+                Box::pin(async move { session.read_status(path, lane).await })
             })
             .await
         })

@@ -33,7 +33,9 @@ use crate::operational_repository::{
     open_repository_tracked, restore_repository_grant_with_store, revoke_repository_grant,
     roll_back_open,
 };
-use crate::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
+use crate::reads::{
+    LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
+};
 use crate::recent_repositories::{self, RemoteSessions};
 use crate::repository_command_options;
 use crate::repository_scope::RepositoryScope;
@@ -205,14 +207,33 @@ impl DashboardSession {
         self.scheduler.poll(job)
     }
 
-    pub async fn read_status(self: &Arc<Self>, path: PathBuf) -> Result<RepositoryStatus> {
+    pub async fn read_status(
+        self: &Arc<Self>,
+        path: PathBuf,
+        lane: JobLane,
+    ) -> Result<RepositoryStatus> {
         let session = Arc::clone(self);
         let key = path.clone();
         self.statuses
-            .join(path, move || async move {
-                session.read(key, ReadOperation::Status {}).await?.into_status()
-            })
+            .join(path, move || async move { session.read_status_in_lane(key, lane).await })
             .await
+    }
+
+    async fn read_status_in_lane(&self, path: PathBuf, lane: JobLane) -> Result<RepositoryStatus> {
+        execute_read_in_lane(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            self.services.clone(),
+            path,
+            LaneReadRequest {
+                operation: ReadOperation::Status {},
+                job: None,
+                environment: GitEnvironmentPolicy::ScrubInherited,
+                lane,
+            },
+        )
+        .await?
+        .into_status()
     }
 
     async fn mutate_scheduled(

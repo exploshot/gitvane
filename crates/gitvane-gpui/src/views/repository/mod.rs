@@ -19,6 +19,7 @@ use shared_types::{
     WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
+use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
@@ -2083,11 +2084,15 @@ impl RepositoryView {
     }
 
     fn load_working(&mut self, target: WorkingTarget, cx: &mut Context<Self>) {
-        let (generation, path) = match target {
-            WorkingTarget::Current => (self.working.begin(), self.path.clone()),
-            WorkingTarget::Inspected => (self.inspected_working.begin(), self.shown_path()),
+        let (generation, path, lane) = match target {
+            WorkingTarget::Current => {
+                (self.working.begin(), self.path.clone(), JobLane::Interactive)
+            }
+            WorkingTarget::Inspected => {
+                (self.inspected_working.begin(), self.shown_path(), JobLane::Background)
+            }
         };
-        let loading = self.runtime.status(path);
+        let loading = self.runtime.status(path, lane);
         self.spawn_tracked(copy::JOB_LOADING_WORKING, loading, cx, move |view, outcome, cx| {
             view.apply_working(generation, target, outcome, cx)
         });

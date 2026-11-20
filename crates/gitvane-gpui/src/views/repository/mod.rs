@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::prelude::*;
 use gpui::{
@@ -5043,6 +5043,7 @@ async fn follow(
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_started = Instant::now();
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());
@@ -5069,10 +5070,7 @@ impl Render for RepositoryView {
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
         let body = match &self.state {
-            RepositoryState::Ready(data) => {
-                let data = data.clone();
-                self.ready(&data, window, cx)
-            }
+            RepositoryState::Ready(data) => self.ready(data, window, cx),
             RepositoryState::Loading => repository_loading_body(),
             RepositoryState::Failed(detail) => self.recovery_body(
                 Some(RecoveryNotice {
@@ -5109,7 +5107,7 @@ impl Render for RepositoryView {
             );
             self.branch_form_was_open = branch_form_open;
         }
-        div()
+        let view = div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
             .key_context(self.key_context())
             .track_focus(&self.root_focus)
@@ -5145,7 +5143,11 @@ impl Render for RepositoryView {
             .children(self.management_toolbar(cx))
             .child(body)
             .children(self.context_panel(window, cx))
-            .children(self.discard_modal(cx))
+            .children(self.discard_modal(cx));
+        if let Some(clock) = self.open_probe.first_page_clock() {
+            clock.emit_render(render_started.elapsed());
+        }
+        view
     }
 }
 

@@ -32,5 +32,6 @@ export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | typ
   'typecheck',
   'tauriWdio',
   'licenseAudit',
+  'ipcBindings',
   PRODUCTION_CHECK_LANE,
 ])

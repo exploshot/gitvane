@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::instrumentation::{
-    GRAPH_PAGE_DONE_OPERATION, HISTORY_PREVIEW_READ_STARTED_EVENT,
-    REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
+    GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
 use git_engine::GitEnvironmentPolicy;
@@ -641,6 +640,11 @@ fn resolve_run_services(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryPreview {
+    Ready(GraphPage),
+    Unavailable,
+}
+
 pub struct SavedGraphView {
     pub pinned_ref: Option<String>,
     pub seed_filter: Option<GraphSeedFilter>,
@@ -1597,15 +1601,18 @@ impl RepositoryRuntime {
     pub fn first_window_preview(
         &self,
         path: PathBuf,
-        clock: StartupClock,
-    ) -> RuntimeFuture<GraphPage> {
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<HistoryPreview> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            clock.emit(HISTORY_PREVIEW_READ_STARTED_EVENT);
-            session
-                .load(path, ReadOperation::FirstWindowPreview {})
-                .await?
-                .into_first_window_preview()
+            let preview = session
+                .load(path, ReadOperation::FirstWindowPreview { seed_filter })
+                .await
+                .and_then(ReadResult::into_first_window_preview);
+            Ok(match preview {
+                Ok(page) => HistoryPreview::Ready(page),
+                Err(_) => HistoryPreview::Unavailable,
+            })
         })
     }
 

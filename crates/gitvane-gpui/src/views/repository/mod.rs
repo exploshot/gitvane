@@ -108,7 +108,8 @@ use crate::organisms::{
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
-    DeferredListings, RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop,
+    DeferredListings, HistoryPreview, RepositoryRuntime, RepositoryWatch, RuntimeFuture,
+    WatchMessage, WatchStop,
 };
 use crate::shortcuts::{
     FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry, TEXT_FIELD_CONTEXT,
@@ -563,9 +564,6 @@ impl RepositoryView {
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop: None,
         };
-        if !remote {
-            view.load_history_preview(cx);
-        }
         view.dismiss_notices_on_release(cx);
         view.load_workers(cx);
         view.load_host(cx);
@@ -864,8 +862,12 @@ impl RepositoryView {
         }
     }
 
-    fn load_history_preview(&mut self, cx: &mut Context<Self>) {
-        let loading = self.runtime.first_window_preview(self.path.clone(), self.open_probe.clock());
+    fn load_history_preview(
+        &mut self,
+        seed_filter: Option<shared_types::GraphSeedFilter>,
+        cx: &mut Context<Self>,
+    ) {
+        let loading = self.runtime.first_window_preview(self.path.clone(), seed_filter);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await;
             if let Some(view) = this.upgrade() {
@@ -875,9 +877,14 @@ impl RepositoryView {
         .detach();
     }
 
-    fn apply_history_preview(&mut self, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
-        match outcome.and_then(|page| self.graph.show_preview(page)) {
-            Ok(()) => self.open_probe.mark(REPOSITORY_PREVIEW_APPLIED_EVENT),
+    fn apply_history_preview(&mut self, outcome: Result<HistoryPreview>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(HistoryPreview::Ready(page)) => match self.graph.show_preview(page) {
+                Ok(true) => self.open_probe.mark(REPOSITORY_PREVIEW_APPLIED_EVENT),
+                Ok(false) => {}
+                Err(error) => self.report_history_failure(error.to_string(), cx),
+            },
+            Ok(HistoryPreview::Unavailable) => {}
             Err(error) if is_superseded(&error) => {}
             Err(error) => self.report_history_failure(error.to_string(), cx),
         }

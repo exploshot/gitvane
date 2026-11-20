@@ -19,7 +19,6 @@ const FIRST_RANGE_DECISION_EVENT: &str = "history_first_range_decision";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 const WINDOW_MISSES_COMMIT: &str = "history window does not contain the revealed commit";
 const WINDOW_LAYOUT_MISMATCH: &str = "history window layout does not match its commits";
-const PREVIEW_ROW_INVALID: &str = "history preview layout row is invalid";
 const INDEX_NOT_SETTLED: &str = "history index did not settle before the deadline";
 const CURSOR_POSITION_INVALID: &str = "history cursor position is not a row number";
 
@@ -255,22 +254,14 @@ where
     }
 }
 
-pub fn first_window_preview(path: &str) -> Result<GraphPage> {
-    let (nodes, refs) = git_engine::capture_first_window_preview(path)?;
+pub fn first_window_preview(
+    path: &str,
+    seed_filter: Option<&GraphSeedFilter>,
+) -> Result<GraphPage> {
+    let (nodes, refs) = git_engine::capture_first_window_preview(path, seed_filter)?;
     let mut layout = git_engine::IncrementalGraphLayout::default();
     let (mut rows, resolved) = layout.push_batch(0, &nodes, &|_| Ok(true))?;
-    for (child, edge) in resolved {
-        let index = usize::try_from(child)
-            .map_err(|_| Error::Validation { reason: PREVIEW_ROW_INVALID.to_owned() })?;
-        rows.get_mut(index)
-            .ok_or_else(|| Error::Validation { reason: PREVIEW_ROW_INVALID.to_owned() })?
-            .edges
-            .push(edge);
-    }
-    for (node, row) in nodes.iter().zip(&mut rows) {
-        row.edges
-            .sort_by_key(|edge| node.parents.iter().position(|parent| parent == &edge.parent_sha));
-    }
+    crate::history_index::attach_resolved_edges(&nodes, &mut rows, resolved)?;
     Ok(GraphPage {
         snapshot_id: String::new(),
         refs,

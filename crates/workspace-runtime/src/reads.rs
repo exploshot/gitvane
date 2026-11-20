@@ -109,7 +109,9 @@ pub enum ReadOperation {
     CommitIndexProgress {
         snapshot: String,
     },
-    FirstWindowPreview {},
+    FirstWindowPreview {
+        seed_filter: Option<GraphSeedFilter>,
+    },
     CommitRange {
         snapshot: String,
         start: u64,
@@ -444,7 +446,7 @@ impl ReadOperation {
             Self::Coupling { .. } => "get_repository_coupling",
             Self::CommitIndexStatus { .. } => "get_commit_index_status",
             Self::CommitIndexProgress { .. } => "get_commit_index_progress",
-            Self::FirstWindowPreview {} => "get_first_window_preview",
+            Self::FirstWindowPreview { .. } => "get_first_window_preview",
             Self::CommitRange { .. } => "get_commit_range",
             Self::CommitPosition { .. } => "get_commit_position",
             Self::RevealCommit { .. } => "reveal_commit",
@@ -538,7 +540,7 @@ impl ReadOperation {
             | Self::GraphDateMap { .. }
             | Self::GraphDateSelection { .. }
             | Self::GraphHeatRange { .. } => GitOperationKind::IndexedRead,
-            Self::FirstWindowPreview {} => GitOperationKind::Read,
+            Self::FirstWindowPreview { .. } => GitOperationKind::Read,
             Self::Remotes { .. } | Self::ResolveRepositoryProviderLink { .. } => {
                 GitOperationKind::Read
             }
@@ -713,7 +715,7 @@ impl ReadResult {
                 | (Self::CommitIndexStatus(_), ReadOperation::CommitIndexStatus { .. })
                 | (Self::Coupling(_), ReadOperation::Coupling { .. })
                 | (Self::CommitIndexProgress(_), ReadOperation::CommitIndexProgress { .. })
-                | (Self::FirstWindowPreview(_), ReadOperation::FirstWindowPreview {})
+                | (Self::FirstWindowPreview(_), ReadOperation::FirstWindowPreview { .. })
                 | (Self::CommitRange(_), ReadOperation::CommitRange { .. })
                 | (Self::CommitPosition(_), ReadOperation::CommitPosition { .. })
                 | (Self::RevealCommit(_), ReadOperation::RevealCommit { .. })
@@ -1192,8 +1194,7 @@ fn dispatch_read(
         ReadOperation::CommitIndexStatus { seed_filter, retry_failed } => {
             let request =
                 ReadOperation::CommitIndexStatus { seed_filter: seed_filter.clone(), retry_failed };
-            let status = history_index(services)?.start_admitted_history_for(
-                request.command_name(),
+            let status = history_index(services)?.start_admitted_history(
                 path.to_owned(),
                 seed_filter,
                 authority.history_admission(),
@@ -1207,10 +1208,13 @@ fn dispatch_read(
                 history_index(services)?.progress(&authority.history_admission(), &snapshot)?;
             validated(ReadResult::CommitIndexProgress(status), &request)
         }
-        ReadOperation::FirstWindowPreview {} => validated(
-            ReadResult::FirstWindowPreview(crate::history_reveal::first_window_preview(path)?),
-            &ReadOperation::FirstWindowPreview {},
-        ),
+        ReadOperation::FirstWindowPreview { seed_filter } => {
+            let page = crate::history_reveal::first_window_preview(path, seed_filter.as_ref())?;
+            validated(
+                ReadResult::FirstWindowPreview(page),
+                &ReadOperation::FirstWindowPreview { seed_filter },
+            )
+        }
         ReadOperation::CommitRange { snapshot, start, count, pinned_sha } => {
             let request = ReadOperation::CommitRange {
                 snapshot: snapshot.clone(),

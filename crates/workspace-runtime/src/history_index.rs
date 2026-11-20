@@ -25,8 +25,6 @@ const FIRST_BATCH_EVENT: &str = "history_first_batch_emitted";
 const FIRST_BATCH_STEPS_EVENT: &str = "history_first_batch_steps";
 const SETUP_STEP_EVENT: &str = "history_setup_step";
 const SNAPSHOT_CAPTURED_EVENT: &str = "history_snapshot_captured";
-const UNATTRIBUTED_CALLER: &str = "start_admitted_history";
-const FILE_HOTSPOTS_CALLER: &str = "current_file_hotspots";
 const STEP_PREVIOUS: &str = "previous_status";
 const STEP_OVERLAY: &str = "overlay_reuse";
 const STEP_BEGIN_INDEX: &str = "begin_index";
@@ -255,6 +253,23 @@ pub struct HistoryIndexService {
     stopped: AtomicBool,
 }
 
+pub(crate) fn attach_resolved_edges(
+    nodes: &[CommitNode],
+    rows: &mut [shared_types::GraphLayoutRow],
+    resolved_edges: Vec<(u64, shared_types::GraphLayoutEdge)>,
+) -> Result<()> {
+    for (child, edge) in resolved_edges {
+        let index = usize::try_from(child).map_err(|_| invalid("history child row overflow"))?;
+        let row = rows.get_mut(index).ok_or_else(|| invalid("history child row is missing"))?;
+        row.edges.push(edge);
+    }
+    for (node, row) in nodes.iter().zip(rows) {
+        row.edges
+            .sort_by_key(|edge| node.parents.iter().position(|parent| parent == &edge.parent_sha));
+    }
+    Ok(())
+}
+
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
 }
@@ -301,21 +316,11 @@ fn retain_retirement_failures(
 }
 
 fn trace_history(event: &'static str, since: Instant, rows: Option<u64>) {
-    trace_history_for(event, since, rows, None);
-}
-
-fn trace_history_for(
-    event: &'static str,
-    since: Instant,
-    rows: Option<u64>,
-    caller: Option<&'static str>,
-) {
     tracing::event!(
         target: STARTUP_TARGET,
         tracing::Level::INFO,
         event,
         rows,
-        caller,
         elapsed_ms = since.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
     );
 }
@@ -919,17 +924,7 @@ fn index_snapshot(
         if population != nodes.len() as u64 || rows.len() != nodes.len() {
             return Err(invalid("incremental history population differs"));
         }
-        for (child, edge) in resolved_edges {
-            let index =
-                usize::try_from(child).map_err(|_| invalid("history child row overflow"))?;
-            let row = rows.get_mut(index).ok_or_else(|| invalid("history child row is missing"))?;
-            row.edges.push(edge);
-        }
-        for (node, row) in nodes.iter().zip(&mut rows) {
-            row.edges.sort_by_key(|edge| {
-                node.parents.iter().position(|parent| parent == &edge.parent_sha)
-            });
-        }
+        attach_resolved_edges(&nodes, &mut rows, resolved_edges)?;
         if old_order.len() as u64 != previous.indexed_count {
             return Err(invalid("incremental history old order population differs"));
         }
@@ -1605,13 +1600,7 @@ impl HistoryIndexService {
     ) -> Result<crate::file_hotspots::FileHotspots> {
         use crate::file_hotspots::FileHotspots;
 
-        match self.start_history_attempt(
-            FILE_HOTSPOTS_CALLER,
-            repo.to_owned(),
-            None,
-            admission.clone(),
-            false,
-        ) {
+        match self.start_history_attempt(repo.to_owned(), None, admission.clone(), false) {
             Ok(status) => self.file_hotspots(admission, &status.snapshot, since, checkpoint),
             Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::PreviousStopping }) => {
                 Ok(FileHotspots::SnapshotReplaced)
@@ -1768,20 +1757,8 @@ impl HistoryIndexService {
         admission: HistoryAdmission,
         retry_failed: bool,
     ) -> Result<HistoryIndexStatus> {
-        self.start_admitted_history_for(UNATTRIBUTED_CALLER, repo, filter, admission, retry_failed)
-    }
-
-    pub fn start_admitted_history_for(
-        &self,
-        caller: &'static str,
-        repo: String,
-        filter: Option<GraphSeedFilter>,
-        admission: HistoryAdmission,
-        retry_failed: bool,
-    ) -> Result<HistoryIndexStatus> {
         for attempt in 0..HISTORY_ADMISSION_MAX_ATTEMPTS {
             match self.start_history_attempt(
-                caller,
                 repo.clone(),
                 filter.clone(),
                 admission.clone(),
@@ -1801,7 +1778,6 @@ impl HistoryIndexService {
 
     fn start_history_attempt(
         &self,
-        caller: &'static str,
         repo: String,
         filter: Option<GraphSeedFilter>,
         admission: HistoryAdmission,
@@ -1824,7 +1800,7 @@ impl HistoryIndexService {
             },
             || admission.checkpoint(),
         )?;
-        trace_history_for(SNAPSHOT_CAPTURED_EVENT, attempt_started, None, Some(caller));
+        trace_history(SNAPSHOT_CAPTURED_EVENT, attempt_started, None);
         self.validate(&admission)?;
         self.start_snapshot(repo, filter, snapshot, admission, retry_failed)
     }

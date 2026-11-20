@@ -28,9 +28,6 @@ const STARTUP_TARGET: &str = "gitvane::startup";
 const STREAM_OPENED_EVENT: &str = "history_stream_opened";
 const PREFIX_BUILT_EVENT: &str = "history_prefix_built";
 const MILLIS_PER_SECOND: f64 = 1000.0;
-const PREVIEW_REFS_CAPTURED_EVENT: &str = "history_preview_refs_captured";
-const PREVIEW_WALK_PREPARED_EVENT: &str = "history_preview_walk_prepared";
-const PREVIEW_NODES_BUILT_EVENT: &str = "history_preview_nodes_built";
 
 #[derive(Debug, Clone)]
 pub struct CommitHistorySnapshot {
@@ -727,16 +724,9 @@ const PREVIEW_OPERATION: &str = "capture_first_window_preview";
 
 pub fn capture_first_window_preview(
     repo_path: &str,
+    seed_filter: Option<&GraphSeedFilter>,
 ) -> Result<(Vec<CommitNode>, Vec<shared_types::GraphPageRef>), Error> {
-    let started = std::time::Instant::now();
-    let snapshot = capture_commit_graph_refs_filtered(repo_path, None)?;
-    tracing::event!(
-        target: STARTUP_TARGET,
-        tracing::Level::INFO,
-        event = PREVIEW_REFS_CAPTURED_EVENT,
-        tips = snapshot.tips().len() as u64,
-        elapsed_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
-    );
+    let snapshot = capture_commit_graph_refs_filtered(repo_path, seed_filter)?;
     let repository = open_captured_repository(snapshot.repository_id(), PREVIEW_OPERATION)?;
     let tips = snapshot
         .tips()
@@ -760,12 +750,6 @@ pub fn capture_first_window_preview(
     for tip in &tips {
         enqueue_preview_commit(&repository, *tip, &mut queued, &mut frontier, &mut pending)?;
     }
-    tracing::event!(
-        target: STARTUP_TARGET,
-        tracing::Level::INFO,
-        event = PREVIEW_WALK_PREPARED_EVENT,
-        elapsed_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
-    );
     let mut emitted = HashSet::with_capacity(PREVIEW_WINDOW_ROWS);
     let mut nodes = Vec::with_capacity(PREVIEW_WINDOW_ROWS);
     while nodes.len() < PREVIEW_WINDOW_ROWS {
@@ -781,13 +765,6 @@ pub fn capture_first_window_preview(
             enqueue_preview_commit(&repository, parent, &mut queued, &mut frontier, &mut pending)?;
         }
     }
-    tracing::event!(
-        target: STARTUP_TARGET,
-        tracing::Level::INFO,
-        event = PREVIEW_NODES_BUILT_EVENT,
-        rows = nodes.len() as u64,
-        elapsed_ms = started.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
-    );
     Ok((nodes, snapshot.graph_refs()))
 }
 

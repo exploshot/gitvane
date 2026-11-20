@@ -474,19 +474,19 @@ impl GraphModel {
         if self.previewing { None } else { self.rows.snapshot() }
     }
 
-    pub fn show_preview(&mut self, page: GraphPage) -> Result<()> {
+    pub fn show_preview(&mut self, page: GraphPage) -> Result<bool> {
         if !self.is_empty() || self.failed || page.nodes.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let dates =
             page.nodes.iter().map(|node| commit_date(&node.author)).collect::<Result<Vec<_>>>()?;
-        let mut rows = GraphRows::starting_at(self.fresh_origin);
+        let mut rows = GraphRows::starting_at(0);
         rows.append(page, Self::node_limit())?;
         self.rows = rows;
         self.dates = dates.into();
         self.match_count.take();
         self.previewing = true;
-        Ok(())
+        Ok(true)
     }
 
     fn node_limit() -> usize {

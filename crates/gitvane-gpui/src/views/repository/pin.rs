@@ -15,6 +15,9 @@ impl RepositoryView {
             };
             view.update(cx, |view, cx| match outcome {
                 Ok(saved) => {
+                    if saved.pinned_ref.is_none() {
+                        view.load_history_preview(saved.seed_filter.clone(), cx);
+                    }
                     if view.graph.pinned_ref().is_none()
                         && let Some(reference) = saved.pinned_ref
                     {

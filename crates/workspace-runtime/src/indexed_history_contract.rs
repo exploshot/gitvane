@@ -218,7 +218,7 @@ impl ReadOperation {
                 })
             }
             Self::CommitIndexProgress { snapshot: value } => snapshot(value),
-            Self::FirstWindowPreview {} => true,
+            Self::FirstWindowPreview { .. } => true,
             Self::CommitRange { snapshot: value, start, count, pinned_sha } => {
                 snapshot(value)
                     && (1..=RANGE_COUNT).contains(count)
@@ -499,7 +499,7 @@ impl ReadResult {
                 Self::CommitRange(value),
                 ReadOperation::CommitRange { snapshot, start, count, pinned_sha },
             ) => commit_range(value, snapshot, *start, *count, pinned_sha.is_some()),
-            (Self::FirstWindowPreview(value), ReadOperation::FirstWindowPreview {}) => {
+            (Self::FirstWindowPreview(value), ReadOperation::FirstWindowPreview { .. }) => {
                 first_window_preview(value)
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,

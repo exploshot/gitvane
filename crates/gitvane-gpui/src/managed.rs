@@ -487,7 +487,9 @@ impl ManagedBackend {
                         None => None,
                     };
                     let loaded = match repository {
-                        Some(path) => Some((path.clone(), runtime.load(path).await?)),
+                        Some(path) => {
+                            Some((path.clone(), runtime.load(path, StartupClock::start()).await?))
+                        }
                         None => None,
                     };
                     let repository = loaded.as_ref().map(|(path, data)| (path.as_path(), data));

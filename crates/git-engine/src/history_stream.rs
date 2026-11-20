@@ -141,28 +141,45 @@ pub fn preserved_tip_history(
 pub fn capture_commit_history_snapshot<F>(
     repo_path: &str,
     filter: Option<&GraphSeedFilter>,
+    checkpoint: F,
+) -> Result<CommitHistorySnapshot, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
+    capture_commit_history_snapshot_trusting(repo_path, filter, |_, _| Ok(false), checkpoint)
+}
+
+pub fn capture_commit_history_snapshot_trusting<T, F>(
+    repo_path: &str,
+    filter: Option<&GraphSeedFilter>,
+    mut already_stable: T,
     mut checkpoint: F,
 ) -> Result<CommitHistorySnapshot, Error>
 where
+    T: FnMut(&str, &str) -> Result<bool, Error>,
     F: FnMut() -> Result<(), Error>,
 {
     for attempt in 0..MAX_REF_CAPTURE_ATTEMPTS {
         checkpoint()?;
         let (before, selected) = capture_unfiltered_and_selected_refs(repo_path, filter)?;
-        checkpoint()?;
-        let after = capture_commit_graph_refs_filtered(repo_path, None)?;
         let before_tips =
             before.tips().iter().map(|tip| (tip.name(), tip.target_oid())).collect::<HashSet<_>>();
-        if before != after
-            || selected.tips().iter().any(|tip| {
-                !before_tips.contains(&(tip.name(), tip.target_oid()))
-                    && !filter.and_then(|value| value.solo_ref.as_deref()).is_some_and(|solo| {
-                        crate::validation::is_canonical_oid(solo)
-                            && tip.name() == solo
-                            && tip.target_oid() == solo
-                    })
-            })
-        {
+        let selected_drifted = selected.tips().iter().any(|tip| {
+            !before_tips.contains(&(tip.name(), tip.target_oid()))
+                && !filter.and_then(|value| value.solo_ref.as_deref()).is_some_and(|solo| {
+                    crate::validation::is_canonical_oid(solo)
+                        && tip.name() == solo
+                        && tip.target_oid() == solo
+                })
+        });
+        let identity = snapshot_identity(&before, &selected, filter)?;
+        if !selected_drifted && already_stable(selected.repository_id(), &identity)? {
+            checkpoint()?;
+            return Ok(CommitHistorySnapshot { selected, all_refs: before, identity });
+        }
+        checkpoint()?;
+        let after = capture_commit_graph_refs_filtered(repo_path, None)?;
+        if before != after || selected_drifted {
             if attempt + 1 == MAX_REF_CAPTURE_ATTEMPTS {
                 return Err(Error::HistoryIndexRetry {
                     reason: HistoryIndexRetry::ReferencesChanged,
@@ -170,20 +187,17 @@ where
             }
             continue;
         }
-        return captured_snapshot(before, selected, filter, &mut checkpoint);
+        checkpoint()?;
+        return Ok(CommitHistorySnapshot { selected, all_refs: before, identity });
     }
     Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged })
 }
 
-fn captured_snapshot<F>(
-    before: CommitGraphRefSnapshot,
-    selected: CommitGraphRefSnapshot,
+fn snapshot_identity(
+    before: &CommitGraphRefSnapshot,
+    selected: &CommitGraphRefSnapshot,
     filter: Option<&GraphSeedFilter>,
-    checkpoint: &mut F,
-) -> Result<CommitHistorySnapshot, Error>
-where
-    F: FnMut() -> Result<(), Error>,
-{
+) -> Result<String, Error> {
     let mut shallow = selected.shallow_boundaries().collect::<Vec<_>>();
     shallow.sort_unstable();
     let mut hidden =
@@ -205,11 +219,9 @@ where
         filter.and_then(|filter| filter.solo_ref.as_deref()),
     ))
     .map_err(|error| invalid(&error.to_string()))?;
-    let identity = Oid::hash_object(ObjectType::Blob, &encoded)
+    Ok(Oid::hash_object(ObjectType::Blob, &encoded)
         .map_err(|error| git_err(OPERATION, error))?
-        .to_string();
-    checkpoint()?;
-    Ok(CommitHistorySnapshot { selected, all_refs: before, identity })
+        .to_string())
 }
 
 const FIRST_PARENT_OPERATION: &str = "stream_first_parent_history";

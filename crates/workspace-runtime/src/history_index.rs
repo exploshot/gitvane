@@ -205,6 +205,22 @@ fn start_gate_when_retiring(
 
 type LiveKey = (String, String);
 
+fn history_store_key(
+    canonical_repo: &std::path::Path,
+    repository_id: &str,
+    filter: Option<GraphSeedFilter>,
+) -> Result<String> {
+    let mut normalized_filter = match filter {
+        Some(filter) => filter,
+        None => GraphSeedFilter { hidden_refs: Vec::new(), solo_ref: None },
+    };
+    normalized_filter.hidden_refs.sort();
+    normalized_filter.hidden_refs.dedup();
+    let identity = serde_json::to_vec(&(canonical_repo, repository_id, normalized_filter))
+        .map_err(|error| invalid(error.to_string()))?;
+    Ok(store::commit_index_identity(&identity))
+}
+
 pub struct HistoryIndexService {
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
@@ -1699,9 +1715,17 @@ impl HistoryIndexService {
             .repository_key()
             .to_str()
             .ok_or_else(|| invalid("history repository path is not UTF-8"))?;
-        let snapshot = git_engine::capture_commit_history_snapshot(path, filter.as_ref(), || {
-            admission.checkpoint()
-        })?;
+        let canonical_repo = admission.repository_key();
+        let snapshot = git_engine::capture_commit_history_snapshot_trusting(
+            path,
+            filter.as_ref(),
+            |repository_id, identity| {
+                let key = history_store_key(canonical_repo, repository_id, filter.clone())?;
+                Ok(store::get_commit_index_status(&self.db, &key)?
+                    .is_some_and(|status| status.snapshot == identity))
+            },
+            || admission.checkpoint(),
+        )?;
         self.validate(&admission)?;
         self.start_snapshot(repo, filter, snapshot, admission, retry_failed)
     }
@@ -1730,16 +1754,7 @@ impl HistoryIndexService {
         let snapshot = Arc::new(snapshot);
         let refs = snapshot.refs().graph_refs();
         let canonical_repo = admission.repository_key().to_path_buf();
-        let mut normalized_filter = match filter {
-            Some(filter) => filter,
-            None => GraphSeedFilter { hidden_refs: Vec::new(), solo_ref: None },
-        };
-        normalized_filter.hidden_refs.sort();
-        normalized_filter.hidden_refs.dedup();
-        let identity =
-            serde_json::to_vec(&(&canonical_repo, snapshot.repository_id(), normalized_filter))
-                .map_err(|error| invalid(error.to_string()))?;
-        let store_key = store::commit_index_identity(&identity);
+        let store_key = history_store_key(&canonical_repo, snapshot.repository_id(), filter)?;
         let pin_guard = self.pin_guard(&store_key)?;
         let pin_lock = pin_guard.lock().map_err(|_| invalid("pin eviction lock poisoned"))?;
         let live: LiveKey = (admission.owner.key().to_owned(), store_key.clone());

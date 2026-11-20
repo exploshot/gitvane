@@ -1627,8 +1627,10 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let mut retries = 0;
             loop {
-                let counted =
-                    session.load(path.clone(), ReadOperation::Branches {}).await?.into_branches();
+                let counted = session
+                    .load(path.clone(), ReadOperation::Branches {})
+                    .await
+                    .and_then(ReadResult::into_branches);
                 match counted {
                     Err(error) if !is_cancelled(&error) && retries < DIVERGENCE_RETRY_LIMIT => {
                         retries += 1;

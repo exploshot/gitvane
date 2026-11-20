@@ -1894,24 +1894,44 @@ fn remove_guarded_checkout(
 }
 
 #[cfg(unix)]
-fn restored_backup_identity(
+enum ReplayDestination {
+    Staged,
+    RestoredBackup((u64, u64)),
+}
+
+#[cfg(unix)]
+impl ReplayDestination {
+    fn expected_identity(&self, checkout_identity: (u64, u64)) -> (u64, u64) {
+        match self {
+            Self::Staged => checkout_identity,
+            Self::RestoredBackup(identity) => *identity,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn replay_destination(
     backup: Option<&MergeCleanupBackupRecord>,
     checkout: &std::path::Path,
-) -> std::io::Result<Option<(u64, u64)>> {
+) -> std::io::Result<ReplayDestination> {
     use std::os::unix::fs::MetadataExt;
 
     let Some(backup) = backup else {
-        return Ok(None);
+        return Ok(ReplayDestination::Staged);
     };
     let Some(identity) = backup.identity else {
-        return Ok(None);
+        return Ok(ReplayDestination::Staged);
     };
     if merge_cleanup_metadata(&backup.path)?.is_some() {
-        return Ok(None);
+        return Ok(ReplayDestination::Staged);
     }
     let restored = merge_cleanup_metadata(checkout)?
         .is_some_and(|metadata| metadata.is_dir() && (metadata.dev(), metadata.ino()) == identity);
-    Ok(restored.then_some(identity))
+    Ok(if restored {
+        ReplayDestination::RestoredBackup(identity)
+    } else {
+        ReplayDestination::Staged
+    })
 }
 
 #[cfg(unix)]
@@ -2167,8 +2187,8 @@ fn replay_merge_cleanup_record(
             &staging,
             cleanup_check::SINGLE_CHECKOUT,
         )?;
-        let restored_backup = restored_backup_identity(record.backup.as_ref(), &record.checkout)?;
-        if let (Some(moved), Some(_)) = (moved, restored_backup) {
+        let destination = replay_destination(record.backup.as_ref(), &record.checkout)?;
+        if let (Some(moved), ReplayDestination::RestoredBackup(_)) = (moved, &destination) {
             let snapshot = record
                 .snapshot
                 .as_deref()
@@ -2197,7 +2217,7 @@ fn replay_merge_cleanup_record(
             validate_cleanup(metadata.is_dir(), &record.checkout, cleanup_check::DIRECTORY)?;
             validate_cleanup(
                 (metadata.dev(), metadata.ino())
-                    == restored_backup.unwrap_or(record.checkout_identity),
+                    == destination.expected_identity(record.checkout_identity),
                 &record.checkout,
                 cleanup_check::CHECKOUT_IDENTITY,
             )?;

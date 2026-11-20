@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::git_config_credentials::GitConfigCredentials;
@@ -86,12 +86,12 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
 
 async fn plan_checkout(
     session: &DashboardSession,
-    path: &PathBuf,
+    path: &Path,
     target: PullRequestCheckoutTarget,
 ) -> Result<PullRequestCheckoutPlan> {
     let provider = provider_kind(session, &target.connection_id).await?;
     let remotes =
-        session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
+        session.read(path.to_path_buf(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
     let remote_name = default_remote_name(&remotes, None)
         .ok_or_else(|| Error::Validation { reason: copy::PR_CHECKOUT_NO_REMOTE.to_owned() })?
         .to_owned();

@@ -85,12 +85,19 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
+    let deadline = tokio::time::Instant::now() + INDEX_SETTLE_DEADLINE;
     loop {
         let progress = read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
             .await?
             .into_commit_index_progress()?;
         if progress.is_complete || progress.indexed_count >= rows {
             return Ok(progress);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Error::GraphCursorRejected {
+                snapshot_id: snapshot.to_owned(),
+                detail: INDEX_NOT_SETTLED.to_owned(),
+            });
         }
         tokio::time::sleep(INDEX_PROGRESS_POLL_INTERVAL).await;
     }

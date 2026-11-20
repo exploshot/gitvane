@@ -102,6 +102,7 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
     let root_invalidated = topology_invalidated(
         &removed_root,
         &HashSet::new(),
+        std::path::Path::new("repository/.git"),
         std::slice::from_ref(&root),
         &[],
         &[],
@@ -117,6 +118,7 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
     let content_invalidated = topology_invalidated(
         &removed_content,
         &HashSet::new(),
+        std::path::Path::new("repository/.git"),
         std::slice::from_ref(&root),
         &[],
         &[],
@@ -132,6 +134,7 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
     let rename_invalidated = topology_invalidated(
         &renamed_root,
         &HashSet::new(),
+        std::path::Path::new("repository/.git"),
         &[root],
         &[],
         &[],
@@ -150,6 +153,7 @@ fn remote_rename_metadata_permission_error_propagates_for_resync() {
     let invalidated = topology_invalidated(
         &removed,
         &HashSet::new(),
+        std::path::Path::new("repository/.git"),
         &[],
         &[],
         &[],
@@ -164,6 +168,7 @@ fn remote_rename_metadata_permission_error_propagates_for_resync() {
     let invalidated = topology_invalidated(
         &vanished,
         &HashSet::new(),
+        std::path::Path::new("repository/.git"),
         &[],
         &[],
         &[],
@@ -181,6 +186,7 @@ fn remote_rename_metadata_permission_error_propagates_for_resync() {
     let error = topology_invalidated(
         &event,
         &HashSet::new(),
+        std::path::Path::new("repository/.git"),
         &[],
         &[],
         &[],

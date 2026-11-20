@@ -13,7 +13,6 @@ use specta::Type;
 
 pub const MAX_SUBSCRIPTIONS: usize = shared_types::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
 const NATIVE_RECURSION: bool = !cfg!(target_os = "linux");
-const WORKTREE_REGISTRY: &str = "worktrees";
 const GIT_ENTRY: &str = ".git";
 const MAX_REF_CHANGES: usize = 4096;
 const MAX_ERROR_CHARACTERS: usize = 256;
@@ -481,10 +480,11 @@ impl RepositoryWatchService {
                 match result {
                     Ok(event) => {
                         queue_directories(&callback_new_directories, &event, &callback_error);
-                        if remote {
+                        if let Some(common) = &callback_common {
                             match topology_invalidated(
                                 &event,
                                 &watched_paths,
+                                common,
                                 &content_roots,
                                 &expected_creation,
                                 &recovery_ancestor_paths,
@@ -761,6 +761,7 @@ fn validate_request(
 pub fn topology_invalidated(
     event: &notify::Event,
     watched: &HashSet<PathBuf>,
+    git_dir: &std::path::Path,
     content_roots: &[PathBuf],
     expected_creation: &[PathBuf],
     recovery_ancestors: &[PathBuf],
@@ -806,7 +807,8 @@ pub fn topology_invalidated(
         !NATIVE_RECURSION
             || watched.contains(path)
             || recovery_ancestors.contains(path)
-            || is_worktree_admin_path(path, watched)
+            || path.starts_with(git_dir)
+            || is_checkout_link(path, watched)
     };
     if matches!(
         event.kind,
@@ -849,13 +851,9 @@ pub fn topology_invalidated(
     Ok(false)
 }
 
-fn is_worktree_admin_path(path: &std::path::Path, watched: &HashSet<PathBuf>) -> bool {
-    let Some(parent) = path.parent() else { return false };
-    let is_registry_entry = parent.file_name().is_some_and(|name| name == WORKTREE_REGISTRY)
-        && parent.parent().is_some_and(|common| watched.contains(common));
-    let is_checkout_link =
-        path.file_name().is_some_and(|name| name == GIT_ENTRY) && watched.contains(parent);
-    is_registry_entry || is_checkout_link
+fn is_checkout_link(path: &std::path::Path, watched: &HashSet<PathBuf>) -> bool {
+    path.file_name().is_some_and(|name| name == GIT_ENTRY)
+        && path.parent().is_some_and(|parent| watched.contains(parent))
 }
 
 fn event_ref_changes(event: &notify::Event, common: &std::path::Path) -> Option<Vec<String>> {

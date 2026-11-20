@@ -612,7 +612,7 @@ fn collect_seed_tip_views(
             }
             None => selections.push(Some(SeedSelection {
                 hidden: filter
-                    .into_iter()
+                    .iter()
                     .flat_map(|filter| filter.hidden_refs.iter().map(String::as_str))
                     .collect(),
                 solo: filter.and_then(|filter| filter.solo_ref.as_deref()),
@@ -660,17 +660,6 @@ fn collect_seed_tip_views(
         });
     }
     Ok(views)
-}
-
-fn collect_seed_tips(
-    repo: &Repository,
-    filter: Option<&GraphSeedFilter>,
-    reference_limit: usize,
-) -> Result<Vec<SeedTip>, Error> {
-    collect_seed_tip_views(repo, &[filter], reference_limit)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| Error::Validation { reason: VIEW_COUNT_DETAIL.to_string() })
 }
 
 struct SeedSink<'views, 'selection> {

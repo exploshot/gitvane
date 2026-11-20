@@ -24,6 +24,7 @@ const WORKER_STARTED_EVENT: &str = "history_worker_started";
 const FIRST_BATCH_EVENT: &str = "history_first_batch_emitted";
 const FIRST_BATCH_STEPS_EVENT: &str = "history_first_batch_steps";
 const SETUP_STEP_EVENT: &str = "history_setup_step";
+const SNAPSHOT_CAPTURED_EVENT: &str = "history_snapshot_captured";
 const STEP_PREVIOUS: &str = "previous_status";
 const STEP_OVERLAY: &str = "overlay_reuse";
 const STEP_BEGIN_INDEX: &str = "begin_index";
@@ -1775,6 +1776,7 @@ impl HistoryIndexService {
         admission: HistoryAdmission,
         retry_failed: bool,
     ) -> Result<HistoryIndexStatus> {
+        let attempt_started = Instant::now();
         self.validate(&admission)?;
         let path = admission
             .repository_key()
@@ -1791,6 +1793,7 @@ impl HistoryIndexService {
             },
             || admission.checkpoint(),
         )?;
+        trace_history(SNAPSHOT_CAPTURED_EVENT, attempt_started, None);
         self.validate(&admission)?;
         self.start_snapshot(repo, filter, snapshot, admission, retry_failed)
     }

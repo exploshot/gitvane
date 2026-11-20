@@ -107,7 +107,7 @@ type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + 
 type WatchWorker = JoinHandle<Result<(), Error>>;
 type RefChanges = Arc<Mutex<Option<BTreeSet<String>>>>;
 type NewDirectories = Arc<Mutex<Vec<PathBuf>>>;
-type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, Option<RefChanges>, u32);
+type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, Option<RefChanges>, u32, Arc<AtomicBool>);
 
 struct Subscription {
     stop: Arc<AtomicBool>,
@@ -411,7 +411,7 @@ impl RepositoryWatchService {
             Vec::new()
         };
         let coverage = build_recovery_coverage(common, recovery_ancestors, recovery_watch_roots)?;
-        let (stop, worker, ref_changes, watched_directories) = self.spawn_watch_worker(
+        let (stop, worker, ref_changes, watched_directories, exited) = self.spawn_watch_worker(
             repo_path,
             generation,
             subscription,
@@ -419,11 +419,11 @@ impl RepositoryWatchService {
             watched_paths,
             coverage,
         )?;
-        if worker.is_finished() {
-            return Err(invalid("repository watcher stopped before registration"));
-        }
         let started = Subscription { stop, worker: Some(worker), _ref_changes: ref_changes };
         let mut state = lock(&self.state)?;
+        if exited.load(Ordering::Acquire) {
+            return Err(invalid("repository watcher stopped before registration"));
+        }
         validate_request(&state, window, &request)?;
         let previous_id = replaced_subscription(&state, &request.owner)?;
         state.subscriptions.insert(subscription, started);
@@ -579,6 +579,8 @@ impl RepositoryWatchService {
                 watch_tree(&mut watcher, &worker_relevance, path.clone(), &mut walked)?;
         }
         let worker_stop = Arc::clone(&stop);
+        let exited = Arc::new(AtomicBool::new(false));
+        let worker_exited = Arc::clone(&exited);
         let state = Arc::downgrade(&self.state);
         let emit = Arc::clone(&self.emit);
         let event_template = RepositoryWatchEvent {
@@ -613,23 +615,25 @@ impl RepositoryWatchService {
                 );
                 if let Err(error) = &result {
                     eprintln!("repository watcher stopped with an error: {error}");
-                    if let Some(state) = state.upgrade() {
-                        match state.lock() {
-                            Ok(mut state) => {
-                                if let Some(mut failed) = state.subscriptions.remove(&subscription)
+                }
+                if let Some(state) = state.upgrade() {
+                    match state.lock() {
+                        Ok(mut state) => {
+                            worker_exited.store(true, Ordering::Release);
+                            if result.is_err()
+                                && let Some(mut failed) = state.subscriptions.remove(&subscription)
+                            {
+                                drop(failed.worker.take());
+                                if let Some(owner) = state
+                                    .owners
+                                    .values_mut()
+                                    .find(|owner| owner.subscription == Some(subscription))
                                 {
-                                    drop(failed.worker.take());
-                                    if let Some(owner) = state
-                                        .owners
-                                        .values_mut()
-                                        .find(|owner| owner.subscription == Some(subscription))
-                                    {
-                                        owner.subscription = None;
-                                    }
+                                    owner.subscription = None;
                                 }
                             }
-                            Err(_) => eprintln!("repository watcher state lock poisoned"),
                         }
+                        Err(_) => eprintln!("repository watcher state lock poisoned"),
                     }
                 }
                 result
@@ -637,7 +641,7 @@ impl RepositoryWatchService {
             .map_err(|error| {
                 invalid(&format!("cannot start repository watcher worker: {error}"))
             })?;
-        Ok((stop, worker, ref_changes, watched_directories))
+        Ok((stop, worker, ref_changes, watched_directories, exited))
     }
 
     pub fn unsubscribe(&self, window: &str, owner: &str, subscription: u32) -> Result<(), Error> {

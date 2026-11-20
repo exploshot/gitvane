@@ -47,8 +47,9 @@ use crate::element_ids::{
     hunk_unstage_id,
 };
 use crate::instrumentation::{
-    REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
-    REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_REFS_LOADED_EVENT, RepositoryOpenProbe,
+    REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_FRAME_EVENT,
+    REPOSITORY_LOAD_SUBMITTED_EVENT, REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_REFS_LOADED_EVENT,
+    RepositoryOpenProbe,
 };
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
@@ -5146,6 +5147,7 @@ impl Render for RepositoryView {
             .children(self.discard_modal(cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
+            window.on_next_frame(move |_, _| clock.emit(REPOSITORY_FRAME_EVENT));
         }
         view
     }

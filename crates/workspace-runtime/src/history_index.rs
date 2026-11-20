@@ -1699,11 +1699,24 @@ impl HistoryIndexService {
             .repository_key()
             .to_str()
             .ok_or_else(|| invalid("history repository path is not UTF-8"))?;
+        let capture_started = std::time::Instant::now();
         let snapshot = git_engine::capture_commit_history_snapshot(path, filter.as_ref(), || {
             admission.checkpoint()
         })?;
+        tracing::info!(
+            target: "gitvane::jobs",
+            phase = "capture_snapshot",
+            elapsed_ms = capture_started.elapsed().as_secs_f64() * 1000.0
+        );
         self.validate(&admission)?;
-        self.start_snapshot(repo, filter, snapshot, admission, retry_failed)
+        let start_started = std::time::Instant::now();
+        let status = self.start_snapshot(repo, filter, snapshot, admission, retry_failed);
+        tracing::info!(
+            target: "gitvane::jobs",
+            phase = "start_snapshot",
+            elapsed_ms = start_started.elapsed().as_secs_f64() * 1000.0
+        );
+        status
     }
 
     fn start_snapshot(

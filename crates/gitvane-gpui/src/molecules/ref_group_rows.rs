@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Pixels, Point, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{
+    App, ClickEvent, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful,
+    Window, div, px, rgb,
+};
 
 use crate::atoms::{IconName, IconSize, TooltipExt, count_badge, icon_sized, pressable};
 use crate::copy;
@@ -17,6 +20,7 @@ use crate::theme;
 pub fn ref_folder_row(
     folder: &RefFolder,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_context: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let selector = ref_folder_selector(&folder.key);
     let chevron = if folder.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
@@ -32,6 +36,7 @@ pub fn ref_folder_row(
         .pr(px(theme::REF_ROW_PADDING_X_PX))
         .text_size(px(theme::REF_ROW_TEXT_PX))
         .text_color(rgb(muted))
+        .on_mouse_down(MouseButton::Right, on_context)
         .child(icon_sized(chevron, IconSize::Branch, muted))
         .child(icon_sized(IconName::Folder, IconSize::Nav, muted))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(folder.name.clone())))

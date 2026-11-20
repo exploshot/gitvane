@@ -430,7 +430,7 @@ impl RepositoryView {
 
     pub(super) fn report_operation_error(
         &mut self,
-        summary: &'static str,
+        summary: impl Into<SharedString>,
         error: &Error,
         cx: &mut Context<Self>,
     ) {
@@ -439,7 +439,7 @@ impl RepositoryView {
 
     pub(super) fn report_operation_error_with_action(
         &mut self,
-        summary: &'static str,
+        summary: impl Into<SharedString>,
         error: &Error,
         action: Option<ToastAction>,
         cx: &mut Context<Self>,

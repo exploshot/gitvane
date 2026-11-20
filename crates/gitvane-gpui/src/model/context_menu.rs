@@ -224,6 +224,18 @@ pub enum ContextTarget {
         submodules_loading: bool,
         managing_worktrees: bool,
     },
+    Folder {
+        prefix: String,
+        folders: Vec<String>,
+        deletion: Option<FolderDeletion>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct FolderDeletion {
+    pub remote: Option<String>,
+    pub branches: Vec<BranchRef>,
+    pub skipped: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +307,11 @@ pub enum ContextCommand {
     OpenRelease,
     ManageWorktrees,
     RefreshSubmodules,
+    ExpandAllFolders,
+    CollapseAllFolders,
+    CopyFolderPrefix,
+    DeleteFolderBranches,
+    DeleteFolderRemoteBranches,
 }
 
 impl ContextCommand {
@@ -374,6 +391,11 @@ impl ContextCommand {
             Self::OpenRelease => copy::PALETTE_ACTION_RELEASE,
             Self::ManageWorktrees => copy::SECTION_ACTION_WORKTREES,
             Self::RefreshSubmodules => copy::SECTION_ACTION_SUBMODULES,
+            Self::ExpandAllFolders => copy::MENU_EXPAND_ALL_FOLDERS,
+            Self::CollapseAllFolders => copy::MENU_COLLAPSE_ALL_FOLDERS,
+            Self::CopyFolderPrefix => copy::MENU_COPY_FOLDER_PREFIX,
+            Self::DeleteFolderBranches => copy::MENU_DELETE_FOLDER_BRANCHES,
+            Self::DeleteFolderRemoteBranches => copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES,
         }
     }
 
@@ -446,6 +468,11 @@ impl ContextCommand {
             Self::OpenRelease => ids::CONTEXT_SLUG_OPEN_RELEASE,
             Self::ManageWorktrees => ids::CONTEXT_SLUG_MANAGE_WORKTREES,
             Self::RefreshSubmodules => ids::CONTEXT_SLUG_REFRESH_SUBMODULES,
+            Self::ExpandAllFolders => ids::CONTEXT_SLUG_EXPAND_ALL_FOLDERS,
+            Self::CollapseAllFolders => ids::CONTEXT_SLUG_COLLAPSE_ALL_FOLDERS,
+            Self::CopyFolderPrefix => ids::CONTEXT_SLUG_COPY_FOLDER_PREFIX,
+            Self::DeleteFolderBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_BRANCHES,
+            Self::DeleteFolderRemoteBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_REMOTE_BRANCHES,
         }
     }
 
@@ -485,6 +512,8 @@ impl ContextCommand {
             self,
             Self::Delete
                 | Self::DeleteRemote
+                | Self::DeleteFolderBranches
+                | Self::DeleteFolderRemoteBranches
                 | Self::DeleteTag
                 | Self::ResetHard
                 | Self::DropCommit
@@ -495,8 +524,10 @@ impl ContextCommand {
 
     fn warning(self) -> Option<&'static str> {
         match self {
-            Self::Delete => Some(copy::CONFIRM_WARNING_DELETE_BRANCH),
-            Self::DeleteRemote => Some(copy::CONFIRM_WARNING_DELETE_REMOTE_BRANCH),
+            Self::Delete | Self::DeleteFolderBranches => Some(copy::CONFIRM_WARNING_DELETE_BRANCH),
+            Self::DeleteRemote | Self::DeleteFolderRemoteBranches => {
+                Some(copy::CONFIRM_WARNING_DELETE_REMOTE_BRANCH)
+            }
             Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG),
             Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD),
             Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
@@ -558,6 +589,19 @@ pub struct ContextItem {
     pub enabled: bool,
     pub reason: Option<&'static str>,
     pub separated: bool,
+    pub count: Option<usize>,
+}
+
+impl ContextItem {
+    pub fn label(&self) -> String {
+        match (self.command, self.count) {
+            (C::DeleteFolderBranches, Some(count)) => copy::menu_delete_folder_branches(count),
+            (C::DeleteFolderRemoteBranches, Some(count)) => {
+                copy::menu_delete_folder_remote_branches(count)
+            }
+            _ => self.command.label().to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -567,7 +611,9 @@ pub enum ContextEffect {
     OpenFile(usize),
     Rebase { upstream: String, head: String },
     SelectCommit(String),
-    DeleteRemoteBranch(DeleteRemoteBranchRequest),
+    DeleteLocalBranches(Vec<BranchDeleteRequest>),
+    DeleteRemoteBranches(Vec<DeleteRemoteBranchRequest>),
+    SetFolders { keys: Vec<String>, collapsed: bool },
     CompareWithWorkdir(String),
     ApplyPatch,
     StartPullRequest { remote_ref_name: String, expected_oid: String },
@@ -593,7 +639,7 @@ pub enum ContextEffect {
     Management(ManagementAction),
 }
 
-fn remote_delete_request(branch: &BranchRef) -> Option<DeleteRemoteBranchRequest> {
+pub fn remote_delete_request(branch: &BranchRef) -> Option<DeleteRemoteBranchRequest> {
     let remote_name = branch.remote_name.as_deref()?;
     let branch_name = branch.name.strip_prefix(remote_name)?.strip_prefix(REMOTE_NAME_SEPARATOR)?;
     let deletable =
@@ -735,6 +781,11 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
             &[&[&[C::OpenSettings, C::OpenRelease, C::ManageWorktrees, C::RefreshSubmodules]]]
         }
         ContextTarget::Worktree { .. } => &[WORKTREE_GROUPS],
+        ContextTarget::Folder { .. } => &[&[
+            &[C::ExpandAllFolders, C::CollapseAllFolders],
+            &[C::CopyFolderPrefix],
+            &[C::DeleteFolderBranches, C::DeleteFolderRemoteBranches],
+        ]],
     }
 }
 
@@ -761,6 +812,12 @@ fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
         }
         (_, C::EditMessage | C::Revert | C::DropCommit | C::MoveDown | C::ApplyPatch) => {
             target.ref_context().is_some_and(|(_, context)| context.tip.is_none())
+        }
+        (ContextTarget::Folder { deletion, .. }, C::DeleteFolderBranches) => {
+            deletion.as_ref().is_none_or(|deletion| deletion.remote.is_some())
+        }
+        (ContextTarget::Folder { deletion, .. }, C::DeleteFolderRemoteBranches) => {
+            deletion.as_ref().is_none_or(|deletion| deletion.remote.is_none())
         }
         (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
         (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
@@ -801,6 +858,10 @@ fn blocked(
         (ContextTarget::Remote(branch, _), C::DeleteRemote) => {
             needs(remote_delete_request(branch).is_some(), copy::MENU_REASON_REMOTE_DELETE)
         }
+        (
+            ContextTarget::Folder { deletion: Some(deletion), .. },
+            C::DeleteFolderBranches | C::DeleteFolderRemoteBranches,
+        ) => needs(!deletion.branches.is_empty(), copy::MENU_REASON_FOLDER_NOTHING_DELETABLE),
         (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
             needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
         }
@@ -884,6 +945,8 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
                         enabled: reason.is_none(),
                         reason,
                         separated: false,
+                        count: folder_deletion(target, *command)
+                            .map(|deletion| deletion.branches.len()),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -917,6 +980,28 @@ fn stash_effect(plan: ManagementPlan) -> ContextEffect {
         failure: plan.failure,
         checkout: false,
     })
+}
+
+fn folder_deletion(target: &ContextTarget, command: ContextCommand) -> Option<&FolderDeletion> {
+    match (target, command) {
+        (
+            ContextTarget::Folder { deletion: Some(deletion), .. },
+            C::DeleteFolderBranches | C::DeleteFolderRemoteBranches,
+        ) => Some(deletion),
+        _ => None,
+    }
+}
+
+fn branch_delete_request(branch: &BranchRef) -> BranchDeleteRequest {
+    BranchDeleteRequest {
+        branch_name: branch.name.clone(),
+        force: false,
+        expected_tip_oid: Some(branch.target_sha.clone()),
+    }
+}
+
+fn delete_branch(branch: &BranchRef) -> MutationOperation {
+    MutationOperation::DeleteBranch { request: branch_delete_request(branch) }
 }
 
 fn operation_plan(
@@ -1023,16 +1108,26 @@ fn effect_on_mainline(
                 head: head.target_sha.clone(),
             })
         }
-        (ContextTarget::Branch(branch, _), C::Delete) => plan(
-            command,
-            MutationOperation::DeleteBranch {
-                request: BranchDeleteRequest {
-                    branch_name: branch.name.clone(),
-                    force: false,
-                    expected_tip_oid: Some(branch.target_sha.clone()),
-                },
-            },
-        ),
+        (ContextTarget::Branch(branch, _), C::Delete) => plan(command, delete_branch(branch)),
+        (ContextTarget::Folder { deletion: Some(deletion), .. }, C::DeleteFolderBranches) => {
+            Ok(ContextEffect::DeleteLocalBranches(
+                deletion.branches.iter().map(branch_delete_request).collect(),
+            ))
+        }
+        (ContextTarget::Folder { deletion: Some(deletion), .. }, C::DeleteFolderRemoteBranches) => {
+            Ok(ContextEffect::DeleteRemoteBranches(
+                deletion.branches.iter().filter_map(remote_delete_request).collect(),
+            ))
+        }
+        (ContextTarget::Folder { prefix, .. }, C::CopyFolderPrefix) => {
+            Ok(ContextEffect::Copy(prefix.clone()))
+        }
+        (ContextTarget::Folder { folders, .. }, C::ExpandAllFolders | C::CollapseAllFolders) => {
+            Ok(ContextEffect::SetFolders {
+                keys: folders.clone(),
+                collapsed: command == C::CollapseAllFolders,
+            })
+        }
         (ContextTarget::Branch(branch, _), C::SelectCommit) => {
             Ok(ContextEffect::SelectCommit(branch.target_sha.clone()))
         }
@@ -1045,7 +1140,7 @@ fn effect_on_mainline(
             C::RemoveWorktreeWithBranch,
         ) => Ok(ContextEffect::RemoveWorktree { index: linked.index, with_branch: true }),
         (ContextTarget::Remote(branch, _), C::DeleteRemote) => remote_delete_request(branch)
-            .map(ContextEffect::DeleteRemoteBranch)
+            .map(|request| ContextEffect::DeleteRemoteBranches(vec![request]))
             .ok_or(OperationRefusal::ActionUnsupported),
         (ContextTarget::Branch(_, _), C::Push) => Ok(ContextEffect::Run(CommandKind::Push)),
         (ContextTarget::Branch(_, _), C::Pull) => Ok(ContextEffect::Run(CommandKind::Pull)),
@@ -1403,6 +1498,15 @@ fn subject(target: &ContextTarget) -> Option<String> {
         | ContextTarget::Worktree { path, .. } => path.clone(),
         ContextTarget::Issue(target) => target.issue_id.clone(),
         ContextTarget::Header { .. } => return None,
+        ContextTarget::Folder { prefix, deletion, .. } => {
+            let deletion = deletion.as_ref()?;
+            copy::folder_subject(
+                prefix,
+                deletion.branches.len(),
+                deletion.remote.as_deref(),
+                deletion.skipped,
+            )
+        }
     })
 }
 

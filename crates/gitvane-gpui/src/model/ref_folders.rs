@@ -29,6 +29,10 @@ pub fn folder_scope(section: &str, heading: Option<&str>) -> String {
     }
 }
 
+pub fn names_folder(id: &str) -> bool {
+    id.contains(SCOPE_SEPARATOR)
+}
+
 pub fn group_entries(
     kind: RefSectionKind,
     group: &RefGroup,
@@ -92,4 +96,34 @@ fn fold_level(
         row: RefRowView { label: rest.to_owned(), ..row.clone() },
         depth,
     }));
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderSubtree {
+    pub prefix: String,
+    pub folders: Vec<String>,
+    pub rows: Vec<RefRowView>,
+}
+
+pub fn folder_subtree(scope: &str, rows: &[RefRowView], key: &str) -> Option<FolderSubtree> {
+    let entries = fold_rows(scope, rows, &HashSet::new());
+    let start = entries
+        .iter()
+        .position(|entry| matches!(entry, RefEntry::Folder(folder) if folder.key == key))?;
+    let RefEntry::Folder(root) = &entries[start] else { return None };
+    let mut subtree = FolderSubtree {
+        prefix: key.rsplit(SCOPE_SEPARATOR).next()?.to_owned(),
+        folders: Vec::new(),
+        rows: Vec::new(),
+    };
+    for entry in &entries[start..] {
+        match entry {
+            RefEntry::Folder(folder) if folder.depth > root.depth || folder.key == root.key => {
+                subtree.folders.push(folder.key.clone());
+            }
+            RefEntry::Leaf { row, depth } if *depth > root.depth => subtree.rows.push(row.clone()),
+            _ => break,
+        }
+    }
+    Some(subtree)
 }

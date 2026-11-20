@@ -6,6 +6,8 @@ use shared_types::{
     SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
 };
 
+use super::context_menu::{FolderDeletion, remote_delete_request};
+use super::ref_folders::{folder_scope, folder_subtree};
 use crate::copy::{self, BranchLink};
 use crate::jobs::is_superseded;
 use crate::model::times::relative_short;
@@ -351,12 +353,59 @@ impl RepositoryData {
             let tags = self.tags.listed()?;
             return tags.iter().any(|tag| tag == name).then(|| format!("{TAG_REF_PREFIX}{name}"));
         }
+        self.branch_by_row_id(id).map(|branch| branch.target_sha.clone())
+    }
+
+    fn branch_by_row_id(&self, id: &str) -> Option<&BranchRef> {
         let full_name =
             id.strip_prefix(BRANCH_ID_PREFIX).or_else(|| id.strip_prefix(REMOTE_ID_PREFIX))?;
-        self.branches
-            .iter()
-            .find(|branch| branch.full_name == full_name)
-            .map(|branch| branch.target_sha.clone())
+        self.branches.iter().find(|branch| branch.full_name == full_name)
+    }
+
+    pub fn folder_target(&self, sections: &[RefSection], key: &str) -> Option<ContextTarget> {
+        sections.iter().find_map(|section| {
+            section.groups.iter().find_map(|group| {
+                let scope = folder_scope(section.kind.title(), group.heading.as_deref());
+                let subtree = folder_subtree(&scope, &group.rows, key)?;
+                let deletion =
+                    self.folder_deletion(section.kind, group.heading.as_deref(), &subtree.rows);
+                Some(ContextTarget::Folder {
+                    prefix: subtree.prefix,
+                    folders: subtree.folders,
+                    deletion,
+                })
+            })
+        })
+    }
+
+    fn folder_deletion(
+        &self,
+        kind: RefSectionKind,
+        heading: Option<&str>,
+        rows: &[RefRowView],
+    ) -> Option<FolderDeletion> {
+        let (remote, branches, skipped): (Option<String>, Vec<BranchRef>, usize) = match kind {
+            RefSectionKind::Branches => {
+                let deletable = self.deletable_branches();
+                let listed = rows.iter().filter_map(|row| self.branch_by_row_id(&row.id));
+                let branches = listed
+                    .filter(|branch| {
+                        deletable.iter().any(|kept| kept.full_name == branch.full_name)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let skipped = rows.len() - branches.len();
+                (None, branches, skipped)
+            }
+            RefSectionKind::Remotes => {
+                let listed = rows.iter().filter_map(|row| self.branch_by_row_id(&row.id));
+                let branches =
+                    listed.filter(|branch| remote_delete_request(branch).is_some()).cloned();
+                (Some(heading?.to_owned()), branches.collect(), 0)
+            }
+            _ => return None,
+        };
+        Some(FolderDeletion { remote, skipped, branches })
     }
 
     fn linked_worktree(&self, branch: &BranchRef) -> Option<BranchWorktree> {

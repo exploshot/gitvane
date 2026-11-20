@@ -21,6 +21,8 @@ const UNDATED_TIMESTAMP: i64 = 0;
 const OVERSIZED_COMMIT: &str = "history commit exceeds the bounded batch payload";
 const MAX_TIP_REACHABILITY_CHECKS: usize = 4_096;
 const MAX_REF_CAPTURE_ATTEMPTS: usize = 4;
+const FIRST_WINDOW_ROWS: usize = 600;
+const REPLACE_REFS_GLOB: &str = "refs/replace/*";
 
 #[derive(Debug, Clone)]
 pub struct CommitHistorySnapshot {
@@ -457,6 +459,14 @@ where
         .map(|tip| Oid::from_str(tip.target_oid()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| git_err(OPERATION, error))?;
+    let prefix = match cached_nodes {
+        Some(_) => Vec::new(),
+        None => first_window(&repository, &pending, !shallow.is_empty(), &mut checkpoint)?,
+    };
+    if !prefix.is_empty() {
+        checkpoint()?;
+        emit(0, &prefix, &|_| Ok(true))?;
+    }
     let (mut metadata, mut node_cache) = if let Some(cached_nodes) = cached_nodes {
         cached_metadata(&repository, &pending, &shallow, cached_nodes, &mut checkpoint)?
     } else {
@@ -523,17 +533,31 @@ where
         ready(metadata.keys().map(Oid::to_string).collect())?;
     }
     population_ready(population as u64)?;
+    let mut popped = HashSet::with_capacity(prefix.len());
+    for node in &prefix {
+        checkpoint()?;
+        let oid = Oid::from_str(&node.sha).map_err(|error| git_err(OPERATION, error))?;
+        if metadata.get(&oid).ok_or_else(|| invalid(INVALID_ORDER))?.children != 0 {
+            return Err(invalid(INVALID_ORDER));
+        }
+        popped.insert(oid);
+        for parent in &node.parents {
+            let parent = Oid::from_str(parent).map_err(|error| git_err(OPERATION, error))?;
+            let entry = metadata.get_mut(&parent).ok_or_else(|| invalid(INVALID_ORDER))?;
+            entry.children = entry.children.checked_sub(1).ok_or_else(|| invalid(INVALID_ORDER))?;
+        }
+    }
     let mut ready = BinaryHeap::new();
     for (oid, entry) in &metadata {
         checkpoint()?;
         let timestamp = entry.timestamp.ok_or_else(|| invalid(INVALID_ORDER))?;
-        if entry.children == 0 {
+        if entry.children == 0 && !popped.contains(oid) {
             ready.push((timestamp, *oid));
         }
     }
     let mut batch = Vec::with_capacity(batch_size);
     let mut batch_bytes = 0usize;
-    let mut emitted = 0u64;
+    let mut emitted = prefix.len() as u64;
     while let Some((_, oid)) = ready.pop() {
         checkpoint()?;
         let node = match node_cache.remove(&oid) {
@@ -681,6 +705,61 @@ where
         }
     }
     Ok((metadata, nodes))
+}
+
+#[cfg(unix)]
+fn first_window<C>(
+    repository: &Repository,
+    tips: &[Oid],
+    shallow: bool,
+    checkpoint: &mut C,
+) -> Result<Vec<CommitNode>, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    if !crate::history_topology::eligible(repository, shallow)?
+        || repository
+            .references_glob(REPLACE_REFS_GLOB)
+            .map_err(|error| git_err(OPERATION, error))?
+            .next()
+            .is_some()
+    {
+        return Ok(Vec::new());
+    }
+    let Some(program) = crate::history_topology::executable()? else { return Ok(Vec::new()) };
+    let (order, topology) = crate::history_topology::read_prefix(
+        repository,
+        tips,
+        FIRST_WINDOW_ROWS,
+        checkpoint,
+        &program,
+    )?;
+    let mut seen = HashSet::with_capacity(order.len());
+    let mut nodes = Vec::with_capacity(order.len());
+    for oid in order {
+        checkpoint()?;
+        let node = commit_node(repository, oid)?;
+        let entry = topology.get(&oid).ok_or_else(|| invalid(INVALID_ORDER))?;
+        let parents = entry.parents.iter().map(Oid::to_string).collect::<Vec<_>>();
+        if node.parents != parents || entry.parents.iter().any(|parent| seen.contains(parent)) {
+            return Err(invalid(INVALID_ORDER));
+        }
+        seen.insert(oid);
+        nodes.push(node);
+    }
+    Ok(nodes)
+}
+#[cfg(not(unix))]
+fn first_window<C>(
+    _repository: &Repository,
+    _tips: &[Oid],
+    _shallow: bool,
+    _checkpoint: &mut C,
+) -> Result<Vec<CommitNode>, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    Ok(Vec::new())
 }
 
 #[cfg(unix)]

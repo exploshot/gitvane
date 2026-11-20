@@ -210,33 +210,59 @@ fn read_with_program<C>(
 where
     C: FnMut() -> Result<(), Error>,
 {
+    Ok(read_ordered(directory, worktree, tips, None, checkpoint, program)?.1)
+}
+pub(super) fn read_prefix<C>(
+    repo: &Repository,
+    tips: &[Oid],
+    rows: usize,
+    checkpoint: &mut C,
+    program: &Path,
+) -> Result<(Vec<Oid>, HashMap<Oid, Topology>), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    let git_directory = crate::repository::subprocess_git_directory(repo)?;
+    read_ordered(&git_directory, repo.workdir(), tips, Some(rows), checkpoint, program)
+}
+fn read_ordered<C>(
+    directory: &Path,
+    worktree: Option<&Path>,
+    tips: &[Oid],
+    limit: Option<usize>,
+    checkpoint: &mut C,
+    program: &Path,
+) -> Result<(Vec<Oid>, HashMap<Oid, Topology>), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
     let mut metadata = HashMap::new();
     let mut order = Vec::new();
-    stream(
-        program,
-        directory,
-        worktree,
-        &["rev-list", "--timestamp", "--parents", "--stdin"],
-        tips.iter().copied(),
-        checkpoint,
-        |line| {
-            let (id, entry) = parse_topology(line)?;
-            order.push(id);
-            if metadata.insert(id, entry).is_some() {
-                return Err(invalid("duplicate history topology object"));
-            }
-            Ok(())
-        },
-    )?;
-    for tip in tips {
-        if !metadata.contains_key(tip) {
-            return Err(invalid("history topology omitted captured tip"));
-        }
+    let limit = limit.map(|rows| rows.to_string());
+    let mut args = vec!["rev-list", "--timestamp", "--parents"];
+    if let Some(rows) = &limit {
+        args.extend(["--date-order", "-n", rows.as_str()]);
     }
-    for entry in metadata.values() {
-        checkpoint()?;
-        if entry.parents.iter().any(|parent| !metadata.contains_key(parent)) {
-            return Err(invalid("history topology omitted a parent"));
+    args.push("--stdin");
+    stream(program, directory, worktree, &args, tips.iter().copied(), checkpoint, |line| {
+        let (id, entry) = parse_topology(line)?;
+        order.push(id);
+        if metadata.insert(id, entry).is_some() {
+            return Err(invalid("duplicate history topology object"));
+        }
+        Ok(())
+    })?;
+    if limit.is_none() {
+        for tip in tips {
+            if !metadata.contains_key(tip) {
+                return Err(invalid("history topology omitted captured tip"));
+            }
+        }
+        for entry in metadata.values() {
+            checkpoint()?;
+            if entry.parents.iter().any(|parent| !metadata.contains_key(parent)) {
+                return Err(invalid("history topology omitted a parent"));
+            }
         }
     }
     let mut checked = HashSet::new();
@@ -245,7 +271,7 @@ where
         directory,
         worktree,
         &["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
-        order.into_iter(),
+        order.iter().copied(),
         checkpoint,
         |line| {
             let id = parse_size(line)?;
@@ -259,7 +285,7 @@ where
         return Err(invalid("history object validation is incomplete"));
     }
     checkpoint()?;
-    Ok(metadata)
+    Ok((order, metadata))
 }
 
 pub(super) fn parent_fingerprint(parents: &[Oid]) -> Result<Oid, Error> {

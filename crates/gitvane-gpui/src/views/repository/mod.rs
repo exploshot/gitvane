@@ -48,7 +48,7 @@ use crate::element_ids::{
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
-    REPOSITORY_REFS_LOADED_EVENT, RepositoryOpenProbe,
+    REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_REFS_LOADED_EVENT, RepositoryOpenProbe,
 };
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
@@ -875,14 +875,18 @@ impl RepositoryView {
             }
         };
         self.open_probe.page_dispatched();
+        let first_page_clock = self.open_probe.first_page_clock();
         let generation = request.generation;
-        let loading = self.runtime.graph_page(self.path.clone(), request);
+        let loading = self.runtime.graph_page(self.path.clone(), request, first_page_clock);
         self.history_job_id(cx);
         let job = Rc::clone(&self.history_job);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await;
+            if let Some(clock) = first_page_clock {
+                clock.emit(REPOSITORY_PAGE_RESULT_EVENT);
+            }
             match this.upgrade() {
                 Some(view) => {
                     view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));

@@ -11,6 +11,8 @@ pub const REPOSITORY_LOAD_STARTED_EVENT: &str = "repository_load_started";
 pub const REPOSITORY_BRANCH_REFS_READ_EVENT: &str = "repository_branch_refs_read";
 pub const REPOSITORY_SECONDARY_READS_EVENT: &str = "repository_secondary_reads_read";
 pub const REPOSITORY_APPLY_LOAD_EVENT: &str = "repository_apply_load_started";
+pub const REPOSITORY_PAGE_READ_EVENT: &str = "repository_page_read";
+pub const REPOSITORY_PAGE_RESULT_EVENT: &str = "repository_page_result";
 pub const REPOSITORY_FIRST_RENDER_EVENT: &str = "repository_first_render";
 const MILLIS_PER_SECOND: f64 = 1000.0;
 
@@ -26,6 +28,16 @@ impl StartupClock {
 
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
+    }
+
+    pub fn emit_read(&self, operation: &'static str) {
+        tracing::event!(
+            target: STARTUP_TARGET,
+            tracing::Level::INFO,
+            event = REPOSITORY_PAGE_READ_EVENT,
+            operation,
+            elapsed_ms = self.elapsed().as_secs_f64() * MILLIS_PER_SECOND
+        );
     }
 
     pub fn emit(&self, event: &'static str) {
@@ -123,6 +135,10 @@ impl RepositoryOpenProbe {
             first_dispatch_ms = self.first_dispatch_ms,
             last_dispatch_ms = self.last_dispatch_ms
         );
+    }
+
+    pub fn first_page_clock(&self) -> Option<StartupClock> {
+        (!self.emitted && !self.marked.contains(&REPOSITORY_FIRST_PAGE_EVENT)).then_some(self.clock)
     }
 
     pub fn clock(&self) -> StartupClock {

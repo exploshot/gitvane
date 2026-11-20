@@ -2019,10 +2019,25 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.cancel_job(job) })
     }
 
-    pub fn graph_page(&self, path: PathBuf, request: PageRequest) -> RuntimeFuture<GraphPage> {
+    pub fn graph_page(
+        &self,
+        path: PathBuf,
+        request: PageRequest,
+        clock: Option<StartupClock>,
+    ) -> RuntimeFuture<GraphPage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let read = |operation| session.load(path.clone(), operation);
+            let read = |operation: ReadOperation| {
+                let name = operation.command_name();
+                let loading = session.load(path.clone(), operation);
+                async move {
+                    let result = loading.await;
+                    if let Some(clock) = clock {
+                        clock.emit_read(name);
+                    }
+                    result
+                }
+            };
             index_page(
                 &read,
                 request.cursor.as_ref(),

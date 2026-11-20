@@ -804,6 +804,7 @@ impl Fixture {
                 pinned_sha: None,
                 seed_filter: None,
             },
+            None,
         ))
     }
 }
@@ -824,6 +825,7 @@ fn session_graph_page_read_returns_the_fixture_commits() {
                 pinned_sha: None,
                 seed_filter: None,
             },
+            None,
         ))
         .unwrap();
     assert_eq!(page.nodes.len(), commits);
@@ -867,6 +869,7 @@ fn a_first_open_creates_a_missing_data_directory() {
                 pinned_sha: None,
                 seed_filter: None,
             },
+            None,
         ))
         .unwrap();
     assert_eq!(page.nodes.len(), commits);
@@ -974,6 +977,7 @@ fn the_first_page_of_three_branches_fills_the_page_and_carries_head() {
                 pinned_sha: None,
                 seed_filter: None,
             },
+            None,
         ))
         .unwrap();
     assert_eq!(page.nodes.len(), page_size as usize);

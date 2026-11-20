@@ -1122,8 +1122,9 @@ fn subscription_dto_reports_the_actual_watched_population_and_releases_capacity(
         std::fs::create_dir_all(directory.path().join(child)).unwrap();
     }
     let repo_path = directory.path().to_str().unwrap();
-    let expected_directories = git_engine::repository_watch_paths(repo_path).unwrap().len();
-    assert!(expected_directories >= 1, "the fixture must expose at least its worktree root");
+    let minimum_directories = git_engine::repository_watch_paths(repo_path).unwrap().len();
+    assert!(minimum_directories >= 1, "the fixture must expose at least its worktree root");
+    let mut expected_directories = 0;
 
     let service = RepositoryWatchService::new(|_| Ok(()));
     let subscribers = MAX_SUBSCRIPTIONS - 1;
@@ -1133,6 +1134,10 @@ fn subscription_dto_reports_the_actual_watched_population_and_releases_capacity(
         service.reset_owner("main", &owner).unwrap();
         let request = service.begin_subscription("main", &owner).unwrap().unwrap();
         let subscription = service.subscribe("main", request, repo_path, 1).unwrap();
+        assert!(subscription.watched_directories as usize >= minimum_directories);
+        if expected_directories == 0 {
+            expected_directories = subscription.watched_directories as usize;
+        }
         assert_eq!(
             subscription.watched_directories as usize, expected_directories,
             "the DTO must report the actual watched population, not a reserved constant"

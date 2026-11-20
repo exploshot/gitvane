@@ -645,7 +645,10 @@ fn blocked_by_foreign_entry(
     check: &'static str,
     source: std::io::Error,
 ) -> std::io::Error {
-    if source.kind() != std::io::ErrorKind::DirectoryNotEmpty {
+    if !matches!(
+        source.kind(),
+        std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::PermissionDenied
+    ) {
         return cleanup_step(path, check, source);
     }
     match first_foreign_entry(search) {

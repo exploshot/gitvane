@@ -384,7 +384,7 @@ where
     let grouped = grouped.into_iter().collect::<Vec<_>>();
     for batch in grouped.chunks(LINE_DAY_BATCH) {
         checkpoint()?;
-        let write = crate::commit_index::begin_rebuildable_write(db)?;
+        let write = db.begin_write().map_err(failure)?;
         let mut days = write.open_table(DAYS).map_err(failure)?;
         for (day, (additions, deletions, largest)) in batch {
             let mut cached: ActivityCachedDay = decode(
@@ -410,7 +410,7 @@ where
         write.commit().map_err(failure)?;
     }
     checkpoint()?;
-    let write = crate::commit_index::begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
     let mut current: LineMeta = decode(
         lines
@@ -668,7 +668,7 @@ pub fn rebind_repository_activity_snapshot(
     validate_snapshot(previous)?;
     validate_snapshot(snapshot)?;
     let repository_key = key(repository)?;
-    let write = crate::commit_index::begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     {
         let mut counts = write.open_table(META).map_err(failure)?;
         let mut lines = write.open_table(LINE_META).map_err(failure)?;
@@ -765,7 +765,7 @@ pub fn replace_repository_activity_prefix(
         .checked_sub(removed.len() as u64)
         .and_then(|count| count.checked_add(added.len() as u64))
         .ok_or_else(|| failure("activity delta count overflow"))?;
-    let write = crate::commit_index::begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     let mut counts = write.open_table(META).map_err(failure)?;
     let mut lines = write.open_table(LINE_META).map_err(failure)?;
     let mut count: ActivityMeta = decode(
@@ -1199,7 +1199,7 @@ pub fn finish_repository_activity(
             return Err(failure("activity cache rebuild coverage is incomplete"));
         }
     }
-    let write = crate::commit_index::begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     let mut metadata = write.open_table(META).map_err(failure)?;
     let mut current: ActivityMeta = decode(
         metadata

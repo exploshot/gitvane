@@ -325,7 +325,7 @@ pub fn put_commit_index_tips(
 ) -> Result<(), Error> {
     validate_tips(overlay)?;
     let repository_key = key(repo_id)?;
-    let write = begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     {
         let metadata = write.open_table(META).map_err(failure)?;
         let status: CommitIndexStatus = decode(
@@ -1265,7 +1265,7 @@ pub fn rebind_commit_index_snapshot(
 ) -> Result<CommitIndexStatus, Error> {
     validate_snapshot(snapshot)?;
     let repository_key = key(repo_id)?;
-    let write = begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     let status;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;
@@ -1355,7 +1355,7 @@ pub fn replace_commit_index_order(
         return Err(failure("commit index replacement layout length differs"));
     }
     let repository_key = key(repo_id)?;
-    let write = begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     let mut metadata = write.open_table(META).map_err(failure)?;
     let mut status: CommitIndexStatus = decode(
         metadata
@@ -1822,7 +1822,7 @@ pub fn finish_commit_index(
     snapshot: &str,
 ) -> Result<CommitIndexStatus, Error> {
     let key = key(repo_id)?;
-    let write = begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     let status;
     {
         let mut metadata = write.open_table(META).map_err(failure)?;
@@ -2004,7 +2004,7 @@ fn cleanup_commit_index_key(
     key: &[u8; 32],
     snapshot: Option<&str>,
 ) -> Result<bool, Error> {
-    let write = begin_rebuildable_write(db)?;
+    let write = db.begin_write().map_err(failure)?;
     let more;
     {
         let metadata = write.open_table(META).map_err(failure)?;

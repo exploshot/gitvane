@@ -75,11 +75,21 @@ pub struct RepositoryOpenProbe {
     clock: StartupClock,
     emitted: bool,
     marked: Vec<&'static str>,
+    page_dispatches: u32,
+    first_dispatch_ms: f64,
+    last_dispatch_ms: f64,
 }
 
 impl RepositoryOpenProbe {
     pub fn start() -> Self {
-        Self { clock: StartupClock::start(), emitted: false, marked: Vec::new() }
+        Self {
+            clock: StartupClock::start(),
+            emitted: false,
+            marked: Vec::new(),
+            page_dispatches: 0,
+            first_dispatch_ms: 0.0,
+            last_dispatch_ms: 0.0,
+        }
     }
 
     pub fn mark(&mut self, event: &'static str) {
@@ -88,6 +98,31 @@ impl RepositoryOpenProbe {
         }
         self.marked.push(event);
         self.clock.emit(event);
+    }
+
+    pub fn page_dispatched(&mut self) {
+        let elapsed_ms = self.clock.elapsed().as_secs_f64() * MILLIS_PER_SECOND;
+        if self.page_dispatches == 0 {
+            self.first_dispatch_ms = elapsed_ms;
+        }
+        self.last_dispatch_ms = elapsed_ms;
+        self.page_dispatches += 1;
+    }
+
+    pub fn first_page_applied(&mut self) {
+        if self.emitted || self.marked.contains(&REPOSITORY_FIRST_PAGE_EVENT) {
+            return;
+        }
+        self.marked.push(REPOSITORY_FIRST_PAGE_EVENT);
+        tracing::event!(
+            target: STARTUP_TARGET,
+            tracing::Level::INFO,
+            event = REPOSITORY_FIRST_PAGE_EVENT,
+            elapsed_ms = self.clock.elapsed().as_secs_f64() * MILLIS_PER_SECOND,
+            page_dispatches = self.page_dispatches,
+            first_dispatch_ms = self.first_dispatch_ms,
+            last_dispatch_ms = self.last_dispatch_ms
+        );
     }
 
     pub fn clock(&self) -> StartupClock {

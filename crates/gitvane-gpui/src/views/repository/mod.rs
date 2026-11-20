@@ -47,8 +47,8 @@ use crate::element_ids::{
     hunk_unstage_id,
 };
 use crate::instrumentation::{
-    REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_PAGE_EVENT, REPOSITORY_FIRST_RENDER_EVENT,
-    REPOSITORY_LOAD_SUBMITTED_EVENT, REPOSITORY_REFS_LOADED_EVENT, RepositoryOpenProbe,
+    REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
+    REPOSITORY_REFS_LOADED_EVENT, RepositoryOpenProbe,
 };
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
@@ -830,7 +830,7 @@ impl RepositoryView {
             return;
         }
         if std::mem::take(&mut self.open_deferred) {
-            self.open_probe.mark(REPOSITORY_FIRST_PAGE_EVENT);
+            self.open_probe.first_page_applied();
             self.reorder_due = true;
             self.load_deferred_open(cx);
             self.load_listings(cx);
@@ -874,6 +874,7 @@ impl RepositoryView {
                 return;
             }
         };
+        self.open_probe.page_dispatched();
         let generation = request.generation;
         let loading = self.runtime.graph_page(self.path.clone(), request);
         self.history_job_id(cx);

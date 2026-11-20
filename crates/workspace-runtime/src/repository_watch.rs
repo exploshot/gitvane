@@ -483,11 +483,13 @@ impl RepositoryWatchService {
                         if let Some(common) = &callback_common {
                             match topology_invalidated(
                                 &event,
-                                &watched_paths,
-                                common,
-                                &content_roots,
-                                &expected_creation,
-                                &recovery_ancestor_paths,
+                                TopologyScope {
+                                    watched: &watched_paths,
+                                    git_dir: common,
+                                    content_roots: &content_roots,
+                                    expected_creation: &expected_creation,
+                                    recovery_ancestors: &recovery_ancestor_paths,
+                                },
                                 |path| {
                                     relevance.affects_repository(std::slice::from_ref(
                                         &path.to_path_buf(),
@@ -758,16 +760,22 @@ fn validate_request(
     Ok(())
 }
 
+pub struct TopologyScope<'a> {
+    pub watched: &'a HashSet<PathBuf>,
+    pub git_dir: &'a std::path::Path,
+    pub content_roots: &'a [PathBuf],
+    pub expected_creation: &'a [PathBuf],
+    pub recovery_ancestors: &'a [PathBuf],
+}
+
 pub fn topology_invalidated(
     event: &notify::Event,
-    watched: &HashSet<PathBuf>,
-    git_dir: &std::path::Path,
-    content_roots: &[PathBuf],
-    expected_creation: &[PathBuf],
-    recovery_ancestors: &[PathBuf],
+    scope: TopologyScope<'_>,
     is_relevant: impl Fn(&std::path::Path) -> Result<bool, Error>,
     metadata_is_dir: impl Fn(&std::path::Path) -> std::io::Result<bool>,
 ) -> Result<bool, Error> {
+    let TopologyScope { watched, git_dir, content_roots, expected_creation, recovery_ancestors } =
+        scope;
     if event.need_rescan() {
         return Ok(true);
     }

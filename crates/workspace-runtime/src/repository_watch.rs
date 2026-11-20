@@ -567,7 +567,7 @@ impl RepositoryWatchService {
         let worker_relevance = watch_relevance(repo_path, remote)?;
         let mut watched_directories = 0;
         let mut walked = HashSet::new();
-        for path in &paths {
+        for path in paths {
             if NATIVE_RECURSION && paths.iter().any(|root| root != path && path.starts_with(root)) {
                 continue;
             }

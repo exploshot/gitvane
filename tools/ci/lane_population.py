@@ -128,7 +128,7 @@ SERIAL_BUDGET_TESTS = {
         'ssh_transport::stopped_ssh_group_returns_without_hanging',
     ),
     'gitvane-gpui/ref_reveal': (
-        'revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_within_the_budget',
+        'revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_on_the_selected_row',
     ),
     'gitvane-cli/gitvane_cli_integration': (
         'pr_parity::browser_launcher_returns_before_a_long_running_handler_exits',
@@ -368,7 +368,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/footer_parity': 'a212df578f0e6979cebe5b8b7117fc658ce3a9b75783a82f99ea97baf447bb5b',
     'gitvane-gpui/command_palette': '09dfa8ca922a4078f7432da7ccd785852d354349354766de8643db8a50f6f334',
     'gitvane-gpui/surface_exclusivity': '64e9fd0b00b79098e9120878fe12fe76030a86d4ec1e190d28d53ac827248ffa',
-    'gitvane-gpui/ref_reveal': '4af4366a0a97e66002ff373737f0a4d0550b86a52741f0a51380d5d6a051ec12',
+    'gitvane-gpui/ref_reveal': 'e7407733667e31b2102dd3b056719d6b72ea75750c4be43360cd76868950a0cb',
     'gitvane-gpui/worktree_inspection': '0e1b7e492b8bdc557018e6c1a98af54ce94b89405994c663a2ede60914d89488',
     'gitvane-gpui/history_job': '2e9cf2159a00255af9322a8d93118aacb5e60e325d53de2347f193fa64340899',
     'gitvane-gpui/history_load_work': 'a376d6b183247b1c5129f3d3c9f174a4757d7365dbb962f9f9df0dde27ee12a2',

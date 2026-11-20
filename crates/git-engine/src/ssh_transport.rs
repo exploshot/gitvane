@@ -148,8 +148,40 @@ const SSH_IDENTITY_KEY: &str = "identityfile ";
 const MAX_SSH_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_ADVERTISEMENT_BYTES: u64 = 4096;
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
-const SSH_AGENT_COMMAND_PREFIX: &str = "ssh -o IdentityAgent=";
-const SSH_AGENT_COMMAND_SUFFIX: &str = " -o BatchMode=yes";
+const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
+const STDERR_DETAIL_LIMIT: usize = 200;
+const STDERR_REDACTED: &str = "<redacted>";
+const STDERR_BOILERPLATE: [&str; 5] = [
+    "could not read from remote repository",
+    "please make sure you have the correct access rights",
+    "and the repository exists",
+    "the remote end hung up unexpectedly",
+    "failed to push some refs",
+];
+const STDERR_URL_MARKER: &str = "://";
+const STDERR_ACCOUNT_MARKER: char = '@';
+const STDERR_LABEL_MARKER: char = ':';
+const STDERR_HOST_MARKER: char = '.';
+const STDERR_HOME_ALIAS: &str = "~";
+const STDERR_TRIMMED: [char; 5] = ['.', ',', ';', '"', '\''];
+const STDERR_TOKEN_MIN_LEN: usize = 24;
+const STDERR_TOKEN_EXTRA: [char; 4] = ['-', '_', '+', '='];
+const FORMAT_CHARACTER_RANGES: [(u32, u32); 14] = [
+    (0xAD, 0xAD),
+    (0x600, 0x605),
+    (0x61C, 0x61C),
+    (0x6DD, 0x6DD),
+    (0x70F, 0x70F),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+];
 const GIT_SSH_VARIANT: &str = "GIT_SSH_VARIANT";
 const OPENSSH_VARIANT: &str = "ssh";
 const NO_FOLLOW_TAGS_FLAG: &str = "--no-follow-tags";
@@ -187,8 +219,6 @@ const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const UPLOAD_PACK_FLAG: &str = "--upload-pack=";
 const ADVERTISEMENT_SEPARATOR: char = '\t';
 const PATH_SEPARATOR: char = '/';
-const SHELL_QUOTE: char = '\'';
-const SHELL_ESCAPED_QUOTE: &str = "'\\''";
 const STAGING_LOCK_WAIT: Duration = Duration::from_secs(2);
 
 pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
@@ -1069,10 +1099,6 @@ fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
     (up_to(url, PORT_SEPARATOR).split_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
 }
 
-fn shell_quoted(value: &str) -> String {
-    format!("{SHELL_QUOTE}{}{SHELL_QUOTE}", value.replace(SHELL_QUOTE, SHELL_ESCAPED_QUOTE))
-}
-
 fn git(
     repo_path: &str,
     interactive: bool,
@@ -1093,10 +1119,7 @@ fn git(
         command.env(SSH_AGENT_VARIABLE, socket);
         command.env_remove(GIT_SSH);
         command.env(GIT_SSH_VARIANT, OPENSSH_VARIANT);
-        command.env(
-            GIT_SSH_COMMAND,
-            format!("{SSH_AGENT_COMMAND_PREFIX}{}{SSH_AGENT_COMMAND_SUFFIX}", shell_quoted(socket)),
-        );
+        command.env(GIT_SSH_COMMAND, SSH_BATCH_COMMAND);
     }
     Ok(command)
 }
@@ -1188,9 +1211,58 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
         NO_SUCH_REMOTE,
     ];
     let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
-        return transport_failed();
+        return match sanitized_detail(stderr) {
+            Ok(detail) if detail.is_empty() => transport_failed(),
+            Ok(detail) => Error::Git { operation, detail },
+            Err(error) => error,
+        };
     };
     Error::Git { operation, detail: detail.to_owned() }
+}
+
+fn is_invisible(character: char) -> bool {
+    let code = u32::from(character);
+    character.is_control()
+        || FORMAT_CHARACTER_RANGES.iter().any(|(low, high)| (*low..=*high).contains(&code))
+}
+
+fn is_sensitive_word(word: &str) -> bool {
+    let trimmed = word.trim_matches(&STDERR_TRIMMED[..]);
+    let interior_label =
+        trimmed.trim_end_matches(STDERR_LABEL_MARKER).contains(STDERR_LABEL_MARKER);
+    let bare_host = !trimmed.contains(PATH_SEPARATOR) && trimmed.contains(STDERR_HOST_MARKER);
+    let token = trimmed.len() >= STDERR_TOKEN_MIN_LEN
+        && trimmed.chars().all(|c| c.is_alphanumeric() || STDERR_TOKEN_EXTRA.contains(&c));
+    trimmed.contains(STDERR_URL_MARKER)
+        || trimmed.contains(STDERR_ACCOUNT_MARKER)
+        || interior_label
+        || bare_host
+        || token
+}
+
+fn sanitized_detail(stderr: &[u8]) -> Result<String, Error> {
+    let home = current_user_home()?;
+    let home = home.to_string_lossy();
+    let text = String::from_utf8_lossy(stderr);
+    let cause = text
+        .lines()
+        .map(|line| line.chars().filter(|c| !is_invisible(*c)).collect::<String>())
+        .find(|line| {
+            let lower = line.to_ascii_lowercase();
+            line.chars().any(char::is_alphanumeric)
+                && !lower.trim_start().starts_with(REMOTE_STDERR_PREFIX)
+                && !STDERR_BOILERPLATE.iter().any(|boilerplate| lower.contains(boilerplate))
+        })
+        .map(|line| line.replace(&*home, STDERR_HOME_ALIAS));
+    Ok(cause
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .map(|word| if is_sensitive_word(word) { STDERR_REDACTED } else { word })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(STDERR_DETAIL_LIMIT)
+        .collect())
 }
 
 fn classify_network_error(error: Error, url: &str) -> Error {
@@ -1205,7 +1277,7 @@ fn classify_network_error(error: Error, url: &str) -> Error {
                 Some(TransportCause::HostKey)
             }
             REPOSITORY_NOT_FOUND => Some(TransportCause::RepositoryNotFound),
-            _ => Some(TransportCause::Protocol),
+            _ => return error,
         },
         Error::RemoteTransport { reason } if *reason == SSH_TRANSPORT_FAILED => {
             Some(TransportCause::Protocol)

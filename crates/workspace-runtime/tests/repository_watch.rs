@@ -61,7 +61,7 @@ fn native_watcher_emits_scoped_events_and_stops_after_unsubscribe() {
     let request = service.begin_subscription("main", "main").unwrap().unwrap();
     let subscription =
         service.subscribe("main", request, directory.path().to_str().unwrap(), 7).unwrap();
-    assert!(subscription.watched_directories >= 2);
+    assert!(subscription.watched_directories >= 1);
     for index in 0..20 {
         std::fs::write(directory.path().join("changed.txt"), format!("change {index}")).unwrap();
     }
@@ -230,21 +230,15 @@ fn dropping_service_stops_active_worker_and_releases_callback() {
 }
 
 #[test]
-fn watch_plan_skips_ignored_output_but_retains_tracked_ignored_directories() {
+fn watch_plan_lists_every_worktree_and_git_dir_root_but_no_other_directory() {
     let directory = tempfile::tempdir().unwrap();
     git(directory.path(), &["init"]);
-    std::fs::write(directory.path().join(".gitignore"), "target/\nnode_modules/\n").unwrap();
-    for child in ["src/components", "target/build/deep", "node_modules/package", "target/tracked"] {
+    for child in ["src/components", "target/build/deep", "node_modules/package"] {
         std::fs::create_dir_all(directory.path().join(child)).unwrap();
     }
-    std::fs::write(directory.path().join("target/tracked/source.rs"), "tracked\n").unwrap();
-    git(directory.path(), &["add", "-f", "target/tracked/source.rs"]);
+    let root = directory.path().canonicalize().unwrap();
     let paths = git_engine::repository_watch_paths(directory.path().to_str().unwrap()).unwrap();
-    assert!(paths.len() >= 4);
-    assert!(paths.contains(&directory.path().join("src/components")));
-    assert!(paths.contains(&directory.path().join("target/tracked")));
-    assert!(!paths.contains(&directory.path().join("target/build")));
-    assert!(!paths.contains(&directory.path().join("node_modules")));
+    assert_eq!(paths, vec![root.clone(), root.join(".git")]);
 }
 
 #[test]
@@ -1128,8 +1122,9 @@ fn subscription_dto_reports_the_actual_watched_population_and_releases_capacity(
         std::fs::create_dir_all(directory.path().join(child)).unwrap();
     }
     let repo_path = directory.path().to_str().unwrap();
-    let expected_directories = git_engine::repository_watch_paths(repo_path).unwrap().len();
-    assert!(expected_directories >= 4, "the fixture must populate more than the bare gitdir");
+    let minimum_directories = git_engine::repository_watch_paths(repo_path).unwrap().len();
+    assert!(minimum_directories >= 1, "the fixture must expose at least its worktree root");
+    let mut expected_directories = 0;
 
     let service = RepositoryWatchService::new(|_| Ok(()));
     let subscribers = MAX_SUBSCRIPTIONS - 1;
@@ -1139,6 +1134,10 @@ fn subscription_dto_reports_the_actual_watched_population_and_releases_capacity(
         service.reset_owner("main", &owner).unwrap();
         let request = service.begin_subscription("main", &owner).unwrap().unwrap();
         let subscription = service.subscribe("main", request, repo_path, 1).unwrap();
+        assert!(subscription.watched_directories as usize >= minimum_directories);
+        if expected_directories == 0 {
+            expected_directories = subscription.watched_directories as usize;
+        }
         assert_eq!(
             subscription.watched_directories as usize, expected_directories,
             "the DTO must report the actual watched population, not a reserved constant"
@@ -1151,125 +1150,6 @@ fn subscription_dto_reports_the_actual_watched_population_and_releases_capacity(
     let request = service.begin_subscription("main", "tab-final").unwrap().unwrap();
     let subscription = service.subscribe("main", request, repo_path, 2).unwrap();
     assert_eq!(subscription.watched_directories as usize, expected_directories);
-    service.shutdown().unwrap();
-}
-
-const REMOTE_CAPACITY_FIXTURE_DIRECTORIES: usize = 400;
-
-// NGG-302: a fixture large enough that the aggregate native-watch path
-// budget binds before the per-owner subscription count does.
-#[test]
-fn remote_aggregate_watch_capacity_binds_before_the_owner_subscription_limit() {
-    use workspace_runtime::repository_watch::WatchProfile;
-    let directory = tempfile::tempdir().unwrap();
-    git(directory.path(), &["init"]);
-    for index in 0..REMOTE_CAPACITY_FIXTURE_DIRECTORIES {
-        std::fs::create_dir_all(directory.path().join(format!("dir-{index}"))).unwrap();
-    }
-    let repo_path = directory.path().to_str().unwrap();
-    let expected_directories = git_engine::repository_watch_paths(repo_path).unwrap().len();
-    assert!(
-        expected_directories > REMOTE_CAPACITY_FIXTURE_DIRECTORIES,
-        "the fixture must contribute more watched directories than the bare gitdir"
-    );
-
-    let (sender, receiver) = mpsc::channel();
-    let service = RepositoryWatchService::with_profile(WatchProfile::Remote, move |event| {
-        sender.send(event).map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-    });
-
-    let mut admitted = Vec::new();
-    let refusal = loop {
-        assert!(
-            admitted.len() < MAX_SUBSCRIPTIONS,
-            "aggregate watch capacity must bind before the owner subscription limit"
-        );
-        let owner = format!("tab-{}", admitted.len());
-        service.reset_owner("main", &owner).unwrap();
-        let request = service.begin_subscription("main", &owner).unwrap().unwrap();
-        match service.subscribe("main", request, repo_path, 1) {
-            Ok(subscription) => {
-                assert_eq!(
-                    subscription.watched_directories as usize, expected_directories,
-                    "each admitted DTO must report the actual watched population"
-                );
-                admitted.push((owner, subscription));
-            }
-            Err(error) => break error,
-        }
-    };
-    match refusal {
-        Error::Ipc { detail } => assert!(
-            detail.contains("native watcher capacity"),
-            "unexpected refusal detail: {detail}"
-        ),
-        other => panic!("expected a typed capacity refusal, got {other:?}"),
-    }
-    let admitted_population = admitted.len();
-    assert!(admitted_population > 0, "at least one subscription must be admitted");
-    assert!(
-        admitted_population < MAX_SUBSCRIPTIONS,
-        "the aggregate cap must bind strictly below the owner limit"
-    );
-
-    let (first_owner, first_subscription) = admitted.remove(0);
-    let ref_root = git_engine::repository_recovery_ref_watch_root(repo_path).unwrap();
-    std::fs::create_dir_all(&ref_root).unwrap();
-    std::fs::write(ref_root.join("entry.json"), b"{}").unwrap();
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        assert!(
-            !remaining.is_zero(),
-            "no event for the first admitted subscription arrived before the deadline"
-        );
-        let event = receiver.recv_timeout(remaining).unwrap();
-        assert!(
-            event.error.is_none(),
-            "materializing the already-reserved ref root must not force a resync"
-        );
-        if event.subscription == first_subscription.subscription {
-            break;
-        }
-    }
-
-    let directories_after_ref_root = git_engine::repository_watch_paths(repo_path).unwrap().len();
-    assert!(
-        directories_after_ref_root > expected_directories,
-        "materializing the ref root must grow the watched directory population"
-    );
-
-    service.unsubscribe("main", &first_owner, first_subscription.subscription).unwrap();
-
-    assert_eq!(
-        service.owner_count().unwrap(),
-        admitted.len() + 1,
-        "the refused owner's registration must still occupy a slot after removing the first admitted owner"
-    );
-
-    service.reset_owner("main", "tab-replacement").unwrap();
-    let request = service.begin_subscription("main", "tab-replacement").unwrap().unwrap();
-    let replacement = service.subscribe("main", request, repo_path, 2).unwrap();
-    assert_eq!(replacement.watched_directories as usize, directories_after_ref_root);
-    service.unsubscribe("main", "tab-replacement", replacement.subscription).unwrap();
-
-    for (owner, subscription) in &admitted {
-        service.unsubscribe("main", owner, subscription.subscription).unwrap();
-    }
-    assert_eq!(
-        service.owner_count().unwrap(),
-        1,
-        "the refused owner's idle registration must remain until the window is released"
-    );
-    let released = service.release_window("main").unwrap();
-    assert!(released > 0, "releasing the window must clear the refused owner's idle registration");
-    assert_eq!(
-        service.owner_count().unwrap(),
-        0,
-        "release_window must clear the refused owner's slot"
-    );
-    assert_eq!(service.active_subscription_count().unwrap(), 0);
     service.shutdown().unwrap();
 }
 

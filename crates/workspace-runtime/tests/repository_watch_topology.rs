@@ -31,7 +31,7 @@ fn subscribe(
     service.reset_owner("session", "grant").unwrap();
     let request = service.begin_subscription("session", "grant").unwrap().unwrap();
     let subscription = service.subscribe("session", request, path.to_str().unwrap(), 17).unwrap();
-    assert!(subscription.watched_directories >= 4);
+    assert!(subscription.watched_directories >= 1);
     (service, receiver)
 }
 
@@ -100,6 +100,7 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
         std::slice::from_ref(&root),
         &[],
         &[],
+        |_| Ok(true),
         |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
     )
     .expect("removed content root does not require metadata");
@@ -114,6 +115,7 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
         std::slice::from_ref(&root),
         &[],
         &[],
+        |_| Ok(true),
         |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
     )
     .expect("content removal does not require metadata");
@@ -122,11 +124,16 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
     let renamed_root =
         notify::Event::new(notify::EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
             .add_path(root.clone());
-    let rename_invalidated =
-        topology_invalidated(&renamed_root, &HashSet::new(), &[root], &[], &[], |_| {
-            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
-        })
-        .expect("renamed content root does not require metadata");
+    let rename_invalidated = topology_invalidated(
+        &renamed_root,
+        &HashSet::new(),
+        &[root],
+        &[],
+        &[],
+        |_| Ok(true),
+        |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    )
+    .expect("renamed content root does not require metadata");
     assert!(rename_invalidated);
 }
 
@@ -134,17 +141,29 @@ fn remote_removed_git_content_root_requires_resync_but_descendant_churn_does_not
 fn remote_rename_metadata_permission_error_propagates_for_resync() {
     let removed = notify::Event::new(notify::EventKind::Remove(notify::event::RemoveKind::File))
         .add_path(std::path::PathBuf::from("removed-file"));
-    let invalidated = topology_invalidated(&removed, &HashSet::new(), &[], &[], &[], |_| {
-        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
-    })
+    let invalidated = topology_invalidated(
+        &removed,
+        &HashSet::new(),
+        &[],
+        &[],
+        &[],
+        |_| Ok(true),
+        |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    )
     .expect("removed file is absent at inspection time");
     assert!(!invalidated);
 
     let vanished = notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::File))
         .add_path(std::path::PathBuf::from("vanished-lock"));
-    let invalidated = topology_invalidated(&vanished, &HashSet::new(), &[], &[], &[], |_| {
-        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
-    })
+    let invalidated = topology_invalidated(
+        &vanished,
+        &HashSet::new(),
+        &[],
+        &[],
+        &[],
+        |_| Ok(true),
+        |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    )
     .expect("transient created file is absent at inspection time");
     assert!(!invalidated);
 
@@ -153,9 +172,15 @@ fn remote_rename_metadata_permission_error_propagates_for_resync() {
         notify::event::RenameMode::Both,
     )))
     .add_path(path.clone());
-    let error = topology_invalidated(&event, &HashSet::new(), &[], &[], &[], |_| {
-        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-    })
+    let error = topology_invalidated(
+        &event,
+        &HashSet::new(),
+        &[],
+        &[],
+        &[],
+        |_| Ok(true),
+        |_| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+    )
     .expect_err("metadata permission errors must be surfaced");
     assert!(matches!(
         error,

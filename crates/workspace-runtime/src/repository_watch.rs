@@ -620,14 +620,17 @@ impl RepositoryWatchService {
                     match state.lock() {
                         Ok(mut state) => {
                             worker_exited.store(true, Ordering::Release);
-                            if let Some(mut failed) = state.subscriptions.remove(&subscription) {
-                                drop(failed.worker.take());
-                                if let Some(owner) = state
-                                    .owners
-                                    .values_mut()
-                                    .find(|owner| owner.subscription == Some(subscription))
+                            if result.is_err() {
+                                if let Some(mut failed) = state.subscriptions.remove(&subscription)
                                 {
-                                    owner.subscription = None;
+                                    drop(failed.worker.take());
+                                    if let Some(owner) = state
+                                        .owners
+                                        .values_mut()
+                                        .find(|owner| owner.subscription == Some(subscription))
+                                    {
+                                        owner.subscription = None;
+                                    }
                                 }
                             }
                         }

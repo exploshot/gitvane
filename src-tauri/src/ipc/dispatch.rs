@@ -833,7 +833,6 @@ fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
         | GitOperationKind::HeavyRead
         | GitOperationKind::InitialGraph
         | GitOperationKind::BackgroundRead
-        | GitOperationKind::BranchDivergence
         | GitOperationKind::IndexBuild
         | GitOperationKind::DiffFiles => Ok(()),
         GitOperationKind::Mutation

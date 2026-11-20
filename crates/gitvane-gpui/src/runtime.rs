@@ -106,7 +106,7 @@ use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
-use workspace_runtime::jobs::{MutationInterruption, named_job_for_request};
+use workspace_runtime::jobs::{JobLane, MutationInterruption, named_job_for_request};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};

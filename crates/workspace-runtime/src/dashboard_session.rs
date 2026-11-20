@@ -23,7 +23,7 @@ use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
-use crate::jobs::{GitScheduler, JobContext, MutationInterruption};
+use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::{
     MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation,

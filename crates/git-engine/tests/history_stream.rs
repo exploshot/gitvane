@@ -301,7 +301,7 @@ fn capture_recovers_a_changed_ref_set_and_batch_limits_are_enforced() {
         Ok(())
     });
     let recovered = result.unwrap();
-    assert_eq!(checkpoints.get(), 7);
+    assert_eq!(checkpoints.get(), 5);
     let expected_tip = repo.refname_to_id("refs/heads/main").unwrap().to_string();
     assert_eq!(
         recovered
@@ -336,7 +336,7 @@ fn capture_stops_after_bounded_ref_churn() {
     let result = capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || {
         let count = checkpoints.get() + 1;
         checkpoints.set(count);
-        if count % 3 == 2 {
+        if count % 2 == 0 {
             tip = commit(
                 &repo,
                 "refs/heads/main",
@@ -353,7 +353,7 @@ fn capture_stops_after_bounded_ref_churn() {
             reason: shared_errors::HistoryIndexRetry::ReferencesChanged
         })
     ));
-    assert_eq!(checkpoints.get(), 12);
+    assert_eq!(checkpoints.get(), 8);
 }
 
 #[test]

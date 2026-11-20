@@ -8,6 +8,7 @@ use crate::change_token::{COMMON_ENTRIES, WORKTREE_ENTRIES};
 use crate::repository::{git_err, open_repository};
 
 const LOCK_SUFFIX: &str = ".lock";
+const BULK_GIT_STORES: [&str; 5] = ["objects", "logs", "lfs", "modules", "rr-cache"];
 const INDEX_PATH_SEPARATOR: u8 = b'/';
 const OPERATION: &str = "repository_watch_paths";
 
@@ -20,12 +21,7 @@ pub fn repository_watch_paths(repo_path: &str) -> Result<Vec<PathBuf>, Error> {
         }
         roots.insert(Path::new(&worktree.path).canonicalize().map_err(io_error)?);
     }
-    let outermost = roots
-        .iter()
-        .filter(|root| !roots.iter().any(|other| other != *root && root.starts_with(other)))
-        .cloned()
-        .collect();
-    Ok(outermost)
+    Ok(roots.into_iter().collect())
 }
 
 struct WatchedWorktree {
@@ -75,9 +71,15 @@ fn indexes_at_or_under(index: &Index, relative: &Path) -> Result<bool, Error> {
 pub struct RepositoryWatchRelevance {
     git_dirs: Vec<PathBuf>,
     worktrees: Vec<WatchedWorktree>,
+    unknown_metadata_relevant: bool,
 }
 
 impl RepositoryWatchRelevance {
+    pub fn with_unknown_metadata_relevant(mut self) -> Self {
+        self.unknown_metadata_relevant = true;
+        self
+    }
+
     pub fn affects_repository(&self, paths: &[PathBuf]) -> Result<bool, Error> {
         if paths.is_empty() {
             return Ok(true);
@@ -109,12 +111,19 @@ impl RepositoryWatchRelevance {
             }
             (Some(directory), _) => path
                 .strip_prefix(directory)
-                .map(is_git_state_path)
+                .map(|relative| {
+                    is_git_state_path(relative)
+                        || (self.unknown_metadata_relevant && !is_bulk_git_store(relative))
+                })
                 .map_err(|_| invalid("watch event escaped its git directory")),
             (None, Some(worktree)) => worktree.affects_repository(path),
             (None, None) => Ok(true),
         }
     }
+}
+
+fn is_bulk_git_store(relative: &Path) -> bool {
+    BULK_GIT_STORES.iter().any(|store| relative.starts_with(store))
 }
 
 fn is_git_state_path(relative: &Path) -> bool {
@@ -138,7 +147,7 @@ pub fn repository_watch_relevance(repo_path: &str) -> Result<RepositoryWatchRele
         git_dirs.push(repository.path().canonicalize().map_err(io_error)?);
         worktrees.push(WatchedWorktree { root, repository });
     }
-    Ok(RepositoryWatchRelevance { git_dirs, worktrees })
+    Ok(RepositoryWatchRelevance { git_dirs, worktrees, unknown_metadata_relevant: false })
 }
 
 // NGG-302: canonical rebase recovery/sequencer roots for every registered

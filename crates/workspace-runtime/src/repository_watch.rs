@@ -383,10 +383,6 @@ impl RepositoryWatchService {
         generation: u32,
     ) -> Result<RepositoryWatchSubscription, Error> {
         validate_owner_id(window)?;
-        {
-            let state = lock(&self.state)?;
-            validate_request(&state, window, &request)?;
-        }
         let subscription = {
             let mut state = lock(&self.state)?;
             validate_request(&state, window, &request)?;
@@ -422,6 +418,9 @@ impl RepositoryWatchService {
             watched_paths,
             coverage,
         )?;
+        if worker.is_finished() {
+            return Err(invalid("repository watcher stopped before registration"));
+        }
         let started = Subscription { stop, worker: Some(worker), _ref_changes: ref_changes };
         let mut state = lock(&self.state)?;
         validate_request(&state, window, &request)?;
@@ -467,7 +466,7 @@ impl RepositoryWatchService {
         let callback_ref_changes = ref_changes.clone();
         let callback_common =
             if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
-        let relevance = WatchFilter::new(repo_path, remote)?;
+        let relevance = watch_relevance(repo_path, remote)?;
         let new_directories: NewDirectories = Arc::new(Mutex::new(Vec::new()));
         let callback_new_directories = Arc::clone(&new_directories);
         let mut watcher =
@@ -487,7 +486,11 @@ impl RepositoryWatchService {
                                 &content_roots,
                                 &expected_creation,
                                 &recovery_ancestor_paths,
-                                |path| relevance.affects(std::slice::from_ref(&path.to_path_buf())),
+                                |path| {
+                                    relevance.affects_repository(std::slice::from_ref(
+                                        &path.to_path_buf(),
+                                    ))
+                                },
                                 |path| {
                                     std::fs::symlink_metadata(path)
                                         .map(|metadata| metadata.is_dir())
@@ -507,7 +510,7 @@ impl RepositoryWatchService {
                             return;
                         }
                         if !callback_topology.load(Ordering::Acquire) {
-                            match relevance.affects(&event.paths) {
+                            match relevance.affects_repository(&event.paths) {
                                 Ok(true) => {}
                                 Ok(false) => return,
                                 Err(error) => {
@@ -561,7 +564,7 @@ impl RepositoryWatchService {
                 }
             })
             .map_err(watch_error)?;
-        let worker_relevance = WatchFilter::new(repo_path, remote)?;
+        let worker_relevance = watch_relevance(repo_path, remote)?;
         let mut watched_directories = 0;
         for path in paths {
             watched_directories += watch_tree(&mut watcher, &worker_relevance, path.clone())?;
@@ -894,7 +897,7 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
 struct RecoveryWorker {
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
-    relevance: WatchFilter,
+    relevance: git_engine::RepositoryWatchRelevance,
     new_directories: NewDirectories,
     recovery: Option<RecoveryCoverage>,
     ref_changes: Option<RefChanges>,
@@ -911,6 +914,26 @@ fn reconcile_recovery(
     Ok(())
 }
 
+fn terminal_on_error(
+    outcome: Result<(), Error>,
+    describe: bool,
+    emit: &EmitInvalidation,
+    event: &mut RepositoryWatchEvent,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), Error> {
+    let Err(error) = outcome else { return Ok(()) };
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let detail = describe.then(|| error.to_string());
+    match emit_terminal(emit, event, stop, detail) {
+        Ok(()) => Err(error),
+        Err(emit_error) => {
+            Err(invalid(&format!("{error}{ERR_TERMINAL_EMIT_COMBINED_SUFFIX}{emit_error}")))
+        }
+    }
+}
+
 fn reconcile_or_terminal(
     worker: &mut RecoveryWorker,
     topology_changed: &Arc<AtomicBool>,
@@ -921,18 +944,16 @@ fn reconcile_or_terminal(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    if let Err(error) = reconcile_recovery(worker, topology_changed) {
-        if stop.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        return match emit_terminal(emit, event, stop, None) {
-            Ok(()) => Err(error),
-            Err(emit_error) => {
-                Err(invalid(&format!("{error}{ERR_TERMINAL_EMIT_COMBINED_SUFFIX}{emit_error}")))
-            }
-        };
-    }
-    Ok(())
+    terminal_on_error(reconcile_recovery(worker, topology_changed), false, emit, event, stop)
+}
+
+fn register_new_directories(
+    worker: &mut RecoveryWorker,
+    emit: &EmitInvalidation,
+    event: &mut RepositoryWatchEvent,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), Error> {
+    terminal_on_error(watch_new_directories(worker), true, emit, event, stop)
 }
 
 fn emit_terminal(
@@ -1014,7 +1035,7 @@ fn run_events(
         }
         match receiver.recv_timeout(worker.policy.max_window) {
             Ok(()) => {
-                watch_new_directories(&mut worker, &last_error)?;
+                register_new_directories(&mut worker, &emit, &mut event, &stop)?;
                 reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
                 let started = std::time::Instant::now();
                 while let Some(wait) = next_wait_or_flush(
@@ -1026,7 +1047,7 @@ fn run_events(
                         return Ok(());
                     }
                     match receiver.recv_timeout(wait) {
-                        Ok(()) => watch_new_directories(&mut worker, &last_error)?,
+                        Ok(()) => register_new_directories(&mut worker, &emit, &mut event, &stop)?,
                         Err(mpsc::RecvTimeoutError::Timeout) => break,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     }
@@ -1034,7 +1055,7 @@ fn run_events(
                 if stop.load(Ordering::Acquire) {
                     return Ok(());
                 }
-                watch_new_directories(&mut worker, &last_error)?;
+                register_new_directories(&mut worker, &emit, &mut event, &stop)?;
                 // see NGG-302
                 reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
                 if stop.load(Ordering::Acquire) {
@@ -1077,36 +1098,21 @@ fn run_events(
                     return Ok(());
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                register_new_directories(&mut worker, &emit, &mut event, &stop)?;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
     Ok(())
 }
 
-struct WatchFilter {
-    relevance: git_engine::RepositoryWatchRelevance,
-    unfiltered_git_dir: Option<PathBuf>,
-}
-
-impl WatchFilter {
-    fn new(repo_path: &str, remote: bool) -> Result<Self, Error> {
-        let unfiltered_git_dir =
-            if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
-        Ok(Self {
-            relevance: git_engine::repository_watch_relevance(repo_path)?,
-            unfiltered_git_dir,
-        })
-    }
-
-    fn affects(&self, paths: &[PathBuf]) -> Result<bool, Error> {
-        if let Some(git_dir) = &self.unfiltered_git_dir
-            && paths.iter().any(|path| path.starts_with(git_dir))
-        {
-            return Ok(true);
-        }
-        self.relevance.affects_repository(paths)
-    }
+fn watch_relevance(
+    repo_path: &str,
+    remote: bool,
+) -> Result<git_engine::RepositoryWatchRelevance, Error> {
+    let relevance = git_engine::repository_watch_relevance(repo_path)?;
+    Ok(if remote { relevance.with_unknown_metadata_relevant() } else { relevance })
 }
 
 fn queue_directories(
@@ -1136,7 +1142,7 @@ fn skip_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
 
 fn watch_tree(
     watcher: &mut RecommendedWatcher,
-    relevance: &WatchFilter,
+    relevance: &git_engine::RepositoryWatchRelevance,
     start: PathBuf,
 ) -> Result<u32, Error> {
     if NATIVE_RECURSION {
@@ -1146,7 +1152,7 @@ fn watch_tree(
     let mut watched = 0;
     let mut pending = vec![start];
     while let Some(directory) = pending.pop() {
-        if !relevance.affects(std::slice::from_ref(&directory))? {
+        if !relevance.affects_repository(std::slice::from_ref(&directory))? {
             continue;
         }
         match watcher.watch(&directory, RecursiveMode::NonRecursive) {
@@ -1172,21 +1178,13 @@ fn watch_tree(
     Ok(watched)
 }
 
-fn watch_new_directories(
-    worker: &mut RecoveryWorker,
-    last_error: &Mutex<Option<String>>,
-) -> Result<(), Error> {
+fn watch_new_directories(worker: &mut RecoveryWorker) -> Result<(), Error> {
     let queued = std::mem::take(&mut *lock(&worker.new_directories)?);
     for path in queued {
-        let is_directory = skip_vanished(std::fs::symlink_metadata(&path))
-            .map(|metadata| metadata.is_some_and(|metadata| metadata.is_dir()));
-        let outcome = match is_directory {
-            Ok(true) => watch_tree(&mut worker.watcher, &worker.relevance, path),
-            Ok(false) => continue,
-            Err(error) => Err(error),
-        };
-        if let Err(error) = outcome {
-            record_callback_error(last_error, &error.to_string());
+        if skip_vanished(std::fs::symlink_metadata(&path))?
+            .is_some_and(|metadata| metadata.is_dir())
+        {
+            watch_tree(&mut worker.watcher, &worker.relevance, path)?;
         }
     }
     Ok(())

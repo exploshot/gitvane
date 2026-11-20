@@ -60,33 +60,33 @@ impl SidebarKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SidebarRow {
-    Header { section: usize },
-    Heading { section: usize, label: String },
-    Entry { section: usize, entry: RefEntry, indented: bool },
+#[derive(Debug, Clone)]
+pub enum SidebarRow<'a> {
+    Header { index: usize, section: &'a RefSection },
+    Heading { kind: RefSectionKind, label: String },
+    Entry { entry: RefEntry, indented: bool },
 }
 
-pub fn sidebar_rows(
-    sections: &[RefSection],
+pub fn sidebar_rows<'a>(
+    sections: &'a [RefSection],
     states: &SectionStates,
     collapsed_folders: &HashSet<String>,
-) -> Vec<SidebarRow> {
+) -> Vec<SidebarRow<'a>> {
     let mut rows = Vec::new();
-    for (section, entry) in sections.iter().enumerate() {
-        rows.push(SidebarRow::Header { section });
+    for (index, entry) in sections.iter().enumerate() {
+        rows.push(SidebarRow::Header { index, section: entry });
         if !entry.expanded(states) {
             continue;
         }
         for group in &entry.groups {
             if let Some(label) = &group.heading {
-                rows.push(SidebarRow::Heading { section, label: label.clone() });
+                rows.push(SidebarRow::Heading { kind: entry.kind, label: label.clone() });
             }
             let indented = group.heading.is_some();
             rows.extend(
                 group_entries(entry.kind, group, collapsed_folders)
                     .into_iter()
-                    .map(|entry| SidebarRow::Entry { section, entry, indented }),
+                    .map(|entry| SidebarRow::Entry { entry, indented }),
             );
         }
     }
@@ -102,15 +102,12 @@ pub fn sidebar_stops(
         .into_iter()
         .enumerate()
         .filter_map(|(row, item)| match item {
-            SidebarRow::Header { section } => {
-                let entry = sections.get(section)?;
-                Some(SidebarStop {
-                    target: SidebarTarget::Section(entry.kind),
-                    row,
-                    level: 0,
-                    expanded: Some(entry.expanded(states)),
-                })
-            }
+            SidebarRow::Header { section, .. } => Some(SidebarStop {
+                target: SidebarTarget::Section(section.kind),
+                row,
+                level: 0,
+                expanded: Some(section.expanded(states)),
+            }),
             SidebarRow::Heading { .. } => None,
             SidebarRow::Entry { entry: RefEntry::Folder(folder), .. } => Some(SidebarStop {
                 target: SidebarTarget::Folder(folder.key),

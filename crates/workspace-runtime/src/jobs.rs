@@ -2261,9 +2261,6 @@ fn ipc(detail: &str) -> Error {
     Error::Ipc { detail: detail.to_string() }
 }
 
-const SLOW_JOB_EVENT: &str = "slowGitJob";
-const INDEXED_JOB_EVENT: &str = "indexedGitJob";
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SlowJobEvent {
@@ -2285,11 +2282,10 @@ fn report_slow_job(
     serialize: Duration,
 ) {
     let total = record.submitted_at.elapsed();
-    let indexed = record.kind == GitOperationKind::IndexedRead;
-    let slow = record.lane == JobLane::Interactive
-        && matches!(record.kind, GitOperationKind::Read | GitOperationKind::Refresh)
-        && total > INTERACTIVE_READ_BUDGET;
-    if !indexed && !slow {
+    if record.lane != JobLane::Interactive
+        || !matches!(record.kind, GitOperationKind::Read | GitOperationKind::Refresh)
+        || total <= INTERACTIVE_READ_BUDGET
+    {
         return;
     }
     let job = match record.state.lock() {
@@ -2297,7 +2293,7 @@ fn report_slow_job(
         Err(_) => return,
     };
     let event = SlowJobEvent {
-        event: if slow { SLOW_JOB_EVENT } else { INDEXED_JOB_EVENT },
+        event: "slowGitJob",
         job,
         lane: record.lane,
         queued_ms: queued.as_millis(),
@@ -2307,11 +2303,7 @@ fn report_slow_job(
         total_ms: total.as_millis(),
     };
     if let Ok(encoded) = serde_json::to_string(&event) {
-        if slow {
-            tracing::warn!(target: "gitvane::jobs", telemetry = %encoded);
-        } else {
-            tracing::info!(target: "gitvane::jobs", telemetry = %encoded);
-        }
+        tracing::warn!(target: "gitvane::jobs", telemetry = %encoded);
     }
 }
 

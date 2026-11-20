@@ -140,32 +140,24 @@ fn entry_row(
     }
 }
 
-fn sidebar_row(
-    row: &SidebarRow,
-    frame: &SidebarFrame,
-    actions: &SidebarActions,
-) -> Option<AnyElement> {
-    Some(match row {
-        SidebarRow::Header { section } => {
-            let entry = frame.sections.get(*section)?;
-            header(
-                SIDEBAR_SECTION_PREFIX,
-                *section,
-                entry,
-                entry.expanded(frame.section_states),
-                frame,
-                actions,
-            )
-            .into_any_element()
+fn sidebar_row(row: &SidebarRow, frame: &SidebarFrame, actions: &SidebarActions) -> AnyElement {
+    match row {
+        SidebarRow::Header { index, section } => header(
+            SIDEBAR_SECTION_PREFIX,
+            *index,
+            section,
+            section.expanded(frame.section_states),
+            frame,
+            actions,
+        )
+        .into_any_element(),
+        SidebarRow::Heading { kind, label } => {
+            heading_row(*kind, label, frame.can_fetch, actions).into_any_element()
         }
-        SidebarRow::Heading { section, label } => {
-            let kind = frame.sections.get(*section)?.kind;
-            heading_row(kind, label, frame.can_fetch, actions).into_any_element()
-        }
-        SidebarRow::Entry { entry, indented, .. } => {
+        SidebarRow::Entry { entry, indented } => {
             entry_row(entry, *indented, frame, actions).into_any_element()
         }
-    })
+    }
 }
 
 fn focus_marked(element: impl IntoElement, target: SidebarTarget, frame: &SidebarFrame) -> Div {
@@ -250,14 +242,20 @@ fn sticky_header(
     actions: &SidebarActions,
 ) -> Option<Div> {
     let scrolled = f32::from(frame.scroll.offset().y);
-    let tops = rows
+    let headers = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| matches!(row, SidebarRow::Header { .. }))
-        .map(|(position, _)| position as f32 * theme::REF_ROW_HEIGHT_PX + scrolled)
+        .filter_map(|(position, row)| match row {
+            SidebarRow::Header { index, section } => Some((position, *index, *section)),
+            SidebarRow::Heading { .. } | SidebarRow::Entry { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    let tops = headers
+        .iter()
+        .map(|(position, ..)| *position as f32 * theme::REF_ROW_HEIGHT_PX + scrolled)
         .collect::<Vec<f32>>();
     let sticky = sticky_section(&tops, 0.0, theme::SECTION_HEADER_HEIGHT_PX)?;
-    let entry = frame.sections.get(sticky.index)?;
+    let (_, index, entry) = headers.get(sticky.index)?;
     let expanded = entry.expanded(frame.section_states);
     Some(
         div()
@@ -269,14 +267,7 @@ fn sticky_header(
             .bg(rgb(theme::palette().panel_background))
             .border_b_1()
             .border_color(rgb(theme::palette().border))
-            .child(header(
-                SIDEBAR_STICKY_SECTION_PREFIX,
-                sticky.index,
-                entry,
-                expanded,
-                frame,
-                actions,
-            )),
+            .child(header(SIDEBAR_STICKY_SECTION_PREFIX, *index, entry, expanded, frame, actions)),
     )
 }
 
@@ -378,7 +369,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                     rows.get(window)
                         .into_iter()
                         .flatten()
-                        .filter_map(|row| sidebar_row(row, frame, actions))
+                        .map(|row| sidebar_row(row, frame, actions))
                         .collect(),
                 )
                 .pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)),

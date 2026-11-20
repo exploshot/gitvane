@@ -47,9 +47,8 @@ use crate::element_ids::{
     hunk_unstage_id,
 };
 use crate::instrumentation::{
-    REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_FRAME_EVENT,
-    REPOSITORY_LOAD_SUBMITTED_EVENT, REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_REFS_LOADED_EVENT,
-    RepositoryOpenProbe,
+    REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
+    REPOSITORY_PAGE_RESULT_EVENT, REPOSITORY_REFS_LOADED_EVENT, RepositoryOpenProbe,
 };
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
@@ -75,12 +74,12 @@ use crate::model::{
     RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SectionStates, SelectionChecks,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction,
+    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
     WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
-    row_scroll_offset_px, short_oid, sidebar_sections, stash_label, tracker_index,
+    row_scroll_offset_px, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
     unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
     worktree_unavailable_line,
 };
@@ -1613,8 +1612,12 @@ impl RepositoryView {
         }
         if let RepositoryState::Ready(data) = &self.state {
             let sections = sidebar_sections(data, &self.filter);
-            if let Some(index) = sections.iter().position(|section| section.kind == kind) {
-                self.sidebar_scroll.scroll_to_top_of_item(index);
+            let stops = sidebar_stops(&sections, &self.section_states, &self.collapsed_folders);
+            let header = stops.iter().find(|stop| stop.target == SidebarTarget::Section(kind));
+            if let Some(header) = header {
+                let offset = self.sidebar_scroll.offset();
+                let top = -(header.row as f32 * theme::REF_ROW_HEIGHT_PX);
+                self.sidebar_scroll.set_offset(gpui::point(offset.x, px(top)));
             }
         }
         cx.notify();
@@ -5147,7 +5150,6 @@ impl Render for RepositoryView {
             .children(self.discard_modal(cx));
         if let Some(clock) = self.open_probe.first_page_clock() {
             clock.emit_render(render_started.elapsed());
-            window.on_next_frame(move |_, _| clock.emit(REPOSITORY_FRAME_EVENT));
         }
         view
     }

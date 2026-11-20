@@ -1158,10 +1158,10 @@ fn watch_tree(
     let mut watched = 0;
     let mut pending = vec![start];
     while let Some(directory) = pending.pop() {
-        if !walked.insert(directory.clone()) {
+        if !relevance.affects_repository(std::slice::from_ref(&directory))? {
             continue;
         }
-        if !relevance.affects_repository(std::slice::from_ref(&directory))? {
+        if !walked.insert(directory.clone()) {
             continue;
         }
         match watcher.watch(&directory, RecursiveMode::NonRecursive) {

@@ -803,7 +803,8 @@ pub fn topology_invalidated(
         return Ok(false);
     }
     let is_topology_path = |path: &PathBuf| {
-        watched.contains(path)
+        !NATIVE_RECURSION
+            || watched.contains(path)
             || recovery_ancestors.contains(path)
             || is_worktree_admin_path(path, watched)
     };

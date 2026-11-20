@@ -140,7 +140,6 @@ impl Engine {
         Self::open_with(path, limits, target_format, steps, backup)
     }
 
-    #[cfg(feature = "test-support")]
     pub fn open_on_backend(
         backend: impl redb::StorageBackend,
         limits: CommitLimits,

@@ -1,18 +1,19 @@
 use std::{collections::BTreeSet, path::Path};
 
+use redb::backends::InMemoryBackend;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use tempfile::TempDir;
 
 use crate::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, Keyspace, LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER,
     LEDGER_MARKS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+#[cfg(feature = "test-support")]
 use crate::error::store_err;
 use crate::secure_fs::create_private_directory;
 
+#[cfg(feature = "test-support")]
 const TABLE: &str = "job_sequence_high_water";
-const OPEN: &str = "open";
 #[cfg(feature = "test-support")]
 const WRITE: &str = "write";
 const DATABASE_FILE: &str = "sequences.redb";
@@ -41,7 +42,6 @@ pub struct JobSequenceLedger {
     fail_next_write: bool,
     #[cfg(feature = "test-support")]
     fail_next_accept_write: bool,
-    _owned_directory: Option<TempDir>,
 }
 
 fn mark_key(query_key: &str) -> RecordKey {
@@ -76,25 +76,29 @@ fn sequence_for_key(snapshot: &Snapshot, query_key: &str) -> Result<Option<u32>,
 
 impl JobSequenceLedger {
     pub fn new() -> Result<Self, Error> {
-        let owned = tempfile::tempdir().map_err(store_err(OPEN, TABLE))?;
-        let directory = owned.path().to_path_buf();
-        Self::open_in(&directory, Some(owned), false)
-    }
-
-    pub fn open(app_data_dir: &Path) -> Result<Self, Error> {
-        Self::open_in(&app_data_dir.join(LEDGER_DIRECTORY), None, true)
-    }
-
-    fn open_in(directory: &Path, owned: Option<TempDir>, issued_only: bool) -> Result<Self, Error> {
-        create_private_directory(directory)?;
         Ok(Self {
-            engine: Engine::open(&directory.join(DATABASE_FILE), DEFAULT_COMMIT_LIMITS)?,
-            issued_only,
+            engine: Engine::open_on_backend(InMemoryBackend::new(), DEFAULT_COMMIT_LIMITS)?,
+            issued_only: false,
             #[cfg(feature = "test-support")]
             fail_next_write: false,
             #[cfg(feature = "test-support")]
             fail_next_accept_write: false,
-            _owned_directory: owned,
+        })
+    }
+
+    pub fn open(app_data_dir: &Path) -> Result<Self, Error> {
+        Self::open_in(&app_data_dir.join(LEDGER_DIRECTORY))
+    }
+
+    fn open_in(directory: &Path) -> Result<Self, Error> {
+        create_private_directory(directory)?;
+        Ok(Self {
+            engine: Engine::open(&directory.join(DATABASE_FILE), DEFAULT_COMMIT_LIMITS)?,
+            issued_only: true,
+            #[cfg(feature = "test-support")]
+            fail_next_write: false,
+            #[cfg(feature = "test-support")]
+            fail_next_accept_write: false,
         })
     }
 

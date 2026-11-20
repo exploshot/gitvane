@@ -34,6 +34,17 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
+    open_status(read, seed_filter).await.map(|status| status.snapshot)
+}
+
+async fn open_status<R, F>(
+    read: &R,
+    seed_filter: Option<&GraphSeedFilter>,
+) -> Result<HistoryIndexStatus>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     let mut attempts = 0;
     loop {
         let started = read(ReadOperation::CommitIndexStatus {
@@ -47,7 +58,7 @@ where
                 attempts += 1;
                 tokio::time::sleep(INDEX_POLL_INTERVAL).await;
             }
-            outcome => return outcome.map(|status| status.snapshot),
+            outcome => return outcome,
         }
     }
 }
@@ -61,30 +72,44 @@ async fn at_snapshot<R, F, T, S, G>(
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
-    S: Fn(String) -> G,
+    S: Fn(String, Option<HistoryIndexStatus>) -> G,
     G: Future<Output = Result<T>>,
 {
-    let mut snapshot = match known {
-        Some(known) => known.to_owned(),
-        None => open_index(read, seed_filter).await?,
+    let (mut snapshot, mut opened) = match known {
+        Some(known) => (known.to_owned(), None),
+        None => {
+            let status = open_status(read, seed_filter).await?;
+            (status.snapshot.clone(), Some(status))
+        }
     };
     let mut reopens = 0;
     loop {
-        match step(snapshot.clone()).await {
+        match step(snapshot.clone(), opened.take()).await {
             Err(Error::Validation { .. }) if reopens < INDEX_REOPEN_LIMIT => {
                 reopens += 1;
-                snapshot = open_index(read, seed_filter).await?;
+                let status = open_status(read, seed_filter).await?;
+                snapshot = status.snapshot.clone();
+                opened = Some(status);
             }
             outcome => return outcome,
         }
     }
 }
 
-async fn wait_indexed<R, F>(read: &R, snapshot: &str, rows: u64) -> Result<HistoryIndexStatus>
+async fn wait_indexed<R, F>(
+    read: &R,
+    snapshot: &str,
+    rows: u64,
+    opened: Option<HistoryIndexStatus>,
+) -> Result<HistoryIndexStatus>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
+    if let Some(status) = opened.filter(|status| status.is_complete || status.indexed_count >= rows)
+    {
+        return Ok(status);
+    }
     let deadline = tokio::time::Instant::now() + INDEX_SETTLE_DEADLINE;
     loop {
         let progress = read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
@@ -147,7 +172,7 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    at_snapshot(read, known, seed_filter, |snapshot| async move {
+    at_snapshot(read, known, seed_filter, |snapshot, _| async move {
         let revealed = read(ReadOperation::RevealCommit {
             snapshot: snapshot.clone(),
             revision: revision.to_owned(),
@@ -192,7 +217,7 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    at_snapshot(read, None, seed_filter, |snapshot| async move {
+    at_snapshot(read, None, seed_filter, |snapshot, _| async move {
         let mut unreachable = Vec::new();
         for sha in shas {
             if settled_position(read, &snapshot, sha).await?.is_none() {
@@ -215,9 +240,9 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    let fetch = |snapshot: String, start: u64| async move {
+    let fetch = |snapshot: String, start: u64, opened: Option<HistoryIndexStatus>| async move {
         let window_end = start.saturating_add(u64::from(limit));
-        wait_indexed(read, &snapshot, window_end.saturating_add(1)).await?;
+        wait_indexed(read, &snapshot, window_end.saturating_add(1), opened).await?;
         let pinned_sha = pinned_sha.map(str::to_owned);
         read(ReadOperation::CommitRange { snapshot, start, count: limit, pinned_sha })
             .await?
@@ -225,13 +250,16 @@ where
             .and_then(page_from_range)
     };
     match cursor {
-        None => at_snapshot(read, None, seed_filter, |snapshot| fetch(snapshot, 0)).await,
+        None => {
+            at_snapshot(read, None, seed_filter, |snapshot, opened| fetch(snapshot, 0, opened))
+                .await
+        }
         Some(cursor) => {
             let start = cursor.position.parse::<u64>().map_err(|_| Error::GraphCursorRejected {
                 snapshot_id: cursor.snapshot_id.clone(),
                 detail: CURSOR_POSITION_INVALID.to_owned(),
             })?;
-            fetch(cursor.snapshot_id.clone(), start).await.map_err(|error| match error {
+            fetch(cursor.snapshot_id.clone(), start, None).await.map_err(|error| match error {
                 Error::Validation { .. } => {
                     Error::GraphCursorExpired { snapshot_id: cursor.snapshot_id.clone() }
                 }

@@ -1317,7 +1317,7 @@ async fn github_null_mergeability_deserializes_and_schedules_detail_retry() {
     let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(waiting.targets.len(), targets.targets.len());
     assert!(!waiting.targets[0].needs_fact_refresh);
-    assert_eq!(transport.requests.lock().unwrap().len(), 5);
+    assert_eq!(transport.requests.lock().unwrap().len(), 3);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 

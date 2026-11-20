@@ -1528,31 +1528,26 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();
         run_on(&self.handle, async move {
-            let branches = read_retried(
-                &session,
-                &path,
-                ReadOperation::BranchRefs {},
-                ReadResult::into_branches,
-            )
-            .await?;
-            let uncounted = RepositoryData::uncounted_branches(&branches);
-            let tags =
-                read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags).await;
-            let remotes = read_retried(
-                &session,
-                &path,
-                ReadOperation::Remotes {},
-                ReadResult::into_list_remotes,
-            )
-            .await?;
-            let stashes = read_retried(
-                &session,
-                &path,
-                ReadOperation::Stashes {},
-                ReadResult::into_list_stashes,
-            )
-            .await?;
-            let (worktrees, submodules) = tokio::join!(
+            let (branches, tags, remotes, stashes, worktrees, submodules, progress) = tokio::join!(
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::BranchRefs {},
+                    ReadResult::into_branches
+                ),
+                read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags),
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::Remotes {},
+                    ReadResult::into_list_remotes
+                ),
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::Stashes {},
+                    ReadResult::into_list_stashes
+                ),
                 read_listing(
                     &session,
                     &path,
@@ -1565,14 +1560,18 @@ impl RepositoryRuntime {
                     ReadOperation::Submodules {},
                     ReadResult::into_list_submodules
                 ),
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::InProgressOperations {},
+                    ReadResult::into_in_progress_operations
+                ),
             );
-            let progress = read_retried(
-                &session,
-                &path,
-                ReadOperation::InProgressOperations {},
-                ReadResult::into_in_progress_operations,
-            )
-            .await?;
+            let branches = branches?;
+            let remotes = remotes?;
+            let stashes = stashes?;
+            let progress = progress?;
+            let uncounted = RepositoryData::uncounted_branches(&branches);
             Ok(RepositoryData {
                 branches,
                 tags,

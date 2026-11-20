@@ -566,6 +566,7 @@ impl RepositoryView {
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
+        view.restart_history(cx);
         view.load_recoverable(cx);
         let generation = view.loads.current();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -739,6 +740,9 @@ impl RepositoryView {
         };
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.load_subtrees(cx);
+            if !self.graph.in_flight() {
+                self.finish_first_page(cx);
+            }
         }
         if !self.open_deferred {
             self.load_divergence(cx);
@@ -798,6 +802,9 @@ impl RepositoryView {
     }
 
     fn finish_first_page(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
         if std::mem::take(&mut self.open_deferred) {
             self.open_probe.mark(REPOSITORY_FIRST_PAGE_EVENT);
             self.load_deferred_open(cx);
@@ -972,7 +979,7 @@ impl RepositoryView {
             || self.graph.reload_pending()
             || match &self.state {
                 RepositoryState::Ready(previous) => data.moves_graph(previous),
-                _ => true,
+                _ => self.graph.is_empty() && !self.graph.in_flight(),
             }
     }
 

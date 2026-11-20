@@ -140,9 +140,18 @@ async fn repeated_scoped_submissions_join_queued_scheduler_work() {
     assert_ne!(first.query_key, other_operation.query_key);
     assert_ne!(first.query_key, other_repository.query_key);
     let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let (held, started, release) =
-        hold_read(scheduler.clone(), GitOperationKind::Read, REPOSITORY, "scoped-occupant");
-    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let mut occupants = Vec::with_capacity(workspace_runtime::jobs::REPOSITORY_READ_CAPACITY);
+    for index in 0..workspace_runtime::jobs::REPOSITORY_READ_CAPACITY {
+        let (held, started, release) = hold_read(
+            scheduler.clone(),
+            GitOperationKind::Read,
+            REPOSITORY,
+            &format!("scoped-occupant-{index}"),
+        );
+        tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+        occupants.push((held, release));
+    }
+    assert_eq!(occupants.len(), workspace_runtime::jobs::REPOSITORY_READ_CAPACITY);
     let first_id = first.clone();
     let repeated_id = repeated.clone();
     let executions = Arc::new(AtomicUsize::new(0));
@@ -186,8 +195,10 @@ async fn repeated_scoped_submissions_join_queued_scheduler_work() {
             tokio::task::yield_now().await;
         }
     }).await.unwrap();
-    release.send(()).unwrap();
-    held.await.unwrap().unwrap();
+    for (held, release) in occupants {
+        release.send(()).unwrap();
+        held.await.unwrap().unwrap();
+    }
     assert_eq!(queued.await.unwrap().unwrap(), "shared");
     assert_eq!(replacement.await.unwrap().unwrap(), "shared");
     assert_eq!(executions.load(Ordering::SeqCst), 1);

@@ -123,7 +123,7 @@ impl RepositoryWatchRelevance {
 }
 
 fn is_bulk_git_store(relative: &Path) -> bool {
-    BULK_GIT_STORES.iter().any(|store| relative.starts_with(store))
+    BULK_GIT_STORES.iter().any(|store| relative.starts_with(store) && relative != Path::new(store))
 }
 
 fn is_git_state_path(relative: &Path) -> bool {

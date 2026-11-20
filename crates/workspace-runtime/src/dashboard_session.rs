@@ -115,13 +115,30 @@ impl DashboardSession {
         reopener: Arc<dyn RemoteReopener>,
         sessions: RemoteSessionsProvider,
     ) -> Result<Self> {
-        Self::open_with_restorer(
+        Self::open_with_cache(
+            store,
+            profile,
+            reopener,
+            sessions,
+            Arc::new(store::open_in_memory()?),
+        )
+    }
+
+    pub fn open_with_cache(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+        sessions: RemoteSessionsProvider,
+        cache: Arc<store::StoreHandle>,
+    ) -> Result<Self> {
+        Self::build(
             store,
             profile,
             reopener,
             sessions,
             Arc::new(restore_repository_grant_with_store),
             GRANT_RESTORE_TIMEOUT,
+            cache,
         )
     }
 
@@ -133,6 +150,26 @@ impl DashboardSession {
         restorer: GrantRestorer,
         restore_timeout: Duration,
     ) -> Result<Self> {
+        Self::build(
+            store,
+            profile,
+            reopener,
+            sessions,
+            restorer,
+            restore_timeout,
+            Arc::new(store::open_in_memory()?),
+        )
+    }
+
+    fn build(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+        sessions: RemoteSessionsProvider,
+        restorer: GrantRestorer,
+        restore_timeout: Duration,
+        cache: Arc<store::StoreHandle>,
+    ) -> Result<Self> {
         let (restoration, watcher) = watch::channel(GrantRestoration::awaiting_listing());
         let scope = Arc::new(RepositoryScope::default());
         let scheduler = Arc::new(GitScheduler::new(Default::default())?);
@@ -142,7 +179,6 @@ impl DashboardSession {
             Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| Error::Ipc { detail: error.to_string() })?;
-        let cache = Arc::new(store::open_in_memory()?);
         let services = ReadServices {
             graph_cache: Some(Arc::new(GraphCacheService::new(Arc::clone(&cache))?)),
             graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(

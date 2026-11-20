@@ -94,11 +94,12 @@ fn main() {
         Ok(remote) => Arc::new(remote),
         Err(error) => fail(STAGE_REMOTE, error),
     };
-    let session = match DashboardSession::open_with_sessions(
+    let session = match DashboardSession::open_with_cache(
         Arc::clone(&store),
         startup_profile(),
         remote.reopener(),
         remote.sessions_provider(),
+        Arc::clone(&cache),
     ) {
         Ok(session) => Arc::new(session),
         Err(error) => fail(STAGE_SESSION, error),

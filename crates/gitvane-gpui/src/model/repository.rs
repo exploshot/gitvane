@@ -308,7 +308,7 @@ impl RepositoryData {
         self.tags.keep_previous_when_superseded(&previous.tags);
         self.worktrees.keep_previous_when_superseded(&previous.worktrees);
         self.submodules.keep_previous_when_superseded(&previous.submodules);
-        self.subtrees.keep_previous_when_superseded(&previous.subtrees);
+        self.subtrees = previous.subtrees.clone();
     }
 
     pub fn adopt_divergence(&mut self, source: &[BranchRef], source_uncounted: &HashSet<String>) {

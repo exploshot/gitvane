@@ -203,6 +203,7 @@ pub struct RepositoryView {
     open_deferred: bool,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
+    subtree_loads: LoadGate,
     divergence_requested: Vec<[String; 4]>,
     selection_checks: SelectionChecks,
     filter: String,
@@ -404,6 +405,7 @@ impl RepositoryView {
             open_deferred: true,
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
+            subtree_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
@@ -655,12 +657,6 @@ impl RepositoryView {
                         copy::SUBMODULES_LOAD_FAILED,
                         data.submodules.failure(),
                     ),
-                    (
-                        SUBTREES_MESSAGE_GROUP,
-                        MessageKind::RepositorySubtreesFailed,
-                        copy::SUBTREES_LOAD_FAILED,
-                        data.subtrees.failure(),
-                    ),
                 ];
                 let repository = Some(self.repository_label.clone());
                 let has_previous = matches!(self.state, RepositoryState::Ready(_));
@@ -741,10 +737,43 @@ impl RepositoryView {
                 RepositoryState::Failed(detail)
             }
         };
+        if matches!(self.state, RepositoryState::Ready(_)) {
+            self.load_subtrees(cx);
+        }
         if !self.open_deferred {
             self.load_divergence(cx);
         }
         cx.notify();
+    }
+
+    fn load_subtrees(&mut self, cx: &mut Context<Self>) {
+        let generation = self.subtree_loads.begin();
+        let loading = self.runtime.load_subtrees(self.path.clone());
+        self.spawn_tracked(copy::JOB_LOADING_SUBTREES, loading, cx, move |view, outcome, cx| {
+            if !view.subtree_loads.admits(generation) {
+                return;
+            }
+            let listing = Listing::from_read(outcome);
+            if listing.superseded() {
+                return;
+            }
+            let repository = Some(view.repository_label.clone());
+            view.messages.update(cx, |messages, cx| {
+                messages.report_listing(
+                    SUBTREES_MESSAGE_GROUP,
+                    MessageKind::RepositorySubtreesFailed,
+                    repository,
+                    copy::SUBTREES_LOAD_FAILED,
+                    listing.failure(),
+                    cx,
+                )
+            });
+            view.management.set_subtrees(listing.clone());
+            if let RepositoryState::Ready(data) = &mut view.state {
+                data.subtrees = listing;
+            }
+            cx.notify();
+        });
     }
 
     fn load_listing_reads(&mut self, cx: &mut Context<Self>) {

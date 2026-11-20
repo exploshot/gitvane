@@ -48,6 +48,7 @@ use providers::git_config_credentials::GitConfigCredentials;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
+use shared_types::SubtreeListing;
 use shared_types::WorktreeStateRead;
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
@@ -1551,7 +1552,7 @@ impl RepositoryRuntime {
                 ReadResult::into_list_stashes,
             )
             .await?;
-            let (worktrees, submodules, subtrees) = tokio::join!(
+            let (worktrees, submodules) = tokio::join!(
                 read_listing(
                     &session,
                     &path,
@@ -1563,12 +1564,6 @@ impl RepositoryRuntime {
                     &path,
                     ReadOperation::Submodules {},
                     ReadResult::into_list_submodules
-                ),
-                read_listing(
-                    &session,
-                    &path,
-                    ReadOperation::Subtrees {},
-                    ReadResult::into_list_subtrees
                 ),
             );
             let progress = read_retried(
@@ -1585,12 +1580,23 @@ impl RepositoryRuntime {
                 stashes: stashes.entries,
                 worktrees,
                 submodules,
-                subtrees,
+                subtrees: Listing::Listed(SubtreeListing {
+                    entries: Vec::new(),
+                    complete: true,
+                    malformed_count: 0,
+                }),
                 uncounted,
                 merging: progress.merging,
                 rebasing: progress.rebasing,
                 cherry_picking: progress.cherry_picking,
             })
+        })
+    }
+
+    pub fn load_subtrees(&self, path: PathBuf) -> RuntimeFuture<SubtreeListing> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::Subtrees {}).await?.into_list_subtrees()
         })
     }
 

@@ -42,7 +42,6 @@ fn branch_location(branch: &FooterBranch) -> Div {
                 .child(copy::DETACHED_HEAD)
                 .into_any_element(),
         ),
-        FooterHead::Unborn => None,
     };
     div()
         .flex()

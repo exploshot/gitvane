@@ -1,12 +1,9 @@
-use workspace_runtime::dashboard::RepositorySummary;
-
 use crate::model::HeadChip;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FooterHead {
     Branch(String),
     Detached,
-    Unborn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,15 +15,6 @@ pub struct FooterBranch {
 }
 
 impl FooterBranch {
-    pub fn from_summary(summary: &RepositorySummary) -> Self {
-        let head = match (&summary.head, summary.detached) {
-            (Some(name), _) => FooterHead::Branch(name.clone()),
-            (None, true) => FooterHead::Detached,
-            (None, false) => FooterHead::Unborn,
-        };
-        Self { head, ahead: summary.ahead, behind: summary.behind, changes: summary.entries }
-    }
-
     pub fn from_head(chip: Option<HeadChip>, changes: usize) -> Self {
         let head = match &chip {
             Some(chip) => FooterHead::Branch(chip.name.clone()),

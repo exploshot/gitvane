@@ -21,7 +21,6 @@ pub enum OperationRefusal {
     NoCandidate,
     NoChoice,
     SessionUnavailable,
-    MergeSkip,
     NoMergeSession,
     RecoveryUnavailable,
     Unresolved,
@@ -48,7 +47,6 @@ impl OperationRefusal {
             Self::NoCandidate => copy::REFUSAL_NO_CANDIDATE,
             Self::NoChoice => copy::REFUSAL_NO_CHOICE,
             Self::SessionUnavailable => copy::REFUSAL_SESSION_UNAVAILABLE,
-            Self::MergeSkip => copy::REFUSAL_MERGE_SKIP,
             Self::NoMergeSession => copy::REFUSAL_NO_MERGE_SESSION,
             Self::RecoveryUnavailable => copy::REFUSAL_RECOVERY_UNAVAILABLE,
             Self::Unresolved => copy::REFUSAL_UNRESOLVED,
@@ -565,7 +563,6 @@ pub fn finish_plan(
     token: Option<MergeRecoveryToken>,
 ) -> Result<OperationPlan, OperationRefusal> {
     let (operation, job, failure) = match (kind, action) {
-        (OperationKind::Merge, OperationAction::Skip) => return Err(OperationRefusal::MergeSkip),
         (OperationKind::Merge, OperationAction::Continue) => (
             MutationOperation::ContinueMerge {
                 expected: token.ok_or(OperationRefusal::NoMergeSession)?,

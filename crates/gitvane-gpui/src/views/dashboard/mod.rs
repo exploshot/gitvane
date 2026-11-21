@@ -25,9 +25,7 @@ use shared_types::remote_clone::{
 use shared_types::remote_protocol::RemoteCloneJobId;
 use tokio::runtime::Handle;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
-use workspace_runtime::dashboard_actions::{
-    AttentionActionKind, RecentAction, is_current, recent_actions,
-};
+use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction, recent_actions};
 use workspace_runtime::dashboard_filter::{RecentFilter, RecentScope};
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 use workspace_runtime::dashboard_view::ViewFilter;
@@ -45,7 +43,7 @@ use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
 };
 
-use crate::model::{DashboardModel, FooterBranch, RowView, cloned_remote_uri};
+use crate::model::{DashboardModel, RowView, cloned_remote_uri};
 use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{DashboardRuntime, RuntimeFuture};
@@ -179,12 +177,6 @@ impl DashboardView {
 
     pub fn every_recent(&self) -> Vec<RowView> {
         DashboardModel::every_row(&self.snapshot, &Local)
-    }
-
-    pub fn footer_branch(&self) -> Option<FooterBranch> {
-        let current = self.filter.current.as_deref();
-        let row = self.snapshot.rows.iter().find(|row| is_current(row, current))?;
-        row.summary().map(FooterBranch::from_summary)
     }
 
     pub fn footer_unavailable(&self) -> bool {

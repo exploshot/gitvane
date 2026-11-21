@@ -54,6 +54,11 @@ use crate::views::PullRequestPanel;
 
 pub use consent::{ConsentDialog, ConsentOutcome};
 
+pub struct RemoteRecentScan {
+    pub target: Option<ReconnectableRemoteRecent>,
+    pub malformed: Vec<(String, Error)>,
+}
+
 pub struct DashboardView {
     runtime: DashboardRuntime,
     messages: Entity<MessageCentre>,
@@ -150,18 +155,22 @@ impl DashboardView {
         self.pull_requests.as_ref()
     }
 
-    pub fn last_remote_recent(&self) -> Result<Option<ReconnectableRemoteRecent>> {
+    pub fn last_remote_recent(&self) -> RemoteRecentScan {
+        let mut scan = RemoteRecentScan { target: None, malformed: Vec::new() };
         for row in &self.snapshot.rows {
             if !is_remote_endpoint(&row.entry.path) {
                 continue;
             }
-            if let RemoteRecentTarget::Reconnectable(target) =
-                remote_recent_target(&row.entry.path)?
-            {
-                return Ok(Some(target));
+            match remote_recent_target(&row.entry.path) {
+                Ok(RemoteRecentTarget::Reconnectable(target)) => {
+                    scan.target = Some(target);
+                    break;
+                }
+                Ok(RemoteRecentTarget::Session) => {}
+                Err(error) => scan.malformed.push((row.entry.path.clone(), error)),
             }
         }
-        Ok(None)
+        scan
     }
 
     pub fn model(&self) -> &DashboardModel {

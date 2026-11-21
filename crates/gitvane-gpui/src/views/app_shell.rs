@@ -19,7 +19,7 @@ use crate::element_ids::{
 };
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
@@ -961,10 +961,24 @@ impl AppShell {
     fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
         let mut form = SourceForm::new(kind);
         if kind == SourceKind::Remote {
-            match self.dashboard.read(cx).last_remote_recent() {
-                Ok(Some(recent)) => form.preselect(&recent),
-                Ok(None) => {}
-                Err(error) => self.report(copy::REMOTE_RECENT_READ_FAILED, error, cx),
+            let scan = self.dashboard.read(cx).last_remote_recent();
+            if let Some(recent) = &scan.target {
+                form.preselect(recent);
+            }
+            for (path, error) in scan.malformed {
+                let key = MessageKey {
+                    group: path,
+                    kind: MessageKind::RemoteRecentMalformed,
+                    code: None,
+                };
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_keyed(
+                        key,
+                        copy::REMOTE_RECENT_READ_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    )
+                });
             }
         }
         self.source_dialog = Some(form);

@@ -1,11 +1,8 @@
-use std::path::Path;
-
 use shared_errors::{Error, Result};
 use shared_types::{
     CommitMoveDirection, FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason,
     PullRequest, PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry,
-    RepositoryCommandOptions, RepositoryEndpoint, RepositoryUnavailableReason,
-    parse_repository_endpoint,
+    RepositoryCommandOptions, RepositoryUnavailableReason,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -23,7 +20,6 @@ const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
 const SIDEBAR_FETCH_PRUNE: bool = true;
 const SIDEBAR_FETCH_TAGS: bool = true;
-const REASON_PATH_NOT_UTF8: &str = "path is not valid UTF-8";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandKind {
@@ -279,19 +275,6 @@ impl ToolbarMenu {
             }
         }
     }
-}
-
-pub fn remote_host_label(path: &Path) -> Result<Option<String>> {
-    let text = path.to_str().ok_or_else(|| Error::RepositoryUriInvalid {
-        input: path.to_string_lossy().into_owned(),
-        reason: REASON_PATH_NOT_UTF8,
-    })?;
-    Ok(match parse_repository_endpoint(text)? {
-        RepositoryEndpoint::Remote { host, port, path } => {
-            Some(copy::remote_host(&host, port, &path))
-        }
-        RepositoryEndpoint::Local { .. } => None,
-    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

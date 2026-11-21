@@ -4,7 +4,6 @@ use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CommandAction, CommandKind, CommandRefusal, CommandsModel, MenuChoice, PULL_POLICIES,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
-    remote_host_label,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -391,23 +390,6 @@ fn toolbar_menus_list_unique_actions_and_the_network_menu_holds_pull_push_and_op
         })
         .collect();
     assert_eq!(options, CommandKind::ALL);
-}
-
-#[test]
-fn remote_host_label_names_the_host_and_path_only_for_remote_repositories() {
-    let local = std::path::Path::new("/work/repo");
-    assert_eq!(remote_host_label(local).unwrap(), None);
-    let remote = std::path::Path::new("remote://build:2222/srv/repo");
-    let label = remote_host_label(remote).unwrap().expect("remote label");
-    assert!(label.contains("build"));
-    assert!(label.contains("2222"));
-    assert!(label.contains("/srv/repo"));
-}
-
-#[test]
-fn remote_host_label_refuses_an_unsupported_endpoint_scheme() {
-    let malformed = std::path::Path::new("ftp://build/srv/repo");
-    assert!(remote_host_label(malformed).is_err());
 }
 
 #[test]

@@ -15,9 +15,9 @@ use gitvane_core::remote_consent::{
 };
 use gitvane_core::remote_reconnect::ReconnectSupervision;
 use gitvane_core::remote_reopen::{
-    RemoteHostSummary, RemoteSession, SessionClone, SessionRemoteReopener, cancel_session_clone,
-    consent_target_for_recent, launch_session_worker, list_session_worker_profiles,
-    session_worktree_blocked, start_session_clone,
+    RemoteHostSummary, RemoteRepositoryDisplay, RemoteSession, SessionClone, SessionRemoteReopener,
+    cancel_session_clone, consent_target_for_recent, launch_session_worker,
+    list_session_worker_profiles, session_worktree_blocked, start_session_clone,
 };
 use gitvane_core::remote_repository_events::RepositoryEvents;
 use gitvane_core::remote_workers::{
@@ -168,6 +168,10 @@ impl RemoteRuntime {
 
     fn session(&self, endpoint: &str) -> Result<Arc<dyn RemoteSession>> {
         self.reopener.session(endpoint)?.ok_or(Error::RemoteSessionUnavailable)
+    }
+
+    pub fn repository_display(&self, endpoint: &str) -> Result<RemoteRepositoryDisplay> {
+        self.reopener.repository_display(endpoint)
     }
 
     pub fn host_summary(&self, endpoint: &str) -> Result<RemoteHostSummary> {

@@ -118,7 +118,7 @@ fn is_session_endpoint(host: &str, path: &str) -> bool {
         && path.strip_prefix(PATH_SEPARATOR).is_some_and(valid_identifier)
 }
 
-fn derived_label(path: &str) -> Result<String> {
+pub fn derived_label(path: &str) -> Result<String> {
     path.rsplit(PATH_SEPARATOR)
         .find(|segment| !segment.is_empty())
         .map(|segment| segment.trim_end_matches(BARE_REPOSITORY_SUFFIX))

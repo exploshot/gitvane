@@ -112,11 +112,10 @@ impl RepositoryView {
             }),
         };
         let sections: Vec<_> = self.host.section().into_iter().collect();
-        let name = self.path.file_name().map(|name| name.to_string_lossy());
         let sidebar = repository_sidebar(
             div(),
             &SidebarFrame {
-                name: name.as_deref(),
+                name: Some(self.repository_label.as_ref()),
                 path: None,
                 chip: None,
                 sections: &sections,

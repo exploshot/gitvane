@@ -106,6 +106,7 @@ pub const COMMIT_UNREACHABLE: &str = "The commit is not reachable from any ref";
 pub const JOB_REVEALING_COMMIT: &str = "Locating commit in history";
 pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 
+pub const REMOTE_REPOSITORY_UNAVAILABLE: &str = "Remote repository";
 pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory name";
 
 pub fn compare_subject(old: &str, new: &str) -> String {
@@ -190,13 +191,6 @@ pub const REPOSITORY_REFRESH: &str = "Refresh";
 pub const REPOSITORY_SETTINGS: &str = "Settings";
 pub const REMOTE_HOST_LABEL_FAILED: &str = "Could not read the remote repository host";
 pub const DETAIL_SEPARATOR: &str = " \u{b7} ";
-
-pub fn remote_host(host: &str, port: Option<u16>, path: &str) -> String {
-    match port {
-        Some(port) => format!("{host}:{port}{DETAIL_SEPARATOR}{path}"),
-        None => format!("{host}{DETAIL_SEPARATOR}{path}"),
-    }
-}
 
 pub fn commit_count(count: u32) -> String {
     match count {

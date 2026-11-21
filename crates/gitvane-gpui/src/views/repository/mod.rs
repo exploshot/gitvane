@@ -79,7 +79,7 @@ use crate::model::{
     SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction,
     ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
+    WorktreeRowView, commit_prefix, message_notices, reorder_block, repository_display,
     row_scroll_offset_px, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
     unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
     worktree_unavailable_line,
@@ -382,8 +382,9 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         let remote = workers::remote_endpoint(&path).is_some();
-        let remote_host = match remote_host_label(&path) {
-            Ok(label) => label,
+        let remote_host = match repository_display(&path, runtime.remote().map(|remote| &**remote))
+        {
+            Ok(display) => display.location,
             Err(error) => {
                 messages.update(cx, |messages, cx| {
                     messages.push(copy::REMOTE_HOST_LABEL_FAILED, Some(error.to_string()), cx)
@@ -4861,13 +4862,16 @@ impl RepositoryView {
             branch_drop: handlers.branch_drop,
         };
         let chip = HeadChip::of(data, self.working.change_count());
-        let name = self.path.file_name().map(|name| name.to_string_lossy());
         let path = self.path.to_string_lossy();
+        let location = match self.remote_host.as_deref() {
+            Some(location) => location,
+            None => path.as_ref(),
+        };
         let sidebar = repository_sidebar(
             filter,
             &SidebarFrame {
-                name: name.as_deref(),
-                path: Some(path.as_ref()),
+                name: Some(self.repository_label.as_ref()),
+                path: Some(location),
                 chip: chip.as_ref(),
                 sections: &sections,
                 selected: self.selected.as_deref(),

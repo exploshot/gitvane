@@ -6,6 +6,7 @@ use shared_types::{RepositoryStatus, RepositoryUnavailableReason, WorktreeStateR
 
 use super::unavailable_reason;
 use crate::copy;
+use crate::jobs::is_endpoint_unsupported;
 
 const WORKTREE_RETRY_BASE: Duration = Duration::from_secs(2);
 const WORKTREE_RETRY_CAP: Duration = Duration::from_secs(60);
@@ -14,10 +15,14 @@ const WORKTREE_RETRY_CAP: Duration = Duration::from_secs(60);
 pub enum WorktreeFailure {
     Unavailable(RepositoryUnavailableReason),
     Unreadable { detail: String },
+    EndpointUnsupported,
 }
 
 impl WorktreeFailure {
     pub fn classify(error: &Error) -> Self {
+        if is_endpoint_unsupported(error) {
+            return Self::EndpointUnsupported;
+        }
         match unavailable_reason(error) {
             Some(reason) if !matches!(error, Error::Validation { .. }) => Self::Unavailable(reason),
             _ => Self::Unreadable { detail: error.to_string() },
@@ -47,14 +52,15 @@ impl WorktreeFailure {
             Self::Unavailable(
                 RepositoryUnavailableReason::InvalidRepository
                 | RepositoryUnavailableReason::Missing,
-            ) => None,
+            )
+            | Self::EndpointUnsupported => None,
         }
     }
 
     pub fn unavailable_reason(&self) -> Option<RepositoryUnavailableReason> {
         match self {
             Self::Unavailable(reason) => Some(*reason),
-            Self::Unreadable { .. } => None,
+            Self::Unreadable { .. } | Self::EndpointUnsupported => None,
         }
     }
 }

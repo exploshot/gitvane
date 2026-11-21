@@ -17,6 +17,8 @@ pub const UP_TO_DATE: &str = "Up to date";
 pub const REMOTE_CLOSED: &str = "Remote session is closed.";
 pub const REMOTE_SESSION_EXPIRED: &str = "Remote session expired.";
 pub const REMOTE_HOST_UNREACHABLE: &str = "Remote host is unreachable.";
+pub const REMOTE_REPOSITORY_UNSUPPORTED: &str =
+    "This is not available for remote repositories yet.";
 pub const MISSING_PATH: &str =
     "This folder no longer exists. Remove it from recents or choose it again.";
 pub const INVALID_REPOSITORY: &str = "This folder is no longer a Git repository.";

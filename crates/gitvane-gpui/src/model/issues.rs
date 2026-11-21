@@ -233,6 +233,7 @@ pub struct IssueEntry {
 pub enum IssuesBody {
     Loading,
     Withheld,
+    Unavailable,
     ProviderUnavailable,
     NoIssues,
     Filtered(usize),
@@ -337,6 +338,7 @@ pub struct IssuesModel {
     provider_failed: bool,
     provider_cancelled: bool,
     provider_failure_reported: bool,
+    unavailable: bool,
     cursor_repeated: bool,
     continuation_pages: usize,
     cursor: Option<IssueTarget>,
@@ -614,6 +616,10 @@ impl IssuesModel {
         self.provider_loads.admits(generation)
     }
 
+    pub fn mark_unavailable(&mut self) {
+        self.unavailable = true;
+    }
+
     pub fn apply_provider_failed(&mut self, generation: u64, cancelled: bool) -> bool {
         let admitted = self.provider_loads.admits(generation);
         if admitted {
@@ -791,6 +797,9 @@ impl IssuesModel {
     }
 
     pub fn body(&self) -> IssuesBody {
+        if self.unavailable {
+            return IssuesBody::Unavailable;
+        }
         if self.status == LoadStatus::Loading {
             return IssuesBody::Loading;
         }

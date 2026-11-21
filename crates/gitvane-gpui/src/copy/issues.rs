@@ -41,6 +41,7 @@ pub const JOB_STARTING_ISSUE_WORK: &str = "Creating issue branch";
 pub const ISSUES_LOAD_FAILED: &str = "Could not load tracker issues";
 pub const ISSUE_OPEN_FAILED: &str = "Could not open the issue";
 pub const ISSUES_PROVIDER_LOAD_FAILED: &str = "Could not load provider issues";
+pub const ISSUES_UNAVAILABLE: &str = "Issues are unavailable";
 pub const ISSUES_PROVIDER_UNAVAILABLE: &str = "Provider issues are unavailable";
 pub const ISSUES_PROVIDER_UNAVAILABLE_DETAIL: &str =
     "The message centre lists what went wrong. Retry to load them again.";

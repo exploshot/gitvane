@@ -5,7 +5,7 @@ use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
-use crate::jobs::track;
+use crate::jobs::{is_endpoint_unsupported, track};
 use crate::messages::MessageSeverity;
 use crate::model::{
     ManagementTab, PendingChange, RepositoryHead, RepositorySettingsAction,
@@ -128,7 +128,13 @@ impl RepositoryView {
                     Ok(()) => view.report_unreadable_grants(cx),
                     Err(error) => view.report_operation_error(failure, &error, cx),
                 },
-                Err(error) => view.report_operation_error(failure, &error, cx),
+                Err(error) => {
+                    if is_endpoint_unsupported(&error) {
+                        view.settings.mark_unavailable();
+                    } else {
+                        view.report_operation_error(failure, &error, cx)
+                    }
+                }
             }
             cx.notify();
         });

@@ -2,6 +2,9 @@ use std::path::Path;
 
 use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
+use shared_types::endpoint::{
+    is_remote_endpoint, parse_repository_endpoint, repository_endpoint_uri,
+};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
 pub const SCHEMA_VERSION: u32 = 26;
@@ -63,7 +66,32 @@ const REPOSITORY_CONFIGURATION_KEY_OPERATION: &str = "repository_configuration_i
 const DIRECTORY_IDENTITY_REQUIRES_DIRECTORY: &str =
     "store identity must refer to an existing directory";
 
+pub(crate) fn remote_endpoint_key(path: &Path) -> Result<Option<String>, shared_errors::Error> {
+    match path.to_str() {
+        Some(text) if is_remote_endpoint(text) => {
+            repository_endpoint_uri(&parse_repository_endpoint(text)?).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(crate) fn view_state_path(
+    worktree_path: &Path,
+) -> Result<std::path::PathBuf, shared_errors::Error> {
+    match remote_endpoint_key(worktree_path)? {
+        Some(key) => Ok(std::path::PathBuf::from(key)),
+        None => std::fs::canonicalize(worktree_path).map_err(|error| shared_errors::Error::Store {
+            operation: WORKTREE_VIEW_STATE_KEY_OPERATION,
+            table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),
+            detail: format!("{}: {error}", worktree_path.display()),
+        }),
+    }
+}
+
 pub fn worktree_view_state_key(worktree_path: &Path) -> Result<String, shared_errors::Error> {
+    if let Some(key) = remote_endpoint_key(worktree_path)? {
+        return Ok(key);
+    }
     directory_identity(
         worktree_path,
         WORKTREE_VIEW_STATE_KEY_OPERATION,

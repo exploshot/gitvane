@@ -38,9 +38,7 @@ impl<T: 'static> WriteQueue<T> {
         cx.spawn(async move |_: WeakEntity<V>, cx: &mut AsyncApp| {
             loop {
                 if let Err(error) = save(write).await {
-                    messages.update(cx, |messages, cx| {
-                        messages.push(failure, Some(error.to_string()), cx)
-                    });
+                    messages.update(cx, |messages, cx| messages.push_error(failure, &error, cx));
                 }
                 let mut state = queue.borrow_mut();
                 let Some(next) = state.pending.take() else {

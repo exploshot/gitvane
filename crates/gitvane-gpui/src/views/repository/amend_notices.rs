@@ -5,6 +5,7 @@ use super::coupling::COUPLING_MESSAGE_GROUP;
 use crate::copy;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{AmendState, Notice};
+use crate::runtime::is_remote_path;
 
 const AMEND_NOTICE_GROUP: &str = "composer-amend";
 const IDENTITY_NOTICE_GROUP: &str = "composer-identity";
@@ -91,7 +92,7 @@ impl RepositoryView {
     }
 
     pub(super) fn report_identity(&mut self, cx: &mut Context<Self>) {
-        let missing = self.identity.is_none();
+        let missing = self.identity.is_none() && !is_remote_path(&self.path);
         if missing == self.noticed.identity_missing {
             return;
         }

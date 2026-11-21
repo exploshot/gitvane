@@ -92,6 +92,7 @@ pub enum SettingsDestination {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryTarget {
     None,
+    Remote,
     Unresolved,
     Resolved(PathBuf),
 }
@@ -100,7 +101,7 @@ impl RepositoryTarget {
     pub fn common(&self) -> Option<&Path> {
         match self {
             Self::Resolved(common) => Some(common),
-            Self::None | Self::Unresolved => None,
+            Self::None | Self::Remote | Self::Unresolved => None,
         }
     }
 }

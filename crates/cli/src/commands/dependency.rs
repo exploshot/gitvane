@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use clap::Subcommand;
 use gitvane_core::dependency_local::routed_pair;
 use serde::Serialize;
@@ -199,10 +201,10 @@ fn text<T: Serialize>(value: &T) -> Result<String, Error> {
     Ok(views::bounded_report(&rendered, REPORT_FIELD_LIMIT * REPORT_ROW_LIMIT))
 }
 
-fn read_error(failure: Failure) -> Error {
-    match failure {
-        Failure::Local(error) => error,
-        other => Error::Validation { reason: other.message() },
+fn settled(failed: &RefCell<Option<Failure>>, error: Error) -> Failure {
+    match failed.take() {
+        Some(failure) => failure,
+        None => Failure::from(error),
     }
 }
 
@@ -220,11 +222,20 @@ pub async fn run(
     let repository_scope = local.scope();
     repository_scope.validate_repository_admission(&admission)?;
     let (directory, configured) = configured()?;
-    let read = |operation| async { target.read(operation).await.map_err(read_error) };
+    let failed = RefCell::new(None);
+    let read = |operation| async {
+        target.read(operation).await.map_err(|failure| {
+            let error = Error::Validation { reason: failure.message() };
+            failed.replace(Some(failure));
+            error
+        })
+    };
     match command {
         DependencyCommand::Analyze { scope } => {
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
-            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured).await?;
+            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured)
+                .await
+                .map_err(|error| settled(&failed, error))?;
             let result = bounded_report(gitvane_core::dependency_local::report(scope, head)?);
             repository_scope.validate_repository_admission(&admission)?;
             output(ANALYZE_COMMAND, "analyze", &result)
@@ -232,7 +243,9 @@ pub async fn run(
         DependencyCommand::Insight { scope, selector } => {
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
             let selector: DependencyInsightSelector = parse(&selector, INVALID_SELECTOR)?;
-            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured).await?;
+            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured)
+                .await
+                .map_err(|error| settled(&failed, error))?;
             let result =
                 bounded_insight(gitvane_core::dependency_local::select_insight(head, &selector)?)?;
             repository_scope.validate_repository_admission(&admission)?;
@@ -247,7 +260,8 @@ pub async fn run(
                 &directory,
                 &configured,
             )
-            .await?;
+            .await
+            .map_err(|error| settled(&failed, error))?;
             repository_scope.validate_repository_admission(&admission)?;
             let count = result.introduced.len()
                 + result.fixed.len()
@@ -274,7 +288,9 @@ pub async fn run(
                 );
             }
             let state = store::open_peer_sql_store(&directory)?;
-            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured).await?;
+            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured)
+                .await
+                .map_err(|error| settled(&failed, error))?;
             let result = gitvane_core::dependency_local::scan_prepared(
                 scope,
                 head,

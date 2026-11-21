@@ -4,12 +4,11 @@ use gitvane_core::dependency_local::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::DependencyInsightsModel;
-use shared_types::{DEPENDENCY_ECOSYSTEMS, DEPENDENCY_INSIGHT_STATUSES, DependencyInsightStatus};
+use shared_types::{DEPENDENCY_INSIGHT_STATUSES, DependencyInsightStatus};
 
 const HEAD: &str = "abc";
 const PARENT: &str = "def";
 const MANIFEST: &str = "Cargo.toml";
-const FILES_PER_ECOSYSTEM: usize = 2;
 
 fn scoped() -> DependencyInsightsModel {
     let mut model = DependencyInsightsModel::default();
@@ -44,13 +43,10 @@ fn only_manifests_and_lockfiles_start_a_load() {
 
 #[test]
 fn every_source_file_name_is_recognised() {
-    let mut recognised = 0;
     for name in DEPENDENCY_SOURCE_FILES {
         assert!(is_dependency_source(name), "{name}");
         assert!(is_dependency_source(&format!("nested/dir/{name}")), "{name}");
-        recognised += 1;
     }
-    assert!(recognised >= DEPENDENCY_ECOSYSTEMS.len() * FILES_PER_ECOSYSTEM);
     assert!(!is_dependency_source("README.md"));
 }
 

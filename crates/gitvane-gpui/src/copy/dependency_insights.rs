@@ -12,6 +12,7 @@ pub const DEPENDENCY_NO_ADVISORIES: &str = "no advisories";
 pub const JOB_LOADING_DEPENDENCY_DETAIL: &str = "Loading dependency details";
 pub const JOB_SCANNING_DEPENDENCIES: &str = "Scanning dependencies online";
 pub const JOB_SYNCING_ADVISORY_CORPUS: &str = "Syncing advisory corpus";
+pub const JOB_REFRESHING_ADVISORY_CORPUS: &str = "Keeping advisory corpus fresh";
 pub const DEPENDENCY_DETAIL_FAILED: &str = "Dependency details could not be loaded";
 pub const DEPENDENCY_SYNC_FAILED: &str = "Advisory corpus sync failed";
 pub const DEPENDENCY_DETAILS: &str = "Details";

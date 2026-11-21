@@ -290,9 +290,10 @@ where
 {
     let typed = DependencyRevision::try_new(revision.to_owned())?;
     match fetch_dependency_inventory(read, typed, ecosystems.to_vec()).await? {
-        DependencyInventoryOutcome::Ready(inventory) => {
-            dependency_insights::inventory::insights(&inventory)
+        DependencyInventoryOutcome::Ready(inventory) if inventory.truncated => {
+            Err(revision::invalid(INCOMPLETE_TREE))
         }
+        DependencyInventoryOutcome::Ready(inventory) => Ok(inventory.direct),
         DependencyInventoryOutcome::Unavailable { reason } => {
             Err(unavailable(reason, repository, revision))
         }

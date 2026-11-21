@@ -11,7 +11,6 @@ use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, inval
 pub const MAX_WALK_DEPTH: u32 = 32;
 pub const MAX_NODE_PARENTS: usize = 16;
 const MISSING_LOCKFILE: &str = "lockfile graph is absent from the revision documents";
-const MISSING_LOCK_PATH: &str = "inventory node lacks a lockfile";
 
 pub(crate) struct LockNode {
     pub name: String,
@@ -95,48 +94,10 @@ pub fn inventory_with_omission(
         revision_oid: revision_oid.to_owned(),
         ecosystems: ecosystems.to_vec(),
         nodes,
+        direct: rows,
         truncated: truncated || edges_dropped,
     };
     Ok((inventory, truncated))
-}
-
-pub fn insights(inventory: &DependencyInventory) -> Result<Vec<DependencyInsight>> {
-    inventory
-        .nodes
-        .iter()
-        .map(|node| {
-            let lockfile_path = node.lockfile.clone().ok_or_else(|| invalid(MISSING_LOCK_PATH))?;
-            let registry = node.identity.source == PackageSource::Registry;
-            Ok(DependencyInsight {
-                identity: node.identity.clone(),
-                declared: DeclaredConstraint {
-                    raw: node.resolved_version.clone(),
-                    span: None,
-                    kind: ConstraintKind::Exact,
-                },
-                resolved: Some(ResolvedVersion {
-                    version: node.resolved_version.clone(),
-                    span: None,
-                    lockfile_path,
-                }),
-                resolution_state: if registry {
-                    ResolutionState::Resolved
-                } else {
-                    ResolutionState::UnsupportedSource
-                },
-                unsupported_reason: None,
-                failure_reason: None,
-                findings: Vec::new(),
-                releases: ReleaseAvailability::default(),
-                provenance: AdvisoryProvenance::default(),
-                status: if registry {
-                    DependencyInsightStatus::Unknown
-                } else {
-                    DependencyInsightStatus::Unsupported
-                },
-            })
-        })
-        .collect()
 }
 
 pub fn diff_inventories(

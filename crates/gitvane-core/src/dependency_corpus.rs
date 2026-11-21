@@ -207,32 +207,34 @@ pub async fn run_scheduler_with<F, Fut, E, P>(
     }
 }
 
-pub async fn run_corpus_refresh<P>(
+pub async fn run_corpus_refresh<L, LF, P>(
     stop: tokio::sync::watch::Receiver<bool>,
     sync: &AdvisoryCorpusSync,
     directory: PathBuf,
-    settings: DependencyInsightSettings,
+    load_settings: L,
     publish: P,
 ) where
+    L: Fn() -> LF,
+    LF: Future<Output = shared_errors::Result<DependencyInsightSettings>>,
     P: FnMut(shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>>),
 {
-    let request = SyncAdvisoryCorpusRequest {
-        ecosystems: settings.enabled_ecosystems.clone(),
-        budget_bytes: settings.corpus_budget_bytes,
-        force: false,
-    };
-    let online = !settings.offline_only && settings.online_scan_enabled;
-    let cadence = settings.sync_cadence_hours;
     run_scheduler_with(
         stop,
         || {
-            let (directory, request) = (directory.clone(), request.clone());
+            let directory = directory.clone();
+            let settings = load_settings();
             async move {
-                if !online {
+                let settings = settings.await?;
+                if settings.offline_only || !settings.online_scan_enabled {
                     return Ok(None);
                 }
+                let request = SyncAdvisoryCorpusRequest {
+                    ecosystems: settings.enabled_ecosystems.clone(),
+                    budget_bytes: settings.corpus_budget_bytes,
+                    force: false,
+                };
                 let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
-                sync.sync_if_due(directory, request, cadence, &transport).await
+                sync.sync_if_due(directory, request, settings.sync_cadence_hours, &transport).await
             }
         },
         publish,

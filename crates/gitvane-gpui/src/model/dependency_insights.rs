@@ -423,6 +423,7 @@ impl DependencyInsightsModel {
 
     pub fn begin_detail(&mut self, path: &str) -> Option<DependencyDetailLoad> {
         let (head, base) = self.scope.clone()?;
+        self.failure_reported = false;
         self.detail_generation += 1;
         let generation = self.detail_generation;
         self.slots
@@ -490,7 +491,11 @@ impl DependencyInsightsModel {
         } else if let Some(slot) = self.slots.get_mut(path) {
             slot.pending = false;
         }
-        true
+        self.claim_failure()
+    }
+
+    fn claim_failure(&mut self) -> bool {
+        !std::mem::replace(&mut self.failure_reported, true)
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
@@ -525,7 +530,7 @@ impl DependencyInsightsModel {
         }
         self.summary = None;
         self.loading = false;
-        true
+        self.claim_failure()
     }
 
     pub fn is_loading(&self) -> bool {

@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
-use gpui::{App, ClickEvent, Context, Deferred, Div, IntoElement, Pixels, Point, Stateful, Window};
+use gpui::{
+    App, AsyncApp, ClickEvent, Context, Deferred, Div, IntoElement, Pixels, Point, Stateful,
+    WeakEntity, Window,
+};
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 
@@ -53,6 +56,7 @@ impl RepositoryView {
     }
 
     pub(super) fn load_dependencies(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        self.start_dependency_refresh(cx);
         let changed = self.slot_diff(slot).new_paths();
         let Some(load) = self.dependencies_mut(slot).begin(&changed) else {
             return;
@@ -234,6 +238,49 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    fn start_dependency_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.dependency_refresh.is_some() {
+            return;
+        }
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let (publish, mut results) = tokio::sync::mpsc::unbounded_channel();
+        let running = self
+            .runtime
+            .dependency_corpus_refresh(stopped, move |result| drop(publish.send(result)));
+        self.dependency_refresh = Some(stop);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(result) = results.recv().await {
+                let Some(view) = this.upgrade() else {
+                    return;
+                };
+                view.update(cx, |view, cx| view.apply_corpus_refresh(result, cx));
+            }
+        })
+        .detach();
+        self.spawn_tracked(
+            copy::JOB_REFRESHING_ADVISORY_CORPUS,
+            running,
+            cx,
+            move |view, outcome, cx| {
+                if let Err(error) = outcome {
+                    view.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
+                }
+            },
+        );
+    }
+
+    fn apply_corpus_refresh(
+        &mut self,
+        result: Result<Option<AdvisoryCorpusSyncOutcome>>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(Some(synced)) => self.apply_corpus_sync(Ok(synced), cx),
+            Ok(None) => {}
+            Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
+        }
     }
 
     fn sync_dependency_corpus(&mut self, cx: &mut Context<Self>) {

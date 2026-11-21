@@ -13,7 +13,7 @@ use crate::instrumentation::{
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
-use gitvane_core::dependency_corpus::AdvisoryCorpusSync;
+use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, configured_settings, detail_from, diff_scope,
     diff_summary, online_selectors, require_online, routed_pair, scan_prepared,
@@ -2727,6 +2727,25 @@ impl RepositoryRuntime {
                 detail_from(&request.manifest, &settings, &source.directory, &base, &head)
             })
             .await
+        })
+    }
+
+    pub fn dependency_corpus_refresh(
+        &self,
+        stop: tokio::sync::watch::Receiver<bool>,
+        publish: impl FnMut(Result<Option<AdvisoryCorpusSyncOutcome>>) + Send + 'static,
+    ) -> RuntimeFuture<()> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let sync = AdvisoryCorpusSync::new()?;
+            let load_settings = || {
+                let store = Arc::clone(&source.store);
+                run_blocking(DEPENDENCY_SYNC_OPERATION, move || configured_settings(&store))
+            };
+            run_corpus_refresh(stop, &sync, source.directory.clone(), load_settings, publish).await;
+            Ok(())
         })
     }
 

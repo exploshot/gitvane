@@ -582,6 +582,7 @@ define_error_codes! {
     Error::PullRequestStart { .. } => "pull_request_start", Refused,
     Error::ReviewOrderRules { .. } => "review_order_rules", Refused,
     Error::DependencyInsights { .. } => "dependency_insights", Refused,
+    Error::DependencyUnavailable { .. } => "dependency_unavailable", Unavailable,
     Error::Stack { .. } => "stack", Refused,
     Error::StructuralIdentity { .. } => "structural_identity", InvalidInput,
     Error::StackCheckoutRefreshFailed { .. } => "stack_checkout_refresh_failed", Internal,

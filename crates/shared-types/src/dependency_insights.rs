@@ -18,6 +18,12 @@ pub const MIN_ADVISORY_SYNC_CADENCE_HOURS: u32 = 1;
 pub const MAX_ADVISORY_SYNC_CADENCE_HOURS: u32 = 720;
 pub const MAX_DEPENDENCY_INSIGHTS: usize = 20_000;
 pub const MAX_DEPENDENCY_SELECTION_ID_BYTES: usize = 128;
+pub const MAX_DEPENDENCY_DEPTH: u32 = 64;
+pub const MAX_DEPENDENCY_PARENTS: usize = 256;
+pub const MAX_DEPENDENCY_REVISION_BYTES: usize = 256;
+const GIT_OID_HEX_LENGTHS: [usize; 2] = [40, 64];
+const FORBIDDEN_REVISION_CHARACTERS: [char; 8] = [' ', '~', '^', ':', '?', '*', '[', '\\'];
+const INVALID_REVISION: &str = "invalid dependency revision";
 const INVALID_SELECTION: &str = "invalid dependency selection identity or generation";
 const INVALID_SELECTOR: &str = "invalid dependency lookup selector";
 pub const MAX_DEPENDENCY_NAME_BYTES: usize = 512;
@@ -572,6 +578,96 @@ pub struct DependencyComparison {
     pub added: Vec<DependencyIdentity>,
     pub removed: Vec<DependencyIdentity>,
     pub incomparable: Vec<DependencyIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum DependencyRelation {
+    Direct,
+    Transitive { depth: u32, parents: Vec<DependencyIdentity> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyNode {
+    pub identity: DependencyIdentity,
+    pub resolved_version: String,
+    pub relation: DependencyRelation,
+    pub manifest: String,
+    pub lockfile: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInventory {
+    pub revision_oid: String,
+    pub ecosystems: Vec<Ecosystem>,
+    pub nodes: Vec<DependencyNode>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyVersionChange {
+    pub identity: DependencyIdentity,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInventoryDiff {
+    pub comparison: DependencyComparison,
+    pub changed: Vec<DependencyVersionChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyOrigin {
+    pub identity: DependencyIdentity,
+    pub commit_oid: String,
+    pub summary: String,
+    pub author_time: u64,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, Type)]
+#[serde(transparent)]
+pub struct DependencyRevision(String);
+
+impl DependencyRevision {
+    pub fn try_new(value: String) -> Result<Self> {
+        let hex_oid = GIT_OID_HEX_LENGTHS.contains(&value.len())
+            && value.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let ref_name = !value.starts_with(['-', '/', '.'])
+            && !value.ends_with(['/', '.'])
+            && !value.contains("..")
+            && !value.contains("//")
+            && !value.contains("@{")
+            && value != "@"
+            && !value.chars().any(|c| c.is_control() || FORBIDDEN_REVISION_CHARACTERS.contains(&c))
+            && value.split('/').all(|part| !part.starts_with('.') && !part.ends_with(".lock"));
+        if value.is_empty() || value.len() > MAX_DEPENDENCY_REVISION_BYTES || !(hex_oid || ref_name)
+        {
+            return Err(rejected(DependencyInsightsRejection::AdvisoryRecordInvalid {
+                identifier: INVALID_REVISION.to_owned(),
+                detail: INVALID_REVISION.to_owned(),
+            }));
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for DependencyRevision {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        Self::try_new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

@@ -32,8 +32,8 @@ fn next_phase(phase: Option<&RowPhase>) -> Option<RowPhase> {
         Some(RowPhase::Loading) => Some(RowPhase::Ready),
         Some(RowPhase::Ready) => Some(RowPhase::Stale),
         Some(RowPhase::Stale) => Some(RowPhase::Unavailable),
-        Some(RowPhase::Unavailable) => Some(RowPhase::RemoteClosed),
-        Some(RowPhase::RemoteClosed | RowPhase::RemoteLive) => None,
+        Some(RowPhase::Unavailable) => Some(RowPhase::Remote),
+        Some(RowPhase::Remote) => None,
     }
 }
 
@@ -116,8 +116,7 @@ fn state_for(phase: RowPhase) -> RowState {
         RowPhase::Ready => RowState::Ready(report()),
         RowPhase::Stale => RowState::Stale { report: report(), cause: StaleCause::Interrupted },
         RowPhase::Unavailable => RowState::Unavailable(UnavailableReason::Missing),
-        RowPhase::RemoteClosed => RowState::RemoteClosed,
-        RowPhase::RemoteLive => RowState::RemoteLive,
+        RowPhase::Remote => RowState::Remote { live: false },
     }
 }
 

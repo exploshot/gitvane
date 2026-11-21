@@ -528,7 +528,7 @@ async fn remote_rows_are_never_probed_or_regranted() {
     let fake = Fake::new(vec![remote_entry(None)]);
     let (_service, snapshot) = activated(&fake).await;
     let row = snapshot.row(REMOTE).unwrap();
-    assert_eq!(row.state.phase(), RowPhase::RemoteClosed);
+    assert_eq!(row.state.phase(), RowPhase::Remote);
     assert!(!row.needs_regrant());
     assert_eq!(fake.probe_count(REMOTE), 0);
 

@@ -237,6 +237,8 @@ impl DashboardSource for Fake {
         })
     }
 
+    fn invalidate_reads(&self) {}
+
     fn probe(&self, path: String) -> DashboardFuture<'_, bool> {
         self.probes.lock().unwrap().push(path.clone());
         let present = self.script.lock().unwrap().present.contains(&path);

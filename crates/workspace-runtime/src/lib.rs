@@ -28,6 +28,7 @@ pub mod dashboard_reopen;
 pub mod dashboard_session;
 pub mod dashboard_source;
 pub mod dashboard_view;
+pub mod dashboard_watch;
 pub mod data_dir;
 pub mod database_compatibility;
 pub mod dependency_reads;

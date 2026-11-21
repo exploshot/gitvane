@@ -107,6 +107,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
@@ -119,7 +120,9 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
-use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
+use workspace_runtime::repository_watch::{
+    RepositoryWatchEvent, RepositoryWatchService, WATCH_OWNER_MISSING,
+};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
@@ -150,8 +153,6 @@ const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
-const WATCH_GENERATION: u32 = 0;
-const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
@@ -524,6 +525,7 @@ pub struct DashboardRuntime {
     actions: Arc<dyn RepositoryActions>,
     clones: Option<Arc<LocalClones>>,
     suspended: Arc<AtomicBool>,
+    watches: DashboardWatches,
 }
 
 impl DashboardRuntime {
@@ -533,7 +535,8 @@ impl DashboardRuntime {
         reopen: Arc<RemoteReopen>,
         actions: Arc<dyn RepositoryActions>,
     ) -> Self {
-        Self { handle, service, reopen, actions, clones: None, suspended: Arc::default() }
+        let watches = DashboardWatches::new(handle.clone(), service.clone());
+        Self { handle, service, reopen, actions, clones: None, suspended: Arc::default(), watches }
     }
 
     pub fn with_clones(mut self, clones: LocalClones) -> Self {
@@ -609,7 +612,16 @@ impl DashboardRuntime {
         }
     }
 
+    pub fn watch_rows(&self, open: Vec<PathBuf>) {
+        self.watches.set_open(open);
+    }
+
+    pub fn follow_snapshot(&self) {
+        self.watches.reconcile();
+    }
+
     pub fn set_suspended(&self, suspended: bool) {
+        self.watches.set_shown(!suspended);
         if self.suspended.swap(suspended, Ordering::AcqRel) && !suspended {
             spawn_refresh(&self.handle, self.service.clone());
         }
@@ -2906,13 +2918,9 @@ impl RepositoryRuntime {
                         .send(WatchMessage::Event(event))
                         .map_err(|_| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })
                 }));
-                service.reset_owner(WATCH_OWNER, WATCH_OWNER)?;
-                let request = service
-                    .begin_subscription(WATCH_OWNER, WATCH_OWNER)?
-                    .ok_or_else(|| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })?;
                 let subscription =
-                    service.subscribe(WATCH_OWNER, request, &repository, WATCH_GENERATION)?;
-                Ok((service, subscription.subscription))
+                    service.subscribe_exclusive(WATCH_OWNER, WATCH_OWNER, &repository)?;
+                Ok((service, subscription))
             })
             .await
         });

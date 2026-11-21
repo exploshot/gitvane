@@ -130,7 +130,10 @@ pub fn select_daemon_artifact(
             protocol_mismatch: rejection.protocol_mismatch,
         }
         .into()),
-        None => Err(RemoteConnectError::UnsupportedHost),
+        None => {
+            Err(Error::RemoteDaemonArtifactMissing { target: host_target.as_str().to_owned() }
+                .into())
+        }
     }
 }
 

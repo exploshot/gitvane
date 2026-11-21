@@ -277,11 +277,10 @@ fn register_remote_transport(
                 reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
             })?
             .join(DAEMON_ARTIFACT_DEV_SUBDIR);
-        let catalog = providers_remote::load_daemon_artifact_catalog_for_targets(
+        let catalog = providers_remote::load_daemon_artifact_catalog(
             &base,
             shared_errors::ResourceDirectorySource::DevTree,
             env!("CARGO_PKG_VERSION"),
-            &providers_remote::DAEMON_ARTIFACT_TARGETS,
         );
         (Some(base), catalog)
     };

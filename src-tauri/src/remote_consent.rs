@@ -14,6 +14,7 @@ pub fn preview_error(error: ConsentPreviewFailure) -> IpcError {
     match error {
         ConsentPreviewFailure::Operation(
             error @ (shared_errors::Error::RemoteDaemonArtifactUnavailable { .. }
+            | shared_errors::Error::RemoteDaemonArtifactMissing { .. }
             | shared_errors::Error::RemoteDaemonArtifactIncompatible { .. }),
         ) => {
             crate::remote_connections::ipc_error(shared_errors::RemoteConnectError::Protocol(error))

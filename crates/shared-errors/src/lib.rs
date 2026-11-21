@@ -421,6 +421,8 @@ pub enum Error {
     CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
     #[error("{search}")]
     RemoteDaemonArtifactUnavailable { search: DaemonArtifactSearch },
+    #[error("no gitvane daemon is packaged for {target}")]
+    RemoteDaemonArtifactMissing { target: String },
     #[error(
         "the gitvane daemon bundle packaged for {target} was rejected: it is missing, unreadable, writable by other users, or built for another version; reinstall GitVane or rebuild the package"
     )]

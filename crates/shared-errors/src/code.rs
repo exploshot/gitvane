@@ -450,6 +450,7 @@ define_error_codes! {
     Error::AccountRegistry { .. } => "account_registry", Refused,
     Error::CredentialPublicationPreserved { .. } => "credential_publication_preserved", Conflict,
     Error::RemoteDaemonArtifactUnavailable { .. } => "remote_daemon_artifact_unavailable", Transport,
+    Error::RemoteDaemonArtifactMissing { .. } => "remote_daemon_artifact_missing", Transport,
     Error::RemoteDaemonArtifactIncompatible { .. } => "remote_daemon_artifact_incompatible", Transport,
     Error::Repo { .. } => "repo", Internal,
     Error::CliOutputClosed => "cli_output_closed", Internal,

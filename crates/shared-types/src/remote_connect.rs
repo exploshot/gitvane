@@ -554,9 +554,10 @@ impl RemoteConnectFailure {
             }
             Error::Tunnel(_) => (Code::TunnelFailed, Some(Phase::Tunnel)),
             // see NGG-269
-            Error::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable { .. }) => {
-                (Code::ArtifactUnavailable, None)
-            }
+            Error::Protocol(
+                shared_errors::Error::RemoteDaemonArtifactUnavailable { .. }
+                | shared_errors::Error::RemoteDaemonArtifactMissing { .. },
+            ) => (Code::ArtifactUnavailable, None),
             // see NGG-2210
             Error::Protocol(shared_errors::Error::RemoteDaemonArtifactIncompatible { .. }) => {
                 (Code::ArtifactIncompatible, None)

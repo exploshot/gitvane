@@ -20,7 +20,6 @@ use shared_errors::{
     DaemonArtifactSearch, Error, ErrorClass, RemoteConnectError, ResourceDirectoryUnresolved,
     ResourceLocation, SshConfigError, SshDirectoryError, SshHostSpecsError,
 };
-use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_clone::{CloneCancelOutcome, CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteConnectIntent, RemoteConnectionCatalog, RemoteDirectoryListing, RemoteDirectoryRequest,
@@ -102,15 +101,6 @@ pub struct ConsentedTransport {
 const SSH_DIRECTORY_CODE: &str = "ssh_directory";
 const DAEMON_ARTIFACT_RESOURCE_SUBDIR: &str = "daemon-bundles";
 
-#[cfg(target_os = "linux")]
-const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] =
-    &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
-#[cfg(target_os = "macos")]
-const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] =
-    &[DaemonArtifactTarget::Aarch64AppleDarwin];
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-const PACKAGED_DAEMON_ARTIFACT_TARGETS: &[DaemonArtifactTarget] = &[];
-
 pub fn packaged_daemon_artifact_base(resource_dir: &Path) -> PathBuf {
     resource_dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR)
 }
@@ -119,11 +109,10 @@ pub fn load_packaged_daemon_catalog(
     resolution: Result<&ResolvedResourceDirectory, ResourceDirectoryUnresolved>,
 ) -> DaemonArtifactCatalog {
     match resolution {
-        Ok(resolved) => providers_remote::load_daemon_artifact_catalog_for_targets(
+        Ok(resolved) => providers_remote::load_daemon_artifact_catalog(
             &packaged_daemon_artifact_base(&resolved.path),
             resolved.source,
             env!("CARGO_PKG_VERSION"),
-            PACKAGED_DAEMON_ARTIFACT_TARGETS,
         ),
         Err(cause) => DaemonArtifactCatalog {
             search: DaemonArtifactSearch {

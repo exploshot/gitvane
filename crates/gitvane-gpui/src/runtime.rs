@@ -107,6 +107,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::dashboard_watch::DashboardWatches;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
@@ -524,6 +525,7 @@ pub struct DashboardRuntime {
     actions: Arc<dyn RepositoryActions>,
     clones: Option<Arc<LocalClones>>,
     suspended: Arc<AtomicBool>,
+    watches: DashboardWatches,
 }
 
 impl DashboardRuntime {
@@ -533,7 +535,8 @@ impl DashboardRuntime {
         reopen: Arc<RemoteReopen>,
         actions: Arc<dyn RepositoryActions>,
     ) -> Self {
-        Self { handle, service, reopen, actions, clones: None, suspended: Arc::default() }
+        let watches = DashboardWatches::new(handle.clone(), service.clone());
+        Self { handle, service, reopen, actions, clones: None, suspended: Arc::default(), watches }
     }
 
     pub fn with_clones(mut self, clones: LocalClones) -> Self {
@@ -609,7 +612,16 @@ impl DashboardRuntime {
         }
     }
 
+    pub fn watch_rows(&self, open: Vec<PathBuf>) {
+        self.watches.set_open(open);
+    }
+
+    pub fn follow_snapshot(&self) {
+        self.watches.reconcile();
+    }
+
     pub fn set_suspended(&self, suspended: bool) {
+        self.watches.set_shown(!suspended);
         if self.suspended.swap(suspended, Ordering::AcqRel) && !suspended {
             spawn_refresh(&self.handle, self.service.clone());
         }

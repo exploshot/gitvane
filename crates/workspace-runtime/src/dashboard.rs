@@ -876,6 +876,45 @@ impl DashboardService {
         self.refresh().await
     }
 
+    pub async fn refresh_row(&self, path: &str) -> bool {
+        let source = self.inner.source.as_ref();
+        let retry = self.inner.policy.retry;
+        let (generation, entry, previous) = {
+            let snapshot = self.inner.snapshot.borrow();
+            if !snapshot.active {
+                return false;
+            }
+            let Some(row) = snapshot.row(path).filter(|row| row.entry.remote.is_none()) else {
+                return false;
+            };
+            (snapshot.generation, row.entry.clone(), row.state.report().cloned())
+        };
+        let restoration = source.restoration();
+        let grants =
+            GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
+        let state = evaluate_local(source, retry, &entry, &grants, &restoration, previous).await;
+        self.set_row_state(generation, path, state)
+    }
+
+    pub fn mark_row_unavailable(&self, path: &str, error: &Error) -> bool {
+        let reason = match classify_read_failure(error) {
+            ReadFailureKind::Gone => UnavailableReason::Missing,
+            ReadFailureKind::Transient | ReadFailureKind::Unavailable | ReadFailureKind::Other => {
+                UnavailableReason::StatusUnavailable(error.into())
+            }
+        };
+        let generation = self.inner.snapshot.borrow().generation;
+        self.set_row_state(generation, path, RowState::Unavailable(reason))
+    }
+
+    fn set_row_state(&self, generation: u64, path: &str, state: RowState) -> bool {
+        self.inner.publish(generation, |snapshot| {
+            if let Some(row) = snapshot.rows.iter_mut().find(|row| row.entry.path == path) {
+                row.state = state;
+            }
+        })
+    }
+
     pub fn report_row_failure(&self, path: &str, source: RowFailureSource, error: &Error) {
         let failure = RowFailure { source, failure: error.into() };
         self.inner.snapshot.send_modify(|snapshot| {

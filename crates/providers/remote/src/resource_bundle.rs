@@ -9,7 +9,7 @@ use shared_types::remote_consent::{RemoteConsentResource, ResourceBundleStatus};
 use shared_types::resource_trust::unwritable_by_others_file;
 use shared_types::sidecar_manifest::{SidecarArchitecture, decode_sidecar_manifest};
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path};
 #[cfg(feature = "test-support")]
 use std::{
@@ -51,6 +51,9 @@ impl VerifiedResourceBundle {
         path: &Path,
         target: DaemonArtifactTarget,
     ) -> Result<Self, ResourceBundleStatus> {
+        if matches!(path.symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound) {
+            return Err(ResourceBundleStatus::Missing);
+        }
         let root = directory(path).map_err(|_| ResourceBundleStatus::FailedVerification)?;
         let guest = statat(&root, GUEST_DIRECTORY, AtFlags::SYMLINK_NOFOLLOW);
         let sidecars = statat(&root, SIDECAR_DIRECTORY, AtFlags::SYMLINK_NOFOLLOW);

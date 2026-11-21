@@ -19,7 +19,8 @@ use shared_types::remote_protocol::{ProtocolText, RemoteCloneJobId, RpcResponse}
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
-use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::jobs::JobLane;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentLocation, RemoteRecentTarget, RemoteSessions,
     remote_recent_target,
@@ -33,6 +34,7 @@ use crate::remote_connections::{
 };
 use crate::remote_reconnect::{Intents, ReconnectSupervision, ReconnectTarget, catalog_key};
 use crate::remote_repository_events::RepositoryEventHub;
+use crate::remote_routing::{read_request, settle_read, settle_response};
 use crate::remote_workers::{
     OutputOwner, RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile,
     RemoteWorkerSubscription, SendOutput, forward_worker_output,
@@ -890,9 +892,8 @@ impl SessionRemoteReopener {
     async fn open_endpoint(&self, endpoint: String) -> Result<()> {
         let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
         let probe = RepositoryOperation::Read(ReadOperation::ChangeToken {});
-        match session.request(endpoint.clone(), probe).await {
-            Ok(RpcResponse::Success(_)) => Ok(()),
-            Ok(RpcResponse::Failure(failure)) => Err(crate::live_jobs::rpc_failure(failure)),
+        match session.request(endpoint.clone(), probe).await.and_then(settle_response) {
+            Ok(_) => Ok(()),
             Err(Error::RemotePeerClosed) => {
                 let primary = closed_peer_failure(session.closed_peer_report().await);
                 match self.evict_unreachable(&endpoint)? {
@@ -944,5 +945,19 @@ impl RemoteReopener for SessionRemoteReopener {
 
     fn open(&self, endpoint: String) -> DashboardFuture<'_, ()> {
         Box::pin(self.open_endpoint(endpoint))
+    }
+
+    fn read(
+        &self,
+        endpoint: String,
+        operation: ReadOperation,
+        lane: JobLane,
+    ) -> DashboardFuture<'_, ReadResult> {
+        Box::pin(async move {
+            let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
+            let request = read_request(&operation, lane)?;
+            let result = session.request(endpoint, request).await.and_then(settle_response)?;
+            settle_read(result, &operation)
+        })
     }
 }

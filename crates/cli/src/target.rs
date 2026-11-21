@@ -4,6 +4,7 @@ use crate::data_dir;
 use crate::reply::{Failure, result_mismatch};
 use agents::{LeaseService, SystemLeaseClock};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
+use gitvane_core::remote_routing::settle_read;
 use providers::git_config_credentials::{CredentialOperationGuard, GitConfigCredentialSource};
 use providers::token_credentials::StoredProviderCredentialSource;
 use providers_remote::{AuthSecret, ClientInvalidations, RemoteClient, TransportLimits};
@@ -131,16 +132,6 @@ fn print_diff_progress(displayed: &mut Option<(u32, u32)>, progress: &JobProgres
             eprintln!("{DIFF_PROGRESS_LABEL}: {}/{}", current.0, current.1);
             *displayed = Some(current);
         }
-    }
-}
-
-fn settle_remote_read(
-    result: RepositoryResult,
-    operation: &ReadOperation,
-) -> Result<ReadResult, Failure> {
-    match result {
-        RepositoryResult::Read(value) => Ok(value.settle_remote_history(operation)?),
-        _ => Err(result_mismatch(READ_COMMAND)),
     }
 }
 
@@ -534,10 +525,10 @@ impl Target {
             Self::Local(local) => local.read(operation).await,
             Self::Remote(remote) => {
                 let request = operation.remote_history_request()?;
-                settle_remote_read(
+                Ok(settle_read(
                     remote.request(RepositoryOperation::Read(request)).await?,
                     &operation,
-                )
+                )?)
             }
         }
     }
@@ -559,9 +550,9 @@ impl Target {
                             &remote.client.welcome().session_id,
                             &id.value().to_string(),
                         ),
-                        Err(_) => return settle_remote_read((&mut read).await?, &operation),
+                        Err(_) => return Ok(settle_read((&mut read).await?, &operation)?),
                     },
-                    result = &mut read => return settle_remote_read(result?, &operation),
+                    result = &mut read => return Ok(settle_read(result?, &operation)?),
                 };
                 let mut interval = tokio::time::interval(DIFF_PROGRESS_POLL);
                 let mut displayed = None;
@@ -569,7 +560,7 @@ impl Target {
                     tokio::select! {
                         result = &mut read => {
                             self.report_remote_diff_progress(&job, &mut displayed).await?;
-                            return settle_remote_read(result?, &operation);
+                            return Ok(settle_read(result?, &operation)?);
                         }
                         _ = interval.tick() => {
                             self.report_remote_diff_progress(&job, &mut displayed).await?;

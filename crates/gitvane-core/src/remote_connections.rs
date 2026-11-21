@@ -466,7 +466,7 @@ where
     }
 }
 
-fn matched(
+pub fn matched(
     response: RpcResponse<RepositoryResult>,
     operation: &RepositoryOperation,
 ) -> shared_errors::Result<RpcResponse<RepositoryResult>> {

@@ -84,6 +84,10 @@ pub fn parse_repository_endpoint(input: &str) -> shared_errors::Result<Repositor
     }
 }
 
+pub fn is_remote_endpoint(input: &str) -> bool {
+    split_scheme(input).is_some_and(|(scheme, _)| scheme == REMOTE_SCHEME)
+}
+
 pub fn repository_endpoint_uri(endpoint: &RepositoryEndpoint) -> shared_errors::Result<String> {
     match endpoint {
         RepositoryEndpoint::Local { path } => local_endpoint_uri(path),

@@ -6,6 +6,7 @@ use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
 use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::provider::ProviderAccount;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_settings::RepositorySettingsOperation;
@@ -89,6 +90,10 @@ pub struct DashboardSession {
     restoration: watch::Sender<GrantRestoration>,
     restore_timeout: Duration,
     statuses: StatusCoalescer,
+}
+
+fn remote_endpoint(path: &Path) -> Option<String> {
+    path.to_str().filter(|text| is_remote_endpoint(text)).map(str::to_owned)
 }
 
 fn utf8_path(path: &Path) -> Result<&str> {
@@ -256,6 +261,9 @@ impl DashboardSession {
     }
 
     async fn read_status_in_lane(&self, path: PathBuf, lane: JobLane) -> Result<RepositoryStatus> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            return self.reopen.read(endpoint, ReadOperation::Status {}, lane).await?.into_status();
+        }
         execute_read_in_lane(
             Arc::clone(&self.scope),
             &self.scheduler,
@@ -452,6 +460,9 @@ impl DashboardSession {
         operation: ReadOperation,
         job: Option<JobId>,
     ) -> Result<ReadResult> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
+        }
         execute_read(
             Arc::clone(&self.scope),
             &self.scheduler,

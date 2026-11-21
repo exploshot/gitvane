@@ -53,6 +53,7 @@ use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, Result};
 use shared_types::ContextTargetState;
 use shared_types::WorktreeStateRead;
+use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
@@ -317,12 +318,24 @@ impl RepositoryActions for SessionActions {
     }
 }
 
+fn local_path(path: &Path) -> Result<()> {
+    match path.to_str() {
+        Some(text) if is_remote_endpoint(text) => {
+            Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })
+        }
+        _ => Ok(()),
+    }
+}
+
 async fn run_mutations(
     session: &DashboardSession,
     path: PathBuf,
     operations: Vec<MutationOperation>,
     stop_at_failure: bool,
 ) -> Vec<Result<MutationResult>> {
+    if let Err(refusal) = local_path(&path) {
+        return vec![Err(refusal)];
+    }
     let mut results = Vec::with_capacity(operations.len());
     for operation in operations {
         let result = session.mutate(path.clone(), operation).await;
@@ -2821,6 +2834,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<WorkingFileSave> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            local_path(&path)?;
             session
                 .mutate(path, MutationOperation::SaveWorkingFile { request })
                 .await?
@@ -2850,6 +2864,7 @@ impl RepositoryRuntime {
         let (sender, messages) = mpsc::unbounded_channel();
         let stop = WatchStop(sender.clone());
         let subscribing = run_on(&self.handle, async move {
+            local_path(&path)?;
             run_blocking(WATCH_OPERATION, move || {
                 let repository = path
                     .to_str()

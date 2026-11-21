@@ -566,16 +566,16 @@ impl RepositoryView {
         view.dismiss_notices_on_release(cx);
         view.load_workers(cx);
         view.load_host(cx);
-        if remote {
-            return view;
-        }
         view.restore_pane_layout(cx);
         view.restore_graph_view(cx);
-        let (stop, watching) = view.runtime.watch(view.path.clone());
-        view.stop = Some(stop);
         view.reload(cx);
         view.restart_history(cx);
         view.load_recoverable(cx);
+        if remote {
+            return view;
+        }
+        let (stop, watching) = view.runtime.watch(view.path.clone());
+        view.stop = Some(stop);
         let generation = view.loads.current();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             follow(&this, &followed, watching, generation, cx).await;

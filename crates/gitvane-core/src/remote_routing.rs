@@ -1,0 +1,81 @@
+use shared_errors::{Error, Result};
+use shared_types::RepositoryEndpoint;
+use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
+use shared_types::remote_protocol::RpcResponse;
+use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
+use workspace_runtime::jobs::JobLane;
+use workspace_runtime::mutations::MutationResult;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+use crate::live_jobs::rpc_failure;
+
+const RESULT_MISMATCH: &str = "remote result mismatch";
+
+pub fn unsupported() -> Error {
+    Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }
+}
+
+fn mismatch() -> Error {
+    Error::RemoteTransport { reason: RESULT_MISMATCH }
+}
+
+pub fn is_remote(repo_path: &str) -> Result<bool> {
+    Ok(matches!(parse_repository_endpoint(repo_path)?, RepositoryEndpoint::Remote { .. }))
+}
+
+pub fn settle_response(response: RpcResponse<RepositoryResult>) -> Result<RepositoryResult> {
+    match response {
+        RpcResponse::Success(success) => Ok(success.result),
+        RpcResponse::Failure(failure) => Err(rpc_failure(failure)),
+    }
+}
+
+pub fn read_request(operation: &ReadOperation, lane: JobLane) -> Result<RepositoryOperation> {
+    Ok(RepositoryOperation::ReadInLane { operation: operation.remote_history_request()?, lane })
+}
+
+pub fn settle_read(result: RepositoryResult, operation: &ReadOperation) -> Result<ReadResult> {
+    match result {
+        RepositoryResult::Read(value) => value.settle_remote_history(operation),
+        _ => Err(mismatch()),
+    }
+}
+
+pub fn settle_mutation(result: RepositoryResult) -> Result<MutationResult> {
+    match result {
+        RepositoryResult::Mutation(value) => Ok(value),
+        _ => Err(mismatch()),
+    }
+}
+
+pub fn settle_flow(
+    result: RepositoryResult,
+    expected: &FlowOperation,
+    repo_path: &str,
+) -> Result<FlowResult> {
+    let RepositoryEndpoint::Remote { path, .. } = parse_repository_endpoint(repo_path)? else {
+        return Err(mismatch());
+    };
+    let RepositoryResult::Flow(mut flow) = result else {
+        return Err(mismatch());
+    };
+    if !flow.matches(expected, &path) {
+        return Err(mismatch());
+    }
+    match &mut flow {
+        FlowResult::Execution(execution) => {
+            execution.package.repository_path = repo_path.to_owned()
+        }
+        FlowResult::List { executions, .. } => {
+            for execution in executions {
+                execution.package.repository_path = repo_path.to_owned();
+            }
+        }
+        FlowResult::ForRun(Some(execution)) => {
+            execution.package.repository_path = repo_path.to_owned()
+        }
+        FlowResult::ForRun(None) => {}
+    }
+    Ok(flow)
+}

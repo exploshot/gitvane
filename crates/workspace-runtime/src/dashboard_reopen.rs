@@ -4,10 +4,13 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::endpoint::REMOTE_SCHEME;
 
 use crate::dashboard::{
     DashboardFailure, DashboardFuture, RetryPolicy, is_transient, retry_transient,
 };
+use crate::jobs::JobLane;
+use crate::reads::{ReadOperation, ReadResult};
 
 pub type ConnectFuture<'a> =
     Pin<Box<dyn Future<Output = std::result::Result<String, RemoteConnectError>> + Send + 'a>>;
@@ -15,6 +18,14 @@ pub type ConnectFuture<'a> =
 pub trait RemoteReopener: Send + Sync + 'static {
     fn connect(&self, path: String) -> ConnectFuture<'_>;
     fn open(&self, endpoint: String) -> DashboardFuture<'_, ()>;
+    fn read(
+        &self,
+        _endpoint: String,
+        _operation: ReadOperation,
+        _lane: JobLane,
+    ) -> DashboardFuture<'_, ReadResult> {
+        Box::pin(async { Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }) })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +121,15 @@ pub struct RemoteReopen {
 }
 
 impl RemoteReopen {
+    pub fn read(
+        &self,
+        endpoint: String,
+        operation: ReadOperation,
+        lane: JobLane,
+    ) -> DashboardFuture<'_, ReadResult> {
+        self.reopener.read(endpoint, operation, lane)
+    }
+
     pub fn new(reopener: Arc<dyn RemoteReopener>, policy: RetryPolicy) -> Self {
         Self { reopener, policy, guard: ReopenGuard::default() }
     }

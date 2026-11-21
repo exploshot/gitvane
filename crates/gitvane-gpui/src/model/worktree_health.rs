@@ -37,9 +37,9 @@ impl WorktreeFailure {
             },
             (None, Some(reason), _) => Err(Self::Unavailable(reason.into())),
             (None, None, Some(detail)) => Err(Self::Unreadable { detail }),
-            (None, None, None) => {
-                Err(Self::Unreadable { detail: copy::WORKTREE_STATE_MISSING.to_owned() })
-            }
+            (None, None, None) => Err(Self::Unreadable {
+                detail: gitvane_core::remote_worktrees::WORKTREE_STATE_MISSING.to_owned(),
+            }),
         }
     }
 

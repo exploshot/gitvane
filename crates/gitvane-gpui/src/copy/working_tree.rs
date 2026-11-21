@@ -4,7 +4,6 @@ pub const WORKING_CLEAN: &str = "Working tree clean";
 pub const WORKING_UNAVAILABLE: &str = "Working tree unavailable";
 pub const JOB_LOADING_WORKING: &str = "Loading working tree";
 pub const JOB_LOADING_WORKTREE_STATUS: &str = "Loading worktree status";
-pub const WORKTREE_STATE_MISSING: &str = "The worktree state read returned no state";
 pub const WORKTREE_STATE_MISMATCH: &str = "The worktree state read did not match the request";
 pub const WORKTREE_LOAD_CANCEL_FAILED: &str = "Could not cancel the worktree status read";
 pub const WORKTREE_STATUS_FAILED: &str = "Could not load a worktree status";

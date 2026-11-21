@@ -11,7 +11,7 @@ use shared_types::{
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
-const WORKTREE_STATE_MISSING: &str = "The worktree state read returned no state";
+pub const WORKTREE_STATE_MISSING: &str = "The worktree state read returned no state";
 const NOT_REMOTE_ENDPOINT: &str = "worktree listing endpoint is not remote";
 
 fn mark_current(endpoint: &str, current: &str, listed: Vec<Worktree>) -> Result<Vec<Worktree>> {

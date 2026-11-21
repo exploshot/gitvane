@@ -188,6 +188,7 @@ pub enum RepositoryEvent {
     OpenAccountSettings,
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
+    WorkingTreeChanged,
 }
 
 struct ScrollAnchor {
@@ -1275,6 +1276,7 @@ impl RepositoryView {
             });
         } else {
             self.refresh(cx);
+            cx.emit(RepositoryEvent::WorkingTreeChanged);
         }
     }
 

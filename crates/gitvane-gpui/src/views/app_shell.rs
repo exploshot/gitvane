@@ -1373,6 +1373,7 @@ impl AppShell {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }
             RepositoryEvent::RemoveRecent(path) => this.remove_unavailable(PathBuf::from(path), cx),
+            RepositoryEvent::WorkingTreeChanged => this.dashboard.read(cx).refresh(),
         })
         .detach();
         view

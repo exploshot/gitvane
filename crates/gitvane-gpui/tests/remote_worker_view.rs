@@ -494,6 +494,7 @@ fn recent_row(path: &str, title: &str) -> RowView {
         path: path.to_owned(),
         title: title.to_owned(),
         display_path: path.to_owned(),
+        host: None,
         status: StatusTone::Clean,
         body: RowBody::Loading,
         actions: RecentActions {

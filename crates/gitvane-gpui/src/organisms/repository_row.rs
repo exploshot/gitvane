@@ -140,6 +140,9 @@ fn title_line(row: &RowView) -> Div {
         .gap_2()
         .child(div().min_w_0().truncate().text_sm().child(SharedString::from(row.title.clone())))
         .children(
+            row.host.clone().map(|host| div().flex_none().child(badge(host, BadgeTone::Neutral))),
+        )
+        .children(
             (row.status == StatusTone::Unavailable).then(|| {
                 div().flex_none().child(badge(copy::SUMMARY_ATTENTION, BadgeTone::Neutral))
             }),

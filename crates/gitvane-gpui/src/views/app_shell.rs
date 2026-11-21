@@ -959,7 +959,15 @@ impl AppShell {
     }
 
     fn open_source_dialog(&mut self, kind: SourceKind, cx: &mut Context<Self>) {
-        self.source_dialog = Some(SourceForm::new(kind));
+        let mut form = SourceForm::new(kind);
+        if kind == SourceKind::Remote {
+            match self.dashboard.read(cx).last_remote_recent() {
+                Ok(Some(recent)) => form.preselect(&recent),
+                Ok(None) => {}
+                Err(error) => self.report(copy::REMOTE_RECENT_READ_FAILED, error, cx),
+            }
+        }
+        self.source_dialog = Some(form);
         self.focus_source = true;
         if kind == SourceKind::Remote {
             self.load_hosts(cx);

@@ -40,6 +40,11 @@ use crate::element_ids::{
 use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
+use shared_types::endpoint::is_remote_endpoint;
+use workspace_runtime::recent_repositories::{
+    ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
+};
+
 use crate::model::{DashboardModel, FooterBranch, RowView, cloned_remote_uri};
 use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
@@ -143,6 +148,20 @@ impl DashboardView {
 
     pub fn pull_request_panel(&self) -> Option<&Entity<PullRequestPanel>> {
         self.pull_requests.as_ref()
+    }
+
+    pub fn last_remote_recent(&self) -> Result<Option<ReconnectableRemoteRecent>> {
+        for row in &self.snapshot.rows {
+            if !is_remote_endpoint(&row.entry.path) {
+                continue;
+            }
+            if let RemoteRecentTarget::Reconnectable(target) =
+                remote_recent_target(&row.entry.path)?
+            {
+                return Ok(Some(target));
+            }
+        }
+        Ok(None)
     }
 
     pub fn model(&self) -> &DashboardModel {
@@ -508,11 +527,22 @@ impl DashboardView {
                 view.update(cx, |view, cx| {
                     view.reopening.remove(&path);
                     view.report_cleanup_failures(cx);
-                    if let Some(endpoint) = reopened {
+                    if let Some(endpoint) = reopened.clone() {
                         view.set_current(PathBuf::from(endpoint), cx);
                     }
                     cx.notify();
                 });
+            }
+            if reopened.is_some() {
+                let recorded = RecentRepositoryEntry {
+                    path: path.clone(),
+                    opened_at: 0,
+                    availability: None,
+                    remote: None,
+                };
+                if let Err(error) = runtime.restore_recent(recorded).await {
+                    Notice::failure(copy::RECENT_RECORD_FAILED, &error).deliver(&messages, cx);
+                }
             }
         })
         .detach();

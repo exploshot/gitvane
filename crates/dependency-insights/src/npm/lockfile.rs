@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use shared_errors::Result;
-use shared_types::dependency_insights::PackageSource;
+use shared_types::dependency_insights::{MAX_DEPENDENCY_PATH_BYTES, PackageSource};
 
 use crate::inventory::{LockGraph, LockNode};
 
@@ -29,6 +29,9 @@ const PNPM_PEER_SEPARATOR: char = '(';
 const PNPM_LEGACY_PEER_SEPARATOR: char = '_';
 const PUBLIC_NPM_HOST: &str = "registry.npmjs.org";
 const HTTPS_SCHEME: &str = "https";
+const MAX_LEGACY_KEY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_LOCATE_BYTES: usize = 256 * 1024 * 1024;
+const LOCK_LIMIT: &str = "lockfile dependency paths exceed the analysis limit";
 const MAX_LOCKFILE_VERSION_COMPONENTS: usize = 2;
 const PNPM_SETTINGS_KEY: &str = "settings";
 const PNPM_IMPORTERS_KEY: &str = "importers";
@@ -159,12 +162,17 @@ impl<'a> ParsedLockfile<'a> {
     ) -> Result<Vec<(String, &'v serde_json::Map<String, Value>)>> {
         let document = self.document;
         let mut entries = Vec::new();
+        let mut key_bytes = 0usize;
         let mut stack =
             vec![(String::new(), document.object(document.required(object, "dependencies")?)?)];
         while let Some((prefix, dependencies)) = stack.pop() {
             for (name, entry) in dependencies {
                 let entry = document.object(entry)?;
                 let key = format!("{prefix}{NODE_MODULES}{name}");
+                key_bytes = key_bytes.saturating_add(key.len());
+                if key.len() > MAX_DEPENDENCY_PATH_BYTES || key_bytes > MAX_LEGACY_KEY_BYTES {
+                    return Err(document.error(LOCK_LIMIT));
+                }
                 if let Some(nested) = entry.get("dependencies") {
                     stack.push((format!("{key}/"), document.object(nested)?));
                 }
@@ -182,6 +190,10 @@ impl<'a> ParsedLockfile<'a> {
     ) -> Result<LockGraph> {
         let document = self.document;
         let keys: BTreeSet<&str> = entries.iter().map(|(key, _)| key.as_str()).collect();
+        if keys.iter().any(|key| key.len() > MAX_DEPENDENCY_PATH_BYTES) {
+            return Err(document.error(LOCK_LIMIT));
+        }
+        let mut probed = 0usize;
         let mut graph = LockGraph::new();
         for (key, entry) in &entries {
             let Some((_, alias)) = key.rsplit_once(NODE_MODULES) else { continue };
@@ -199,7 +211,14 @@ impl<'a> ParsedLockfile<'a> {
             for section in sections {
                 if let Some(declared) = entry.get(*section) {
                     for dependency in document.object(declared)?.keys() {
-                        dependencies.extend(locate(&keys, key, dependency));
+                        let found = hoist(key, dependency, package_parent, |candidate| {
+                            probed = probed.saturating_add(candidate.len());
+                            if probed > MAX_LOCATE_BYTES {
+                                return Err(document.error(LOCK_LIMIT));
+                            }
+                            Ok(keys.contains(candidate.as_str()).then_some(candidate))
+                        })?;
+                        dependencies.extend(found);
                     }
                 }
             }
@@ -274,24 +293,7 @@ impl<'a> ParsedLockfile<'a> {
             document.object(document.required(object, "dependencies")?)?.get(alias)
         } else {
             let packages = document.object(document.required(object, "packages")?)?;
-            let mut directory = importer;
-            loop {
-                let key = if directory.is_empty() {
-                    format!("node_modules/{alias}")
-                } else {
-                    format!("{directory}/node_modules/{alias}")
-                };
-                if let Some(entry) = packages.get(&key) {
-                    break Some(entry);
-                }
-                if directory.is_empty() {
-                    break None;
-                }
-                directory = match directory.rsplit_once('/') {
-                    Some((parent, _)) => parent,
-                    None => "",
-                };
-            }
+            hoist(importer, alias, importer_parent, |key| Ok(packages.get(&key)))?
         };
         let Some(entry) = entry else { return Ok(None) };
         let entry = document.object(entry)?;
@@ -370,7 +372,7 @@ impl<'a> ParsedLockfile<'a> {
         if let Some(source) = source_from_specifier(raw).filter(|_| !raw.starts_with('/')) {
             return Ok(Some(Locked { name: name.to_owned(), version: None, source }));
         }
-        let unprefixed = raw.strip_prefix('/').map_or(raw, |value| value);
+        let unprefixed = unprefixed(raw);
         let version_with_peers = if let Some(suffix) = unprefixed.strip_prefix(&format!("{name}@"))
         {
             suffix
@@ -439,29 +441,52 @@ impl<'a> ParsedLockfile<'a> {
     }
 }
 
-fn locate(keys: &BTreeSet<&str>, key: &str, alias: &str) -> Option<String> {
-    let mut directory = key;
+fn hoist<T>(
+    start: &str,
+    alias: &str,
+    parent: fn(&str) -> &str,
+    mut find: impl FnMut(String) -> Result<Option<T>>,
+) -> Result<Option<T>> {
+    let mut directory = start;
     loop {
-        let candidate = if directory.is_empty() {
+        let key = if directory.is_empty() {
             format!("{NODE_MODULES}{alias}")
         } else {
             format!("{directory}{NESTED_NODE_MODULES}{alias}")
         };
-        if keys.contains(candidate.as_str()) {
-            return Some(candidate);
+        if let Some(found) = find(key)? {
+            return Ok(Some(found));
         }
         if directory.is_empty() {
-            return None;
+            return Ok(None);
         }
-        directory = match directory.rfind(NESTED_NODE_MODULES) {
-            Some(index) => &directory[..index],
-            None => "",
-        };
+        directory = parent(directory);
+    }
+}
+
+fn importer_parent(directory: &str) -> &str {
+    match directory.rsplit_once('/') {
+        Some((parent, _)) => parent,
+        None => "",
+    }
+}
+
+fn package_parent(directory: &str) -> &str {
+    match directory.rfind(NESTED_NODE_MODULES) {
+        Some(index) => &directory[..index],
+        None => "",
+    }
+}
+
+fn unprefixed(key: &str) -> &str {
+    match key.strip_prefix('/') {
+        Some(rest) => rest,
+        None => key,
     }
 }
 
 fn pnpm_package(key: &str, major: u64) -> Option<(String, String)> {
-    let trimmed = key.strip_prefix('/').map_or(key, |rest| rest);
+    let trimmed = unprefixed(key);
     let (name, version) = if major == PNPM_LEGACY_MAJOR {
         trimmed.rsplit_once('/')?
     } else {

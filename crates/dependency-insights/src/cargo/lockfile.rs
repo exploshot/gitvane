@@ -11,7 +11,7 @@ use toml::Spanned;
 use crate::inventory::{LockGraph, LockNode};
 
 use super::{
-    CargoLockfile, input,
+    CargoLockfile, MAX_CARGO_TOML_NODES, input,
     manifest::{self, Declaration, WorkspaceMembers},
 };
 
@@ -22,7 +22,7 @@ const CRATES_IO_SPARSE_INDEX: &str = "sparse+https://index.crates.io/";
 const INVALID_LOCKFILE: &str = "invalid Cargo lockfile structure";
 const UNSUPPORTED_LOCK_VERSION: &str = "unsupported Cargo lockfile version";
 const INVALID_LOCK_PACKAGE: &str = "invalid or duplicate Cargo lockfile package";
-const EDGE_PARTS: usize = 3;
+const MAX_LOCK_EDGES: usize = MAX_CARGO_TOML_NODES;
 const INVALID_REQUIREMENT: &str = "invalid Cargo dependency requirement";
 
 const _: () = assert!(MIN_CARGO_LOCK_VERSION <= MAX_CARGO_LOCK_VERSION);
@@ -116,23 +116,36 @@ pub(super) fn parse(input: CargoLockfile<'_>) -> Result<LockedPackages> {
 }
 
 pub(crate) fn graph(input: CargoLockfile<'_>) -> Result<LockGraph> {
+    let path = input.path;
     let packages = parse(input)?;
+    let mut targets = BTreeMap::new();
+    for (name, candidates) in &packages {
+        let counts = version_counts(candidates);
+        for package in candidates {
+            let unique_version = counts.get(&package.version) == Some(&1);
+            for key in edge_keys(name, package, candidates.len() == 1, unique_version) {
+                targets.insert(key, node_id(name, package));
+            }
+        }
+    }
     let mut graph = LockGraph::new();
+    let mut edges = 0usize;
     for (name, candidates) in &packages {
         for package in candidates {
-            let dependencies = package
-                .dependencies
-                .iter()
-                .flatten()
-                .flat_map(|edge| edge_targets(&packages, edge))
-                .collect();
+            let declared = package.dependencies.iter().flatten();
+            edges = edges.saturating_add(declared.clone().count());
+            if edges > MAX_LOCK_EDGES {
+                return Err(input::lockfile_error(path, input::DEPENDENCY_LIMIT));
+            }
+            let dependencies: BTreeSet<String> =
+                declared.filter_map(|edge| targets.get(edge).cloned()).collect();
             graph.insert(
                 node_id(name, package),
                 LockNode {
                     name: name.clone(),
                     version: package.resolved.version.clone(),
                     source: package.package_source,
-                    dependencies,
+                    dependencies: dependencies.into_iter().collect(),
                 },
             );
         }
@@ -144,22 +157,26 @@ fn node_id(name: &str, package: &LockedPackage) -> String {
     format!("{name} {} {:?}", package.resolved.version, package.source)
 }
 
-fn edge_targets(packages: &LockedPackages, edge: &str) -> Vec<String> {
-    let mut parts = edge.splitn(EDGE_PARTS, ' ');
-    let (Some(name), version, source) = (parts.next(), parts.next(), parts.next()) else {
-        return Vec::new();
-    };
-    let source = source.map(|source| source.trim_matches(['(', ')']));
-    packages
-        .get(name)
+fn version_counts(candidates: &[LockedPackage]) -> BTreeMap<&semver::Version, usize> {
+    let mut counts = BTreeMap::new();
+    for candidate in candidates {
+        *counts.entry(&candidate.version).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn edge_keys(
+    name: &str,
+    package: &LockedPackage,
+    sole: bool,
+    unique_version: bool,
+) -> impl Iterator<Item = String> {
+    let versioned = format!("{name} {}", package.version);
+    let sourced = package.source.as_ref().map(|source| format!("{versioned} ({source})"));
+    sole.then(|| name.to_owned())
         .into_iter()
-        .flatten()
-        .filter(|package| {
-            version.is_none_or(|version| package.resolved.version == version)
-                && source.is_none_or(|source| package.source.as_deref() == Some(source))
-        })
-        .map(|package| node_id(name, package))
-        .collect()
+        .chain(unique_version.then_some(versioned))
+        .chain(sourced)
 }
 
 fn classify_source(source: Option<&str>) -> PackageSource {
@@ -225,23 +242,15 @@ pub(super) fn resolve<'a>(
             None => BTreeSet::new(),
         },
     };
-    let mut version_counts = BTreeMap::<&semver::Version, usize>::new();
-    for candidate in candidates {
-        *version_counts.entry(&candidate.version).or_insert(0) += 1;
-    }
+    let counts = version_counts(candidates);
+    let sole = candidates.len() == 1;
     Ok(candidates
         .iter()
         .filter(|package| {
+            let unique_version = counts.get(&package.version) == Some(&1);
             requirement.matches(&package.version)
-                && (candidates.len() == 1 && edges.contains(declaration.name.as_str())
-                    || version_counts.get(&package.version) == Some(&1)
-                        && edges
-                            .contains(format!("{} {}", declaration.name, package.version).as_str())
-                    || package.source.as_ref().is_some_and(|source| {
-                        edges.contains(
-                            format!("{} {} ({source})", declaration.name, package.version).as_str(),
-                        )
-                    }))
+                && edge_keys(&declaration.name, package, sole, unique_version)
+                    .any(|key| edges.contains(key.as_str()))
         })
         .collect())
 }

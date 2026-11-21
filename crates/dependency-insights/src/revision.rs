@@ -149,10 +149,7 @@ pub fn analyze_with_cargo_parser(
                 }
             }
             let configured = Configuration::from_result(npm_configuration(documents, path));
-            let context = match &configured {
-                Configuration::Parsed(config) => config.context(),
-                Configuration::Invalid(_) => npm::RegistryContext::default(),
-            };
+            let context = npm_registry_context(documents, path);
             let workspace_path = match lock {
                 Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
                 None => path.to_owned(),

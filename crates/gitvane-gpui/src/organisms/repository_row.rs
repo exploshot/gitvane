@@ -133,6 +133,13 @@ fn overflow_menu(
         .children(menu_open.then(|| deferred(menu_item(&row.path, remove)).with_priority(1)))
 }
 
+fn operation_label(body: &RowBody) -> Option<&'static str> {
+    match body {
+        RowBody::Ready(summary) | RowBody::Stale(summary) => summary.operation,
+        RowBody::Loading | RowBody::Unavailable(_) | RowBody::Remote { .. } => None,
+    }
+}
+
 fn title_line(row: &RowView) -> Div {
     let selector = repository_current_selector(&row.path);
     div()
@@ -148,6 +155,10 @@ fn title_line(row: &RowView) -> Div {
         .children((row.status == StatusTone::Unavailable).then(|| {
             div().min_w_0().truncate().child(badge(copy::SUMMARY_ATTENTION, BadgeTone::Neutral))
         }))
+        .children(
+            operation_label(&row.body)
+                .map(|label| div().min_w_0().truncate().child(badge(label, BadgeTone::Warning))),
+        )
         .children(row.actions.current.then(|| {
             div()
                 .debug_selector(move || selector)

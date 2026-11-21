@@ -203,6 +203,10 @@ impl DashboardSource for FakeSource {
         })
     }
 
+    fn operations(&self, _path: String) -> DashboardFuture<'_, git_engine::InProgressOperations> {
+        Box::pin(async move { Ok(git_engine::InProgressOperations::default()) })
+    }
+
     fn branches(&self, _path: String) -> DashboardFuture<'_, Vec<BranchRef>> {
         let diverged = self.head == HeadShape::Diverged;
         Box::pin(async move {

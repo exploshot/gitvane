@@ -33,6 +33,10 @@ impl DashboardSource for EmptySource {
         Box::pin(async move { Err(Error::Validation { reason: "unused".to_owned() }) })
     }
 
+    fn operations(&self, _path: String) -> DashboardFuture<'_, git_engine::InProgressOperations> {
+        Box::pin(async move { Ok(git_engine::InProgressOperations::default()) })
+    }
+
     fn branches(&self, _path: String) -> DashboardFuture<'_, Vec<BranchRef>> {
         Box::pin(async move { Ok(Vec::new()) })
     }

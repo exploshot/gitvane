@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use futures_util::stream::{self, StreamExt};
+use git_engine::InProgressOperations;
 use shared_errors::{
     CredentialStoreUnavailableReason, Error, ErrorClass, JobCancellationCause, Result,
     is_repository_unavailable_code,
@@ -36,6 +37,7 @@ pub trait DashboardSource: Send + Sync + 'static {
     fn probe(&self, path: String) -> DashboardFuture<'_, bool>;
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus>;
     fn branches(&self, path: String) -> DashboardFuture<'_, Vec<BranchRef>>;
+    fn operations(&self, path: String) -> DashboardFuture<'_, InProgressOperations>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +240,7 @@ pub struct RepositorySummary {
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub tracking: Tracking,
+    pub operations: InProgressOperations,
 }
 
 fn is_conflicted(entry: &StatusEntry) -> bool {
@@ -297,6 +300,7 @@ pub fn summarize(status: &RepositoryStatus, branches: Option<&[BranchRef]>) -> R
         ahead: upstream.map(|branch| branch.ahead),
         behind: upstream.map(|branch| branch.behind),
         tracking,
+        operations: InProgressOperations::default(),
     }
 }
 
@@ -321,6 +325,11 @@ impl RepositoryReport {
             BranchState::Failed(_) => summarize(&status, None),
         };
         Self { status, branches, summary, checked_at }
+    }
+
+    pub fn with_operations(mut self, operations: InProgressOperations) -> Self {
+        self.summary.operations = operations;
+        self
     }
 }
 
@@ -641,7 +650,14 @@ async fn read_repository(
             BranchState::Failed((&error).into())
         }
     };
-    RowState::Ready(RepositoryReport::new(status, branches, SystemTime::now()))
+    let operations = match retry_transient(policy, move || source.operations(path.to_owned())).await
+    {
+        Ok(operations) => operations,
+        Err(error) => return status_failure(source, policy, path, &error, previous).await,
+    };
+    RowState::Ready(
+        RepositoryReport::new(status, branches, SystemTime::now()).with_operations(operations),
+    )
 }
 
 fn ungranted_state(

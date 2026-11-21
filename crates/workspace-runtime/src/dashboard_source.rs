@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use git_engine::GitEnvironmentPolicy;
+use git_engine::{GitEnvironmentPolicy, InProgressOperations};
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::{BranchRef, RepositoryStatus};
@@ -128,6 +128,16 @@ impl DashboardSource for RuntimeDashboardSource {
             let source = PathBuf::from(&path);
             match self.read(path, ReadOperation::Branches {}).await? {
                 ReadResult::Branches(branches) => Ok(branches),
+                _ => Err(dashboard_error(Some(source), UNEXPECTED_READ_RESULT)),
+            }
+        })
+    }
+
+    fn operations(&self, path: String) -> DashboardFuture<'_, InProgressOperations> {
+        Box::pin(async move {
+            let source = PathBuf::from(&path);
+            match self.read(path, ReadOperation::InProgressOperations {}).await? {
+                ReadResult::InProgressOperations(operations) => Ok(operations),
                 _ => Err(dashboard_error(Some(source), UNEXPECTED_READ_RESULT)),
             }
         })

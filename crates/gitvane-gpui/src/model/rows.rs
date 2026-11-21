@@ -11,6 +11,7 @@ use workspace_runtime::dashboard_filter::display_name;
 use workspace_runtime::recent_repositories::describe;
 
 use crate::copy;
+use crate::model::OperationKind;
 use crate::model::times;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub struct ReadySummary {
     pub dirty: Option<String>,
     pub conflicts: Option<String>,
     pub sync: String,
+    pub operation: Option<&'static str>,
     pub checked_at: String,
 }
 
@@ -117,6 +119,7 @@ where
         dirty: (summary.changed > 0).then(|| copy::changed_files(summary.changed)),
         conflicts: (summary.conflicts > 0).then(|| copy::conflict_files(summary.conflicts)),
         sync: sync_label(summary),
+        operation: OperationKind::from_progress(summary.operations).map(OperationKind::job_label),
         checked_at: times::checked_label(report.checked_at, zone),
     }
 }

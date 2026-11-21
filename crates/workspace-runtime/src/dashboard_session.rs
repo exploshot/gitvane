@@ -6,7 +6,7 @@ use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
 use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use shared_errors::{Error, RemoteConnectError, Result};
-use shared_types::endpoint::is_remote_endpoint;
+use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::provider::ProviderAccount;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_settings::RepositorySettingsOperation;
@@ -364,6 +364,12 @@ impl DashboardSession {
         credentials: Arc<dyn RepositoryCredentials>,
         job: Option<JobId>,
     ) -> CredentialSettlement<TransportResult> {
+        if remote_endpoint(&path).is_some() {
+            return CredentialSettlement {
+                result: Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }),
+                warning: None,
+            };
+        }
         let source = credentials.for_repository(&path);
         let result = execute_guarded_transport(
             Arc::clone(&self.scope),

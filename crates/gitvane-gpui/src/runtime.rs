@@ -490,6 +490,7 @@ async fn with_configured_refspecs(
     operation: TransportOperation,
 ) -> Result<TransportOperation> {
     match operation {
+        operation if is_remote_path(path) => Ok(operation),
         TransportOperation::Fetch { mut request } if request.refspecs.is_empty() => {
             let read =
                 ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };

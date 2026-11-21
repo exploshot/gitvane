@@ -128,7 +128,7 @@ use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
 };
 
-use crate::jobs::{SUPERSEDED_RETRY_LIMIT, is_cancelled, is_superseded, retry_superseded};
+use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     FileInspection, FlowDecision, InspectionMode, InspectionRequest, Listing,
     LocalPullRequestDraft, MarkChange, PageRequest, PreviewTarget, ProviderReference,
@@ -408,14 +408,7 @@ async fn read_retried<T: Send + 'static>(
     operation: ReadOperation,
     extract: fn(ReadResult) -> Result<T>,
 ) -> Result<T> {
-    let mut retries = 0;
-    loop {
-        let read = session.load(path.to_path_buf(), operation.clone()).await.and_then(extract);
-        match read {
-            Err(error) if is_superseded(&error) && retries < SUPERSEDED_RETRY_LIMIT => retries += 1,
-            result => return result,
-        }
-    }
+    extract(session.load(path.to_path_buf(), operation).await?)
 }
 
 pub struct DeferredListings {

@@ -3303,7 +3303,7 @@ fn cleanup_branch_inner(
             }
             let state = get_worktree_state(repo_path, &worktree.path)?;
             let linked = open_repository(&worktree.path)?;
-            if state.is_current || !linked.is_worktree() {
+            if state.worktree.is_current || !linked.is_worktree() {
                 return Err(refused(&candidate.branch_name, CURRENT_BRANCH));
             }
             if state.worktree.locked {

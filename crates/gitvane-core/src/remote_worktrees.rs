@@ -57,7 +57,7 @@ pub async fn remote_worktree_listing(
     let mut first_failure = None;
     for read in states {
         match (read.state, read.error) {
-            (Some(state), _) if state.is_current => {
+            (Some(state), _) if state.worktree.is_current => {
                 return mark_current(endpoint, &state.worktree.path, listed);
             }
             (None, Some(detail)) => {

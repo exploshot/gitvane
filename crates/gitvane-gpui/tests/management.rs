@@ -2,10 +2,10 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    BranchStart, HEAD_START_POINT, HealthTableRow, HistoryPurgeModel, Listing, ManagementAction,
-    ManagementBody, ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal,
-    PurgeStep, PurgeTarget, SizeAudit, SubtreeMode, mutation_unavailable_reason, purge_job_id,
-    remove_worktree_plan, repository_name,
+    BranchStart, ContextCommand, HEAD_START_POINT, HealthTableRow, HistoryPurgeModel, Listing,
+    ManagementAction, ManagementBody, ManagementModel, ManagementRefusal, ManagementTab,
+    PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit, SubtreeMode, items,
+    mutation_unavailable_reason, purge_job_id, remove_worktree_plan, repository_name,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -26,7 +26,8 @@ use workspace_runtime::mutations::MutationOperation;
 
 const REPOSITORY: &str = "/work/repo";
 const OID: &str = "0123456789abcdef0123456789abcdef01234567";
-const EXPECTED_WORKTREES: usize = 3;
+const EXPECTED_WORKTREES: usize = 5;
+const MINIMUM_WORKTREE_POPULATION: usize = 4;
 const EXPECTED_STASHES: usize = 2;
 const EXPECTED_HEALTH_ROWS: usize = 2;
 const EXPECTED_REMOVABLE: usize = 1;
@@ -82,7 +83,7 @@ fn health(body: ManagementBody) -> (gitvane_gpui::model::ManagementRow, Vec<Heal
 }
 
 #[test]
-fn worktree_rows_offer_removal_except_locked() {
+fn worktree_rows_refuse_removal_for_current_and_locked_and_offer_unlock_when_vanished() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
     assert!(matches!(model.body(&[]), ManagementBody::Loading));
@@ -90,14 +91,24 @@ fn worktree_rows_offer_removal_except_locked() {
         worktree("/work/a", false, false, false),
         worktree("/work/b", true, false, false),
         worktree("/work/c", false, false, true),
+        Worktree { is_current: true, ..worktree(REPOSITORY, false, false, false) },
+        worktree("/work/e", true, false, true),
     ]));
     model.set_leases(Listing::Listed(Vec::new()));
     let rows = rows(model.body(&[]));
+    assert!(rows.len() >= MINIMUM_WORKTREE_POPULATION);
     assert_eq!(rows.len(), EXPECTED_WORKTREES);
-    assert_eq!(rows[0].remove_label, copy::ACTION_REMOVE);
-    assert_eq!(rows[0].remove_refusal, None);
-    assert_eq!(rows[1].remove_refusal, Some(copy::WORKTREE_REMOVE_LOCKED));
-    assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
+    let worktrees: Vec<_> =
+        rows.iter().map(|row| row.worktree.clone().expect("worktree row")).collect();
+    assert_eq!(worktrees[0].remove_label, copy::ACTION_REMOVE);
+    assert_eq!(worktrees[0].remove_refusal, None);
+    assert_eq!(worktrees[1].remove_refusal, Some(copy::WORKTREE_REMOVE_LOCKED));
+    assert_eq!(worktrees[2].remove_label, copy::WORKTREE_REMOVE_REGISTRATION);
+    assert_eq!(worktrees[2].remove_refusal, None);
+    assert!(!worktrees[2].menu);
+    assert_eq!(worktrees[3].remove_refusal, Some(copy::WORKTREE_REMOVE_CURRENT));
+    assert_eq!(worktrees[4].remove_refusal, Some(copy::WORKTREE_REMOVE_LOCKED));
+    assert!(worktrees[4].menu);
     assert_eq!(
         rows[2].detail,
         format!(
@@ -109,17 +120,17 @@ fn worktree_rows_offer_removal_except_locked() {
 }
 
 #[test]
-fn current_worktree_row_offers_no_removal() {
+fn vanished_locked_worktree_menu_offers_only_unlock() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
-    model.set_worktrees(Listing::Listed(vec![worktree(REPOSITORY, false, false, false)]));
-    model.set_leases(Listing::Listed(Vec::new()));
-    let rows = rows(model.body(&[]));
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].actions.iter().all(|(action, _)| !matches!(
-        action,
-        ManagementAction::RemoveWorktree(_) | ManagementAction::RemoveWorktreeWithBranch(_)
-    )));
+    model.set_worktrees(Listing::Listed(vec![
+        worktree("/work/c", false, false, true),
+        worktree("/work/e", true, false, true),
+    ]));
+    assert!(model.worktree_target(0).is_none());
+    let target = model.worktree_target(1).expect("locked vanished worktree keeps a menu");
+    let offered: Vec<_> = items(&target, None).into_iter().map(|item| item.command).collect();
+    assert_eq!(offered, vec![ContextCommand::UnlockWorktree]);
 }
 
 #[test]

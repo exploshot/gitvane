@@ -393,8 +393,7 @@ impl Script {
             ReadOperation::Worktrees {} => ReadResult::Worktrees(vec![worktree()]),
             ReadOperation::WorktreeState { .. } => ReadResult::WorktreeState(WorktreeState {
                 cleanup_recovery: Vec::new(),
-                worktree: worktree(),
-                is_current: true,
+                worktree: Worktree { is_current: true, ..worktree() },
                 status: status(),
             }),
             ReadOperation::DiffFiles { .. } => ReadResult::DiffFiles(vec![DiffFileSummary {
@@ -957,7 +956,7 @@ async fn registered_window_completes_the_initial_remote_open_path() {
     assert_eq!(worktrees.into_list_worktrees().unwrap().len(), 1);
     let operation = ReadOperation::WorktreeState { worktree_path: WORKTREE_PATH.to_owned() };
     let state = dispatched(route, endpoint, operation).await.unwrap();
-    assert!(state.into_get_worktree_state().unwrap().is_current);
+    assert!(state.into_get_worktree_state().unwrap().worktree.is_current);
     let operation =
         ReadOperation::DiffFiles { target: DiffTarget::WorkdirToIndex, tracked_only: false };
     let files = dispatched(route, endpoint, operation).await.unwrap().into_diff_files().unwrap();
@@ -1052,7 +1051,7 @@ async fn background_graph_and_worktree_reads_carry_their_lane_to_the_remote_host
     )
     .await
     .unwrap();
-    assert!(state.into_get_worktree_state().unwrap().is_current);
+    assert!(state.into_get_worktree_state().unwrap().worktree.is_current);
     assert_eq!(harness.scripts[0].0.lanes(), [JobLane::Background; BACKGROUND_REMOTE_READ_COUNT]);
     assert_eq!(harness.observed(0), [GRAPH_COMMAND, WORKTREE_STATE_COMMAND]);
     harness.finish().await;

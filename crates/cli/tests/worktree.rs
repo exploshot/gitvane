@@ -158,7 +158,7 @@ fn worktree_add_creates_a_linked_worktree_with_a_derived_branch() {
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.add", "addWorktree");
     let data = &reply["result"]["data"];
-    assert_eq!(data["isCurrent"], false);
+    assert_eq!(data["worktree"]["isCurrent"], false);
     assert_eq!(data["worktree"]["branchName"], "wt-add");
     assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
 
@@ -225,7 +225,7 @@ fn worktree_add_bare_start_point_at_a_commit_detaches_head_like_stock_git() {
     let data = &reply["result"]["data"];
     assert!(data["worktree"]["branchName"].is_null());
     assert_eq!(data["worktree"]["headOid"], commit);
-    assert_eq!(data["isCurrent"], false);
+    assert_eq!(data["worktree"]["isCurrent"], false);
 
     let worktree_path = data["worktree"]["path"].as_str().unwrap();
     let worktree_repo = git2::Repository::open(worktree_path).unwrap();
@@ -265,7 +265,7 @@ fn worktree_add_detached_uses_the_commit_oid_and_repository_root() {
     assert_eq!(data["worktree"]["path"], fixture.path.join("detached-checkout").to_str().unwrap());
     assert_eq!(data["worktree"]["headOid"], oid);
     assert!(data["worktree"]["branchName"].is_null());
-    assert_eq!(data["isCurrent"], false);
+    assert_eq!(data["worktree"]["isCurrent"], false);
     let linked = git2::Repository::open(fixture.path.join("detached-checkout")).unwrap();
     assert!(linked.head_detached().unwrap());
     assert_eq!(linked.head().unwrap().target(), Some(fixture.head));
@@ -311,7 +311,7 @@ fn worktree_add_detached_accepts_an_absolute_path_outside_the_repository() {
     assert_eq!(data["worktree"]["path"], outside.to_str().unwrap());
     assert_eq!(data["worktree"]["headOid"], oid);
     assert!(data["worktree"]["branchName"].is_null());
-    assert_eq!(data["isCurrent"], false);
+    assert_eq!(data["worktree"]["isCurrent"], false);
     let linked = git2::Repository::open(&outside).unwrap();
     assert!(linked.head_detached().unwrap());
     assert_eq!(linked.head().unwrap().target(), Some(fixture.head));

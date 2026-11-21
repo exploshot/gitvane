@@ -285,7 +285,7 @@ fn worktree_lifecycle_invalidates_the_token_while_linked_content_edits_do_not() 
     assert_eq!(missing.unavailable_reason, Some(WorktreeUnavailableReason::Missing));
     let state = git_engine::get_worktree_state(fixture.path(), &missing.path).unwrap();
     assert_eq!(state.worktree.unavailable_reason, Some(WorktreeUnavailableReason::Missing));
-    assert!(!state.is_current);
+    assert!(!state.worktree.is_current);
     let locked_missing = fixture.token();
     assert_ne!(locked_missing, added);
     assert_eq!(fixture.token(), locked_missing);

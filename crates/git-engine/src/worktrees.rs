@@ -1782,7 +1782,7 @@ fn remove_worktree_internal(
             Some(current_path) => paths_match(checkout, current_path)?,
             None => false,
         };
-        unavailable_state(record.clone(), is_current)
+        unavailable_state(Worktree { is_current, ..record.clone() })
     } else {
         worktree_state(&repo, &worktree)?
     };
@@ -1793,7 +1793,7 @@ fn remove_worktree_internal(
     {
         return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_REGISTRATION_CHANGED));
     }
-    if state.is_current {
+    if state.worktree.is_current {
         return Err(invalid_worktree(REMOVE_OPERATION, CURRENT_WORKTREE_NOT_REMOVABLE));
     }
 
@@ -4669,8 +4669,10 @@ pub fn get_worktree_states_with_hook(
                     };
                     status.map(|status| WorktreeState {
                         cleanup_recovery: Vec::new(),
-                        worktree: record.clone(),
-                        is_current: current.as_deref() == Some(resolved.as_str()),
+                        worktree: Worktree {
+                            is_current: current.as_deref() == Some(resolved.as_str()),
+                            ..record.clone()
+                        },
                         status,
                     })
                 }
@@ -4749,7 +4751,6 @@ pub fn get_worktree_state(repo_path: &str, worktree_path: &str) -> Result<Worktr
         return Ok(WorktreeState {
             cleanup_recovery: Vec::new(),
             worktree: record,
-            is_current: false,
             status: unavailable_status(),
         });
     }
@@ -4842,8 +4843,8 @@ pub(crate) fn worktree_state(
     worktree: &GitWorktree,
 ) -> Result<WorktreeState, Error> {
     let worktree_path = worktree.path();
-    let record = worktree_record(repo, worktree)?;
-    let is_current = match repo.workdir() {
+    let mut record = worktree_record(repo, worktree)?;
+    record.is_current = match repo.workdir() {
         Some(current_path) if record.unavailable_reason.is_none() => {
             paths_match(worktree_path, current_path)?
         }
@@ -4854,22 +4855,17 @@ pub(crate) fn worktree_state(
         || record.unavailable_reason.is_some()
         || directory_missing(worktree_path, STATE_OPERATION)?
     {
-        return Ok(unavailable_state(record, is_current));
+        return Ok(unavailable_state(record));
     }
     let path = record.path.clone();
     let status =
         with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
 
-    Ok(WorktreeState { cleanup_recovery: Vec::new(), worktree: record, is_current, status })
+    Ok(WorktreeState { cleanup_recovery: Vec::new(), worktree: record, status })
 }
 
-fn unavailable_state(worktree: Worktree, is_current: bool) -> WorktreeState {
-    WorktreeState {
-        cleanup_recovery: Vec::new(),
-        worktree,
-        is_current,
-        status: unavailable_status(),
-    }
+fn unavailable_state(worktree: Worktree) -> WorktreeState {
+    WorktreeState { cleanup_recovery: Vec::new(), worktree, status: unavailable_status() }
 }
 
 fn unavailable_status() -> shared_types::RepositoryStatus {
@@ -4995,7 +4991,6 @@ fn repository_worktree_state(repo: &Repository, is_current: bool) -> Result<Work
     Ok(WorktreeState {
         cleanup_recovery: Vec::new(),
         worktree: repository_worktree_record(repo, is_current)?,
-        is_current,
         status,
     })
 }
@@ -5479,7 +5474,7 @@ fn worktree_removal_blockers(
 ) -> Result<Vec<ConsequenceBlocker>, Error> {
     let mut blockers = Vec::new();
 
-    if state.is_current {
+    if state.worktree.is_current {
         blockers.push(ConsequenceBlocker::WorktreeIsCurrent);
     }
     if state.worktree.locked && force < FORCE_OVERRIDE_LOCKED {

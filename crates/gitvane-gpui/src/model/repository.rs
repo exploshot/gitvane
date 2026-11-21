@@ -1069,13 +1069,12 @@ fn listed<T>(kind: RefSectionKind, groups: Vec<RefGroup>, listing: &Listing<T>) 
 
 pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     let query = query.trim();
-    let section =
-        |kind, groups, unavailable| RefSection { kind, groups, unavailable, loading: false };
+    let section = |kind, groups| RefSection { kind, groups, unavailable: false, loading: false };
     let sections = [
-        section(RefSectionKind::Branches, vec![local_group(data, query)], false),
-        section(RefSectionKind::Remotes, remote_groups(data, query), false),
+        section(RefSectionKind::Branches, vec![local_group(data, query)]),
+        section(RefSectionKind::Remotes, remote_groups(data, query)),
         listed(RefSectionKind::Tags, vec![tag_group(data, query)], &data.tags),
-        section(RefSectionKind::Stashes, vec![stash_group(data, query)], false),
+        section(RefSectionKind::Stashes, vec![stash_group(data, query)]),
         listed(RefSectionKind::Worktrees, vec![worktree_group(data, query)], &data.worktrees),
         listed(RefSectionKind::Submodules, vec![submodule_group(data, query)], &data.submodules),
         listed(RefSectionKind::Subtrees, vec![subtree_group(data, query)], &data.subtrees),

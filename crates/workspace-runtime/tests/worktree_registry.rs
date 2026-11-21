@@ -244,7 +244,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
             .unwrap()
             .into_get_worktree_state()
             .unwrap();
-    assert!(!state.is_current);
+    assert!(!state.worktree.is_current);
     mutate!(MutationOperation::WorktreeLock {
         request: WorktreeLockRequest {
             worktree_path: created.worktree.path.clone(),

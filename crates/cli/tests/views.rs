@@ -28,7 +28,7 @@ fn bounded_report_marks_truncation_without_splitting_unicode() {
 }
 
 fn row(branch: &str, path: &str) -> Value {
-    json!({"branchName": branch, "path": path, "headOid": "a".repeat(40), "locked": false, "prunable": false})
+    json!({"branchName": branch, "path": path, "headOid": "a".repeat(40), "locked": false, "prunable": false, "isCurrent": false})
 }
 fn result(rows: Vec<Value>) -> Vec<Worktree> {
     serde_json::from_value(json!(rows)).unwrap()

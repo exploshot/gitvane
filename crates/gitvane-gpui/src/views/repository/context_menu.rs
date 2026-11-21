@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -50,17 +50,13 @@ impl RepositoryView {
             }
             RepositoryState::Ready(data) if data.names_registered_only(id) => return,
             RepositoryState::Ready(data) if data.names_worktree(id) => {
-                let listed = data.worktree_entry(id);
-                if listed.is_some_and(|(_, worktree)| worktree.unavailable_reason.is_some()) {
-                    return;
+                match data.worktree_entry(id) {
+                    Some((index, worktree)) => match ContextTarget::worktree(index, worktree) {
+                        Some(target) => Some(target),
+                        None => return,
+                    },
+                    None => None,
                 }
-                listed.map(|(index, worktree)| ContextTarget::Worktree {
-                    index,
-                    path: worktree.path.clone(),
-                    has_branch: worktree.branch_name.is_some(),
-                    locked: worktree.locked,
-                    current: Path::new(&worktree.path) == self.path,
-                })
             }
             RepositoryState::Ready(data) => {
                 data.context_target(id, |name| self.graph.ref_view(name))

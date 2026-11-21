@@ -953,7 +953,6 @@ pub struct WorktreeState {
     #[specta(optional)]
     pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
     pub worktree: Worktree,
-    pub is_current: bool,
     pub status: RepositoryStatus,
 }
 

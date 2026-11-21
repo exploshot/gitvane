@@ -2,7 +2,8 @@ use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
     BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, ContextTargetState,
     DeleteRemoteBranchRequest, HistoryEdit, PatchApplyRequest, RebaseAvailability, ResetMode,
-    ResetRequest, RevertRequest, StashEntry, TagAnnotation, TagCreateRequest, WorktreeLockRequest,
+    ResetRequest, RevertRequest, StashEntry, TagAnnotation, TagCreateRequest, Worktree,
+    WorktreeLockRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -157,6 +158,18 @@ impl BranchContext {
 }
 
 impl ContextTarget {
+    pub fn worktree(index: usize, worktree: &Worktree) -> Option<Self> {
+        let available = worktree.unavailable_reason.is_none();
+        (available || worktree.locked).then(|| Self::Worktree {
+            index,
+            path: worktree.path.clone(),
+            has_branch: worktree.branch_name.is_some(),
+            locked: worktree.locked,
+            current: worktree.is_current,
+            available,
+        })
+    }
+
     fn ref_context(&self) -> Option<(&BranchRef, &BranchContext)> {
         match self {
             Self::Branch(branch, context) | Self::Remote(branch, context) => {
@@ -218,6 +231,7 @@ pub enum ContextTarget {
         has_branch: bool,
         locked: bool,
         current: bool,
+        available: bool,
     },
     Header {
         tags: Option<usize>,
@@ -791,6 +805,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
 
 fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
     match (target, command) {
+        (ContextTarget::Worktree { available: false, .. }, command) => command != C::UnlockWorktree,
         (ContextTarget::WorkingFile { group, .. }, C::StageFile) => *group == WorkingGroup::Staged,
         (ContextTarget::WorkingFile { group, .. }, C::UnstageFile) => {
             *group != WorkingGroup::Staged

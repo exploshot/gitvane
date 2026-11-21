@@ -495,7 +495,7 @@ fn add_list_and_get_state_report_the_created_worktree() {
         .expect("fixture head must have a target")
         .to_string();
     assert_eq!(state.worktree.head_oid.as_deref(), Some(expected_head_oid.as_str()));
-    assert!(!state.is_current, "new worktree must not be current");
+    assert!(!state.worktree.is_current, "new worktree must not be current");
     assert!(!state.worktree.locked, "new worktree must not be locked");
     let added_path = state.worktree.path;
 
@@ -513,7 +513,41 @@ fn add_list_and_get_state_report_the_created_worktree() {
     let selected = git_engine::get_worktree_state(repo_path(&fixture), &listed.path)
         .expect("worktree state must be available");
     assert_eq!(selected.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
-    assert!(!selected.is_current, "selected linked worktree must not be current");
+    assert!(!selected.worktree.is_current, "selected linked worktree must not be current");
+}
+
+#[test]
+fn listing_marks_only_the_opened_worktree_as_current() {
+    let fixture = build_fixture("current-flag");
+    let linked = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created")
+    .worktree
+    .path;
+    let main = repo_path(&fixture).to_owned();
+
+    let from_main = git_engine::list_worktrees(&main).expect("main listing");
+    assert_population_and_count(from_main.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD, 2);
+    let current_from_main: Vec<_> = from_main
+        .iter()
+        .filter(|worktree| worktree.is_current)
+        .map(|worktree| &worktree.path)
+        .collect();
+    assert_eq!(current_from_main, vec![&main]);
+
+    let from_linked = git_engine::list_worktrees(&linked).expect("linked listing");
+    assert_population_and_count(from_linked.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD, 2);
+    let current_from_linked: Vec<_> = from_linked
+        .iter()
+        .filter(|worktree| worktree.is_current)
+        .map(|worktree| &worktree.path)
+        .collect();
+    assert_eq!(current_from_linked, vec![&linked]);
 }
 
 #[cfg(unix)]
@@ -5303,7 +5337,7 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
             .expect("registered state must be readable");
         let batched = entry.state.as_ref().expect("registered batch state must be readable");
         assert_eq!(batched.worktree.path, individual.worktree.path);
-        assert_eq!(batched.is_current, individual.is_current);
+        assert_eq!(batched.worktree.is_current, individual.worktree.is_current);
         assert_eq!(batched.status.head_sha, individual.status.head_sha);
         assert!(entry.error.is_none());
     }
@@ -5438,7 +5472,7 @@ fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
         state.worktree.unavailable_reason,
         Some(shared_types::WorktreeUnavailableReason::Missing)
     );
-    assert!(!state.is_current, "a deleted worktree must not be reported as current");
+    assert!(!state.worktree.is_current, "a deleted worktree must not be reported as current");
     assert!(state.status.head.is_none(), "a missing worktree must not report a head ref");
     assert!(state.status.head_sha.is_none(), "a missing worktree must not report a head sha");
     assert!(state.status.entries.is_empty(), "a missing worktree must not report status entries");

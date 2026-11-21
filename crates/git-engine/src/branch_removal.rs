@@ -118,7 +118,7 @@ pub fn remove_branch_and_worktree_with(
             }));
         }
         let state = get_worktree_state(repo_path, &worktree.path)?;
-        if state.is_current {
+        if state.worktree.is_current {
             return Err(rejected(BranchRemovalRejection::BranchCheckedOut {
                 branch_name: branch_name.to_string(),
                 worktree_path: worktree.path.clone(),

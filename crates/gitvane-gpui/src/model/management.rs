@@ -1451,14 +1451,7 @@ impl ManagementModel {
     }
 
     pub fn worktree_target(&self, index: usize) -> Option<ContextTarget> {
-        let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
-        worktree.unavailable_reason.is_none().then(|| ContextTarget::Worktree {
-            index,
-            path: worktree.path.clone(),
-            has_branch: worktree.branch_name.is_some(),
-            locked: worktree.locked,
-            current: worktree.is_current,
-        })
+        ContextTarget::worktree(index, self.worktrees.as_ref()?.listed()?.get(index)?)
     }
 
     pub fn submodule_workdir(&self, index: usize) -> Option<String> {
@@ -1787,7 +1780,7 @@ fn worktree_row(
             .collect(),
         worktree: Some(WorktreeRow {
             index,
-            menu: worktree.unavailable_reason.is_none(),
+            menu: ContextTarget::worktree(index, worktree).is_some(),
             remove_label: if registration_only {
                 copy::WORKTREE_REMOVE_REGISTRATION
             } else {

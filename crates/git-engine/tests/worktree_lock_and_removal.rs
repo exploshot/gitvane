@@ -450,7 +450,7 @@ fn listing_keeps_a_locked_worktree_with_a_deleted_directory() {
     let state = git_engine::get_worktree_state(repo_path(&fixture), &worktree_path)
         .expect("state of a locked missing worktree must resolve");
     assert!(state.worktree.locked);
-    assert!(!state.is_current);
+    assert!(!state.worktree.is_current);
     assert!(state.status.entries.is_empty());
 }
 

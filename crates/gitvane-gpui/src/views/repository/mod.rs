@@ -2171,13 +2171,20 @@ impl RepositoryView {
             WorkingTarget::Current => self.path.clone(),
             WorkingTarget::Inspected => self.shown_path(),
         };
-        for diff in [DiffTarget::IndexToHead, DiffTarget::WorkdirToIndex] {
+        let targets = [DiffTarget::IndexToHead, DiffTarget::WorkdirToIndex];
+        let applied = Rc::new(Cell::new(0usize));
+        for diff in targets.clone() {
             let group = working_stats_group(&path);
+            let applied = Rc::clone(&applied);
+            let target_count = targets.len();
             let loading = self.runtime.diff_stats(path.clone(), diff.clone());
             self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
                 let effect = view.working_model_mut(target).apply_stats(generation, &diff, outcome);
                 if matches!(effect, WorkingEffect::Applied) {
-                    view.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                    applied.set(applied.get() + 1);
+                    if applied.get() == target_count {
+                        view.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                    }
                 }
                 if let WorkingEffect::Failed(error) = effect {
                     let key = MessageKey {

@@ -1722,7 +1722,6 @@ const STACK_RESTORE_PREFIX: &str = "stack-restore-";
 const STACK_RESTORE_BRANCHES_PREFIX: &str = "stack-restore-branches-";
 pub const STACK_RESTORE_OVERFLOW_ID: &str = "stack-restore-overflow";
 pub const STACK_RESTORE_EMPTY_SELECTOR: &str = "stack-restore-empty";
-const STACK_IMPORT_PREFIX: &str = "stack-import-";
 const STACK_IMPORT_REVIEW_PREFIX: &str = "stack-import-review-";
 const STACK_REJECTED_PREFIX: &str = "stack-rejected-";
 const STACK_PAUSE_PREFIX: &str = "stack-pause-";

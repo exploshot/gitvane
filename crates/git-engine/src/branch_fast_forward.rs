@@ -3,7 +3,10 @@ use shared_errors::Error;
 use shared_types::{BranchFastForwardOutcome, BranchFastForwardRequest};
 use std::path::Path;
 
+use crate::GitEnvironmentPolicy;
 use crate::branch_fast_forward_tip::{STALE_BRANCH, confirm_up_to_date};
+use crate::merge::fast_forward_merge;
+use crate::merge_cleanup::linked_worktree_is_dirty;
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
 use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
@@ -14,6 +17,7 @@ const REFLOG_MESSAGE: &str = "gitvane: fast-forward branch";
 const INVALID_BRANCH: &str = "the name is not a valid local branch";
 const MISSING_BRANCH: &str = "the local branch does not exist";
 const MISSING_UPSTREAM: &str = "no target was supplied and the branch has no upstream";
+const DIRTY_WORKTREE: &str = "the worktree has local changes";
 const OPERATION_IN_PROGRESS: &str = "a repository operation is in progress";
 const NON_FAST_FORWARD: &str = "the current tip is not an ancestor of the target";
 const INVALID_TIP: &str = "the branch does not point to a commit";
@@ -47,7 +51,8 @@ pub fn fast_forward_branch(
             git_err(OPERATION, error)
         }
     })?;
-    let mut unreadable_worktrees = refuse_occupied_worktree(repo_path, name)?;
+    let scan = scan_worktrees(repo_path, name)?;
+    let mut unreadable_worktrees = scan.unreadable;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
     let previous = branch.get().target().ok_or_else(|| refused(name, INVALID_TIP))?;
     repo.find_commit(previous).map_err(|error| {
@@ -88,8 +93,14 @@ pub fn fast_forward_branch(
     }
     if up_to_date {
         confirm_up_to_date(&repo, &branch_ref, name, target)?;
+    } else if let Some(path) = scan.occupant {
+        fast_forward_occupied(&path, &branch_ref, name, previous, target)?;
     } else {
-        unreadable_worktrees = refuse_occupied_worktree(repo_path, name)?;
+        let rescan = scan_worktrees(repo_path, name)?;
+        if let Some(path) = rescan.occupant {
+            return Err(occupied(name, &path));
+        }
+        unreadable_worktrees = rescan.unreadable;
         repo.reference_matching(&branch_ref, target, true, previous, REFLOG_MESSAGE).map_err(
             |error| {
                 if error.code() == ErrorCode::Modified || error.code() == ErrorCode::Locked {
@@ -109,17 +120,46 @@ pub fn fast_forward_branch(
     })
 }
 
-fn refuse_occupied_worktree(repo_path: &str, branch_name: &str) -> Result<Vec<String>, Error> {
+struct WorktreeScan {
+    unreadable: Vec<String>,
+    occupant: Option<String>,
+}
+
+fn fast_forward_occupied(
+    path: &str,
+    branch_ref: &str,
+    name: &str,
+    previous: Oid,
+    target: Oid,
+) -> Result<(), Error> {
+    let linked = open_repository(path)?;
+    if repository_operation_in_progress(&linked) {
+        return Err(refused(name, &format!("{OPERATION_IN_PROGRESS}: {path}")));
+    }
+    if linked_worktree_is_dirty(&linked, GitEnvironmentPolicy::HonourCaller)? {
+        return Err(refused(name, &format!("{DIRTY_WORKTREE}: {path}")));
+    }
+    if !fast_forward_merge(path, branch_ref, previous, target, GitEnvironmentPolicy::HonourCaller)?
+    {
+        return Err(refused(name, STALE_BRANCH));
+    }
+    Ok(())
+}
+
+fn occupied(branch_name: &str, path: &str) -> Error {
+    refused(branch_name, &format!("branch is checked out in worktree {path}"))
+}
+
+fn scan_worktrees(repo_path: &str, branch_name: &str) -> Result<WorktreeScan, Error> {
     let worktrees = list_worktrees(repo_path)
         .map_err(|error| refused(branch_name, &format!("{WORKTREE_SCAN_FAILED}: {error}")))?;
     let mut unreadable = Vec::new();
     let mut unknown_head = Vec::new();
+    let mut occupant = None;
     for worktree in worktrees {
         if worktree.branch_name.as_deref() == Some(branch_name) {
-            return Err(refused(
-                branch_name,
-                &format!("branch is checked out in worktree {}", worktree.path),
-            ));
+            occupant.get_or_insert(worktree.path);
+            continue;
         }
         if worktree.unavailable_reason.is_some() {
             if worktree.branch_name.is_none() && worktree.head_oid.is_none() {
@@ -144,7 +184,7 @@ fn refuse_occupied_worktree(repo_path: &str, branch_name: &str) -> Result<Vec<St
             &format!("{UNKNOWN_WORKTREE_HEAD}: {}", unknown_head.join(UNREADABLE_SEPARATOR)),
         ));
     }
-    Ok(unreadable)
+    Ok(WorktreeScan { unreadable, occupant })
 }
 
 fn registrations_may_hold_branch(repo_path: &str, branch_name: &str) -> Result<bool, Error> {

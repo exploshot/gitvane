@@ -886,7 +886,7 @@ fn refused(branch_name: &str, detail: &str) -> Error {
     Error::BranchMutationRefused { branch_name: branch_name.to_owned(), detail: detail.to_owned() }
 }
 
-fn linked_worktree_is_dirty(
+pub(crate) fn linked_worktree_is_dirty(
     linked: &Repository,
     environment: GitEnvironmentPolicy,
 ) -> Result<bool, Error> {

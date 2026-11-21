@@ -52,6 +52,7 @@ fn data_cells(body: &RowBody, path: &str) -> Div {
         }
         RowBody::Unavailable(message) => unavailable_cell(message, path),
         RowBody::RemoteClosed => unavailable_cell(copy::REMOTE_CLOSED, path),
+        RowBody::RemoteLive => row_cells(path, [copy::REMOTE_LIVE; 3]),
     }
 }
 
@@ -59,9 +60,10 @@ fn checked_line(row: &RowView) -> String {
     match &row.body {
         RowBody::Ready(summary) | RowBody::Stale(summary) => copy::checked_at(&summary.checked_at),
         _ if row.open_tab => copy::OPEN_TAB.to_owned(),
-        RowBody::Loading | RowBody::Unavailable(_) | RowBody::RemoteClosed => {
-            copy::UNKNOWN.to_owned()
-        }
+        RowBody::Loading
+        | RowBody::Unavailable(_)
+        | RowBody::RemoteClosed
+        | RowBody::RemoteLive => copy::UNKNOWN.to_owned(),
     }
 }
 

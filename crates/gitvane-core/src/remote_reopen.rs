@@ -706,6 +706,11 @@ impl SessionRemoteReopener {
         let state = self.state()?;
         Ok(RemoteSessions {
             live_endpoints: state.sessions.values().map(|live| live.endpoint.clone()).collect(),
+            live_locations: state
+                .sessions
+                .iter()
+                .map(|(location, live)| (location.clone(), live.endpoint.clone()))
+                .collect(),
             unreachable_locations: state.unreachable.clone(),
         })
     }

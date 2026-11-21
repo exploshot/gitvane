@@ -49,12 +49,17 @@ impl RemoteRecentLocation {
 
 pub struct RemoteSessions {
     pub live_endpoints: HashSet<String>,
+    pub live_locations: HashMap<RemoteRecentLocation, String>,
     pub unreachable_locations: HashSet<RemoteRecentLocation>,
 }
 
 impl RemoteSessions {
     pub fn process_without_sessions() -> Self {
-        Self { live_endpoints: HashSet::new(), unreachable_locations: HashSet::new() }
+        Self {
+            live_endpoints: HashSet::new(),
+            live_locations: HashMap::new(),
+            unreachable_locations: HashSet::new(),
+        }
     }
 }
 
@@ -196,7 +201,7 @@ fn remote_descriptor(
 ) -> Result<RecentRemoteRepository> {
     let port = resolved_port(authority_port, query, input)?;
     let label = remote_label(query, &remote_path)?;
-    Ok(RecentRemoteRepository { host, port, remote_path, label })
+    Ok(RecentRemoteRepository { host, port, remote_path, label, live_endpoint: None })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,7 +280,8 @@ fn classify_remote(entry: &mut RecentRepositoryEntry, sessions: &RemoteSessions)
                 .unreachable_locations
                 .contains(&target.location())
                 .then_some(RecentRepositoryAvailability::RemoteHostUnreachable);
-            entry.remote = Some(target.descriptor);
+            let live_endpoint = sessions.live_locations.get(&target.location()).cloned();
+            entry.remote = Some(RecentRemoteRepository { live_endpoint, ..target.descriptor });
         }
         Err(Error::RepositoryUriInvalid { .. }) => {
             entry.availability = Some(RecentRepositoryAvailability::InvalidRepository);

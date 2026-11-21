@@ -76,6 +76,7 @@ fn remote_entry(availability: Option<RecentRepositoryAvailability>) -> RecentRep
             port: None,
             remote_path: "/srv/remote".to_owned(),
             label: "remote".to_owned(),
+            live_endpoint: None,
         }),
     }
 }

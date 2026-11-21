@@ -29,7 +29,11 @@ fn classified_with_live(
     paths: Vec<String>,
     live_endpoints: HashSet<String>,
 ) -> Vec<RecentRepositoryEntry> {
-    let sessions = RemoteSessions { live_endpoints, unreachable_locations: HashSet::new() };
+    let sessions = RemoteSessions {
+        live_endpoints,
+        live_locations: Default::default(),
+        unreachable_locations: HashSet::new(),
+    };
     classified_with_sessions(paths, &sessions)
 }
 
@@ -63,6 +67,7 @@ fn recorded_remote_entry_carries_host_label_and_remote_path() {
             port: None,
             remote_path: REMOTE_PATH.to_owned(),
             label: "everest workspace".to_owned(),
+            live_endpoint: None,
         })
     );
     assert_eq!(describe(&entries[0]), format!("{HOST}:{REMOTE_PATH}"));
@@ -172,6 +177,7 @@ fn remote_path_without_a_repository_name_is_invalid_rather_than_labelled_by_host
 fn unreachable_sessions(location: RemoteRecentLocation) -> RemoteSessions {
     RemoteSessions {
         live_endpoints: HashSet::new(),
+        live_locations: Default::default(),
         unreachable_locations: HashSet::from([location]),
     }
 }

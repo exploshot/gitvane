@@ -62,6 +62,7 @@ fn snapshot() -> DashboardSnapshot {
         port: Some(2222),
         remote_path: "/srv/work".to_owned(),
         label: "work".to_owned(),
+        live_endpoint: None,
     };
     snapshot_of(vec![
         entry(REMOTE_PATH, None, Some(remote)),

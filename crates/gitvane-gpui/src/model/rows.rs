@@ -49,6 +49,7 @@ pub enum RowBody {
     Stale(ReadySummary),
     Unavailable(&'static str),
     RemoteClosed,
+    RemoteLive,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +129,7 @@ fn status_of(body: &RowBody) -> StatusTone {
         RowBody::Stale(_) => StatusTone::Stale,
         RowBody::Ready(summary) if summary.conflicts.is_some() => StatusTone::Conflict,
         RowBody::Ready(summary) if summary.dirty.is_some() => StatusTone::Dirty,
-        RowBody::Ready(_) => StatusTone::Clean,
+        RowBody::Ready(_) | RowBody::RemoteLive => StatusTone::Clean,
     }
 }
 
@@ -144,6 +145,7 @@ where
         RowState::Ready(report) => RowBody::Ready(ready_summary(report, zone)),
         RowState::Unavailable(reason) => RowBody::Unavailable(unavailable_copy(reason)),
         RowState::RemoteClosed => RowBody::RemoteClosed,
+        RowState::RemoteLive => RowBody::RemoteLive,
     }
 }
 
@@ -169,6 +171,6 @@ where
         actions: recent_actions(row, current),
         failure: snapshot.row_failure(row.path()).map(|failure| failure.source),
         last_opened: times::opened_label(row.entry.opened_at, zone),
-        open_tab: !row.is_remote() && open.iter().any(|tab| tab.as_path() == Path::new(row.path())),
+        open_tab: open.iter().any(|tab| tab.as_path() == Path::new(row.open_target())),
     }
 }

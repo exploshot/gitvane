@@ -335,6 +335,7 @@ pub enum RowPhase {
     Stale,
     Unavailable,
     RemoteClosed,
+    RemoteLive,
 }
 
 #[derive(Debug, Clone)]
@@ -344,6 +345,7 @@ pub enum RowState {
     Stale { report: RepositoryReport, cause: StaleCause },
     Unavailable(UnavailableReason),
     RemoteClosed,
+    RemoteLive,
 }
 
 impl RowState {
@@ -354,6 +356,7 @@ impl RowState {
             Self::Stale { .. } => RowPhase::Stale,
             Self::Unavailable(_) => RowPhase::Unavailable,
             Self::RemoteClosed => RowPhase::RemoteClosed,
+            Self::RemoteLive => RowPhase::RemoteLive,
         }
     }
 
@@ -361,23 +364,32 @@ impl RowState {
         match self {
             Self::Loading { previous } => previous.as_ref(),
             Self::Ready(report) | Self::Stale { report, .. } => Some(report),
-            Self::Unavailable(_) | Self::RemoteClosed => None,
+            Self::Unavailable(_) | Self::RemoteClosed | Self::RemoteLive => None,
         }
     }
 
     pub fn unavailable_reason(&self) -> Option<&UnavailableReason> {
         match self {
             Self::Unavailable(reason) => Some(reason),
-            Self::Loading { .. } | Self::Ready(_) | Self::Stale { .. } | Self::RemoteClosed => None,
+            Self::Loading { .. }
+            | Self::Ready(_)
+            | Self::Stale { .. }
+            | Self::RemoteClosed
+            | Self::RemoteLive => None,
         }
     }
 }
 
 pub fn remote_state(entry: &RecentRepositoryEntry) -> RowState {
-    match saved_unavailable(entry.availability) {
-        Some(reason) => RowState::Unavailable(reason),
-        None => RowState::RemoteClosed,
+    match (saved_unavailable(entry.availability), live_endpoint(entry)) {
+        (Some(reason), _) => RowState::Unavailable(reason),
+        (None, Some(_)) => RowState::RemoteLive,
+        (None, None) => RowState::RemoteClosed,
     }
+}
+
+fn live_endpoint(entry: &RecentRepositoryEntry) -> Option<&str> {
+    entry.remote.as_ref().and_then(|remote| remote.live_endpoint.as_deref())
 }
 
 #[derive(Debug, Clone)]
@@ -393,6 +405,17 @@ impl DashboardRow {
 
     pub fn is_remote(&self) -> bool {
         self.entry.remote.is_some()
+    }
+
+    pub fn live_endpoint(&self) -> Option<&str> {
+        live_endpoint(&self.entry)
+    }
+
+    pub fn open_target(&self) -> &str {
+        match self.live_endpoint() {
+            Some(endpoint) => endpoint,
+            None => &self.entry.path,
+        }
     }
 
     pub fn summary(&self) -> Option<&RepositorySummary> {
@@ -554,7 +577,8 @@ fn settle_interrupted(state: &mut RowState) {
         RowState::Ready(_)
         | RowState::Stale { .. }
         | RowState::Unavailable(_)
-        | RowState::RemoteClosed => return,
+        | RowState::RemoteClosed
+        | RowState::RemoteLive => return,
     };
     *state = settled;
 }

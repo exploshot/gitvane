@@ -15,6 +15,7 @@ pub const NO_UPSTREAM: &str = "No upstream";
 pub const UNKNOWN: &str = "—";
 pub const UP_TO_DATE: &str = "Up to date";
 pub const REMOTE_CLOSED: &str = "Remote session is closed.";
+pub const REMOTE_LIVE: &str = "Remote session is open.";
 pub const REMOTE_SESSION_EXPIRED: &str = "Remote session expired.";
 pub const REMOTE_HOST_UNREACHABLE: &str = "Remote host is unreachable.";
 pub const REMOTE_REPOSITORY_UNSUPPORTED: &str =

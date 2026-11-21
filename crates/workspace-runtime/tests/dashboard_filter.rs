@@ -101,6 +101,7 @@ fn query_matches_the_remote_display_path_not_the_raw_path() {
         port: Some(REMOTE_PORT),
         remote_path: REMOTE_PATH.to_owned(),
         label: REMOTE_LABEL.to_owned(),
+        live_endpoint: None,
     });
     let snapshot = DashboardSnapshot {
         generation: 1,

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::Deserialize;
 use shared_errors::Result;
@@ -7,6 +8,8 @@ use shared_types::dependency_insights::{
     PackageSource, ResolvedVersion,
 };
 use toml::Spanned;
+
+use crate::inventory::{LockGraph, LockNode};
 
 use super::{
     CargoLockfile, input,
@@ -17,6 +20,8 @@ const MIN_CARGO_LOCK_VERSION: i64 = 1;
 const MAX_CARGO_LOCK_VERSION: i64 = 4;
 const CRATES_IO_GIT_INDEX: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const CRATES_IO_SPARSE_INDEX: &str = "sparse+https://index.crates.io/";
+const MASTER_BRANCH_QUERY: &str = "?branch=master";
+const PRECISE_SEPARATOR: char = '#';
 const INVALID_LOCKFILE: &str = "invalid Cargo lockfile structure";
 const UNSUPPORTED_LOCK_VERSION: &str = "unsupported Cargo lockfile version";
 const INVALID_LOCK_PACKAGE: &str = "invalid or duplicate Cargo lockfile package";
@@ -112,6 +117,82 @@ pub(super) fn parse(input: CargoLockfile<'_>) -> Result<LockedPackages> {
     Ok(packages)
 }
 
+pub(crate) fn graph(input: CargoLockfile<'_>) -> Result<LockGraph> {
+    let path = input.path;
+    let packages = parse(input)?;
+    let mut targets = BTreeMap::new();
+    let mut nodes = Vec::new();
+    for (name, candidates) in &packages {
+        let counts = version_counts(candidates);
+        for package in candidates {
+            let id: Arc<str> = node_id(name, package).into();
+            let unique_version = counts.get(&package.version) == Some(&1);
+            for key in edge_keys(name, package, candidates.len() == 1, unique_version) {
+                targets.insert(key, Arc::clone(&id));
+            }
+            nodes.push((name, package, id));
+        }
+    }
+    let mut graph = LockGraph::new();
+    for (name, package, id) in nodes {
+        let mut dependencies = BTreeSet::new();
+        for edge in package.dependencies.iter().flatten() {
+            let target =
+                targets.get(edge).ok_or_else(|| input::lockfile_error(path, INVALID_LOCKFILE))?;
+            dependencies.insert(Arc::clone(target));
+        }
+        graph.insert(
+            id,
+            LockNode {
+                name: name.clone(),
+                version: package.resolved.version.clone(),
+                source: package.package_source,
+                dependencies: dependencies.into_iter().collect(),
+            },
+        );
+    }
+    Ok(graph)
+}
+
+fn node_id(name: &str, package: &LockedPackage) -> String {
+    format!("{name} {} {:?}", package.resolved.version, package.source)
+}
+
+fn version_counts(candidates: &[LockedPackage]) -> BTreeMap<&semver::Version, usize> {
+    let mut counts = BTreeMap::new();
+    for candidate in candidates {
+        *counts.entry(&candidate.version).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn edge_keys(
+    name: &str,
+    package: &LockedPackage,
+    sole: bool,
+    unique_version: bool,
+) -> impl Iterator<Item = String> {
+    let versioned = format!("{name} {}", package.version);
+    let unsourced = package.source.is_none();
+    let encoded = package.source.as_deref().map(without_precise);
+    let sourced = encoded.map(|source| format!("{versioned} ({source})"));
+    let default_branch = encoded
+        .and_then(|source| source.strip_suffix(MASTER_BRANCH_QUERY))
+        .map(|source| format!("{versioned} ({source})"));
+    sole.then(|| name.to_owned())
+        .into_iter()
+        .chain((unique_version || unsourced).then_some(versioned))
+        .chain(sourced)
+        .chain(default_branch)
+}
+
+fn without_precise(source: &str) -> &str {
+    match source.rsplit_once(PRECISE_SEPARATOR) {
+        Some((url, _)) => url,
+        None => source,
+    }
+}
+
 fn classify_source(source: Option<&str>) -> PackageSource {
     match source {
         None => PackageSource::Path,
@@ -175,23 +256,15 @@ pub(super) fn resolve<'a>(
             None => BTreeSet::new(),
         },
     };
-    let mut version_counts = BTreeMap::<&semver::Version, usize>::new();
-    for candidate in candidates {
-        *version_counts.entry(&candidate.version).or_insert(0) += 1;
-    }
+    let counts = version_counts(candidates);
+    let sole = candidates.len() == 1;
     Ok(candidates
         .iter()
         .filter(|package| {
+            let unique_version = counts.get(&package.version) == Some(&1);
             requirement.matches(&package.version)
-                && (candidates.len() == 1 && edges.contains(declaration.name.as_str())
-                    || version_counts.get(&package.version) == Some(&1)
-                        && edges
-                            .contains(format!("{} {}", declaration.name, package.version).as_str())
-                    || package.source.as_ref().is_some_and(|source| {
-                        edges.contains(
-                            format!("{} {} ({source})", declaration.name, package.version).as_str(),
-                        )
-                    }))
+                && edge_keys(&declaration.name, package, sole, unique_version)
+                    .any(|key| edges.contains(key.as_str()))
         })
         .collect())
 }

@@ -29,7 +29,7 @@ const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
 const CURRENT_BRANCH: &str = "cannot delete the current HEAD branch";
 const BRANCH_EXISTS: &str = "branch already exists";
-const UNMERGED_BRANCH: &str = "branch is not merged into";
+const UNMERGED_BRANCH: &str = "is not reachable from its upstream or any remote branch";
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
@@ -268,11 +268,14 @@ fn delete_branch_internal(
         });
     }
     if !request.force {
-        let (merged, target_name) = branch_merge_status(repo, &branch, DELETE)?;
+        let (merged, _) = branch_merge_status(repo, &branch, DELETE)?;
         if !merged {
             return Err(Error::BranchMutationRefused {
                 branch_name: request.branch_name.clone(),
-                detail: format!("{UNMERGED_BRANCH} {target_name}; explicit opt-in required"),
+                detail: format!(
+                    "{} {UNMERGED_BRANCH}; explicit opt-in required",
+                    request.branch_name
+                ),
             });
         }
     }
@@ -511,24 +514,15 @@ pub(crate) fn branch_merge_status(
         let target = upstream.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
         fallback_name.clone_from(&name);
         candidates.push((target.id(), name));
-    } else {
-        match repo.head() {
-            Ok(head) => {
-                let target = head.peel_to_commit().map_err(|err| git_err(operation, err))?;
-                candidates.push((target.id(), HEAD_REVISION.to_owned()));
-            }
-            Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {}
-            Err(err) => return Err(git_err(operation, err)),
-        }
     }
-    for (target, name) in candidates {
-        let merged = target == tip.id()
-            || repo.graph_descendant_of(target, tip.id()).map_err(|err| git_err(operation, err))?;
-        if merged {
-            return Ok((true, name));
+    match repo.head() {
+        Ok(head) => {
+            let target = head.peel_to_commit().map_err(|err| git_err(operation, err))?;
+            candidates.push((target.id(), HEAD_REVISION.to_owned()));
         }
+        Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {}
+        Err(err) => return Err(git_err(operation, err)),
     }
-    let mut remotes: Vec<(Oid, String)> = Vec::new();
     for remote in repo.branches(Some(BranchType::Remote)).map_err(|err| git_err(operation, err))? {
         let (remote, _) = remote.map_err(|err| git_err(operation, err))?;
         if remote.get().kind() != Some(ReferenceType::Direct) {
@@ -536,50 +530,24 @@ pub(crate) fn branch_merge_status(
         }
         let target = remote.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
         let name = remote.get().name().map_err(|err| git_err(operation, err))?.to_owned();
-        remotes.push((target.id(), name));
+        candidates.push((target.id(), name));
     }
-    if let Some((_, name)) = remotes.iter().find(|(target, _)| *target == tip.id()) {
+    if let Some((_, name)) = candidates.iter().find(|(target, _)| *target == tip.id()) {
         return Ok((true, name.clone()));
     }
-    if remote_walk_reaches(repo, &remotes, &tip, operation)? {
-        for (target, name) in &remotes {
-            let merged = repo
-                .graph_descendant_of(*target, tip.id())
-                .map_err(|err| git_err(operation, err))?;
-            if merged {
-                return Ok((true, name.clone()));
-            }
+    if candidates.is_empty() {
+        return Ok((false, fallback_name));
+    }
+    let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
+    for (target, _) in &candidates {
+        walk.push(*target).map_err(|err| git_err(operation, err))?;
+    }
+    for id in walk {
+        if id.map_err(|err| git_err(operation, err))? == tip.id() {
+            return Ok((true, fallback_name));
         }
     }
     Ok((false, fallback_name))
-}
-
-fn remote_walk_reaches(
-    repo: &Repository,
-    remotes: &[(Oid, String)],
-    tip: &git2::Commit<'_>,
-    operation: &'static str,
-) -> Result<bool, Error> {
-    if remotes.is_empty() {
-        return Ok(false);
-    }
-    let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
-    walk.set_sorting(git2::Sort::TIME).map_err(|err| git_err(operation, err))?;
-    for (target, _) in remotes {
-        walk.push(*target).map_err(|err| git_err(operation, err))?;
-    }
-    let oldest = tip.time().seconds();
-    for id in walk {
-        let id = id.map_err(|err| git_err(operation, err))?;
-        if id == tip.id() {
-            return Ok(true);
-        }
-        let commit = repo.find_commit(id).map_err(|err| git_err(operation, err))?;
-        if commit.time().seconds() < oldest {
-            return Ok(false);
-        }
-    }
-    Ok(false)
 }
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {

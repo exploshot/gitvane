@@ -40,8 +40,6 @@ pub enum RemoteConnectError {
     InputTooLarge,
     #[error("remote host capabilities are unsupported or invalid")]
     UnsupportedHost,
-    #[error("Git is not installed on {host}. GitVane needs git on the remote host.")]
-    GitMissing { host: String },
     #[error("remote AppArmor profile {profile} is unavailable")]
     AppArmorProfileUnavailable { profile: &'static str },
     #[error("remote packaged resource {path} is missing or untrusted")]
@@ -183,7 +181,6 @@ impl RemoteConnectError {
             Self::InvalidIntent { .. }
             | Self::InputTooLarge
             | Self::UnsupportedHost
-            | Self::GitMissing { .. }
             | Self::AppArmorProfileUnavailable { .. }
             | Self::ResourceDirectoryUnavailable { .. }
             | Self::ConsentMissing
@@ -210,7 +207,6 @@ impl RemoteConnectError {
             Self::InvalidIntent { .. } => ("remote_connect_invalid_intent", Class::InvalidInput),
             Self::InputTooLarge => ("remote_connect_input_too_large", Class::InvalidInput),
             Self::UnsupportedHost => ("remote_connect_unsupported_host", Class::Refused),
-            Self::GitMissing { .. } => ("remote_connect_git_missing", Class::Unavailable),
             Self::AppArmorProfileUnavailable { .. } => {
                 ("remote_connect_apparmor_profile_unavailable", Class::Refused)
             }

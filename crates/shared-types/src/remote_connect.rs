@@ -530,9 +530,7 @@ impl RemoteConnectFailure {
         let (code, phase) = match error {
             Error::InvalidIntent { .. } => (Code::InvalidIntent, None),
             Error::InputTooLarge => (Code::InputTooLarge, None),
-            Error::UnsupportedHost | Error::GitMissing { .. } => {
-                (Code::UnsupportedHost, Some(Phase::Capability))
-            }
+            Error::UnsupportedHost => (Code::UnsupportedHost, Some(Phase::Capability)),
             Error::AppArmorProfileUnavailable { .. } => {
                 (Code::AppArmorProfileUnavailable, Some(Phase::Launch))
             }

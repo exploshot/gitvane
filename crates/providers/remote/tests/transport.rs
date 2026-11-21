@@ -2574,3 +2574,40 @@ async fn older_daemon_wire_failure_gains_binary_versions_without_parsing_schema_
 {
     schema_refusal(Operation::OldDatabaseNewer { value: 7 }, "peer_database_newer").await
 }
+
+#[tokio::test]
+async fn unreadable_response_names_the_request_method() -> TestResult {
+    let (client_stream, server_stream) = UnixStream::pair()?;
+    let server_task = tokio::spawn(async move {
+        let (mut socket, _) = scripted_handshake(server_stream).await?;
+        let frame = socket.next().await.ok_or("missing read")??;
+        let request: serde_json::Value = serde_json::from_str(frame.into_text()?.as_str())?;
+        let reply = serde_json::json!({
+            "jsonrpc": "2.0",
+            "protocolVersion": REMOTE_PROTOCOL_VERSION,
+            "sessionId": SCRIPTED_SESSION,
+            "incarnation": SCRIPTED_INCARNATION,
+            "id": request["id"],
+            "grantId": grant()?.as_str(),
+            "result": "not a number",
+        });
+        socket.send(Message::Text(serde_json::to_string(&reply)?.into())).await?;
+        let _closed = timeout(WAIT, socket.next()).await;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    let client = RemoteClient::<Operation, u32>::connect_private_stream(
+        client_stream,
+        &AuthSecret::from_bytes([7; AUTH_SECRET_BYTES]),
+        hello()?,
+        limits(),
+    )
+    .await?;
+    let failed = timeout(WAIT, client.request(grant()?, Operation::Immediate { value: 1 })).await?;
+    let Err(Error::RemoteCall { code, message, .. }) = failed else {
+        return Err("an unreadable response must be a typed remote call error".into());
+    };
+    assert_eq!(code, "remote_protocol_version_mismatch");
+    assert!(message.contains("repository.read"), "{message}");
+    server_task.abort();
+    Ok(())
+}

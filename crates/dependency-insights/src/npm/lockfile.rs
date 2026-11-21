@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde_json::Value;
 use shared_errors::Result;
@@ -223,8 +224,13 @@ impl<'a> ParsedLockfile<'a> {
                 }
             }
             graph.insert(
-                key.clone(),
-                LockNode { name: name.to_owned(), version, source, dependencies },
+                key.as_str().into(),
+                LockNode {
+                    name: name.to_owned(),
+                    version,
+                    source,
+                    dependencies: dependencies.into_iter().map(Arc::from).collect(),
+                },
             );
         }
         Ok(graph)
@@ -257,7 +263,8 @@ impl<'a> ParsedLockfile<'a> {
                 }
             }
             let source = registry.source(&name);
-            graph.insert(key.clone(), LockNode { name, version, source, dependencies });
+            let dependencies = dependencies.into_iter().map(Arc::from).collect();
+            graph.insert(key.as_str().into(), LockNode { name, version, source, dependencies });
         }
         Ok(graph)
     }

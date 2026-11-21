@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
+use std::sync::Arc;
 
 use shared_errors::Result;
 use shared_types::dependency_insights::*;
@@ -18,10 +19,10 @@ pub(crate) struct LockNode {
     pub name: String,
     pub version: String,
     pub source: PackageSource,
-    pub dependencies: Vec<String>,
+    pub dependencies: Vec<Arc<str>>,
 }
 
-pub(crate) type LockGraph = BTreeMap<String, LockNode>;
+pub(crate) type LockGraph = BTreeMap<Arc<str>, LockNode>;
 
 struct Reached<'g> {
     node: &'g LockNode,
@@ -125,7 +126,7 @@ pub fn diff_inventories(
         let removed = unmatched(bases, heads);
         let added = unmatched(heads, bases);
         if removed.len() == added.len() {
-            changed.extend(removed.into_iter().zip(added).map(|(before, after)| {
+            changed.extend(removed.into_iter().zip(added).map(|((_, before), (_, after))| {
                 DependencyVersionChange {
                     identity: after.identity.clone(),
                     from: before.resolved_version.clone(),
@@ -165,14 +166,15 @@ fn truncate(documents: &mut Documents) -> bool {
 fn unmatched<'a>(
     nodes: &[&'a DependencyNode],
     other: &[&DependencyNode],
-) -> Vec<&'a DependencyNode> {
+) -> Vec<(semver::Version, &'a DependencyNode)> {
     let known: BTreeSet<&str> = other.iter().map(|node| node.resolved_version.as_str()).collect();
     let mut unmatched: Vec<_> = nodes
         .iter()
         .copied()
         .filter(|node| !known.contains(node.resolved_version.as_str()))
+        .filter_map(|node| Some((semver::Version::parse(&node.resolved_version).ok()?, node)))
         .collect();
-    unmatched.sort_by(|a, b| a.resolved_version.cmp(&b.resolved_version));
+    unmatched.sort_by(|a, b| a.0.cmp(&b.0));
     unmatched
 }
 
@@ -196,7 +198,10 @@ fn walk<'g>(
 ) -> Vec<DependencyNode> {
     let mut packages: BTreeMap<(&str, &str), Vec<(&str, &'g LockNode)>> = BTreeMap::new();
     for (id, node) in graph {
-        packages.entry((node.name.as_str(), node.version.as_str())).or_default().push((id, node));
+        packages
+            .entry((node.name.as_str(), node.version.as_str()))
+            .or_default()
+            .push((id.as_ref(), node));
     }
     let mut reached: BTreeMap<&str, Reached<'g>> = BTreeMap::new();
     let mut queue: VecDeque<Pending<'g>> = VecDeque::new();
@@ -226,9 +231,9 @@ fn walk<'g>(
             continue;
         }
         for dependency in &node.dependencies {
-            let Some((key, target)) = graph.get_key_value(dependency.as_str()) else { continue };
+            let Some((key, target)) = graph.get_key_value(&**dependency) else { continue };
             let full = reached.len() - roots >= limit;
-            match reached.entry(key.as_str()) {
+            match reached.entry(key.as_ref()) {
                 Entry::Occupied(entry) => {
                     let known = entry.into_mut();
                     if known.depth == 0 || known.parents.iter().any(|(parent, _)| *parent == id) {
@@ -250,7 +255,7 @@ fn walk<'g>(
                         manifest_path: identity.manifest_path.clone(),
                         workspace_root: identity.workspace_root.clone(),
                     };
-                    queue.push_back((key.as_str(), target, child.clone(), depth + 1));
+                    queue.push_back((key.as_ref(), target, child.clone(), depth + 1));
                     slot.insert(Reached {
                         node: target,
                         identity: child,

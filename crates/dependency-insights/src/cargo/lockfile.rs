@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::Deserialize;
 use shared_errors::Result;
@@ -11,7 +12,7 @@ use toml::Spanned;
 use crate::inventory::{LockGraph, LockNode};
 
 use super::{
-    CargoLockfile, MAX_CARGO_TOML_NODES, input,
+    CargoLockfile, input,
     manifest::{self, Declaration, WorkspaceMembers},
 };
 
@@ -22,7 +23,6 @@ const CRATES_IO_SPARSE_INDEX: &str = "sparse+https://index.crates.io/";
 const INVALID_LOCKFILE: &str = "invalid Cargo lockfile structure";
 const UNSUPPORTED_LOCK_VERSION: &str = "unsupported Cargo lockfile version";
 const INVALID_LOCK_PACKAGE: &str = "invalid or duplicate Cargo lockfile package";
-const MAX_LOCK_EDGES: usize = MAX_CARGO_TOML_NODES;
 const INVALID_REQUIREMENT: &str = "invalid Cargo dependency requirement";
 
 const _: () = assert!(MIN_CARGO_LOCK_VERSION <= MAX_CARGO_LOCK_VERSION);
@@ -119,36 +119,35 @@ pub(crate) fn graph(input: CargoLockfile<'_>) -> Result<LockGraph> {
     let path = input.path;
     let packages = parse(input)?;
     let mut targets = BTreeMap::new();
+    let mut nodes = Vec::new();
     for (name, candidates) in &packages {
         let counts = version_counts(candidates);
         for package in candidates {
+            let id: Arc<str> = node_id(name, package).into();
             let unique_version = counts.get(&package.version) == Some(&1);
             for key in edge_keys(name, package, candidates.len() == 1, unique_version) {
-                targets.insert(key, node_id(name, package));
+                targets.insert(key, Arc::clone(&id));
             }
+            nodes.push((name, package, id));
         }
     }
     let mut graph = LockGraph::new();
-    let mut edges = 0usize;
-    for (name, candidates) in &packages {
-        for package in candidates {
-            let declared = package.dependencies.iter().flatten();
-            edges = edges.saturating_add(declared.clone().count());
-            if edges > MAX_LOCK_EDGES {
-                return Err(input::lockfile_error(path, input::DEPENDENCY_LIMIT));
-            }
-            let dependencies: BTreeSet<String> =
-                declared.filter_map(|edge| targets.get(edge).cloned()).collect();
-            graph.insert(
-                node_id(name, package),
-                LockNode {
-                    name: name.clone(),
-                    version: package.resolved.version.clone(),
-                    source: package.package_source,
-                    dependencies: dependencies.into_iter().collect(),
-                },
-            );
+    for (name, package, id) in nodes {
+        let mut dependencies = BTreeSet::new();
+        for edge in package.dependencies.iter().flatten() {
+            let target =
+                targets.get(edge).ok_or_else(|| input::lockfile_error(path, INVALID_LOCKFILE))?;
+            dependencies.insert(Arc::clone(target));
         }
+        graph.insert(
+            id,
+            LockNode {
+                name: name.clone(),
+                version: package.resolved.version.clone(),
+                source: package.package_source,
+                dependencies: dependencies.into_iter().collect(),
+            },
+        );
     }
     Ok(graph)
 }

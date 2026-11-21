@@ -149,7 +149,7 @@ pub fn analyze_with_cargo_parser(
                 }
             }
             let configured = Configuration::from_result(npm_configuration(documents, path));
-            let context = npm_registry_context(documents, path);
+            let context = registry_context(&configured);
             let workspace_path = match lock {
                 Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
                 None => path.to_owned(),
@@ -238,7 +238,11 @@ pub(crate) fn npm_registry_context(
     documents: &BTreeMap<String, Vec<u8>>,
     manifest_path: &str,
 ) -> npm::RegistryContext {
-    match Configuration::from_result(npm_configuration(documents, manifest_path)) {
+    registry_context(&Configuration::from_result(npm_configuration(documents, manifest_path)))
+}
+
+fn registry_context(configured: &Configuration<NpmConfig>) -> npm::RegistryContext {
+    match configured {
         Configuration::Parsed(config) => config.context(),
         Configuration::Invalid(_) => npm::RegistryContext::default(),
     }

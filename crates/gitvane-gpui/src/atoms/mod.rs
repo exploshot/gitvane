@@ -66,7 +66,8 @@ pub use surface::{
 };
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
 pub use text_input::{
-    FieldKey, edited_text, field_key, pasted_text, text_input, text_input_flagged,
+    FieldKey, edited_text, field_key, pasted_text, text_input, text_input_embedded,
+    text_input_flagged,
 };
 pub use toggle::toggle;
 pub use tooltip::TooltipExt;

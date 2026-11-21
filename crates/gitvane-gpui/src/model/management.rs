@@ -351,6 +351,21 @@ impl ManagementConfirmation {
     }
 }
 
+pub fn stash_plan(message: &str, include_untracked: bool) -> ManagementPlan {
+    let message = message.trim();
+    ManagementPlan {
+        operation: MutationOperation::SaveStash {
+            request: StashSaveRequest {
+                message: (!message.is_empty()).then(|| message.to_owned()),
+                include_untracked,
+                keep_index: false,
+            },
+        },
+        job: copy::JOB_SAVING_STASH,
+        failure: copy::STASH_SAVE_FAILED,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ManagementPlan {
     pub operation: MutationOperation,
@@ -1221,18 +1236,7 @@ impl ManagementModel {
     }
 
     pub fn save_stash(&self) -> ManagementPlan {
-        let message = self.drafts[PRIMARY_FIELD].trim();
-        ManagementPlan {
-            operation: MutationOperation::SaveStash {
-                request: StashSaveRequest {
-                    message: (!message.is_empty()).then(|| message.to_owned()),
-                    include_untracked: self.option_enabled,
-                    keep_index: false,
-                },
-            },
-            job: copy::JOB_SAVING_STASH,
-            failure: copy::STASH_SAVE_FAILED,
-        }
+        stash_plan(&self.drafts[PRIMARY_FIELD], self.option_enabled)
     }
 
     pub fn apply_stash(stashes: &[StashEntry], index: usize) -> Option<ManagementPlan> {

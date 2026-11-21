@@ -249,7 +249,7 @@ fn composer_amends_without_staged_files_and_resets() {
     assert!(composer.amend());
     let operation = composer.submit(0, Some(&identity()), Some(HEAD), MOMENT).expect("operation");
     assert!(matches!(operation, MutationOperation::AmendCommit { .. }));
-    composer.reset();
+    composer.reset_commit();
     assert!(!composer.amend());
     assert!(composer.summary().is_empty());
     assert_eq!(composer.field(), ComposerField::Summary);
@@ -551,7 +551,7 @@ fn author_override_toggles_off_resets_and_survives_a_draft() {
     let operation = composer.submit(1, Some(&identity()), Some(HEAD), MOMENT).expect("operation");
     assert_eq!(author_of(operation).0, "Ada");
     let mut editing = author_composer();
-    editing.reset();
+    editing.reset_commit();
     assert!(!editing.author_editing());
 }
 

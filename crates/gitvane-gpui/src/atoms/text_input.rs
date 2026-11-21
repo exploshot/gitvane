@@ -77,6 +77,29 @@ pub fn text_input_flagged(
         (false, true) => palette.text_muted,
         (false, false) => palette.control_border,
     };
+    input_field(id, text, placeholder, min_height_px, border, palette.surface_sunken)
+}
+
+pub fn text_input_embedded(
+    id: impl Into<ElementId>,
+    text: &str,
+    placeholder: &'static str,
+    focused: bool,
+    min_height_px: f32,
+) -> Stateful<gpui::Div> {
+    let palette = theme::palette();
+    let border = if focused { palette.text_muted } else { palette.surface_sunken };
+    input_field(id, text, placeholder, min_height_px, border, palette.surface_sunken)
+}
+
+fn input_field(
+    id: impl Into<ElementId>,
+    text: &str,
+    placeholder: &'static str,
+    min_height_px: f32,
+    border: u32,
+    fill: u32,
+) -> Stateful<gpui::Div> {
     let shown = if text.is_empty() {
         div().text_color(rgb(theme::palette().text_muted)).child(placeholder)
     } else {
@@ -94,7 +117,7 @@ pub fn text_input_flagged(
         .rounded_md()
         .border_1()
         .border_color(rgb(border))
-        .bg(rgb(palette.surface_sunken))
+        .bg(rgb(fill))
         .text_sm()
         .child(shown)
 }

@@ -50,14 +50,20 @@ pub const DISCARD_LINES_WARNING: &str =
     "The selected lines are removed from the working tree and cannot be recovered.";
 pub const DISCARD_WARNING: &str =
     "The changes in this hunk are removed from the working tree and cannot be recovered.";
-pub const COMPOSER_TITLE: &str = "Commit";
 pub const COMPOSER_AMEND_WARNING: &str = "Amending rewrites the previous commit";
 pub const COMPOSER_AMEND_RETARGET: &str = "Target current HEAD";
-pub const COMPOSER_AMEND_COMMIT: &str = "Amend";
 pub const COMPOSER_SUMMARY_PLACEHOLDER: &str = "Summary";
 pub const COMPOSER_DESCRIPTION_PLACEHOLDER: &str = "Description";
 pub const COMPOSER_AMEND: &str = "Amend previous commit";
-pub const COMPOSER_COMMIT: &str = "Commit";
+pub const COMPOSER_TAB_COMMIT: &str = "Commit";
+pub const COMPOSER_TAB_STASH: &str = "Stash";
+pub const COMPOSER_OPTIONS: &str = "Commit options";
+pub const COMPOSER_PUSH_AFTER: &str = "Push after committing";
+pub const COMPOSER_SKIP_HOOKS: &str = "Skip Git hooks";
+pub const COMPOSER_STAGE_TO_COMMIT: &str = "Stage changes to commit";
+pub const COMPOSER_STASH_TITLE_PLACEHOLDER: &str = "Stash title";
+pub const COMPOSER_STASH_ACTION: &str = "Stash changes";
+const COMPOSER_COMMIT_LEAD: &str = "Commit changes to ";
 pub const COMPOSER_COMMITTING: &str = "Committing…";
 pub const COMPOSER_EMPTY_MESSAGE: &str = "Enter a commit summary";
 pub const COMPOSER_NOTHING_STAGED: &str = "Stage changes before committing";
@@ -94,8 +100,12 @@ pub fn composer_suggestion_line(prefix: &str) -> String {
     format!("{COMPOSER_SUGGESTION_LEAD}{prefix}")
 }
 
-pub fn staged_count_line(count: usize) -> String {
-    if count == 1 { format!("{count} file staged") } else { format!("{count} files staged") }
+pub fn composer_commit_label(count: usize) -> String {
+    if count == 1 {
+        format!("{COMPOSER_COMMIT_LEAD}{count} file")
+    } else {
+        format!("{COMPOSER_COMMIT_LEAD}{count} files")
+    }
 }
 
 pub fn discard_lines_selected(count: usize) -> String {

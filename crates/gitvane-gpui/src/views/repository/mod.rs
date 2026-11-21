@@ -3454,8 +3454,7 @@ impl RepositoryView {
         let retarget = entity.clone();
         let suggest = entity.clone();
         let commit = entity;
-        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_))
-            && self.graph_selected.is_none();
+        let composer_available = !matches!(self.shown().status(), WorkingStatus::Unavailable(_));
         let head = self.shown().head_sha();
         let staged = self.shown().staged_count();
         let committing = self.shown().committing();
@@ -4844,9 +4843,10 @@ impl RepositoryView {
         let body = match self.centre_tab {
             CentreTab::Commits => history
                 .min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX)),
-            CentreTab::Changes => {
-                self.status_column(true, false, window, cx).min_h_0().overflow_hidden()
-            }
+            CentreTab::Changes => self
+                .status_column(true, self.graph_selected.is_some(), window, cx)
+                .min_h_0()
+                .overflow_hidden(),
         };
         let sections = sidebar_sections(data, &self.filter);
         let new_branch_entity = entity.clone();

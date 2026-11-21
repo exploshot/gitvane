@@ -27,11 +27,13 @@ pub fn branch_hovercard(card: &BranchCardView) -> impl IntoElement {
     let entry = &card.entry;
     let header = hovercard_header()
         .flex()
-        .items_center()
+        .flex_col()
+        .items_start()
         .gap(px(theme::COMMIT_CARD_IDENTITY_GAP_PX))
         .child(ref_chip(SharedString::from(entry.name.clone()), entry.tone, entry.kind))
         .child(
             div()
+                .flex_none()
                 .text_size(px(theme::COMMIT_CARD_TEXT_PX))
                 .font_weight(gpui::FontWeight::NORMAL)
                 .text_color(rgb(palette.text_muted))

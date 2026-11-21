@@ -427,6 +427,48 @@ async fn read_listing<T: Send + 'static>(
     Listing::from_read(read_retried(session, path, operation, extract).await)
 }
 
+async fn read_worktree_listing(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+) -> Listing<Vec<Worktree>> {
+    let read =
+        read_retried(session, path, ReadOperation::Worktrees {}, ReadResult::into_list_worktrees)
+            .await;
+    let Some(endpoint) = path.to_str().filter(|text| is_remote_endpoint(text)) else {
+        return Listing::from_read(read);
+    };
+    Listing::from_read(match read {
+        Ok(listed) => own_remote_worktree(session, path, endpoint, listed).await,
+        Err(error) => Err(error),
+    })
+}
+
+async fn own_remote_worktree(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    endpoint: &str,
+    listed: Vec<Worktree>,
+) -> Result<Vec<Worktree>> {
+    let Some(first) = listed.into_iter().next() else {
+        return Ok(Vec::new());
+    };
+    let probe = ReadOperation::WorktreeStates { paths: vec![first.path.clone()] };
+    let states = read_retried(session, path, probe, ReadResult::into_get_worktree_states).await?;
+    let read = states.into_iter().next().ok_or_else(|| Error::Validation {
+        reason: crate::copy::WORKTREE_STATE_MISSING.to_owned(),
+    })?;
+    let own = match (read.state, read.error) {
+        (Some(state), _) => state.is_current,
+        (None, Some(detail)) => return Err(Error::Validation { reason: detail }),
+        (None, None) => {
+            return Err(Error::Validation {
+                reason: crate::copy::WORKTREE_STATE_MISSING.to_owned(),
+            });
+        }
+    };
+    Ok(if own { vec![Worktree { path: endpoint.to_owned(), ..first }] } else { Vec::new() })
+}
+
 async fn discover_lease_host() -> Result<Option<HostClient>> {
     HostClient::discover(app_data_dir()?).await
 }
@@ -1633,12 +1675,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let (tags, worktrees, submodules) = tokio::join!(
                 read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags),
-                read_listing(
-                    &session,
-                    &path,
-                    ReadOperation::Worktrees {},
-                    ReadResult::into_list_worktrees
-                ),
+                read_worktree_listing(&session, &path),
                 read_listing(
                     &session,
                     &path,

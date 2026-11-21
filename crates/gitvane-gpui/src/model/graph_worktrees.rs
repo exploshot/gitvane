@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 
+use shared_types::endpoint::is_remote_endpoint;
 use shared_types::{Worktree, WorktreeUnavailableReason};
 
 use crate::copy;
@@ -72,7 +73,11 @@ impl WorktreeRowView {
     fn of(path: &str, readout: WorktreeReadout, current: bool, listed: Option<&Worktree>) -> Self {
         Self {
             path: path.to_owned(),
-            name: Path::new(path).file_name().and_then(OsStr::to_str).map(str::to_owned),
+            name: if is_remote_endpoint(path) {
+                None
+            } else {
+                Path::new(path).file_name().and_then(OsStr::to_str).map(str::to_owned)
+            },
             readout,
             current,
             head: listed.and_then(|tree| tree.head_oid.clone()),

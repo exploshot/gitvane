@@ -10,7 +10,7 @@ use shared_types::{
 use super::context_menu::{FolderDeletion, remote_delete_request};
 use super::ref_folders::{folder_scope, folder_subtree};
 use crate::copy::{self, BranchLink};
-use crate::jobs::is_superseded;
+use crate::jobs::{is_endpoint_unsupported, is_superseded};
 use crate::model::times::relative_short;
 use crate::model::{
     BranchContext, BranchWorktree, CommandsModel, ContextTarget, HistoryPurgeModel,
@@ -1181,7 +1181,11 @@ pub fn watch_start_effect(error: &Error) -> WatchStartEffect {
     let unavailable = mutation_unavailable_reason(error);
     WatchStartEffect {
         unavailable,
-        toast: if unavailable.is_some() { None } else { Some(error.to_string()) },
+        toast: if unavailable.is_some() || is_endpoint_unsupported(error) {
+            None
+        } else {
+            Some(error.to_string())
+        },
     }
 }
 

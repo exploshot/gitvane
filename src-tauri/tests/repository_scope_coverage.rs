@@ -6093,7 +6093,8 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     for (variant, command, source, helper) in SESSION_READ_HELPERS {
         assert_eq!(command_names.get(variant), Some(&command.to_owned()));
         assert!(!covered.contains(command), "{variant} is not a GUI typed read");
-        let method = impl_method(&parse(source), SESSION_READ_OWNER, helper);
+        let file = parse(source);
+        let method = impl_method(&file, SESSION_READ_OWNER, helper);
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(&method.block);
         assert!(calls.variants.contains(variant), "{helper} must read {variant}");

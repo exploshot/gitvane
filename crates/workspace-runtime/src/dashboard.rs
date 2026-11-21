@@ -240,7 +240,6 @@ pub struct RepositorySummary {
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub tracking: Tracking,
-    pub merging: bool,
     pub operations: Option<InProgressOperations>,
 }
 
@@ -305,7 +304,6 @@ pub fn summarize(
         ahead: upstream.map(|branch| branch.ahead),
         behind: upstream.map(|branch| branch.behind),
         tracking,
-        merging: status.merge_state.is_some(),
         operations,
     }
 }

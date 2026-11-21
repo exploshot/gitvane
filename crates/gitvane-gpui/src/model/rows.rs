@@ -109,10 +109,10 @@ fn sync_label(summary: &RepositorySummary) -> String {
     }
 }
 
-fn operation_of(summary: &RepositorySummary) -> Option<OperationKind> {
-    match summary.operations {
+fn operation_of(report: &RepositoryReport) -> Option<OperationKind> {
+    match report.summary.operations {
         Some(progress) => OperationKind::from_progress(progress),
-        None => summary.merging.then_some(OperationKind::Merge),
+        None => report.status.merge_state.is_some().then_some(OperationKind::Merge),
     }
 }
 
@@ -126,7 +126,7 @@ where
         dirty: (summary.changed > 0).then(|| copy::changed_files(summary.changed)),
         conflicts: (summary.conflicts > 0).then(|| copy::conflict_files(summary.conflicts)),
         sync: sync_label(summary),
-        operation: operation_of(summary).map(OperationKind::job_label),
+        operation: operation_of(report).map(OperationKind::job_label),
         checked_at: times::checked_label(report.checked_at, zone),
     }
 }

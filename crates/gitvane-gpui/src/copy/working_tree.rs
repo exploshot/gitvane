@@ -25,7 +25,6 @@ pub const ACTION_STAGE_ALL: &str = "Stage all";
 pub const ACTION_UNSTAGE_ALL: &str = "Unstage all";
 pub const ACTION_STAGE_FILTERED: &str = "Stage filtered";
 pub const ACTION_UNSTAGE_FILTERED: &str = "Unstage filtered";
-pub const ACTION_IGNORE: &str = "Ignore";
 pub const WORKING_FILTER_PLACEHOLDER: &str = "Filter files";
 pub const WORKING_NO_MATCH: &str = "No files match the filter";
 pub const JOB_IGNORING: &str = "Ignoring file";
@@ -52,8 +51,6 @@ pub const DISCARD_LINES_WARNING: &str =
 pub const DISCARD_WARNING: &str =
     "The changes in this hunk are removed from the working tree and cannot be recovered.";
 pub const COMPOSER_TITLE: &str = "Commit";
-pub const WORKING_COLUMN_PATH: &str = "Path";
-pub const WORKING_COLUMN_ACTION: &str = "Action";
 pub const COMPOSER_AMEND_WARNING: &str = "Amending rewrites the previous commit";
 pub const COMPOSER_AMEND_RETARGET: &str = "Target current HEAD";
 pub const COMPOSER_AMEND_COMMIT: &str = "Amend";

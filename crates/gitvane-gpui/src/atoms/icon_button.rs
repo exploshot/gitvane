@@ -9,6 +9,7 @@ pub enum IconButtonKind {
     Chrome { enabled: bool },
     Compact { enabled: bool },
     Toggle { pressed: bool },
+    Tinted { enabled: bool, color: u32 },
 }
 
 pub fn icon_button(
@@ -30,6 +31,12 @@ pub fn icon_button(
         IconButtonKind::Compact { enabled } => (
             div().size(px(theme::SIDEBAR_ACTION_PX)).rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX)),
             palette.text_secondary,
+            enabled,
+            enabled,
+        ),
+        IconButtonKind::Tinted { enabled, color } => (
+            div().size(px(theme::SIDEBAR_ACTION_PX)).rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX)),
+            color,
             enabled,
             enabled,
         ),

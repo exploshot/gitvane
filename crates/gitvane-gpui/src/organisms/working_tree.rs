@@ -1,17 +1,20 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, MouseButton, Pixels, Point, ScrollHandle, SharedString, Stateful, div,
-    px, rgb,
+    Animation, AnimationExt, AnyElement, App, Div, MouseButton, Pixels, Point, ScrollHandle,
+    SharedString, Stateful, div, px, rgb,
 };
 
-use crate::atoms::{SurfaceVariant, muted_text, scrolled_rows, surface, text_action, virtual_list};
+use crate::atoms::{
+    IconButtonKind, IconName, IconSize, SurfaceVariant, icon_button, icon_sized, muted_text,
+    pressable, scrolled_rows, surface, virtual_list,
+};
 use crate::copy;
 use crate::element_ids::{
-    WORKING_EMPTY_SELECTOR, WORKING_HEADER_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR,
-    WORKING_TITLE_SELECTOR, working_action_id, working_action_selector, working_bulk_id,
-    working_ignore_id, working_row_id, working_row_selector,
+    WORKING_EMPTY_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
+    working_action_id, working_bulk_id, working_group_id, working_row_id, working_row_selector,
 };
 use crate::model::{
     OwnershipGapsModel, WorkingGroup, WorkingItem, WorkingRow, WorkingStatus, WorkingTreeModel,
@@ -35,7 +38,7 @@ pub struct WorkingTree<'a> {
 pub struct WorkingActions {
     pub select: WorkingRowAction,
     pub toggle: WorkingRowAction,
-    pub ignore: WorkingRowAction,
+    pub collapse: WorkingGroupAction,
     pub context: WorkingRowContext,
     pub bulk: WorkingGroupAction,
 }
@@ -44,14 +47,46 @@ fn notice(line: &'static str, detail: Option<&'static str>) -> AnyElement {
     empty_state(line, detail, WORKING_EMPTY_SELECTOR).p_3().into_any_element()
 }
 
+const ROW_GROUP: &str = "working-row-group";
+const REVEAL_ANIMATION: &str = "working-action-reveal";
+
+fn bulk_button(
+    group: WorkingGroup,
+    filtered: bool,
+    enabled: bool,
+    on_bulk: WorkingGroupAction,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    let color = if group == WorkingGroup::Staged { palette.danger } else { palette.success };
+    pressable(
+        div()
+            .px(px(theme::WORKING_BULK_PADDING_X_PX))
+            .py(px(theme::WORKING_BULK_PADDING_Y_PX))
+            .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
+            .border_1()
+            .border_color(rgb(color))
+            .text_xs()
+            .text_color(rgb(color))
+            .child(group.bulk_label(filtered)),
+        working_bulk_id(group.label()),
+        enabled,
+        move |_, _, cx| on_bulk(group, cx),
+    )
+    .when(enabled, |button| button.hover(move |hover| hover.bg(rgb(palette.wash_hover))))
+}
+
 fn header_row(
     group: WorkingGroup,
     count: usize,
     filtered: bool,
+    collapsed: bool,
     bulk_enabled: bool,
-    on_bulk: &WorkingGroupAction,
+    actions: &WorkingActions,
 ) -> AnyElement {
-    let bulk = Rc::clone(on_bulk);
+    let bulk = Rc::clone(&actions.bulk);
+    let collapse = Rc::clone(&actions.collapse);
+    let palette = theme::palette();
+    let chevron = if collapsed { IconName::ChevronRight } else { IconName::ChevronDown };
     div()
         .flex()
         .size_full()
@@ -59,16 +94,63 @@ fn header_row(
         .justify_between()
         .px(px(theme::PANEL_PADDING_X_PX))
         .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .child(muted_text(SharedString::from(copy::group_count(group.label(), count))))
-        .children((group != WorkingGroup::Untracked).then(|| {
-            text_action(
-                working_bulk_id(group.label()),
-                group.bulk_label(filtered),
-                bulk_enabled,
-                move |_, _, cx| bulk(group, cx),
+        .border_color(rgb(palette.border))
+        .child(pressable(
+            div()
+                .flex()
+                .flex_1()
+                .h_full()
+                .items_center()
+                .gap(px(theme::WORKING_HEADER_GAP_PX))
+                .child(icon_sized(chevron, IconSize::Tiny, palette.text_muted))
+                .child(muted_text(SharedString::from(copy::group_count(group.label(), count)))),
+            working_group_id(group.label()),
+            true,
+            move |_, _, cx| collapse(group, cx),
+        ))
+        .children(
+            (group != WorkingGroup::Untracked)
+                .then(|| bulk_button(group, filtered, bulk_enabled, bulk)),
+        )
+        .into_any_element()
+}
+
+fn row_action(
+    index: usize,
+    group: WorkingGroup,
+    selected: bool,
+    enabled: bool,
+    toggle: WorkingRowAction,
+) -> AnyElement {
+    let palette = theme::palette();
+    let (glyph, color) = match group {
+        WorkingGroup::Staged => (IconName::Minus, palette.danger),
+        _ => (IconName::Plus, palette.success),
+    };
+    let width = theme::WORKING_ROW_ACTION_PX;
+    let button = icon_button(
+        working_action_id(index),
+        glyph,
+        group.action_label(),
+        IconButtonKind::Tinted { enabled, color },
+        move |_, _, cx| toggle(index, cx),
+    );
+    let shell =
+        div().flex().flex_none().items_center().justify_center().overflow_hidden().child(button);
+    if selected {
+        return shell
+            .w(px(width))
+            .with_animation(
+                (REVEAL_ANIMATION, index),
+                Animation::new(Duration::from_millis(theme::WORKING_ACTION_REVEAL_MS)),
+                move |shell, progress| shell.w(px(width * progress)).opacity(progress),
             )
-        }))
+            .into_any_element();
+    }
+    shell
+        .w(px(0.0))
+        .opacity(0.0)
+        .group_hover(ROW_GROUP, move |hover| hover.w(px(width)).opacity(1.0))
         .into_any_element()
 }
 
@@ -80,11 +162,9 @@ fn file_row(
     enabled: bool,
 ) -> AnyElement {
     let select = Rc::clone(&actions.select);
-    let toggle = Rc::clone(&actions.toggle);
-    let ignore = Rc::clone(&actions.ignore);
     let context = Rc::clone(&actions.context);
-    let ignorable = row.group.edits_source();
     div()
+        .group(ROW_GROUP)
         .debug_selector(move || working_row_selector(index))
         .on_mouse_down(MouseButton::Right, move |event, _, cx| context(index, event.position, cx))
         .flex()
@@ -98,59 +178,13 @@ fn file_row(
             model.is_selected(index),
             move |_, _, cx| select(index, cx),
         )))
-        .child(
-            div()
-                .debug_selector(move || working_action_selector(index))
-                .flex()
-                .flex_none()
-                .w(px(theme::WORKING_ACTION_COLUMN_PX))
-                .gap_3()
-                .px(px(theme::PANEL_PADDING_X_PX))
-                .children(ignorable.then(|| {
-                    text_action(
-                        working_ignore_id(index),
-                        copy::ACTION_IGNORE,
-                        enabled,
-                        move |_, _, cx| ignore(index, cx),
-                    )
-                }))
-                .child(text_action(
-                    working_action_id(index),
-                    row.group.action_label(),
-                    enabled,
-                    move |_, _, cx| toggle(index, cx),
-                )),
-        )
-        .into_any_element()
-}
-
-fn column_header() -> AnyElement {
-    let edge = px(theme::PANEL_PADDING_X_PX);
-    div()
-        .debug_selector(|| WORKING_HEADER_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(theme::FILE_ROW_GAP_PX))
-                .px(edge)
-                .child(div().w(px(theme::FILE_STATUS_COLUMN_PX)).flex_none())
-                .child(
-                    div().flex_1().child(muted_text(SharedString::from(copy::WORKING_COLUMN_PATH))),
-                ),
-        )
-        .child(
-            div()
-                .w(px(theme::WORKING_ACTION_COLUMN_PX))
-                .flex_none()
-                .px(edge)
-                .child(muted_text(SharedString::from(copy::WORKING_COLUMN_ACTION))),
-        )
+        .child(row_action(
+            index,
+            row.group,
+            model.is_selected(index),
+            enabled,
+            Rc::clone(&actions.toggle),
+        ))
         .into_any_element()
 }
 
@@ -162,10 +196,10 @@ fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     let rows = items[window.clone()]
         .iter()
         .map(|item| match item {
-            WorkingItem::Header { group, count, filtered } => {
+            WorkingItem::Header { group, count, filtered, collapsed } => {
                 let bulk_enabled =
                     idle && *group != WorkingGroup::Untracked && model.bulk_count(*group) > 0;
-                header_row(*group, *count, *filtered, bulk_enabled, &actions.bulk)
+                header_row(*group, *count, *filtered, *collapsed, bulk_enabled, actions)
             }
             WorkingItem::File { index, row } => file_row(model, *index, row, actions, idle),
         })
@@ -195,7 +229,6 @@ pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &Workin
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(column_header())
             .child(list(props, actions))
             .into_any_element(),
     };

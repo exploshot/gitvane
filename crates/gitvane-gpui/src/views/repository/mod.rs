@@ -3359,16 +3359,19 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.toggle_working(index, cx));
             })
         };
-        let on_ignore: WorkingRowAction = {
-            let entity = entity.clone();
-            Rc::new(move |index: usize, cx: &mut App| {
-                entity.update(cx, |view, cx| view.ignore_working(index, cx));
-            })
-        };
         let on_row_context: WorkingRowContext = {
             let entity = entity.clone();
             Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
                 entity.update(cx, |view, cx| view.open_working_menu(index, position, cx));
+            })
+        };
+        let on_collapse: WorkingGroupAction = {
+            let entity = entity.clone();
+            Rc::new(move |group: WorkingGroup, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.shown_mut().toggle_group(group);
+                    cx.notify();
+                });
             })
         };
         let on_bulk: WorkingGroupAction = {
@@ -3426,7 +3429,7 @@ impl RepositoryView {
             &WorkingActions {
                 select: on_select,
                 toggle: on_toggle,
-                ignore: on_ignore,
+                collapse: on_collapse,
                 context: on_row_context,
                 bulk: on_bulk,
             },

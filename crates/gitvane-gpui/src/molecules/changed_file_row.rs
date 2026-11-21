@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{TooltipExt, pressable, status_code};
+use crate::atoms::{TooltipExt, hover_wash, pressable, status_code};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
@@ -65,7 +65,7 @@ pub fn changed_file_row(
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<gpui::Div> {
-    pressable(
+    let row = pressable(
         div()
             .flex()
             .size_full()
@@ -87,5 +87,6 @@ pub fn changed_file_row(
         id,
         true,
         on_click,
-    )
+    );
+    if selected { row } else { hover_wash(row) }
 }

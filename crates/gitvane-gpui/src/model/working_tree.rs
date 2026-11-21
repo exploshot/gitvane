@@ -130,7 +130,7 @@ pub struct WorkingRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkingItem {
-    Header { group: WorkingGroup, count: usize, filtered: bool },
+    Header { group: WorkingGroup, count: usize, filtered: bool, collapsed: bool },
     File { index: usize, row: Rc<WorkingRow> },
 }
 
@@ -220,6 +220,7 @@ pub struct WorkingTreeModel {
     rows: Vec<Rc<WorkingRow>>,
     items: Vec<WorkingItem>,
     filter: String,
+    collapsed: Vec<WorkingGroup>,
     head_sha: Option<String>,
     selected: Option<WorkingSelection>,
     mutating: bool,
@@ -291,17 +292,29 @@ fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
     rows
 }
 
-fn items_of(rows: &[Rc<WorkingRow>], filtered: bool) -> Vec<WorkingItem> {
+fn items_of(
+    rows: &[Rc<WorkingRow>],
+    filtered: bool,
+    collapsed_groups: &[WorkingGroup],
+) -> Vec<WorkingItem> {
     let mut items = Vec::new();
     for section in SECTIONS {
         let members: Vec<_> =
             rows.iter().enumerate().filter(|(_, row)| row.group.section() == section).collect();
-        items.push(WorkingItem::Header { group: section, count: members.len(), filtered });
-        items.extend(
-            members
-                .into_iter()
-                .map(|(index, row)| WorkingItem::File { index, row: Rc::clone(row) }),
-        );
+        let collapsed = collapsed_groups.contains(&section);
+        items.push(WorkingItem::Header {
+            group: section,
+            count: members.len(),
+            filtered,
+            collapsed,
+        });
+        if !collapsed {
+            items.extend(
+                members
+                    .into_iter()
+                    .map(|(index, row)| WorkingItem::File { index, row: Rc::clone(row) }),
+            );
+        }
     }
     items
 }
@@ -391,7 +404,17 @@ impl WorkingTreeModel {
             .filter(|row| matches_query(&row.path, self.filter.trim()))
             .map(Rc::clone)
             .collect();
-        self.items = items_of(&self.rows, filtered);
+        self.items = items_of(&self.rows, filtered, &self.collapsed);
+    }
+
+    pub fn toggle_group(&mut self, group: WorkingGroup) {
+        match self.collapsed.iter().position(|collapsed| *collapsed == group) {
+            Some(position) => {
+                self.collapsed.remove(position);
+            }
+            None => self.collapsed.push(group),
+        }
+        self.rebuild();
     }
 
     pub fn filter(&self) -> &str {

@@ -774,14 +774,13 @@ pub const WORKING_LIST_ID: &str = "working-list";
 pub const OWNERSHIP_PANEL_SELECTOR: &str = "ownership-gaps-panel";
 pub const OWNERSHIP_LIST_ID: &str = "ownership-gaps-list";
 pub const OWNERSHIP_NOTICE_SELECTOR: &str = "ownership-gaps-notice";
-pub const WORKING_HEADER_SELECTOR: &str = "working-column-header";
 pub const WORKING_LIST_SELECTOR: &str = "working-list";
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 const WORKING_ROW_PREFIX: &str = "working-row-";
 const WORKING_ACTION_PREFIX: &str = "working-action-";
-const WORKING_IGNORE_PREFIX: &str = "working-ignore-";
+const WORKING_GROUP_PREFIX: &str = "working-group-";
 const WORKING_BULK_PREFIX: &str = "working-bulk-";
 pub const WORKING_FILTER_ID: &str = "working-filter";
 pub const WORKING_FILTER_CLEAR_ID: &str = "working-filter-clear";
@@ -810,8 +809,8 @@ pub fn working_action_id(index: usize) -> SharedString {
     SharedString::from(working_action_selector(index))
 }
 
-pub fn working_ignore_id(index: usize) -> SharedString {
-    SharedString::from(format!("{WORKING_IGNORE_PREFIX}{index}"))
+pub fn working_group_id(label: &str) -> SharedString {
+    SharedString::from(format!("{WORKING_GROUP_PREFIX}{label}"))
 }
 
 pub fn working_bulk_id(label: &str) -> SharedString {

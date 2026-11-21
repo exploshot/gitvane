@@ -703,7 +703,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 220] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 224] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -1033,6 +1033,10 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 220] = [
     ("../crates/workspace-runtime/src/flow_live.rs", "ScopedFlowCheckGate::create"),
     ("../crates/workspace-runtime/src/flow_live.rs", "ScopedFlowCheckGate::remove"),
     ("../crates/workspace-runtime/src/flow_live.rs", "use"),
+    ("../crates/workspace-runtime/src/dependency_reads.rs", "use"),
+    ("../crates/workspace-runtime/src/dependency_reads.rs", "resolve"),
+    ("../crates/workspace-runtime/src/dependency_reads.rs", "inventory_at"),
+    ("../crates/workspace-runtime/src/dependency_reads.rs", "origin_at"),
     ("../crates/workspace-runtime/src/history_size.rs", "audit"),
     // see NGG-1962
     ("../crates/workspace-runtime/src/jobs.rs", "GitScheduler::execute_registered"),

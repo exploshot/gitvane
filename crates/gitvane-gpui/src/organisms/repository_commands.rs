@@ -5,8 +5,8 @@ use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div
 use shared_types::{PullPolicy, RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, FocusRing, IconName, action_click, badge,
-    button, control_button, text_action, toggle, toolbar_divider,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, FocusRing, IconName, TooltipExt,
+    action_click, button, control_button, icon_badge, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -258,10 +258,17 @@ pub fn repository_toolbar_actions(
         .flex_none()
         .items_center()
         .gap(px(theme::TOOLBAR_GAP_PX))
-        .children(state.remote_host.clone().map(|label| {
+        .children(state.remote_host.clone().map(|location| {
             div()
+                .id(REMOTE_HOST_SELECTOR)
                 .debug_selector(|| REMOTE_HOST_SELECTOR.to_owned())
-                .child(badge(label, BadgeTone::Accent))
+                .flex()
+                .min_w_0()
+                .hint(location.clone())
+                .child(
+                    icon_badge(IconName::Server, location, BadgeTone::Accent)
+                        .max_w(px(theme::REMOTE_LOCATION_MAX_WIDTH_PX)),
+                )
         }))
         .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
         .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))

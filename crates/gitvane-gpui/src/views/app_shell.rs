@@ -26,7 +26,7 @@ use crate::model::{
     RemoteHealthBoard, RemoteStep, RepositoryChoice, RepositoryShortcut, RepositorySurface,
     RepositoryTarget, ReviewTarget, RunDraft, SettingsDestination, ShellHistory, ShellNavigation,
     ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry,
-    TabModel, TabRect, TabStatus, palette_entries, repository_tab_label, shell_entries,
+    TabModel, TabRect, TabStatus, palette_entries, repository_display, shell_entries,
     unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
@@ -110,7 +110,10 @@ fn tab_status(
     status.observed(health.health(&open.path))
 }
 
-fn shown_repository(tab: &WorkspaceTab) -> Result<Option<(PathBuf, SharedString)>, Error> {
+fn shown_repository(
+    tab: &WorkspaceTab,
+    remote: Option<&RemoteRuntime>,
+) -> Result<Option<(PathBuf, SharedString)>, Error> {
     let local_review = tab.surface.starts_with(LOCAL_REVIEW_SURFACE_PREFIX);
     let Some(path) =
         tab.repository_path.as_deref().filter(|_| tab.review.is_none() && !local_review)
@@ -118,7 +121,11 @@ fn shown_repository(tab: &WorkspaceTab) -> Result<Option<(PathBuf, SharedString)
         return Ok(None);
     };
     let path = PathBuf::from(path);
-    let label = SharedString::from(repository_tab_label(&path)?);
+    let label = match repository_display(&path, remote) {
+        Ok(display) => SharedString::from(display.name),
+        Err(Error::RemoteSessionUnavailable) => SharedString::from(tab.title.clone()),
+        Err(error) => return Err(error),
+    };
     Ok(Some((path, label)))
 }
 
@@ -788,8 +795,9 @@ impl AppShell {
         };
         let mut active_shown = None;
         let mut refused = Vec::new();
+        let remote = self.remote_runtime();
         for (position, tab) in tabs.into_iter().enumerate() {
-            let shown = match shown_repository(&tab) {
+            let shown = match shown_repository(&tab, remote.as_deref()) {
                 Ok(shown) => shown,
                 Err(error) => {
                     refused.push(format!("{}: {error}", tab.id));
@@ -1352,8 +1360,8 @@ impl AppShell {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
-        let label = match repository_tab_label(&path) {
-            Ok(label) => SharedString::from(label),
+        let label = match repository_display(&path, runtime.remote().map(|remote| &**remote)) {
+            Ok(display) => SharedString::from(display.name),
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
         self.navigation.reveal(ShellPage::Workspace);

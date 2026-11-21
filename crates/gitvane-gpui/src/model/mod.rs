@@ -343,7 +343,7 @@ pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
-    policy_label, push_warning_lines, remote_host_label,
+    policy_label, push_warning_lines,
 };
 pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, PullRequestFilter, PullRequestSort,
@@ -380,7 +380,9 @@ pub use shell_chrome::{
     ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,
     WindowControlAction,
 };
-pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
+pub use shell_entries::{
+    RepositoryDisplay, ShellEntry, ShellEntryKind, repository_display, shell_entries,
+};
 pub use sidebar_focus::{
     SidebarFocus, SidebarKey, SidebarRow, SidebarStep, SidebarStop, SidebarTarget, sidebar_rows,
     sidebar_stops,

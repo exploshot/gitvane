@@ -23,7 +23,7 @@ use gitvane_gpui::model::{
     RefRowKind, RefSection, RefSectionKind, RemoteHostView, RepositoryData, SectionStates,
     ShellEntryKind, ShellHistory, ShellPage, SidebarFocus, SidebarKey, SidebarStep, SidebarTarget,
     SplitDrag, SplitLayout, SplitSide, StashDropStep, StickySection, coupling_notices,
-    message_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
+    message_notices, remote_host_section, repository_display, shell_entries, sidebar_sections,
     sidebar_stops, sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -642,8 +642,11 @@ fn each_entry_targets_the_page_it_selects() {
 
 #[test]
 fn the_repository_tab_is_labelled_by_the_directory_name() {
-    assert_eq!(repository_tab_label(Path::new("/work/gitvane")).expect("named"), "gitvane");
-    assert!(matches!(repository_tab_label(Path::new("/")), Err(Error::Validation { .. })));
+    assert_eq!(
+        repository_display(Path::new("/work/gitvane"), None).expect("named").name,
+        "gitvane"
+    );
+    assert!(matches!(repository_display(Path::new("/"), None), Err(Error::Validation { .. })));
 }
 
 #[test]

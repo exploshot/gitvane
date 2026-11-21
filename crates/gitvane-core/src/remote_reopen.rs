@@ -9,8 +9,8 @@ use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneProgressFrame, CloneStartOutcome, RemoteCloneRequest,
 };
 use shared_types::remote_connect::{
-    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryEvent,
-    SSH_CONFIG_PORT,
+    RemoteConnectIntent, RemoteConnectionCatalog, RemoteDisconnectReason, RemoteRepositoryBinding,
+    RemoteRepositoryEvent, SSH_CONFIG_PORT,
 };
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
@@ -44,6 +44,7 @@ pub const MAX_REMOTE_SESSIONS: usize = 16;
 pub const MAX_RETAINED_CLEANUP_FAILURES: usize = MAX_REMOTE_SESSIONS;
 const DAEMON_DIAGNOSIS_HINT: &str =
     "check the daemon on the host for AppArmor or seccomp denials and the open-file limit";
+const LOCATION_SEPARATOR: char = ':';
 const SESSION_STATE: &str = "remote reopen sessions";
 const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
 const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
@@ -514,6 +515,23 @@ impl RemoteSessionConnector for StagedConnector {
     }
 }
 
+pub struct RemoteRepositoryDisplay {
+    pub name: String,
+    pub location: String,
+}
+
+impl RemoteRepositoryDisplay {
+    fn of(location: &RemoteRecentLocation, binding: &RemoteRepositoryBinding) -> Result<Self> {
+        let path = binding.repository_path();
+        let name = binding.label().as_str().to_owned();
+        let host = match location.port {
+            Some(port) => format!("{}{LOCATION_SEPARATOR}{port}", location.host),
+            None => location.host.clone(),
+        };
+        Ok(Self { name, location: format!("{host}{LOCATION_SEPARATOR}{path}") })
+    }
+}
+
 pub struct RemoteHostSummary {
     pub daemon_version: String,
     pub repositories: usize,
@@ -642,6 +660,23 @@ impl SessionRemoteReopener {
             .find(|(_, live)| live.endpoint == endpoint)
             .map(|(location, _)| location.clone())
             .ok_or(Error::RemoteSessionUnavailable)
+    }
+
+    pub fn repository_display(&self, endpoint: &str) -> Result<RemoteRepositoryDisplay> {
+        let state = self.state()?;
+        let (location, live) = state
+            .sessions
+            .iter()
+            .find(|(_, live)| live.endpoint == endpoint)
+            .ok_or(Error::RemoteSessionUnavailable)?;
+        let invalid = || crate::live_jobs::connection_failure(RemoteConnectError::InvalidCatalog);
+        let catalog = live.session.catalog().ok_or_else(invalid)?;
+        let binding = catalog
+            .repositories()
+            .iter()
+            .find(|binding| binding.endpoint() == endpoint)
+            .ok_or_else(invalid)?;
+        RemoteRepositoryDisplay::of(location, binding)
     }
 
     pub fn host_summary(&self, endpoint: &str) -> Result<RemoteHostSummary> {

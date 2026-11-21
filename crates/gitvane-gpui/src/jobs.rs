@@ -289,6 +289,10 @@ pub fn is_user_cancelled(error: &Error) -> bool {
     matches!(error, Error::JobCancelled { cause: JobCancellationCause::RequestedByUser, .. })
 }
 
+pub fn is_endpoint_unsupported(error: &Error) -> bool {
+    matches!(error, Error::RepositoryEndpointUnsupported { .. })
+}
+
 pub fn is_superseded(error: &Error) -> bool {
     matches!(
         error,

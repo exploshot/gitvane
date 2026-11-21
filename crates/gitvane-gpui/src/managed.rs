@@ -399,6 +399,7 @@ impl ManagedBackend {
     ) -> RuntimeFuture<Vec<RepositoryTrackerBinding>> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
+            crate::runtime::local_path(&repository)?;
             blocking(move || store::get_repository_tracker_bindings(&store, &repository)).await
         })
     }

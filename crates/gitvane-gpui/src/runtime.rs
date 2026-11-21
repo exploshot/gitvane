@@ -227,6 +227,7 @@ fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Resu
 }
 
 fn repository_text(path: &Path) -> Result<&str> {
+    local_path(path)?;
     path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
 }
 
@@ -318,12 +319,15 @@ impl RepositoryActions for SessionActions {
     }
 }
 
-fn local_path(path: &Path) -> Result<()> {
-    match path.to_str() {
-        Some(text) if is_remote_endpoint(text) => {
-            Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })
-        }
-        _ => Ok(()),
+pub(crate) fn is_remote_path(path: &Path) -> bool {
+    path.to_str().is_some_and(is_remote_endpoint)
+}
+
+pub(crate) fn local_path(path: &Path) -> Result<()> {
+    if is_remote_path(path) {
+        Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })
+    } else {
+        Ok(())
     }
 }
 
@@ -910,6 +914,7 @@ impl RepositoryRuntime {
     pub fn linked_provider(&self, path: PathBuf) -> RuntimeFuture<Option<ProviderRepository>> {
         let providers = self.providers.clone();
         run_on(&self.handle, async move {
+            local_path(&path)?;
             match providers {
                 Some(providers) => resolve_linked_repository(&providers.environment, path).await,
                 None => Ok(None),
@@ -1651,6 +1656,7 @@ impl RepositoryRuntime {
     pub fn branch_divergence(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            local_path(&path)?;
             let mut retries = 0;
             loop {
                 let counted = session
@@ -1987,7 +1993,10 @@ impl RepositoryRuntime {
 
     pub fn command_options(&self, path: PathBuf) -> RuntimeFuture<RepositoryCommandOptions> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move { session.command_options(path).await })
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session.command_options(path).await
+        })
     }
 
     pub fn set_command_options(
@@ -1996,12 +2005,18 @@ impl RepositoryRuntime {
         options: RepositoryCommandOptions,
     ) -> RuntimeFuture<RepositoryCommandOptions> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move { session.set_command_options(path, options).await })
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session.set_command_options(path, options).await
+        })
     }
 
     pub fn repository_settings(&self, path: PathBuf) -> RuntimeFuture<RepositorySettings> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move { session.repository_settings(path).await })
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session.repository_settings(path).await
+        })
     }
 
     pub fn set_repository_setting(
@@ -2010,10 +2025,10 @@ impl RepositoryRuntime {
         operation: RepositorySettingsOperation,
     ) -> RuntimeFuture<RepositorySettings> {
         let session = Arc::clone(&self.session);
-        run_on(
-            &self.handle,
-            async move { session.execute_repository_settings(path, operation).await },
-        )
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session.execute_repository_settings(path, operation).await
+        })
     }
 
     pub fn repository_grants(&self) -> RuntimeFuture<RepositoryGrantList> {
@@ -2266,6 +2281,7 @@ impl RepositoryRuntime {
             Ok(job) => {
                 let reading = job.clone();
                 let read = run_on(&self.handle, async move {
+                    local_path(&path)?;
                     session
                         .read_as(path, operation, Some(reading))
                         .await?

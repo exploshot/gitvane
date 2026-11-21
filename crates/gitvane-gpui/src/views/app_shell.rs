@@ -38,7 +38,7 @@ use crate::organisms::{
 use crate::picker::{directory_options, picked_paths};
 use crate::quit;
 use crate::remote::RemoteRuntime;
-use crate::runtime::RepositoryRuntime;
+use crate::runtime::{RepositoryRuntime, is_remote_path};
 use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight, NewTab, OPEN_COMMAND_PALETTE_ID,
@@ -423,6 +423,7 @@ impl AppShell {
 
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
         let resolved = match (&self.repository_runtime, self.open_path()) {
+            (Some(_), Some(path)) if is_remote_path(path) => Ok(RepositoryTarget::None),
             (Some(runtime), Some(path)) => {
                 runtime.common_directory(path).map(RepositoryTarget::Resolved)
             }

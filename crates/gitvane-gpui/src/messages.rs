@@ -13,7 +13,7 @@ use shared_errors::Error;
 use crate::atoms::text_action;
 use crate::copy;
 use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, toast_action_selector};
-use crate::jobs::is_superseded;
+use crate::jobs::{is_endpoint_unsupported, is_superseded};
 use crate::model::WorktreeFailure;
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
@@ -454,7 +454,7 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        if !is_superseded(error) {
+        if !is_superseded(error) && !is_endpoint_unsupported(error) {
             self.push_severity(
                 MessageSeverity::Error,
                 summary,

@@ -202,6 +202,7 @@ pub struct RepositorySettingsModel {
     reported_unreadable: usize,
     pending_change: Option<PendingChange>,
     authorizing: bool,
+    unavailable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +293,10 @@ impl RepositorySettingsModel {
 
     pub fn set_authorizing(&mut self, authorizing: bool) {
         self.authorizing = authorizing;
+    }
+
+    pub fn mark_unavailable(&mut self) {
+        self.unavailable = true;
     }
 
     pub fn set_settings(&mut self, settings: RepositorySettings) {
@@ -482,7 +487,11 @@ impl RepositorySettingsModel {
     }
 
     fn general(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
-        let settings = self.settings?;
+        let Some(settings) = self.settings else {
+            return self.unavailable.then_some(RepositorySettingsBody::Notice(
+                copy::REPO_SETTINGS_ENDPOINT_UNAVAILABLE,
+            ));
+        };
         let remotes = if context.remotes.is_empty() {
             copy::REPO_SETTINGS_NO_REMOTES.to_owned()
         } else {

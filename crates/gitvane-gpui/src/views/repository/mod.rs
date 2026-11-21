@@ -2353,6 +2353,7 @@ impl RepositoryView {
                 }
                 Err(failure) => failure,
             };
+            let retryable = failure != WorktreeFailure::EndpointUnsupported;
             let reason = failure.unavailable_reason();
             if let Some(reason) = reason.filter(|_| self.inspects(Path::new(&path))) {
                 self.inspected_working.mark_unavailable(reason);
@@ -2366,7 +2367,9 @@ impl RepositoryView {
                 });
                 reported.push(failure);
             }
-            failed.push(path);
+            if retryable {
+                failed.push(path);
+            }
         }
         let rows = self.graph_worktrees();
         self.report_unavailable_worktrees(&rows, cx);

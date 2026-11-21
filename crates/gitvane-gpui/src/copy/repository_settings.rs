@@ -32,6 +32,8 @@ pub const REPO_SETTINGS_AGENTS_SANDBOX: &str = "OS sandbox fallback";
 pub const REPO_SETTINGS_AGENTS_DESCRIPTION: &str = "Allow agents to use an OS sandbox when a microVM is unavailable. This provides weaker isolation. Agent access remains limited to its worktree, and network access is denied.";
 pub const REPO_SETTINGS_AGENTS_ENABLED: &str = "OS sandbox fallback enabled";
 pub const REPO_SETTINGS_AGENTS_DISABLED: &str = "OS sandbox fallback disabled";
+pub const REPO_SETTINGS_ENDPOINT_UNAVAILABLE: &str =
+    "Repository settings are not available for a repository opened over a remote endpoint.";
 pub const REPO_SETTINGS_RULES_UNAVAILABLE: &str = "This view does not yet provide controls to display or edit repository rules, skills and MCP configuration.";
 pub const REPO_SETTINGS_PROVIDER_UNKNOWN: &str = "Provider not available";
 pub const REPO_SETTINGS_PROVIDER_GITHUB: &str = "GitHub";

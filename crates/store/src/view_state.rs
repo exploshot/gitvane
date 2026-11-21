@@ -14,7 +14,9 @@ use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::durable_blob::{self, DurableBlob, plain_key};
 use crate::engine::{RecordKey, Snapshot, WORKTREE_VIEW_STATE, WriteSet};
 use crate::error::store_err;
-use crate::schema::{WORKTREE_VIEW_STATE_TABLE, worktree_view_state_key};
+use crate::schema::{
+    WORKTREE_VIEW_STATE_TABLE, remote_endpoint_key, view_state_path, worktree_view_state_key,
+};
 use crate::sql::payload_bytes_of;
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
@@ -81,13 +83,10 @@ struct RecoverableCandidate {
 pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> Result<(), Error> {
     let key = worktree_view_state_key(Path::new(&state.worktree_path))?;
     let mut canonical = state.clone();
-    canonical.worktree_path = std::fs::canonicalize(&state.worktree_path)
-        .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?
-        .into_os_string()
-        .into_string()
-        .map_err(|_| Error::Validation {
-            reason: "worktree path is not valid UTF-8".to_string(),
-        })?;
+    canonical.worktree_path =
+        view_state_path(Path::new(&state.worktree_path))?.into_os_string().into_string().map_err(
+            |_| Error::Validation { reason: "worktree path is not valid UTF-8".to_string() },
+        )?;
 
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&canonical, &key))?, move || {
@@ -102,13 +101,10 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
 
 pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) -> Result<(), Error> {
     let key = worktree_view_state_key(Path::new(&patch.worktree_path))?;
-    let canonical_path = std::fs::canonicalize(&patch.worktree_path)
-        .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?
-        .into_os_string()
-        .into_string()
-        .map_err(|_| Error::Validation {
-            reason: "worktree path is not valid UTF-8".to_string(),
-        })?;
+    let canonical_path =
+        view_state_path(Path::new(&patch.worktree_path))?.into_os_string().into_string().map_err(
+            |_| Error::Validation { reason: "worktree path is not valid UTF-8".to_string() },
+        )?;
     let changes = patch.changes.clone();
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&canonical_path, &changes, &key))?, move || {
@@ -253,8 +249,7 @@ pub fn get_worktree_view_state(
     worktree_path: &Path,
 ) -> Result<WorktreeViewStateRead, Error> {
     let key = worktree_view_state_key(worktree_path)?;
-    let requested_path = std::fs::canonicalize(worktree_path)
-        .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?;
+    let requested_path = view_state_path(worktree_path)?;
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&key, &requested_path))?, move || {
         durable.commit_optimistic(|snapshot| {
@@ -416,6 +411,11 @@ fn encode_view_state_bytes(
     Ok(encoded)
 }
 
+fn persisted_path_valid(worktree_path: &str) -> Result<bool, Error> {
+    Ok(remote_endpoint_key(Path::new(worktree_path))?.is_some()
+        || Path::new(worktree_path).is_absolute())
+}
+
 fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewState, Error> {
     let recovery = |detail: String| Error::ViewStateRecovery {
         worktree_path: PathBuf::from(worktree_path),
@@ -435,7 +435,7 @@ fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewSta
 
     let (stored_key, mut state): (String, WorktreeViewState) =
         serde_json::from_slice(body).map_err(|error| recovery(error.to_string()))?;
-    if stored_key != worktree_path || !Path::new(&state.worktree_path).is_absolute() {
+    if stored_key != worktree_path || !persisted_path_valid(&state.worktree_path)? {
         return Err(recovery("worktree view state identity does not match its row".to_string()));
     }
     let current_key = match worktree_view_state_key(Path::new(&state.worktree_path)) {

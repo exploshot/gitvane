@@ -9,7 +9,9 @@ use workspace_runtime::transport::TransportResult;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
-use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, is_superseded, settle, track};
+use crate::jobs::{
+    BackgroundJobs, JobCanceller, JobOutcome, is_endpoint_unsupported, is_superseded, settle, track,
+};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
 use crate::organisms::{CommandHandler, RemoteHandler};
@@ -141,7 +143,7 @@ impl RepositoryView {
         if let Some(reason) = command_unavailable(error) {
             self.mark_unavailable(reason, cx);
         }
-        if !is_superseded(error) {
+        if !is_superseded(error) && !is_endpoint_unsupported(error) {
             let detail = match remote {
                 Some(remote) => copy::remote_failure_detail(remote, error),
                 None => error.to_string(),

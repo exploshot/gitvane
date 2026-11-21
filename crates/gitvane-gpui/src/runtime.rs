@@ -449,24 +449,28 @@ async fn current_remote_worktree(
     listed: &[Worktree],
 ) -> Result<String> {
     let probe = ReadOperation::WorktreeStates {
-        paths: listed.iter().map(|worktree| worktree.path.clone()).collect(),
+        paths: listed
+            .iter()
+            .filter(|worktree| !worktree.prunable && worktree.unavailable_reason.is_none())
+            .map(|worktree| worktree.path.clone())
+            .collect(),
     };
     let states = read_retried(session, path, probe, ReadResult::into_get_worktree_states).await?;
-    let mut current = None;
+    let mut first_failure = None;
     for read in states {
         match (read.state, read.error) {
-            (Some(state), _) if state.is_current => current = Some(state.worktree.path),
-            (Some(_), _) => {}
-            (None, Some(detail)) => return Err(Error::Validation { reason: detail }),
-            (None, None) => {
-                return Err(Error::Validation {
-                    reason: crate::copy::WORKTREE_STATE_MISSING.to_owned(),
-                });
+            (Some(state), _) if state.is_current => return Ok(state.worktree.path),
+            (None, Some(detail)) => {
+                first_failure.get_or_insert(detail);
             }
+            _ => {}
         }
     }
-    current
-        .ok_or_else(|| Error::Validation { reason: crate::copy::WORKTREE_STATE_MISSING.to_owned() })
+    let reason = match first_failure {
+        Some(detail) => detail,
+        None => crate::copy::WORKTREE_STATE_MISSING.to_owned(),
+    };
+    Err(Error::Validation { reason })
 }
 
 async fn discover_lease_host() -> Result<Option<HostClient>> {

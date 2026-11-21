@@ -15,7 +15,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::atoms::{ActionHandler, edited_text, text_input};
 use crate::copy;
 use crate::element_ids::{CONFLICT_RESULT_EDITOR_ID, KEY_DOWN, KEY_UP};
-use crate::jobs::track;
+use crate::jobs::{is_endpoint_unsupported, track};
 use crate::messages::{MessageSeverity, ToastAction};
 use crate::model::{
     ConflictFile, ConflictScope, ConflictsModel, INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog,
@@ -448,6 +448,17 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.report_operation_error_with_action(summary, error, None, cx);
+    }
+
+    pub(super) fn report_read_error(
+        &mut self,
+        summary: impl Into<SharedString>,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        if !is_endpoint_unsupported(error) {
+            self.report_operation_error(summary, error, cx);
+        }
     }
 
     pub(super) fn report_operation_error_with_action(

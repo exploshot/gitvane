@@ -488,9 +488,7 @@ impl RepositorySettingsModel {
 
     fn general(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
         let Some(settings) = self.settings else {
-            return self.unavailable.then_some(RepositorySettingsBody::Notice(
-                copy::REPO_SETTINGS_ENDPOINT_UNAVAILABLE,
-            ));
+            return self.unavailable_notice();
         };
         let remotes = if context.remotes.is_empty() {
             copy::REPO_SETTINGS_NO_REMOTES.to_owned()
@@ -564,8 +562,15 @@ impl RepositorySettingsModel {
         RepositorySettingsBody::Rows(rows)
     }
 
+    fn unavailable_notice(&self) -> Option<RepositorySettingsBody> {
+        self.unavailable
+            .then_some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_ENDPOINT_UNAVAILABLE))
+    }
+
     fn agents(&self) -> Option<RepositorySettingsBody> {
-        let settings = self.settings?;
+        let Some(settings) = self.settings else {
+            return self.unavailable_notice();
+        };
         let enabled = settings.os_sandbox_agents();
         let state = if enabled {
             copy::REPO_SETTINGS_AGENTS_ENABLED

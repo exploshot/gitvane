@@ -423,7 +423,7 @@ impl AppShell {
 
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
         let resolved = match (&self.repository_runtime, self.open_path()) {
-            (Some(_), Some(path)) if is_remote_path(path) => Ok(RepositoryTarget::None),
+            (Some(_), Some(path)) if is_remote_path(path) => Ok(RepositoryTarget::Remote),
             (Some(runtime), Some(path)) => {
                 runtime.common_directory(path).map(RepositoryTarget::Resolved)
             }

@@ -435,7 +435,10 @@ fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewSta
 
     let (stored_key, mut state): (String, WorktreeViewState) =
         serde_json::from_slice(body).map_err(|error| recovery(error.to_string()))?;
-    if stored_key != worktree_path || !persisted_path_valid(&state.worktree_path)? {
+    let identity_matches = stored_key == worktree_path
+        && persisted_path_valid(&state.worktree_path)
+            .map_err(|error| recovery(error.to_string()))?;
+    if !identity_matches {
         return Err(recovery("worktree view state identity does not match its row".to_string()));
     }
     let current_key = match worktree_view_state_key(Path::new(&state.worktree_path)) {

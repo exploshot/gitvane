@@ -228,6 +228,10 @@ fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Resu
 
 fn repository_text(path: &Path) -> Result<&str> {
     local_path(path)?;
+    path_text(path)
+}
+
+fn path_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
 }
 
@@ -1965,7 +1969,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let patch = build(repository_text(&path)?.to_owned())?;
+            let patch = build(path_text(&path)?.to_owned())?;
             let store = session.store();
             run_blocking(PANE_LAYOUT_OPERATION, move || {
                 store::patch_worktree_view_state(&store, &patch)
@@ -1981,7 +1985,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let worktree_path = repository_text(&path)?.to_owned();
+            let worktree_path = path_text(&path)?.to_owned();
             let store = session.store();
             let patch = shared_types::WorktreeViewPatch::pane_layout(worktree_path, &layout)?;
             run_blocking(PANE_LAYOUT_OPERATION, move || {

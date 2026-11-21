@@ -631,7 +631,7 @@ impl RepositoryView {
                     Err(error) => {
                         view.divergence_requested.clear();
                         if !is_superseded(&error) {
-                            view.report_operation_error(copy::DIVERGENCE_LOAD_FAILED, &error, cx)
+                            view.report_read_error(copy::DIVERGENCE_LOAD_FAILED, &error, cx)
                         }
                     }
                 }
@@ -2417,9 +2417,7 @@ impl RepositoryView {
                 self.identity = identity;
                 self.report_identity(cx);
             }
-            Err(error) => self.messages.update(cx, |messages, cx| {
-                messages.push_error(copy::IDENTITY_LOAD_FAILED, &error, cx)
-            }),
+            Err(error) => self.report_read_error(copy::IDENTITY_LOAD_FAILED, &error, cx),
         }
     }
 
@@ -3009,8 +3007,7 @@ impl RepositoryView {
         if !commit {
             self.refresh_working(cx);
         }
-        self.messages
-            .update(cx, |messages, cx| messages.push(failure, Some(error.to_string()), cx));
+        self.messages.update(cx, |messages, cx| messages.push_error(failure, &error, cx));
         cx.notify();
     }
 

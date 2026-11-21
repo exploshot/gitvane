@@ -278,6 +278,13 @@ pub fn issues_panel(
     let list = match body {
         IssuesBody::Loading => skeleton_rows(theme::PR_SKELETON_ROWS).into_any_element(),
         IssuesBody::Withheld => div().into_any_element(),
+        IssuesBody::Unavailable => centred_empty_state(
+            IconName::TriangleAlert,
+            copy::ISSUES_UNAVAILABLE,
+            copy::REMOTE_REPOSITORY_UNSUPPORTED,
+            ISSUES_NOTICE_SELECTOR,
+        )
+        .into_any_element(),
         IssuesBody::NoIssues => centred_empty_state(
             IconName::Search,
             copy::ISSUES_NO_ISSUES,

@@ -20,7 +20,7 @@ use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
     JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
 };
-use crate::jobs::{is_user_cancelled, retry_superseded};
+use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable};
 use crate::organisms::{
@@ -277,8 +277,11 @@ impl RepositoryView {
         error: &Error,
         cx: &mut Context<Self>,
     ) {
+        if is_endpoint_unsupported(error) {
+            self.issues.mark_unavailable();
+        }
         if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
-            self.report_operation_error(summary, error, cx);
+            self.report_read_error(summary, error, cx);
         }
     }
 
@@ -301,8 +304,11 @@ impl RepositoryView {
             match outcome {
                 Ok(listing) => view.apply_issues(generation, listing, appended, cx),
                 Err(error) => {
+                    if is_endpoint_unsupported(&error) {
+                        view.issues.mark_unavailable();
+                    }
                     if view.issues.apply_failed(generation, is_user_cancelled(&error)) {
-                        view.report_operation_error(copy::ISSUES_LOAD_FAILED, &error, cx);
+                        view.report_read_error(copy::ISSUES_LOAD_FAILED, &error, cx);
                     }
                 }
             }

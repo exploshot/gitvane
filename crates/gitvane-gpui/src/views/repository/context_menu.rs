@@ -22,7 +22,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::jobs::{JobOutcome, track, track_classified};
-use crate::messages::{MessageSeverity, deliver_from_task};
+use crate::messages::MessageSeverity;
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextItem, ContextMenu, ContextTarget,
     Inspection, IssueTarget, IssuesAction, ManagementAction, ManagementTab, ReviewTarget,
@@ -511,12 +511,9 @@ impl RepositoryView {
             if let Err(error) =
                 track(&jobs, &messages, copy::JOB_OPENING_WORKING_FILE, opening, cx).await
             {
-                deliver_from_task(
-                    &messages,
-                    copy::WORKDIR_FILE_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                );
+                messages.update(cx, |messages, cx| {
+                    messages.push_error(copy::WORKDIR_FILE_FAILED, &error, cx)
+                });
             }
         })
         .detach();

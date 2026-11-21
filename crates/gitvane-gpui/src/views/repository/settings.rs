@@ -131,8 +131,9 @@ impl RepositoryView {
                 Err(error) => {
                     if is_endpoint_unsupported(&error) {
                         view.settings.mark_unavailable();
+                    } else {
+                        view.report_operation_error(failure, &error, cx)
                     }
-                    view.report_operation_error(failure, &error, cx)
                 }
             }
             cx.notify();

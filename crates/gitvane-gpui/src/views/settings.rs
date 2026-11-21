@@ -1305,6 +1305,11 @@ impl SettingsView {
             (SettingScope::Repository, RepositoryTarget::None, _) => {
                 empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
             }
+            (SettingScope::Repository, RepositoryTarget::Remote, _) => empty_state(
+                copy::REMOTE_REPOSITORY_UNSUPPORTED,
+                None,
+                SETTINGS_UNAVAILABLE_SELECTOR,
+            ),
             (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
                 div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
             }

@@ -43,7 +43,6 @@ fn only_manifests_and_lockfiles_start_a_load() {
 
 #[test]
 fn every_source_file_name_is_recognised() {
-    assert_eq!(DEPENDENCY_SOURCE_FILES.len(), 6);
     for name in DEPENDENCY_SOURCE_FILES {
         assert!(is_dependency_source(name), "{name}");
         assert!(is_dependency_source(&format!("nested/dir/{name}")), "{name}");

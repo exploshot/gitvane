@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
-use dependency_insights::inventory::inventory_with_omission;
+use dependency_insights::inventory::inventory_with_direct;
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
@@ -117,22 +117,30 @@ fn inventory_at(
     let (documents, read_truncated) = read_documents(&reader, listing.paths)?;
     let documents_incomplete =
         read_truncated || listing.truncation != RevisionTreeListingTruncation::Complete;
-    let direct = analyze(&documents, ecosystems)?;
-    if let Some(engine) = cache
-        && let Some(cached) =
-            store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?
-    {
-        let incomplete = documents_incomplete
-            || (cached.truncated && cached.nodes.len() >= MAX_DEPENDENCY_INSIGHTS);
-        return Ok(DependencyInventoryRead { inventory: cached, direct, incomplete });
-    }
-    let (mut computed, omitted) = inventory_with_omission(documents, ecosystems, &oid)?;
-    let incomplete = documents_incomplete || omitted;
-    computed.truncated |= incomplete;
-    if let Some(engine) = cache {
-        store::put_dependency_inventory(engine, &repository_id, &oid, ecosystems, &computed)?;
-    }
-    Ok(DependencyInventoryRead { inventory: computed, direct, incomplete })
+    let cached = match cache {
+        Some(engine) => store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?,
+        None => None,
+    };
+    let (inventory, direct) = match cached {
+        Some(cached) => (cached, analyze(&documents, ecosystems)?),
+        None => {
+            let (mut computed, direct) = inventory_with_direct(documents, ecosystems, &oid)?;
+            computed.truncated |= documents_incomplete;
+            if let Some(engine) = cache {
+                store::put_dependency_inventory(
+                    engine,
+                    &repository_id,
+                    &oid,
+                    ecosystems,
+                    &computed,
+                )?;
+            }
+            (computed, direct)
+        }
+    };
+    let incomplete = documents_incomplete
+        || (inventory.truncated && inventory.nodes.len() >= MAX_DEPENDENCY_INSIGHTS);
+    Ok(DependencyInventoryRead { inventory, direct, incomplete })
 }
 
 fn read_documents(
@@ -203,7 +211,7 @@ fn present_transitive(
     sha: &str,
     identity: &DependencyIdentity,
 ) -> Result<Option<bool>> {
-    let (graph, omitted) = inventory_with_omission(documents.clone(), &[identity.ecosystem], sha)?;
+    let (graph, omitted) = inventory_with_direct(documents.clone(), &[identity.ecosystem], sha)?;
     let found = graph.nodes.iter().any(|node| {
         node.identity == *identity && matches!(node.relation, DependencyRelation::Transitive { .. })
     });

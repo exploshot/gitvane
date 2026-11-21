@@ -53,19 +53,11 @@ type Pending<'g> = (&'g str, &'g LockNode, DependencyIdentity, u32);
 
 type Documents = BTreeMap<String, Vec<u8>>;
 
-pub fn inventory(
-    documents: Documents,
-    ecosystems: &[Ecosystem],
-    revision_oid: &str,
-) -> Result<DependencyInventory> {
-    inventory_with_omission(documents, ecosystems, revision_oid).map(|(inventory, _)| inventory)
-}
-
-pub fn inventory_with_omission(
+pub fn inventory_with_direct(
     mut documents: Documents,
     ecosystems: &[Ecosystem],
     revision_oid: &str,
-) -> Result<(DependencyInventory, bool)> {
+) -> Result<(DependencyInventory, Vec<DependencyInsight>)> {
     let mut truncated = truncate(&mut documents);
     let mut graphs = LockGraphs::default();
     let rows =
@@ -96,7 +88,7 @@ pub fn inventory_with_omission(
         nodes,
         truncated: truncated || edges_dropped,
     };
-    Ok((inventory, truncated))
+    Ok((inventory, rows))
 }
 
 pub fn diff_inventories(

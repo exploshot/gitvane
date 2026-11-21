@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use dependency_insights::inventory::{diff_inventories, inventory};
+use dependency_insights::inventory::{diff_inventories, inventory_with_direct};
 use dependency_insights::revision;
 use shared_types::{
     DependencyInventory, DependencyNode, DependencyRelation, Ecosystem, PackageSource,
@@ -25,6 +25,14 @@ fn transitive(nodes: &[DependencyNode]) -> Vec<&DependencyNode> {
         .iter()
         .filter(|node| matches!(node.relation, DependencyRelation::Transitive { .. }))
         .collect()
+}
+
+fn inventory(
+    documents: BTreeMap<String, Vec<u8>>,
+    ecosystems: &[Ecosystem],
+    revision_oid: &str,
+) -> shared_errors::Result<DependencyInventory> {
+    inventory_with_direct(documents, ecosystems, revision_oid).map(|(inventory, _)| inventory)
 }
 
 fn cargo_inventory(documents: BTreeMap<String, Vec<u8>>) -> DependencyInventory {

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 
 use dependency_insights::inventory::{inventory, inventory_with_omission};
 use dependency_insights::revision::{
@@ -12,6 +13,8 @@ use shared_types::{
     Ecosystem,
 };
 use store::engine::Engine;
+
+use crate::reads::{ReadOperation, ReadResult};
 
 type Documents = BTreeMap<String, Vec<u8>>;
 
@@ -40,6 +43,35 @@ pub fn read_origin(
     settle(origin_at(path, revision, manifest, identity, checkpoint), |reason| {
         DependencyOriginOutcome::Unavailable { reason }
     })
+}
+
+pub async fn fetch_dependency_inventory<R, F>(
+    read: &R,
+    revision: DependencyRevision,
+    ecosystems: Vec<Ecosystem>,
+) -> Result<DependencyInventoryOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    read(ReadOperation::DependencyInventory { revision, ecosystems })
+        .await?
+        .into_dependency_inventory()
+}
+
+pub async fn fetch_dependency_origin<R, F>(
+    read: &R,
+    revision: DependencyRevision,
+    identity: DependencyIdentity,
+) -> Result<DependencyOriginOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let manifest = identity.manifest_path.clone();
+    read(ReadOperation::DependencyOrigin { revision, manifest, identity })
+        .await?
+        .into_dependency_origin()
 }
 
 fn settle<T>(result: Result<T>, unavailable: impl FnOnce(DependencyUnavailable) -> T) -> Result<T> {

@@ -328,7 +328,7 @@ pub use release::{RELEASE_MINIMUM_TAGS, ReleaseAction, ReleaseEnd, ReleaseModel,
 pub use remote_host::{RemoteHostState, RemoteHostView, remote_host_section};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
-    WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
+    WorkerLog, WorkerRefusal, WorkerRun, outcome_label,
 };
 pub use repository::{
     BranchDrag, DivergenceKey, DropPlan, HeadChip, Listing, LoadEffect, LoadGate, OperationKind,

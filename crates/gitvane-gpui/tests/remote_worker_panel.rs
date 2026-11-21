@@ -7,8 +7,7 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::element_ids::{
     WORKER_EMPTY_SELECTOR, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_LOGS_SELECTOR,
-    WORKER_PANEL_SELECTOR, WORKER_PROFILE_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
-    select_trigger_selector,
+    WORKER_PANEL_SELECTOR, WORKER_PROFILE_SELECTOR, select_trigger_selector,
 };
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{RemoteWorkersModel, SessionKey, WorkerRun};
@@ -18,7 +17,6 @@ use gpui::{
     AppContext, Context, ParentElement, Render, TestAppContext, VisualTestContext, Window, div,
 };
 use gpui::{Entity, IntoElement};
-use shared_types::remote_consent::ResourceBundleStatus;
 
 mod click_support;
 mod support;
@@ -31,12 +29,6 @@ const GRANT: &str = "grant-aaaaaaaaaaaaaaaaaa";
 const LEASE: &str = "0123456789abcdef0123456789abcdef";
 const PROFILE: &str = "build";
 const TASK: &str = "task-aaaaaaaaaaaaaaaaaa";
-const STATUSES: [ResourceBundleStatus; 4] = [
-    ResourceBundleStatus::Missing,
-    ResourceBundleStatus::FailedVerification,
-    ResourceBundleStatus::Available,
-    ResourceBundleStatus::Unknown,
-];
 
 type Actions = Rc<RefCell<Vec<WorkerAction>>>;
 
@@ -47,7 +39,6 @@ struct PanelHost {
     pending: bool,
     blocked: bool,
     launchable: bool,
-    bundle: ResourceBundleStatus,
     run: Option<WorkerRun>,
     actions: Actions,
 }
@@ -67,7 +58,6 @@ impl Render for PanelHost {
             pending: self.pending,
             blocked: self.blocked,
             launchable: self.launchable,
-            bundle: self.bundle,
             run: self.run.as_ref(),
         };
         div().child(remote_worker_panel(&panel, &handler))
@@ -86,7 +76,6 @@ fn host() -> PanelHost {
         pending: false,
         blocked: false,
         launchable: true,
-        bundle: ResourceBundleStatus::Available,
         run: None,
         actions: Rc::default(),
     }
@@ -146,7 +135,6 @@ fn loaded_profiles_render_every_control() {
         assert!(present(window, selector), "{selector}");
     }
     assert!(!present(window, WORKER_EMPTY_SELECTOR));
-    assert!(!present(window, WORKER_UNAVAILABLE_SELECTOR));
     assert!(!present(window, WORKER_LOGS_SELECTOR));
 }
 
@@ -162,20 +150,6 @@ fn empty_state_shows_only_once_loading_settled_without_failure() {
         assert!(present(window, WORKER_PANEL_SELECTOR));
     }
     assert_eq!(cases.len(), 3);
-}
-
-#[test]
-fn unavailable_notice_follows_bundle_status_and_failed_verification_hides_the_form() {
-    for bundle in STATUSES {
-        let mut cx = TestAppContext::single();
-        let (_, window) = mount(&mut cx, PanelHost { bundle, ..host() });
-        let available = bundle == ResourceBundleStatus::Available;
-        let failed = bundle == ResourceBundleStatus::FailedVerification;
-        assert_eq!(present(window, WORKER_UNAVAILABLE_SELECTOR), !available);
-        assert_eq!(present(window, WORKER_LAUNCH_SELECTOR), !failed);
-        assert!(!present(window, WORKER_EMPTY_SELECTOR));
-    }
-    assert_eq!(STATUSES.len(), 4);
 }
 
 #[test]

@@ -176,7 +176,7 @@ fn diff_pairs_each_version_of_a_crate_locked_twice() {
 }
 
 #[test]
-fn diff_rejects_a_version_that_is_not_semver() {
+fn diff_pairs_a_version_that_is_not_semver_instead_of_dropping_it() {
     let (base, mut head, _) =
         diffed(two_version_documents("0.8.5", "0.9.9"), two_version_documents("0.8.6", "0.10.0"))
             .expect("diff");
@@ -186,5 +186,74 @@ fn diff_rejects_a_version_that_is_not_semver() {
         renamed += 1;
     }
     assert_eq!(renamed, 2);
-    assert!(diff_inventories(&base, &head, &[], &[]).is_err());
+    let diff = diff_inventories(&base, &head, &[], &[]).expect("non-semver versions are paired");
+    assert!(!diff.changed.is_empty());
+    assert_eq!(diff.changed.len(), renamed);
+}
+
+#[test]
+fn path_package_wins_the_versioned_edge_over_a_registry_twin() {
+    let lock = format!(
+        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}\
+         [[package]]\nname = 'foo'\nversion = '1.0.0'\n\n{}",
+        registry_package("a", "1.0.0", &["foo 1.0.0"]),
+        registry_package("foo", "1.0.0", &[]),
+    );
+    let result = cargo_inventory(cargo_documents("a='1'", &lock));
+    let deep = transitive(&result.nodes);
+    assert!(!deep.is_empty());
+    assert_eq!(deep.len(), 1);
+    assert_eq!(deep[0].identity.name, "foo");
+    assert_eq!(deep[0].identity.source, PackageSource::Path);
+}
+
+#[test]
+fn v1_edge_drops_the_default_branch_query_of_a_git_source() {
+    let lock = format!(
+        "[root]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['serde 1.0.0 ({REGISTRY})']\n\n\
+         [[package]]\nname = 'serde'\nversion = '1.0.0'\nsource = '{REGISTRY}'\n\
+         dependencies = ['gitdep 0.1.0 (git+https://example.test/o/gitdep)']\n\n\
+         [[package]]\nname = 'gitdep'\nversion = '0.1.0'\n\
+         source = 'git+https://example.test/o/gitdep?branch=master#0123456789abcdef0123456789abcdef01234567'\n"
+    );
+    let result = cargo_inventory(cargo_documents("serde='1'", &lock));
+    let deep = transitive(&result.nodes);
+    assert!(!deep.is_empty());
+    assert_eq!(deep.len(), 1);
+    assert_eq!(deep[0].identity.name, "gitdep");
+    assert_eq!(deep[0].identity.source, PackageSource::Git);
+}
+
+fn npm_v1_documents(manifest: &str, lock: &str) -> BTreeMap<String, Vec<u8>> {
+    BTreeMap::from([
+        ("package.json".to_owned(), manifest.as_bytes().to_vec()),
+        ("package-lock.json".to_owned(), lock.as_bytes().to_vec()),
+        (".npmrc".to_owned(), b"save-exact=true\n".to_vec()),
+    ])
+}
+
+#[test]
+fn npm_v1_alias_keeps_its_subtree() {
+    let documents = npm_v1_documents(
+        r#"{"dependencies":{"alias":"npm:y@1.0.0"}}"#,
+        r#"{"lockfileVersion":1,"dependencies":{"alias":{"version":"npm:y@1.0.0","resolved":"https://registry.npmjs.org/y/-/y-1.0.0.tgz","requires":{"z":"2.0.0"}},"z":{"version":"2.0.0","resolved":"https://registry.npmjs.org/z/-/z-2.0.0.tgz"}}}"#,
+    );
+    let result = inventory(documents, &[Ecosystem::Npm], OID).expect("alias lockfile resolves");
+    let deep = transitive(&result.nodes);
+    assert_eq!(result.nodes.len(), 2);
+    assert_eq!(deep.len(), 1);
+    assert_eq!(deep[0].identity.name, "z");
+}
+
+#[test]
+fn npm_v1_git_version_node_keeps_its_subtree() {
+    let documents = npm_v1_documents(
+        r#"{"dependencies":{"left":"1.0.0"}}"#,
+        r#"{"lockfileVersion":1,"dependencies":{"left":{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz","requires":{"gitdep":"git+https://example.test/r.git"}},"gitdep":{"version":"git+https://example.test/r.git#0123456789abcdef0123456789abcdef01234567","requires":{"leaf":"3.0.0"}},"leaf":{"version":"3.0.0","resolved":"https://registry.npmjs.org/leaf/-/leaf-3.0.0.tgz"}}}"#,
+    );
+    let result = inventory(documents, &[Ecosystem::Npm], OID).expect("git version resolves");
+    let names: BTreeSet<&str> =
+        transitive(&result.nodes).iter().map(|node| node.identity.name.as_str()).collect();
+    assert!(!names.is_empty());
+    assert_eq!(names, BTreeSet::from(["gitdep", "leaf"]));
 }

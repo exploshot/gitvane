@@ -13,7 +13,6 @@ use crate::{cargo, npm};
 pub const MAX_WALK_DEPTH: u32 = 32;
 pub const MAX_NODE_PARENTS: usize = 16;
 const MISSING_LOCKFILE: &str = "lockfile is absent from the revision documents";
-const NON_SEMVER_VERSION: &str = "inventory node version is not semver";
 const MISSING_LOCK_PATH: &str = "inventory node lacks a lockfile";
 
 pub(crate) struct LockNode {
@@ -124,10 +123,10 @@ pub fn diff_inventories(
     let mut changed = Vec::new();
     for (key, heads) in &head_nodes {
         let Some(bases) = base_nodes.get(key) else { continue };
-        let removed = unmatched(bases, heads)?;
-        let added = unmatched(heads, bases)?;
+        let removed = unmatched(bases, heads);
+        let added = unmatched(heads, bases);
         if removed.len() == added.len() {
-            changed.extend(removed.into_iter().zip(added).map(|((_, before), (_, after))| {
+            changed.extend(removed.into_iter().zip(added).map(|(before, after)| {
                 DependencyVersionChange {
                     identity: after.identity.clone(),
                     from: before.resolved_version.clone(),
@@ -167,17 +166,17 @@ fn truncate(documents: &mut Documents) -> bool {
 fn unmatched<'a>(
     nodes: &[&'a DependencyNode],
     other: &[&DependencyNode],
-) -> Result<Vec<(semver::Version, &'a DependencyNode)>> {
+) -> Vec<&'a DependencyNode> {
     let known: BTreeSet<&str> = other.iter().map(|node| node.resolved_version.as_str()).collect();
-    let mut unmatched = Vec::new();
-    for node in nodes.iter().copied().filter(|node| !known.contains(node.resolved_version.as_str()))
-    {
-        let version = semver::Version::parse(&node.resolved_version)
-            .map_err(|_| invalid(NON_SEMVER_VERSION))?;
-        unmatched.push((version, node));
-    }
-    unmatched.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(unmatched)
+    let mut unmatched: Vec<_> = nodes
+        .iter()
+        .copied()
+        .filter(|node| !known.contains(node.resolved_version.as_str()))
+        .collect();
+    unmatched.sort_by_cached_key(|node| {
+        (semver::Version::parse(&node.resolved_version).ok(), node.resolved_version.clone())
+    });
+    unmatched
 }
 
 fn lock_graph(documents: &Documents, path: &str, first: &DependencyInsight) -> Result<LockGraph> {

@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use shared_errors::Result;
-use shared_types::dependency_insights::{MAX_DEPENDENCY_PATH_BYTES, PackageSource};
+use shared_types::dependency_insights::{
+    MAX_DEPENDENCY_PATH_BYTES, MAX_DEPENDENCY_VERSION_BYTES, PackageSource,
+};
 
 use crate::inventory::{LockGraph, LockNode};
 
@@ -24,6 +26,7 @@ const INVALID_ENTRY: &str = "invalid lockfile dependency entry";
 const PNPM_SNAPSHOT_MAJOR: u64 = 9;
 const NPM_EDGE_SECTIONS: [&str; 2] = ["dependencies", "optionalDependencies"];
 const NPM_LEGACY_EDGE_SECTIONS: [&str; 1] = ["requires"];
+const NPM_ALIAS_PREFIX: &str = "npm:";
 const NODE_MODULES: &str = "node_modules/";
 const NESTED_NODE_MODULES: &str = "/node_modules/";
 const PNPM_PEER_SEPARATOR: char = '(';
@@ -200,10 +203,22 @@ impl<'a> ParsedLockfile<'a> {
         for (key, entry) in &entries {
             let Some((_, alias)) = key.rsplit_once(NODE_MODULES) else { continue };
             let Some(raw) = document.optional_string(entry, "version")? else { continue };
-            let Some(version) = exact_version(raw) else { continue };
-            let name = match document.optional_string(entry, "name")? {
-                Some(name) => name,
-                None => alias,
+            let (alias_target, raw) = match raw.strip_prefix(NPM_ALIAS_PREFIX) {
+                Some(spec) => {
+                    let (target, version) =
+                        spec.rsplit_once('@').ok_or_else(|| document.error(INVALID_VERSION))?;
+                    (Some(target), version)
+                }
+                None => (None, raw),
+            };
+            let version = match exact_version(raw) {
+                Some(version) => version,
+                None if raw.len() <= MAX_DEPENDENCY_VERSION_BYTES => raw.to_owned(),
+                None => return Err(document.error(INVALID_VERSION)),
+            };
+            let name = match (document.optional_string(entry, "name")?, alias_target) {
+                (Some(name), _) | (None, Some(name)) => name,
+                (None, None) => alias,
             };
             let source = match document.optional_string(entry, "resolved")? {
                 Some(resolved) => location_source(document, resolved)?,
@@ -311,7 +326,7 @@ impl<'a> ParsedLockfile<'a> {
         }
         let resolved = document.optional_string(entry, "resolved")?;
         let raw = document.string(document.required(entry, "version")?)?;
-        let raw = match raw.strip_prefix("npm:") {
+        let raw = match raw.strip_prefix(NPM_ALIAS_PREFIX) {
             Some(alias_spec) => {
                 let (target, version) =
                     alias_spec.rsplit_once('@').ok_or_else(|| document.error(INVALID_VERSION))?;

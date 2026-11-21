@@ -20,6 +20,7 @@ const MIN_CARGO_LOCK_VERSION: i64 = 1;
 const MAX_CARGO_LOCK_VERSION: i64 = 4;
 const CRATES_IO_GIT_INDEX: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const CRATES_IO_SPARSE_INDEX: &str = "sparse+https://index.crates.io/";
+const MASTER_BRANCH_QUERY: &str = "?branch=master";
 const PRECISE_SEPARATOR: char = '#';
 const INVALID_LOCKFILE: &str = "invalid Cargo lockfile structure";
 const UNSUPPORTED_LOCK_VERSION: &str = "unsupported Cargo lockfile version";
@@ -172,14 +173,17 @@ fn edge_keys(
     unique_version: bool,
 ) -> impl Iterator<Item = String> {
     let versioned = format!("{name} {}", package.version);
-    let sourced = package
-        .source
-        .as_deref()
-        .map(|source| format!("{versioned} ({})", without_precise(source)));
+    let unsourced = package.source.is_none();
+    let encoded = package.source.as_deref().map(without_precise);
+    let sourced = encoded.map(|source| format!("{versioned} ({source})"));
+    let default_branch = encoded
+        .and_then(|source| source.strip_suffix(MASTER_BRANCH_QUERY))
+        .map(|source| format!("{versioned} ({source})"));
     sole.then(|| name.to_owned())
         .into_iter()
-        .chain(unique_version.then_some(versioned))
+        .chain((unique_version || unsourced).then_some(versioned))
         .chain(sourced)
+        .chain(default_branch)
 }
 
 fn without_precise(source: &str) -> &str {

@@ -816,10 +816,7 @@ fn validate_definition_set(definitions: &[LocalCheckDefinition]) -> Result<(), E
     Ok(())
 }
 
-pub(crate) fn review_documents(
-    repo_path: &str,
-    head_oid: &str,
-) -> Result<BTreeMap<String, Vec<u8>>, Error> {
+fn review_documents(repo_path: &str, head_oid: &str) -> Result<BTreeMap<String, Vec<u8>>, Error> {
     let source = git_engine::RevisionBlobSource::open(repo_path)?;
     let reader = source.revision(head_oid)?;
     let names = revision::MANIFEST_NAMES

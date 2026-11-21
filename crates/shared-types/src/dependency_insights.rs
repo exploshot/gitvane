@@ -633,7 +633,6 @@ pub struct DependencyOrigin {
 pub enum DependencyUnavailable {
     Repository,
     Revision,
-    Path,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

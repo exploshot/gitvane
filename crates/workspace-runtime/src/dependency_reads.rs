@@ -1,18 +1,20 @@
 use std::collections::BTreeMap;
 
 use dependency_insights::inventory::inventory;
-use dependency_insights::revision::analyze;
+use dependency_insights::revision::{
+    MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
+};
+use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyIdentity, DependencyInventory, DependencyInventoryOutcome, DependencyOrigin,
     DependencyOriginOutcome, DependencyRevision, DependencyUnavailable, Ecosystem,
-    FileHistoryEntry,
 };
 use store::engine::Engine;
 
+type Documents = BTreeMap<String, Vec<u8>>;
+
 pub const ORIGIN_WALK_COMMIT_CAP: usize = 2_000;
-const SIBLING_LOCKFILES: [&str; 4] =
-    ["Cargo.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml"];
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
 
 pub fn read_inventory(
@@ -52,8 +54,8 @@ fn classify(error: &Error) -> Option<DependencyUnavailable> {
         Error::Git { .. } | Error::Repo { .. } => Some(DependencyUnavailable::Repository),
         Error::RevisionNotFound { .. }
         | Error::RevisionInvalid { .. }
+        | Error::RevisionNotCommit { .. }
         | Error::RevisionAmbiguous { .. } => Some(DependencyUnavailable::Revision),
-        Error::RevisionFileNotFound { .. } => Some(DependencyUnavailable::Path),
         _ => None,
     }
 }
@@ -81,12 +83,89 @@ fn inventory_at(
     {
         return Ok(cached);
     }
-    let documents = crate::local_checks::review_documents(path, &oid)?;
-    let computed = inventory(documents, ecosystems, &oid)?;
+    let source = RevisionBlobSource::open(path)?;
+    let reader = source.revision(&oid)?;
+    let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
+    let listing = reader.list_blob_paths_by_name(&names.collect())?;
+    let (documents, read_truncated) = read_documents(&reader, listing.paths)?;
+    let mut computed = inventory(documents, ecosystems, &oid)?;
+    computed.truncated |=
+        read_truncated || listing.truncation != RevisionTreeListingTruncation::Complete;
     if let Some(engine) = cache {
         store::put_dependency_inventory(engine, &repository_id, &oid, ecosystems, &computed)?;
     }
     Ok(computed)
+}
+
+fn read_documents(
+    reader: &RevisionBlobReader<'_>,
+    paths: impl IntoIterator<Item = String>,
+) -> Result<(Documents, bool)> {
+    let mut documents = Documents::new();
+    let mut total = 0usize;
+    let mut truncated = false;
+    for path in paths {
+        let bytes = match reader.read_blob_bytes(&path) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(Error::Validation { .. }) => {
+                truncated = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        total = total.saturating_add(bytes.len());
+        if documents.len() >= MAX_REVISION_DOCUMENTS || total > MAX_REVISION_BYTES {
+            return Ok((documents, true));
+        }
+        documents.insert(path, bytes);
+    }
+    Ok((documents, truncated))
+}
+
+fn origin_documents(manifest: &str) -> Vec<String> {
+    let mut directories = vec![String::new()];
+    if let Some((directory, _)) = manifest.rsplit_once('/') {
+        let mut prefix = String::new();
+        for part in directory.split('/') {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(part);
+            directories.push(prefix.clone());
+        }
+    }
+    directories
+        .iter()
+        .flat_map(|directory| {
+            MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(move |name| {
+                if directory.is_empty() {
+                    (*name).to_owned()
+                } else {
+                    format!("{directory}/{name}")
+                }
+            })
+        })
+        .collect()
+}
+
+fn present_at(
+    source: &RevisionBlobSource,
+    sha: &str,
+    paths: &[String],
+    identity: &DependencyIdentity,
+) -> Result<Option<bool>> {
+    let reader = source.revision(sha)?;
+    let (documents, read_truncated) = read_documents(&reader, paths.iter().cloned())?;
+    if read_truncated {
+        return Ok(None);
+    }
+    let ecosystems = [identity.ecosystem];
+    match analyze(&documents, &ecosystems) {
+        Ok(rows) => Ok(Some(rows.iter().any(|row| row.identity == *identity))),
+        Err(Error::DependencyInsights { .. }) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn origin_at(
@@ -97,67 +176,34 @@ fn origin_at(
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyOriginOutcome> {
     let head = resolve(path, revision)?;
-    let directory = manifest.rsplit_once('/').map_or("", |(directory, _)| directory);
-    let documents = std::iter::once(manifest.to_owned())
-        .chain(SIBLING_LOCKFILES.iter().map(|name| sibling(directory, name)))
-        .collect::<Vec<_>>();
-    let mut entries: Vec<FileHistoryEntry> = Vec::new();
-    for document in &documents {
-        for entry in
-            git_engine::file_history_with_index(path, document, Some(&head), None, checkpoint)?
-        {
-            if !entries.iter().any(|known| known.sha == entry.sha) {
-                entries.push(entry);
+    let window = git_engine::first_parent_window(path, &head, ORIGIN_WALK_COMMIT_CAP)?;
+    let source = RevisionBlobSource::open(path)?;
+    let paths = origin_documents(manifest);
+    let mut introduced = None;
+    let mut truncated = window.truncated;
+    for commit in &window.commits {
+        checkpoint()?;
+        match present_at(&source, &commit.sha, &paths, identity)? {
+            Some(true) => introduced = Some(commit),
+            Some(false) => {
+                truncated = false;
+                break;
+            }
+            None => {
+                truncated = true;
+                break;
             }
         }
     }
-    entries.sort_by_key(|entry| std::cmp::Reverse(entry.timestamp));
-    let mut introduced = None;
-    let mut ended_by_absence = false;
-    for entry in entries.iter().take(ORIGIN_WALK_COMMIT_CAP) {
-        checkpoint()?;
-        if !appears(path, &documents, &entry.sha, identity)? {
-            ended_by_absence = true;
-            break;
-        }
-        introduced = Some(entry);
-    }
-    let Some(entry) = introduced else {
+    let Some(commit) = introduced else {
         return Ok(DependencyOriginOutcome::Absent);
     };
     Ok(DependencyOriginOutcome::Found(DependencyOrigin {
         identity: identity.clone(),
-        commit_oid: entry.sha.clone(),
-        summary: entry.summary.clone(),
-        author_time: u64::try_from(entry.timestamp)
+        commit_oid: commit.sha.clone(),
+        summary: commit.summary.clone(),
+        author_time: u64::try_from(commit.author_time)
             .map_err(|_| Error::Validation { reason: ORIGIN_TIMESTAMP_INVALID.to_owned() })?,
-        truncated: !ended_by_absence && entries.len() > ORIGIN_WALK_COMMIT_CAP,
+        truncated,
     }))
-}
-
-fn sibling(directory: &str, name: &str) -> String {
-    if directory.is_empty() { name.to_owned() } else { format!("{directory}/{name}") }
-}
-
-fn appears(
-    path: &str,
-    documents: &[String],
-    sha: &str,
-    identity: &DependencyIdentity,
-) -> Result<bool> {
-    let mut contents = BTreeMap::new();
-    for document in documents {
-        match git_engine::file_at_revision(path, sha, document) {
-            Ok(bytes) => {
-                contents.insert(document.clone(), bytes);
-            }
-            Err(Error::RevisionFileNotFound { .. }) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    let ecosystems = [identity.ecosystem];
-    if analyze(&contents, &ecosystems)?.iter().any(|row| row.identity == *identity) {
-        return Ok(true);
-    }
-    Ok(inventory(contents, &ecosystems, sha)?.nodes.iter().any(|node| node.identity == *identity))
 }

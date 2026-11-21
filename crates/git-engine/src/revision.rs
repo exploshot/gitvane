@@ -9,6 +9,8 @@ const INVALID_REVISION: &str = "revision is invalid";
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 const OID_HEX_LENGTH: usize = 40;
+const FIRST_PARENT_WALK: &str = "first_parent_window";
+const FIRST_PARENT_SUMMARY_CHARS: usize = 1_024;
 
 pub fn resolve_commit_oid_prefix(repo_path: &str, prefix: &str) -> Result<String, Error> {
     if !(MIN_OID_PREFIX_LENGTH..=OID_HEX_LENGTH).contains(&prefix.len())
@@ -54,6 +56,51 @@ pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error
         _ => git_err(RESOLVE_REVISION, error),
     })?;
     Ok(commit.id().to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstParentCommit {
+    pub sha: String,
+    pub summary: String,
+    pub author_time: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstParentWindow {
+    pub commits: Vec<FirstParentCommit>,
+    pub truncated: bool,
+}
+
+pub fn first_parent_window(
+    repo_path: &str,
+    commit_sha: &str,
+    limit: usize,
+) -> Result<FirstParentWindow, Error> {
+    let oid = Oid::from_str(commit_sha)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
+    let repo = open_repository(repo_path)?;
+    let mut walk = repo.revwalk().map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+    walk.simplify_first_parent().map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+    walk.push(oid).map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+    let mut commits = Vec::new();
+    let mut truncated = false;
+    for next in walk {
+        let id = next.map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+        if commits.len() == limit {
+            truncated = true;
+            break;
+        }
+        let commit = repo.find_commit(id).map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+        commits.push(FirstParentCommit {
+            sha: id.to_string(),
+            summary: String::from_utf8_lossy(commit.summary_bytes())
+                .chars()
+                .take(FIRST_PARENT_SUMMARY_CHARS)
+                .collect(),
+            author_time: commit.author().when().seconds(),
+        });
+    }
+    Ok(FirstParentWindow { commits, truncated })
 }
 
 pub fn resolve_merge_base(

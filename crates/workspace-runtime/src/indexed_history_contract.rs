@@ -2,8 +2,8 @@ use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
 use shared_types::repository_insights::RepositoryActivity;
 use shared_types::{
-    DEPENDENCY_ECOSYSTEMS, DependencyInventoryOutcome, DependencyOriginOutcome, HistoryIndexStatus,
-    MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
+    DEPENDENCY_ECOSYSTEMS, DependencyInsightSelector, DependencyInventoryOutcome,
+    DependencyOriginOutcome, HistoryIndexStatus, MAX_DEPENDENCY_INSIGHTS,
 };
 
 const ACTIVITY_DAYS_PER_WEEK: usize = 7;
@@ -339,16 +339,18 @@ impl ReadOperation {
             | Self::HistoryPurges {}
             | Self::HistorySize { .. } => true,
             Self::DependencyInventory { ecosystems, .. } => {
-                !ecosystems.is_empty() && ecosystems.len() <= DEPENDENCY_ECOSYSTEMS.len()
+                !ecosystems.is_empty()
+                    && ecosystems.len() <= DEPENDENCY_ECOSYSTEMS.len()
+                    && ecosystems
+                        .iter()
+                        .enumerate()
+                        .all(|(index, kind)| !ecosystems[..index].contains(kind))
             }
             Self::DependencyOrigin { manifest, identity, .. } => {
-                !manifest.is_empty()
-                    && manifest.len() <= FILE_PATH_BYTES
-                    && !manifest.chars().any(char::is_control)
-                    && !manifest.contains('\\')
-                    && manifest.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
-                    && !identity.name.is_empty()
-                    && identity.name.len() <= MAX_DEPENDENCY_NAME_BYTES
+                manifest == &identity.manifest_path
+                    && (DependencyInsightSelector { identity: identity.clone(), version: None })
+                        .validated()
+                        .is_ok()
             }
             Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()

@@ -135,6 +135,7 @@ fn issue_table(
                         Box::new(move |hovered, window, cx| {
                             hover(&key, *hovered, window.mouse_position(), cx)
                         }),
+                        None,
                     )
                 });
                 div().child(row).children(panel)

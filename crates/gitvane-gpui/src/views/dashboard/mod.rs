@@ -74,6 +74,7 @@ pub struct DashboardView {
     opening: usize,
     menu_open: Option<String>,
     reported_failure: Option<String>,
+    reported_watch_failure: Option<String>,
     reported_restores: HashSet<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     remote: Option<Arc<RemoteRuntime>>,
@@ -118,6 +119,7 @@ impl DashboardView {
             opening: 0,
             menu_open: None,
             reported_failure: None,
+            reported_watch_failure: None,
             reported_restores: HashSet::new(),
             pull_requests: None,
             remote: None,
@@ -229,11 +231,18 @@ impl DashboardView {
     fn apply(&mut self, snapshot: DashboardSnapshot, cx: &mut Context<Self>) {
         let model = DashboardModel::from_snapshot(&snapshot, &self.filter, &Local);
         self.snapshot = snapshot;
+        self.runtime.follow_snapshot();
         if model.recent_failure != self.reported_failure {
             if let Some(failure) = &model.recent_failure {
                 self.report(copy::RECENT_FAILED, Some(failure.clone()), cx);
             }
             self.reported_failure = model.recent_failure.clone();
+        }
+        if model.watch_failure != self.reported_watch_failure {
+            if let Some(failure) = &model.watch_failure {
+                self.report(copy::WATCH_FAILED, Some(failure.clone()), cx);
+            }
+            self.reported_watch_failure = model.watch_failure.clone();
         }
         self.report_restore_failures(cx);
         self.model = model;
@@ -314,6 +323,7 @@ impl DashboardView {
 
     pub fn set_open_tabs(&mut self, open: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.filter.open != open {
+            self.runtime.watch_rows(open.clone());
             self.filter.open = open;
             self.rebuild(cx);
         }

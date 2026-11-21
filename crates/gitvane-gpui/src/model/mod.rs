@@ -105,7 +105,7 @@ mod worktree_health;
 use std::fmt::Display;
 
 use chrono::TimeZone;
-use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase};
+use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot, RowPhase};
 use workspace_runtime::dashboard_filter::{
     EmptyReason, RecentFilter, RecentScope, count_in_scope, select_recents,
 };
@@ -413,6 +413,10 @@ pub use working_tree::{
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};
 
+fn failure_text(failure: &DashboardFailure) -> String {
+    format!("{}: {}", failure.code, failure.detail)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {
     pub tabs: Vec<SummaryTabView>,
@@ -422,6 +426,7 @@ pub struct DashboardModel {
     pub refreshing: bool,
     pub checking: bool,
     pub recent_failure: Option<String>,
+    pub watch_failure: Option<String>,
     pub rows_loaded: bool,
     pub empty: Option<EmptyReason>,
     pub total_rows: usize,
@@ -443,6 +448,7 @@ impl DashboardModel {
             refreshing: false,
             checking: false,
             recent_failure: None,
+            watch_failure: None,
             rows_loaded: false,
             empty: Some(EmptyReason::Loading),
             total_rows: 0,
@@ -494,10 +500,8 @@ impl DashboardModel {
             attention,
             refreshing: snapshot.refreshing,
             checking: snapshot.checking(),
-            recent_failure: snapshot
-                .recent_failure
-                .as_ref()
-                .map(|failure| format!("{}: {}", failure.code, failure.detail)),
+            recent_failure: snapshot.recent_failure.as_ref().map(failure_text),
+            watch_failure: snapshot.watch_failure.as_ref().map(failure_text),
             rows_loaded,
             empty: selection.empty,
             total_rows: selection.total,

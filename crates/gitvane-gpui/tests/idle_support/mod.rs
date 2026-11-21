@@ -23,6 +23,8 @@ impl DashboardSource for EmptySource {
         Box::pin(async move { Ok(RepositoryGrantList { grants: Vec::new(), unreadable_count: 0 }) })
     }
 
+    fn invalidate_reads(&self) {}
+
     fn probe(&self, _path: String) -> DashboardFuture<'_, bool> {
         Box::pin(async move { Ok(false) })
     }

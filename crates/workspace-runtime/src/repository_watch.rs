@@ -276,6 +276,9 @@ fn build_recovery_coverage(
     Ok(WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery })
 }
 
+pub const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
+const EXCLUSIVE_WATCH_GENERATION: u32 = 0;
+
 impl RepositoryWatchService {
     pub fn new(
         emit: impl Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync + 'static,
@@ -374,6 +377,19 @@ impl RepositoryWatchService {
         };
         drop(subscriptions);
         Ok(released)
+    }
+
+    pub fn subscribe_exclusive(
+        &self,
+        window: &str,
+        owner: &str,
+        repo_path: &str,
+    ) -> Result<u32, Error> {
+        self.reset_owner(window, owner)?;
+        let request = self
+            .begin_subscription(window, owner)?
+            .ok_or_else(|| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })?;
+        Ok(self.subscribe(window, request, repo_path, EXCLUSIVE_WATCH_GENERATION)?.subscription)
     }
 
     pub fn subscribe(

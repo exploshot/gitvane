@@ -92,6 +92,10 @@ impl DashboardSource for RuntimeDashboardSource {
         self.restoration.borrow().clone()
     }
 
+    fn invalidate_reads(&self) {
+        self.scheduler.invalidate_reads();
+    }
+
     fn probe(&self, path: String) -> DashboardFuture<'_, bool> {
         Box::pin(run_blocking(DASHBOARD_OPERATION, move || repository_path_exists(&path)))
     }

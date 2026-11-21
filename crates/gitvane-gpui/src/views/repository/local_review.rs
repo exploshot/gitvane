@@ -7,7 +7,7 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::{BranchRef, LocalPullRequestId};
 
-use super::{DiffSlot, RepositoryView};
+use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, field_key, split_gutter};
 use crate::copy;
 use crate::element_ids::{
@@ -17,8 +17,8 @@ use crate::element_ids::{
 use crate::jobs::{JobCanceller, is_cancelled, track_cancellable};
 use crate::messages::MessageSeverity;
 use crate::model::{
-    DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody,
-    SplitSide,
+    DiffStatus, FooterBranch, HeadChip, LocalReviewAction, LocalReviewField, MergeChoice,
+    RepositoryPullRequestsBody, SplitSide,
 };
 use crate::molecules::RowContext;
 use crate::organisms::{
@@ -34,6 +34,14 @@ impl RepositoryView {
             }
             None => SharedString::from(self.path.to_string_lossy().into_owned()),
         }
+    }
+
+    pub fn footer_branch(&self) -> Option<FooterBranch> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let changes = self.working.change_count()?;
+        Some(FooterBranch::from_head(HeadChip::of(data, Some(changes)), changes))
     }
 
     pub fn review_label(&self) -> Option<SharedString> {

@@ -675,7 +675,16 @@ impl AppShell {
                 .map(|view| view.read(cx).footer_label()),
             _ => None,
         };
+        let branch = match self.navigation.page() {
+            ShellPage::Workspace => self
+                .tabs
+                .active()
+                .and_then(OpenRepository::view)
+                .and_then(|view| view.read(cx).footer_branch()),
+            _ => self.dashboard.read(cx).footer_branch(),
+        };
         self.footer.update(cx, |footer, cx| {
+            footer.set_branch(branch, cx);
             footer.set_review_label(label, cx);
             footer.set_repository(repository, cx);
         });

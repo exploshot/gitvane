@@ -15,7 +15,7 @@ use crate::copy;
 use crate::element_ids::{JOBS_PANEL_SELECTOR, KEY_ESCAPE};
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOpener};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
-use crate::model::{group_messages, unread_rows};
+use crate::model::{FooterBranch, group_messages, unread_rows};
 use crate::molecules::{MessagesTrigger, messages_trigger, profile_writer_badge};
 use crate::organisms::{
     FooterWidgets, JobsTrigger, StatusBarState, jobs_panel, jobs_trigger, message_list,
@@ -87,6 +87,7 @@ pub struct StatusFooter {
     jobs_tick: Option<Task<()>>,
     review_label: Option<SharedString>,
     repository: Option<SharedString>,
+    branch: Option<FooterBranch>,
     shortcuts_open: bool,
     shortcuts_query: String,
     seen_below: u64,
@@ -114,6 +115,7 @@ impl StatusFooter {
             jobs_tick: None,
             review_label: None,
             repository: None,
+            branch: None,
             shortcuts_open: false,
             shortcuts_query: String::new(),
             seen_below: 0,
@@ -193,6 +195,13 @@ impl StatusFooter {
     pub fn set_review_label(&mut self, label: Option<SharedString>, cx: &mut Context<Self>) {
         if self.review_label != label {
             self.review_label = label;
+            cx.notify();
+        }
+    }
+
+    pub fn set_branch(&mut self, branch: Option<FooterBranch>, cx: &mut Context<Self>) {
+        if self.branch != branch {
+            self.branch = branch;
             cx.notify();
         }
     }
@@ -352,7 +361,7 @@ impl Render for StatusFooter {
         let state = StatusBarState {
             repository: repository_label(self.repository.as_deref()),
             review: self.review_label.clone(),
-            branch: dashboard.footer_branch(),
+            branch: self.branch.clone(),
             unavailable: dashboard.footer_unavailable(),
             messages: messages_trigger(
                 trigger,

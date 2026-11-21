@@ -211,11 +211,11 @@ fn present_transitive(
     sha: &str,
     identity: &DependencyIdentity,
 ) -> Result<Option<bool>> {
-    let (graph, omitted) = inventory_with_direct(documents.clone(), &[identity.ecosystem], sha)?;
+    let (graph, _) = inventory_with_direct(documents.clone(), &[identity.ecosystem], sha)?;
     let found = graph.nodes.iter().any(|node| {
         node.identity == *identity && matches!(node.relation, DependencyRelation::Transitive { .. })
     });
-    Ok((found || !omitted).then_some(found))
+    Ok((found || !graph.truncated).then_some(found))
 }
 
 fn presence(

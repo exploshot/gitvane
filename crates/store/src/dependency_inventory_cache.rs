@@ -4,6 +4,7 @@ use shared_types::{DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyInventory, Ecos
 use crate::engine::{DEPENDENCY_INVENTORY, Engine, RecordKey, WriteSet};
 
 const ECOSYSTEM_SEPARATOR: &str = ",";
+pub const MAX_INVENTORIES_PER_REPOSITORY: usize = 4;
 
 fn inventory_key(repository_id: &str, commit_oid: &str, ecosystems: &[Ecosystem]) -> RecordKey {
     let mut names = ecosystems.iter().map(|ecosystem| ecosystem.name()).collect::<Vec<_>>();
@@ -32,12 +33,17 @@ pub fn put_dependency_inventory(
     ecosystems: &[Ecosystem],
     inventory: &DependencyInventory,
 ) -> Result<()> {
+    let key = inventory_key(repository_id, commit_oid, ecosystems);
+    let mut existing = engine
+        .snapshot()?
+        .scan_prefix(&DEPENDENCY_INVENTORY, &RecordKey::new().text(repository_id))?;
+    existing.retain(|(existing_key, _)| *existing_key != key);
+    existing.sort_by_key(|(_, record)| std::cmp::Reverse(record.version));
     let mut set = WriteSet::new();
-    set.put(
-        &DEPENDENCY_INVENTORY,
-        &inventory_key(repository_id, commit_oid, ecosystems),
-        inventory,
-    )?;
+    for (stale_key, _) in existing.iter().skip(MAX_INVENTORIES_PER_REPOSITORY - 1) {
+        set.delete(&DEPENDENCY_INVENTORY, stale_key)?;
+    }
+    set.put(&DEPENDENCY_INVENTORY, &key, inventory)?;
     engine.submit(set)?.wait()?;
     Ok(())
 }

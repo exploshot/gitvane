@@ -7,7 +7,7 @@ use shared_types::endpoint::{
 };
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 27;
+pub const SCHEMA_VERSION: u32 = 26;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 

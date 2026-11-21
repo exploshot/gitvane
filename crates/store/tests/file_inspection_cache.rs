@@ -1,6 +1,6 @@
 use redb::{Database, TableHandle};
 
-const CURRENT_SCHEMA_VERSION: u32 = 27;
+const CURRENT_SCHEMA_VERSION: u32 = 26;
 const REMOVED_FILE_CACHE_TABLE: &str = "file_inspection_cache_v1";
 const MIN_CACHE_TABLES: usize = 2;
 

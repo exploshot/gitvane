@@ -170,6 +170,7 @@ fn file_row(
         .flex()
         .size_full()
         .items_center()
+        .pr(px(theme::WORKING_ROW_INSET_PX))
         .child(div().flex_1().min_w_0().h_full().child(changed_file_row(
             working_row_id(index),
             row.entry.title.clone(),

@@ -40,5 +40,6 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
 }
 
 pub fn ownership_panel(rows: &OwnershipRows) -> Option<Div> {
+    matches!(rows, OwnershipRows::Gaps(_)).then_some(())?;
     ownership_section(rows).map(|section| panel_frame(OWNERSHIP_PANEL_SELECTOR).child(section))
 }

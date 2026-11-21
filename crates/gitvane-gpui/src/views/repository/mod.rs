@@ -3345,7 +3345,13 @@ impl RepositoryView {
             }))
     }
 
-    fn status_column(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn status_column(
+        &self,
+        list: bool,
+        composer: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let entity = cx.entity();
         let on_select: WorkingRowAction = {
             let entity = entity.clone();
@@ -3455,7 +3461,7 @@ impl RepositoryView {
         let committing = self.shown().committing();
         let commit_blocked = self.shown().mutating()
             || self.composer.checked(staged, self.identity.as_ref(), head).is_err();
-        let composer = commit_composer(
+        let docked = commit_composer(
             summary,
             description,
             author,
@@ -3500,8 +3506,8 @@ impl RepositoryView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(tree)
-            .children(composer_available.then_some(composer))
+            .children(list.then_some(tree))
+            .children((composer && composer_available).then_some(docked))
     }
 
     fn centre_bar(
@@ -4119,6 +4125,14 @@ impl RepositoryView {
                 }
             }
         }
+    }
+
+    fn diff_pane_empty(&self) -> bool {
+        self.shown_diff().status() == DiffStatus::Idle && self.source.path().is_none()
+    }
+
+    fn shows_working_column(&self) -> bool {
+        self.graph_selected.is_none() && self.shown_stash.is_none()
     }
 
     fn toggle_focus(&mut self, cx: &mut Context<Self>) {
@@ -4789,12 +4803,13 @@ impl RepositoryView {
                 &on_intent,
                 inspector.into_any_element(),
             )
-        } else if self.centre_tab == CentreTab::Commits && self.selected_worktree().is_some() {
+        } else if self.shows_working_column() {
             inspector_panel(
                 &self.inspector,
                 copy::DETAIL_TITLE,
                 &on_intent,
-                self.status_column(window, cx).into_any_element(),
+                self.status_column(self.centre_tab == CentreTab::Commits, true, window, cx)
+                    .into_any_element(),
             )
         } else {
             let panel = commit_detail(
@@ -4829,7 +4844,9 @@ impl RepositoryView {
         let body = match self.centre_tab {
             CentreTab::Commits => history
                 .min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX)),
-            CentreTab::Changes => self.status_column(window, cx).min_h_0().overflow_hidden(),
+            CentreTab::Changes => {
+                self.status_column(true, false, window, cx).min_h_0().overflow_hidden()
+            }
         };
         let sections = sidebar_sections(data, &self.filter);
         let new_branch_entity = entity.clone();
@@ -4890,7 +4907,7 @@ impl RepositoryView {
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
         let expanded = self.diff_pane.is_expanded();
-        let dock = if self.diff_pane.is_closed() {
+        let dock = if self.diff_pane.is_closed() || (!expanded && self.diff_pane_empty()) {
             DiffDock::Closed
         } else if expanded {
             DiffDock::Focused

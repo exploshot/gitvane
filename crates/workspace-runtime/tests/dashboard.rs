@@ -607,6 +607,7 @@ fn ready_row(path: &str, report: RepositoryStatus) -> DashboardRow {
         state: RowState::Ready(RepositoryReport::new(
             report,
             BranchState::Loaded(head_branches()),
+            Ok(git_engine::InProgressOperations::default()),
             SystemTime::UNIX_EPOCH,
         )),
     }
@@ -624,6 +625,7 @@ fn attention_prioritises_conflicts_then_changes_then_detached_heads() {
             previous: Some(RepositoryReport::new(
                 dirty(),
                 BranchState::Loaded(head_branches()),
+                Ok(git_engine::InProgressOperations::default()),
                 SystemTime::UNIX_EPOCH,
             )),
         },

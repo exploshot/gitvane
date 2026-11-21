@@ -109,6 +109,13 @@ fn sync_label(summary: &RepositorySummary) -> String {
     }
 }
 
+fn operation_of(summary: &RepositorySummary) -> Option<OperationKind> {
+    match summary.operations {
+        Some(progress) => OperationKind::from_progress(progress),
+        None => summary.merging.then_some(OperationKind::Merge),
+    }
+}
+
 fn ready_summary<Tz: TimeZone>(report: &RepositoryReport, zone: &Tz) -> ReadySummary
 where
     Tz::Offset: Display,
@@ -119,7 +126,7 @@ where
         dirty: (summary.changed > 0).then(|| copy::changed_files(summary.changed)),
         conflicts: (summary.conflicts > 0).then(|| copy::conflict_files(summary.conflicts)),
         sync: sync_label(summary),
-        operation: OperationKind::from_progress(summary.operations).map(OperationKind::job_label),
+        operation: operation_of(summary).map(OperationKind::job_label),
         checked_at: times::checked_label(report.checked_at, zone),
     }
 }

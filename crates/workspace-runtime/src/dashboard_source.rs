@@ -73,6 +73,22 @@ impl RuntimeDashboardSource {
         )?;
         Ok(entries)
     }
+
+    async fn read_background(&self, path: &str, operation: ReadOperation) -> Result<ReadResult> {
+        execute_read_in_lane(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            self.services.clone(),
+            PathBuf::from(path),
+            LaneReadRequest {
+                operation,
+                job: None,
+                environment: self.environment,
+                lane: JobLane::Background,
+            },
+        )
+        .await
+    }
 }
 
 impl DashboardSource for RuntimeDashboardSource {
@@ -102,23 +118,9 @@ impl DashboardSource for RuntimeDashboardSource {
 
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus> {
         Box::pin(async move {
-            let source = PathBuf::from(&path);
-            let read = execute_read_in_lane(
-                Arc::clone(&self.scope),
-                &self.scheduler,
-                self.services.clone(),
-                source.clone(),
-                LaneReadRequest {
-                    operation: ReadOperation::Status {},
-                    job: None,
-                    environment: self.environment,
-                    lane: JobLane::Background,
-                },
-            )
-            .await?;
-            match read {
+            match self.read_background(&path, ReadOperation::Status {}).await? {
                 ReadResult::Status(status) => Ok(status),
-                _ => Err(dashboard_error(Some(source), UNEXPECTED_READ_RESULT)),
+                _ => Err(dashboard_error(Some(PathBuf::from(path)), UNEXPECTED_READ_RESULT)),
             }
         })
     }
@@ -135,23 +137,9 @@ impl DashboardSource for RuntimeDashboardSource {
 
     fn operations(&self, path: String) -> DashboardFuture<'_, InProgressOperations> {
         Box::pin(async move {
-            let source = PathBuf::from(&path);
-            let read = execute_read_in_lane(
-                Arc::clone(&self.scope),
-                &self.scheduler,
-                self.services.clone(),
-                source.clone(),
-                LaneReadRequest {
-                    operation: ReadOperation::InProgressOperations {},
-                    job: None,
-                    environment: self.environment,
-                    lane: JobLane::Background,
-                },
-            )
-            .await?;
-            match read {
+            match self.read_background(&path, ReadOperation::InProgressOperations {}).await? {
                 ReadResult::InProgressOperations(operations) => Ok(operations),
-                _ => Err(dashboard_error(Some(source), UNEXPECTED_READ_RESULT)),
+                _ => Err(dashboard_error(Some(PathBuf::from(path)), UNEXPECTED_READ_RESULT)),
             }
         })
     }

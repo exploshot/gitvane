@@ -240,7 +240,8 @@ pub struct RepositorySummary {
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub tracking: Tracking,
-    pub operations: InProgressOperations,
+    pub merging: bool,
+    pub operations: Option<InProgressOperations>,
 }
 
 fn is_conflicted(entry: &StatusEntry) -> bool {
@@ -264,7 +265,7 @@ fn is_changed(entry: &StatusEntry) -> bool {
 pub fn summarize(
     status: &RepositoryStatus,
     branches: Option<&[BranchRef]>,
-    operations: InProgressOperations,
+    operations: Option<InProgressOperations>,
 ) -> RepositorySummary {
     let conflicts: HashSet<&str> = status
         .entries
@@ -304,6 +305,7 @@ pub fn summarize(
         ahead: upstream.map(|branch| branch.ahead),
         behind: upstream.map(|branch| branch.behind),
         tracking,
+        merging: status.merge_state.is_some(),
         operations,
     }
 }
@@ -331,14 +333,8 @@ impl RepositoryReport {
         checked_at: SystemTime,
     ) -> Self {
         let (progress, operations_failure) = match operations {
-            Ok(progress) => (progress, None),
-            Err(failure) => (
-                InProgressOperations {
-                    merging: status.merge_state.is_some(),
-                    ..InProgressOperations::default()
-                },
-                Some(failure),
-            ),
+            Ok(progress) => (Some(progress), None),
+            Err(failure) => (None, Some(failure)),
         };
         let summary = match &branches {
             BranchState::Loaded(loaded) => summarize(&status, Some(loaded.as_slice()), progress),

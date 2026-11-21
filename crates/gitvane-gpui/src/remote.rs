@@ -163,7 +163,7 @@ impl RemoteRuntime {
 
     pub fn sessions_provider(&self) -> RemoteSessionsProvider {
         let reopener = Arc::clone(&self.reopener);
-        Arc::new(move || reopener.sessions())
+        Arc::new(move || Ok((reopener.sessions()?, reopener.live_locations()?)))
     }
 
     fn session(&self, endpoint: &str) -> Result<Arc<dyn RemoteSession>> {

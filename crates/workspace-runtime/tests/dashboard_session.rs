@@ -334,7 +334,10 @@ fn restoring_session(
             RecentRepositoryProfile::Development,
             Arc::new(UnsupportedRemoteReopener),
             Arc::new(|| {
-                Ok(workspace_runtime::recent_repositories::RemoteSessions::process_without_sessions())
+                Ok((
+                    workspace_runtime::recent_repositories::RemoteSessions::process_without_sessions(),
+                    Default::default(),
+                ))
             }),
             restorer,
             timeout,

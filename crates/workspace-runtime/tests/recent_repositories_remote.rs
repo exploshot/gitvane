@@ -29,11 +29,7 @@ fn classified_with_live(
     paths: Vec<String>,
     live_endpoints: HashSet<String>,
 ) -> Vec<RecentRepositoryEntry> {
-    let sessions = RemoteSessions {
-        live_endpoints,
-        live_locations: Default::default(),
-        unreachable_locations: HashSet::new(),
-    };
+    let sessions = RemoteSessions { live_endpoints, unreachable_locations: HashSet::new() };
     classified_with_sessions(paths, &sessions)
 }
 
@@ -177,7 +173,6 @@ fn remote_path_without_a_repository_name_is_invalid_rather_than_labelled_by_host
 fn unreachable_sessions(location: RemoteRecentLocation) -> RemoteSessions {
     RemoteSessions {
         live_endpoints: HashSet::new(),
-        live_locations: Default::default(),
         unreachable_locations: HashSet::from([location]),
     }
 }

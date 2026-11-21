@@ -76,6 +76,14 @@ pub fn merge_method_label(method: ProviderMergeMethod) -> &'static str {
     }
 }
 
+pub fn merge_button_label(method: ProviderMergeMethod) -> &'static str {
+    match method {
+        ProviderMergeMethod::Merge => copy::PR_ACTION_MERGE,
+        ProviderMergeMethod::Squash => copy::PR_ACTION_BUTTON_SQUASH,
+        ProviderMergeMethod::Rebase => copy::PR_ACTION_BUTTON_REBASE,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingWrite {
     Merge(ProviderMergeMethod),
@@ -86,6 +94,7 @@ pub enum PendingWrite {
 pub struct PullRequestBarView {
     pub overflow_open: bool,
     pub merge_menu_open: bool,
+    pub merge_method: ProviderMergeMethod,
     pub busy: bool,
     pub local_repository_open: bool,
 }
@@ -254,6 +263,7 @@ fn checkout_command(row: &PullRequestRowView) -> Result<PullRequestCommand> {
 pub struct PullRequestBarState {
     overflow_open: bool,
     merge_menu_open: bool,
+    merge_method: ProviderMergeMethod,
     pending: Option<PendingWrite>,
     busy: bool,
 }
@@ -263,6 +273,7 @@ impl PullRequestBarState {
         PullRequestBarView {
             overflow_open: self.overflow_open,
             merge_menu_open: self.merge_menu_open,
+            merge_method: self.merge_method,
             busy: self.busy,
             local_repository_open,
         }
@@ -326,6 +337,7 @@ impl PullRequestBarState {
             }
             PullRequestBarAction::Merge(method) => {
                 self.merge_menu_open = false;
+                self.merge_method = method;
                 self.stage(PullRequestControl::Merge, PendingWrite::Merge(method), row, &view)
             }
             PullRequestBarAction::Close => {

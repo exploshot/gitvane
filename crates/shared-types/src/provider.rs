@@ -496,9 +496,12 @@ pub struct ProviderReviewReceipt {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderMergeMethod {
+    #[default]
     Merge,
     Squash,
     Rebase,

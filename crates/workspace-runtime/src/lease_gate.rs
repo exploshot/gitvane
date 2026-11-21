@@ -376,7 +376,9 @@ impl MutationAdmission for LeaseMutationAdmission {
                 ) => RepositoryReservation::Exclusive,
                 _ => RepositoryReservation::Shared,
             };
-            return self.acquire_repository(admission, reservation);
+            return self
+                .acquire_repository(admission, reservation)
+                .map_err(|error| sibling_occupant_as_repository_busy(error, target.as_deref()));
         };
         self.scope.validate_repository_admission(&admission)?;
         let repository = admission.canonical().to_str().ok_or_else(|| {
@@ -472,16 +474,8 @@ impl LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         own_worktree: Option<&Path>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        self.acquire_repository(admission, RepositoryReservation::Shared).map_err(|error| {
-            match error {
-                Error::WorktreeOccupiedByAgent { worktree_path, .. }
-                    if !own_worktree.is_some_and(|own| Path::new(&worktree_path) == own) =>
-                {
-                    Error::RepositoryLeaseBusy
-                }
-                other => other,
-            }
-        })
+        self.acquire_repository(admission, RepositoryReservation::Shared)
+            .map_err(|error| sibling_occupant_as_repository_busy(error, own_worktree))
     }
 
     fn acquire_worktree_cleanup(
@@ -670,6 +664,17 @@ impl LeaseMutationAdmission {
             }
         };
         Ok(Box::new(Guard { admission, reservation, permit }))
+    }
+}
+// see NGG-3020: a lease on a sibling worktree is repository-level busy
+fn sibling_occupant_as_repository_busy(error: Error, own: Option<&Path>) -> Error {
+    match error {
+        Error::WorktreeOccupiedByAgent { worktree_path, .. }
+            if !own.is_some_and(|own| Path::new(&worktree_path) == own) =>
+        {
+            Error::RepositoryLeaseBusy
+        }
+        other => other,
     }
 }
 fn retry_runtime_lease(error: &LeaseError) -> bool {

@@ -165,15 +165,6 @@ pub fn outcome_label(outcome: RemoteWorkerOutcome) -> String {
     }
 }
 
-pub fn bundle_line(status: ResourceBundleStatus) -> &'static str {
-    match status {
-        ResourceBundleStatus::Missing => copy::WORKER_BUNDLE_MISSING,
-        ResourceBundleStatus::FailedVerification => copy::WORKER_BUNDLE_FAILED_VERIFICATION,
-        ResourceBundleStatus::Available => copy::WORKER_BUNDLE_AVAILABLE,
-        ResourceBundleStatus::Unknown => copy::WORKER_BUNDLE_UNKNOWN,
-    }
-}
-
 fn valid_profiles(profiles: &[RemoteWorkerProfile]) -> bool {
     profiles.len() <= MAX_WORKER_PROFILES
         && profiles.iter().enumerate().all(|(index, profile)| {

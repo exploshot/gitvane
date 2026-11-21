@@ -4,9 +4,7 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS};
-use gitvane_gpui::model::{
-    RemoteWorkersModel, SessionKey, WorkerRefusal, bundle_line, outcome_label,
-};
+use gitvane_gpui::model::{RemoteWorkersModel, SessionKey, WorkerRefusal, outcome_label};
 use shared_types::remote_consent::ResourceBundleStatus;
 
 const ENDPOINT: &str = "ssh://host/repo";
@@ -238,18 +236,6 @@ fn launch_gating_follows_bundle_status_and_input() {
         "x"
     ));
     assert!(model.can_launch(ENDPOINT, ResourceBundleStatus::Missing, false, Some(PROFILE), "x"));
-}
-
-#[test]
-fn bundle_lines_are_distinct_per_status() {
-    let lines = [
-        bundle_line(ResourceBundleStatus::Unknown),
-        bundle_line(ResourceBundleStatus::Missing),
-        bundle_line(ResourceBundleStatus::FailedVerification),
-        bundle_line(ResourceBundleStatus::Available),
-    ];
-    let distinct: std::collections::HashSet<&str> = lines.iter().copied().collect();
-    assert_eq!(distinct.len(), lines.len());
 }
 
 #[test]

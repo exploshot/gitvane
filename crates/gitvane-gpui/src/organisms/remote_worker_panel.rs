@@ -1,7 +1,6 @@
 use gitvane_core::remote_workers::{RemoteWorkerProfile, RemoteWorkerStream};
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
-use shared_types::remote_consent::ResourceBundleStatus;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, action_click, button, muted_text, section_title, text_input,
@@ -10,9 +9,8 @@ use crate::copy;
 use crate::element_ids::{
     WORKER_EMPTY_SELECTOR, WORKER_INPUT_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_ID,
     WORKER_LOGS_ID, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR, WORKER_PROFILE_SELECTOR,
-    WORKER_UNAVAILABLE_SELECTOR,
 };
-use crate::model::{WorkerRun, bundle_line, outcome_label};
+use crate::model::{WorkerRun, outcome_label};
 use crate::molecules::{LogLine, SelectState, empty_state, log_box, muted_row, select_row};
 use crate::theme;
 
@@ -39,7 +37,6 @@ pub struct WorkerPanel<'a> {
     pub pending: bool,
     pub blocked: bool,
     pub launchable: bool,
-    pub bundle: ResourceBundleStatus,
     pub run: Option<&'a WorkerRun>,
 }
 
@@ -75,15 +72,14 @@ fn run_view(run: &WorkerRun, blocked: bool) -> Div {
 }
 
 pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Div {
-    let failed = panel.bundle == ResourceBundleStatus::FailedVerification;
     let selected_label = panel
         .profiles
         .iter()
         .find(|profile| Some(profile.profile_id.as_str()) == panel.selected)
         .map(|profile| profile.label.clone());
     let editable = !panel.pending && !panel.blocked;
-    let empty = !failed && !panel.loading && !panel.load_failed && panel.profiles.is_empty();
-    let form = (!failed && !panel.profiles.is_empty()).then(|| {
+    let empty = !panel.loading && !panel.load_failed && panel.profiles.is_empty();
+    let form = (!panel.profiles.is_empty()).then(|| {
         div()
             .flex()
             .flex_col()
@@ -140,11 +136,6 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
         .border_t_1()
         .border_color(rgb(theme::palette().border))
         .child(section_title(copy::WORKER_HEADING))
-        .children((panel.bundle != ResourceBundleStatus::Available).then(|| {
-            div()
-                .debug_selector(|| WORKER_UNAVAILABLE_SELECTOR.to_owned())
-                .child(muted_text(bundle_line(panel.bundle)))
-        }))
         .children(empty.then(|| empty_state(copy::WORKER_EMPTY, None, WORKER_EMPTY_SELECTOR)))
         .children(form)
         .children(panel.run.map(|run| run_view(run, panel.blocked)))

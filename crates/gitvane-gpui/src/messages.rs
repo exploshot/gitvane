@@ -57,6 +57,7 @@ pub enum MessageKind {
     RepositorySubtreesFailed,
     RemoteWorkerProfilesFailed,
     RemoteWorkerAcknowledgeFailed,
+    RemoteWorkerBundleFailed,
     CouplingWarning,
     MessageInsightsNotice,
     AmendNotice,
@@ -83,6 +84,7 @@ impl MessageKind {
             | Self::RepositorySubtreesFailed
             | Self::RemoteWorkerProfilesFailed
             | Self::RemoteWorkerAcknowledgeFailed
+            | Self::RemoteWorkerBundleFailed
             | Self::CouplingWarning
             | Self::MessageInsightsNotice
             | Self::AmendNotice

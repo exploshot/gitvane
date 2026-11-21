@@ -483,6 +483,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::BranchIntegrationMovedCommits(_)
             | ReadResult::BranchIntegrationConflicts(_)
             | ReadResult::Worktrees(_)
+            | ReadResult::BranchRemoteContainment(_)
             | ReadResult::WorktreeState(_)
             | ReadResult::Submodules(_)
             | ReadResult::SubmoduleInspection(_)

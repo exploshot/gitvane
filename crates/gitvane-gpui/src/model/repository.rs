@@ -190,12 +190,17 @@ pub enum OperationKind {
 }
 
 impl OperationKind {
-    pub fn from_flags(rebasing: bool, cherry_picking: bool, merging: bool) -> Option<Self> {
+    pub fn from_flags(
+        rebasing: bool,
+        cherry_picking: bool,
+        reverting: bool,
+        merging: bool,
+    ) -> Option<Self> {
         if rebasing {
             Some(Self::Rebase)
         } else if cherry_picking {
             Some(Self::CherryPick)
-        } else if progress.reverting {
+        } else if reverting {
             Some(Self::Revert)
         } else if merging {
             Some(Self::Merge)
@@ -404,7 +409,7 @@ impl RepositoryData {
     }
 
     pub fn operation(&self) -> Option<OperationKind> {
-        OperationKind::from_flags(self.rebasing, self.cherry_picking, self.merging)
+        OperationKind::from_flags(self.rebasing, self.cherry_picking, self.reverting, self.merging)
     }
 
     pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {

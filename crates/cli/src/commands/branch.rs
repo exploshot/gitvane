@@ -69,6 +69,7 @@ pub const BLOCKER_REPOSITORY_MUTATION_LEASE: &str =
     "repository mutation lease held by another operation";
 
 const LIST_COMMAND: &str = "branch.list";
+const LIST_CONTAINED_COMMAND: &str = "branch.list.contained-in-remote";
 const CREATE_COMMAND: &str = "branch.create";
 const DELETE_COMMAND: &str = "branch.delete";
 const RENAME_COMMAND: &str = "branch.rename";
@@ -352,7 +353,10 @@ pub enum BranchCommand {
         fresh_grace: Option<Duration>,
     },
     #[command(about = LIST_ABOUT)]
-    List,
+    List {
+        #[arg(help = "List local branches with the remote branches containing their heads", long)]
+        contained_in_remote: bool,
+    },
     #[command(about = CREATE_ABOUT)]
     Create {
         #[arg(help = "Name of the new branch", value_parser = crate::parse_text)]
@@ -507,7 +511,8 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                 classify_hygiene(target, base, stale_after_days, HYGIENE_COMMAND).await
             }
         }
-        BranchCommand::List => list(target).await,
+        BranchCommand::List { contained_in_remote: false } => list(target).await,
+        BranchCommand::List { contained_in_remote: true } => list_contained(target).await,
         BranchCommand::Create { name, start, checkout } => {
             create(target, name, start, checkout).await
         }
@@ -840,6 +845,14 @@ async fn list(target: &Target) -> Result<Output, Failure> {
         return Err(result_mismatch(LIST_COMMAND));
     };
     Output::new(LIST_COMMAND, &result, views::branches(branches))
+}
+
+async fn list_contained(target: &Target) -> Result<Output, Failure> {
+    let branches = target
+        .read(ReadOperation::BranchRemoteContainment {})
+        .await?
+        .into_branch_remote_containment()?;
+    Output::new(LIST_CONTAINED_COMMAND, &branches, views::branch_containment(&branches))
 }
 
 async fn create(

@@ -468,6 +468,17 @@ pub struct BranchRef {
     pub behind: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchRemoteContainment {
+    pub name: String,
+    pub target_sha: String,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub contained_in_remotes: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkingTreeStatus {

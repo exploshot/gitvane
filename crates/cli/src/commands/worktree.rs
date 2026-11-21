@@ -8,6 +8,7 @@ use std::path::Path;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::worktree_overview::summarize_worktrees;
 
 const LIST_ABOUT: &str = "List worktrees";
 const ADD_ABOUT: &str = "Add a linked worktree";
@@ -20,6 +21,7 @@ const LOCK_ABOUT: &str = "Lock a worktree against removal";
 const UNLOCK_ABOUT: &str = "Unlock a worktree";
 
 const LIST_COMMAND: &str = "worktree.list";
+const LIST_STATUS_COMMAND: &str = "worktree.list.status";
 const ADD_COMMAND: &str = "worktree.add";
 const ADD_DETACHED_COMMAND: &str = "worktree.add-detached";
 const REMOVE_COMMAND: &str = "worktree.remove";
@@ -40,7 +42,10 @@ const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum WorktreeCommand {
     #[command(about = LIST_ABOUT)]
-    List,
+    List {
+        #[arg(help = "Include dirty state, upstream divergence and agent occupancy", long)]
+        status: bool,
+    },
     #[command(about = ADD_ABOUT)]
     Add {
         #[arg(help = ADD_PATH_HELP, value_parser = crate::parse_text)]
@@ -99,7 +104,8 @@ pub async fn run(
     placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     match command {
-        WorktreeCommand::List => list(target).await,
+        WorktreeCommand::List { status: false } => list(target).await,
+        WorktreeCommand::List { status: true } => list_status(target).await,
         WorktreeCommand::Add { path, branch, new_branch, start, name } => {
             add(target, path, branch, new_branch, start, name, placement).await
         }
@@ -122,6 +128,20 @@ async fn list(target: &Target) -> Result<Output, Failure> {
         return Err(result_mismatch(LIST_COMMAND));
     };
     Output::new(LIST_COMMAND, &result, views::worktrees(worktrees))
+}
+
+async fn list_status(target: &Target) -> Result<Output, Failure> {
+    let worktrees = target.read(ReadOperation::Worktrees {}).await?.into_list_worktrees()?;
+    let paths: Vec<String> = worktrees.iter().map(|worktree| worktree.path.clone()).collect();
+    let mut states = Vec::with_capacity(paths.len());
+    for chunk in paths.chunks(git_engine::MAX_WORKTREE_STATE_PATHS) {
+        let read = ReadOperation::WorktreeStates { paths: chunk.to_vec() };
+        states.extend(target.read(read).await?.into_get_worktree_states()?);
+    }
+    let branches = target.read(ReadOperation::BranchRefs {}).await?.into_branches()?;
+    let leases = target.repository_leases().await?;
+    let overview = summarize_worktrees(worktrees, states, &branches, leases);
+    Output::new(LIST_STATUS_COMMAND, &overview, views::worktree_overview(&overview))
 }
 
 async fn add(

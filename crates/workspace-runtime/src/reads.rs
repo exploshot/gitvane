@@ -236,6 +236,7 @@ pub enum ReadOperation {
     },
     Branches {},
     BranchRefs {},
+    BranchRemoteContainment {},
     PrepareBranchCleanup {
         base_ref: String,
         stale_after_days: u32,
@@ -403,6 +404,7 @@ pub enum ReadResult {
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
+    BranchRemoteContainment(Vec<shared_types::BranchRemoteContainment>),
     PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
@@ -491,6 +493,7 @@ impl ReadOperation {
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
             Self::BranchRefs { .. } => "list_branch_refs",
+            Self::BranchRemoteContainment { .. } => "list_branch_remote_containment",
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
             Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
@@ -580,6 +583,7 @@ impl ReadOperation {
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::BackgroundRead,
             Self::BranchRefs { .. } => GitOperationKind::Read,
+            Self::BranchRemoteContainment { .. } => GitOperationKind::HeavyRead,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
             Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
@@ -663,6 +667,7 @@ impl ReadResult {
         into_context_target => ContextTarget: ContextTargetState,
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
+        into_branch_remote_containment => BranchRemoteContainment: Vec<shared_types::BranchRemoteContainment>,
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
         into_prepare_branch_cleanup => PrepareBranchCleanup: crate::branch_hygiene::BranchCleanupPreparation,
         into_tags => Tags: Vec<String>,
@@ -778,6 +783,7 @@ impl ReadResult {
                     Self::Branches(_),
                     ReadOperation::Branches { .. } | ReadOperation::BranchRefs { .. }
                 )
+                | (Self::BranchRemoteContainment(_), ReadOperation::BranchRemoteContainment { .. })
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
                 | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
@@ -1522,6 +1528,10 @@ fn dispatch_read(
         }
         ReadOperation::Branches {} => {
             Ok(ReadResult::Branches(git_engine::list_branches_with_checkpoint(path, checkpoint)?))
+        }
+        ReadOperation::BranchRemoteContainment {} => {
+            git_engine::list_branch_remote_containment(path)
+                .map(ReadResult::BranchRemoteContainment)
         }
         ReadOperation::BranchRefs {} => {
             Ok(ReadResult::Branches(git_engine::list_branch_refs(path)?))

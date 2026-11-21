@@ -310,6 +310,7 @@ impl ReadOperation {
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::BranchRefs { .. }
+            | Self::BranchRemoteContainment { .. }
             | Self::Tags { .. }
             | Self::Status { .. }
             | Self::StatusSnapshot { .. }

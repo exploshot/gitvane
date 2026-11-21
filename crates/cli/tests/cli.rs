@@ -1460,7 +1460,7 @@ fn global_options_parse_before_or_after_the_subcommand() {
             daemon: None,
             grant: None,
         },
-        command: Command::Worktree { command: WorktreeCommand::List },
+        command: Command::Worktree { command: WorktreeCommand::List { status: false } },
     };
     let forms = [
         vec!["gv", "worktree", "list", "--repo", "repo with spaces", "--json"],

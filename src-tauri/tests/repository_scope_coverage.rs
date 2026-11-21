@@ -188,7 +188,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 80;
+const READ_REGISTRY_COMMANDS: usize = 81;
 const TYPED_READ_COMMANDS: usize = 42;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
@@ -237,7 +237,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
-const CLI_TYPED_READ_COMMANDS: usize = 21;
+const CLI_TYPED_READ_COMMANDS: usize = 22;
 const RUNTIME_ONLY_READ_COMMANDS: usize = 4;
 const SESSION_READ_COMMANDS: usize = 1;
 const SESSION_READ_OWNER: &str = "RepositoryRuntime";
@@ -369,6 +369,12 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "prepare_branch_cleanup",
         "../crates/cli/src/commands/branch.rs",
         "cleanup_branches",
+    ),
+    (
+        "BranchRemoteContainment",
+        "list_branch_remote_containment",
+        "../crates/cli/src/commands/branch.rs",
+        "list_contained",
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 50;

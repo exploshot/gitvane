@@ -30,6 +30,7 @@ pub use branch::deleted as branch_deleted;
 pub use branch::fast_forwarded as branch_fast_forwarded;
 pub use branch::hygiene as branch_hygiene;
 pub use branch::renamed as branch_renamed;
+pub use branch::containment as branch_containment;
 pub use branch::render as branches;
 pub use branch::upstream_set as branch_upstream_set;
 pub use checkout::render as checkout;
@@ -77,6 +78,7 @@ pub use transport::{fetch, pull, push, push_delete};
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::recovery as merge_cleanup_recovery;
 pub use worktrees::recovery_hinting as merge_cleanup_recovery_hinting;
+pub use worktrees::overview as worktree_overview;
 pub use worktrees::render as worktrees;
 pub use worktrees::render_state as worktree_state;
 

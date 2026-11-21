@@ -436,7 +436,7 @@ async fn read_worktree_listing(
         return Listing::from_read(read);
     };
     Listing::from_read(match read {
-        Ok(listed) => current_remote_worktree(session, path, listed)
+        Ok(listed) => current_remote_worktree(session, path, &listed)
             .await
             .and_then(|current| remote_worktree_listing(endpoint, &current, listed)),
         Err(error) => Err(error),

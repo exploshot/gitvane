@@ -121,7 +121,11 @@ fn shown_repository(
         return Ok(None);
     };
     let path = PathBuf::from(path);
-    let label = SharedString::from(repository_display(&path, remote)?.name);
+    let label = match repository_display(&path, remote) {
+        Ok(display) => SharedString::from(display.name),
+        Err(Error::RemoteSessionUnavailable) => SharedString::from(tab.title.clone()),
+        Err(error) => return Err(error),
+    };
     Ok(Some((path, label)))
 }
 

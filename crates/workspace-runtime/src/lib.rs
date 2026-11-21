@@ -96,8 +96,8 @@ pub mod transport;
 pub mod unix_millis;
 pub mod user_layers;
 pub mod workdir_files;
-pub mod worktree_overview;
 pub mod worker_control;
+pub mod worktree_overview;
 
 pub mod repository_operation;
 pub mod review_inventory;

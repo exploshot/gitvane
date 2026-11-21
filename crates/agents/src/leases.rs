@@ -601,7 +601,7 @@ impl LeaseService {
                     RepositoryReservation::Shared => outside_runs,
                     RepositoryReservation::Cleanup(path) => lease.worktree == path,
                     RepositoryReservation::Targeted(path) => {
-                        outside_runs || lease.worktree.starts_with(path)
+                        lease.worktree == worktree.path || lease.worktree.starts_with(path)
                     }
                     RepositoryReservation::Exclusive => true,
                 }

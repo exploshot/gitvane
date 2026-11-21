@@ -2715,12 +2715,6 @@ fn detached_stale_cleanup_allows_unrelated_removal_modes_and_reserves_claimed_br
         std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("stale JSON"))
             .expect("stale journal");
         let head = fixture.repo.head().expect("HEAD");
-        fixture
-            .repo
-            .config()
-            .expect("config")
-            .set_str(git_engine::INTEGRATION_BASE_CONFIG, head.name().expect("base name"))
-            .expect("base");
         let commit = head.peel_to_commit().expect("commit");
         let branch = fixture.repo.branch("unrelated", &commit, false).expect("unrelated branch");
         let unrelated =
@@ -2767,12 +2761,6 @@ fn attached_cleanup_removal_fixture()
         .set_head("refs/heads/feature")
         .expect("attach staged branch");
     let head = fixture.repo.head().expect("integration HEAD");
-    fixture
-        .repo
-        .config()
-        .expect("config")
-        .set_str(git_engine::INTEGRATION_BASE_CONFIG, head.name().expect("integration branch"))
-        .expect("configured integration base");
     let commit = head.peel_to_commit().expect("integration commit");
     let branch = fixture.repo.branch("unrelated", &commit, false).expect("unrelated branch");
     let unrelated = fixture._checkout_root.path().canonicalize().expect("root").join("unrelated");

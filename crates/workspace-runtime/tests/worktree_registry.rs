@@ -206,12 +206,6 @@ async fn gui_worktree_creation_rejects_target_inside_external_linked_checkout() 
 #[tokio::test]
 async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
     let (_root, path, scope, scheduler) = fixture();
-    git2::Repository::open(&path)
-        .unwrap()
-        .config()
-        .unwrap()
-        .set_str(git_engine::INTEGRATION_BASE_CONFIG, "refs/heads/main")
-        .unwrap();
     macro_rules! mutate {
         ($op:expr) => {
             execute_mutation(scope.clone(), &scheduler, path.clone(), $op, None).await

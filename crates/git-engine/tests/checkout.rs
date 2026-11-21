@@ -350,7 +350,14 @@ fn checkout_missing_explicit_local_branch_reports_not_found() {
 #[test]
 fn delete_unmerged_branch_requires_explicit_opt_in() {
     let fixture = BareRemoteFixture::new("branch-delete-unmerged");
+    let initial = fixture.local.head().unwrap().target().unwrap();
     let oid = remote_topic(&fixture);
+    fixture
+        .local
+        .find_reference(TRACKING_REF)
+        .unwrap()
+        .set_target(initial, "fixture remote behind topic")
+        .unwrap();
     let error = delete(&fixture, TOPIC, false).unwrap_err();
     assert_eq!(error.class(), ErrorClass::Refused);
     assert!(matches!(

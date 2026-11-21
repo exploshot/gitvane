@@ -1,16 +1,16 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
-use dependency_insights::inventory::{inventory, inventory_with_omission};
+use dependency_insights::inventory::inventory_with_omission;
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
 use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DependencyIdentity, DependencyInventory, DependencyInventoryOutcome, DependencyOrigin,
+    DependencyIdentity, DependencyInventoryOutcome, DependencyInventoryRead, DependencyOrigin,
     DependencyOriginOutcome, DependencyRelation, DependencyRevision, DependencyUnavailable,
-    Ecosystem,
+    Ecosystem, MAX_DEPENDENCY_INSIGHTS,
 };
 use store::engine::Engine;
 
@@ -107,27 +107,32 @@ fn inventory_at(
     revision: &DependencyRevision,
     ecosystems: &[Ecosystem],
     cache: Option<&Engine>,
-) -> Result<DependencyInventory> {
+) -> Result<DependencyInventoryRead> {
     let oid = resolve(path, revision)?;
     let repository_id = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
-    if let Some(engine) = cache
-        && let Some(cached) =
-            store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?
-    {
-        return Ok(cached);
-    }
     let source = RevisionBlobSource::open(path)?;
     let reader = source.revision(&oid)?;
     let names = MANIFEST_NAMES.iter().chain(RELATED_NAMES.iter()).map(|name| (*name).to_owned());
     let listing = reader.list_blob_paths_by_name(&names.collect())?;
     let (documents, read_truncated) = read_documents(&reader, listing.paths)?;
-    let mut computed = inventory(documents, ecosystems, &oid)?;
-    computed.truncated |=
+    let documents_incomplete =
         read_truncated || listing.truncation != RevisionTreeListingTruncation::Complete;
+    let direct = analyze(&documents, ecosystems)?;
+    if let Some(engine) = cache
+        && let Some(cached) =
+            store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?
+    {
+        let incomplete = documents_incomplete
+            || (cached.truncated && cached.nodes.len() >= MAX_DEPENDENCY_INSIGHTS);
+        return Ok(DependencyInventoryRead { inventory: cached, direct, incomplete });
+    }
+    let (mut computed, omitted) = inventory_with_omission(documents, ecosystems, &oid)?;
+    let incomplete = documents_incomplete || omitted;
+    computed.truncated |= incomplete;
     if let Some(engine) = cache {
         store::put_dependency_inventory(engine, &repository_id, &oid, ecosystems, &computed)?;
     }
-    Ok(computed)
+    Ok(DependencyInventoryRead { inventory: computed, direct, incomplete })
 }
 
 fn read_documents(

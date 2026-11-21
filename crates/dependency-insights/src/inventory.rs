@@ -94,7 +94,6 @@ pub fn inventory_with_omission(
         revision_oid: revision_oid.to_owned(),
         ecosystems: ecosystems.to_vec(),
         nodes,
-        direct: rows,
         truncated: truncated || edges_dropped,
     };
     Ok((inventory, truncated))

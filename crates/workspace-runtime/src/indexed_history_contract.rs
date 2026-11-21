@@ -683,9 +683,10 @@ impl ReadResult {
             }
             (Self::DependencyInventory(outcome), ReadOperation::DependencyInventory { .. }) => {
                 match outcome {
-                    DependencyInventoryOutcome::Ready(inventory) => {
-                        sha(&inventory.revision_oid)
-                            && inventory.nodes.len() <= MAX_DEPENDENCY_INSIGHTS
+                    DependencyInventoryOutcome::Ready(read) => {
+                        sha(&read.inventory.revision_oid)
+                            && read.inventory.nodes.len() <= MAX_DEPENDENCY_INSIGHTS
+                            && read.direct.len() <= MAX_DEPENDENCY_INSIGHTS
                     }
                     DependencyInventoryOutcome::Unavailable { .. } => true,
                 }

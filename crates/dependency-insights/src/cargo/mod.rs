@@ -10,7 +10,7 @@ use shared_types::dependency_insights::{
     DependencyInsightStatus, Ecosystem, PackageSource, ReleaseAvailability, ResolutionState,
 };
 
-use crate::inventory::LockGraphs;
+use crate::inventory::LockGraph;
 
 const LOCKFILE_NOT_PARSED: &str = "lockfile was not parsed";
 
@@ -73,22 +73,12 @@ impl CargoDocumentCache {
         self.unreadable_members.contains(path)
     }
 
-    pub(crate) fn record_graphs(
-        &self,
-        rows: &[DependencyInsight],
-        graphs: &mut LockGraphs,
-    ) -> Result<()> {
-        for resolved in rows.iter().filter_map(|row| row.resolved.as_ref()) {
-            if let Entry::Vacant(slot) = graphs.graphs.entry(resolved.lockfile_path.clone()) {
-                let packages = self
-                    .lockfiles
-                    .get(slot.key())
-                    .ok_or_else(|| input::lockfile_error(slot.key(), LOCKFILE_NOT_PARSED))?;
-                let graph = lockfile::graph(slot.key(), &packages.0)?;
-                slot.insert(graph);
-            }
-        }
-        Ok(())
+    pub(crate) fn lock_graph(&self, path: &str) -> Result<LockGraph> {
+        let packages = self
+            .lockfiles
+            .get(path)
+            .ok_or_else(|| input::lockfile_error(path, LOCKFILE_NOT_PARSED))?;
+        lockfile::graph(path, &packages.0)
     }
 }
 

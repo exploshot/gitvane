@@ -26,7 +26,8 @@ const INVALID_ENTRY: &str = "invalid lockfile dependency entry";
 const PACKAGES_KEY: &str = "packages";
 const SNAPSHOTS_KEY: &str = "snapshots";
 const PNPM_SNAPSHOT_MAJOR: u64 = 9;
-const NPM_EDGE_SECTIONS: [&str; 2] = ["dependencies", "optionalDependencies"];
+const DEPENDENCIES_KEY: &str = "dependencies";
+const NPM_EDGE_SECTIONS: [&str; 2] = [DEPENDENCIES_KEY, "optionalDependencies"];
 const NPM_LEGACY_EDGE_SECTIONS: [&str; 1] = ["requires"];
 const NPM_ALIAS_PREFIX: &str = "npm:";
 const NODE_MODULES: &str = "node_modules/";
@@ -52,7 +53,7 @@ enum PnpmDocumentRole {
     Project,
 }
 
-pub(super) struct ParsedLockfile<'a> {
+pub(crate) struct ParsedLockfile<'a> {
     pub document: Document<'a>,
     pub root: &'a str,
     value: Value,
@@ -116,10 +117,12 @@ impl<'a> ParsedLockfile<'a> {
     fn validate_shape(&self) -> Result<()> {
         let object = self.document.object(&self.value)?;
         let required = match self.kind {
-            Kind::Npm(NPM_LEGACY_MAJOR) => "dependencies",
+            Kind::Npm(NPM_LEGACY_MAJOR) => DEPENDENCIES_KEY,
             Kind::Npm(_) => PACKAGES_KEY,
-            Kind::Pnpm(PNPM_LEGACY_MAJOR) if !object.contains_key("importers") => return Ok(()),
-            Kind::Pnpm(_) => "importers",
+            Kind::Pnpm(PNPM_LEGACY_MAJOR) if !object.contains_key(PNPM_IMPORTERS_KEY) => {
+                return Ok(());
+            }
+            Kind::Pnpm(_) => PNPM_IMPORTERS_KEY,
         };
         self.document.object(self.document.required(object, required)?)?;
         Ok(())
@@ -143,7 +146,7 @@ impl<'a> ParsedLockfile<'a> {
             .ok_or_else(|| self.document.error("manifest is outside the lockfile workspace"))
     }
 
-    pub(super) fn graph(
+    pub(crate) fn graph(
         &self,
         registry: &RegistryContext,
         truncated: &mut bool,
@@ -177,7 +180,7 @@ impl<'a> ParsedLockfile<'a> {
         let mut entries = Vec::new();
         let mut key_bytes = 0usize;
         let mut stack =
-            vec![(String::new(), document.object(document.required(object, "dependencies")?)?)];
+            vec![(String::new(), document.object(document.required(object, DEPENDENCIES_KEY)?)?)];
         while let Some((prefix, dependencies)) = stack.pop() {
             for (name, entry) in dependencies {
                 let entry = document.object(entry)?;
@@ -186,7 +189,7 @@ impl<'a> ParsedLockfile<'a> {
                 if key.len() > MAX_DEPENDENCY_PATH_BYTES || key_bytes > MAX_LEGACY_KEY_BYTES {
                     return Err(document.error(LOCK_LIMIT));
                 }
-                if let Some(nested) = entry.get("dependencies") {
+                if let Some(nested) = entry.get(DEPENDENCIES_KEY) {
                     stack.push((format!("{key}/"), document.object(nested)?));
                 }
                 entries.push((key, entry));
@@ -323,7 +326,7 @@ impl<'a> ParsedLockfile<'a> {
             if !importer.is_empty() {
                 return Ok(None);
             }
-            document.object(document.required(object, "dependencies")?)?.get(alias)
+            document.object(document.required(object, DEPENDENCIES_KEY)?)?.get(alias)
         } else {
             let packages = document.object(document.required(object, PACKAGES_KEY)?)?;
             hoist(importer, alias, importer_parent, |key| Ok(packages.get(&key)))?
@@ -390,7 +393,7 @@ impl<'a> ParsedLockfile<'a> {
     ) -> Result<Option<Locked>> {
         let document = self.document;
         let object = document.object(&self.value)?;
-        let importer_object = match object.get("importers") {
+        let importer_object = match object.get(PNPM_IMPORTERS_KEY) {
             Some(importers) => {
                 let key = if importer.is_empty() { "." } else { importer };
                 let Some(value) = document.object(importers)?.get(key) else { return Ok(None) };

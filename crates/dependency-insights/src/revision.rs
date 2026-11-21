@@ -50,14 +50,6 @@ pub fn analyze(
     analyze_with_cargo_parser(documents, ecosystems, &mut cargo::StandardCargoDocumentParser)
 }
 
-pub(crate) fn analyze_recording(
-    documents: &BTreeMap<String, Vec<u8>>,
-    ecosystems: &[Ecosystem],
-    graphs: &mut LockGraphs,
-) -> Result<Vec<DependencyInsight>> {
-    collect(documents, ecosystems, &mut cargo::StandardCargoDocumentParser, Some(graphs))
-}
-
 pub fn analyze_with_cargo_parser(
     documents: &BTreeMap<String, Vec<u8>>,
     ecosystems: &[Ecosystem],
@@ -66,7 +58,7 @@ pub fn analyze_with_cargo_parser(
     collect(documents, ecosystems, parser, None)
 }
 
-fn collect(
+pub(crate) fn collect(
     documents: &BTreeMap<String, Vec<u8>>,
     ecosystems: &[Ecosystem],
     parser: &mut impl cargo::CargoDocumentParser,
@@ -127,30 +119,14 @@ fn collect(
                 parser,
                 Some(documents),
             )?;
-            if let Some(graphs) = graphs.as_deref_mut() {
-                cargo_cache.record_graphs(&rows, graphs)?;
-            }
             let configured = Configuration::from_result(cargo_configuration(documents, path));
             let workspace_configured = Configuration::from_result(cargo_configuration(
                 documents,
                 &join(root, CARGO_MANIFEST),
             ));
-            for row in &mut rows {
-                let redirected = match (&configured, &workspace_configured) {
-                    (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
-                        config.redirects(&row.identity.name)
-                            || workspace.redirects(&row.identity.name)
-                    }
-                    _ => true,
-                };
-                let reason = match (&configured, &workspace_configured) {
-                    (Configuration::Invalid(error), _) => Some(error.to_string()),
-                    (_, Configuration::Invalid(error)) => Some(error.to_string()),
-                    _ => None,
-                };
-                if redirected {
-                    registry::refuse(row, reason);
-                }
+            registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
+            if let Some(graphs) = graphs.as_deref_mut() {
+                graphs.record(&rows, |_| cargo_cache.lock_graph(&lock_path))?;
             }
             rows
         } else if name == Some(npm::NPM_MANIFEST_NAME) && ecosystems.contains(&Ecosystem::Npm) {
@@ -177,24 +153,10 @@ fn collect(
             };
             let workspace_configured =
                 Configuration::from_result(npm_configuration(documents, &workspace_path));
-            let mut rows =
-                npm::parse_manifest_recording(path, bytes, lock, &context, graphs.as_deref_mut())?;
-            for row in &mut rows {
-                let redirected = match (&configured, &workspace_configured) {
-                    (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
-                        config.redirects(&row.identity.name)
-                            || workspace.redirects(&row.identity.name)
-                    }
-                    _ => true,
-                };
-                let reason = match (&configured, &workspace_configured) {
-                    (Configuration::Invalid(error), _) => Some(error.to_string()),
-                    (_, Configuration::Invalid(error)) => Some(error.to_string()),
-                    _ => None,
-                };
-                if redirected {
-                    registry::refuse(row, reason);
-                }
+            let (mut rows, parsed_lock) = npm::parse_manifest_locked(path, bytes, lock, &context)?;
+            registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
+            if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed_lock) {
+                graphs.record(&rows, |truncated| parsed.graph(&context, truncated))?;
             }
             rows
         } else {

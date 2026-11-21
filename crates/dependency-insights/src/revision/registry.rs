@@ -262,7 +262,47 @@ impl CargoConfig {
     }
 }
 
-pub fn refuse(row: &mut DependencyInsight, reason: Option<String>) {
+pub trait Redirects {
+    fn redirects(&self, name: &str) -> bool;
+}
+
+impl Redirects for NpmConfig {
+    fn redirects(&self, name: &str) -> bool {
+        NpmConfig::redirects(self, name)
+    }
+}
+
+impl Redirects for CargoConfig {
+    fn redirects(&self, name: &str) -> bool {
+        CargoConfig::redirects(self, name)
+    }
+}
+
+pub fn refuse_redirected<T: Redirects>(
+    rows: &mut [DependencyInsight],
+    configured: &Configuration<T>,
+    workspace: &Configuration<T>,
+) {
+    let reason = match (configured, workspace) {
+        (Configuration::Invalid(error), _) | (_, Configuration::Invalid(error)) => {
+            Some(error.to_string())
+        }
+        _ => None,
+    };
+    for row in rows {
+        let redirected = match (configured, workspace) {
+            (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
+                config.redirects(&row.identity.name) || workspace.redirects(&row.identity.name)
+            }
+            _ => true,
+        };
+        if redirected {
+            refuse(row, reason.clone());
+        }
+    }
+}
+
+fn refuse(row: &mut DependencyInsight, reason: Option<String>) {
     if matches!(row.identity.source, PackageSource::Registry | PackageSource::Unsupported) {
         row.identity.source = PackageSource::Unsupported;
         row.resolution_state = ResolutionState::UnsupportedSource;

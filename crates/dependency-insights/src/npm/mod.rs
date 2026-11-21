@@ -2,7 +2,7 @@ mod document;
 mod lockfile;
 mod spans;
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::BTreeMap;
 
 use shared_errors::Result;
 use shared_types::dependency_insights::{
@@ -11,9 +11,8 @@ use shared_types::dependency_insights::{
     PackageSource, ReleaseAvailability, ResolutionState, ResolvedVersion,
 };
 
-use crate::inventory::LockGraphs;
 use document::Document;
-use lockfile::ParsedLockfile;
+pub(crate) use lockfile::ParsedLockfile;
 
 pub use document::{
     MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, MAX_NPM_STRING_BYTES,
@@ -106,16 +105,15 @@ pub fn parse_manifest(
     lockfile: Option<NpmLockfile<'_>>,
     registry: &RegistryContext,
 ) -> Result<Vec<DependencyInsight>> {
-    parse_manifest_recording(path, bytes, lockfile, registry, None)
+    parse_manifest_locked(path, bytes, lockfile, registry).map(|(rows, _)| rows)
 }
 
-pub(crate) fn parse_manifest_recording(
+pub(crate) fn parse_manifest_locked<'a>(
     path: &str,
     bytes: &[u8],
-    lockfile: Option<NpmLockfile<'_>>,
+    lockfile: Option<NpmLockfile<'a>>,
     registry: &RegistryContext,
-    graphs: Option<&mut LockGraphs>,
-) -> Result<Vec<DependencyInsight>> {
+) -> Result<(Vec<DependencyInsight>, Option<ParsedLockfile<'a>>)> {
     let document = Document { path, lockfile: false };
     registry.validate(document)?;
     let value = document.json(bytes)?;
@@ -270,14 +268,7 @@ pub(crate) fn parse_manifest_recording(
             });
         }
     }
-    if let (Some(graphs), Some(lockfile)) = (graphs, &parsed_lock) {
-        for resolved in insights.iter().filter_map(|row| row.resolved.as_ref()) {
-            if let Entry::Vacant(slot) = graphs.graphs.entry(resolved.lockfile_path.clone()) {
-                slot.insert(lockfile.graph(registry, &mut graphs.truncated)?);
-            }
-        }
-    }
-    Ok(insights)
+    Ok((insights, parsed_lock))
 }
 
 fn alias_identity<'a>(

@@ -169,15 +169,6 @@ fn version_counts(candidates: &[LockedPackage]) -> BTreeMap<&semver::Version, us
     counts
 }
 
-fn edge_keys(
-    name: &str,
-    package: &LockedPackage,
-    sole: bool,
-    unique_version: bool,
-) -> impl Iterator<Item = String> {
-    exact_edge_keys(name, package, sole, unique_version).chain(default_branch_key(name, package))
-}
-
 fn exact_edge_keys(
     name: &str,
     package: &LockedPackage,
@@ -282,7 +273,8 @@ pub(super) fn resolve<'a>(
         .filter(|package| {
             let unique_version = counts.get(&package.version) == Some(&1);
             requirement.matches(&package.version)
-                && edge_keys(&declaration.name, package, sole, unique_version)
+                && exact_edge_keys(&declaration.name, package, sole, unique_version)
+                    .chain(default_branch_key(&declaration.name, package))
                     .any(|key| edges.contains(key.as_str()))
         })
         .collect())

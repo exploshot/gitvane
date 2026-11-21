@@ -4,8 +4,9 @@ use std::sync::Arc;
 use shared_errors::Result;
 use shared_types::dependency_insights::*;
 
+use crate::cargo::StandardCargoDocumentParser;
 use crate::compare::{compare_dependencies, identity_key};
-use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, analyze_recording, invalid};
+use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, invalid};
 
 pub const MAX_WALK_DEPTH: u32 = 32;
 pub const MAX_NODE_PARENTS: usize = 16;
@@ -23,8 +24,23 @@ pub(crate) type LockGraph = BTreeMap<Arc<str>, LockNode>;
 
 #[derive(Default)]
 pub(crate) struct LockGraphs {
-    pub graphs: BTreeMap<String, LockGraph>,
-    pub truncated: bool,
+    graphs: BTreeMap<String, LockGraph>,
+    truncated: bool,
+}
+
+impl LockGraphs {
+    pub(crate) fn record(
+        &mut self,
+        rows: &[DependencyInsight],
+        build: impl FnOnce(&mut bool) -> Result<LockGraph>,
+    ) -> Result<()> {
+        if let Some(resolved) = rows.iter().find_map(|row| row.resolved.as_ref())
+            && let Entry::Vacant(slot) = self.graphs.entry(resolved.lockfile_path.clone())
+        {
+            slot.insert(build(&mut self.truncated)?);
+        }
+        Ok(())
+    }
 }
 
 struct Reached<'g> {
@@ -45,7 +61,8 @@ pub fn inventory(
 ) -> Result<DependencyInventory> {
     let mut truncated = truncate(&mut documents);
     let mut graphs = LockGraphs::default();
-    let rows = analyze_recording(&documents, ecosystems, &mut graphs)?;
+    let rows =
+        collect(&documents, ecosystems, &mut StandardCargoDocumentParser, Some(&mut graphs))?;
     truncated |= graphs.truncated;
     let mut nodes = Vec::new();
     let mut groups: BTreeMap<&str, Vec<&DependencyInsight>> = BTreeMap::new();
@@ -124,7 +141,7 @@ pub fn diff_inventories(
         let Some(bases) = base_nodes.get(key) else { continue };
         let removed = unmatched(bases, heads);
         let added = unmatched(heads, bases);
-        if removed.len() == added.len() && !mixed(&removed) && !mixed(&added) {
+        if pairable(&removed, &added) {
             changed.extend(removed.into_iter().zip(added).map(|(before, after)| {
                 DependencyVersionChange {
                     identity: after.identity.clone(),
@@ -162,9 +179,14 @@ fn truncate(documents: &mut Documents) -> bool {
     true
 }
 
-fn mixed(nodes: &[&DependencyNode]) -> bool {
-    let semver = |node: &&DependencyNode| semver::Version::parse(&node.resolved_version).is_ok();
-    nodes.iter().any(semver) && !nodes.iter().all(semver)
+fn pairable(removed: &[&DependencyNode], added: &[&DependencyNode]) -> bool {
+    let semver = |nodes: &[&DependencyNode]| {
+        nodes.iter().filter(|node| semver::Version::parse(&node.resolved_version).is_ok()).count()
+    };
+    let uniform = |count: usize, nodes: &[&DependencyNode]| count == 0 || count == nodes.len();
+    let (before, after) = (semver(removed), semver(added));
+    removed.len() == added.len()
+        && (before == after || (uniform(before, removed) && uniform(after, added)))
 }
 
 fn unmatched<'a>(

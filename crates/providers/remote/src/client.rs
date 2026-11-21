@@ -24,7 +24,9 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Serialize, de::DeserializeOwned};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, ErrorClass, Result};
+
+const PROTOCOL_MISMATCH_CODE: &str = "remote_protocol_version_mismatch";
 use shared_types::remote_codec::{ProtocolBinding, decode_welcome, encode_hello};
 use shared_types::remote_protocol::{
     CancelMethod, CancelNotification, ClientHello, JsonRpcVersion, ProtocolText,
@@ -443,7 +445,7 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
                     match frame {
                         Some(Ok(Message::Text(text))) => {
                             if text.len() > server_frame_limit(limits.response_bytes) { return Err(limited(loss_limit, RemoteLossLimit::FrameSize, "server frame exceeds limit")); }
-                            let message: ServerMessage<R> = serde_json::from_str(&text).map_err(|_| transport("invalid server envelope"))?;
+                            let message: ServerMessage<R> = serde_json::from_str(&text).map_err(|_| unreadable_envelope(&text, &pending))?;
                             let response = match message {
                                 ServerMessage::Invalidation(event) => {
                                     if text.len() > MAX_INVALIDATION_BYTES { return Err(limited(loss_limit, RemoteLossLimit::InvalidationSize, "invalidation frame exceeds limit")); }
@@ -576,6 +578,29 @@ async fn drive<P: RpcOperation + Clone + Serialize, R: DeserializeOwned + 'stati
         }
     }
     result
+}
+
+#[derive(serde::Deserialize)]
+struct ResponseIdProbe {
+    id: RequestId,
+}
+
+fn unreadable_envelope<P, R>(text: &str, pending: &BTreeMap<RequestId, Pending<P, R>>) -> Error {
+    let method = serde_json::from_str::<ResponseIdProbe>(text)
+        .ok()
+        .and_then(|probe| pending.get(&probe.id))
+        .and_then(|entry| serde_json::to_value(entry.request.method).ok())
+        .and_then(|value| value.as_str().map(str::to_owned));
+    match method {
+        Some(method) => Error::RemoteCall {
+            code: PROTOCOL_MISMATCH_CODE,
+            class: ErrorClass::Conflict,
+            message: format!(
+                "remote daemon answered {method} in a shape this client cannot read; the daemon is out of date, reopen the repository to redeploy it"
+            ),
+        },
+        None => transport("invalid server envelope"),
+    }
 }
 
 fn limited(

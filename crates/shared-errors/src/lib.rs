@@ -365,6 +365,8 @@ pub enum Error {
     AdvisoryCorpusSyncBusy,
     #[error("repository lease state is unavailable")]
     RepositoryLeaseStateUnavailable,
+    #[error("git executable not found")]
+    GitExecutableMissing,
     #[error("repository lease {lease_id} at fence {fence} is closed")]
     RepositoryLeaseClosed { lease_id: String, fence: u64 },
     #[error("repository lease {lease_id} at fence {fence} is pending")]

@@ -40,6 +40,7 @@ const OUTPUT_LIMIT: usize = 8192;
 const READ_CHUNK: usize = 1024;
 const PATH_LIMIT: usize = 4096;
 const POLICY: &str = include_str!("staging_policy.sh");
+const GIT_MISSING_EXIT: i32 = 71;
 const DISCOVER: &str = include_str!("staging_discover.sh");
 const UPLOAD: &str = include_str!("staging_upload.sh");
 const CLEANUP: &str = include_str!("staging_cleanup.sh");
@@ -429,7 +430,12 @@ async fn discover_with_trust(trust: Trust, arguments: Vec<String>) -> Result<Ssh
     let task = tokio::spawn(async move {
         let capture =
             execute(&trust, DISCOVER, &arguments, Input::Empty, stop, Phase::Capability).await?;
-        capture.status?;
+        match capture.status {
+            Err(Error::Exited { code: Some(GIT_MISSING_EXIT), .. }) => {
+                return Err(Error::GitMissing { host: trust.host });
+            }
+            status => status?,
+        }
         decode_capabilities(&capture.stdout, trust)
     });
     observe(task, Phase::Capability).await

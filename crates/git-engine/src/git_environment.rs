@@ -227,6 +227,13 @@ pub(crate) fn caller_fetch_values(
     Ok(value.split('\n').map(str::to_owned).collect())
 }
 
+fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => Error::GitExecutableMissing,
+        _ => Error::Git { operation, detail: error.to_string() },
+    }
+}
+
 pub(crate) fn capture_capped_output(
     command: &mut Command,
     operation: &'static str,
@@ -238,7 +245,7 @@ pub(crate) fn capture_capped_output(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+        .map_err(|error| spawn_error(operation, &error))?;
     let stdout = child
         .stdout
         .take()

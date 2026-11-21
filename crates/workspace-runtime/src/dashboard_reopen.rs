@@ -10,6 +10,7 @@ use crate::dashboard::{
     DashboardFailure, DashboardFuture, RetryPolicy, is_transient, retry_transient,
 };
 use crate::jobs::JobLane;
+use crate::mutations::{MutationOperation, MutationResult};
 use crate::reads::{ReadOperation, ReadResult};
 
 pub type ConnectFuture<'a> =
@@ -24,6 +25,13 @@ pub trait RemoteReopener: Send + Sync + 'static {
         _operation: ReadOperation,
         _lane: JobLane,
     ) -> DashboardFuture<'_, ReadResult> {
+        Box::pin(async { Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }) })
+    }
+    fn mutate(
+        &self,
+        _endpoint: String,
+        _operation: MutationOperation,
+    ) -> DashboardFuture<'_, MutationResult> {
         Box::pin(async { Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME }) })
     }
 }
@@ -128,6 +136,14 @@ impl RemoteReopen {
         lane: JobLane,
     ) -> DashboardFuture<'_, ReadResult> {
         self.reopener.read(endpoint, operation, lane)
+    }
+
+    pub fn mutate(
+        &self,
+        endpoint: String,
+        operation: MutationOperation,
+    ) -> DashboardFuture<'_, MutationResult> {
+        self.reopener.mutate(endpoint, operation)
     }
 
     pub fn new(reopener: Arc<dyn RemoteReopener>, policy: RetryPolicy) -> Self {

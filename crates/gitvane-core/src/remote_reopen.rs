@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
 use workspace_runtime::jobs::JobLane;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentLocation, RemoteRecentTarget, RemoteSessions,
@@ -34,7 +35,9 @@ use crate::remote_connections::{
 };
 use crate::remote_reconnect::{Intents, ReconnectSupervision, ReconnectTarget, catalog_key};
 use crate::remote_repository_events::RepositoryEventHub;
-use crate::remote_routing::{read_request, settle_read, settle_response};
+use crate::remote_routing::{
+    mutation_request, read_request, settle_mutation, settle_read, settle_response,
+};
 use crate::remote_workers::{
     OutputOwner, RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile,
     RemoteWorkerSubscription, SendOutput, forward_worker_output,
@@ -993,6 +996,19 @@ impl RemoteReopener for SessionRemoteReopener {
             let request = read_request(&operation, lane)?;
             let result = session.request(endpoint, request).await.and_then(settle_response)?;
             settle_read(result, &operation)
+        })
+    }
+
+    fn mutate(
+        &self,
+        endpoint: String,
+        operation: MutationOperation,
+    ) -> DashboardFuture<'_, MutationResult> {
+        Box::pin(async move {
+            let request = mutation_request(&operation)?;
+            let session = self.session(&endpoint)?.ok_or(Error::RemoteSessionUnavailable)?;
+            let result = session.request(endpoint, request).await.and_then(settle_response)?;
+            settle_mutation(result, &operation)
         })
     }
 }

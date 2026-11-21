@@ -3,8 +3,6 @@ use crate::common;
 use common::{assert_failure, assert_success, gv_in, json_in};
 use std::{collections::BTreeMap, path::Path, process::Command, time::SystemTime};
 
-const INTEGRATION_BASE_CONFIG: &str = "gitvane.integrationBase";
-
 #[cfg(unix)]
 const SCRIPT_SHIM: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../git-engine/tests/fixtures/body-shim.sh");
@@ -49,14 +47,6 @@ fn worktree_add_honors_command_scope_hooks_like_git() {
         .unwrap();
     assert!(gv.status.success(), "{}", String::from_utf8_lossy(&gv.stderr));
     assert_eq!(std::fs::read_to_string(trace).unwrap(), "1\n1\n");
-}
-
-fn configure_integration_base(repo: &git2::Repository) {
-    let head = repo.head().expect("integration branch must resolve");
-    repo.config()
-        .expect("repository config must load")
-        .set_str(INTEGRATION_BASE_CONFIG, head.name().expect("integration branch must be named"))
-        .expect("integration base must be configured");
 }
 
 fn file_states(root: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
@@ -675,7 +665,6 @@ fn worktree_remove_deletes_the_administrative_files_and_directory() {
 #[test]
 fn worktree_remove_with_branch_also_deletes_the_created_branch() {
     let fixture = common::repository();
-    configure_integration_base(&fixture.repo);
     let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-rb"]);
     let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
 
@@ -692,7 +681,6 @@ fn worktree_remove_with_branch_also_deletes_the_created_branch() {
 #[test]
 fn worktree_remove_human_output_confirms_path_and_optional_branch() {
     let fixture = common::repository();
-    configure_integration_base(&fixture.repo);
     let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-confirm"]);
     let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_owned();
     let worktree_population =
@@ -1150,7 +1138,6 @@ fn worktree_remove_double_force_overrides_a_locked_worktree_like_git() {
 #[test]
 fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
     let fixture = common::repository();
-    configure_integration_base(&fixture.repo);
     let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-dirty-with-branch"]);
     let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
     std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
@@ -1170,7 +1157,6 @@ fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
 fn worktree_lock_unlock_and_remove_with_branch_resolve_relative_paths_against_the_current_directory()
  {
     let fixture = common::repository();
-    configure_integration_base(&fixture.repo);
     let canonical_temp = fixture.temp.path().canonicalize().unwrap();
     let worktree_path = canonical_temp.join("wt-l1-sibling");
     let worktree_text = worktree_path.to_str().unwrap();
@@ -1223,7 +1209,6 @@ fn worktree_remove_resolves_a_relative_nonexistent_path_against_the_current_dire
 #[test]
 fn worktree_add_accepts_absolute_and_parent_relative_sibling_targets() {
     let fixture = common::repository();
-    configure_integration_base(&fixture.repo);
     let canonical_temp = fixture.temp.path().canonicalize().unwrap();
     let absolute = canonical_temp.join("absolute-linked");
     std::fs::create_dir(&absolute).unwrap();

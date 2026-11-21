@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use git2::{
-    Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorClass, ErrorCode, Repository,
-    build::CheckoutBuilder,
+    Branch, BranchType, CheckoutNotificationType, ConfigLevel, ErrorClass, ErrorCode, Oid,
+    Repository, build::CheckoutBuilder,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -503,28 +503,38 @@ pub(crate) fn branch_merge_status(
         Err(err) if err.code() == ErrorCode::NotFound => None,
         Err(err) => return Err(git_err(operation, err)),
     };
-    let (target, target_name) = match &upstream {
-        Some(upstream) => {
-            let name = upstream.get().name().map_err(|err| git_err(operation, err))?.to_owned();
-            (upstream.get().peel_to_commit().map_err(|err| git_err(operation, err))?, name)
-        }
-        None => {
-            let head = match repo.head() {
-                Ok(head) => head,
-                Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {
-                    return Ok((false, HEAD_REVISION.into()));
-                }
-                Err(err) => return Err(git_err(operation, err)),
-            };
-            (head.peel_to_commit().map_err(|err| git_err(operation, err))?, HEAD_REVISION.into())
-        }
-    };
     let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
-    let merged = target.id() == tip.id()
-        || repo
-            .graph_descendant_of(target.id(), tip.id())
-            .map_err(|err| git_err(operation, err))?;
-    Ok((merged, target_name))
+    let mut candidates: Vec<(Oid, String)> = Vec::new();
+    let mut fallback_name = HEAD_REVISION.to_owned();
+    if let Some(upstream) = &upstream {
+        let name = upstream.get().name().map_err(|err| git_err(operation, err))?.to_owned();
+        let target = upstream.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
+        fallback_name.clone_from(&name);
+        candidates.push((target.id(), name));
+    } else {
+        match repo.head() {
+            Ok(head) => {
+                let target = head.peel_to_commit().map_err(|err| git_err(operation, err))?;
+                candidates.push((target.id(), HEAD_REVISION.to_owned()));
+            }
+            Err(err) if matches!(err.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch) => {}
+            Err(err) => return Err(git_err(operation, err)),
+        }
+    }
+    for remote in repo.branches(Some(BranchType::Remote)).map_err(|err| git_err(operation, err))? {
+        let (remote, _) = remote.map_err(|err| git_err(operation, err))?;
+        let target = remote.get().peel_to_commit().map_err(|err| git_err(operation, err))?;
+        let name = remote.get().name().map_err(|err| git_err(operation, err))?.to_owned();
+        candidates.push((target.id(), name));
+    }
+    for (target, name) in candidates {
+        let merged = target == tip.id()
+            || repo.graph_descendant_of(target, tip.id()).map_err(|err| git_err(operation, err))?;
+        if merged {
+            return Ok((true, name));
+        }
+    }
+    Ok((false, fallback_name))
 }
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {

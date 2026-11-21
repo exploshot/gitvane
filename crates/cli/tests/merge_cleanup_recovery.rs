@@ -17,8 +17,7 @@ const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const LANDED_BRANCH: &str = "landed-topic";
 const SECOND_LANDED_BRANCH: &str = "landed-second";
 const LAGGING_BRANCH: &str = "lagging-caller";
-const CONFIGURED_BASE: &str = "integration-base";
-const PHASE4_BASE: &str = "phase4";
+const REMOTE_BASE_REF: &str = "refs/remotes/origin/integration-base";
 const AFFECTED_BRANCH: &str = "a-affected-topic";
 const UNRELATED_BRANCH: &str = "z-unrelated-topic";
 const JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
@@ -71,16 +70,6 @@ fn add_worktree(fixture: &common::Fixture, branch: &str) -> PathBuf {
     );
     assert_success(&result, "worktree.add", "addWorktree");
     path
-}
-
-fn configure_integration_base(fixture: &common::Fixture) {
-    let head = fixture.repo.head().unwrap();
-    fixture
-        .repo
-        .config()
-        .unwrap()
-        .set_str(git_engine::INTEGRATION_BASE_CONFIG, head.name().unwrap())
-        .unwrap();
 }
 
 fn stale_pointer(fixture: &common::Fixture) -> PathBuf {
@@ -202,7 +191,6 @@ fn worktree_remove_reports_stale_cleanup_without_blocking_either_removal_mode() 
     let mut removed = 0;
     for with_branch in [false, true] {
         let fixture = common::repository();
-        configure_integration_base(&fixture);
         create_contained_branch(&fixture, LANDED_BRANCH);
         let worktree = add_worktree(&fixture, LANDED_BRANCH);
         let pointer = stale_pointer(&fixture);
@@ -231,7 +219,6 @@ fn worktree_remove_reports_stale_cleanup_without_blocking_either_removal_mode() 
 #[test]
 fn worktree_remove_human_output_preserves_stale_cleanup_retry_command() {
     let fixture = common::repository();
-    configure_integration_base(&fixture);
     create_contained_branch(&fixture, LANDED_BRANCH);
     let worktree = add_worktree(&fixture, LANDED_BRANCH);
     let pointer = stale_pointer(&fixture);
@@ -316,18 +303,15 @@ fn worktree_prune_surfaces_stale_cleanup_as_an_independent_outcome() {
     assert_stale_checkout_reserved(&fixture, &pointer);
 }
 
-fn remove_against_integration_base(base: &str, configured: bool) {
+#[test]
+fn worktree_remove_with_branch_accepts_a_remote_branch_from_lagging_checkout() {
     let fixture = common::repository();
     let initial = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.branch(LAGGING_BRANCH, &initial, false).unwrap();
     let lagging = add_worktree(&fixture, LAGGING_BRANCH);
     create_contained_branch(&fixture, LANDED_BRANCH);
     let integrated = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    fixture.repo.branch(base, &integrated, false).unwrap();
-    if configured {
-        fixture.repo.config().unwrap().set_str(git_engine::INTEGRATION_BASE_CONFIG, base).unwrap();
-        fixture.repo.branch(PHASE4_BASE, &initial, false).unwrap();
-    }
+    fixture.repo.reference(REMOTE_BASE_REF, integrated.id(), false, "remote base").unwrap();
     let worktree = add_worktree(&fixture, LANDED_BRANCH);
     let population = fixture.repo.worktrees().unwrap().len();
     assert!(population >= 2);
@@ -345,16 +329,6 @@ fn remove_against_integration_base(base: &str, configured: bool) {
     assert!(lagging.exists());
     assert!(fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_err());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population - 1);
-}
-
-#[test]
-fn worktree_remove_with_branch_uses_configured_integration_base_from_lagging_checkout() {
-    remove_against_integration_base(CONFIGURED_BASE, true);
-}
-
-#[test]
-fn worktree_remove_with_branch_uses_phase4_integration_base_from_lagging_checkout() {
-    remove_against_integration_base(PHASE4_BASE, false);
 }
 
 #[test]
@@ -504,7 +478,6 @@ fn unknown_cleanup_scope_reports_recovery_and_allows_both_worktree_removal_modes
     let mut removed = 0;
     for with_branch in [false, true] {
         let fixture = common::repository();
-        configure_integration_base(&fixture);
         create_contained_branch(&fixture, LANDED_BRANCH);
         let worktree = add_worktree(&fixture, LANDED_BRANCH);
         create_contained_branch(&fixture, STALE_CHECKOUT);

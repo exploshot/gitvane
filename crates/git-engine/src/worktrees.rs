@@ -54,12 +54,6 @@ const LOCKED_WORKTREE_BLOCKER: &str = "the worktree is locked";
 const DIRTY_WORKTREE_BLOCKER: &str =
     "the worktree has uncommitted changes or contains a nested repository";
 const BRANCH_OPERATION: &str = "branch";
-pub const INTEGRATION_BASE_CONFIG: &str = "gitvane.integrationBase";
-const DEFAULT_INTEGRATION_BASE: &str = "phase4";
-const INTEGRATION_BASE_REQUIRED: &str =
-    "integration base must name a local or remote branch; configure gitvane.integrationBase";
-const INTEGRATION_BASE_IS_REMOVED_BRANCH: &str = "cannot remove the integration base branch";
-const INTEGRATION_BASE_CHANGED: &str = "integration base changed before worktree removal";
 const COMMONDIR_FILE: &str = "commondir";
 const CONTROL_LOCK_REASON: &str = "lock reason must not contain control characters";
 const CONTROL_WORKTREE_PATH: &str = "worktree path must not contain control characters";
@@ -142,7 +136,6 @@ const GIT_DIRECTORY_FLAG: &str = "-C";
 const CHECKOUT_INDEX: &str = "checkout-index";
 const READ_TREE: &str = "read-tree";
 const HEAD_REVISION: &str = "HEAD";
-const HEAD_REVISION_ALIAS: &str = "@";
 const CHECKOUT_ALL: &str = "--all";
 const CHECKOUT_FORCE: &str = "--force";
 const POST_CHECKOUT_HOOK: &str = "post-checkout";
@@ -2718,21 +2711,6 @@ pub fn remove_worktree_with_branch(
         )?;
         recovery
     };
-    let base = worktree_removal_base(&repo, REMOVE_WITH_BRANCH_OPERATION)?;
-    let base_name = base.name().map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
-    let base_tip =
-        base.peel_to_commit().map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?.id();
-    let mut base_lock =
-        repo.transaction().map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
-    base_lock.lock_ref(base_name).map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
-    let locked_base =
-        repo.find_reference(base_name).map_err(|err| git_err(REMOVE_WITH_BRANCH_OPERATION, err))?;
-    if locked_base.target() != Some(base_tip) {
-        return Err(Error::BranchMutationRefused {
-            branch_name: request.branch_name.clone(),
-            detail: INTEGRATION_BASE_CHANGED.to_string(),
-        });
-    }
     #[cfg(unix)]
     let preflight_recovery = {
         validate_deletable_branch_name(&request.branch_name, REMOVE_WITH_BRANCH_OPERATION)?;
@@ -2745,13 +2723,8 @@ pub fn remove_worktree_with_branch(
         )?;
         recovery
     };
-    let (state, blockers, tip) = inspect_worktree_removal(
-        &repo,
-        request,
-        REMOVE_WITH_BRANCH_OPERATION,
-        force,
-        &locked_base,
-    )?;
+    let (state, blockers, tip) =
+        inspect_worktree_removal(&repo, request, REMOVE_WITH_BRANCH_OPERATION, force)?;
     if !blockers.is_empty() {
         return Err(invalid_worktree(
             REMOVE_WITH_BRANCH_OPERATION,
@@ -2806,9 +2779,7 @@ pub fn preview_worktree_removal_with_branch(
     request: &WorktreeRemoveWithBranchRequest,
 ) -> Result<OperationConsequence, Error> {
     let repo = open_repository(repo_path)?;
-    let base = worktree_removal_base(&repo, PREVIEW_OPERATION)?;
-    let (state, blockers, _) =
-        inspect_worktree_removal(&repo, request, PREVIEW_OPERATION, 0, &base)?;
+    let (state, blockers, _) = inspect_worktree_removal(&repo, request, PREVIEW_OPERATION, 0)?;
     let (discarded_paths, truncated) = bounded_worktree_status_paths(&state.worktree.path)?;
     let worktree_path = state.worktree.path;
 
@@ -5476,63 +5447,20 @@ fn validate_name(name: &str, kind: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn worktree_removal_base<'repo>(
-    repo: &'repo Repository,
-    operation: &'static str,
-) -> Result<Reference<'repo>, Error> {
-    let config = repo.config().map_err(|err| git_err(operation, err))?;
-    let name = match config.get_string(INTEGRATION_BASE_CONFIG) {
-        Ok(name) => name,
-        Err(err) if err.code() == ErrorCode::NotFound => {
-            match repo.find_branch(DEFAULT_INTEGRATION_BASE, BranchType::Local) {
-                Ok(branch) => return branch.get().resolve().map_err(|err| git_err(operation, err)),
-                Err(err) if err.code() == ErrorCode::NotFound => {
-                    return Err(invalid_worktree(operation, INTEGRATION_BASE_REQUIRED));
-                }
-                Err(err) => return Err(git_err(operation, err)),
-            }
-        }
-        Err(err) => return Err(git_err(operation, err)),
-    };
-    if name.is_empty()
-        || name.chars().any(char::is_control)
-        || matches!(name.as_str(), HEAD_REVISION | HEAD_REVISION_ALIAS)
-    {
-        return Err(invalid_worktree(operation, INTEGRATION_BASE_REQUIRED));
-    }
-    let base = repo
-        .resolve_reference_from_short_name(&name)
-        .and_then(|reference| reference.resolve())
-        .map_err(|err| git_err(operation, err))?;
-    if !base.is_branch() && !base.is_remote() {
-        return Err(invalid_worktree(operation, INTEGRATION_BASE_REQUIRED));
-    }
-    Ok(base)
-}
-
 fn inspect_worktree_removal(
     repo: &Repository,
     request: &WorktreeRemoveWithBranchRequest,
     operation: &'static str,
     force: u8,
-    base: &Reference<'_>,
 ) -> Result<(WorktreeState, Vec<ConsequenceBlocker>, Oid), Error> {
     validate_deletable_branch_name(&request.branch_name, operation)?;
-    if base.name().map_err(|err| git_err(operation, err))?
-        == format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name)
-    {
-        return Err(Error::BranchMutationRefused {
-            branch_name: request.branch_name.clone(),
-            detail: INTEGRATION_BASE_IS_REMOVED_BRANCH.to_string(),
-        });
-    }
     let target_path = resolve_worktree_path(repo, &request.worktree_path, operation)?;
     let worktree =
         require_linked_worktree(repo, &target_path, operation, MAIN_WORKTREE_NOT_REMOVABLE)?;
     let state = worktree_state(repo, &worktree)?;
     let branch = require_local_branch(repo, &request.branch_name, operation)?;
     let tip = branch.get().peel_to_commit().map_err(|err| git_err(operation, err))?.id();
-    let blockers = worktree_removal_blockers(repo, &state, tip, &request.branch_name, force, base)?;
+    let blockers = worktree_removal_blockers(repo, &state, &branch, &request.branch_name, force)?;
 
     Ok((state, blockers, tip))
 }
@@ -5540,10 +5468,9 @@ fn inspect_worktree_removal(
 fn worktree_removal_blockers(
     repo: &Repository,
     state: &WorktreeState,
-    tip: Oid,
+    branch: &Branch<'_>,
     branch_name: &str,
     force: u8,
-    base: &Reference<'_>,
 ) -> Result<Vec<ConsequenceBlocker>, Error> {
     let mut blockers = Vec::new();
 
@@ -5569,13 +5496,12 @@ fn worktree_removal_blockers(
                 .push(ConsequenceBlocker::BranchCheckedOutElsewhere { worktree_path: record.path });
         }
     }
-    let base_tip = base.peel_to_commit().map_err(|err| git_err(BRANCH_OPERATION, err))?.id();
-    let merged = base_tip == tip
-        || repo.graph_descendant_of(base_tip, tip).map_err(|err| git_err(BRANCH_OPERATION, err))?;
+    let (merged, checked_ref) =
+        crate::checkout::branch_merge_status(repo, branch, BRANCH_OPERATION)?;
     if !merged {
         blockers.push(ConsequenceBlocker::BranchUnmerged {
             branch_name: branch_name.to_string(),
-            checked_ref: base.name().map_err(|err| git_err(BRANCH_OPERATION, err))?.to_string(),
+            checked_ref,
         });
     }
 

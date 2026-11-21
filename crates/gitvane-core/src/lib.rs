@@ -44,6 +44,7 @@ pub mod remote_reopen;
 pub mod remote_repository_events;
 pub mod remote_routing;
 pub mod remote_workers;
+pub mod remote_worktrees;
 pub mod repository_provider_links;
 pub mod repository_pull_requests;
 pub mod resource_staging;

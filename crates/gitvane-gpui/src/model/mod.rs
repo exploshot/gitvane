@@ -157,9 +157,12 @@ pub use context_menu::{
 };
 pub use coupling::{Notice, coupling_notices};
 pub use dependency_insights::{
-    DependencyAction, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
-    DependencyFindingView, DependencyInsightsModel, DependencyLoad, DependencyRowView,
-    DependencyStatus,
+    DEPENDENCY_FILTERS, DependencyAction, DependencyCompareBody, DependencyCompareLoad,
+    DependencyCompareOutcome, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
+    DependencyFilter, DependencyFilterView, DependencyFindingView, DependencyInsightsModel,
+    DependencyInventoryBody, DependencyInventoryLoad, DependencyInventoryRowView,
+    DependencyInventoryView, DependencyLoad, DependencyOriginView, DependencyRowView,
+    DependencySelection, DependencyStatus, ecosystem_label,
 };
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{

@@ -1,0 +1,64 @@
+pub const DEPENDENCIES_OPEN: &str = "Dependencies";
+pub const JOB_LOADING_DEPENDENCY_INVENTORY: &str = "Loading dependency inventory";
+pub const JOB_COMPARING_DEPENDENCIES: &str = "Comparing dependency lockfiles";
+pub const JOB_LOADING_DEPENDENCY_ORIGIN: &str = "Finding where the dependency entered";
+pub const DEPENDENCY_INVENTORY_FAILED: &str = "Dependency inventory could not be loaded";
+pub const DEPENDENCY_COMPARE_FAILED: &str = "Lockfile comparison failed";
+pub const DEPENDENCY_ORIGIN_FAILED: &str = "Dependency origin could not be found";
+pub const DEPENDENCY_REVISION_HEAD: &str = "HEAD";
+pub const DEPENDENCY_SEARCH_PLACEHOLDER: &str = "Search dependencies";
+pub const DEPENDENCY_ALL_ECOSYSTEMS: &str = "All";
+pub const DEPENDENCY_FILTER_DIRECT: &str = "Direct";
+pub const DEPENDENCY_FILTER_TRANSITIVE: &str = "Transitive";
+pub const DEPENDENCY_FILTER_OUTDATED: &str = "Outdated";
+pub const DEPENDENCY_FILTER_VULNERABLE: &str = "Vulnerable";
+pub const DEPENDENCY_ECOSYSTEM_NPM: &str = "npm";
+pub const DEPENDENCY_ECOSYSTEM_CRATES: &str = "crates.io";
+pub const DEPENDENCY_COMPARE_TOGGLE: &str = "Compare";
+pub const DEPENDENCY_COMPARE_BASE_PLACEHOLDER: &str = "Base ref";
+pub const DEPENDENCY_COMPARE_HEAD_PLACEHOLDER: &str = "Head ref";
+pub const DEPENDENCY_COMPARE_ADDED: &str = "Added";
+pub const DEPENDENCY_COMPARE_REMOVED: &str = "Removed";
+pub const DEPENDENCY_COMPARE_CHANGED: &str = "Version changes";
+pub const DEPENDENCY_COMPARE_ADVISORIES: &str = "Advisories";
+pub const DEPENDENCY_COMPARE_NO_CHANGES: &str = "No lockfile changes between these refs";
+pub const DEPENDENCY_VIA: &str = "via";
+pub const DEPENDENCY_VIA_MORE: &str = "more";
+pub const DEPENDENCY_INVENTORY_HEADING: &str = "Dependency inventory";
+pub const DEPENDENCY_INVENTORY_TRUNCATED: &str = "Inventory truncated at the dependency limit";
+pub const DEPENDENCY_INVENTORY_EMPTY: &str = "No dependencies match";
+pub const DEPENDENCY_INVENTORY_EMPTY_DETAIL: &str =
+    "Clear the search or pick another filter or ecosystem.";
+pub const DEPENDENCY_INVENTORY_NONE: &str = "No dependency manifests at this revision";
+pub const DEPENDENCY_INVENTORY_NONE_DETAIL: &str =
+    "Supported ecosystems are npm and crates.io lockfiles.";
+pub const DEPENDENCY_UNAVAILABLE_REPOSITORY: &str =
+    "Dependencies are unavailable for this repository.";
+pub const DEPENDENCY_UNAVAILABLE_REVISION: &str = "This revision does not exist in the repository.";
+pub const DEPENDENCY_UNAVAILABLE_DETAIL: &str = "Check the repository path and the ref names.";
+pub const DEPENDENCY_ORIGIN_TITLE: &str = "Introduced in";
+pub const DEPENDENCY_ORIGIN_TRUNCATED: &str = "Older than the searched history window";
+pub const DEPENDENCY_ORIGIN_ABSENT: &str = "No origin commit found";
+pub const DEPENDENCY_ORIGIN_UNAVAILABLE: &str = "Origin unavailable";
+pub const DEPENDENCY_LOADING: &str = "Loading dependencies";
+pub const DEPENDENCY_VERSION_ARROW: &str = " \u{2192} ";
+
+pub fn dependency_via(parent: &str, more: usize) -> String {
+    if more == 0 {
+        format!("{DEPENDENCY_VIA} {parent}")
+    } else {
+        format!("{DEPENDENCY_VIA} {parent} +{more} {DEPENDENCY_VIA_MORE}")
+    }
+}
+
+pub fn dependency_version_change(name: &str, from: &str, to: &str) -> String {
+    format!("{name}: {from}{DEPENDENCY_VERSION_ARROW}{to}")
+}
+
+pub fn dependency_origin_found(oid: &str, summary: &str, truncated: bool) -> String {
+    if truncated {
+        format!("{DEPENDENCY_ORIGIN_TRUNCATED}: {oid} {summary}")
+    } else {
+        format!("{oid} {summary}")
+    }
+}

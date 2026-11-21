@@ -2,18 +2,20 @@ use std::rc::Rc;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Deferred, Div, IntoElement, Pixels, Point, Stateful,
-    WeakEntity, Window,
+    App, AsyncApp, ClickEvent, Context, Deferred, Div, Entity, EventEmitter, Global, IntoElement,
+    Pixels, Point, Stateful, Window,
 };
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 
 use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
 use crate::copy;
+use crate::jobs::{BackgroundJobs, JobOutcome, settle};
+use crate::messages::MessageCentre;
 use crate::model::{DependencyAction, DependencyInsightsModel, TokenPointer};
 use crate::molecules::{dependency_hovercard, hovercard_host};
 use crate::organisms::dependency_detail_pane;
-use crate::runtime::DependencyDetailRequest;
+use crate::runtime::{CorpusRefreshEvent, DependencyDetailRequest, RuntimeFuture};
 use crate::theme;
 
 use super::{DiffSlot, RepositoryEvent, RepositoryView};
@@ -104,7 +106,11 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn report_dependency_failure(&mut self, reasons: Option<Vec<String>>, cx: &mut Context<Self>) {
+    pub(super) fn report_dependency_failure(
+        &mut self,
+        reasons: Option<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(reasons) = reasons else {
             return;
         };
@@ -112,7 +118,10 @@ impl RepositoryView {
         self.messages.update(cx, |messages, cx| messages.push(copy::DEPENDENCY_FAILED, detail, cx));
     }
 
-    fn dependency_handler(&self, cx: &mut Context<Self>) -> ActionHandler<DependencyAction> {
+    pub(super) fn dependency_handler(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> ActionHandler<DependencyAction> {
         let entity = cx.entity();
         Rc::new(move |action: DependencyAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.dependency_action(action, cx))
@@ -182,6 +191,13 @@ impl RepositoryView {
     }
 
     fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
+        let shared =
+            matches!(action, DependencyAction::SyncCorpus | DependencyAction::OpenSettings);
+        if self.dependency_tab_active() && !shared {
+            self.dependency_tab_action(action, cx);
+            cx.notify();
+            return;
+        }
         match action {
             DependencyAction::CloseDetail => {
                 self.dependencies_mut(self.shown_slot()).dismiss_detail()
@@ -196,6 +212,11 @@ impl RepositoryView {
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
             DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),
             DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
+            DependencyAction::PickEcosystem(_)
+            | DependencyAction::PickFilter(_)
+            | DependencyAction::ToggleCompare
+            | DependencyAction::SelectRow(_)
+            | DependencyAction::OpenOrigin => {}
         }
         cx.notify();
     }
@@ -250,45 +271,51 @@ impl RepositoryView {
     }
 
     fn start_dependency_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.dependency_refresh.is_some() {
+        if self.dependency_refresh_subscribed {
             return;
         }
-        let (stop, stopped) = tokio::sync::watch::channel(false);
-        let (publish, mut results) = tokio::sync::mpsc::unbounded_channel();
-        let running = self
-            .runtime
-            .dependency_corpus_refresh(stopped, move |result| drop(publish.send(result)));
-        self.dependency_refresh = Some(stop);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            while let Some(result) = results.recv().await {
-                let Some(view) = this.upgrade() else {
-                    return;
-                };
-                view.update(cx, |view, cx| view.apply_corpus_refresh(result, cx));
-            }
+        self.dependency_refresh_subscribed = true;
+        let beacon = self.corpus_beacon(cx);
+        cx.subscribe(&beacon, |view, _, _: &CorpusSynced, cx| {
+            view.reload_after_corpus_sync(cx);
+            cx.notify();
         })
         .detach();
-        self.spawn_tracked(
-            copy::JOB_REFRESHING_ADVISORY_CORPUS,
-            running,
-            cx,
-            move |view, outcome, cx| {
-                if let Err(error) = outcome {
-                    view.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
-                }
-            },
-        );
     }
 
-    fn apply_corpus_refresh(
-        &mut self,
-        result: Result<Option<AdvisoryCorpusSyncOutcome>>,
-        cx: &mut Context<Self>,
-    ) {
-        match result {
-            Ok(Some(synced)) => self.apply_corpus_sync(Ok(synced), cx),
-            Ok(None) => {}
-            Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
+    fn corpus_beacon(&self, cx: &mut Context<Self>) -> Entity<CorpusBeacon> {
+        if cx.has_global::<CorpusScheduler>() {
+            return cx.global::<CorpusScheduler>().beacon.clone();
+        }
+        let beacon = cx.new(|_| CorpusBeacon);
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let (events, received) = tokio::sync::mpsc::unbounded_channel();
+        let running = self.runtime.dependency_corpus_refresh(stopped, events);
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        let emitter = beacon.clone();
+        App::spawn(cx, async move |cx: &mut AsyncApp| {
+            relay_corpus_events(received, running, jobs, messages, emitter, cx).await;
+        })
+        .detach();
+        cx.set_global(CorpusScheduler { _stop: stop, beacon: beacon.clone() });
+        beacon
+    }
+
+    fn reload_after_corpus_sync(&mut self, cx: &mut Context<Self>) {
+        let slot = self.shown_slot();
+        let selected = self
+            .dependency_path()
+            .filter(|path| self.dependencies_in(slot).tracked(path))
+            .map(str::to_owned);
+        let scan = selected.as_deref().is_some_and(|path| self.dependencies_in(slot).scanned(path));
+        self.dependencies_mut(slot).retain_slot(selected.as_deref());
+        if selected.is_some() {
+            self.load_dependency_detail(scan, cx);
+        }
+        self.load_dependencies(slot, cx);
+        if self.dependency_tab_active() {
+            self.load_dependency_inventory(cx);
         }
     }
 
@@ -318,22 +345,88 @@ impl RepositoryView {
                     };
                     self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
                 }
-                let slot = self.shown_slot();
-                let selected = self
-                    .dependency_path()
-                    .filter(|path| self.dependencies_in(slot).tracked(path))
-                    .map(str::to_owned);
-                let scan = selected
-                    .as_deref()
-                    .is_some_and(|path| self.dependencies_in(slot).scanned(path));
-                self.dependencies_mut(slot).retain_slot(selected.as_deref());
-                if selected.is_some() {
-                    self.load_dependency_detail(scan, cx);
-                }
-                self.load_dependencies(slot, cx);
+                self.reload_after_corpus_sync(cx);
             }
             Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),
         }
         cx.notify();
+    }
+}
+
+struct CorpusBeacon;
+
+struct CorpusSynced;
+
+impl EventEmitter<CorpusSynced> for CorpusBeacon {}
+
+struct CorpusScheduler {
+    _stop: tokio::sync::watch::Sender<bool>,
+    beacon: Entity<CorpusBeacon>,
+}
+
+impl Global for CorpusScheduler {}
+
+async fn relay_corpus_events(
+    mut received: tokio::sync::mpsc::UnboundedReceiver<CorpusRefreshEvent>,
+    running: RuntimeFuture<()>,
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
+    beacon: Entity<CorpusBeacon>,
+    cx: &mut AsyncApp,
+) {
+    let mut job = None;
+    let mut failing = false;
+    while let Some(event) = received.recv().await {
+        match event {
+            CorpusRefreshEvent::Syncing => {
+                job =
+                    Some(jobs.update(cx, |jobs, cx| {
+                        jobs.start(copy::JOB_REFRESHING_ADVISORY_CORPUS, cx)
+                    }));
+            }
+            CorpusRefreshEvent::Settled(result) => {
+                let errors = corpus_errors(&result);
+                if let Some(id) = job.take() {
+                    let outcome =
+                        if errors.is_empty() { JobOutcome::Finished } else { JobOutcome::Failed };
+                    settle(&jobs, &messages, id, outcome, cx);
+                }
+                if !errors.is_empty() && !failing {
+                    for error in &errors {
+                        messages.update(cx, |messages, cx| {
+                            messages.push_error_with_action(
+                                copy::DEPENDENCY_SYNC_FAILED,
+                                error,
+                                None,
+                                cx,
+                            );
+                        });
+                    }
+                }
+                failing = !errors.is_empty();
+                if matches!(result, Ok(Some(_))) {
+                    beacon.update(cx, |_, cx| cx.emit(CorpusSynced));
+                }
+            }
+        }
+    }
+    if let Err(error) = running.await {
+        messages.update(cx, |messages, cx| {
+            messages.push_error_with_action(copy::DEPENDENCY_SYNC_FAILED, &error, None, cx);
+        });
+    }
+}
+
+fn corpus_errors(result: &Result<Option<AdvisoryCorpusSyncOutcome>>) -> Vec<Error> {
+    match result {
+        Ok(Some(synced)) => synced
+            .failures
+            .iter()
+            .map(|failure| Error::Ipc {
+                detail: copy::dependency_sync_failure(failure.ecosystem.name(), &failure.message),
+            })
+            .collect(),
+        Ok(None) => Vec::new(),
+        Err(error) => vec![error.clone()],
     }
 }

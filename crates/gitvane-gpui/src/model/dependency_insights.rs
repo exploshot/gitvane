@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, is_dependency_source,
@@ -8,7 +9,9 @@ use shared_types::{
     AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
-    DependencyInsightFailureReason, DependencyInsightStatus, ReleaseAvailability, ReleaseState,
+    DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryDiff,
+    DependencyInventoryOutcome, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
+    DependencyRelation, DependencyUnavailable, Ecosystem, ReleaseAvailability, ReleaseState,
 };
 
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
@@ -37,6 +40,53 @@ pub enum DependencyAction {
     Scan,
     SyncCorpus,
     OpenSettings,
+    PickEcosystem(Option<Ecosystem>),
+    PickFilter(DependencyFilter),
+    ToggleCompare,
+    SelectRow(usize),
+    OpenOrigin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyFilter {
+    Direct,
+    Transitive,
+    Outdated,
+    Vulnerable,
+}
+
+pub const DEPENDENCY_FILTERS: [DependencyFilter; 4] = [
+    DependencyFilter::Direct,
+    DependencyFilter::Transitive,
+    DependencyFilter::Outdated,
+    DependencyFilter::Vulnerable,
+];
+
+impl DependencyFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Direct => copy::DEPENDENCY_FILTER_DIRECT,
+            Self::Transitive => copy::DEPENDENCY_FILTER_TRANSITIVE,
+            Self::Outdated => copy::DEPENDENCY_FILTER_OUTDATED,
+            Self::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Transitive => "transitive",
+            Self::Outdated => "outdated",
+            Self::Vulnerable => "vulnerable",
+        }
+    }
+}
+
+pub fn ecosystem_label(ecosystem: Ecosystem) -> &'static str {
+    match ecosystem {
+        Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
+        Ecosystem::CratesIo => copy::DEPENDENCY_ECOSYSTEM_CRATES,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,8 +110,15 @@ pub struct DependencyDetailRowView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyOriginView {
+    pub line: String,
+    pub openable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyDetailView {
     pub name: String,
+    pub origin: Option<DependencyOriginView>,
     pub status: DependencyStatus,
     pub summary: String,
     pub online: bool,
@@ -100,11 +157,13 @@ pub struct DependencyInsightsModel {
     generation: u64,
     summary: Option<DependencyDiffSummary>,
     loading: bool,
-    failure_reported: bool,
+    summary_failure_reported: bool,
+    detail_failure_reported: bool,
     detail_generation: u64,
     detail_for: Option<(String, String)>,
     slots: HashMap<String, DetailSlot>,
     tokens: DependencyTokens,
+    inventory: InventoryState,
 }
 
 pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyStatus {
@@ -326,6 +385,7 @@ fn detail_view(detail: &DependencyDetail, name: &str) -> DependencyDetailView {
     let (status, summary) = file_state(&file);
     DependencyDetailView {
         name: name.to_owned(),
+        origin: None,
         status,
         summary,
         online: detail.online,
@@ -367,7 +427,7 @@ impl DependencyInsightsModel {
         self.scope = Some((head.to_owned(), parents.first().cloned()));
         self.summary = None;
         self.loading = false;
-        self.failure_reported = false;
+        self.summary_failure_reported = false;
         self.reset_detail();
     }
 
@@ -376,12 +436,13 @@ impl DependencyInsightsModel {
         self.scope = None;
         self.summary = None;
         self.loading = false;
-        self.failure_reported = false;
+        self.summary_failure_reported = false;
         self.reset_detail();
     }
 
     fn reset_detail(&mut self) {
         self.detail_generation += 1;
+        self.detail_failure_reported = false;
         self.detail_for = None;
         self.slots.clear();
         self.tokens = DependencyTokens::default();
@@ -423,7 +484,7 @@ impl DependencyInsightsModel {
 
     pub fn begin_detail(&mut self, path: &str) -> Option<DependencyDetailLoad> {
         let (head, base) = self.scope.clone()?;
-        self.failure_reported = false;
+        self.detail_failure_reported = false;
         self.detail_generation += 1;
         let generation = self.detail_generation;
         self.slots
@@ -491,17 +552,13 @@ impl DependencyInsightsModel {
         } else if let Some(slot) = self.slots.get_mut(path) {
             slot.pending = false;
         }
-        self.claim_failure()
-    }
-
-    fn claim_failure(&mut self) -> bool {
-        !std::mem::replace(&mut self.failure_reported, true)
+        !std::mem::replace(&mut self.detail_failure_reported, true)
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
         self.summary = None;
         self.loading = false;
-        self.failure_reported = false;
+        self.summary_failure_reported = false;
         let (head, base) = self.scope.clone()?;
         self.generation += 1;
         let mut paths: Vec<String> =
@@ -530,7 +587,7 @@ impl DependencyInsightsModel {
         }
         self.summary = None;
         self.loading = false;
-        self.claim_failure()
+        !std::mem::replace(&mut self.summary_failure_reported, true)
     }
 
     pub fn is_loading(&self) -> bool {
@@ -538,9 +595,9 @@ impl DependencyInsightsModel {
     }
 
     pub fn take_failure_report(&mut self) -> Option<Vec<String>> {
-        let lines =
-            failure_lines(&self.summary.as_ref()?.insights).filter(|_| !self.failure_reported)?;
-        self.failure_reported = true;
+        let lines = failure_lines(&self.summary.as_ref()?.insights)
+            .filter(|_| !self.summary_failure_reported)?;
+        self.summary_failure_reported = true;
         Some(lines)
     }
 
@@ -552,5 +609,609 @@ impl DependencyInsightsModel {
         let (_, name) = self.detail_for.as_ref().filter(|(path, _)| path == selected)?;
         let detail = self.slots.get(selected)?.detail.as_ref()?;
         Some(detail_view(detail, name))
+    }
+}
+
+#[derive(Debug)]
+struct NodeFacts {
+    outdated: bool,
+    vulnerable: bool,
+    status: DependencyStatus,
+    search: String,
+}
+
+#[derive(Debug)]
+struct InventoryData {
+    nodes: Vec<DependencyNode>,
+    facts: Vec<NodeFacts>,
+    truncated: bool,
+}
+
+#[derive(Debug, Default)]
+enum InventoryLoad {
+    #[default]
+    Idle,
+    Loading,
+    Ready(InventoryData),
+    Unavailable(DependencyUnavailable),
+}
+
+#[derive(Debug, Default)]
+enum CompareLoad {
+    #[default]
+    Idle,
+    Loading,
+    Ready(DependencyInventoryDiff),
+    Unavailable(DependencyUnavailable),
+}
+
+#[derive(Debug, Default)]
+enum OriginLoad {
+    #[default]
+    Idle,
+    Loading,
+    Found(DependencyOrigin),
+    Absent,
+    Unavailable,
+}
+
+#[derive(Debug)]
+struct TabDetail {
+    key: usize,
+    name: String,
+    generation: u64,
+    scanned: bool,
+    detail: Option<DependencyDetail>,
+}
+
+#[derive(Debug, Default)]
+struct InventoryState {
+    generation: u64,
+    compare_generation: u64,
+    detail_generation: u64,
+    origin_generation: u64,
+    load: InventoryLoad,
+    compare_load: CompareLoad,
+    origin: OriginLoad,
+    ecosystem: Option<Ecosystem>,
+    filter: Option<DependencyFilter>,
+    query: String,
+    compare: bool,
+    base: String,
+    head: String,
+    selected: Option<TabDetail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyInventoryLoad {
+    pub generation: u64,
+    pub head: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyCompareLoad {
+    pub generation: u64,
+    pub base: String,
+    pub head: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencySelection {
+    pub generation: u64,
+    pub origin_generation: u64,
+    pub name: String,
+    pub manifest: String,
+    pub identity: DependencyIdentity,
+    pub head: String,
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DependencyCompareOutcome {
+    Ready(DependencyInventoryDiff),
+    Unavailable(DependencyUnavailable),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyInventoryRowView {
+    pub key: usize,
+    pub name: String,
+    pub version: String,
+    pub ecosystem: &'static str,
+    pub via: Option<String>,
+    pub status: DependencyStatus,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DependencyInventoryBody {
+    Loading,
+    Unavailable(&'static str),
+    NoManifests,
+    NoMatches,
+    Rows { rows: Vec<DependencyInventoryRowView>, total: usize, first: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DependencyCompareBody {
+    Loading,
+    Unavailable(&'static str),
+    Ready { lines: Vec<String>, changes: Vec<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DependencyFilterView {
+    pub filter: DependencyFilter,
+    pub count: usize,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyInventoryView {
+    pub body: DependencyInventoryBody,
+    pub ecosystems: Vec<(Ecosystem, bool)>,
+    pub all_ecosystems: bool,
+    pub filters: Vec<DependencyFilterView>,
+    pub compare: Option<DependencyCompareBody>,
+    pub truncated: bool,
+}
+
+fn node_facts(node: &DependencyNode, direct: &[DependencyInsight]) -> NodeFacts {
+    let insight = match node.relation {
+        DependencyRelation::Direct => {
+            direct.iter().find(|insight| insight.identity == node.identity)
+        }
+        DependencyRelation::Transitive { .. } => None,
+    };
+    let status = match insight {
+        Some(insight) => insight.status,
+        None => DependencyInsightStatus::Unknown,
+    };
+    NodeFacts {
+        outdated: insight.is_some_and(|insight| {
+            insight.releases.state == ReleaseState::Known
+                && insight
+                    .releases
+                    .latest_stable_overall
+                    .as_deref()
+                    .is_some_and(|latest| latest != node.resolved_version)
+        }),
+        vulnerable: status == DependencyInsightStatus::Vulnerable,
+        status: status_copy(Some(status)),
+        search: node.identity.name.to_lowercase(),
+    }
+}
+
+fn matches_filter(filter: DependencyFilter, node: &DependencyNode, facts: &NodeFacts) -> bool {
+    match filter {
+        DependencyFilter::Direct => matches!(node.relation, DependencyRelation::Direct),
+        DependencyFilter::Transitive => {
+            matches!(node.relation, DependencyRelation::Transitive { .. })
+        }
+        DependencyFilter::Outdated => facts.outdated,
+        DependencyFilter::Vulnerable => facts.vulnerable,
+    }
+}
+
+fn row_view(
+    key: usize,
+    node: &DependencyNode,
+    facts: &NodeFacts,
+    selected: bool,
+) -> DependencyInventoryRowView {
+    let via = match &node.relation {
+        DependencyRelation::Transitive { parents, .. } => parents
+            .first()
+            .map(|parent| copy::dependency_via(&parent.name, parents.len().saturating_sub(1))),
+        DependencyRelation::Direct => None,
+    };
+    DependencyInventoryRowView {
+        key,
+        name: node.identity.name.clone(),
+        version: node.resolved_version.clone(),
+        ecosystem: ecosystem_label(node.identity.ecosystem),
+        via,
+        status: facts.status,
+        selected,
+    }
+}
+
+fn unavailable_line(reason: DependencyUnavailable) -> &'static str {
+    match reason {
+        DependencyUnavailable::Repository => copy::DEPENDENCY_UNAVAILABLE_REPOSITORY,
+        DependencyUnavailable::Revision => copy::DEPENDENCY_UNAVAILABLE_REVISION,
+    }
+}
+
+impl DependencyInsightsModel {
+    pub fn head_ref(&self) -> &str {
+        let head = self.inventory.head.trim();
+        if head.is_empty() { copy::DEPENDENCY_REVISION_HEAD } else { head }
+    }
+
+    fn compare_base(&self) -> Option<&str> {
+        let base = self.inventory.base.trim();
+        (self.inventory.compare && !base.is_empty()).then_some(base)
+    }
+
+    pub fn query(&self) -> &str {
+        &self.inventory.query
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.inventory.query = query;
+    }
+
+    pub fn base_draft(&self) -> &str {
+        &self.inventory.base
+    }
+
+    pub fn set_base_draft(&mut self, draft: String) {
+        self.inventory.base = draft;
+    }
+
+    pub fn head_draft(&self) -> &str {
+        &self.inventory.head
+    }
+
+    pub fn set_head_draft(&mut self, draft: String) {
+        self.inventory.head = draft;
+    }
+
+    pub fn comparing_refs(&self) -> bool {
+        self.inventory.compare
+    }
+
+    pub fn toggle_compare(&mut self) {
+        self.inventory.compare = !self.inventory.compare;
+        self.inventory.compare_generation += 1;
+        self.inventory.compare_load = CompareLoad::Idle;
+    }
+
+    pub fn pick_ecosystem(&mut self, ecosystem: Option<Ecosystem>) {
+        self.inventory.ecosystem = ecosystem;
+    }
+
+    pub fn pick_filter(&mut self, filter: DependencyFilter) {
+        self.inventory.filter = (self.inventory.filter != Some(filter)).then_some(filter);
+    }
+
+    pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
+        let head = self.head_ref().to_owned();
+        let state = &mut self.inventory;
+        state.generation += 1;
+        state.load = InventoryLoad::Loading;
+        state.detail_generation += 1;
+        state.origin_generation += 1;
+        state.selected = None;
+        state.origin = OriginLoad::Idle;
+        DependencyInventoryLoad { generation: state.generation, head }
+    }
+
+    pub fn apply_inventory(
+        &mut self,
+        generation: u64,
+        outcome: DependencyInventoryOutcome,
+    ) -> bool {
+        if generation != self.inventory.generation {
+            return false;
+        }
+        self.inventory.load = match outcome {
+            DependencyInventoryOutcome::Ready(read) => {
+                let truncated = read.inventory.truncated || read.incomplete;
+                let facts = read
+                    .inventory
+                    .nodes
+                    .iter()
+                    .map(|node| node_facts(node, &read.direct))
+                    .collect();
+                InventoryLoad::Ready(InventoryData {
+                    nodes: read.inventory.nodes,
+                    facts,
+                    truncated,
+                })
+            }
+            DependencyInventoryOutcome::Unavailable { reason } => {
+                InventoryLoad::Unavailable(reason)
+            }
+        };
+        true
+    }
+
+    pub fn fail_inventory(&mut self, generation: u64) -> bool {
+        if generation != self.inventory.generation {
+            return false;
+        }
+        self.inventory.load = InventoryLoad::Idle;
+        true
+    }
+
+    pub fn begin_compare(&mut self) -> Option<DependencyCompareLoad> {
+        self.inventory.compare_generation += 1;
+        self.inventory.compare_load = CompareLoad::Idle;
+        let base = self.compare_base()?.to_owned();
+        let head = self.head_ref().to_owned();
+        self.inventory.compare_load = CompareLoad::Loading;
+        Some(DependencyCompareLoad { generation: self.inventory.compare_generation, base, head })
+    }
+
+    pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) -> bool {
+        if generation != self.inventory.compare_generation {
+            return false;
+        }
+        self.inventory.compare_load = match outcome {
+            DependencyCompareOutcome::Ready(diff) => CompareLoad::Ready(diff),
+            DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
+        };
+        true
+    }
+
+    pub fn fail_compare(&mut self, generation: u64) -> bool {
+        if generation != self.inventory.compare_generation {
+            return false;
+        }
+        self.inventory.compare_load = CompareLoad::Idle;
+        true
+    }
+
+    pub fn select_row(&mut self, key: usize) -> Option<DependencySelection> {
+        let InventoryLoad::Ready(data) = &self.inventory.load else {
+            return None;
+        };
+        let node = data.nodes.get(key)?;
+        let (name, manifest, identity) =
+            (node.identity.name.clone(), node.manifest.clone(), node.identity.clone());
+        let head = self.head_ref().to_owned();
+        let base = self.compare_base().map(str::to_owned);
+        let state = &mut self.inventory;
+        state.detail_generation += 1;
+        state.origin_generation += 1;
+        state.origin = OriginLoad::Loading;
+        state.selected = Some(TabDetail {
+            key,
+            name: name.clone(),
+            generation: state.detail_generation,
+            scanned: false,
+            detail: None,
+        });
+        Some(DependencySelection {
+            generation: state.detail_generation,
+            origin_generation: state.origin_generation,
+            name,
+            manifest,
+            identity,
+            head,
+            base,
+        })
+    }
+
+    pub fn reload_selection(&mut self, scan: bool) -> Option<DependencySelection> {
+        let key = self.inventory.selected.as_ref()?.key;
+        let selection = self.select_row(key)?;
+        if let Some(selected) = self.inventory.selected.as_mut() {
+            selected.scanned = scan;
+        }
+        Some(selection)
+    }
+
+    pub fn dismiss_selection(&mut self) {
+        self.inventory.detail_generation += 1;
+        self.inventory.origin_generation += 1;
+        self.inventory.selected = None;
+        self.inventory.origin = OriginLoad::Idle;
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.inventory.selected.is_some()
+    }
+
+    pub fn selection_scanned(&self) -> bool {
+        self.inventory.selected.as_ref().is_some_and(|selected| selected.scanned)
+    }
+
+    pub fn apply_selection_detail(
+        &mut self,
+        generation: u64,
+        scan: bool,
+        detail: DependencyDetail,
+    ) -> Option<Vec<String>> {
+        let selected = self.inventory.selected.as_mut().filter(|s| s.generation == generation)?;
+        let report = scan.then(|| failure_lines(&detail.insights)).flatten();
+        selected.scanned = scan;
+        selected.detail = Some(detail);
+        report
+    }
+
+    pub fn fail_selection_detail(&mut self, generation: u64) -> bool {
+        let matches = self.inventory.selected.as_ref().is_some_and(|s| s.generation == generation);
+        if matches {
+            self.inventory.selected = None;
+        }
+        matches
+    }
+
+    pub fn apply_origin(&mut self, generation: u64, outcome: DependencyOriginOutcome) -> bool {
+        if generation != self.inventory.origin_generation {
+            return false;
+        }
+        self.inventory.origin = match outcome {
+            DependencyOriginOutcome::Found(origin) => OriginLoad::Found(origin),
+            DependencyOriginOutcome::Absent => OriginLoad::Absent,
+            DependencyOriginOutcome::Unavailable { .. } => OriginLoad::Unavailable,
+        };
+        true
+    }
+
+    pub fn fail_origin(&mut self, generation: u64) -> bool {
+        if generation != self.inventory.origin_generation {
+            return false;
+        }
+        self.inventory.origin = OriginLoad::Unavailable;
+        true
+    }
+
+    pub fn origin_commit(&self) -> Option<&str> {
+        match &self.inventory.origin {
+            OriginLoad::Found(origin) => Some(&origin.commit_oid),
+            _ => None,
+        }
+    }
+
+    pub fn selection_view(&self) -> Option<DependencyDetailView> {
+        let selected = self.inventory.selected.as_ref()?;
+        let detail = selected.detail.as_ref()?;
+        let mut view = detail_view(detail, &selected.name);
+        view.rows.retain(|row| row.name == selected.name);
+        view.origin = match &self.inventory.origin {
+            OriginLoad::Idle => None,
+            OriginLoad::Loading => Some(DependencyOriginView {
+                line: copy::DEPENDENCY_LOADING.to_owned(),
+                openable: false,
+            }),
+            OriginLoad::Found(origin) => Some(DependencyOriginView {
+                line: copy::dependency_origin_found(
+                    &super::rebase::short_oid(&origin.commit_oid),
+                    &origin.summary,
+                    origin.truncated,
+                ),
+                openable: true,
+            }),
+            OriginLoad::Absent => Some(DependencyOriginView {
+                line: copy::DEPENDENCY_ORIGIN_ABSENT.to_owned(),
+                openable: false,
+            }),
+            OriginLoad::Unavailable => Some(DependencyOriginView {
+                line: copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned(),
+                openable: false,
+            }),
+        };
+        Some(view)
+    }
+
+    fn compare_body(&self) -> Option<DependencyCompareBody> {
+        match &self.inventory.compare_load {
+            CompareLoad::Idle => None,
+            CompareLoad::Loading => Some(DependencyCompareBody::Loading),
+            CompareLoad::Unavailable(reason) => {
+                Some(DependencyCompareBody::Unavailable(unavailable_line(*reason)))
+            }
+            CompareLoad::Ready(diff) => Some(DependencyCompareBody::Ready {
+                lines: comparison_lines(&diff.comparison),
+                changes: diff
+                    .changed
+                    .iter()
+                    .map(|change| {
+                        copy::dependency_version_change(
+                            &change.identity.name,
+                            &change.from,
+                            &change.to,
+                        )
+                    })
+                    .collect(),
+            }),
+        }
+    }
+
+    pub fn inventory_view(
+        &self,
+        window: impl FnOnce(usize) -> Range<usize>,
+    ) -> DependencyInventoryView {
+        let state = &self.inventory;
+        let query = state.query.trim().to_lowercase();
+        let selected = state.selected.as_ref().map(|selected| selected.key);
+        let compare = self.compare_body();
+        let mut view = DependencyInventoryView {
+            body: DependencyInventoryBody::Loading,
+            ecosystems: Vec::new(),
+            all_ecosystems: state.ecosystem.is_none(),
+            filters: Vec::new(),
+            compare,
+            truncated: false,
+        };
+        let mut counts = [0; DEPENDENCY_FILTERS.len()];
+        match &state.load {
+            InventoryLoad::Idle => view.body = DependencyInventoryBody::NoManifests,
+            InventoryLoad::Loading => {}
+            InventoryLoad::Unavailable(reason) => {
+                view.body = DependencyInventoryBody::Unavailable(unavailable_line(*reason))
+            }
+            InventoryLoad::Ready(data) => {
+                let mut ecosystems: Vec<Ecosystem> = Vec::new();
+                for node in &data.nodes {
+                    if !ecosystems.contains(&node.identity.ecosystem) {
+                        ecosystems.push(node.identity.ecosystem);
+                    }
+                }
+                view.ecosystems = ecosystems
+                    .into_iter()
+                    .map(|ecosystem| (ecosystem, state.ecosystem == Some(ecosystem)))
+                    .collect();
+                let passes: Vec<bool> = data
+                    .nodes
+                    .iter()
+                    .zip(&data.facts)
+                    .map(|(node, facts)| {
+                        state.ecosystem.is_none_or(|ecosystem| node.identity.ecosystem == ecosystem)
+                            && (query.is_empty() || facts.search.contains(&query))
+                    })
+                    .collect();
+                for (slot, filter) in counts.iter_mut().zip(DEPENDENCY_FILTERS) {
+                    *slot = data
+                        .nodes
+                        .iter()
+                        .zip(&data.facts)
+                        .zip(&passes)
+                        .filter(|((node, facts), pass)| {
+                            **pass && matches_filter(filter, node, facts)
+                        })
+                        .count();
+                }
+                let shown: Vec<usize> = data
+                    .nodes
+                    .iter()
+                    .zip(&data.facts)
+                    .zip(&passes)
+                    .enumerate()
+                    .filter(|(_, ((node, facts), pass))| {
+                        **pass
+                            && state.filter.is_none_or(|filter| matches_filter(filter, node, facts))
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                view.truncated = data.truncated;
+                view.body = if data.nodes.is_empty() {
+                    DependencyInventoryBody::NoManifests
+                } else if shown.is_empty() {
+                    DependencyInventoryBody::NoMatches
+                } else {
+                    let range = window(shown.len());
+                    let first = range.start;
+                    let rows = shown
+                        .iter()
+                        .skip(range.start)
+                        .take(range.len())
+                        .filter_map(|&index| {
+                            Some(row_view(
+                                index,
+                                data.nodes.get(index)?,
+                                data.facts.get(index)?,
+                                selected == Some(index),
+                            ))
+                        })
+                        .collect();
+                    DependencyInventoryBody::Rows { rows, total: shown.len(), first }
+                };
+            }
+        }
+        view.filters = DEPENDENCY_FILTERS
+            .into_iter()
+            .zip(counts)
+            .map(|(filter, count)| DependencyFilterView {
+                filter,
+                count,
+                selected: state.filter == Some(filter),
+            })
+            .collect();
+        view
     }
 }

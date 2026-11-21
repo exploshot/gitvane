@@ -3,15 +3,15 @@ use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click,
-    badge, button, icon_button, muted_text, section_title,
+    badge, button, icon_button, muted_text, pressable, section_title,
 };
 use crate::copy;
 use crate::element_ids::{
-    DEPENDENCY_DETAIL_CLOSE_ID, DEPENDENCY_DETAIL_SELECTOR, DEPENDENCY_ONLINE_PILL_ID,
-    DEPENDENCY_REFRESH_ID, DEPENDENCY_SCAN_ID, DEPENDENCY_SETTINGS_ID, DEPENDENCY_SURFACE_PANE,
-    DEPENDENCY_SYNC_ID,
+    DEPENDENCIES_ORIGIN_ID, DEPENDENCY_DETAIL_CLOSE_ID, DEPENDENCY_DETAIL_SELECTOR,
+    DEPENDENCY_ONLINE_PILL_ID, DEPENDENCY_REFRESH_ID, DEPENDENCY_SCAN_ID, DEPENDENCY_SETTINGS_ID,
+    DEPENDENCY_SURFACE_PANE, DEPENDENCY_SYNC_ID,
 };
-use crate::model::{DependencyAction, DependencyDetailView};
+use crate::model::{DependencyAction, DependencyDetailView, DependencyOriginView};
 use crate::molecules::{dependency_entry, dependency_status_icon};
 use crate::theme;
 
@@ -21,6 +21,22 @@ fn lines(title: &'static str, entries: &[String]) -> Div {
         .flex_col()
         .child(section_title(title))
         .children(entries.iter().map(|entry| muted_text(SharedString::from(entry.clone()))))
+}
+
+fn origin_row(origin: &DependencyOriginView, on_action: &ActionHandler<DependencyAction>) -> Div {
+    let line = SharedString::from(origin.line.clone());
+    let body = if origin.openable {
+        pressable(
+            div().text_sm().text_color(rgb(theme::palette().accent)).child(line),
+            DEPENDENCIES_ORIGIN_ID,
+            true,
+            action_click(on_action, DependencyAction::OpenOrigin),
+        )
+        .into_any_element()
+    } else {
+        muted_text(line).into_any_element()
+    };
+    div().flex().flex_col().child(section_title(copy::DEPENDENCY_ORIGIN_TITLE)).child(body)
 }
 
 fn online_pill(online: bool) -> impl IntoElement {
@@ -110,6 +126,7 @@ pub fn dependency_detail_pane(
         .child(heading)
         .child(muted_text(SharedString::from(view.summary.clone())))
         .child(actions)
+        .children(view.origin.as_ref().map(|origin| origin_row(origin, on_action)))
         .children(view.rows.iter().map(dependency_entry))
         .child(lines(copy::DEPENDENCY_COMPARE_TITLE, &view.comparison))
         .child(lines(copy::DEPENDENCY_EVIDENCE_TITLE, &view.evidence))

@@ -35,14 +35,15 @@ use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_PATH_ID,
     CODE_SEARCH_TOGGLE_ID, COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID,
     COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
-    COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, FIND_CLOSE_ID, GRAPH_FIND_ID,
-    HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID,
-    INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE,
-    KEY_SPACE, KEY_TAB, KEY_UP, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
+    FIND_CLOSE_ID, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
+    HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
+    ISSUES_BUTTON_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_TAB, KEY_UP,
+    MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR,
+    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID,
+    REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
+    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
+    SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
     SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, WORKING_FILTER_CLEAR_ID, WORKING_FILTER_ID,
     WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
@@ -135,6 +136,7 @@ mod context_menu;
 use context_menu::ContextReturn;
 mod coupling;
 mod dependencies;
+mod dependency_tab;
 mod diff_pane;
 mod history_purge;
 mod host;
@@ -340,9 +342,13 @@ pub struct RepositoryView {
     management: ManagementModel,
     insights: InsightsModel,
     dependencies: [DependencyInsightsModel; 2],
-    dependency_refresh: Option<tokio::sync::watch::Sender<bool>>,
+    dependency_refresh_subscribed: bool,
     insights_from_focus: FocusHandle,
     insights_through_focus: FocusHandle,
+    dependency_search_focus: FocusHandle,
+    dependency_base_focus: FocusHandle,
+    dependency_head_focus: FocusHandle,
+    dependency_scroll: ScrollHandle,
     history_purge: HistoryPurgeModel,
     history_purge_focus: FocusHandle,
     release: ReleaseModel,
@@ -540,9 +546,13 @@ impl RepositoryView {
             management: ManagementModel::default(),
             insights: InsightsModel::default(),
             dependencies: Default::default(),
-            dependency_refresh: None,
+            dependency_refresh_subscribed: false,
             insights_from_focus: cx.focus_handle(),
             insights_through_focus: cx.focus_handle(),
+            dependency_search_focus: cx.focus_handle(),
+            dependency_base_focus: cx.focus_handle(),
+            dependency_head_focus: cx.focus_handle(),
+            dependency_scroll: ScrollHandle::new(),
             history_purge: HistoryPurgeModel::default(),
             history_purge_focus: cx.focus_handle(),
             release: ReleaseModel::default(),
@@ -4457,6 +4467,7 @@ impl RepositoryView {
                 self.insights.open();
                 self.load_insights(cx);
             }
+            RepositorySubview::Dependencies => self.load_dependency_inventory(cx),
         }
         cx.notify();
     }
@@ -4528,6 +4539,12 @@ impl RepositoryView {
                 INSIGHTS_OPEN_ID,
                 copy::INSIGHTS_OPEN,
                 RepositorySubview::Insights,
+                cx,
+            ),
+            self.subview_segment(
+                DEPENDENCIES_OPEN_ID,
+                copy::DEPENDENCIES_OPEN,
+                RepositorySubview::Dependencies,
                 cx,
             ),
         ]
@@ -5253,6 +5270,10 @@ impl RepositoryView {
                 }
                 RepositorySubview::Insights => {
                     Self::fixed_subview_body(self.subview, self.insights_panel(window, cx))
+                        .into_any_element()
+                }
+                RepositorySubview::Dependencies => {
+                    Self::fixed_subview_body(self.subview, self.dependencies_panel(window, cx))
                         .into_any_element()
                 }
             },

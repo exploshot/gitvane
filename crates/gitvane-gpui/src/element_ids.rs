@@ -1547,6 +1547,7 @@ pub fn context_item_id(slug: &str) -> SharedString {
 pub const REPOSITORY_SUBVIEW_ID: &str = "repository-subview";
 pub const REPOSITORY_OVERLAY_ID: &str = "repository-overlay";
 pub const INSIGHTS_OPEN_ID: &str = "insights-open";
+pub const DEPENDENCIES_OPEN_ID: &str = "dependencies-open";
 pub const INSIGHTS_REFRESH_ID: &str = "insights-refresh";
 pub const INSIGHTS_PANEL_SELECTOR: &str = "insights-panel";
 pub const INSIGHTS_NOTICE_SELECTOR: &str = "insights-notice";
@@ -1636,6 +1637,25 @@ const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
 
 pub fn dependency_row_selector(path: &str) -> String {
     format!("{DEPENDENCY_ROW_PREFIX}{path}")
+}
+
+pub const DEPENDENCIES_PANEL_SELECTOR: &str = "dependencies-panel";
+pub const DEPENDENCIES_SEARCH_ID: &str = "dependencies-search";
+pub const DEPENDENCIES_LIST_ID: &str = "dependencies-list";
+pub const DEPENDENCIES_EMPTY_SELECTOR: &str = "dependencies-empty";
+pub const DEPENDENCIES_COMPARE_ID: &str = "dependencies-compare";
+pub const DEPENDENCIES_BASE_ID: &str = "dependencies-compare-base";
+pub const DEPENDENCIES_HEAD_ID: &str = "dependencies-compare-head";
+pub const DEPENDENCIES_ORIGIN_ID: &str = "dependencies-origin";
+const DEPENDENCIES_PILL_PREFIX: &str = "dependencies-pill-";
+const DEPENDENCIES_ROW_PREFIX: &str = "dependencies-row-";
+
+pub fn dependencies_pill_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_PILL_PREFIX}{slug}"))
+}
+
+pub fn dependencies_row_id(key: usize) -> SharedString {
+    SharedString::from(format!("{DEPENDENCIES_ROW_PREFIX}{key}"))
 }
 
 pub const STACK_TOGGLE_ID: &str = "stack-toggle";

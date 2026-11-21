@@ -19,6 +19,7 @@ mod constellation_card;
 mod context_gap;
 mod dashboard_panel;
 mod dependency_hovercard;
+mod dependency_row;
 mod derivation_editor;
 mod directory_row;
 mod ecosystem_editor;
@@ -110,6 +111,7 @@ pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,
 };
 pub use dependency_hovercard::{dependency_entry, dependency_hovercard, dependency_status_icon};
+pub use dependency_row::dependency_inventory_row;
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;

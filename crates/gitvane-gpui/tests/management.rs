@@ -50,6 +50,7 @@ fn worktree(path: &str, locked: bool, prunable: bool, missing: bool) -> Worktree
         locked,
         lock_reason: None,
         prunable,
+        is_current: false,
         unavailable_reason: missing.then_some(WorktreeUnavailableReason::Missing),
     }
 }
@@ -85,25 +86,17 @@ fn worktree_rows_offer_removal_except_locked() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
     assert!(matches!(model.body(&[]), ManagementBody::Loading));
-    model.set_worktrees(
-        Listing::Listed(vec![
-            worktree("/work/a", false, false, false),
-            worktree("/work/b", true, false, false),
-            worktree("/work/c", false, false, true),
-        ]),
-        Path::new(REPOSITORY),
-    );
+    model.set_worktrees(Listing::Listed(vec![
+        worktree("/work/a", false, false, false),
+        worktree("/work/b", true, false, false),
+        worktree("/work/c", false, false, true),
+    ]));
     model.set_leases(Listing::Listed(Vec::new()));
     let rows = rows(model.body(&[]));
     assert_eq!(rows.len(), EXPECTED_WORKTREES);
-    assert_eq!(rows[0].actions[0].1, copy::ACTION_REMOVE);
-    assert_eq!(
-        rows[1].actions,
-        vec![
-            (ManagementAction::SetWorktreeLock(1, false), copy::WORKTREE_UNLOCK),
-            (ManagementAction::OpenWorktree(1), copy::WORKTREE_OPEN),
-        ]
-    );
+    assert_eq!(rows[0].remove_label, copy::ACTION_REMOVE);
+    assert_eq!(rows[0].remove_refusal, None);
+    assert_eq!(rows[1].remove_refusal, Some(copy::WORKTREE_REMOVE_LOCKED));
     assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
     assert_eq!(
         rows[2].detail,
@@ -119,10 +112,7 @@ fn worktree_rows_offer_removal_except_locked() {
 fn current_worktree_row_offers_no_removal() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
-    model.set_worktrees(
-        Listing::Listed(vec![worktree(REPOSITORY, false, false, false)]),
-        Path::new(REPOSITORY),
-    );
+    model.set_worktrees(Listing::Listed(vec![worktree(REPOSITORY, false, false, false)]));
     model.set_leases(Listing::Listed(Vec::new()));
     let rows = rows(model.body(&[]));
     assert_eq!(rows.len(), 1);
@@ -146,10 +136,7 @@ fn removal_uses_registration_for_unavailable_worktrees() {
 fn removal_needs_confirmation() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
-    model.set_worktrees(
-        Listing::Listed(vec![worktree("/work/a", false, false, false)]),
-        Path::new(REPOSITORY),
-    );
+    model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
     model.set_leases(Listing::Listed(Vec::new()));
     assert!(model.confirmation(&[]).is_none());
     model.request_removal(0);
@@ -382,10 +369,7 @@ fn confirmation_wording_matches_the_action() {
     model.request_drop(0);
     assert_eq!(model.confirmation(&stashes).map(|text| text.confirm), Some(copy::STASH_DROP));
     model.open(ManagementTab::Worktrees);
-    model.set_worktrees(
-        Listing::Listed(vec![worktree("/work/a", false, false, false)]),
-        Path::new(REPOSITORY),
-    );
+    model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
     model.request_removal(0);
     assert_eq!(model.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_WORKTREE_TITLE));
 }
@@ -834,10 +818,7 @@ fn closing_the_panel_keeps_the_remotes_for_the_next_open() {
 #[test]
 fn closing_the_panel_keeps_the_seeded_listings_for_the_next_open() {
     let mut worktrees = ManagementModel::default();
-    worktrees.set_worktrees(
-        Listing::Listed(vec![worktree("/work/a", false, false, false)]),
-        Path::new(REPOSITORY),
-    );
+    worktrees.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
     let mut submodules = submodule_model(SubmodulePresence::Missing);
     let mut subtrees = subtree_model(None, true);
     let cases = [
@@ -861,7 +842,7 @@ fn closing_the_panel_keeps_the_seeded_listings_for_the_next_open() {
 fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others() {
     let failure = || Error::Git { operation: "list", detail: "listing read failed".to_owned() };
     let mut model = ManagementModel::default();
-    model.set_worktrees(Listing::from_read(Err(failure())), Path::new(REPOSITORY));
+    model.set_worktrees(Listing::from_read(Err(failure())));
     model.set_submodules(Listing::from_read(Err(failure())));
     model.set_subtrees(Listing::from_read(Ok(SubtreeListing {
         entries: Vec::new(),

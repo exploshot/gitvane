@@ -178,6 +178,7 @@ fn binding(cleanliness: BranchWorktreeCleanliness, locked: bool) -> BranchWorktr
         locked,
         prunable: false,
         is_current: false,
+        is_current: false,
         is_main: false,
     }
 }

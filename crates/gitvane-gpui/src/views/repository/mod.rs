@@ -810,6 +810,7 @@ impl RepositoryView {
                 }
             }
         });
+        let superseded = tags.superseded() || worktrees.superseded() || submodules.superseded();
         let RepositoryState::Ready(data) = &mut self.state else {
             return;
         };
@@ -822,7 +823,7 @@ impl RepositoryView {
         let moved = !worktrees.superseded() && data.replace_worktrees(worktrees);
         let (tags, worktrees, submodules) =
             (data.tags.clone(), data.worktrees.clone(), data.submodules.clone());
-        self.management.set_worktrees(worktrees.clone(), &self.path);
+        self.management.set_worktrees(worktrees.clone());
         if let Some(index) = self.management.set_submodules(submodules) {
             self.management_action(ManagementAction::InspectSubmodule(index), cx);
         }
@@ -834,6 +835,9 @@ impl RepositoryView {
         if moved {
             self.scroll_anchor = self.first_visible_anchor();
             self.restart_history(cx);
+        }
+        if superseded {
+            self.load_listings(cx);
         }
         cx.notify();
     }

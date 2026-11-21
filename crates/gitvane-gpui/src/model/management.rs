@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui::{Pixels, Point};
 use shared_errors::Error;
@@ -11,7 +11,7 @@ use shared_types::{
     StashPopRequest, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
     SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
     SubmodulePin, SubmodulePresence, SubmoduleUrlScheme, SubtreeAddRequest, SubtreeEntry,
-    SubtreeListing, SubtreePullRequest, SubtreePushRequest, Worktree, WorktreeLockRequest,
+    SubtreeListing, SubtreePullRequest, SubtreePushRequest, Worktree,
     WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
@@ -172,7 +172,6 @@ pub enum ManagementAction {
     RemoveRemote(usize),
     RemoveWorktree(usize),
     RemoveWorktreeWithBranch(usize),
-    SetWorktreeLock(usize, bool),
     OpenWorktree(usize),
     WorktreeMenu(usize, Point<Pixels>),
     PruneWorktrees,
@@ -229,7 +228,9 @@ pub struct HealthTableRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeRow {
     pub index: usize,
-    pub refused: Option<(&'static str, &'static str)>,
+    pub menu: bool,
+    pub remove_label: &'static str,
+    pub remove_refusal: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -457,7 +458,6 @@ pub struct ManagementModel {
     delete_confirmed: bool,
     subtree_draft: Option<SubtreeDraft>,
     worktrees: Option<Listing<Vec<Worktree>>>,
-    current_worktree: PathBuf,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
     leases_reading: bool,
     submodules: Option<Listing<SubmoduleListing>>,
@@ -658,9 +658,8 @@ impl ManagementModel {
             .is_some()
     }
 
-    pub fn set_worktrees(&mut self, worktrees: Listing<Vec<Worktree>>, current: &Path) {
+    pub fn set_worktrees(&mut self, worktrees: Listing<Vec<Worktree>>) {
         self.worktrees = Some(worktrees);
-        current.clone_into(&mut self.current_worktree);
     }
 
     pub fn begin_lease_read(&mut self) {
@@ -965,29 +964,6 @@ impl ManagementModel {
 
     fn worktree_clear(&self, index: usize) -> bool {
         self.leases_confirmed() && self.live_lease(index).is_none()
-    }
-
-    pub fn lock_plan(&self, index: usize, locked: bool) -> Option<ManagementPlan> {
-        let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
-        if !self.worktree_clear(index) {
-            return None;
-        }
-        let (job, failure) = if locked {
-            (copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)
-        } else {
-            (copy::JOB_UNLOCKING_WORKTREE, copy::WORKTREE_UNLOCK_FAILED)
-        };
-        Some(ManagementPlan {
-            operation: MutationOperation::WorktreeLock {
-                request: WorktreeLockRequest {
-                    worktree_path: worktree.path.clone(),
-                    locked,
-                    reason: None,
-                },
-            },
-            job,
-            failure,
-        })
     }
 
     fn live_lease(&self, index: usize) -> Option<&AgentWorktreeLease> {
@@ -1304,7 +1280,6 @@ impl ManagementModel {
             | ManagementAction::RemoveRemote(_)
             | ManagementAction::RemoveWorktree(_)
             | ManagementAction::RemoveWorktreeWithBranch(_)
-            | ManagementAction::SetWorktreeLock(..)
             | ManagementAction::PruneWorktrees
             | ManagementAction::BreakLease(_)
             | ManagementAction::ApplyStash(_)
@@ -1482,7 +1457,7 @@ impl ManagementModel {
             path: worktree.path.clone(),
             has_branch: worktree.branch_name.is_some(),
             locked: worktree.locked,
-            current: Path::new(&worktree.path) == self.current_worktree,
+            current: worktree.is_current,
         })
     }
 
@@ -1586,13 +1561,7 @@ impl ManagementModel {
                     rows_or(
                         prune_row(worktrees, confirmed).into_iter().chain(
                             worktrees.iter().enumerate().map(|(index, worktree)| {
-                                worktree_row(
-                                    index,
-                                    worktree,
-                                    self.leases.as_ref(),
-                                    confirmed,
-                                    Path::new(&worktree.path) == self.current_worktree,
-                                )
+                                worktree_row(index, worktree, self.leases.as_ref(), confirmed)
                             }),
                         ),
                         copy::WORKTREE_EMPTY,
@@ -1781,13 +1750,12 @@ fn worktree_row(
     worktree: &Worktree,
     leases: Option<&Listing<Vec<AgentWorktreeLease>>>,
     confirmed: bool,
-    current: bool,
 ) -> ManagementRow {
     let description = describe_worktree(worktree);
     let lease = live_lease_for(leases, worktree);
     let lease_failed = leases.is_some_and(|listing| listing.failure().is_some());
     let flags = [
-        current.then(|| copy::WORKTREE_CURRENT.to_owned()),
+        worktree.is_current.then(|| copy::WORKTREE_CURRENT.to_owned()),
         worktree.locked.then(|| copy::WORKTREE_LOCKED.to_owned()),
         worktree.prunable.then(|| copy::WORKTREE_PRUNABLE.to_owned()),
         worktree.unavailable_reason.map(|_| copy::WORKTREE_ROW_UNAVAILABLE.to_owned()),
@@ -1795,34 +1763,17 @@ fn worktree_row(
         lease_failed.then(|| copy::LEASE_UNCONFIRMED.to_owned()),
     ];
     let registration_only = worktree.unavailable_reason.is_some() || worktree.prunable;
-    let remove_label =
-        if registration_only { copy::WORKTREE_REMOVE_REGISTRATION } else { copy::ACTION_REMOVE };
-    let actions = if lease.is_some() {
-        vec![(ManagementAction::BreakLease(index), copy::LEASE_BREAK)]
-    } else if !confirmed {
-        Vec::new()
+    let remove_refusal = if worktree.is_current {
+        Some(copy::WORKTREE_REMOVE_CURRENT)
     } else if worktree.locked {
-        vec![(ManagementAction::SetWorktreeLock(index, false), copy::WORKTREE_UNLOCK)]
+        Some(copy::WORKTREE_REMOVE_LOCKED)
+    } else if lease.is_some() {
+        Some(copy::WORKTREE_REMOVE_LEASED)
+    } else if !confirmed {
+        Some(copy::LEASE_UNCONFIRMED)
     } else {
-        let mut actions = Vec::new();
-        if !current {
-            actions.push((ManagementAction::RemoveWorktree(index), remove_label));
-        }
-        if !registration_only {
-            actions.push((ManagementAction::SetWorktreeLock(index, true), copy::WORKTREE_LOCK));
-            if worktree.branch_name.is_some() && !current {
-                actions.push((
-                    ManagementAction::RemoveWorktreeWithBranch(index),
-                    copy::WORKTREE_REMOVE_WITH_BRANCH,
-                ));
-            }
-        }
-        actions
+        None
     };
-    let refused = (current && confirmed && lease.is_none() && !worktree.locked)
-        .then_some((remove_label, copy::MENU_REASON_WORKTREE_REMOVAL));
-    let open = (!registration_only)
-        .then_some((ManagementAction::OpenWorktree(index), copy::WORKTREE_OPEN));
     ManagementRow {
         label: description.name,
         detail: join(
@@ -1830,8 +1781,20 @@ fn worktree_row(
                 .chain(flags.into_iter().flatten())
                 .chain(std::iter::once(description.path)),
         ),
-        actions: actions.into_iter().chain(open).collect(),
-        worktree: Some(WorktreeRow { index, refused }),
+        actions: lease
+            .map(|_| (ManagementAction::BreakLease(index), copy::LEASE_BREAK))
+            .into_iter()
+            .collect(),
+        worktree: Some(WorktreeRow {
+            index,
+            menu: worktree.unavailable_reason.is_none(),
+            remove_label: if registration_only {
+                copy::WORKTREE_REMOVE_REGISTRATION
+            } else {
+                copy::ACTION_REMOVE
+            },
+            remove_refusal,
+        }),
     }
 }
 

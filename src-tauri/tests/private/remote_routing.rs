@@ -527,6 +527,7 @@ fn worktree() -> Worktree {
         locked: false,
         lock_reason: None,
         prunable: false,
+        is_current: false,
         unavailable_reason: None,
     }
 }

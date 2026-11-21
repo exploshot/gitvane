@@ -47,6 +47,7 @@ fn host_section(rows: Vec<RefRowView>) -> RefSection {
         kind: RefSectionKind::RemoteHost,
         groups: vec![RefGroup { heading: None, rows }],
         unavailable: false,
+        loading: false,
     }
 }
 

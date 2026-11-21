@@ -78,12 +78,6 @@ impl RepositoryView {
             }
             ManagementAction::PruneWorktrees => self.management.request_prune(),
             ManagementAction::BreakLease(index) => self.management.request_lease_break(index),
-            ManagementAction::SetWorktreeLock(index, locked) => {
-                match self.management.lock_plan(index, locked) {
-                    Some(plan) => self.spawn_management_plan(plan, cx),
-                    None => self.refuse_management(copy::WORKTREE_LEASE_REFUSAL, cx),
-                }
-            }
             ManagementAction::DropStash(index) => self.management.request_drop(index),
             ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
             ManagementAction::PopStash(index) => {

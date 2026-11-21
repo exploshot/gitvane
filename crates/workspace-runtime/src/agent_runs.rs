@@ -6389,6 +6389,7 @@ impl RunServices {
                     locked: false,
                     lock_reason: None,
                     prunable: true,
+                    is_current: false,
                     unavailable_reason: None,
                 },
                 owner: None,

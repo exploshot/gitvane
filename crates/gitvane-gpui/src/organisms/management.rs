@@ -233,12 +233,24 @@ fn worktree_row(
 ) -> Div {
     let menu = Rc::clone(on_action);
     let index = worktree.index;
-    row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
-        menu(ManagementAction::WorktreeMenu(index, event.position), cx)
-    })
-    .children(worktree.refused.map(|(label, reason)| {
-        text_action(management_action_id(position, label), label, false, |_, _, _| {}).hint(reason)
-    }))
+    let id = management_action_id(position, worktree.remove_label);
+    let remove = match worktree.remove_refusal {
+        Some(reason) => text_action(id, worktree.remove_label, false, |_, _, _| {}).hint(reason),
+        None => text_action(
+            id,
+            worktree.remove_label,
+            true,
+            action_click(on_action, ManagementAction::RemoveWorktree(index)),
+        ),
+    };
+    let row = row.child(remove);
+    if worktree.menu {
+        row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+            menu(ManagementAction::WorktreeMenu(index, event.position), cx)
+        })
+    } else {
+        row
+    }
 }
 
 fn management_rows(

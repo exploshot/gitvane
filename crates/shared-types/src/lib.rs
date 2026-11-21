@@ -887,6 +887,7 @@ pub struct Worktree {
     pub locked: bool,
     pub lock_reason: Option<String>,
     pub prunable: bool,
+    pub is_current: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub unavailable_reason: Option<WorktreeUnavailableReason>,

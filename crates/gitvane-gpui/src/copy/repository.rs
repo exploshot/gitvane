@@ -15,6 +15,7 @@ pub fn sidebar_fetch_remote(remote: &str) -> String {
 pub const SIDEBAR_HEAD_CLEAN: &str = "Clean";
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_COUNT_UNAVAILABLE: &str = "?";
+pub const SECTION_COUNT_LOADING: &str = "…";
 pub const BRANCH_NO_UPSTREAM: &str = "No upstream configured";
 pub const SECTION_REMOTE_HOST: &str = "Remote host";
 pub const HOST_SPECS_UNKNOWN: &str = "Host specs not requested yet";

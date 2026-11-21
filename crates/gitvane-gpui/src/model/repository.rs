@@ -111,6 +111,7 @@ pub struct RefSection {
     pub kind: RefSectionKind,
     pub groups: Vec<RefGroup>,
     pub unavailable: bool,
+    pub loading: bool,
 }
 
 impl RefSection {
@@ -121,6 +122,8 @@ impl RefSection {
     pub fn count_label(&self) -> String {
         if self.unavailable {
             copy::SECTION_COUNT_UNAVAILABLE.to_owned()
+        } else if self.loading {
+            copy::SECTION_COUNT_LOADING.to_owned()
         } else {
             self.row_count().to_string()
         }
@@ -1055,29 +1058,27 @@ fn subtree_group(data: &RepositoryData, query: &str) -> RefGroup {
     })
 }
 
+fn listed<T>(kind: RefSectionKind, groups: Vec<RefGroup>, listing: &Listing<T>) -> RefSection {
+    RefSection {
+        kind,
+        groups,
+        unavailable: listing.failure().is_some(),
+        loading: matches!(listing, Listing::Pending),
+    }
+}
+
 pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     let query = query.trim();
-    let section = |kind, groups, unavailable| RefSection { kind, groups, unavailable };
+    let section =
+        |kind, groups, unavailable| RefSection { kind, groups, unavailable, loading: false };
     let sections = [
         section(RefSectionKind::Branches, vec![local_group(data, query)], false),
         section(RefSectionKind::Remotes, remote_groups(data, query), false),
-        section(RefSectionKind::Tags, vec![tag_group(data, query)], data.tags.failure().is_some()),
+        listed(RefSectionKind::Tags, vec![tag_group(data, query)], &data.tags),
         section(RefSectionKind::Stashes, vec![stash_group(data, query)], false),
-        section(
-            RefSectionKind::Worktrees,
-            vec![worktree_group(data, query)],
-            data.worktrees.failure().is_some(),
-        ),
-        section(
-            RefSectionKind::Submodules,
-            vec![submodule_group(data, query)],
-            data.submodules.failure().is_some(),
-        ),
-        section(
-            RefSectionKind::Subtrees,
-            vec![subtree_group(data, query)],
-            data.subtrees.failure().is_some(),
-        ),
+        listed(RefSectionKind::Worktrees, vec![worktree_group(data, query)], &data.worktrees),
+        listed(RefSectionKind::Submodules, vec![submodule_group(data, query)], &data.submodules),
+        listed(RefSectionKind::Subtrees, vec![subtree_group(data, query)], &data.subtrees),
     ];
     sections
         .into_iter()

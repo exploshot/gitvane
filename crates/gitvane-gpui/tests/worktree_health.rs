@@ -31,6 +31,7 @@ fn worktree(path: &str, prunable: bool) -> Worktree {
         locked: false,
         lock_reason: None,
         prunable,
+        is_current: false,
         unavailable_reason: None,
     }
 }

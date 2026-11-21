@@ -678,6 +678,7 @@ fn checked_out_in_worktree(branch_name: &str) -> Worktree {
         locked: false,
         lock_reason: None,
         prunable: false,
+        is_current: false,
         unavailable_reason: None,
     }
 }

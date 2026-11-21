@@ -81,6 +81,7 @@ fn worktree(path: &str, branch: Option<&str>) -> Worktree {
         locked: false,
         lock_reason: None,
         prunable: false,
+        is_current: false,
         unavailable_reason: branch.is_none().then_some(WorktreeUnavailableReason::Missing),
     }
 }

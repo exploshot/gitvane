@@ -327,14 +327,14 @@ fn collect_worktree_records(repo: &Repository, sort_linked: bool) -> Result<Vec<
     let mut worktrees = Vec::new();
 
     if repo.workdir().is_some() {
-        push_repository_worktree_record(&mut worktrees, repo)?;
+        push_repository_worktree_record(&mut worktrees, repo, true)?;
     }
 
     if repo.is_worktree() {
         let main = main_repository(repo)?;
         // NGG-590: a bare main repository has no workdir of its own to record.
         if main.workdir().is_some() {
-            push_repository_worktree_record(&mut worktrees, &main)?;
+            push_repository_worktree_record(&mut worktrees, &main, false)?;
         }
     }
 
@@ -414,6 +414,7 @@ fn unavailable_admin_record(
         locked: false,
         lock_reason: None,
         prunable: false,
+        is_current: false,
         unavailable_reason: Some(reason),
     })
 }
@@ -4928,6 +4929,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             locked,
             lock_reason,
             prunable: false,
+            is_current: false,
             unavailable_reason: Some(WorktreeUnavailableReason::PermissionDenied),
         });
     }
@@ -4973,6 +4975,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         locked,
         lock_reason,
         prunable,
+        is_current: false,
         unavailable_reason,
     })
 }
@@ -4991,13 +4994,13 @@ fn repository_worktree_state(repo: &Repository, is_current: bool) -> Result<Work
 
     Ok(WorktreeState {
         cleanup_recovery: Vec::new(),
-        worktree: repository_worktree_record(repo)?,
+        worktree: repository_worktree_record(repo, is_current)?,
         is_current,
         status,
     })
 }
 
-fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
+fn repository_worktree_record(repo: &Repository, is_current: bool) -> Result<Worktree, Error> {
     let (branch_name, head_oid) = head_details(repo)?;
 
     Ok(Worktree {
@@ -5010,6 +5013,7 @@ fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
         locked: false,
         lock_reason: None,
         prunable: false,
+        is_current,
         unavailable_reason: None,
     })
 }
@@ -5359,8 +5363,9 @@ fn main_repository(repo: &Repository) -> Result<Repository, Error> {
 fn push_repository_worktree_record(
     records: &mut Vec<Worktree>,
     repo: &Repository,
+    is_current: bool,
 ) -> Result<(), Error> {
-    let record = repository_worktree_record(repo)?;
+    let record = repository_worktree_record(repo, is_current)?;
     if !records.iter().any(|listed| listed.path == record.path) {
         records.push(record);
     }

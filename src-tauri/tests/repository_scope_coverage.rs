@@ -188,7 +188,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 79;
+const READ_REGISTRY_COMMANDS: usize = 80;
 const TYPED_READ_COMMANDS: usize = 42;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
@@ -239,6 +239,15 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
 const INDEXED_HISTORY_COMMANDS: usize = 11;
 const CLI_TYPED_READ_COMMANDS: usize = 21;
 const RUNTIME_ONLY_READ_COMMANDS: usize = 4;
+const SESSION_READ_COMMANDS: usize = 1;
+const SESSION_READ_OWNER: &str = "RepositoryRuntime";
+const SESSION_READ_LOADER: &str = "load";
+const SESSION_READ_HELPERS: [(&str, &str, &str, &str); SESSION_READ_COMMANDS] = [(
+    "FirstWindowPreview",
+    "get_first_window_preview",
+    "../crates/gitvane-gpui/src/runtime.rs",
+    "first_window_preview",
+)];
 const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_COMMANDS] = [
     (
         "RevealCommit",
@@ -6074,6 +6083,27 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         proven_runtime_reads.insert(variant);
     }
     assert!(!proven_runtime_reads.is_empty(), "no runtime read helper was proven");
+    let session_reads: BTreeSet<String> =
+        SESSION_READ_HELPERS.iter().map(|(variant, ..)| (*variant).to_owned()).collect();
+    assert!(session_reads.is_subset(&variants));
+    assert!(session_reads.is_disjoint(&operations));
+    assert!(session_reads.is_disjoint(&cli_only));
+    assert!(session_reads.is_disjoint(&runtime_only));
+    let mut proven_session_reads = BTreeSet::new();
+    for (variant, command, source, helper) in SESSION_READ_HELPERS {
+        assert_eq!(command_names.get(variant), Some(&command.to_owned()));
+        assert!(!covered.contains(command), "{variant} is not a GUI typed read");
+        let method = impl_method(&parse(source), SESSION_READ_OWNER, helper);
+        let mut calls = OrderedReadCalls::default();
+        calls.visit_block(&method.block);
+        assert!(calls.variants.contains(variant), "{helper} must read {variant}");
+        assert!(
+            calls.calls.iter().any(|call| call == SESSION_READ_LOADER),
+            "{helper} must read {variant} through the admitted session loader"
+        );
+        proven_session_reads.insert(variant);
+    }
+    assert_eq!(proven_session_reads.len(), session_reads.len());
     let target = parse("../crates/cli/src/target.rs");
     let local_diff = impl_method(&target, "Local", "read_diff_with_progress");
     assert!(history_call_names(&local_diff.block).contains("execute_read"));
@@ -6110,6 +6140,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         .filter(|variant| {
             !cli_only.contains(*variant)
                 && !runtime_only.contains(*variant)
+                && !session_reads.contains(*variant)
                 && variant.as_str() != REMOTE_SAMPLE_VARIANT
         })
         .cloned()
@@ -6155,6 +6186,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
             .union(&indexed)
             .chain(&cli_only)
             .chain(&runtime_only)
+            .chain(&session_reads)
             .cloned()
             .chain([REMOTE_SAMPLE_VARIANT.to_owned()])
             .collect::<BTreeSet<_>>(),
@@ -6162,7 +6194,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         "every read variant must be reached by a typed command, CLI helper, or admitted history adapter"
     );
     assert_eq!(
-        covered.len() + cli_only.len() + runtime_only.len(),
+        covered.len() + cli_only.len() + runtime_only.len() + session_reads.len(),
         command_names.values().collect::<BTreeSet<_>>().len()
     );
     covered
@@ -6175,6 +6207,7 @@ fn typed_reads_preserve_admission_before_dispatch() {
             + INDEXED_HISTORY_COMMANDS
             + CLI_TYPED_READ_COMMANDS
             + RUNTIME_ONLY_READ_COMMANDS
+            + SESSION_READ_COMMANDS
             + REMOTE_SAMPLE_COMMANDS,
         READ_REGISTRY_COMMANDS
     );
@@ -6183,7 +6216,8 @@ fn typed_reads_preserve_admission_before_dispatch() {
     assert_eq!(
         verified_read_registry_commands().len()
             + CLI_TYPED_READ_COMMANDS
-            + RUNTIME_ONLY_READ_COMMANDS,
+            + RUNTIME_ONLY_READ_COMMANDS
+            + SESSION_READ_COMMANDS,
         read_commands.values().collect::<BTreeSet<_>>().len()
     );
     let dispatch = parse("src/ipc/dispatch.rs");
@@ -6693,8 +6727,11 @@ fn admitted_history_capture_is_fenced_before_private_worker_start() {
     assert!(wrapper_calls.calls.iter().any(|name| name == "checkpoint"));
     let mut calls = OrderedReadCalls::default();
     calls.visit_block(&captures[0].block);
-    let capture =
-        calls.calls.iter().position(|name| name == "capture_commit_history_snapshot").unwrap();
+    let capture = calls
+        .calls
+        .iter()
+        .position(|name| name == "capture_commit_history_snapshot_trusting")
+        .unwrap();
     let first_check = calls.calls.iter().position(|name| name == "validate").unwrap();
     let last_check = calls.calls.iter().rposition(|name| name == "validate").unwrap();
     let worker = calls.calls.iter().position(|name| name == "start_snapshot").unwrap();

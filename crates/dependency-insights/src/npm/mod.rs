@@ -14,6 +14,13 @@ use shared_types::dependency_insights::{
 use document::Document;
 use lockfile::ParsedLockfile;
 
+pub(crate) fn lock_graph(
+    input: NpmLockfile<'_>,
+    registry: &RegistryContext,
+) -> Result<crate::inventory::LockGraph> {
+    ParsedLockfile::parse(input)?.graph(registry)
+}
+
 pub use document::{
     MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, MAX_NPM_STRING_BYTES,
     MAX_NPM_YAML_DOCUMENTS,

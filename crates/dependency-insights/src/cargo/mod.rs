@@ -11,6 +11,7 @@ use shared_types::dependency_insights::{
 };
 
 pub use input::{MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH, MAX_CARGO_TOML_NODES};
+pub(crate) use lockfile::graph as lock_graph;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CargoLockfile<'a> {

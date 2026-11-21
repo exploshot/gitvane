@@ -6,7 +6,7 @@ use shared_types::dependency_insights::*;
 use crate::matcher::{bundle_provenance, identifier_groups, invalid, validate_provenance};
 
 const INVALID_COMPARISON: &str = "comparison evidence is inconsistent or exceeds its bound";
-type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
+pub(crate) type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
 type DependencyRows<'a> = BTreeMap<IdentityKey, Vec<&'a DependencyInsight>>;
 
 pub struct OrderedFindingKeys<T: Ord> {
@@ -172,16 +172,18 @@ fn comparable(row: &DependencyInsight) -> Result<bool> {
 fn group(rows: &[DependencyInsight]) -> DependencyRows<'_> {
     let mut groups: DependencyRows<'_> = BTreeMap::new();
     for row in rows {
-        let identity = &row.identity;
-        let key = (
-            identity.ecosystem,
-            identity.name.clone(),
-            identity.alias_of.clone(),
-            identity.source,
-            identity.manifest_path.clone(),
-            identity.workspace_root.clone(),
-        );
-        groups.entry(key).or_default().push(row);
+        groups.entry(identity_key(&row.identity)).or_default().push(row);
     }
     groups
+}
+
+pub(crate) fn identity_key(identity: &DependencyIdentity) -> IdentityKey {
+    (
+        identity.ecosystem,
+        identity.name.clone(),
+        identity.alias_of.clone(),
+        identity.source,
+        identity.manifest_path.clone(),
+        identity.workspace_root.clone(),
+    )
 }

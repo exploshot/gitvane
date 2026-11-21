@@ -1,6 +1,10 @@
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::dependency_insights::PackageSource;
+
+use crate::inventory::{LockGraph, LockNode};
 
 use super::{
     NpmLockfile, RegistryContext, document::Document, exact_version, source_from_specifier,
@@ -16,6 +20,11 @@ const PNPM_LEGACY_MAJOR: u64 = 5;
 const UNSUPPORTED_LOCKFILE: &str = "unsupported lockfile filename or version";
 const INVALID_VERSION: &str = "lockfile dependency lacks a valid exact version";
 const INVALID_ENTRY: &str = "invalid lockfile dependency entry";
+const PNPM_SNAPSHOT_MAJOR: u64 = 9;
+const NPM_EDGE_SECTIONS: [&str; 2] = ["dependencies", "optionalDependencies"];
+const NPM_LEGACY_EDGE_SECTIONS: [&str; 1] = ["requires"];
+const NODE_MODULES: &str = "node_modules/";
+const NESTED_NODE_MODULES: &str = "/node_modules/";
 const PNPM_PEER_SEPARATOR: char = '(';
 const PNPM_LEGACY_PEER_SEPARATOR: char = '_';
 const PUBLIC_NPM_HOST: &str = "registry.npmjs.org";
@@ -123,6 +132,115 @@ impl<'a> ParsedLockfile<'a> {
             .and_then(|suffix| suffix.strip_prefix('/'))
             .map(str::to_owned)
             .ok_or_else(|| self.document.error("manifest is outside the lockfile workspace"))
+    }
+
+    pub(super) fn graph(&self, registry: &RegistryContext) -> Result<LockGraph> {
+        let document = self.document;
+        let object = document.object(&self.value)?;
+        match self.kind {
+            Kind::Npm(NPM_LEGACY_MAJOR) => {
+                self.npm_graph(self.legacy_entries(object)?, &NPM_LEGACY_EDGE_SECTIONS, registry)
+            }
+            Kind::Npm(_) => {
+                let packages = document.object(document.required(object, "packages")?)?;
+                let mut entries = Vec::with_capacity(packages.len());
+                for (key, entry) in packages {
+                    entries.push((key.clone(), document.object(entry)?));
+                }
+                self.npm_graph(entries, &NPM_EDGE_SECTIONS, registry)
+            }
+            Kind::Pnpm(major) => self.pnpm_graph(object, major, registry),
+        }
+    }
+
+    fn legacy_entries<'v>(
+        &self,
+        object: &'v serde_json::Map<String, Value>,
+    ) -> Result<Vec<(String, &'v serde_json::Map<String, Value>)>> {
+        let document = self.document;
+        let mut entries = Vec::new();
+        let mut stack =
+            vec![(String::new(), document.object(document.required(object, "dependencies")?)?)];
+        while let Some((prefix, dependencies)) = stack.pop() {
+            for (name, entry) in dependencies {
+                let entry = document.object(entry)?;
+                let key = format!("{prefix}{NODE_MODULES}{name}");
+                if let Some(nested) = entry.get("dependencies") {
+                    stack.push((format!("{key}/"), document.object(nested)?));
+                }
+                entries.push((key, entry));
+            }
+        }
+        Ok(entries)
+    }
+
+    fn npm_graph(
+        &self,
+        entries: Vec<(String, &serde_json::Map<String, Value>)>,
+        sections: &[&str],
+        registry: &RegistryContext,
+    ) -> Result<LockGraph> {
+        let document = self.document;
+        let keys: BTreeSet<&str> = entries.iter().map(|(key, _)| key.as_str()).collect();
+        let mut graph = LockGraph::new();
+        for (key, entry) in &entries {
+            let Some((_, alias)) = key.rsplit_once(NODE_MODULES) else { continue };
+            let Some(raw) = document.optional_string(entry, "version")? else { continue };
+            let Some(version) = exact_version(raw) else { continue };
+            let name = match document.optional_string(entry, "name")? {
+                Some(name) => name,
+                None => alias,
+            };
+            let source = match document.optional_string(entry, "resolved")? {
+                Some(resolved) => location_source(document, resolved)?,
+                None => registry.source(name),
+            };
+            let mut dependencies = Vec::new();
+            for section in sections {
+                if let Some(declared) = entry.get(*section) {
+                    for dependency in document.object(declared)?.keys() {
+                        dependencies.extend(locate(&keys, key, dependency));
+                    }
+                }
+            }
+            graph.insert(
+                key.clone(),
+                LockNode { name: name.to_owned(), version, source, dependencies },
+            );
+        }
+        Ok(graph)
+    }
+
+    fn pnpm_graph(
+        &self,
+        object: &serde_json::Map<String, Value>,
+        major: u64,
+        registry: &RegistryContext,
+    ) -> Result<LockGraph> {
+        let document = self.document;
+        let section = if major == PNPM_SNAPSHOT_MAJOR { "snapshots" } else { "packages" };
+        let mut graph = LockGraph::new();
+        let Some(packages) = object.get(section) else { return Ok(graph) };
+        for (key, entry) in document.object(packages)? {
+            let Some((name, version)) = pnpm_package(key, major) else { continue };
+            let entry = document.object(entry)?;
+            let mut dependencies = Vec::new();
+            for section in NPM_EDGE_SECTIONS {
+                if let Some(declared) = entry.get(section) {
+                    for (alias, reference) in document.object(declared)? {
+                        let reference = document.string(reference)?;
+                        dependencies.push(match major {
+                            PNPM_SNAPSHOT_MAJOR => format!("{alias}@{reference}"),
+                            PNPM_LEGACY_MAJOR => format!("/{alias}/{reference}"),
+                            _ => format!("/{alias}@{reference}"),
+                        });
+                    }
+                }
+            }
+            let source = registry.source(&name);
+            graph.insert(key.clone(), LockNode { name, version, source, dependencies });
+        }
+        Ok(graph)
     }
 
     pub fn resolve(
@@ -319,6 +437,42 @@ impl<'a> ParsedLockfile<'a> {
         }
         Ok(Some(Locked { name: name.to_owned(), version: Some(version), source }))
     }
+}
+
+fn locate(keys: &BTreeSet<&str>, key: &str, alias: &str) -> Option<String> {
+    let mut directory = key;
+    loop {
+        let candidate = if directory.is_empty() {
+            format!("{NODE_MODULES}{alias}")
+        } else {
+            format!("{directory}{NESTED_NODE_MODULES}{alias}")
+        };
+        if keys.contains(candidate.as_str()) {
+            return Some(candidate);
+        }
+        if directory.is_empty() {
+            return None;
+        }
+        directory = match directory.rfind(NESTED_NODE_MODULES) {
+            Some(index) => &directory[..index],
+            None => "",
+        };
+    }
+}
+
+fn pnpm_package(key: &str, major: u64) -> Option<(String, String)> {
+    let trimmed = key.strip_prefix('/').map_or(key, |rest| rest);
+    let (name, version) = if major == PNPM_LEGACY_MAJOR {
+        trimmed.rsplit_once('/')?
+    } else {
+        trimmed.split(PNPM_PEER_SEPARATOR).next()?.rsplit_once('@')?
+    };
+    let version = if major == PNPM_LEGACY_MAJOR {
+        version.split(PNPM_LEGACY_PEER_SEPARATOR).next()?
+    } else {
+        version
+    };
+    exact_version(version).map(|version| (name.to_owned(), version))
 }
 
 fn select_pnpm_document(document: Document<'_>, mut documents: Vec<Value>) -> Result<Value> {

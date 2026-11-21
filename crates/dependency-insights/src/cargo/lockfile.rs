@@ -8,6 +8,8 @@ use shared_types::dependency_insights::{
 };
 use toml::Spanned;
 
+use crate::inventory::{LockGraph, LockNode};
+
 use super::{
     CargoLockfile, input,
     manifest::{self, Declaration, WorkspaceMembers},
@@ -20,6 +22,7 @@ const CRATES_IO_SPARSE_INDEX: &str = "sparse+https://index.crates.io/";
 const INVALID_LOCKFILE: &str = "invalid Cargo lockfile structure";
 const UNSUPPORTED_LOCK_VERSION: &str = "unsupported Cargo lockfile version";
 const INVALID_LOCK_PACKAGE: &str = "invalid or duplicate Cargo lockfile package";
+const EDGE_PARTS: usize = 3;
 const INVALID_REQUIREMENT: &str = "invalid Cargo dependency requirement";
 
 const _: () = assert!(MIN_CARGO_LOCK_VERSION <= MAX_CARGO_LOCK_VERSION);
@@ -110,6 +113,53 @@ pub(super) fn parse(input: CargoLockfile<'_>) -> Result<LockedPackages> {
         });
     }
     Ok(packages)
+}
+
+pub(crate) fn graph(input: CargoLockfile<'_>) -> Result<LockGraph> {
+    let packages = parse(input)?;
+    let mut graph = LockGraph::new();
+    for (name, candidates) in &packages {
+        for package in candidates {
+            let dependencies = package
+                .dependencies
+                .iter()
+                .flatten()
+                .flat_map(|edge| edge_targets(&packages, edge))
+                .collect();
+            graph.insert(
+                node_id(name, package),
+                LockNode {
+                    name: name.clone(),
+                    version: package.resolved.version.clone(),
+                    source: package.package_source,
+                    dependencies,
+                },
+            );
+        }
+    }
+    Ok(graph)
+}
+
+fn node_id(name: &str, package: &LockedPackage) -> String {
+    format!("{name} {} {:?}", package.resolved.version, package.source)
+}
+
+fn edge_targets(packages: &LockedPackages, edge: &str) -> Vec<String> {
+    let mut parts = edge.splitn(EDGE_PARTS, ' ');
+    let (Some(name), version, source) = (parts.next(), parts.next(), parts.next()) else {
+        return Vec::new();
+    };
+    let source = source.map(|source| source.trim_matches(['(', ')']));
+    packages
+        .get(name)
+        .into_iter()
+        .flatten()
+        .filter(|package| {
+            version.is_none_or(|version| package.resolved.version == version)
+                && source.is_none_or(|source| package.source.as_deref() == Some(source))
+        })
+        .map(|package| node_id(name, package))
+        .collect()
 }
 
 fn classify_source(source: Option<&str>) -> PackageSource {

@@ -189,7 +189,7 @@ pub fn analyze_with_cargo_parser(
     Ok(result)
 }
 
-fn text(bytes: &[u8]) -> Result<&str> {
+pub(crate) fn text(bytes: &[u8]) -> Result<&str> {
     std::str::from_utf8(bytes).map_err(|_| invalid(INPUT_INVALID))
 }
 
@@ -235,4 +235,14 @@ fn cargo_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Res
         }
     }
     Ok(config)
+}
+
+pub(crate) fn npm_registry_context(
+    documents: &BTreeMap<String, Vec<u8>>,
+    manifest_path: &str,
+) -> npm::RegistryContext {
+    match Configuration::from_result(npm_configuration(documents, manifest_path)) {
+        Configuration::Parsed(config) => config.context(),
+        Configuration::Invalid(_) => npm::RegistryContext::default(),
+    }
 }

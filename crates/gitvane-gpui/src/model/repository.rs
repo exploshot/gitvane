@@ -189,6 +189,10 @@ pub enum OperationKind {
 }
 
 impl OperationKind {
+    pub fn supports_skip(self) -> bool {
+        !matches!(self, Self::Merge)
+    }
+
     pub fn job_label(self) -> &'static str {
         match self {
             Self::Merge => copy::OPERATION_MERGE,

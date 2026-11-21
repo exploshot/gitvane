@@ -883,7 +883,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        data.operation().is_some().then(|| operations_toolbar(&self.operation_handler(cx)))
+        data.operation().map(|kind| operations_toolbar(kind, &self.operation_handler(cx)))
     }
 
     fn conflict_result_field(

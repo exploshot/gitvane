@@ -1,4 +1,3 @@
-use git_engine::ReviewDiffFileEvidence;
 use review_analysis::{
     ReviewAnalysisCallbacks, ReviewAnalysisPhaseDurations, ReviewHotspotInput,
     ReviewOrderRuleInput, analyze_pull_request_with_rules_and_hotspots,
@@ -32,7 +31,7 @@ pub fn analyze_with_repository_hotspots(
     inventory: &ReviewAnalysisInventory,
     rules: ReviewOrderRuleInput<'_>,
     window: ReviewHotspotWindow<'_>,
-    local_evidence: Vec<ReviewDiffFileEvidence>,
+    local_evidence: Vec<git_engine::ReviewDiffFileEvidence>,
     callbacks: ReviewAnalysisCallbacks<'_>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
     let ReviewHotspotWindow { analyzed_at, checkpoint } = window;

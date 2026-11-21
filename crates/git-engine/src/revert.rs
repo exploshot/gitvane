@@ -181,8 +181,12 @@ fn require_identity(
     Ok(())
 }
 
+pub(crate) fn is_revert(repo: &Repository) -> bool {
+    matches!(repo.state(), RepositoryState::Revert | RepositoryState::RevertSequence)
+}
+
 fn require_revert(repo: &Repository) -> Result<(), Error> {
-    if !matches!(repo.state(), RepositoryState::Revert | RepositoryState::RevertSequence) {
+    if !is_revert(repo) {
         return Err(Error::Validation { reason: NO_ACTIVE_REVERT.to_string() });
     }
     Ok(())

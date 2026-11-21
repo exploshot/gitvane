@@ -91,6 +91,7 @@ fn data() -> RepositoryData {
         merging: false,
         rebasing: false,
         cherry_picking: false,
+        reverting: false,
     }
 }
 

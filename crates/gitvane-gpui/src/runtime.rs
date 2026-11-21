@@ -1631,6 +1631,7 @@ impl RepositoryRuntime {
                 merging: progress.merging,
                 rebasing: progress.rebasing,
                 cherry_picking: progress.cherry_picking,
+                reverting: progress.reverting,
             })
         })
     }

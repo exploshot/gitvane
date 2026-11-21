@@ -482,6 +482,12 @@ pub fn recovery_plan(
         OperationAction::Abort if recovery.can_abort => {
             (MutationOperation::AbortRebase { pause }, copy::JOB_ABORTING, copy::ABORT_FAILED)
         }
+        (OperationKind::Revert, OperationAction::Continue) => {
+            (MutationOperation::ContinueRevert {}, copy::JOB_CONTINUING, copy::CONTINUE_FAILED)
+        }
+        (OperationKind::Revert, OperationAction::Abort) => {
+            (MutationOperation::AbortRevert {}, copy::JOB_ABORTING, copy::ABORT_FAILED)
+        }
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
     Ok(OperationPlan { operations: vec![operation], job, failure, checkout: false })

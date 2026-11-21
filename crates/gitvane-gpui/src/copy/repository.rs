@@ -65,6 +65,7 @@ pub const SIDEBAR_EMPTY_DETAIL: &str =
 pub const OPERATION_MERGE: &str = "Merge in progress";
 pub const OPERATION_REBASE: &str = "Rebase in progress";
 pub const OPERATION_CHERRY_PICK: &str = "Cherry-pick in progress";
+pub const OPERATION_REVERT: &str = "Revert in progress";
 
 pub fn back_to_parent(label: &str) -> String {
     format!("Back to {label}")

@@ -33,7 +33,7 @@ fn next_phase(phase: Option<&RowPhase>) -> Option<RowPhase> {
         Some(RowPhase::Ready) => Some(RowPhase::Stale),
         Some(RowPhase::Stale) => Some(RowPhase::Unavailable),
         Some(RowPhase::Unavailable) => Some(RowPhase::RemoteClosed),
-        Some(RowPhase::RemoteClosed) => None,
+        Some(RowPhase::RemoteClosed | RowPhase::RemoteLive) => None,
     }
 }
 
@@ -91,6 +91,7 @@ fn entry(remote: bool) -> RecentRepositoryEntry {
             port: None,
             remote_path: "/srv/remote".to_owned(),
             label: "remote".to_owned(),
+            live_endpoint: None,
         }),
     }
 }
@@ -116,6 +117,7 @@ fn state_for(phase: RowPhase) -> RowState {
         RowPhase::Stale => RowState::Stale { report: report(), cause: StaleCause::Interrupted },
         RowPhase::Unavailable => RowState::Unavailable(UnavailableReason::Missing),
         RowPhase::RemoteClosed => RowState::RemoteClosed,
+        RowPhase::RemoteLive => RowState::RemoteLive,
     }
 }
 

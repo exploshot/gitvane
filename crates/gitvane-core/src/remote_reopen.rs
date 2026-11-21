@@ -23,8 +23,8 @@ use workspace_runtime::jobs::JobLane;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::{
-    ReconnectableRemoteRecent, RemoteRecentLocation, RemoteRecentTarget, RemoteSessions,
-    remote_recent_target,
+    LiveLocations, ReconnectableRemoteRecent, RemoteRecentLocation, RemoteRecentTarget,
+    RemoteSessions, remote_recent_target,
 };
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -708,6 +708,15 @@ impl SessionRemoteReopener {
             live_endpoints: state.sessions.values().map(|live| live.endpoint.clone()).collect(),
             unreachable_locations: state.unreachable.clone(),
         })
+    }
+
+    pub fn live_locations(&self) -> Result<LiveLocations> {
+        Ok(self
+            .state()?
+            .sessions
+            .iter()
+            .map(|(location, live)| (location.clone(), live.endpoint.clone()))
+            .collect())
     }
 
     pub fn take_cleanup_failures(&self) -> Result<Vec<RemoteConnectError>> {

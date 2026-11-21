@@ -508,7 +508,15 @@ impl DashboardView {
         .detach();
     }
 
+    fn live_remote_endpoint(&self, path: &str) -> Option<PathBuf> {
+        self.snapshot.row(path).and_then(|row| row.live_endpoint()).map(PathBuf::from)
+    }
+
     pub fn reopen_remote(&mut self, path: String, cx: &mut Context<Self>) {
+        if let Some(endpoint) = self.live_remote_endpoint(&path) {
+            self.set_current(endpoint, cx);
+            return;
+        }
         if !self.reopening.insert(path.clone()) {
             return;
         }
@@ -641,9 +649,11 @@ impl DashboardView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            RecentAction::Open | RecentAction::Resume | RecentAction::Regrant => {
-                self.open_row(path, source, cx)
-            }
+            RecentAction::Open => match self.live_remote_endpoint(&path) {
+                Some(endpoint) => self.set_current(endpoint, cx),
+                None => self.open_row(path, source, cx),
+            },
+            RecentAction::Resume | RecentAction::Regrant => self.open_row(path, source, cx),
             RecentAction::ReopenRemote => self.reopen_remote(path, cx),
             RecentAction::Remove => self.remove_from_menu(path, cx),
         }

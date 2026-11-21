@@ -63,6 +63,7 @@ fn recorded_remote_entry_carries_host_label_and_remote_path() {
             port: None,
             remote_path: REMOTE_PATH.to_owned(),
             label: "everest workspace".to_owned(),
+            live_endpoint: None,
         })
     );
     assert_eq!(describe(&entries[0]), format!("{HOST}:{REMOTE_PATH}"));

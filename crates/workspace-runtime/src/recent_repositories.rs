@@ -47,6 +47,8 @@ impl RemoteRecentLocation {
     }
 }
 
+pub type LiveLocations = HashMap<RemoteRecentLocation, String>;
+
 pub struct RemoteSessions {
     pub live_endpoints: HashSet<String>,
     pub unreachable_locations: HashSet<RemoteRecentLocation>,
@@ -196,7 +198,7 @@ fn remote_descriptor(
 ) -> Result<RecentRemoteRepository> {
     let port = resolved_port(authority_port, query, input)?;
     let label = remote_label(query, &remote_path)?;
-    Ok(RecentRemoteRepository { host, port, remote_path, label })
+    Ok(RecentRemoteRepository { host, port, remote_path, label, live_endpoint: None })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -299,6 +301,23 @@ pub fn describe(entry: &RecentRepositoryEntry) -> String {
         }
         (None, _) => entry.path.clone(),
     }
+}
+
+pub fn classify_with_locations(
+    entries: &mut [RecentRepositoryEntry],
+    recorded: &HashMap<String, Vec<String>>,
+    sessions: &RemoteSessions,
+    live_locations: &LiveLocations,
+) -> Result<()> {
+    classify(entries, recorded, sessions)?;
+    for entry in entries.iter_mut() {
+        if let Some(remote) = entry.remote.as_mut()
+            && let RemoteRecentTarget::Reconnectable(target) = remote_recent_target(&entry.path)?
+        {
+            remote.live_endpoint = live_locations.get(&target.location()).cloned();
+        }
+    }
+    Ok(())
 }
 
 pub fn classify(

@@ -30,7 +30,9 @@ pub fn is_current(row: &DashboardRow, active: Option<&Path>) -> bool {
 
 pub fn recent_actions(row: &DashboardRow, active: Option<&Path>) -> RecentActions {
     let current = is_current(row, active);
-    let primary = if row.is_remote() {
+    let primary = if row.live_endpoint().is_some() {
+        RecentAction::Open
+    } else if row.is_remote() {
         RecentAction::ReopenRemote
     } else if current {
         RecentAction::Resume

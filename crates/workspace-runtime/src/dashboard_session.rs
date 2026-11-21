@@ -37,7 +37,7 @@ use crate::operational_repository::{
 use crate::reads::{
     LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
 };
-use crate::recent_repositories::{self, RemoteSessions};
+use crate::recent_repositories::{self, LiveLocations, RemoteSessions};
 use crate::repository_command_options;
 use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
@@ -110,7 +110,7 @@ impl DashboardSession {
             store,
             profile,
             reopener,
-            Arc::new(|| Ok(RemoteSessions::process_without_sessions())),
+            Arc::new(|| Ok((RemoteSessions::process_without_sessions(), LiveLocations::new()))),
         )
     }
 

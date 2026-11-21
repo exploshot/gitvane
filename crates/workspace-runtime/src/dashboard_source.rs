@@ -17,13 +17,14 @@ use crate::path_probe::repository_path_exists;
 use crate::reads::{
     LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
 };
-use crate::recent_repositories::{self, RemoteSessions};
+use crate::recent_repositories::{self, LiveLocations, RemoteSessions};
 use crate::repository_scope::RepositoryScope;
 
 const DASHBOARD_OPERATION: &str = "dashboard";
 const UNEXPECTED_READ_RESULT: &str = "dashboard read returned an unexpected result";
 
-pub type RemoteSessionsProvider = Arc<dyn Fn() -> Result<RemoteSessions> + Send + Sync>;
+pub type RemoteSessionsProvider =
+    Arc<dyn Fn() -> Result<(RemoteSessions, LiveLocations)> + Send + Sync>;
 
 pub struct RuntimeDashboardSource {
     pub store: Arc<store::SqlStore>,
@@ -63,8 +64,13 @@ impl RuntimeDashboardSource {
             recent_repositories::recorded_identities(&store, grantee)
         })
         .await?;
-        let sessions = (self.sessions)()?;
-        recent_repositories::classify(&mut entries, &recorded, &sessions)?;
+        let (sessions, live_locations) = (self.sessions)()?;
+        recent_repositories::classify_with_locations(
+            &mut entries,
+            &recorded,
+            &sessions,
+            &live_locations,
+        )?;
         Ok(entries)
     }
 }

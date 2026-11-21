@@ -149,6 +149,7 @@ fn remote_entry() -> RecentRepositoryEntry {
             port: None,
             remote_path: "/srv/remote".to_owned(),
             label: REMOTE_LABEL.to_owned(),
+            live_endpoint: None,
         }),
     }
 }

@@ -42,6 +42,9 @@ pub struct RecentRemoteRepository {
     pub port: Option<u16>,
     pub remote_path: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub live_endpoint: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Type, PartialEq, Eq)]

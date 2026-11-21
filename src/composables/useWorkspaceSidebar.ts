@@ -345,7 +345,7 @@ export function useWorkspaceSidebar(props: Readonly<Required<WorkspaceSidebarPro
     const busy = worktreeBusy.value
     const locked = tree.row.worktree.locked
     if (tree.row.worktree.unavailableReason != null) return []
-    const removable = tree.row.state?.isCurrent !== true && !locked
+    const removable = tree.row.worktree.isCurrent !== true && !locked
     const branchName = tree.row.worktree.branchName
     return [
       menuItem('inspect', menuLabels.openThisWorktree),

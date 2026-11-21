@@ -152,6 +152,7 @@ export function isWorktree(value: unknown): value is Worktree {
   return isRecord(value) && typeof value.path === 'string' && value.path.trim().length > 0
     && isNullableString(value.branchName) && isNullableString(value.headOid)
     && typeof value.locked === 'boolean' && typeof value.prunable === 'boolean'
+    && typeof value.isCurrent === 'boolean'
     && (value.unavailableReason === undefined || value.unavailableReason === null
       || value.unavailableReason === 'permissionDenied' || value.unavailableReason === 'missing'
       || value.unavailableReason === 'invalidRepository')
@@ -239,7 +240,7 @@ function isRepositoryStatus(value: unknown): value is RepositoryStatus {
 
 export function isWorktreeState(value: unknown): value is WorktreeState {
   return isRecord(value) && isWorktree(value.worktree)
-    && typeof value.isCurrent === 'boolean' && isRepositoryStatus(value.status)
+    && isRepositoryStatus(value.status)
     && isCleanupRecovery(value.cleanupRecovery)
 }
 

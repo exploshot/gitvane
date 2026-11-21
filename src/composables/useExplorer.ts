@@ -77,7 +77,7 @@ export function useExplorer() {
         row,
         missing,
         dirtyCount: missing || row.state === null ? null
-          : row.state.isCurrent ? workingChanges.value : explorerDirtyCount(row.state.status),
+          : row.worktree.isCurrent ? workingChanges.value : explorerDirtyCount(row.state.status),
       }
     })
     : [])

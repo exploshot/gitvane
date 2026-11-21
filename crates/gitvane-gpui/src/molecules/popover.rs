@@ -11,6 +11,8 @@ use crate::atoms::{HoverHandler, SurfaceVariant, opaque_surface};
 use crate::element_ids::{HOVERCARD_BRIDGE_ID, KEY_DOWN, KEY_ESCAPE, KEY_UP};
 use crate::theme;
 
+pub type DismissHandler = Rc<dyn Fn(&mut App)>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropdownAlign {
     Start,
@@ -74,7 +76,7 @@ pub fn hovercard_host(
     width_px: f32,
     pointer: Point<Pixels>,
     on_hover: HoverHandler,
-    on_dismiss: Option<Rc<dyn Fn(&mut App)>>,
+    on_dismiss: Option<DismissHandler>,
 ) -> Deferred {
     deferred(
         anchored().anchor(Anchor::TopLeft).position(pointer).child(

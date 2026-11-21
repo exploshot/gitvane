@@ -86,14 +86,14 @@ use crate::model::{
 };
 use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
-    CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DropdownAlign, GapAction,
-    HashAction, InsightsToggleAction, IssueHover, IssueOpen, RowContext, Segment, Switcher,
-    SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
-    file_selector, hunk_actions, menu_row, segmented_control, switcher_button, switcher_dropdown,
-    switcher_item_id,
+    CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DismissHandler,
+    DropdownAlign, GapAction, HashAction, InsightsToggleAction, IssueHover, IssueOpen, RowContext,
+    Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row,
+    dropdown_host, file_selector, hunk_actions, menu_row, segmented_control, switcher_button,
+    switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
-    AgentMarkers, AuthorFields, BinPick, CardDismiss, CardHover, CloseAction, CodeSearchHandlers,
+    AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
     CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
     CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
     DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, GraphInsightsProps,
@@ -4785,7 +4785,7 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.hover_commit_card(sha, entered, pointer, cx));
             })
         };
-        let on_card_dismiss: CardDismiss = {
+        let on_card_dismiss: DismissHandler = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| {
                 entity.update(cx, |view, cx| view.dismiss_commit_card(cx));

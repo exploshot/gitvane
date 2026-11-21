@@ -2225,9 +2225,16 @@ impl RepositoryRuntime {
         sha: String,
         parents: Vec<String>,
     ) -> RuntimeFuture<Vec<DiffFileStats>> {
+        self.diff_stats(path, commit_diff_target(&sha, &parents))
+    }
+
+    pub fn diff_stats(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+    ) -> RuntimeFuture<Vec<DiffFileStats>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let target = commit_diff_target(&sha, &parents);
             session
                 .load(
                     path,

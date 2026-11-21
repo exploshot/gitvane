@@ -60,11 +60,12 @@ pub fn centre_bar(tabs: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
         .p(px(theme::CENTRE_BAR_PADDING_PX))
         .border_b_1()
         .border_color(rgb(palette.border))
-        .child(tab_track(tabs))
+        .children((!tabs.is_empty()).then(|| tab_track(tabs)))
         .child(
             div()
                 .flex()
                 .items_center()
+                .ml_auto()
                 .gap(px(theme::CENTRE_BAR_GAP_PX))
                 .min_w_0()
                 .children(actions),

@@ -10,30 +10,30 @@ use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    CENTRE_BAR_SELECTOR, COMMIT_CARD_PIN_SELECTOR, COMMIT_CARD_ROOT_SELECTOR,
-    COMMIT_CARD_STATUS_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR,
-    GRAPH_NO_MATCHES_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR, commit_card_copy_selector,
-    commit_card_ref_selector, commit_overflow_selector, commit_ref_chip_selector,
-    commit_row_selector, graph_ref_action_selector, graph_ref_row_selector,
-    uncommitted_count_selector, uncommitted_counts_selector, uncommitted_current_selector,
-    uncommitted_name_selector, uncommitted_open_selector, uncommitted_row_selector,
+    COMMIT_CARD_PIN_SELECTOR, COMMIT_CARD_ROOT_SELECTOR, COMMIT_CARD_STATUS_SELECTOR,
+    GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR, GRAPH_NO_MATCHES_SELECTOR,
+    GRAPH_ROW_ACCENT_BAR_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
+    commit_overflow_selector, commit_ref_chip_selector, commit_row_selector,
+    graph_ref_action_selector, graph_ref_row_selector, uncommitted_count_selector,
+    uncommitted_counts_selector, uncommitted_current_selector, uncommitted_name_selector,
+    uncommitted_open_selector, uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
-    CardKey, CardMove, CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel,
-    CodeSearchStatus, CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns,
-    GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder,
-    PageEffect, PageRequest, RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView,
-    cursor_target, rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label,
-    tracker_index, worktree_rows, worktree_status_targets,
+    CardKey, CardMove, ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus,
+    CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns, GraphHover, GraphModel,
+    GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder, PageEffect, PageRequest,
+    RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target, rail_width,
+    row_scroll_offset_px, scroll_into_view, short_ref_label, tracker_index, worktree_rows,
+    worktree_status_targets,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
 };
 use gitvane_gpui::molecules::{
-    BranchDropWiring, CentreTabView, ColumnGestureHandler, ContextRequest, HashAction, IssueHover,
-    IssueOpen, centre_bar, centre_tab, ref_menu_title,
+    BranchDropWiring, ColumnGestureHandler, ContextRequest, HashAction, IssueHover, IssueOpen,
+    ref_menu_title,
 };
 use gitvane_gpui::organisms::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
@@ -1051,53 +1051,6 @@ fn the_filtered_position_of_a_commit_is_its_rank_among_the_matches() {
     assert_eq!(model.display_index(&sha(7), "commit 7"), Some(0));
     assert_eq!(model.display_index(&sha(8), "commit 7"), None);
     assert_eq!(model.display_index(&sha(45), "commit 4"), Some(6));
-}
-#[test]
-fn the_centre_tabs_are_commits_then_working_changes() {
-    assert_eq!(CentreTab::ALL, [CentreTab::Commits, CentreTab::Changes]);
-    assert_eq!(CentreTab::default(), CentreTab::Commits);
-    let labels: Vec<&str> = CentreTab::ALL.iter().map(|tab| tab.label()).collect();
-    assert_eq!(labels, vec![copy::CENTRE_TAB_COMMITS, copy::CENTRE_TAB_CHANGES]);
-    assert_ne!(CentreTab::Commits.id(), CentreTab::Changes.id());
-}
-struct BarHost {
-    selected: CentreTab,
-    clicks: Rc<RefCell<Vec<CentreTab>>>,
-}
-impl Render for BarHost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = CentreTab::ALL
-            .into_iter()
-            .map(|tab| {
-                let clicks = Rc::clone(&self.clicks);
-                let view = CentreTabView {
-                    id: tab.id(),
-                    label: tab.label(),
-                    count: (tab == CentreTab::Changes).then_some(3),
-                    selected: self.selected == tab,
-                };
-                centre_tab(&view, move |_, _, _| clicks.borrow_mut().push(tab)).into_any_element()
-            })
-            .collect();
-        div().child(centre_bar(tabs, Vec::new()))
-    }
-}
-#[test]
-fn clicking_a_centre_tab_reports_that_tab() {
-    let mut cx = TestAppContext::single();
-    let clicks: Rc<RefCell<Vec<CentreTab>>> = Rc::default();
-    let host = BarHost { selected: CentreTab::Commits, clicks: Rc::clone(&clicks) };
-    let (_, window) = cx.add_window_view(move |_, _| host);
-    support::redraw(window);
-    assert!(support::bounds(window, CENTRE_BAR_SELECTOR.to_owned()).is_some());
-    let mut present = 0;
-    for tab in CentreTab::ALL {
-        assert!(support::bounds(window, tab.id().to_owned()).is_some());
-        present += 1;
-        click_support::click(window, tab.id().to_owned());
-    }
-    assert_eq!(present, CentreTab::ALL.len());
-    assert_eq!(*clicks.borrow(), CentreTab::ALL.to_vec());
 }
 struct GraphHost {
     model: GraphModel,

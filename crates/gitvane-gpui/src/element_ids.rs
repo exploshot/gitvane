@@ -531,8 +531,6 @@ pub fn ref_row_id(id: &str) -> SharedString {
 
 pub const GRAPH_SEARCH_ID: &str = "graph-search";
 pub const CENTRE_BAR_SELECTOR: &str = "centre-bar";
-pub const CENTRE_TAB_COMMITS_ID: &str = "centre-tab-commits";
-pub const CENTRE_TAB_CHANGES_ID: &str = "centre-tab-changes";
 pub const STASH_PART_TRACKED_ID: &str = "stash-part-tracked";
 pub const STASH_PART_UNTRACKED_ID: &str = "stash-part-untracked";
 pub const HISTORY_ACTIONS_ID: &str = "history-actions";

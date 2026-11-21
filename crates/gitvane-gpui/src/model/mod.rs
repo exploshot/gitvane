@@ -1,7 +1,6 @@
 mod account_form;
 mod agent_runs;
 mod attention;
-mod centre_tab;
 mod ci_insights;
 mod code_search;
 mod command_palette;
@@ -122,7 +121,6 @@ pub use agent_runs::{
     RunControl, RunFact, RunGroup, RunGroupView, RunRow, Selection,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
-pub use centre_tab::CentreTab;
 pub use ci_insights::{
     CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendPoint, ci_attempts, ci_percent,
     ci_seconds, ci_unavailable_line,
@@ -408,8 +406,8 @@ pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
 pub use tab_model::{TabEntry, TabModel};
 pub use tooltip::{TooltipCard, TooltipRow};
 pub use working_tree::{
-    ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
-    WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,
+    ChangeCounts, HunkAction, SECTION_COUNT, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;
 pub use worktree_health::{WorktreeFailure, WorktreeHealth};

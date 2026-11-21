@@ -1004,7 +1004,7 @@ impl AppShell {
             return;
         };
         match (remote.sessions_provider())() {
-            Ok(sessions) => {
+            Ok((sessions, _)) => {
                 let endpoint = sessions.live_endpoints.into_iter().min();
                 if let Some(form) = self.source_dialog.as_mut() {
                     form.set_remote_endpoint(endpoint);

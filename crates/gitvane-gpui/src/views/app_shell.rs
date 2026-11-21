@@ -1432,6 +1432,10 @@ impl AppShell {
         }
         if let Some(index) = existing {
             self.tabs.activate(index);
+            if already_open && let Some(view) = self.tabs.get(index).and_then(OpenRepository::view)
+            {
+                view.update(cx, |view, cx| view.reopened(cx));
+            }
         }
         self.foreign_active = None;
         self.tab_changed(cx);

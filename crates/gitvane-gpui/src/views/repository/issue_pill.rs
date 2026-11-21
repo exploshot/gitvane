@@ -103,7 +103,14 @@ impl RepositoryView {
                 }
                 Err(error) => {
                     if view.finish_issue_lookup(generation, key, None, origin, cx) {
-                        view.report_operation_error(copy::ISSUE_PILL_FAILURE, &error, cx);
+                        match origin {
+                            IssueCardOrigin::Hover => {
+                                view.report_read_error(copy::ISSUE_PILL_FAILURE, &error, cx)
+                            }
+                            IssueCardOrigin::Click => {
+                                view.report_operation_error(copy::ISSUE_PILL_FAILURE, &error, cx)
+                            }
+                        }
                     }
                 }
             },

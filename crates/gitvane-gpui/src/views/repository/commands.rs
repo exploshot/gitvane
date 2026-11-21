@@ -9,7 +9,9 @@ use workspace_runtime::transport::TransportResult;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
-use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, is_superseded, settle, track};
+use crate::jobs::{
+    BackgroundJobs, JobCanceller, JobOutcome, is_endpoint_unsupported, is_superseded, settle, track,
+};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task, failure_detail};
 use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
 use crate::organisms::{CommandHandler, RemoteHandler};
@@ -29,6 +31,7 @@ impl RepositoryView {
                     view.commands.set_options(options);
                     cx.notify();
                 }
+                Err(error) if is_endpoint_unsupported(&error) => {}
                 Err(error) => {
                     view.report_command_error(copy::COMMAND_OPTIONS_LOAD_FAILED, &error, cx)
                 }

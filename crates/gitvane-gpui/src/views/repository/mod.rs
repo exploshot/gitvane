@@ -2417,7 +2417,9 @@ impl RepositoryView {
                 self.identity = identity;
                 self.report_identity(cx);
             }
-            Err(error) => self.report_read_error(copy::IDENTITY_LOAD_FAILED, &error, cx),
+            Err(error) => self.messages.update(cx, |messages, cx| {
+                messages.push_error(copy::IDENTITY_LOAD_FAILED, &error, cx)
+            }),
         }
     }
 

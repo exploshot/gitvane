@@ -161,10 +161,17 @@ fn present_at(
         return Ok(None);
     }
     let ecosystems = [identity.ecosystem];
-    match analyze(&documents, &ecosystems) {
-        Ok(rows) => Ok(Some(rows.iter().any(|row| row.identity == *identity))),
+    let present = analyze(&documents, &ecosystems).and_then(|rows| {
+        if rows.iter().any(|row| row.identity == *identity) {
+            return Ok(Some(true));
+        }
+        let graph = inventory(documents, &ecosystems, sha)?;
+        let found = graph.nodes.iter().any(|node| node.identity == *identity);
+        Ok((found || !graph.truncated).then_some(found))
+    });
+    match present {
         Err(Error::DependencyInsights { .. }) => Ok(None),
-        Err(error) => Err(error),
+        other => other,
     }
 }
 

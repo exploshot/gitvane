@@ -54,8 +54,8 @@ enum PnpmDocumentRole {
 }
 
 pub(crate) struct ParsedLockfile<'a> {
-    pub document: Document<'a>,
-    pub root: &'a str,
+    pub(super) document: Document<'a>,
+    pub(super) root: &'a str,
     value: Value,
     kind: Kind,
 }
@@ -72,7 +72,7 @@ pub(super) struct Locked {
 }
 
 impl<'a> ParsedLockfile<'a> {
-    pub fn parse(input: NpmLockfile<'a>) -> Result<Self> {
+    pub(super) fn parse(input: NpmLockfile<'a>) -> Result<Self> {
         let document = Document { path: input.path, lockfile: true };
         let (root, file) = match input.path.rsplit_once('/') {
             Some((root, file)) => (root, file),
@@ -128,7 +128,7 @@ impl<'a> ParsedLockfile<'a> {
         Ok(())
     }
 
-    pub fn importer(&self, manifest_path: &str) -> Result<String> {
+    pub(super) fn importer(&self, manifest_path: &str) -> Result<String> {
         let directory = match manifest_path.rsplit_once('/') {
             Some((directory, _)) => directory,
             None => "",
@@ -298,7 +298,7 @@ impl<'a> ParsedLockfile<'a> {
         Ok(graph)
     }
 
-    pub fn resolve(
+    pub(super) fn resolve(
         &self,
         importer: &str,
         section: &str,

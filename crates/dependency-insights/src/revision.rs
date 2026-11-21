@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{DependencyInsight, Ecosystem, MAX_DEPENDENCY_INSIGHTS};
 
+use crate::inventory::LockGraphs;
 use crate::{cargo, npm};
 use registry::{CargoConfig, Configuration, NpmConfig};
 
@@ -49,10 +50,27 @@ pub fn analyze(
     analyze_with_cargo_parser(documents, ecosystems, &mut cargo::StandardCargoDocumentParser)
 }
 
+pub(crate) fn analyze_recording(
+    documents: &BTreeMap<String, Vec<u8>>,
+    ecosystems: &[Ecosystem],
+    graphs: &mut LockGraphs,
+) -> Result<Vec<DependencyInsight>> {
+    collect(documents, ecosystems, &mut cargo::StandardCargoDocumentParser, Some(graphs))
+}
+
 pub fn analyze_with_cargo_parser(
     documents: &BTreeMap<String, Vec<u8>>,
     ecosystems: &[Ecosystem],
     parser: &mut impl cargo::CargoDocumentParser,
+) -> Result<Vec<DependencyInsight>> {
+    collect(documents, ecosystems, parser, None)
+}
+
+fn collect(
+    documents: &BTreeMap<String, Vec<u8>>,
+    ecosystems: &[Ecosystem],
+    parser: &mut impl cargo::CargoDocumentParser,
+    mut graphs: Option<&mut LockGraphs>,
 ) -> Result<Vec<DependencyInsight>> {
     if documents.len() > MAX_REVISION_DOCUMENTS {
         return Err(invalid(INPUT_INVALID));
@@ -109,6 +127,9 @@ pub fn analyze_with_cargo_parser(
                 parser,
                 Some(documents),
             )?;
+            if let Some(graphs) = graphs.as_deref_mut() {
+                cargo_cache.record_graphs(&rows, graphs)?;
+            }
             let configured = Configuration::from_result(cargo_configuration(documents, path));
             let workspace_configured = Configuration::from_result(cargo_configuration(
                 documents,
@@ -156,7 +177,8 @@ pub fn analyze_with_cargo_parser(
             };
             let workspace_configured =
                 Configuration::from_result(npm_configuration(documents, &workspace_path));
-            let mut rows = npm::parse_manifest(path, bytes, lock, &context)?;
+            let mut rows =
+                npm::parse_manifest_recording(path, bytes, lock, &context, graphs.as_deref_mut())?;
             for row in &mut rows {
                 let redirected = match (&configured, &workspace_configured) {
                     (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
@@ -232,13 +254,6 @@ fn cargo_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Res
         }
     }
     Ok(config)
-}
-
-pub(crate) fn npm_registry_context(
-    documents: &BTreeMap<String, Vec<u8>>,
-    manifest_path: &str,
-) -> npm::RegistryContext {
-    registry_context(&Configuration::from_result(npm_configuration(documents, manifest_path)))
 }
 
 fn registry_context(configured: &Configuration<NpmConfig>) -> npm::RegistryContext {

@@ -2,7 +2,7 @@ mod document;
 mod lockfile;
 mod spans;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use shared_errors::Result;
 use shared_types::dependency_insights::{
@@ -11,15 +11,9 @@ use shared_types::dependency_insights::{
     PackageSource, ReleaseAvailability, ResolutionState, ResolvedVersion,
 };
 
+use crate::inventory::LockGraphs;
 use document::Document;
 use lockfile::ParsedLockfile;
-
-pub(crate) fn lock_graph(
-    input: NpmLockfile<'_>,
-    registry: &RegistryContext,
-) -> Result<crate::inventory::LockGraph> {
-    ParsedLockfile::parse(input)?.graph(registry)
-}
 
 pub use document::{
     MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, MAX_NPM_STRING_BYTES,
@@ -111,6 +105,16 @@ pub fn parse_manifest(
     bytes: &[u8],
     lockfile: Option<NpmLockfile<'_>>,
     registry: &RegistryContext,
+) -> Result<Vec<DependencyInsight>> {
+    parse_manifest_recording(path, bytes, lockfile, registry, None)
+}
+
+pub(crate) fn parse_manifest_recording(
+    path: &str,
+    bytes: &[u8],
+    lockfile: Option<NpmLockfile<'_>>,
+    registry: &RegistryContext,
+    graphs: Option<&mut LockGraphs>,
 ) -> Result<Vec<DependencyInsight>> {
     let document = Document { path, lockfile: false };
     registry.validate(document)?;
@@ -264,6 +268,13 @@ pub fn parse_manifest(
                 releases: ReleaseAvailability::default(),
                 provenance: AdvisoryProvenance::default(),
             });
+        }
+    }
+    if let (Some(graphs), Some(lockfile)) = (graphs, &parsed_lock) {
+        for resolved in insights.iter().filter_map(|row| row.resolved.as_ref()) {
+            if let Entry::Vacant(slot) = graphs.graphs.entry(resolved.lockfile_path.clone()) {
+                slot.insert(lockfile.graph(registry, &mut graphs.truncated)?);
+            }
         }
     }
     Ok(insights)

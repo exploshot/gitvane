@@ -23,6 +23,8 @@ const PNPM_LEGACY_MAJOR: u64 = 5;
 const UNSUPPORTED_LOCKFILE: &str = "unsupported lockfile filename or version";
 const INVALID_VERSION: &str = "lockfile dependency lacks a valid exact version";
 const INVALID_ENTRY: &str = "invalid lockfile dependency entry";
+const PACKAGES_KEY: &str = "packages";
+const SNAPSHOTS_KEY: &str = "snapshots";
 const PNPM_SNAPSHOT_MAJOR: u64 = 9;
 const NPM_EDGE_SECTIONS: [&str; 2] = ["dependencies", "optionalDependencies"];
 const NPM_LEGACY_EDGE_SECTIONS: [&str; 1] = ["requires"];
@@ -115,7 +117,7 @@ impl<'a> ParsedLockfile<'a> {
         let object = self.document.object(&self.value)?;
         let required = match self.kind {
             Kind::Npm(NPM_LEGACY_MAJOR) => "dependencies",
-            Kind::Npm(_) => "packages",
+            Kind::Npm(_) => PACKAGES_KEY,
             Kind::Pnpm(PNPM_LEGACY_MAJOR) if !object.contains_key("importers") => return Ok(()),
             Kind::Pnpm(_) => "importers",
         };
@@ -141,20 +143,27 @@ impl<'a> ParsedLockfile<'a> {
             .ok_or_else(|| self.document.error("manifest is outside the lockfile workspace"))
     }
 
-    pub(super) fn graph(&self, registry: &RegistryContext) -> Result<LockGraph> {
+    pub(super) fn graph(
+        &self,
+        registry: &RegistryContext,
+        truncated: &mut bool,
+    ) -> Result<LockGraph> {
         let document = self.document;
         let object = document.object(&self.value)?;
         match self.kind {
-            Kind::Npm(NPM_LEGACY_MAJOR) => {
-                self.npm_graph(self.legacy_entries(object)?, &NPM_LEGACY_EDGE_SECTIONS, registry)
-            }
+            Kind::Npm(NPM_LEGACY_MAJOR) => self.npm_graph(
+                self.legacy_entries(object)?,
+                &NPM_LEGACY_EDGE_SECTIONS,
+                registry,
+                truncated,
+            ),
             Kind::Npm(_) => {
-                let packages = document.object(document.required(object, "packages")?)?;
+                let packages = document.object(document.required(object, PACKAGES_KEY)?)?;
                 let mut entries = Vec::with_capacity(packages.len());
                 for (key, entry) in packages {
                     entries.push((key.clone(), document.object(entry)?));
                 }
-                self.npm_graph(entries, &NPM_EDGE_SECTIONS, registry)
+                self.npm_graph(entries, &NPM_EDGE_SECTIONS, registry, truncated)
             }
             Kind::Pnpm(major) => self.pnpm_graph(object, major, registry),
         }
@@ -191,6 +200,7 @@ impl<'a> ParsedLockfile<'a> {
         entries: Vec<(String, &serde_json::Map<String, Value>)>,
         sections: &[&str],
         registry: &RegistryContext,
+        truncated: &mut bool,
     ) -> Result<LockGraph> {
         let document = self.document;
         let keys: BTreeMap<&str, Arc<str>> =
@@ -214,7 +224,10 @@ impl<'a> ParsedLockfile<'a> {
             let version = match exact_version(raw) {
                 Some(version) => version,
                 None if raw.len() <= MAX_DEPENDENCY_VERSION_BYTES => raw.to_owned(),
-                None => return Err(document.error(INVALID_VERSION)),
+                None => {
+                    *truncated = true;
+                    continue;
+                }
             };
             let name = match (document.optional_string(entry, "name")?, alias_target) {
                 (Some(name), _) | (None, Some(name)) => name,
@@ -222,7 +235,10 @@ impl<'a> ParsedLockfile<'a> {
             };
             let source = match document.optional_string(entry, "resolved")? {
                 Some(resolved) => location_source(document, resolved)?,
-                None => registry.source(name),
+                None => match source_from_specifier(raw) {
+                    Some(source) => source,
+                    None => registry.source(name),
+                },
             };
             let mut dependencies = Vec::new();
             for section in sections {
@@ -253,7 +269,7 @@ impl<'a> ParsedLockfile<'a> {
         registry: &RegistryContext,
     ) -> Result<LockGraph> {
         let document = self.document;
-        let section = if major == PNPM_SNAPSHOT_MAJOR { "snapshots" } else { "packages" };
+        let section = if major == PNPM_SNAPSHOT_MAJOR { SNAPSHOTS_KEY } else { PACKAGES_KEY };
         let mut graph = LockGraph::new();
         let Some(packages) = object.get(section) else { return Ok(graph) };
         for (key, entry) in document.object(packages)? {
@@ -309,7 +325,7 @@ impl<'a> ParsedLockfile<'a> {
             }
             document.object(document.required(object, "dependencies")?)?.get(alias)
         } else {
-            let packages = document.object(document.required(object, "packages")?)?;
+            let packages = document.object(document.required(object, PACKAGES_KEY)?)?;
             hoist(importer, alias, importer_parent, |key| Ok(packages.get(&key)))?
         };
         let Some(entry) = entry else { return Ok(None) };
@@ -354,7 +370,11 @@ impl<'a> ParsedLockfile<'a> {
         let version = if matches!(source, PackageSource::Git | PackageSource::Path) {
             None
         } else {
-            Some(exact_version(raw).ok_or_else(|| document.error(INVALID_VERSION))?)
+            match (exact_version(raw), source_from_specifier(raw)) {
+                (Some(version), _) => Some(version),
+                (None, Some(_)) => None,
+                (None, None) => return Err(document.error(INVALID_VERSION)),
+            }
         };
         Ok(Some(Locked { name: actual_name.to_owned(), version, source }))
     }
@@ -404,7 +424,7 @@ impl<'a> ParsedLockfile<'a> {
             .ok_or_else(|| document.error(INVALID_VERSION))?;
         let version = exact_version(version_text).ok_or_else(|| document.error(INVALID_VERSION))?;
         let mut source = registry.source(name);
-        if let Some(packages) = object.get("packages") {
+        if let Some(packages) = object.get(PACKAGES_KEY) {
             let packages = document.object(packages)?;
             let candidates = [
                 format!("{name}@{raw}"),

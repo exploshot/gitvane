@@ -667,7 +667,18 @@ impl AppShell {
             | ShellPage::Agents
             | ShellPage::Settings => None,
         };
-        self.footer.update(cx, |footer, cx| footer.set_review_label(label, cx));
+        let repository = match self.navigation.page() {
+            ShellPage::Workspace => self
+                .tabs
+                .active()
+                .and_then(OpenRepository::view)
+                .map(|view| view.read(cx).footer_label()),
+            _ => None,
+        };
+        self.footer.update(cx, |footer, cx| {
+            footer.set_review_label(label, cx);
+            footer.set_repository(repository, cx);
+        });
     }
 
     fn fresh_tab_id(&self) -> Result<String, Error> {

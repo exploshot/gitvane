@@ -68,6 +68,7 @@ pub use graph_insights::{
 #[cfg(test)]
 #[path = "../tests/unit/bounded_record_codec.rs"]
 mod bounded_record_codec_tests;
+mod dependency_inventory_cache;
 #[cfg(test)]
 #[path = "../tests/unit/error.rs"]
 mod error_tests;
@@ -227,6 +228,7 @@ pub use commit_nodes::{
     get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
 };
 pub use db::{StoreHandle, open_in_memory, open_or_create};
+pub use dependency_inventory_cache::{get_dependency_inventory, put_dependency_inventory};
 pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_scheduled_advisory_corpus_snapshot, get_window_bounds, get_workspace_session,

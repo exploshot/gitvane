@@ -28,6 +28,7 @@ const GIT_CONFIG_GET: &str = "--get";
 const HOOKS_PATH_CONFIG: &str = "core.hooksPath";
 const MISSING_CONFIG_EXIT: i32 = 1;
 const INVALID_CONFIG_VALUE: &str = "Git returned an invalid hooks path";
+const GIT_EXECUTABLE_MISSING: &str = "git executable not found on PATH";
 const INVALID_PULL_CONFIG_VALUE: &str = "Git returned an invalid pull configuration value";
 const HOOKS_PATH_OPERATION: &str = "resolve_hooks_path";
 const PULL_CONFIG_OPERATION: &str = "read_pull_config";
@@ -227,6 +228,15 @@ pub(crate) fn caller_fetch_values(
     Ok(value.split('\n').map(str::to_owned).collect())
 }
 
+fn spawn_error(operation: &'static str, error: &std::io::Error) -> Error {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            Error::Git { operation, detail: GIT_EXECUTABLE_MISSING.to_owned() }
+        }
+        _ => Error::Git { operation, detail: error.to_string() },
+    }
+}
+
 pub(crate) fn capture_capped_output(
     command: &mut Command,
     operation: &'static str,
@@ -238,7 +248,7 @@ pub(crate) fn capture_capped_output(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+        .map_err(|error| spawn_error(operation, &error))?;
     let stdout = child
         .stdout
         .take()

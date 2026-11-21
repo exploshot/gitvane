@@ -27,7 +27,8 @@ use crate::atoms::{
     ActionHandler, ButtonKind, ClickHandler, FilterTrailer, FocusRing, IconButtonKind, IconName,
     SurfaceVariant, button, counted_search_field, edited_filter, edited_query, edited_text,
     icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter,
-    split_pane_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
+    split_pane_handle, surface, text_action, text_input, text_input_embedded, toolbar_divider,
+    viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -84,6 +85,7 @@ use crate::model::{
     unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
     worktree_unavailable_line,
 };
+use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
     CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DropdownAlign, GapAction,
     HashAction, InsightsToggleAction, IssueHover, IssueOpen, RowContext, Segment, Switcher,
@@ -2451,7 +2453,7 @@ impl RepositoryView {
     fn load_commit_prefix(&mut self, cx: &mut Context<Self>) {
         let generation = self.insight_loads.begin();
         let message =
-            Some(self.composer.summary().trim().to_owned()).filter(|text| !text.is_empty());
+            Some(self.composer.commit_summary().trim().to_owned()).filter(|text| !text.is_empty());
         let delay =
             if message.is_some() { theme::MESSAGE_INSIGHTS_DEBOUNCE } else { Duration::ZERO };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -2557,19 +2559,19 @@ impl RepositoryView {
 
     fn toggle_working(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(plan) = self.shown_mut().toggle(index) {
-            self.run_mutation(plan, false, cx);
+            self.run_mutation(plan, None, cx);
         }
     }
 
     fn bulk_working(&mut self, group: WorkingGroup, cx: &mut Context<Self>) {
         if let Some(plan) = self.shown_mut().bulk(group) {
-            self.run_mutation(plan, false, cx);
+            self.run_mutation(plan, None, cx);
         }
     }
 
     fn ignore_working(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(plan) = self.shown_mut().ignore(index) {
-            self.run_mutation(plan, false, cx);
+            self.run_mutation(plan, None, cx);
         }
     }
 
@@ -2582,16 +2584,27 @@ impl RepositoryView {
         released
     }
 
-    fn run_mutation(&mut self, plan: WorkingMutation, commit: bool, cx: &mut Context<Self>) {
+    fn run_mutation(
+        &mut self,
+        plan: WorkingMutation,
+        action: Option<ComposerAction>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.release_source(cx) {
             return;
         }
+        let commit = action.is_some_and(ComposerAction::creates_commit);
         if let Some(plan) = self.shown_mut().start(plan, commit) {
-            self.spawn_mutation(plan, commit, cx);
+            self.spawn_mutation(plan, action, cx);
         }
     }
 
-    fn spawn_mutation(&mut self, plan: WorkingMutation, commit: bool, cx: &mut Context<Self>) {
+    fn spawn_mutation(
+        &mut self,
+        plan: WorkingMutation,
+        action: Option<ComposerAction>,
+        cx: &mut Context<Self>,
+    ) {
         let WorkingMutation { job, failure, operations, follow } = plan;
         if let Some((group, _)) = &follow
             && self.working_side.is_some()
@@ -2599,25 +2612,39 @@ impl RepositoryView {
             self.working_side = Some(*group);
         }
         let target = self.working_target();
-        let running = self.runtime.mutate_all(self.shown_path(), operations);
+        let path = self.shown_path();
+        let running = self.runtime.mutate_all(path.clone(), operations);
         self.spawn_tracked(job, running, cx, move |view, outcome, cx| {
             view.working_model_mut(target).finish();
             match outcome {
-                Ok(_) => view.finish_mutation(commit, cx),
-                Err(error) => view.fail_mutation(failure, commit, error, cx),
+                Ok(_) => view.finish_mutation(action, path, cx),
+                Err(error) => view.fail_mutation(failure, action, error, cx),
             }
         });
     }
 
-    fn finish_mutation(&mut self, commit: bool, cx: &mut Context<Self>) {
-        if commit {
-            self.composer.reset();
-            self.reload(cx);
-            if self.inspected.is_some() {
-                self.load_working(WorkingTarget::Inspected, cx);
+    fn finish_mutation(
+        &mut self,
+        action: Option<ComposerAction>,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            Some(ComposerAction::Stash) => {
+                self.composer.reset_stash();
+                self.reload(cx);
             }
-        } else {
-            self.refresh_working(cx);
+            Some(action) => {
+                self.composer.reset_commit();
+                self.reload(cx);
+                if action == ComposerAction::CommitAndPush {
+                    self.push_committed(path, cx);
+                }
+                if self.inspected.is_some() {
+                    self.load_working(WorkingTarget::Inspected, cx);
+                }
+            }
+            None => self.refresh_working(cx),
         }
         cx.notify();
     }
@@ -2652,6 +2679,7 @@ impl RepositoryView {
     }
 
     fn focus_commit(&mut self, cx: &mut Context<Self>) {
+        self.composer.set_tab(ComposerTab::Commit);
         self.close_panels();
         self.switcher_menu = None;
         self.show_subview(RepositorySubview::History, cx);
@@ -3027,11 +3055,11 @@ impl RepositoryView {
     fn fail_mutation(
         &mut self,
         failure: &'static str,
-        commit: bool,
+        action: Option<ComposerAction>,
         error: Error,
         cx: &mut Context<Self>,
     ) {
-        if !commit {
+        if action.is_none() {
             self.refresh_working(cx);
         }
         self.messages.update(cx, |messages, cx| messages.push_error(failure, &error, cx));
@@ -3047,7 +3075,7 @@ impl RepositoryView {
     ) {
         match self.diff.hunk_selection(file, hunk) {
             Some(selection) => {
-                self.run_mutation(WorkingMutation::for_hunk(action, selection), false, cx)
+                self.run_mutation(WorkingMutation::for_hunk(action, selection), None, cx)
             }
             None => self.report_hunk_not_actionable(cx),
         }
@@ -3090,7 +3118,7 @@ impl RepositoryView {
     fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.working_focus, cx);
         if let Some(DiscardTarget { selection, .. }) = self.pending_discard.take() {
-            self.run_mutation(WorkingMutation::for_hunk(HunkKind::Discard, selection), false, cx);
+            self.run_mutation(WorkingMutation::for_hunk(HunkKind::Discard, selection), None, cx);
         }
         cx.notify();
     }
@@ -3152,7 +3180,30 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn edit_composer(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut ComposerModel)) {
+        edit(&mut self.composer);
+        cx.notify();
+    }
+
+    fn submit_stash(&mut self, cx: &mut Context<Self>) {
+        let stash = self.composer.stash_plan();
+        let plan = WorkingMutation {
+            job: stash.job,
+            failure: stash.failure,
+            operations: vec![stash.operation],
+            follow: None,
+        };
+        self.run_mutation(plan, Some(ComposerAction::Stash), cx);
+        cx.notify();
+    }
+
     fn submit_commit(&mut self, cx: &mut Context<Self>) {
+        self.composer.set_tab(ComposerTab::Commit);
+        let action = if self.composer.push_after() {
+            ComposerAction::CommitAndPush
+        } else {
+            ComposerAction::Commit
+        };
         let now = chrono::Local::now();
         let moment = CommitMoment {
             timestamp: now.timestamp(),
@@ -3164,7 +3215,7 @@ impl RepositoryView {
             WorkingTarget::Inspected => &mut self.inspected_working,
         };
         match model.submit_commit(&self.composer, self.identity.as_ref(), moment) {
-            Ok(plan) => self.spawn_mutation(plan, true, cx),
+            Ok(plan) => self.spawn_mutation(plan, Some(action), cx),
             Err(refusal) => {
                 let line = match refusal {
                     ComposerRefusal::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
@@ -3251,7 +3302,7 @@ impl RepositoryView {
 
     fn move_selected(&mut self, from: WorkingGroup, cx: &mut Context<Self>) {
         if let Some(plan) = self.shown_mut().move_selected(from) {
-            self.run_mutation(plan, false, cx);
+            self.run_mutation(plan, None, cx);
         }
     }
 
@@ -3349,7 +3400,13 @@ impl RepositoryView {
         };
         let focused = handle.is_focused(window);
         let focus_target = handle.clone();
-        text_input(id, text, placeholder, focused, lines)
+        let input = match field {
+            ComposerField::Summary | ComposerField::Description => {
+                text_input_embedded(id, text, placeholder, focused, lines)
+            }
+            _ => text_input(id, text, placeholder, focused, lines),
+        };
+        input
             .track_focus(&handle)
             .on_mouse_down(
                 MouseButton::Left,
@@ -3364,7 +3421,8 @@ impl RepositoryView {
                     edited_text(this.composer.active_text(), &event.keystroke, multiline)
                 {
                     this.composer.set_active_text(text);
-                    if field == ComposerField::Summary {
+                    if field == ComposerField::Summary && this.composer.tab() == ComposerTab::Commit
+                    {
                         this.load_commit_prefix(cx);
                     }
                     cx.notify();
@@ -3476,6 +3534,11 @@ impl RepositoryView {
         let identity = self.identity.as_ref().map(|identity| {
             SharedString::from(copy::identity_line(&identity.name, &identity.email))
         });
+        let tabs = entity.clone();
+        let options = entity.clone();
+        let push_after = entity.clone();
+        let skip_hooks = entity.clone();
+        let stash = entity.clone();
         let toggle_author = entity.clone();
         let amend = entity.clone();
         let retarget = entity.clone();
@@ -3492,22 +3555,48 @@ impl RepositoryView {
             description,
             author,
             &CommitComposer {
+                tab: self.composer.tab(),
+                stash_blocked: self.shown().mutating(),
+                options_open: self.composer.options_open(),
+                push_after: self.composer.push_after(),
+                skip_hooks: self.composer.skip_hooks(),
+                remaining: self.composer.summary_remaining(),
                 amend: self.composer.amend(),
                 amend_state: self.composer.amend_state(head),
                 staged,
                 committing,
                 commit_blocked,
                 amend_available: head.is_some(),
-                show_description: staged > 0 || !self.composer.description().is_empty(),
                 author_editing: self.composer.author_editing(),
                 identity,
                 suggestion: self
                     .commit_prefix
                     .as_deref()
-                    .filter(|prefix| !self.composer.summary().starts_with(prefix))
+                    .filter(|prefix| !self.composer.commit_summary().starts_with(prefix))
                     .map(|prefix| SharedString::from(copy::composer_suggestion_line(prefix))),
             },
             ComposerHandlers {
+                on_tab: Rc::new(move |tab, _, cx| {
+                    tabs.update(cx, |view, cx| view.edit_composer(cx, |c| c.set_tab(tab)))
+                }),
+                on_options: Box::new(move |_, _, cx| {
+                    options.update(cx, |view, cx| {
+                        view.edit_composer(cx, ComposerModel::toggle_options)
+                    })
+                }),
+                on_push_after: Box::new(move |_, _, cx| {
+                    push_after.update(cx, |view, cx| {
+                        view.edit_composer(cx, ComposerModel::toggle_push_after)
+                    })
+                }),
+                on_skip_hooks: Box::new(move |_, _, cx| {
+                    skip_hooks.update(cx, |view, cx| {
+                        view.edit_composer(cx, ComposerModel::toggle_skip_hooks)
+                    })
+                }),
+                on_stash: Box::new(move |_, _, cx| {
+                    stash.update(cx, |view, cx| view.submit_stash(cx))
+                }),
                 on_author: Box::new(move |_, window, cx| {
                     toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
                 }),

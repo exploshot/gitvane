@@ -8,10 +8,33 @@ use workspace_runtime::message_insights::ticket_key;
 use workspace_runtime::mutations::MutationOperation;
 
 use super::coupling::Notice;
+use super::management::{ManagementPlan, stash_plan};
 use crate::copy;
 use crate::messages::MessageSeverity;
 
+const STASH_INCLUDE_UNTRACKED: bool = true;
 const PARAGRAPH_BREAK: &str = "\n\n";
+pub const SUMMARY_LIMIT: usize = 72;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerAction {
+    Commit,
+    CommitAndPush,
+    Stash,
+}
+
+impl ComposerAction {
+    pub fn creates_commit(self) -> bool {
+        self != Self::Stash
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ComposerTab {
+    #[default]
+    Commit,
+    Stash,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ComposerField {
@@ -57,15 +80,80 @@ pub struct ComposerModel {
     author_name: String,
     author_email: String,
     field: ComposerField,
+    tab: ComposerTab,
+    options_open: bool,
+    push_after: bool,
+    skip_hooks: bool,
+    stash_title: String,
+    stash_description: String,
 }
 
 impl ComposerModel {
     pub fn summary(&self) -> &str {
-        &self.summary
+        match self.tab {
+            ComposerTab::Commit => &self.summary,
+            ComposerTab::Stash => &self.stash_title,
+        }
     }
 
     pub fn description(&self) -> &str {
-        &self.description
+        match self.tab {
+            ComposerTab::Commit => &self.description,
+            ComposerTab::Stash => &self.stash_description,
+        }
+    }
+
+    pub fn tab(&self) -> ComposerTab {
+        self.tab
+    }
+
+    pub fn set_tab(&mut self, tab: ComposerTab) {
+        self.tab = tab;
+        self.field = ComposerField::Summary;
+    }
+
+    pub fn options_open(&self) -> bool {
+        self.options_open
+    }
+
+    pub fn toggle_options(&mut self) {
+        self.options_open = !self.options_open;
+    }
+
+    pub fn push_after(&self) -> bool {
+        self.push_after
+    }
+
+    pub fn toggle_push_after(&mut self) {
+        self.push_after = !self.push_after;
+    }
+
+    pub fn skip_hooks(&self) -> bool {
+        self.skip_hooks
+    }
+
+    pub fn toggle_skip_hooks(&mut self) {
+        self.skip_hooks = !self.skip_hooks;
+    }
+
+    pub fn summary_remaining(&self) -> i64 {
+        SUMMARY_LIMIT as i64 - self.summary.chars().count() as i64
+    }
+
+    pub fn stash_plan(&self) -> ManagementPlan {
+        stash_plan(&self.stash_message(), STASH_INCLUDE_UNTRACKED)
+    }
+
+    fn stash_message(&self) -> String {
+        [self.stash_title.trim(), self.stash_description.trim()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(PARAGRAPH_BREAK)
+    }
+
+    pub fn commit_summary(&self) -> &str {
+        &self.summary
     }
 
     pub fn field(&self) -> ComposerField {
@@ -78,19 +166,21 @@ impl ComposerModel {
 
     pub fn active_text(&self) -> &str {
         match self.field {
-            ComposerField::Summary => &self.summary,
-            ComposerField::Description => &self.description,
+            ComposerField::Summary => self.summary(),
+            ComposerField::Description => self.description(),
             ComposerField::AuthorName => &self.author_name,
             ComposerField::AuthorEmail => &self.author_email,
         }
     }
 
     pub fn set_active_text(&mut self, text: String) {
-        match self.field {
-            ComposerField::Summary => self.summary = text,
-            ComposerField::Description => self.description = text,
-            ComposerField::AuthorName => self.author_name = text,
-            ComposerField::AuthorEmail => self.author_email = text,
+        match (self.field, self.tab) {
+            (ComposerField::Summary, ComposerTab::Commit) => self.summary = text,
+            (ComposerField::Summary, ComposerTab::Stash) => self.stash_title = text,
+            (ComposerField::Description, ComposerTab::Commit) => self.description = text,
+            (ComposerField::Description, ComposerTab::Stash) => self.stash_description = text,
+            (ComposerField::AuthorName, _) => self.author_name = text,
+            (ComposerField::AuthorEmail, _) => self.author_email = text,
         }
     }
 
@@ -218,7 +308,7 @@ impl ComposerModel {
             },
             author_date: None,
             committer_date: None,
-            no_verify: false,
+            no_verify: self.skip_hooks,
         };
         Ok(if self.amend {
             MutationOperation::AmendCommit { request }
@@ -227,19 +317,31 @@ impl ComposerModel {
         })
     }
 
-    pub fn reset(&mut self) {
+    pub fn reset_stash(&mut self) {
+        self.stash_title.clear();
+        self.stash_description.clear();
+        if self.tab == ComposerTab::Stash {
+            self.field = ComposerField::Summary;
+        }
+    }
+
+    pub fn reset_commit(&mut self) {
         self.summary.clear();
         self.description.clear();
         self.amend = false;
         self.amend_head = None;
         self.author_editing = false;
         self.clear_author();
-        self.field = ComposerField::Summary;
+        if self.tab == ComposerTab::Commit {
+            self.field = ComposerField::Summary;
+        }
     }
 
     fn is_blank(&self) -> bool {
         self.summary.is_empty()
             && self.description.is_empty()
+            && self.stash_title.is_empty()
+            && self.stash_description.is_empty()
             && !self.amend
             && !self.author_editing
     }

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
@@ -102,6 +102,24 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub(super) fn push_committed(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some((remotes, current)) = self.command_context() else {
+            return;
+        };
+        let branch = match path == self.path {
+            true => current,
+            false => match &self.state {
+                RepositoryState::Ready(data) => data.worktree_branch(&path),
+                _ => None,
+            },
+        };
+        match self.commands.run(CommandKind::Push, &remotes, branch.as_deref()) {
+            Ok(plan) => self.spawn_command_at(path, vec![plan], None, cx),
+            Err(refusal) => self.refuse_command(refusal, cx),
+        }
+        cx.notify();
+    }
+
     pub(super) fn fetch_remotes(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
         match self.commands.fetch_remotes(&names) {
             Ok(plans) => self.spawn_command(plans, None, cx),
@@ -160,6 +178,16 @@ impl RepositoryView {
         save: Option<RepositoryCommandOptions>,
         cx: &mut Context<Self>,
     ) {
+        self.spawn_command_at(self.path.clone(), plans, save, cx);
+    }
+
+    fn spawn_command_at(
+        &mut self,
+        path: PathBuf,
+        plans: Vec<CommandPlan>,
+        save: Option<RepositoryCommandOptions>,
+        cx: &mut Context<Self>,
+    ) {
         let saving =
             save.map(|options| self.runtime.set_command_options(self.path.clone(), options));
         let scheduler_job = match plans
@@ -184,7 +212,6 @@ impl RepositoryView {
         });
         self.commands.set_pull_job(pull_job);
         let runtime = self.runtime.clone();
-        let path = self.path.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

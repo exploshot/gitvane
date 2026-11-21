@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -417,6 +418,15 @@ impl RepositoryData {
             .iter()
             .find(|worktree| worktree.path == path)
             .map(|worktree| worktree.path.as_str())
+    }
+
+    pub fn worktree_branch(&self, path: &Path) -> Option<String> {
+        self.worktrees
+            .listed()?
+            .iter()
+            .find(|worktree| Path::new(&worktree.path) == path)?
+            .branch_name
+            .clone()
     }
 
     pub fn worktree_entry(&self, id: &str) -> Option<(usize, &Worktree)> {

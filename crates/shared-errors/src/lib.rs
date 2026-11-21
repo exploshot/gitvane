@@ -57,7 +57,7 @@ pub mod subtree;
 pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
 pub use branch_removal::{BranchRemovalRejection, BranchVerdictKind};
-pub use dependency_insights_rules::{DependencyInsightsRejection, DependencyUnavailableReason};
+pub use dependency_insights_rules::DependencyInsightsRejection;
 pub use pull_request_start::PullRequestStartRejection;
 pub use remote_clone::RemoteCloneRefusal;
 pub use remote_protocol::RemoteProtocolRefusal;
@@ -993,9 +993,6 @@ pub enum Error {
 
     #[error("dependency insights rejected: {reason}")]
     DependencyInsights { reason: DependencyInsightsRejection },
-
-    #[error("dependency data unavailable: {reason}")]
-    DependencyUnavailable { reason: DependencyUnavailableReason },
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },

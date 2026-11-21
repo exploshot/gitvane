@@ -61,15 +61,3 @@ pub enum DependencyInsightsRejection {
     #[error("{ecosystem} release request rate limited")]
     ReleaseRateLimited { ecosystem: String, retry_after_seconds: Option<u64> },
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum DependencyUnavailableReason {
-    #[error("the remote host is unreachable")]
-    RemoteUnreachable,
-    #[error("the path is missing")]
-    PathMissing,
-    #[error("the revision is missing")]
-    RevisionMissing,
-    #[error("a dependency limit was exceeded")]
-    LimitExceeded,
-}

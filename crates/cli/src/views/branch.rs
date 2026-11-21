@@ -1,10 +1,12 @@
 use super::{render_table, sanitize};
 use shared_types::{
-    BranchFastForwardOutcome, BranchHygieneReport, BranchHygieneVerdict, BranchRef, RefKind,
+    BranchFastForwardOutcome, BranchHygieneReport, BranchHygieneVerdict, BranchRef,
+    BranchRemoteContainment, RefKind,
 };
 
 const TITLE: &str = "Branches";
 const HEADERS: [&str; 6] = ["KIND", "NAME", "TARGET", "UPSTREAM", "AHEAD", "BEHIND"];
+const CONTAINMENT_HEADERS: [&str; 5] = ["BRANCH", "UPSTREAM", "AHEAD", "BEHIND", "CONTAINED IN"];
 const EMPTY: &str = "Branches\nNo branches.\n";
 const NO_UPSTREAM: &str = "-";
 const LOCAL: &str = "local";
@@ -57,6 +59,39 @@ pub fn hygiene(report: &BranchHygieneReport) -> String {
         })
         .collect();
     render_table(HYGIENE_TITLE, HYGIENE_HEADERS, rows)
+}
+
+pub fn containment(branches: &[BranchRemoteContainment]) -> String {
+    if branches.is_empty() {
+        return EMPTY.to_owned();
+    }
+    let rows = branches
+        .iter()
+        .map(|branch| {
+            let upstream = match &branch.upstream {
+                Some(upstream) => sanitize(upstream),
+                None => NO_UPSTREAM.to_owned(),
+            };
+            let remotes = if branch.contained_in_remotes.is_empty() {
+                NO_UPSTREAM.to_owned()
+            } else {
+                branch
+                    .contained_in_remotes
+                    .iter()
+                    .map(|name| sanitize(name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            [
+                sanitize(&branch.name),
+                upstream,
+                branch.ahead.to_string(),
+                branch.behind.to_string(),
+                remotes,
+            ]
+        })
+        .collect();
+    render_table(TITLE, CONTAINMENT_HEADERS, rows)
 }
 
 pub fn render(branches: &[BranchRef]) -> String {

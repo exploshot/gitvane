@@ -3,9 +3,13 @@ use shared_types::{
     MergeCleanupRecoveryOutcome, StagedPathStatus, Worktree, WorktreeState,
     WorktreeUnavailableReason,
 };
+use workspace_runtime::worktree_overview::WorktreeOverview;
 
 const TITLE: &str = "Worktrees";
 const HEADERS: [&str; 4] = ["BRANCH", "HEAD", "STATUS", "PATH"];
+const OVERVIEW_HEADERS: [&str; 5] = ["BRANCH", "STATE", "UPSTREAM", "AGENT", "PATH"];
+const DIRTY: &str = "dirty";
+const CLEAN: &str = "clean";
 const NO_BRANCH: &str = "(no branch)";
 const NO_HEAD: &str = "(none)";
 const EMPTY: &str = "Worktrees\nNo worktrees.\n";
@@ -30,6 +34,36 @@ pub fn render(worktrees: &[Worktree]) -> String {
     ordered.insert(0, first);
     let rows = ordered.into_iter().map(row).collect();
     render_table(TITLE, HEADERS, rows)
+}
+
+pub fn overview(entries: &[WorktreeOverview]) -> String {
+    if entries.is_empty() {
+        return EMPTY.to_owned();
+    }
+    let rows = entries
+        .iter()
+        .map(|entry| {
+            let branch = match &entry.branch_name {
+                Some(branch) => branch.as_str(),
+                None => NO_BRANCH,
+            };
+            let dirty = match entry.dirty {
+                Some(true) => DIRTY,
+                Some(false) => CLEAN,
+                None => NO_STATUS,
+            };
+            let divergence = match (entry.ahead, entry.behind) {
+                (Some(ahead), Some(behind)) => format!("+{ahead}/-{behind}"),
+                _ => NO_STATUS.to_owned(),
+            };
+            let agent = match &entry.agent {
+                Some(lease) => sanitize(&lease.owner),
+                None => NO_STATUS.to_owned(),
+            };
+            [sanitize(branch), dirty.to_owned(), divergence, agent, sanitize(&entry.path)]
+        })
+        .collect();
+    render_table(TITLE, OVERVIEW_HEADERS, rows)
 }
 
 pub fn render_state(state: &WorktreeState) -> String {

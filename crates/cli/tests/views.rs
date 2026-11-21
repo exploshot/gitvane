@@ -227,7 +227,7 @@ fn subtree_view_reports_malformed_metadata_without_claiming_no_subtrees() {
 #[test]
 fn json_is_opt_in_and_piped_human_errors_use_stderr() {
     let cli = Cli::try_parse_from(["gv", "worktree", "list", "--repo", "/repo"]).unwrap();
-    assert_eq!(cli.command, Command::Worktree { command: WorktreeCommand::List });
+    assert_eq!(cli.command, Command::Worktree { command: WorktreeCommand::List { status: false } });
     assert_eq!(cli.global.repo, Some("/repo".into()));
     assert!(!cli.global.json);
     let temporary = tempfile::tempdir().unwrap();

@@ -3,6 +3,7 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use futures_util::stream::{self, StreamExt};
@@ -31,6 +32,7 @@ pub trait DashboardSource: Send + Sync + 'static {
     fn restoration(&self) -> GrantRestoration {
         GrantRestoration::default()
     }
+    fn invalidate_reads(&self) {}
     fn probe(&self, path: String) -> DashboardFuture<'_, bool>;
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus>;
     fn branches(&self, path: String) -> DashboardFuture<'_, Vec<BranchRef>>;
@@ -529,6 +531,8 @@ pub struct DashboardSnapshot {
     pub rows: Vec<DashboardRow>,
     pub recent_failure: Option<DashboardFailure>,
     pub row_failures: BTreeMap<String, RowFailure>,
+    pub watch_failure: Option<DashboardFailure>,
+    row_stamps: BTreeMap<String, u64>,
 }
 
 impl DashboardSnapshot {
@@ -706,6 +710,7 @@ struct ServiceInner {
     policy: DashboardPolicy,
     snapshot: watch::Sender<DashboardSnapshot>,
     control: Mutex<Control>,
+    next_stamp: AtomicU64,
 }
 
 impl ServiceInner {
@@ -728,6 +733,22 @@ impl ServiceInner {
             }
             update(snapshot);
             true
+        })
+    }
+
+    fn stamp(&self) -> u64 {
+        self.next_stamp.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn apply_row(&self, generation: u64, stamp: u64, path: &str, state: RowState) -> bool {
+        self.publish(generation, |snapshot| {
+            if snapshot.row_stamps.get(path).is_some_and(|applied| *applied > stamp) {
+                return;
+            }
+            snapshot.row_stamps.insert(path.to_owned(), stamp);
+            if let Some(row) = snapshot.rows.iter_mut().find(|row| row.entry.path == path) {
+                row.state = state;
+            }
         })
     }
 
@@ -760,6 +781,7 @@ impl ServiceInner {
             .collect();
         if !self.publish(generation, |snapshot| {
             snapshot.row_failures.retain(|path, _| recent.iter().any(|entry| &entry.path == path));
+            snapshot.row_stamps.retain(|path, _| recent.iter().any(|entry| &entry.path == path));
             snapshot.rows = rows;
             snapshot.recent_failure = None;
         }) {
@@ -783,18 +805,14 @@ impl ServiceInner {
         let grants = &grants;
         let mut evaluated = stream::iter(local)
             .map(move |(entry, report)| async move {
+                let stamp = self.stamp();
                 let state =
                     evaluate_local(source, retry, &entry, grants, restoration, report).await;
-                (entry.path, state)
+                (entry.path, stamp, state)
             })
             .buffer_unordered(self.policy.concurrency.get());
-        while let Some((path, state)) = evaluated.next().await {
-            let applied = self.publish(generation, |snapshot| {
-                if let Some(row) = snapshot.rows.iter_mut().find(|row| row.entry.path == path) {
-                    row.state = state;
-                }
-            });
-            if !applied {
+        while let Some((path, stamp, state)) = evaluated.next().await {
+            if !self.apply_row(generation, stamp, &path, state) {
                 return;
             }
         }
@@ -834,6 +852,7 @@ impl DashboardService {
                 policy,
                 snapshot,
                 control: Mutex::new(Control::default()),
+                next_stamp: AtomicU64::new(0),
             }),
         }
     }
@@ -889,30 +908,25 @@ impl DashboardService {
             };
             (snapshot.generation, row.entry.clone(), row.state.report().cloned())
         };
+        let stamp = self.inner.stamp();
+        source.invalidate_reads();
         let restoration = source.restoration();
         let grants =
             GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
         let state = evaluate_local(source, retry, &entry, &grants, &restoration, previous).await;
-        self.set_row_state(generation, path, state)
+        self.inner.apply_row(generation, stamp, path, state)
     }
 
-    pub fn mark_row_unavailable(&self, path: &str, error: &Error) -> bool {
-        let reason = match classify_read_failure(error) {
-            ReadFailureKind::Gone => UnavailableReason::Missing,
-            ReadFailureKind::Transient | ReadFailureKind::Unavailable | ReadFailureKind::Other => {
-                UnavailableReason::StatusUnavailable(error.into())
-            }
-        };
-        let generation = self.inner.snapshot.borrow().generation;
-        self.set_row_state(generation, path, RowState::Unavailable(reason))
+    pub fn with_snapshot<R>(&self, read: impl FnOnce(&DashboardSnapshot) -> R) -> R {
+        read(&self.inner.snapshot.borrow())
     }
 
-    fn set_row_state(&self, generation: u64, path: &str, state: RowState) -> bool {
-        self.inner.publish(generation, |snapshot| {
-            if let Some(row) = snapshot.rows.iter_mut().find(|row| row.entry.path == path) {
-                row.state = state;
-            }
-        })
+    pub fn set_watch_failure(&self, failure: Option<DashboardFailure>) {
+        self.inner.snapshot.send_if_modified(|snapshot| {
+            let changed = snapshot.watch_failure != failure;
+            snapshot.watch_failure = failure;
+            changed
+        });
     }
 
     pub fn report_row_failure(&self, path: &str, source: RowFailureSource, error: &Error) {

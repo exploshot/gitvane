@@ -8,15 +8,13 @@ use tokio::runtime::Handle;
 use tokio::sync::{Mutex, watch};
 
 use crate::blocking::run_blocking;
-use crate::dashboard::{DashboardService, RowPhase};
+use crate::dashboard::{DashboardFailure, DashboardService, RowPhase};
 use crate::repository_watch::RepositoryWatchService;
 
 pub const DASHBOARD_WATCH_LIMIT: usize = 12;
 const WATCH_WINDOW: &str = "dashboard";
 const WATCH_OWNER_PREFIX: &str = "dashboard-row-";
 const WATCH_OPERATION: &str = "dashboard watch";
-const WATCH_OWNER_MISSING: &str = "dashboard watch owner is missing";
-const WATCH_GENERATION: u32 = 0;
 
 struct Wanted {
     open: Vec<PathBuf>,
@@ -93,32 +91,38 @@ impl DashboardWatches {
 }
 
 impl Inner {
-    fn desired(&self) -> BTreeSet<String> {
+    fn desired(&self, held: &BTreeMap<String, Held>) -> BTreeSet<String> {
         let wanted = self.wanted.borrow();
         if !wanted.shown {
             return BTreeSet::new();
         }
-        let snapshot = self.service.snapshot();
-        snapshot
-            .rows
-            .iter()
-            .filter(|row| matches!(row.state.phase(), RowPhase::Ready | RowPhase::Stale))
-            .filter(|row| !wanted.open.iter().any(|open| open == Path::new(row.path())))
-            .take(DASHBOARD_WATCH_LIMIT)
-            .map(|row| row.path().to_owned())
-            .collect()
+        self.service.with_snapshot(|snapshot| {
+            snapshot
+                .rows
+                .iter()
+                .filter(|row| match row.state.phase() {
+                    RowPhase::Ready | RowPhase::Stale => true,
+                    RowPhase::Loading => held.contains_key(row.path()),
+                    _ => false,
+                })
+                .filter(|row| !wanted.open.iter().any(|open| open == Path::new(row.path())))
+                .take(DASHBOARD_WATCH_LIMIT)
+                .map(|row| row.path().to_owned())
+                .collect()
+        })
     }
 
     async fn reconcile(&self) {
-        let desired = self.desired();
         let mut held = self.held.lock().await;
+        let desired = self.desired(&held);
+        let mut failure = None;
         let released: Vec<String> =
             held.keys().filter(|path| !desired.contains(*path)).cloned().collect();
         for path in released {
             if let Some(watch) = held.remove(&path)
                 && let Err(error) = self.release(watch).await
             {
-                self.service.mark_row_unavailable(&path, &error);
+                failure = Some(DashboardFailure::from(&error));
             }
         }
         for path in desired {
@@ -129,11 +133,10 @@ impl Inner {
                 Ok(watch) => {
                     held.insert(path, watch);
                 }
-                Err(error) => {
-                    self.service.mark_row_unavailable(&path, &error);
-                }
+                Err(error) => failure = Some(DashboardFailure::from(&error)),
             }
         }
+        self.service.set_watch_failure(failure);
     }
 
     async fn acquire(&self, path: String) -> Result<Held, Error> {
@@ -141,12 +144,8 @@ impl Inner {
         let owner =
             format!("{WATCH_OWNER_PREFIX}{}", self.next_owner.fetch_add(1, Ordering::Relaxed));
         run_blocking(WATCH_OPERATION, move || {
-            watcher.reset_owner(WATCH_WINDOW, &owner)?;
-            let request = watcher
-                .begin_subscription(WATCH_WINDOW, &owner)?
-                .ok_or_else(|| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })?;
-            let subscription = watcher.subscribe(WATCH_WINDOW, request, &path, WATCH_GENERATION)?;
-            Ok(Held { owner, subscription: subscription.subscription })
+            let subscription = watcher.subscribe_exclusive(WATCH_WINDOW, &owner, &path)?;
+            Ok(Held { owner, subscription })
         })
         .await
     }

@@ -151,7 +151,6 @@ const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
-const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
@@ -2918,13 +2917,9 @@ impl RepositoryRuntime {
                         .send(WatchMessage::Event(event))
                         .map_err(|_| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })
                 }));
-                service.reset_owner(WATCH_OWNER, WATCH_OWNER)?;
-                let request = service
-                    .begin_subscription(WATCH_OWNER, WATCH_OWNER)?
-                    .ok_or_else(|| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })?;
                 let subscription =
-                    service.subscribe(WATCH_OWNER, request, &repository, WATCH_GENERATION)?;
-                Ok((service, subscription.subscription))
+                    service.subscribe_exclusive(WATCH_OWNER, WATCH_OWNER, &repository)?;
+                Ok((service, subscription))
             })
             .await
         });

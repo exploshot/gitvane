@@ -74,6 +74,7 @@ pub struct DashboardView {
     opening: usize,
     menu_open: Option<String>,
     reported_failure: Option<String>,
+    reported_watch_failure: Option<String>,
     reported_restores: HashSet<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     remote: Option<Arc<RemoteRuntime>>,
@@ -118,6 +119,7 @@ impl DashboardView {
             opening: 0,
             menu_open: None,
             reported_failure: None,
+            reported_watch_failure: None,
             reported_restores: HashSet::new(),
             pull_requests: None,
             remote: None,
@@ -235,6 +237,17 @@ impl DashboardView {
                 self.report(copy::RECENT_FAILED, Some(failure.clone()), cx);
             }
             self.reported_failure = model.recent_failure.clone();
+        }
+        let watch_failure = self
+            .snapshot
+            .watch_failure
+            .as_ref()
+            .map(|failure| format!("{}: {}", failure.code, failure.detail));
+        if watch_failure != self.reported_watch_failure {
+            if let Some(failure) = &watch_failure {
+                self.report(copy::WATCH_FAILED, Some(failure.clone()), cx);
+            }
+            self.reported_watch_failure = watch_failure;
         }
         self.report_restore_failures(cx);
         self.model = model;

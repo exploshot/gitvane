@@ -418,7 +418,6 @@ define_error_codes! {
     Error::AgentLeaseAdvisoryBusy => "agent_lease_advisory_busy", Busy,
     Error::AgentLeaseAdvisoryInvalidFile => "agent_lease_advisory_invalid_file", Refused,
     Error::AdvisoryCorpusSyncBusy => "advisory_corpus_sync_busy", Busy,
-    Error::GitExecutableMissing => "git_executable_missing", Unavailable,
     Error::RepositoryLeaseStateUnavailable => "repository_lease_state_unavailable", Internal,
     Error::RepositoryLeaseClosed { .. } => "repository_lease_closed", Refused,
     Error::RepositoryLeasePending { .. } => "repository_lease_pending", Conflict,

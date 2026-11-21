@@ -1,42 +1,42 @@
 use std::cell::RefCell;
+use std::path::Path;
 
-use clap::Subcommand;
-use gitvane_core::dependency_local::routed_pair;
+use clap::{Subcommand, ValueEnum};
+use gitvane_core::dependency_local::{
+    distinct_rows, filter_rows, registry_selectors, resolve_origin_identity, routed_pair,
+    routed_read, unavailable,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
-    DependencyAnalysisScope, DependencyInsightSelector, DependencyInsightSettings,
-    SyncAdvisoryCorpusRequest,
+    DependencyInsight, DependencyInsightSettings, DependencyNode, DependencyOriginOutcome,
+    DependencyRelation, DependencyRevision, Ecosystem, SyncAdvisoryCorpusRequest,
 };
+use workspace_runtime::dependency_reads::fetch_dependency_origin;
+use workspace_runtime::reads::ReadOperation;
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use crate::views;
 
-const ANALYZE_COMMAND: &str = "dependency.analyze";
-const INSIGHT_COMMAND: &str = "dependency.insight";
-const COMPARE_COMMAND: &str = "dependency.compare";
+const DEFAULT_REVISION: &str = "HEAD";
+const LIST_COMMAND: &str = "dependency.list";
+const DIFF_COMMAND: &str = "dependency.diff";
+const ORIGIN_COMMAND: &str = "dependency.origin";
 const STATUS_COMMAND: &str = "dependency.corpus.status";
 const SCHEDULED_COMMAND: &str = "dependency.corpus.scheduled";
 const SYNC_COMMAND: &str = "dependency.corpus.sync";
-const SCAN_COMMAND: &str = "dependency.corpus.scan";
-const INVALID_SCOPE: &str = "dependency scope is invalid";
-const INVALID_SELECTOR: &str = "dependency selector is invalid";
-const INVALID_VISIBLE: &str = "visible dependency selection is invalid";
 const INVALID_SYNC: &str = "advisory corpus sync request is invalid";
-const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
 const NETWORK_PERMISSION_REQUIRED: &str = "explicit network permission is required";
 const SCHEDULED_UNAVAILABLE: &str = "scheduled advisory corpus snapshot is unavailable";
 const REPORT_ROW_LIMIT: usize = 256;
 const REPORT_FINDINGS_PER_ROW: usize = 16;
 const REPORT_FIELD_LIMIT: usize = 160;
-const ONLINE_SCAN_SELECTION_LIMIT: usize = gitvane_core::dependency_local::MAX_ONLINE_SCAN_ROWS;
 const FINDINGS_LIMIT: usize = 1024;
+const UNROUTED_READ: &str = "dependency command issued a read that is not a dependency read";
 const TOO_MANY_FINDINGS: &str = "dependency comparison exceeds the output bound";
-const INVALID_VISIBLE_SELECTION: &str =
-    "online scan requires distinct dependencies visible in the diff";
 
 #[derive(Serialize)]
 struct OperationResult<'a, T: Serialize> {
@@ -52,24 +52,51 @@ fn output<T: Serialize>(
     Output::new(command, &OperationResult { operation, data: value }, text(value)?)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EcosystemArg {
+    Npm,
+    CratesIo,
+}
+
+impl From<EcosystemArg> for Ecosystem {
+    fn from(value: EcosystemArg) -> Self {
+        match value {
+            EcosystemArg::Npm => Self::Npm,
+            EcosystemArg::CratesIo => Self::CratesIo,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum DependencyCommand {
-    #[command(about = "Analyze dependencies in a Git revision using the local advisory corpus")]
-    Analyze {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON scope defining the selected revisions and dependencies")]
-        scope: String,
-    },
-    #[command(about = "Read one dependency insight from a Git revision")]
-    Insight {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON scope defining the selected revisions and dependencies")]
-        scope: String,
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON selector for one dependency insight")]
-        selector: String,
+    #[command(about = "List the dependencies of a Git revision")]
+    List {
+        #[arg(long, default_value = DEFAULT_REVISION, value_parser = crate::parse_text, help = "Revision to read")]
+        rev: String,
+        #[arg(long, value_enum, help = "Limit the listing to one ecosystem")]
+        ecosystem: Option<EcosystemArg>,
+        #[arg(long, help = "Include transitive dependencies from the lockfile inventory")]
+        transitive: bool,
+        #[arg(long, help = "Keep only dependencies with a newer stable release; scans online")]
+        outdated: bool,
+        #[arg(long, help = "Keep only dependencies with advisories in the local corpus")]
+        vulnerable: bool,
     },
     #[command(about = "Compare dependencies between two Git revisions")]
-    Compare {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON scope defining the selected revisions and dependencies")]
-        scope: String,
+    Diff {
+        #[arg(long, value_parser = crate::parse_text, help = "Base revision")]
+        base: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Head revision")]
+        head: String,
+    },
+    #[command(about = "Find the commit that introduced a dependency")]
+    Origin {
+        #[arg(value_parser = crate::parse_text, help = "Dependency name")]
+        name: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Manifest path when the name occurs in several")]
+        manifest: Option<String>,
+        #[arg(long, default_value = DEFAULT_REVISION, value_parser = crate::parse_text, help = "Revision to walk back from")]
+        rev: String,
     },
     #[command(about = "Inspect the advisory corpus")]
     Corpus {
@@ -88,13 +115,6 @@ pub enum CorpusCommand {
     Sync {
         #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
-    },
-    #[command(about = "Scan selected dependencies for online release updates")]
-    Scan {
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON scope defining the selected revisions and dependencies")]
-        scope: String,
-        #[arg(long, value_name = "JSON", value_parser = crate::parse_text, help = "JSON dependencies visible in the comparison")]
-        visible: String,
     },
 }
 
@@ -162,35 +182,7 @@ pub async fn run_global(
             let result = sync.sync(directory, request, &transport).await?;
             output(SYNC_COMMAND, "sync", &result)
         }
-        CorpusCommand::Scan { .. } => {
-            Err(Error::Validation { reason: INVALID_VISIBLE.to_owned() }.into())
-        }
     }
-}
-
-fn bounded_report(
-    mut report: shared_types::DependencyInsightReport,
-) -> shared_types::DependencyInsightReport {
-    if report.insights.len() > REPORT_ROW_LIMIT {
-        report.insights.truncate(REPORT_ROW_LIMIT);
-        report.truncated = true;
-    }
-    for insight in &mut report.insights {
-        if insight.findings.len() > REPORT_FINDINGS_PER_ROW {
-            insight.findings.truncate(REPORT_FINDINGS_PER_ROW);
-            report.truncated = true;
-        }
-    }
-    report
-}
-
-fn bounded_insight(
-    insight: shared_types::DependencyInsight,
-) -> Result<shared_types::DependencyInsight, Error> {
-    if insight.findings.len() > REPORT_FINDINGS_PER_ROW {
-        return Err(Error::Validation { reason: TOO_MANY_FINDINGS.to_owned() });
-    }
-    Ok(insight)
 }
 
 fn text<T: Serialize>(value: &T) -> Result<String, Error> {
@@ -201,11 +193,34 @@ fn text<T: Serialize>(value: &T) -> Result<String, Error> {
     Ok(views::bounded_report(&rendered, REPORT_FIELD_LIMIT * REPORT_ROW_LIMIT))
 }
 
-fn settled(failed: &RefCell<Option<Failure>>, error: Error) -> Failure {
-    match failed.take() {
-        Some(failure) => failure,
-        None => Failure::from(error),
+type Failures = RefCell<Vec<(String, Failure)>>;
+
+fn read_revision(operation: &ReadOperation) -> Result<String, Error> {
+    match operation {
+        ReadOperation::DependencyInventory { revision, .. }
+        | ReadOperation::DependencyOrigin { revision, .. } => Ok(revision.as_str().to_owned()),
+        _ => Err(Error::Validation { reason: UNROUTED_READ.to_owned() }),
     }
+}
+
+fn settled(failed: &Failures, head: &str, error: Error) -> Failure {
+    let mut failures = failed.take();
+    match failures.iter().position(|(revision, _)| revision == head) {
+        Some(index) => failures.swap_remove(index).1,
+        None => match failures.into_iter().next() {
+            Some((_, failure)) => failure,
+            None => Failure::from(error),
+        },
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Listing {
+    revision: String,
+    dependencies: Vec<DependencyInsight>,
+    transitive: Vec<DependencyNode>,
+    truncated: bool,
 }
 
 pub async fn run(
@@ -213,46 +228,97 @@ pub async fn run(
     target: &Target,
     host_network_allowed: bool,
 ) -> Result<Output, Failure> {
-    let local = target.local()?;
-    let root = local.path();
-    let _path = root
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_INVALID.to_owned() })?;
-    let admission = local.admission()?;
-    let repository_scope = local.scope();
-    repository_scope.validate_repository_admission(&admission)?;
+    let root = Path::new(target.repository_path()?);
+    let guard = match target {
+        Target::Local(local) => Some((local.scope(), local.admission()?)),
+        Target::Remote(_) => None,
+    };
+    let recheck = || -> Result<(), Failure> {
+        if let Some((scope, admission)) = &guard {
+            scope.validate_repository_admission(admission)?;
+        }
+        Ok(())
+    };
+    recheck()?;
     let (directory, configured) = configured()?;
-    let failed = RefCell::new(None);
-    let read = |operation| async {
+    let failed = Failures::default();
+    let failures = &failed;
+    let read = move |operation: ReadOperation| async move {
+        let revision = read_revision(&operation)?;
         target.read(operation).await.map_err(|failure| {
             let error = Error::Validation { reason: failure.message() };
-            failed.replace(Some(failure));
+            failures.borrow_mut().push((revision, failure));
             error
         })
     };
     match command {
-        DependencyCommand::Analyze { scope } => {
-            let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
-            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured)
-                .await
-                .map_err(|error| settled(&failed, error))?;
-            let result = bounded_report(gitvane_core::dependency_local::report(scope, head)?);
-            repository_scope.validate_repository_admission(&admission)?;
-            output(ANALYZE_COMMAND, "analyze", &result)
+        DependencyCommand::List { rev, ecosystem, transitive, outdated, vulnerable } => {
+            let mut scope = gitvane_core::dependency_local::diff_scope(&rev, None, &configured);
+            if let Some(ecosystem) = ecosystem {
+                scope.ecosystems = vec![ecosystem.into()];
+            }
+            let generation = if outdated {
+                gitvane_core::dependency_local::require_online_with_host(
+                    &configured,
+                    host_network_allowed,
+                )?;
+                Some(gitvane_core::dependency_requests::begin_online_scan(&scope)?)
+            } else {
+                None
+            };
+            let (_, mut dependencies, inventory) =
+                routed_read(&read, root, &scope, &directory, &configured)
+                    .await
+                    .map_err(|error| settled(&failed, &rev, error))?;
+            distinct_rows(&mut dependencies);
+            let mut nodes: Vec<DependencyNode> = if transitive {
+                inventory
+                    .nodes
+                    .into_iter()
+                    .filter(|node| matches!(node.relation, DependencyRelation::Transitive { .. }))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut scan_capped = false;
+            if let Some(generation) = generation {
+                let (selectors, capped) = registry_selectors(&dependencies);
+                scan_capped = capped;
+                let state = store::open_peer_sql_store(&directory)?;
+                let scanned = gitvane_core::dependency_local::scan_prepared(
+                    scope,
+                    dependencies,
+                    &selectors,
+                    &configured,
+                    &state,
+                    host_network_allowed,
+                )
+                .await?;
+                gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
+                dependencies = scanned.insights;
+            }
+            filter_rows(&mut dependencies, vulnerable, outdated);
+            let truncated = scan_capped
+                || (transitive && inventory.truncated)
+                || dependencies.len() > REPORT_ROW_LIMIT
+                || nodes.len() > REPORT_ROW_LIMIT
+                || dependencies.iter().any(|row| row.findings.len() > REPORT_FINDINGS_PER_ROW);
+            dependencies.truncate(REPORT_ROW_LIMIT);
+            nodes.truncate(REPORT_ROW_LIMIT);
+            for row in &mut dependencies {
+                row.findings.truncate(REPORT_FINDINGS_PER_ROW);
+            }
+            recheck()?;
+            let listing = Listing {
+                revision: inventory.revision_oid,
+                dependencies,
+                transitive: nodes,
+                truncated,
+            };
+            output(LIST_COMMAND, "list", &listing)
         }
-        DependencyCommand::Insight { scope, selector } => {
-            let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
-            let selector: DependencyInsightSelector = parse(&selector, INVALID_SELECTOR)?;
-            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured)
-                .await
-                .map_err(|error| settled(&failed, error))?;
-            let result =
-                bounded_insight(gitvane_core::dependency_local::select_insight(head, &selector)?)?;
-            repository_scope.validate_repository_admission(&admission)?;
-            output(INSIGHT_COMMAND, "insight", &result)
-        }
-        DependencyCommand::Compare { scope } => {
-            let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
+        DependencyCommand::Diff { base, head } => {
+            let scope = gitvane_core::dependency_local::diff_scope(&head, Some(&base), &configured);
             let result = gitvane_core::dependency_local::compare(
                 &read,
                 root,
@@ -261,8 +327,8 @@ pub async fn run(
                 &configured,
             )
             .await
-            .map_err(|error| settled(&failed, error))?;
-            repository_scope.validate_repository_admission(&admission)?;
+            .map_err(|error| settled(&failed, &head, error))?;
+            recheck()?;
             let count = result.introduced.len()
                 + result.fixed.len()
                 + result.unchanged.len()
@@ -272,38 +338,25 @@ pub async fn run(
             if count > FINDINGS_LIMIT {
                 return Err(Error::Validation { reason: TOO_MANY_FINDINGS.to_owned() }.into());
             }
-            output(COMPARE_COMMAND, "compare", &result)
+            output(DIFF_COMMAND, "diff", &result)
         }
-        DependencyCommand::Corpus { command: CorpusCommand::Scan { scope, visible } } => {
-            gitvane_core::dependency_local::require_online_with_host(
-                &configured,
-                host_network_allowed,
-            )?;
-            let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
-            let generation = gitvane_core::dependency_requests::begin_online_scan(&scope)?;
-            let visible: Vec<DependencyInsightSelector> = parse(&visible, INVALID_VISIBLE)?;
-            if visible.len() > ONLINE_SCAN_SELECTION_LIMIT {
-                return Err(
-                    Error::Validation { reason: INVALID_VISIBLE_SELECTION.to_owned() }.into()
-                );
-            }
-            let state = store::open_peer_sql_store(&directory)?;
+        DependencyCommand::Origin { name, manifest, rev } => {
+            let scope = gitvane_core::dependency_local::diff_scope(&rev, None, &configured);
             let (_, head) = routed_pair(&read, root, &scope, &directory, &configured)
                 .await
-                .map_err(|error| settled(&failed, error))?;
-            let result = gitvane_core::dependency_local::scan_prepared(
-                scope,
-                head,
-                &visible,
-                &configured,
-                &state,
-                host_network_allowed,
-            )
-            .await?;
-            gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
-            repository_scope.validate_repository_admission(&admission)?;
-            let result = bounded_report(result);
-            output(SCAN_COMMAND, "scan", &result)
+                .map_err(|error| settled(&failed, &rev, error))?;
+            let manifest =
+                manifest.map(|path| target.repository_tree_path_argument(&path)).transpose()?;
+            let identity = resolve_origin_identity(head, &name, manifest.as_deref())?;
+            let revision = DependencyRevision::try_new(rev.clone())?;
+            let outcome = fetch_dependency_origin(&read, revision, identity)
+                .await
+                .map_err(|error| settled(&failed, &rev, error))?;
+            if let DependencyOriginOutcome::Unavailable { reason } = outcome {
+                return Err(unavailable(reason, root, &rev).into());
+            }
+            recheck()?;
+            output(ORIGIN_COMMAND, "origin", &outcome)
         }
         DependencyCommand::Corpus { command } => run_global(command, host_network_allowed).await,
     }

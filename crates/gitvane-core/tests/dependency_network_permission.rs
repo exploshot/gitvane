@@ -1,5 +1,5 @@
 use gitvane_core::dependency_local::{
-    ScanRows, compare_pair, match_read_pair, require_online_with_host, scan_rows, select_insight,
+    ScanRows, compare_pair, match_read_pair, require_online_with_host, scan_rows,
 };
 use providers::release::{ReleaseFuture, ReleaseRequest, ReleaseTransport};
 use shared_errors::Error;
@@ -84,12 +84,6 @@ fn shared_matcher_matches_preloaded_gui_and_cli_dependency_rows() {
     assert!(base.is_empty());
     assert_eq!(head.len(), rows.len());
     assert!(head.iter().all(|row| row.findings.is_empty()));
-    let selector = DependencyInsightSelector {
-        identity: head[0].identity.clone(),
-        version: Some("1.0.0".to_owned()),
-    };
-    let selected = select_insight(head.clone(), &selector).expect("shared selection");
-    assert_eq!(selected.identity, selector.identity);
     let comparison = compare_pair(&base, &head).expect("shared comparison");
     assert_eq!(comparison.added.len(), head.len());
     drop(sql);

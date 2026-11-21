@@ -3311,6 +3311,7 @@ dependencies = [
  "providers-remote",
  "reqwest",
  "review-analysis",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

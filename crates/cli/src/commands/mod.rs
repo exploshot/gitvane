@@ -736,7 +736,6 @@ where
     };
     if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
         &command
-        && !matches!(command, dependency::CorpusCommand::Scan { .. })
     {
         return dependency::run_global(command.clone(), host_network_allowed).await;
     }

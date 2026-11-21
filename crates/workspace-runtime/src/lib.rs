@@ -30,6 +30,7 @@ pub mod dashboard_source;
 pub mod dashboard_view;
 pub mod data_dir;
 pub mod database_compatibility;
+pub mod dependency_reads;
 pub mod descriptor_limit;
 pub mod dispatch_backoff;
 pub mod file_hotspots;

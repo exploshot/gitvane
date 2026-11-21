@@ -1,7 +1,10 @@
 use super::{ReadOperation, ReadResult};
 use shared_errors::{Error, Result};
-use shared_types::HistoryIndexStatus;
 use shared_types::repository_insights::RepositoryActivity;
+use shared_types::{
+    DEPENDENCY_ECOSYSTEMS, DependencyInventoryOutcome, DependencyOriginOutcome, HistoryIndexStatus,
+    MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
+};
 
 const ACTIVITY_DAYS_PER_WEEK: usize = 7;
 const ACTIVITY_HOURS_PER_DAY: usize = 24;
@@ -335,6 +338,18 @@ impl ReadOperation {
             | Self::LocalReviewDiff { .. }
             | Self::HistoryPurges {}
             | Self::HistorySize { .. } => true,
+            Self::DependencyInventory { ecosystems, .. } => {
+                !ecosystems.is_empty() && ecosystems.len() <= DEPENDENCY_ECOSYSTEMS.len()
+            }
+            Self::DependencyOrigin { manifest, identity, .. } => {
+                !manifest.is_empty()
+                    && manifest.len() <= FILE_PATH_BYTES
+                    && !manifest.chars().any(char::is_control)
+                    && !manifest.contains('\\')
+                    && manifest.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
+                    && !identity.name.is_empty()
+                    && identity.name.len() <= MAX_DEPENDENCY_NAME_BYTES
+            }
             Self::ResolveRevision { revision, .. } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES
@@ -663,6 +678,24 @@ impl ReadResult {
             (Self::ResolveMergeBase(oid), ReadOperation::ResolveMergeBase { .. }) => sha(oid),
             (Self::HistorySize(outcome), ReadOperation::HistorySize { .. }) => {
                 history_size(outcome)
+            }
+            (Self::DependencyInventory(outcome), ReadOperation::DependencyInventory { .. }) => {
+                match outcome {
+                    DependencyInventoryOutcome::Ready(inventory) => {
+                        sha(&inventory.revision_oid)
+                            && inventory.nodes.len() <= MAX_DEPENDENCY_INSIGHTS
+                    }
+                    DependencyInventoryOutcome::Unavailable { .. } => true,
+                }
+            }
+            (Self::DependencyOrigin(outcome), ReadOperation::DependencyOrigin { .. }) => {
+                match outcome {
+                    DependencyOriginOutcome::Found(origin) => {
+                        sha(&origin.commit_oid) && origin.summary.len() <= SUBJECT_BYTES
+                    }
+                    DependencyOriginOutcome::Absent
+                    | DependencyOriginOutcome::Unavailable { .. } => true,
+                }
             }
             (Self::HistorySearch(value), ReadOperation::HistorySearch { .. }) => {
                 value.examined <= git_engine::MAX_HISTORY_SEARCH_COMMITS

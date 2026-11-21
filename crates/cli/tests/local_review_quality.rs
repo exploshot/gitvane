@@ -1843,7 +1843,7 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
         json_command(&fixture.path, &data, &["dependency", "corpus", "sync", "--request", &sync]);
     assert_ne!(code, 0, "{denied}");
     assert!(denied.to_string().contains("network"), "{denied}");
-    let human = command(&fixture.path, &data, &["dependency", "analyze", "--scope", &scope], false);
+    let human = command(&fixture.path, &data, &["dependency", "list", "--rev", &head], false);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     assert!(String::from_utf8_lossy(&human.stdout).contains("unicode-width"));
 }

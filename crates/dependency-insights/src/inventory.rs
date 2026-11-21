@@ -195,7 +195,7 @@ fn walk<'g>(
         for (id, node) in packages.get(&(name, resolved.version.as_str())).into_iter().flatten() {
             if let Entry::Vacant(slot) = reached.entry(*id) {
                 slot.insert(Reached {
-                    node: *node,
+                    node,
                     identity: row.identity.clone(),
                     depth: 0,
                     parents: Vec::new(),

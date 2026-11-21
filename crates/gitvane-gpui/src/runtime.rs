@@ -31,6 +31,7 @@ use gitvane_core::provider_commands::{
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::remote_worktrees::remote_worktree_listing;
 use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
@@ -434,36 +435,7 @@ async fn read_worktree_listing(
     let Some(endpoint) = path.to_str().filter(|text| is_remote_endpoint(text)) else {
         return Listing::from_read(read);
     };
-    Listing::from_read(match read {
-        Ok(listed) => own_remote_worktree(session, path, endpoint, listed).await,
-        Err(error) => Err(error),
-    })
-}
-
-async fn own_remote_worktree(
-    session: &Arc<DashboardSession>,
-    path: &Path,
-    endpoint: &str,
-    listed: Vec<Worktree>,
-) -> Result<Vec<Worktree>> {
-    let Some(first) = listed.into_iter().next() else {
-        return Ok(Vec::new());
-    };
-    let probe = ReadOperation::WorktreeStates { paths: vec![first.path.clone()] };
-    let states = read_retried(session, path, probe, ReadResult::into_get_worktree_states).await?;
-    let read = states.into_iter().next().ok_or_else(|| Error::Validation {
-        reason: crate::copy::WORKTREE_STATE_MISSING.to_owned(),
-    })?;
-    let own = match (read.state, read.error) {
-        (Some(state), _) => state.is_current,
-        (None, Some(detail)) => return Err(Error::Validation { reason: detail }),
-        (None, None) => {
-            return Err(Error::Validation {
-                reason: crate::copy::WORKTREE_STATE_MISSING.to_owned(),
-            });
-        }
-    };
-    Ok(if own { vec![Worktree { path: endpoint.to_owned(), ..first }] } else { Vec::new() })
+    Listing::from_read(read.and_then(|listed| remote_worktree_listing(endpoint, listed)))
 }
 
 async fn discover_lease_host() -> Result<Option<HostClient>> {

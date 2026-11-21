@@ -76,7 +76,7 @@ use crate::model::{
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
     RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SectionStates,
     SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackEntry, StackModel, StashPart, StashPreview,
+    SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel, StashPart, StashPreview,
     SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices,
@@ -184,6 +184,7 @@ pub enum RepositoryEvent {
     PickRepository,
     RemoveRecent(String),
     AccountsChanged,
+    OpenDependencySettings,
     OpenAccountSettings,
     PrepareAgentFlow(RunDraft),
     OpenReview(ReviewTarget),
@@ -342,7 +343,7 @@ pub struct RepositoryView {
     history_purge_focus: FocusHandle,
     release: ReleaseModel,
     stack: StackModel,
-    stack_jobs: Vec<(u64, StackEntry)>,
+    stack_jobs: Vec<(u64, StackAttention)>,
     stack_focus: FocusHandle,
     issues: IssuesModel,
     issues_focus: FocusHandle,
@@ -706,6 +707,7 @@ impl RepositoryView {
                     });
                 }
                 self.mark_unavailable(reason, cx);
+                self.sync_operation_job(cx);
                 cx.notify();
                 return;
             }

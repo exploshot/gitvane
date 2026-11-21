@@ -302,7 +302,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'remote_worker_view', 37),
     ('gitvane-gpui', 'messages_tracing', 1),
     ('gitvane-gpui', 'watch_refresh', 7),
-    ('gitvane-gpui', 'dependency_placement', 2),
+    ('gitvane-gpui', 'no_inline_banners', 2),
     ('gitvane-gpui', 'splitter_paint', 1),
     ('gitvane-gpui', 'selection_check', 11),
 )
@@ -380,7 +380,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
     'gitvane-gpui/window_placement': '810db3f8c17145fe1c39bdb0110fcb53979287c26812a4a80fb1a5fd7b3f1d22',
     'gitvane-gpui/pull_request_card': 'b41f2049bffff4027bab1f48907f0dd31b089483fce557db5d4652b3a140865a',
-    'gitvane-gpui/repository_model': '996bc35680ec02dee81c5ce901fd69ac98ad4c8fce6dd0e4f53d4f73c05bd041',
+    'gitvane-gpui/repository_model': 'c498f4e3e6a4f06c6efba80523701bf61bef31bf35f75127614c68867024a51d',
     'gitvane-gpui/repository_pull_requests': 'bbf9bf837aad309c9bd463037ad2fc6b17a7724c4aefe125bd123fe76676c2a3',
     'gitvane-gpui/diff_viewer': '872ff08a96893e405b39246d78900f046bd48f08b1026f6b34849d0c7a54565a',
     'gitvane-gpui/diff_presentation': '3c361a439c6ebe060e099a1941f04b23629e28c518b6af11cbd3160fe4e360c7',
@@ -401,7 +401,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/remote_worker_panel': '9e0de7106bdcc4d983c36fd9734718735183f3acf587fd56d792269006243cde',
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',
     'gitvane-gpui/ci_insights': '827ac8fa37b591d88436b95b54242f85ad42a5873f8394bf19fb33d6b09c54a3',
-    'gitvane-gpui/dependency_insights': '5677202ca60d39552d2632e6194f26b48774ea3ba2a1b8deb896f57bd8f4227a',
+    'gitvane-gpui/dependency_insights': '3a475a387d72fd822e627a7e7af55c29d8533063997b4051cfc4868000e701f2',
     'gitvane-gpui/insights_view': '6afa4e233226ffab67bb9538f7f105599f44c77112a4877ec73b2fbbbe329bb2',
     'gitvane-gpui/repository_insights': '913b10aff2db64be2b5100c12dad0fc681369576aecb15aaea4c6c05819e6c3e',
     'gitvane-gpui/stack_panel': 'aefd5c042c2966653f5a758f8f5e9496ddcf420f6d0085b21c518aee61182d5e',
@@ -410,7 +410,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/management': 'fa74b82c6678443dc4741b329787cb783b66b0a6f1b78e3c4720927d6e42bea2',
     'gitvane-gpui/context_menu': '3c07a14e6be13a04a3c4c225fac21cd2ad141e8d1defc7405c463460252889f5',
     'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
-    'gitvane-gpui/dependency_placement': '314d2bc4ad57d8ba69b14179b5725495145b99c0550d47e55cc625c5f8dbb697',
+    'gitvane-gpui/no_inline_banners': '7b15449890c0833cc49ce67f9201e24de771ad5caa121ad91319bb6096c1fceb',
     'gitvane-gpui/splitter_paint': 'f0be1325e51286afbaab870838f0e034d53eaae931569a5669811961a5b3f5d0',
 }
 MACOS_NAME_DIGESTS = {

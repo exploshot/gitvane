@@ -823,6 +823,29 @@ impl RepositoryView {
         .detach();
     }
 
+    pub(super) fn job_action(
+        &self,
+        label: &'static str,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> JobAction {
+        let view = cx.entity().downgrade();
+        let messages = self.messages.clone();
+        JobAction {
+            label,
+            run: Rc::new(move |cx| {
+                if view.update(cx, |view, cx| run(view, cx)).is_err() {
+                    let messages = messages.clone();
+                    cx.defer(move |cx| {
+                        messages.update(cx, |messages, cx| {
+                            messages.push(copy::RETRY_UNAVAILABLE, None, cx)
+                        })
+                    });
+                }
+            }),
+        }
+    }
+
     pub(super) fn sync_operation_job(&mut self, cx: &mut Context<Self>) {
         let current = match &self.state {
             RepositoryState::Ready(data) => data.operation(),
@@ -848,13 +871,7 @@ impl RepositoryView {
             (copy::OPS_ABORT, OperationAction::Abort),
         ]
         .map(|(label, action)| {
-            let view = cx.entity();
-            JobAction {
-                label,
-                run: Rc::new(move |cx| {
-                    view.update(cx, |view, cx| view.operation_action(action, cx))
-                }),
-            }
+            self.job_action(label, cx, move |view, cx| view.operation_action(action, cx))
         });
         let id = self
             .jobs

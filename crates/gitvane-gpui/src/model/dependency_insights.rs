@@ -36,6 +36,7 @@ pub enum DependencyAction {
     Refresh,
     Scan,
     SyncCorpus,
+    OpenSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -58,6 +58,7 @@ use shared_errors::Error;
 use shared_types::provider::ProviderKind;
 use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHost};
+use shared_types::settings_schema::SettingCategory;
 use shared_types::{
     CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
 };
@@ -1355,6 +1356,9 @@ impl AppShell {
                 this.reload_settings_accounts(cx);
             }
             RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            RepositoryEvent::OpenDependencySettings => {
+                this.open_settings(SettingsDestination::Category(SettingCategory::Dependencies), cx)
+            }
             RepositoryEvent::OpenAccountSettings => {
                 this.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
             }

@@ -148,6 +148,19 @@ impl BackgroundJobs {
         id
     }
 
+    pub fn revise(
+        &mut self,
+        id: u64,
+        label: impl Into<SharedString>,
+        actions: Vec<JobAction>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.job_mut(id)?.label = label.into();
+        self.actions.insert(id, actions);
+        cx.notify();
+        Ok(())
+    }
+
     pub fn actions_of(&self, id: u64) -> &[JobAction] {
         self.actions.get(&id).map_or(&[], Vec::as_slice)
     }

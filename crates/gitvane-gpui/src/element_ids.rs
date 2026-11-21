@@ -1626,6 +1626,8 @@ pub fn dependency_status_id(surface: &str, key: &str) -> SharedString {
 pub const DEPENDENCY_REFRESH_ID: &str = "dependency-insights-refresh";
 pub const DEPENDENCY_SCAN_ID: &str = "dependency-insights-scan";
 pub const DEPENDENCY_SYNC_ID: &str = "dependency-insights-sync";
+pub const DEPENDENCY_ONLINE_PILL_ID: &str = "dependency-insights-online-pill";
+pub const DEPENDENCY_SETTINGS_ID: &str = "dependency-insights-settings";
 const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
 
 pub fn dependency_row_selector(path: &str) -> String {
@@ -1644,6 +1646,8 @@ pub const STACK_UPDATED_SELECTOR: &str = "stack-updated";
 pub const STACK_TABLE_SELECTOR: &str = "stack-table";
 pub const STACK_INSPECTOR_SELECTOR: &str = "stack-inspector";
 pub const STACK_TIMELINE_SELECTOR: &str = "stack-timeline";
+pub const STACK_MERGE_MATCHED_SELECTOR: &str = "stack-merge-matched";
+pub const STACK_MERGE_UNMATCHED_SELECTOR: &str = "stack-merge-unmatched";
 pub const STACK_RESTACK_SUBTREE_ID: &str = "stack-restack-subtree";
 pub const STACK_WALK_PREVIOUS_ID: &str = "stack-walk-previous";
 pub const STACK_WALK_NEXT_ID: &str = "stack-walk-next";

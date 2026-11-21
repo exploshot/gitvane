@@ -35,7 +35,7 @@ REQUIRED_ADDITIONAL_TARGETS = (
     ('agents', 'conflict_delivery'),
     ('gitvane-gpui', 'pull_request_card'),
     ('gitvane-gpui', 'window_placement'),
-    ('gitvane-gpui', 'dependency_placement'),
+    ('gitvane-gpui', 'no_inline_banners'),
     ('gitvane-gpui', 'splitter_paint'),
 )
 DOC_COUNT_PATTERNS = {

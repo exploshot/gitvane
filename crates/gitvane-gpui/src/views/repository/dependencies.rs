@@ -13,7 +13,7 @@ use crate::organisms::dependency_detail_pane;
 use crate::runtime::DependencyDetailRequest;
 use crate::theme;
 
-use super::{DiffSlot, RepositoryView};
+use super::{DiffSlot, RepositoryEvent, RepositoryView};
 
 impl RepositoryView {
     pub(super) fn comparing(&self) -> bool {
@@ -182,6 +182,7 @@ impl RepositoryView {
             }
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
             DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),
+            DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
         }
         cx.notify();
     }

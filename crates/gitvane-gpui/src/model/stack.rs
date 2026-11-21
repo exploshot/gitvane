@@ -92,6 +92,7 @@ pub enum StackAction {
     RefreshCheckout(usize),
     ToggleRestoreOverflow,
     ToggleRecoveries,
+    ToggleUpstreamReview,
     ToggleOperation(usize),
     ToggleLane(usize),
     History(usize),
@@ -334,6 +335,21 @@ impl StackRefusal {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum AttentionKind {
+    Import(ForeignStackTool),
+    Handoff,
+    Upstream(Option<String>),
+    Recovery,
+    Restack(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StackAttention {
+    pub kind: AttentionKind,
+    pub entry: StackEntry,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackEntry {
     pub label: String,
@@ -525,6 +541,8 @@ pub struct StackSections {
     pub restore_overflow: Option<String>,
     pub recoveries: Vec<StackEntry>,
     pub show_recoveries: bool,
+    pub upstream_matched: StackGrid,
+    pub upstream_unmatched: StackGrid,
     pub can_preview: bool,
     pub can_apply: bool,
     pub can_submit: bool,
@@ -566,6 +584,7 @@ pub struct StackModel {
     preview: Option<StackPreview>,
     submission: Option<StackSubmissionPreview>,
     upstream: Option<StackUpstreamMergeCheck>,
+    upstream_review: bool,
     upstream_scan_rounds: usize,
     pending_scan_rounds: usize,
     drafts: [String; FIELD_COUNT],
@@ -1369,6 +1388,33 @@ fn operation_status(operation: &StackOperation) -> StackChip {
     chip(operation_state_label(&operation.state), operation_tone(&operation.state))
 }
 
+fn needs_restack(outcome: &StackNodeOutcome) -> bool {
+    matches!(outcome, StackNodeOutcome::ParentMoved { .. } | StackNodeOutcome::ParentMerged { .. })
+}
+
+fn merge_grids(check: &StackUpstreamMergeCheck) -> (StackGrid, StackGrid) {
+    let detail = check.banner.as_ref().and_then(|banner| merge_detail(&banner.plan.detection));
+    let matched = StackGrid {
+        headers: copy::STACK_MERGE_MATCHED_COLUMNS,
+        rows: detail
+            .into_iter()
+            .flat_map(|(_, matched, _)| matched)
+            .map(|pair| {
+                vec![short_oid(&pair.branch_commit_oid), short_oid(&pair.upstream_commit_oid)]
+            })
+            .collect(),
+    };
+    let unmatched = StackGrid {
+        headers: copy::STACK_MERGE_UNMATCHED_COLUMNS,
+        rows: detail
+            .into_iter()
+            .flat_map(|(_, _, unmatched)| unmatched)
+            .map(|oid| vec![short_oid(oid)])
+            .collect(),
+    };
+    (matched, unmatched)
+}
+
 fn stack_label(stack: &Stack) -> String {
     match &stack.display_name {
         Some(name) => name.clone(),
@@ -1398,7 +1444,11 @@ fn merge_kind_label(kind: StackMergeKind) -> &'static str {
     }
 }
 
-fn upstream_entry(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackEntry {
+fn upstream_entry(
+    check: &StackUpstreamMergeCheck,
+    stacks: &[Stack],
+    reviewing: bool,
+) -> StackEntry {
     let mut actions = Vec::new();
     let (label, detail) = match &check.banner {
         Some(banner) => {
@@ -1406,6 +1456,13 @@ fn upstream_entry(check: &StackUpstreamMergeCheck, stacks: &[Stack]) -> StackEnt
                 actions.push((StackAction::SelectUpstreamStack, copy::STACK_ACTION_OPEN));
             }
             actions.push((StackAction::ReparentUpstream, copy::STACK_ACTION_REPARENT));
+            if merge_detail(&banner.plan.detection).is_some() {
+                let label = match reviewing {
+                    true => copy::STACK_UPSTREAM_HIDE,
+                    false => copy::STACK_UPSTREAM_REVIEW,
+                };
+                actions.push((StackAction::ToggleUpstreamReview, label));
+            }
             let detail = match merge_detail(&banner.plan.detection) {
                 Some((kind, matched, unmatched)) => copy::stack_merge_summary(
                     merge_kind_label(kind),
@@ -2175,51 +2232,83 @@ impl StackModel {
         self.dismissed_imports.iter().any(|(tool, _)| *tool == offer.tool)
     }
 
-    pub fn attention(&self) -> Vec<StackEntry> {
+    pub fn attention(&self) -> Vec<StackAttention> {
         let Some(data) = &self.data else {
             return Vec::new();
         };
-        let upstream =
-            self.upstream.as_ref().map(|check| upstream_entry(check, &data.listing.stacks));
-        let count = data.operations.len() + data.recoverable_operations.len();
-        let recovery = (count > 0).then(|| StackEntry {
-            label: copy::stack_recovery_count(count),
-            detail: String::new(),
-            actions: vec![(
-                StackAction::ToggleRecoveries,
-                if self.show_recoveries {
-                    copy::STACK_RECOVERY_HIDE
-                } else {
-                    copy::STACK_RECOVERY_REVIEW
-                },
-            )],
+        let upstream = self.upstream.as_ref().map(|check| StackAttention {
+            kind: AttentionKind::Upstream(
+                check
+                    .banner
+                    .as_ref()
+                    .map(|banner| banner.plan.stack_id.clone())
+                    .or_else(|| self.selected_id()),
+            ),
+            entry: upstream_entry(check, &data.listing.stacks, self.upstream_review),
         });
-        self.import_entries().into_iter().chain(upstream).chain(recovery).collect()
+        let count = data.operations.len() + data.recoverable_operations.len();
+        let recovery = (count > 0).then(|| StackAttention {
+            kind: AttentionKind::Recovery,
+            entry: StackEntry {
+                label: copy::stack_recovery_count(count),
+                detail: String::new(),
+                actions: vec![(
+                    StackAction::ToggleRecoveries,
+                    if self.show_recoveries {
+                        copy::STACK_RECOVERY_HIDE
+                    } else {
+                        copy::STACK_RECOVERY_REVIEW
+                    },
+                )],
+            },
+        });
+        let behind = data.selected.as_ref().map(|selected| (selected, self.behind_count(data)));
+        let restack = behind
+            .filter(|&(_, count)| count > 0 && self.preview.is_none() && self.submission.is_none())
+            .map(|(selected, count)| StackAttention {
+                kind: AttentionKind::Restack(selected.id.as_str().to_owned()),
+                entry: StackEntry {
+                    label: copy::stack_behind(count),
+                    detail: copy::stack_behind_detail(count),
+                    actions: vec![(StackAction::Preview, copy::STACK_ACTION_PREVIEW)],
+                },
+            });
+        self.import_entries().into_iter().chain(upstream).chain(recovery).chain(restack).collect()
     }
 
-    fn import_entries(&self) -> Vec<StackEntry> {
-        let offers: Vec<StackEntry> = self
+    fn behind_count(&self, data: &StackPanelData) -> usize {
+        data.reconciliations.iter().filter(|row| needs_restack(&row.outcome)).count()
+    }
+
+    fn import_entries(&self) -> Vec<StackAttention> {
+        let offers: Vec<StackAttention> = self
             .visible_imports()
-            .map(|(index, offer)| match offer.preview.stacks.is_empty() {
-                true => notice_entry(
-                    copy::stack_nothing_importable(offer.tool),
-                    (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
-                ),
-                false => import_summary_entry(
-                    offer,
-                    self.reoffered(offer),
-                    vec![
-                        import_entry_action(index, offer),
+            .map(|(index, offer)| StackAttention {
+                kind: AttentionKind::Import(offer.tool),
+                entry: match offer.preview.stacks.is_empty() {
+                    true => notice_entry(
+                        copy::stack_nothing_importable(offer.tool),
                         (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
-                    ],
-                ),
+                    ),
+                    false => import_summary_entry(
+                        offer,
+                        self.reoffered(offer),
+                        vec![
+                            import_entry_action(index, offer),
+                            (StackAction::DismissImport(index), copy::STACK_ACTION_DISMISS_IMPORT),
+                        ],
+                    ),
+                },
             })
             .collect();
         match (offers.is_empty(), self.handoff) {
-            (true, Some(tool)) => vec![notice_entry(
-                copy::stack_import_handoff(tool),
-                (StackAction::DismissHandoff, copy::STACK_ACTION_DISMISS),
-            )],
+            (true, Some(tool)) => vec![StackAttention {
+                kind: AttentionKind::Handoff,
+                entry: notice_entry(
+                    copy::stack_import_handoff(tool),
+                    (StackAction::DismissHandoff, copy::STACK_ACTION_DISMISS),
+                ),
+            }],
             _ => offers,
         }
     }
@@ -2500,11 +2589,17 @@ impl StackModel {
 
     pub fn set_upstream(&mut self, check: StackUpstreamMergeCheck) {
         self.upstream = Some(check);
+        self.upstream_review = false;
         self.upstream_scan_rounds = self.pending_scan_rounds;
     }
 
     pub fn dismiss_upstream(&mut self) {
         self.upstream = None;
+        self.upstream_review = false;
+    }
+
+    pub fn toggle_upstream_review(&mut self) {
+        self.upstream_review = !self.upstream_review;
     }
 
     pub fn mode(&self) -> StackMode {
@@ -2656,6 +2751,9 @@ impl StackModel {
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
             sections.can_submit = self.submission.is_some();
+            if let (true, Some(check)) = (self.upstream_review, &self.upstream) {
+                (sections.upstream_matched, sections.upstream_unmatched) = merge_grids(check);
+            }
             sections.trunk = Some(StackTrunkRow {
                 branch: selected.trunk_branch.clone(),
                 rail: RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },

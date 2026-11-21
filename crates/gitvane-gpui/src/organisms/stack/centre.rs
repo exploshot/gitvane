@@ -15,12 +15,12 @@ use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
     STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_IMPORT_ID,
-    STACK_NO_SELECTION_SELECTOR, STACK_PREVIEW_ID, STACK_PREVIEW_SUBMISSION_ID,
-    STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID, STACK_SUBMISSION_ACTIONS_SELECTOR,
-    STACK_SUBMISSION_GRID_SELECTOR, STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID,
-    STACK_SUBTITLE_SELECTOR, STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR,
-    stack_import_review_action_id, stack_import_review_id, stack_mode_id, stack_rejected_action_id,
-    stack_rejected_id,
+    STACK_MERGE_MATCHED_SELECTOR, STACK_MERGE_UNMATCHED_SELECTOR, STACK_NO_SELECTION_SELECTOR,
+    STACK_PREVIEW_ID, STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RENAME_ID,
+    STACK_SUBMISSION_ACTIONS_SELECTOR, STACK_SUBMISSION_GRID_SELECTOR,
+    STACK_SUBMISSION_PROJECTION_SELECTOR, STACK_SUBMIT_ID, STACK_SUBTITLE_SELECTOR,
+    STACK_TITLE_SELECTOR, STACK_UPDATED_SELECTOR, stack_import_review_action_id,
+    stack_import_review_id, stack_mode_id, stack_rejected_action_id, stack_rejected_id,
 };
 use crate::model::{StackAction, StackEmpty, StackMode, StackModeTab, StackSections, StackTitle};
 use crate::molecules::{centred_empty_state, stack_grid};
@@ -220,6 +220,11 @@ pub fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stat
             copy::STACK_PROVIDER_ACTIONS_TITLE,
             lines_block(STACK_SUBMISSION_ACTIONS_SELECTOR, &sections.submission_actions),
         ))
+        .children(titled(
+            copy::STACK_UPSTREAM_REVIEW_TITLE,
+            stack_grid(STACK_MERGE_MATCHED_SELECTOR, &sections.upstream_matched),
+        ))
+        .children(stack_grid(STACK_MERGE_UNMATCHED_SELECTOR, &sections.upstream_unmatched))
         .children(candidate_section(&sections.candidates, on_action))
         .children(entry_section(
             copy::STACK_IMPORT_REVIEW,

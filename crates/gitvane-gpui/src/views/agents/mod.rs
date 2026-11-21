@@ -48,6 +48,7 @@ pub struct AgentsView {
     backend: FlowBackend,
     runs_backend: AgentRunBackend,
     runs: AgentRunsModel,
+    published_attention: Option<String>,
     console_scroll: ScrollHandle,
     repository: Option<PathBuf>,
     shown: bool,
@@ -78,6 +79,7 @@ impl AgentsView {
             backend,
             runs_backend,
             runs,
+            published_attention: None,
             console_scroll: ScrollHandle::new(),
             repository: None,
             shown: false,
@@ -226,6 +228,10 @@ impl AgentsView {
 
     fn publish_attention(&mut self, cx: &mut Context<Self>) {
         let attention = self.runs.attention();
+        if attention == self.published_attention {
+            return;
+        }
+        self.published_attention = attention.clone();
         self.messages.update(cx, |messages, cx| {
             messages.dismiss_group(copy::AGENT_RUN_ATTENTION_GROUP, cx);
             if let Some(text) = attention {

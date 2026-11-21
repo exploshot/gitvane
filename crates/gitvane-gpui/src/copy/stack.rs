@@ -47,6 +47,27 @@ pub const STACK_ACTION_SUBMIT: &str = "Submit";
 pub const STACK_ACTION_REPARENT: &str = "Reparent";
 pub const STACK_ACTION_DISMISS: &str = "Dismiss";
 pub const STACK_SUBMISSION_TITLE: &str = "Submission preview";
+pub const STACK_UPSTREAM_REVIEW: &str = "Review commits";
+pub const STACK_UPSTREAM_HIDE: &str = "Hide commits";
+pub const STACK_MERGE_MATCHED_COLUMNS: &[&str] = &["Branch commit", "Upstream commit"];
+pub const STACK_MERGE_UNMATCHED_COLUMNS: &[&str] = &["Unmatched commits"];
+pub const STACK_UPSTREAM_REVIEW_TITLE: &str = "Upstream merge commits";
+
+pub fn stack_behind_detail(count: usize) -> String {
+    let pronoun = match count {
+        1 => "it",
+        _ => "them",
+    };
+    format!("Restack to rebase {pronoun}. A restore point is saved first.")
+}
+
+pub fn stack_behind(count: usize) -> String {
+    match count {
+        1 => "1 layer is behind its parent".to_owned(),
+        _ => format!("{count} layers are behind their parent"),
+    }
+}
+
 pub const STACK_UPSTREAM_NONE: &str = "No upstream merges found";
 pub const STACK_UPSTREAM_INCOMPLETE: &str = "The upstream merge check could not cover every branch";
 pub const STACK_SUBMIT_REJECTED: &str = "The submission was rejected";

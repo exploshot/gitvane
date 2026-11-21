@@ -273,8 +273,8 @@ name = "worktree_inspection"
 path = "tests/worktree_inspection.rs"
 
 [[test]]
-name = "dependency_placement"
-path = "tests/dependency_placement.rs"
+name = "no_inline_banners"
+path = "tests/no_inline_banners.rs"
 
 [[test]]
 name = "worktree_wip_graph"

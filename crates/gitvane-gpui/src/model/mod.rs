@@ -392,11 +392,12 @@ pub use source_dialog::{
 };
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
-    StackAction, StackBody, StackBranchRow, StackCandidateRow, StackCard, StackChip,
-    StackCommitLine, StackEmpty, StackEntry, StackField, StackFold, StackFormKind, StackGraphRow,
-    StackGrid, StackInspector, StackMode, StackModeTab, StackModel, StackOutcome,
-    StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
-    StackSelect, StackTableRow, StackTitle, StackTrunkRow, import_issues, submission_notice,
+    AttentionKind, StackAction, StackAttention, StackBody, StackBranchRow, StackCandidateRow,
+    StackCard, StackChip, StackCommitLine, StackEmpty, StackEntry, StackField, StackFold,
+    StackFormKind, StackGraphRow, StackGrid, StackInspector, StackMode, StackModeTab, StackModel,
+    StackOutcome, StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow,
+    StackSections, StackSelect, StackTableRow, StackTitle, StackTrunkRow, import_issues,
+    submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use stack_operation::{AgentLane, AgentTrack, agent_entries};

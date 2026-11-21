@@ -17,7 +17,7 @@ use crate::jobs::{JobAction, JobOutcome, track};
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, SplitSide, StackAction, StackEntry, StackField, StackOutcome, StackPlan,
+    ConflictScope, SplitSide, StackAction, StackAttention, StackField, StackOutcome, StackPlan,
     StackRefusal, import_issues, submission_notice,
 };
 use crate::organisms::{
@@ -203,6 +203,7 @@ impl RepositoryView {
             }
             StackAction::ToggleRestoreOverflow => self.stack.toggle_restore_overflow(),
             StackAction::ToggleRecoveries => self.stack.toggle_recoveries(),
+            StackAction::ToggleUpstreamReview => self.stack.toggle_upstream_review(),
             StackAction::ToggleOperation(index) => {
                 if let Err(refusal) = self.stack.toggle_operation(index) {
                     self.refuse_management(refusal.line(), cx);
@@ -242,42 +243,55 @@ impl RepositoryView {
         let wanted = self.stack.attention();
         let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stack_jobs)
             .into_iter()
-            .partition(|(_, entry)| wanted.contains(entry));
+            .partition(|(_, tracked)| wanted.iter().any(|entry| entry.kind == tracked.kind));
         for (id, _) in ended {
-            if let Err(error) =
-                self.jobs.update(cx, |jobs, cx| jobs.finish(id, JobOutcome::Finished, cx))
-            {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
-                });
-            }
+            self.settle_stack_job(id, JobOutcome::Finished, cx);
         }
         self.stack_jobs = kept;
-        for entry in wanted {
-            if self.stack_jobs.iter().any(|(_, tracked)| *tracked == entry) {
-                continue;
-            }
-            let actions = entry
+        for attention in wanted {
+            let tracked =
+                self.stack_jobs.iter().position(|(_, tracked)| tracked.kind == attention.kind);
+            let label = match attention.entry.detail.is_empty() {
+                true => attention.entry.label.clone(),
+                false => [attention.entry.label.as_str(), attention.entry.detail.as_str()]
+                    .join(copy::STACK_DETAIL_SEPARATOR),
+            };
+            let actions: Vec<JobAction> = attention
+                .entry
                 .actions
                 .iter()
-                .map(|&(action, label)| {
-                    let view = cx.entity();
-                    JobAction {
-                        label,
-                        run: Rc::new(move |cx| {
-                            view.update(cx, |view, cx| view.stack_action(action, cx))
-                        }),
-                    }
+                .map(|&(action, action_label)| {
+                    self.job_action(action_label, cx, move |view, cx| view.stack_action(action, cx))
                 })
                 .collect();
-            let label = match entry.detail.is_empty() {
-                true => entry.label.clone(),
-                false => {
-                    [entry.label.as_str(), entry.detail.as_str()].join(copy::STACK_DETAIL_SEPARATOR)
+            match tracked {
+                Some(index) if self.stack_jobs[index].1 == attention => {}
+                Some(index) => {
+                    let id = self.stack_jobs[index].0;
+                    if let Err(error) =
+                        self.jobs.update(cx, |jobs, cx| jobs.revise(id, label, actions, cx))
+                    {
+                        self.messages.update(cx, |messages, cx| {
+                            messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+                        });
+                    }
+                    self.stack_jobs[index].1 = attention;
                 }
-            };
-            let id = self.jobs.update(cx, |jobs, cx| jobs.start_with_actions(label, actions, cx));
-            self.stack_jobs.push((id, entry));
+                None => {
+                    let id = self
+                        .jobs
+                        .update(cx, |jobs, cx| jobs.start_with_actions(label, actions, cx));
+                    self.stack_jobs.push((id, attention));
+                }
+            }
+        }
+    }
+
+    fn settle_stack_job(&self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
+        if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+            });
         }
     }
 
@@ -334,7 +348,6 @@ impl RepositoryView {
                                 view.warn(copy::STACK_IMPORT_UNSUPPORTED, Some(detail), cx);
                             }
                             view.stack.set_imports(readout.offers);
-                            view.sync_stack_jobs(cx);
                         }
                         Err(error) => {
                             view.report_operation_error(
@@ -514,6 +527,7 @@ impl RepositoryView {
                             }
                             if view.stack.admits(generation) {
                                 view.stack.set_upstream(*check);
+                                view.sync_stack_jobs(cx);
                             }
                         }
                         Ok(StackOutcome::Submitted(receipt)) => {

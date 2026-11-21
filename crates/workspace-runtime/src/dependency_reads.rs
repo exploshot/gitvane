@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use dependency_insights::inventory::inventory;
+use dependency_insights::inventory::{inventory, inventory_with_omission};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
@@ -8,7 +8,8 @@ use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTrun
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyIdentity, DependencyInventory, DependencyInventoryOutcome, DependencyOrigin,
-    DependencyOriginOutcome, DependencyRevision, DependencyUnavailable, Ecosystem,
+    DependencyOriginOutcome, DependencyRelation, DependencyRevision, DependencyUnavailable,
+    Ecosystem,
 };
 use store::engine::Engine;
 
@@ -149,26 +150,50 @@ fn origin_documents(manifest: &str) -> Vec<String> {
         .collect()
 }
 
-fn present_at(
-    source: &RevisionBlobSource,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Direct,
+    Transitive,
+}
+
+fn present_direct(documents: &Documents, identity: &DependencyIdentity) -> Result<bool> {
+    let rows = analyze(documents, &[identity.ecosystem])?;
+    Ok(rows.iter().any(|row| row.identity == *identity))
+}
+
+fn present_transitive(
+    documents: &Documents,
     sha: &str,
-    paths: &[String],
     identity: &DependencyIdentity,
 ) -> Result<Option<bool>> {
-    let reader = source.revision(sha)?;
-    let (documents, read_truncated) = read_documents(&reader, paths.iter().cloned())?;
-    if read_truncated {
-        return Ok(None);
-    }
-    let ecosystems = [identity.ecosystem];
-    let present = analyze(&documents, &ecosystems).and_then(|rows| {
-        if rows.iter().any(|row| row.identity == *identity) {
-            return Ok(Some(true));
-        }
-        let graph = inventory(documents, &ecosystems, sha)?;
-        let found = graph.nodes.iter().any(|node| node.identity == *identity);
-        Ok((found || !graph.truncated).then_some(found))
+    let (graph, omitted) = inventory_with_omission(documents.clone(), &[identity.ecosystem], sha)?;
+    let found = graph.nodes.iter().any(|node| {
+        node.identity == *identity && matches!(node.relation, DependencyRelation::Transitive { .. })
     });
+    Ok((found || !omitted).then_some(found))
+}
+
+fn presence(
+    documents: &Documents,
+    sha: &str,
+    identity: &DependencyIdentity,
+    kind: &mut Option<Kind>,
+) -> Result<Option<bool>> {
+    let present = match *kind {
+        Some(Kind::Direct) => present_direct(documents, identity).map(Some),
+        Some(Kind::Transitive) => present_transitive(documents, sha, identity),
+        None => present_direct(documents, identity).and_then(|direct| {
+            if direct {
+                *kind = Some(Kind::Direct);
+                return Ok(Some(true));
+            }
+            let found = present_transitive(documents, sha, identity)?;
+            if found == Some(true) {
+                *kind = Some(Kind::Transitive);
+            }
+            Ok(found)
+        }),
+    };
     match present {
         Err(Error::DependencyInsights { .. }) => Ok(None),
         other => other,
@@ -188,9 +213,19 @@ fn origin_at(
     let paths = origin_documents(manifest);
     let mut introduced = None;
     let mut truncated = window.truncated;
+    let mut kind = None;
+    let mut previous: Option<(Documents, Option<bool>)> = None;
     for commit in &window.commits {
         checkpoint()?;
-        match present_at(&source, &commit.sha, &paths, identity)? {
+        let reader = source.revision(&commit.sha)?;
+        let (documents, read_truncated) = read_documents(&reader, paths.iter().cloned())?;
+        let verdict = match &previous {
+            Some((known, verdict)) if *known == documents => *verdict,
+            _ if read_truncated => None,
+            _ => presence(&documents, &commit.sha, identity, &mut kind)?,
+        };
+        previous = Some((documents, verdict));
+        match verdict {
             Some(true) => introduced = Some(commit),
             Some(false) => {
                 truncated = false;

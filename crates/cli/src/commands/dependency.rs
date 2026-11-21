@@ -1,4 +1,5 @@
 use clap::Subcommand;
+use gitvane_core::dependency_local::routed_pair;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
@@ -198,6 +199,13 @@ fn text<T: Serialize>(value: &T) -> Result<String, Error> {
     Ok(views::bounded_report(&rendered, REPORT_FIELD_LIMIT * REPORT_ROW_LIMIT))
 }
 
+fn read_error(failure: Failure) -> Error {
+    match failure {
+        Failure::Local(error) => error,
+        other => Error::Validation { reason: other.message() },
+    }
+}
+
 pub async fn run(
     command: DependencyCommand,
     target: &Target,
@@ -212,41 +220,34 @@ pub async fn run(
     let repository_scope = local.scope();
     repository_scope.validate_repository_admission(&admission)?;
     let (directory, configured) = configured()?;
+    let read = |operation| async { target.read(operation).await.map_err(read_error) };
     match command {
         DependencyCommand::Analyze { scope } => {
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
-            let generation = gitvane_core::dependency_requests::begin_request(&scope)?;
-            let result = bounded_report(admission.with_binding(|| {
-                gitvane_core::dependency_local::analyze(root, scope, &directory, &configured)
-            })?);
-            gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
+            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured).await?;
+            let result = bounded_report(gitvane_core::dependency_local::report(scope, head)?);
             repository_scope.validate_repository_admission(&admission)?;
             output(ANALYZE_COMMAND, "analyze", &result)
         }
         DependencyCommand::Insight { scope, selector } => {
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
-            let generation = gitvane_core::dependency_requests::begin_request(&scope)?;
             let selector: DependencyInsightSelector = parse(&selector, INVALID_SELECTOR)?;
-            let result = bounded_insight(admission.with_binding(|| {
-                gitvane_core::dependency_local::insight(
-                    root,
-                    &scope,
-                    &selector,
-                    &directory,
-                    &configured,
-                )
-            })?)?;
-            gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
+            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured).await?;
+            let result =
+                bounded_insight(gitvane_core::dependency_local::select_insight(head, &selector)?)?;
             repository_scope.validate_repository_admission(&admission)?;
             output(INSIGHT_COMMAND, "insight", &result)
         }
         DependencyCommand::Compare { scope } => {
             let scope: DependencyAnalysisScope = parse(&scope, INVALID_SCOPE)?;
-            let generation = gitvane_core::dependency_requests::begin_request(&scope)?;
-            let result = admission.with_binding(|| {
-                gitvane_core::dependency_local::compare(root, &scope, &directory, &configured)
-            })?;
-            gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
+            let result = gitvane_core::dependency_local::compare(
+                &read,
+                root,
+                &scope,
+                &directory,
+                &configured,
+            )
+            .await?;
             repository_scope.validate_repository_admission(&admission)?;
             let count = result.introduced.len()
                 + result.fixed.len()
@@ -273,9 +274,7 @@ pub async fn run(
                 );
             }
             let state = store::open_peer_sql_store(&directory)?;
-            let (_, head) = admission.with_binding(|| {
-                gitvane_core::dependency_local::analyze_pair(root, &scope, &directory, &configured)
-            })?;
+            let (_, head) = routed_pair(&read, root, &scope, &directory, &configured).await?;
             let result = gitvane_core::dependency_local::scan_prepared(
                 scope,
                 head,

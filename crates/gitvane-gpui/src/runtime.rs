@@ -15,8 +15,8 @@ use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget}
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_corpus::AdvisoryCorpusSync;
 use gitvane_core::dependency_local::{
-    DependencyDetail, DependencyDiffSummary, analyze_pair, configured_settings, detail_from,
-    diff_scope, diff_summary, online_selectors, require_online, scan_prepared,
+    DependencyDetail, DependencyDiffSummary, configured_settings, detail_from, diff_scope,
+    diff_summary, online_selectors, require_online, routed_pair, scan_prepared,
 };
 use gitvane_core::flow_start;
 use gitvane_core::issue_intake::{
@@ -2684,14 +2684,16 @@ impl RepositoryRuntime {
         paths: Vec<String>,
     ) -> RuntimeFuture<DependencyDiffSummary> {
         let source = self.dependencies.clone();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
-            run_blocking(DEPENDENCY_OPERATION, move || {
-                let settings = configured_settings(&source.store)?;
-                diff_summary(&path, &head, base.as_deref(), &paths, &source.directory, &settings)
-            })
-            .await
+            let store = Arc::clone(&source.store);
+            let settings =
+                run_blocking(DEPENDENCY_OPERATION, move || configured_settings(&store)).await?;
+            let read = |operation| session.load(path.clone(), operation);
+            diff_summary(&read, &path, &head, base.as_deref(), &paths, &source.directory, &settings)
+                .await
         })
     }
 
@@ -2700,22 +2702,18 @@ impl RepositoryRuntime {
         request: DependencyDetailRequest,
     ) -> RuntimeFuture<DependencyDetail> {
         let source = self.dependencies.clone();
+        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
-            let analysed = {
-                let source = source.clone();
-                let request = request.clone();
-                run_blocking(DEPENDENCY_DETAIL_OPERATION, move || {
-                    let settings = configured_settings(&source.store)?;
-                    let scope = diff_scope(&request.head, request.base.as_deref(), &settings);
-                    let (base, head) =
-                        analyze_pair(&request.path, &scope, &source.directory, &settings)?;
-                    Ok((settings, scope, base, head))
-                })
-                .await?
-            };
-            let (settings, scope, base, head) = analysed;
+            let store = Arc::clone(&source.store);
+            let settings =
+                run_blocking(DEPENDENCY_DETAIL_OPERATION, move || configured_settings(&store))
+                    .await?;
+            let scope = diff_scope(&request.head, request.base.as_deref(), &settings);
+            let read = |operation| session.load(request.path.clone(), operation);
+            let (base, head) =
+                routed_pair(&read, &request.path, &scope, &source.directory, &settings).await?;
             let head = if request.scan {
                 require_online(&settings)?;
                 let visible = online_selectors(&request.manifest, &base, &head);

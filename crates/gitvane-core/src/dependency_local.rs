@@ -8,8 +8,13 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
     AdvisoryFreshness, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope,
     DependencyComparison, DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
-    DependencyInsightSettings, DependencyInsightStatus, Ecosystem, PackageSource,
+    DependencyInsightSettings, DependencyInsightStatus, DependencyInventoryOutcome,
+    DependencyRevision, DependencyUnavailable, Ecosystem, PackageSource,
 };
+use workspace_runtime::dependency_reads::fetch_dependency_inventory;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+use crate::dependency_requests::{begin_request, requests};
 
 const INVALID_REPOSITORY: &str = "repository identity is not UTF-8";
 const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
@@ -19,8 +24,14 @@ const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const OID_HEX_LENGTH: usize = 40;
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
-pub const DEPENDENCY_SOURCE_FILES: [&str; 4] =
-    ["package.json", "Cargo.toml", "pnpm-lock.yaml", "Cargo.lock"];
+pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
+    "package.json",
+    "Cargo.toml",
+    "pnpm-lock.yaml",
+    "Cargo.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+];
 const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
     DependencyInsightStatus::Failed,
     DependencyInsightStatus::Vulnerable,
@@ -32,6 +43,7 @@ const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
 ];
 const DIFF_SELECTION_ID: &str = "gitvane-diff";
 const DIFF_GENERATION: u32 = 1;
+const MATCH_WORKER: &str = "dependency matching worker failed";
 const INVALID_VISIBLE_SELECTION: &str =
     "online scan requires distinct dependencies visible in the diff";
 
@@ -152,16 +164,21 @@ pub fn diff_scope(
     }
 }
 
-pub fn diff_summary(
-    repo_path: &Path,
+pub async fn diff_summary<R, F>(
+    read: &R,
+    repository: &Path,
     head_revision: &str,
     base_revision: Option<&str>,
     paths: &[String],
     directory: &Path,
     settings: &DependencyInsightSettings,
-) -> Result<DependencyDiffSummary> {
+) -> Result<DependencyDiffSummary>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     let scope = diff_scope(head_revision, base_revision, settings);
-    let (_, head) = analyze_pair(repo_path, &scope, directory, settings)?;
+    let (_, head) = routed_pair(read, repository, &scope, directory, settings).await?;
     Ok(DependencyDiffSummary {
         online: online_scan_available(settings),
         files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
@@ -250,15 +267,72 @@ pub(crate) fn now_millis() -> Result<i64> {
     i64::try_from(elapsed.as_millis()).map_err(|error| invalid(&error.to_string()))
 }
 
-pub fn analyze_pair(
-    repo_path: &Path,
+fn unavailable(reason: DependencyUnavailable, repository: &Path, revision: &str) -> Error {
+    match reason {
+        DependencyUnavailable::Repository => {
+            Error::RepositoryPathUnavailable { path: repository.to_path_buf() }
+        }
+        DependencyUnavailable::Revision => {
+            Error::RevisionNotFound { revision: revision.to_owned() }
+        }
+    }
+}
+
+async fn revision_rows<R, F>(
+    read: &R,
+    repository: &Path,
+    revision: &str,
+    ecosystems: &[Ecosystem],
+) -> Result<Vec<DependencyInsight>>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let typed = DependencyRevision::try_new(revision.to_owned())?;
+    match fetch_dependency_inventory(read, typed, ecosystems.to_vec()).await? {
+        DependencyInventoryOutcome::Ready(inventory) => {
+            dependency_insights::inventory::insights(&inventory)
+        }
+        DependencyInventoryOutcome::Unavailable { reason } => {
+            Err(unavailable(reason, repository, revision))
+        }
+    }
+}
+
+pub async fn routed_pair<R, F>(
+    read: &R,
+    repository: &Path,
     scope: &DependencyAnalysisScope,
     directory: &Path,
     settings: &DependencyInsightSettings,
-) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     validate_analysis_settings(scope, settings)?;
-    let (base, head) = read_at(repo_path, scope)?;
-    match_read_pair(directory, settings, &base, &head)
+    let generation = begin_request(scope)?;
+    let (head, base) = futures_util::future::join(
+        revision_rows(read, repository, &scope.head_revision, &scope.ecosystems),
+        async {
+            match &scope.base_revision {
+                Some(revision) => {
+                    revision_rows(read, repository, revision, &scope.ecosystems).await
+                }
+                None => Ok(Vec::new()),
+            }
+        },
+    )
+    .await;
+    let (head, base) = (head?, base?);
+    requests().checkpoint(&generation)?;
+    let (directory, settings) = (directory.to_path_buf(), settings.clone());
+    let matched =
+        tokio::task::spawn_blocking(move || match_read_pair(&directory, &settings, &base, &head))
+            .await
+            .map_err(|error| invalid(&format!("{MATCH_WORKER}: {error}")))??;
+    requests().checkpoint(&generation)?;
+    Ok(matched)
 }
 
 pub fn validate_analysis_settings(
@@ -299,28 +373,6 @@ pub fn report(
     })
 }
 
-pub fn analyze(
-    repo_path: &Path,
-    scope: DependencyAnalysisScope,
-    directory: &Path,
-    settings: &DependencyInsightSettings,
-) -> Result<DependencyInsightReport> {
-    let (_, head) = analyze_pair(repo_path, &scope, directory, settings)?;
-    report(scope, head)
-}
-
-pub fn insight(
-    repo_path: &Path,
-    scope: &DependencyAnalysisScope,
-    selector: &DependencyInsightSelector,
-    directory: &Path,
-    settings: &DependencyInsightSettings,
-) -> Result<DependencyInsight> {
-    selector.validated()?;
-    let (_, head) = analyze_pair(repo_path, scope, directory, settings)?;
-    select_insight(head, selector)
-}
-
 pub fn select_insight(
     head: Vec<DependencyInsight>,
     selector: &DependencyInsightSelector,
@@ -329,16 +381,21 @@ pub fn select_insight(
     dependency_insights::selection::select(head, selector)
 }
 
-pub fn compare(
-    repo_path: &Path,
+pub async fn compare<R, F>(
+    read: &R,
+    repository: &Path,
     scope: &DependencyAnalysisScope,
     directory: &Path,
     settings: &DependencyInsightSettings,
-) -> Result<DependencyComparison> {
+) -> Result<DependencyComparison>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     if scope.base_revision.is_none() {
         return Err(invalid(BASE_REQUIRED));
     }
-    let (base, head) = analyze_pair(repo_path, scope, directory, settings)?;
+    let (base, head) = routed_pair(read, repository, scope, directory, settings).await?;
     compare_pair(&base, &head)
 }
 
@@ -413,20 +470,6 @@ pub fn visible_online_rows(
         selected.push(index);
     }
     Ok(selected)
-}
-
-pub async fn scan(
-    repo_path: &Path,
-    scope: DependencyAnalysisScope,
-    visible: &[DependencyInsightSelector],
-    directory: &Path,
-    settings: &DependencyInsightSettings,
-    state: &store::SqlStore,
-    host_network_allowed: bool,
-) -> Result<DependencyInsightReport> {
-    require_online_with_host(settings, host_network_allowed)?;
-    let (_, head) = analyze_pair(repo_path, &scope, directory, settings)?;
-    scan_prepared(scope, head, visible, settings, state, host_network_allowed).await
 }
 
 pub async fn scan_prepared(

@@ -207,6 +207,39 @@ pub async fn run_scheduler_with<F, Fut, E, P>(
     }
 }
 
+pub async fn run_corpus_refresh<P>(
+    stop: tokio::sync::watch::Receiver<bool>,
+    sync: &AdvisoryCorpusSync,
+    directory: PathBuf,
+    settings: DependencyInsightSettings,
+    publish: P,
+) where
+    P: FnMut(shared_errors::Result<Option<AdvisoryCorpusSyncOutcome>>),
+{
+    let request = SyncAdvisoryCorpusRequest {
+        ecosystems: settings.enabled_ecosystems.clone(),
+        budget_bytes: settings.corpus_budget_bytes,
+        force: false,
+    };
+    let online = !settings.offline_only && settings.online_scan_enabled;
+    let cadence = settings.sync_cadence_hours;
+    run_scheduler_with(
+        stop,
+        || {
+            let (directory, request) = (directory.clone(), request.clone());
+            async move {
+                if !online {
+                    return Ok(None);
+                }
+                let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+                sync.sync_if_due(directory, request, cadence, &transport).await
+            }
+        },
+        publish,
+    )
+    .await;
+}
+
 const INSTALL_WORKER: &str = "advisory installation worker failed";
 const SYNC_LOCK_FILE: &str = "advisory-corpus-sync.lock";
 const SYNC_LOCK_OPERATION: &str = "advisory_corpus_sync_lock";

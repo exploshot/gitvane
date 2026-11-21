@@ -265,11 +265,7 @@ pub fn remote_recent_target(path: &str) -> Result<RemoteRecentTarget> {
     Ok(RemoteRecentTarget::Reconnectable(ReconnectableRemoteRecent { descriptor, user }))
 }
 
-fn classify_remote(
-    entry: &mut RecentRepositoryEntry,
-    sessions: &RemoteSessions,
-    live_locations: &LiveLocations,
-) -> Result<()> {
+fn classify_remote(entry: &mut RecentRepositoryEntry, sessions: &RemoteSessions) -> Result<()> {
     match remote_recent_target(&entry.path) {
         Ok(RemoteRecentTarget::Session) => {
             entry.availability = (!sessions.live_endpoints.contains(&entry.path))
@@ -281,8 +277,7 @@ fn classify_remote(
                 .unreachable_locations
                 .contains(&target.location())
                 .then_some(RecentRepositoryAvailability::RemoteHostUnreachable);
-            let live_endpoint = live_locations.get(&target.location()).cloned();
-            entry.remote = Some(RecentRemoteRepository { live_endpoint, ..target.descriptor });
+            entry.remote = Some(target.descriptor);
         }
         Err(Error::RepositoryUriInvalid { .. }) => {
             entry.availability = Some(RecentRepositoryAvailability::InvalidRepository);
@@ -308,24 +303,32 @@ pub fn describe(entry: &RecentRepositoryEntry) -> String {
     }
 }
 
-pub fn classify(
-    entries: &mut [RecentRepositoryEntry],
-    recorded: &HashMap<String, Vec<String>>,
-    sessions: &RemoteSessions,
-) -> Result<()> {
-    classify_with_locations(entries, recorded, sessions, &LiveLocations::new())
-}
-
 pub fn classify_with_locations(
     entries: &mut [RecentRepositoryEntry],
     recorded: &HashMap<String, Vec<String>>,
     sessions: &RemoteSessions,
     live_locations: &LiveLocations,
 ) -> Result<()> {
+    classify(entries, recorded, sessions)?;
+    for entry in entries.iter_mut() {
+        if let Some(remote) = entry.remote.as_mut()
+            && let RemoteRecentTarget::Reconnectable(target) = remote_recent_target(&entry.path)?
+        {
+            remote.live_endpoint = live_locations.get(&target.location()).cloned();
+        }
+    }
+    Ok(())
+}
+
+pub fn classify(
+    entries: &mut [RecentRepositoryEntry],
+    recorded: &HashMap<String, Vec<String>>,
+    sessions: &RemoteSessions,
+) -> Result<()> {
     for entry in entries.iter_mut() {
         entry.availability = match parse_repository_endpoint(&entry.path) {
             Ok(RepositoryEndpoint::Remote { .. }) => {
-                classify_remote(entry, sessions, live_locations)?;
+                classify_remote(entry, sessions)?;
                 continue;
             }
             Ok(RepositoryEndpoint::Local { .. }) => {

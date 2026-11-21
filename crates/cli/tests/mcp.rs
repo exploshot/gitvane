@@ -1841,7 +1841,7 @@ fn mcp_dependency_network_permission_is_host_owned() {
     let listed = server.send(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
     let tools = listed["result"]["tools"].as_array().expect("MCP tools");
     assert!(tools.len() >= 2);
-    for name in ["dependency.corpus.sync", "dependency.corpus.scan"] {
+    for name in ["dependency.corpus.sync", "dependency.list"] {
         let tool = tools.iter().find(|tool| tool["name"] == name).expect("dependency tool");
         assert!(tool["inputSchema"]["properties"]["allow_network"].is_null());
         let refused = server.send(&json!({
@@ -1881,10 +1881,9 @@ fn mcp_dependency_network_permission_is_host_owned() {
 
     let scan = allowed.send(&json!({
         "jsonrpc":"2.0", "id":5, "method":"tools/call",
-        "params":{"name":"dependency.corpus.scan","arguments":{"scope":"{}","visible":"[]"}}
+        "params":{"name":"dependency.list","arguments":{"outdated":true}}
     }));
-    let scan_message =
-        scan["result"]["structuredContent"]["message"].as_str().expect("scan validation");
+    let scan_message = scan["result"]["structuredContent"]["message"].as_str().unwrap_or_default();
     assert!(!scan_message.contains("online_scan_disabled"), "{scan_message}");
     assert!(!scan_message.contains("network permission"), "{scan_message}");
     drop(allowed);
@@ -1930,15 +1929,14 @@ fn mcp_advertises_local_review_quality_and_dependency_tools() {
         "review.local.agent.start",
         "review.local.agent.list",
         "review.local.agent.settle",
-        "dependency.analyze",
-        "dependency.insight",
-        "dependency.compare",
+        "dependency.list",
+        "dependency.diff",
+        "dependency.origin",
         "dependency.corpus.status",
         "dependency.corpus.scheduled",
         "dependency.corpus.sync",
-        "dependency.corpus.scan",
     ];
-    assert_eq!(expected.len(), 17);
+    assert_eq!(expected.len(), 16);
     for name in expected {
         assert!(names.contains(name), "missing MCP tool {name}");
     }

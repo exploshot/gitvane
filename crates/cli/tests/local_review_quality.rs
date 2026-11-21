@@ -833,19 +833,18 @@ async fn local_review_latest_check_rejects_stored_result_after_git_replacement()
 
 #[cfg(unix)]
 #[tokio::test]
-async fn dependency_analyze_refuses_git_replacement_after_target_selection() {
+async fn dependency_list_refuses_git_replacement_after_target_selection() {
     let fixture = common::repository();
     let local = local_target(&fixture);
     replace_git_directory(&fixture);
-    let scope = request(json!({
-        "selectionId": "replaced-repository",
-        "generation": 1,
-        "headRevision": fixture.head.to_string(),
-        "baseRevision": null,
-        "ecosystems": ["cratesIo"],
-    }));
     let result = gitvane_cli::commands::dependency::run(
-        gitvane_cli::commands::dependency::DependencyCommand::Analyze { scope },
+        gitvane_cli::commands::dependency::DependencyCommand::List {
+            rev: fixture.head.to_string(),
+            ecosystem: None,
+            transitive: false,
+            outdated: false,
+            vulnerable: false,
+        },
         &gitvane_cli::target::Target::Local(Box::new(local)),
         false,
     )
@@ -1799,42 +1798,29 @@ fn dependency_analyze_compare_and_online_refusal_have_typed_json_and_human_repor
         .commit(Some("HEAD"), &signature, &signature, "head manifest", &head_tree, &[&base_commit])
         .expect("head committed");
     install_fixture_corpus(&data);
-    let scope = request(
-        json!({"selectionId":"quality","generation":1,"headRevision":head.to_string(),"baseRevision":base.to_string(),"ecosystems":["cratesIo"]}),
-    );
-    let (code, analyzed) =
-        json_command(&fixture.path, &data, &["dependency", "analyze", "--scope", &scope]);
-    assert_eq!(code, 0, "{analyzed}");
-    common::assert_success(&analyzed, "dependency.analyze", "analyze");
-    assert_eq!(analyzed["result"]["data"]["insights"].as_array().expect("insights").len(), 1);
+    let (head, base) = (head.to_string(), base.to_string());
+    let (code, listed) =
+        json_command(&fixture.path, &data, &["dependency", "list", "--rev", &head]);
+    assert_eq!(code, 0, "{listed}");
+    common::assert_success(&listed, "dependency.list", "list");
+    let rows = &listed["result"]["data"]["dependencies"];
+    assert_eq!(rows.as_array().expect("dependencies").len(), 1);
     assert_eq!(
-        analyzed["result"]["data"]["provenance"][0]["provenance"]["bundleRevisionSha256"],
+        rows[0]["provenance"]["bundleRevisionSha256"],
         FIXTURE_DIGEST_BYTE.repeat(shared_types::ADVISORY_BUNDLE_DIGEST_HEX_LENGTH)
     );
-    let resolved_version = &analyzed["result"]["data"]["insights"][0]["resolved"]["version"];
-    assert_eq!(resolved_version.as_str(), Some(FIXTURE_FIXED_VERSION));
-    let selector = request(json!({
-        "identity": analyzed["result"]["data"]["insights"][0]["identity"],
-        "version": resolved_version,
-    }));
-    let (code, insight) = json_command(
+    assert_eq!(rows[0]["resolved"]["version"].as_str(), Some(FIXTURE_FIXED_VERSION));
+    assert_eq!(rows[0]["identity"]["name"], "unicode-width");
+    let (code, compared) = json_command(
         &fixture.path,
         &data,
-        &["dependency", "insight", "--scope", &scope, "--selector", &selector],
+        &["dependency", "diff", "--base", &base, "--head", &head],
     );
-    assert_eq!(code, 0, "{insight}");
-    common::assert_success(&insight, "dependency.insight", "insight");
-    assert_eq!(insight["result"]["data"]["identity"]["name"], "unicode-width");
-    let (code, compared) =
-        json_command(&fixture.path, &data, &["dependency", "compare", "--scope", &scope]);
     assert_eq!(code, 0, "{compared}");
-    common::assert_success(&compared, "dependency.compare", "compare");
+    common::assert_success(&compared, "dependency.diff", "diff");
     assert_eq!(compared["result"]["data"]["fixed"].as_array().expect("fixed advisories").len(), 1);
-    let (code, refused) = json_command(
-        &fixture.path,
-        &data,
-        &["dependency", "corpus", "scan", "--scope", &scope, "--visible", "[]"],
-    );
+    let (code, refused) =
+        json_command(&fixture.path, &data, &["dependency", "list", "--rev", &head, "--outdated"]);
     assert_ne!(code, 0, "{refused}");
     assert_eq!(refused["status"], "failure");
     assert_eq!(refused["class"], "refused");

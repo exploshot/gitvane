@@ -685,7 +685,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 217] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 220] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -821,10 +821,10 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 217] = [
     ("src/review_analysis_commands.rs", "read_review_image_blob_within"),
     ("../crates/workspace-runtime/src/agent_author.rs", "use"),
     ("../crates/workspace-runtime/src/dashboard_session.rs", "use"),
-    (
-        "../crates/workspace-runtime/src/dashboard_session.rs",
-        "DashboardSession::open_with_restorer",
-    ),
+    ("../crates/workspace-runtime/src/dashboard_session.rs", "DashboardSession::build"),
+    ("../crates/workspace-runtime/src/history_reveal.rs", "first_window_preview"),
+    ("../crates/workspace-runtime/src/repository_watch.rs", "watch_relevance"),
+    ("../crates/workspace-runtime/src/repository_watch.rs", "watch_tree"),
     ("../crates/workspace-runtime/src/signing_rows.rs", "use"),
     ("../crates/workspace-runtime/src/signing_rows.rs", "load"),
     ("../crates/workspace-runtime/src/signing_rows.rs", "save"),

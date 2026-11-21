@@ -6,14 +6,20 @@ use shared_types::repository_insights::OwnershipGaps;
 
 use super::RepositoryView;
 use crate::copy;
-use crate::model::{OwnershipEffect, ownership_window_start};
+use crate::model::{OwnershipEffect, OwnershipInputs, ownership_window_start};
 use crate::theme;
 
 impl RepositoryView {
     pub(super) fn load_ownership_gaps(&mut self, cx: &mut Context<Self>) {
-        let generation = self.ownership.begin();
-        let path = self.path.clone();
-        self.read_ownership_gaps(generation, path, Some(copy::JOB_LOADING_OWNERSHIP), cx);
+        let inputs = OwnershipInputs::new(self.working.head_sha(), self.working.row_paths());
+        self.start_ownership_gaps(inputs, cx);
+    }
+
+    fn start_ownership_gaps(&mut self, inputs: OwnershipInputs, cx: &mut Context<Self>) {
+        if let Some(generation) = self.ownership.request(inputs) {
+            let path = self.path.clone();
+            self.read_ownership_gaps(generation, path, Some(copy::JOB_LOADING_OWNERSHIP), cx);
+        }
     }
 
     fn read_ownership_gaps(
@@ -40,11 +46,15 @@ impl RepositoryView {
             return;
         }
         match self.ownership.apply(generation, outcome) {
-            OwnershipEffect::Stale | OwnershipEffect::Settled => {}
-            OwnershipEffect::Building => self.retry_ownership_gaps(generation, path, cx),
+            OwnershipEffect::Stale => return,
+            OwnershipEffect::Settled => {}
+            OwnershipEffect::Building => return self.retry_ownership_gaps(generation, path, cx),
             OwnershipEffect::Failed(error) => {
                 self.report_operation_error(copy::OWNERSHIP_UNAVAILABLE, &error, cx)
             }
+        }
+        if let Some(inputs) = self.ownership.take_pending() {
+            self.start_ownership_gaps(inputs, cx);
         }
     }
 

@@ -629,6 +629,10 @@ impl WorkingTreeModel {
         self.rows.get(index).map(Rc::as_ref)
     }
 
+    pub fn row_paths(&self) -> impl Iterator<Item = &str> {
+        self.source.iter().map(|row| row.path.as_str())
+    }
+
     pub fn staged_paths(&self) -> Vec<String> {
         self.source
             .iter()

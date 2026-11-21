@@ -8,6 +8,29 @@ use super::times::{SECONDS_PER_DAY, epoch_seconds};
 use crate::copy;
 
 const OWNERSHIP_WINDOW_DAYS: i64 = 90;
+const CODEOWNERS_FILE_NAME: &str = "CODEOWNERS";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnershipInputs {
+    head: Option<String>,
+    codeowners: Vec<String>,
+}
+
+impl OwnershipInputs {
+    pub fn new<'a>(head: Option<&str>, paths: impl Iterator<Item = &'a str>) -> Self {
+        let mut codeowners: Vec<String> = paths
+            .filter(|path| path.rsplit('/').next() == Some(CODEOWNERS_FILE_NAME))
+            .map(str::to_owned)
+            .collect();
+        codeowners.sort_unstable();
+        codeowners.dedup();
+        Self { head: head.map(str::to_owned), codeowners }
+    }
+
+    fn matches(&self, loaded: &Option<Self>) -> bool {
+        self.codeowners.is_empty() && loaded.as_ref() == Some(self)
+    }
+}
 
 pub fn ownership_window_start() -> i64 {
     epoch_seconds(SystemTime::now()) - OWNERSHIP_WINDOW_DAYS * SECONDS_PER_DAY
@@ -41,6 +64,9 @@ pub enum OwnershipEffect {
 pub struct OwnershipGapsModel {
     gate: LoadGate,
     rows: OwnershipRows,
+    loaded: Option<OwnershipInputs>,
+    pending: Option<OwnershipInputs>,
+    running: bool,
 }
 
 impl OwnershipGapsModel {
@@ -51,6 +77,29 @@ impl OwnershipGapsModel {
     pub fn reset(&mut self) {
         self.gate.begin();
         self.rows = OwnershipRows::Hidden;
+        self.loaded = None;
+        self.pending = None;
+        self.running = false;
+    }
+
+    pub fn request(&mut self, inputs: OwnershipInputs) -> Option<u64> {
+        if self.running {
+            self.pending = (!inputs.matches(&self.loaded)).then_some(inputs);
+            return None;
+        }
+        if inputs.matches(&self.loaded) {
+            return None;
+        }
+        self.loaded = Some(inputs);
+        self.running = true;
+        Some(self.gate.begin())
+    }
+
+    pub fn take_pending(&mut self) -> Option<OwnershipInputs> {
+        if self.running {
+            return None;
+        }
+        self.pending.take()
     }
 
     pub fn admits(&self, generation: u64) -> bool {
@@ -66,6 +115,15 @@ impl OwnershipGapsModel {
             return OwnershipEffect::Stale;
         }
         self.rows = OwnershipRows::Hidden;
+        let effect = self.settle(outcome);
+        self.running = matches!(effect, OwnershipEffect::Building);
+        if matches!(effect, OwnershipEffect::Failed(_)) {
+            self.loaded = None;
+        }
+        effect
+    }
+
+    fn settle(&mut self, outcome: Result<OwnershipGaps>) -> OwnershipEffect {
         match outcome {
             Err(error) => OwnershipEffect::Failed(error),
             Ok(OwnershipGaps::IndexBuilding | OwnershipGaps::SnapshotReplaced) => {

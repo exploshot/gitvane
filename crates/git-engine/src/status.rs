@@ -5,7 +5,7 @@ use shared_errors::Error;
 use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sha1::{Digest, Sha1};
@@ -249,6 +249,9 @@ fn hash_workdir_file(
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
     with_read_repository(repo_path, |repo| {
+        if repo.workdir().is_none() {
+            return Err(Error::RepositoryPathUnavailable { path: PathBuf::from(repo_path) });
+        }
         let (head, head_sha, detached) = head_info(repo)?;
         let merge_state = merge_state(repo)?;
         let untracked_mode = untracked_files_mode(repo)?;

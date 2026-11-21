@@ -341,9 +341,6 @@ async fn run_mutations(
     operations: Vec<MutationOperation>,
     stop_at_failure: bool,
 ) -> Vec<Result<MutationResult>> {
-    if let Err(refusal) = local_path(&path) {
-        return vec![Err(refusal)];
-    }
     let mut results = Vec::with_capacity(operations.len());
     for operation in operations {
         let result = session.mutate(path.clone(), operation).await;

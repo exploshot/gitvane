@@ -4,7 +4,7 @@ use shared_types::endpoint::{REMOTE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_protocol::RpcResponse;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::jobs::JobLane;
-use workspace_runtime::mutations::MutationResult;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -42,9 +42,28 @@ pub fn settle_read(result: RepositoryResult, operation: &ReadOperation) -> Resul
     }
 }
 
-pub fn settle_mutation(result: RepositoryResult) -> Result<MutationResult> {
+pub fn mutation_request(operation: &MutationOperation) -> Result<RepositoryOperation> {
+    match operation {
+        MutationOperation::StageFile { .. }
+        | MutationOperation::UnstageFile { .. }
+        | MutationOperation::UnstagePaths { .. }
+        | MutationOperation::StagePathspec { .. }
+        | MutationOperation::StageHunk { .. }
+        | MutationOperation::UnstageHunk { .. }
+        | MutationOperation::CreateCommit { .. }
+        | MutationOperation::AmendCommit { .. } => {
+            Ok(RepositoryOperation::Mutation(operation.clone()))
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+pub fn settle_mutation(
+    result: RepositoryResult,
+    operation: &MutationOperation,
+) -> Result<MutationResult> {
     match result {
-        RepositoryResult::Mutation(value) => Ok(value),
+        RepositoryResult::Mutation(value) if value.matches(operation) => Ok(value),
         _ => Err(mismatch()),
     }
 }

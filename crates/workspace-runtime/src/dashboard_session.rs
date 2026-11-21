@@ -298,6 +298,9 @@ impl DashboardSession {
         operation: MutationOperation,
         job: Option<JobId>,
     ) -> Result<MutationResult> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            return self.reopen.mutate(endpoint, operation).await;
+        }
         execute_guarded_mutation(
             Arc::clone(&self.scope),
             &self.scheduler,

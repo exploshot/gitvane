@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use std::time::{Duration, SystemTime};
 
 use gitvane_gpui::copy;
@@ -17,7 +15,7 @@ fn label_is_the_empty_copy_without_a_current_repository() {
 
 #[test]
 fn label_is_the_current_repository_path_when_one_is_open() {
-    let label = repository_label(Some(Path::new(OPENED)));
+    let label = repository_label(Some(OPENED));
     assert_eq!(label.as_ref(), OPENED);
     assert_ne!(label.as_ref(), copy::NO_REPOSITORY);
 }

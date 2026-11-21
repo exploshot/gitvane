@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
@@ -28,9 +26,9 @@ pub struct FooterWidgets {
     pub open_shortcuts: ClickHandler,
 }
 
-pub fn repository_label(current: Option<&Path>) -> SharedString {
+pub fn repository_label(current: Option<&str>) -> SharedString {
     match current {
-        Some(path) => SharedString::from(path.display().to_string()),
+        Some(label) => SharedString::from(label.to_owned()),
         None => SharedString::from(copy::NO_REPOSITORY),
     }
 }

@@ -27,6 +27,15 @@ use crate::organisms::{
 use crate::runtime::RuntimeFuture;
 
 impl RepositoryView {
+    pub fn footer_label(&self) -> SharedString {
+        match self.remote_host.as_deref() {
+            Some(location) => {
+                SharedString::from(copy::footer_remote_repository(&self.repository_label, location))
+            }
+            None => SharedString::from(self.path.to_string_lossy().into_owned()),
+        }
+    }
+
     pub fn review_label(&self) -> Option<SharedString> {
         self.local_review.record().map(|record| SharedString::from(record.title.clone()))
     }

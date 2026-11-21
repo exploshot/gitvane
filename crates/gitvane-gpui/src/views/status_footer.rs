@@ -86,6 +86,7 @@ pub struct StatusFooter {
     jobs_popover: Popover,
     jobs_tick: Option<Task<()>>,
     review_label: Option<SharedString>,
+    repository: Option<SharedString>,
     shortcuts_open: bool,
     shortcuts_query: String,
     seen_below: u64,
@@ -112,6 +113,7 @@ impl StatusFooter {
             jobs_popover: Popover::new(cx),
             jobs_tick: None,
             review_label: None,
+            repository: None,
             shortcuts_open: false,
             shortcuts_query: String::new(),
             seen_below: 0,
@@ -191,6 +193,13 @@ impl StatusFooter {
     pub fn set_review_label(&mut self, label: Option<SharedString>, cx: &mut Context<Self>) {
         if self.review_label != label {
             self.review_label = label;
+            cx.notify();
+        }
+    }
+
+    pub fn set_repository(&mut self, repository: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.repository != repository {
+            self.repository = repository;
             cx.notify();
         }
     }
@@ -341,7 +350,7 @@ impl Render for StatusFooter {
         };
         let dashboard = self.dashboard.read(cx);
         let state = StatusBarState {
-            repository: repository_label(dashboard.filter().current.as_deref()),
+            repository: repository_label(self.repository.as_deref()),
             review: self.review_label.clone(),
             branch: dashboard.footer_branch(),
             unavailable: dashboard.footer_unavailable(),

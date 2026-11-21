@@ -23,7 +23,7 @@ use crate::model::{RemoteWorkersModel, SessionKey};
 use crate::organisms::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 use crate::remote::{RemoteRuntime, WorkerOutput};
 use crate::worker_reports::{
-    report_acknowledge_failure, report_bundle_failure, report_profiles_failure,
+    report_acknowledge_failure, report_bundle_status, report_profiles_failure,
 };
 
 pub(super) struct WorkersState {
@@ -76,10 +76,10 @@ impl RepositoryView {
         };
         match self.connect_workers(&remote, &endpoint) {
             Ok((key, output)) => {
-                if self.workers.bundle == ResourceBundleStatus::FailedVerification {
-                    self.messages
-                        .update(cx, |messages, cx| report_bundle_failure(messages, &endpoint, cx));
-                }
+                let bundle = self.workers.bundle;
+                self.messages.update(cx, |messages, cx| {
+                    report_bundle_status(messages, &endpoint, bundle, cx)
+                });
                 self.workers.model.subscription_ready();
                 if let Err(refusal) = self.workers.model.begin_profiles(&endpoint, key.clone()) {
                     self.messages

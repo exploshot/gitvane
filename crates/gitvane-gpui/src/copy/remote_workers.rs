@@ -20,6 +20,8 @@ pub const WORKER_OUTCOME_FENCED: &str = "Stopped by the lease authority";
 pub const WORKER_OUTCOME_LAUNCH_FAILED: &str = "Worker launch failed";
 pub const WORKER_BUNDLE_FAILED_VERIFICATION: &str =
     "Contained tasks are unavailable on this host: the guest resource bundle failed verification.";
+pub const WORKER_BUNDLE_UNKNOWN: &str =
+    "Contained tasks cannot start yet: the guest resource bundle status is unknown.";
 pub const WORKER_CONNECT_FAILED: &str = "The remote worker connection could not be started.";
 pub const WORKER_LAUNCH_FAILED: &str = "The worker could not be launched.";
 pub const WORKER_LEASES_FAILED: &str = "The worktree lease state could not be confirmed.";

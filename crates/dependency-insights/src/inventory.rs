@@ -4,15 +4,13 @@ use std::sync::Arc;
 use shared_errors::Result;
 use shared_types::dependency_insights::*;
 
+use crate::cargo::StandardCargoDocumentParser;
 use crate::compare::{compare_dependencies, identity_key};
-use crate::revision::{
-    MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, analyze, invalid, npm_registry_context, text,
-};
-use crate::{cargo, npm};
+use crate::revision::{MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, collect, invalid};
 
 pub const MAX_WALK_DEPTH: u32 = 32;
 pub const MAX_NODE_PARENTS: usize = 16;
-const MISSING_LOCKFILE: &str = "lockfile is absent from the revision documents";
+const MISSING_LOCKFILE: &str = "lockfile graph is absent from the revision documents";
 const MISSING_LOCK_PATH: &str = "inventory node lacks a lockfile";
 
 pub(crate) struct LockNode {
@@ -23,6 +21,27 @@ pub(crate) struct LockNode {
 }
 
 pub(crate) type LockGraph = BTreeMap<Arc<str>, LockNode>;
+
+#[derive(Default)]
+pub(crate) struct LockGraphs {
+    graphs: BTreeMap<String, LockGraph>,
+    truncated: bool,
+}
+
+impl LockGraphs {
+    pub(crate) fn record(
+        &mut self,
+        rows: &[DependencyInsight],
+        build: impl FnOnce(&mut bool) -> Result<LockGraph>,
+    ) -> Result<()> {
+        if let Some(resolved) = rows.iter().find_map(|row| row.resolved.as_ref())
+            && let Entry::Vacant(slot) = self.graphs.entry(resolved.lockfile_path.clone())
+        {
+            slot.insert(build(&mut self.truncated)?);
+        }
+        Ok(())
+    }
+}
 
 struct Reached<'g> {
     node: &'g LockNode,
@@ -41,9 +60,12 @@ pub fn inventory(
     revision_oid: &str,
 ) -> Result<DependencyInventory> {
     let mut truncated = truncate(&mut documents);
-    let rows = analyze(&documents, ecosystems)?;
+    let mut graphs = LockGraphs::default();
+    let rows =
+        collect(&documents, ecosystems, &mut StandardCargoDocumentParser, Some(&mut graphs))?;
+    truncated |= graphs.truncated;
     let mut nodes = Vec::new();
-    let mut groups: BTreeMap<&str, (&DependencyInsight, Vec<&DependencyInsight>)> = BTreeMap::new();
+    let mut groups: BTreeMap<&str, Vec<&DependencyInsight>> = BTreeMap::new();
     for row in &rows {
         let Some(resolved) = &row.resolved else { continue };
         nodes.push(DependencyNode {
@@ -53,16 +75,12 @@ pub fn inventory(
             manifest: row.identity.manifest_path.clone(),
             lockfile: Some(resolved.lockfile_path.clone()),
         });
-        groups
-            .entry(resolved.lockfile_path.as_str())
-            .or_insert_with(|| (row, Vec::new()))
-            .1
-            .push(row);
+        groups.entry(resolved.lockfile_path.as_str()).or_default().push(row);
     }
-    for (path, (first, group)) in groups {
-        let graph = lock_graph(&documents, path, first)?;
+    for (path, group) in groups {
+        let graph = graphs.graphs.get(path).ok_or_else(|| invalid(MISSING_LOCKFILE))?;
         let limit = MAX_DEPENDENCY_INSIGHTS.saturating_sub(nodes.len());
-        nodes.extend(walk(&graph, path, &group, limit, &mut truncated));
+        nodes.extend(walk(graph, path, &group, limit, &mut truncated));
     }
     Ok(DependencyInventory {
         revision_oid: revision_oid.to_owned(),
@@ -112,10 +130,8 @@ pub fn insights(inventory: &DependencyInventory) -> Result<Vec<DependencyInsight
 }
 
 pub fn diff_inventories(
-    base: &DependencyInventory,
-    head: &DependencyInventory,
-    base_rows: &[DependencyInsight],
-    head_rows: &[DependencyInsight],
+    (base, base_rows): (&DependencyInventory, &[DependencyInsight]),
+    (head, head_rows): (&DependencyInventory, &[DependencyInsight]),
 ) -> Result<DependencyInventoryDiff> {
     let comparison = compare_dependencies(base_rows, head_rows)?;
     let base_nodes = by_identity(base);
@@ -125,7 +141,7 @@ pub fn diff_inventories(
         let Some(bases) = base_nodes.get(key) else { continue };
         let removed = unmatched(bases, heads);
         let added = unmatched(heads, bases);
-        if removed.len() == added.len() {
+        if pairable(&removed, &added) {
             changed.extend(removed.into_iter().zip(added).map(|(before, after)| {
                 DependencyVersionChange {
                     identity: after.identity.clone(),
@@ -163,6 +179,16 @@ fn truncate(documents: &mut Documents) -> bool {
     true
 }
 
+fn pairable(removed: &[&DependencyNode], added: &[&DependencyNode]) -> bool {
+    let semver = |nodes: &[&DependencyNode]| {
+        nodes.iter().filter(|node| semver::Version::parse(&node.resolved_version).is_ok()).count()
+    };
+    let uniform = |count: usize, nodes: &[&DependencyNode]| count == 0 || count == nodes.len();
+    let (before, after) = (semver(removed), semver(added));
+    removed.len() == added.len()
+        && (before == after || (uniform(before, removed) && uniform(after, added)))
+}
+
 fn unmatched<'a>(
     nodes: &[&'a DependencyNode],
     other: &[&DependencyNode],
@@ -177,17 +203,6 @@ fn unmatched<'a>(
         (semver::Version::parse(&node.resolved_version).ok(), node.resolved_version.clone())
     });
     unmatched
-}
-
-fn lock_graph(documents: &Documents, path: &str, first: &DependencyInsight) -> Result<LockGraph> {
-    let bytes = documents.get(path).ok_or_else(|| invalid(MISSING_LOCKFILE))?;
-    match first.identity.ecosystem {
-        Ecosystem::CratesIo => cargo::lock_graph(cargo::CargoLockfile { path, text: text(bytes)? }),
-        Ecosystem::Npm => {
-            let context = npm_registry_context(documents, &first.identity.manifest_path);
-            npm::lock_graph(npm::NpmLockfile { path, bytes }, &context)
-        }
-    }
 }
 
 fn walk<'g>(

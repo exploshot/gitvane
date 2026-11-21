@@ -48,8 +48,7 @@ pub enum RowBody {
     Ready(ReadySummary),
     Stale(ReadySummary),
     Unavailable(&'static str),
-    RemoteClosed,
-    RemoteLive,
+    Remote { live: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,11 +124,11 @@ where
 fn status_of(body: &RowBody) -> StatusTone {
     match body {
         RowBody::Loading => StatusTone::Loading,
-        RowBody::Unavailable(_) | RowBody::RemoteClosed => StatusTone::Unavailable,
+        RowBody::Unavailable(_) | RowBody::Remote { live: false } => StatusTone::Unavailable,
         RowBody::Stale(_) => StatusTone::Stale,
         RowBody::Ready(summary) if summary.conflicts.is_some() => StatusTone::Conflict,
         RowBody::Ready(summary) if summary.dirty.is_some() => StatusTone::Dirty,
-        RowBody::Ready(_) | RowBody::RemoteLive => StatusTone::Clean,
+        RowBody::Ready(_) | RowBody::Remote { live: true } => StatusTone::Clean,
     }
 }
 
@@ -144,8 +143,7 @@ where
         }
         RowState::Ready(report) => RowBody::Ready(ready_summary(report, zone)),
         RowState::Unavailable(reason) => RowBody::Unavailable(unavailable_copy(reason)),
-        RowState::RemoteClosed => RowBody::RemoteClosed,
-        RowState::RemoteLive => RowBody::RemoteLive,
+        RowState::Remote { live } => RowBody::Remote { live: *live },
     }
 }
 

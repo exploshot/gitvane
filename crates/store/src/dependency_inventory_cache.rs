@@ -1,0 +1,49 @@
+use shared_errors::Result;
+use shared_types::{DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyInventory, Ecosystem};
+
+use crate::engine::{DEPENDENCY_INVENTORY, Engine, RecordKey, WriteSet};
+
+const ECOSYSTEM_SEPARATOR: &str = ",";
+pub const MAX_INVENTORIES_PER_REPOSITORY: usize = 4;
+
+fn inventory_key(repository_id: &str, commit_oid: &str, ecosystems: &[Ecosystem]) -> RecordKey {
+    let mut names = ecosystems.iter().map(|ecosystem| ecosystem.name()).collect::<Vec<_>>();
+    names.sort_unstable();
+    RecordKey::new()
+        .text(repository_id)
+        .text(commit_oid)
+        .u32(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)
+        .text(&names.join(ECOSYSTEM_SEPARATOR))
+}
+
+pub fn get_dependency_inventory(
+    engine: &Engine,
+    repository_id: &str,
+    commit_oid: &str,
+    ecosystems: &[Ecosystem],
+) -> Result<Option<DependencyInventory>> {
+    let key = inventory_key(repository_id, commit_oid, ecosystems);
+    Ok(engine.snapshot()?.get(&DEPENDENCY_INVENTORY, &key)?.map(|record| record.value))
+}
+
+pub fn put_dependency_inventory(
+    engine: &Engine,
+    repository_id: &str,
+    commit_oid: &str,
+    ecosystems: &[Ecosystem],
+    inventory: &DependencyInventory,
+) -> Result<()> {
+    let key = inventory_key(repository_id, commit_oid, ecosystems);
+    let mut existing = engine
+        .snapshot()?
+        .scan_prefix(&DEPENDENCY_INVENTORY, &RecordKey::new().text(repository_id))?;
+    existing.retain(|(existing_key, _)| *existing_key != key);
+    existing.sort_by_key(|(_, record)| std::cmp::Reverse(record.version));
+    let mut set = WriteSet::new();
+    for (stale_key, _) in existing.iter().skip(MAX_INVENTORIES_PER_REPOSITORY - 1) {
+        set.delete(&DEPENDENCY_INVENTORY, stale_key)?;
+    }
+    set.put(&DEPENDENCY_INVENTORY, &key, inventory)?;
+    engine.submit(set)?.wait()?;
+    Ok(())
+}

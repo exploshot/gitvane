@@ -334,8 +334,7 @@ pub enum RowPhase {
     Ready,
     Stale,
     Unavailable,
-    RemoteClosed,
-    RemoteLive,
+    Remote,
 }
 
 #[derive(Debug, Clone)]
@@ -344,8 +343,7 @@ pub enum RowState {
     Ready(RepositoryReport),
     Stale { report: RepositoryReport, cause: StaleCause },
     Unavailable(UnavailableReason),
-    RemoteClosed,
-    RemoteLive,
+    Remote { live: bool },
 }
 
 impl RowState {
@@ -355,8 +353,7 @@ impl RowState {
             Self::Ready(_) => RowPhase::Ready,
             Self::Stale { .. } => RowPhase::Stale,
             Self::Unavailable(_) => RowPhase::Unavailable,
-            Self::RemoteClosed => RowPhase::RemoteClosed,
-            Self::RemoteLive => RowPhase::RemoteLive,
+            Self::Remote { .. } => RowPhase::Remote,
         }
     }
 
@@ -364,18 +361,16 @@ impl RowState {
         match self {
             Self::Loading { previous } => previous.as_ref(),
             Self::Ready(report) | Self::Stale { report, .. } => Some(report),
-            Self::Unavailable(_) | Self::RemoteClosed | Self::RemoteLive => None,
+            Self::Unavailable(_) | Self::Remote { .. } => None,
         }
     }
 
     pub fn unavailable_reason(&self) -> Option<&UnavailableReason> {
         match self {
             Self::Unavailable(reason) => Some(reason),
-            Self::Loading { .. }
-            | Self::Ready(_)
-            | Self::Stale { .. }
-            | Self::RemoteClosed
-            | Self::RemoteLive => None,
+            Self::Loading { .. } | Self::Ready(_) | Self::Stale { .. } | Self::Remote { .. } => {
+                None
+            }
         }
     }
 }
@@ -383,8 +378,7 @@ impl RowState {
 pub fn remote_state(entry: &RecentRepositoryEntry) -> RowState {
     match (saved_unavailable(entry.availability), live_endpoint(entry)) {
         (Some(reason), _) => RowState::Unavailable(reason),
-        (None, Some(_)) => RowState::RemoteLive,
-        (None, None) => RowState::RemoteClosed,
+        (None, live) => RowState::Remote { live: live.is_some() },
     }
 }
 
@@ -577,8 +571,7 @@ fn settle_interrupted(state: &mut RowState) {
         RowState::Ready(_)
         | RowState::Stale { .. }
         | RowState::Unavailable(_)
-        | RowState::RemoteClosed
-        | RowState::RemoteLive => return,
+        | RowState::Remote { .. } => return,
     };
     *state = settled;
 }

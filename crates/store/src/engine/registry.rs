@@ -1,5 +1,5 @@
 use shared_types::{
-    LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
+    DependencyInventory, LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
     agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
 };
 
@@ -59,6 +59,9 @@ pub const LEASE_LEDGER: Keyspace<LeaseLedger> =
 
 pub const HISTORY_SIZE_REPORT: Keyspace<HistorySizeReport> =
     Keyspace::new("cache.history_size_report", &[0x20, 0x01], 1, DurabilityClass::Relaxed);
+
+pub const DEPENDENCY_INVENTORY: Keyspace<DependencyInventory> =
+    Keyspace::new("cache.dependency_inventory", &[0x20, 0x02], 1, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
     Keyspace::new("durable.repository_settings", &[0x30, 0x01], 2, DurabilityClass::Synced);
@@ -662,6 +665,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         FORMAT_VERSION.descriptor(),
         LEASE_LEDGER.descriptor(),
         HISTORY_SIZE_REPORT.descriptor(),
+        DEPENDENCY_INVENTORY.descriptor(),
         AGENT_LOG.descriptor(),
         REPOSITORY_SETTINGS.descriptor(),
         REPOSITORY_COMMAND_OPTIONS.descriptor(),
@@ -845,6 +849,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     FORMAT_VERSION.prefix(),
     LEASE_LEDGER.prefix(),
     HISTORY_SIZE_REPORT.prefix(),
+    DEPENDENCY_INVENTORY.prefix(),
     AGENT_LOG.prefix(),
     REPOSITORY_SETTINGS.prefix(),
     REPOSITORY_COMMAND_OPTIONS.prefix(),

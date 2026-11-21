@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
@@ -117,6 +117,8 @@ use crate::theme;
 use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
 const REVEAL_RETRY_LIMIT: u32 = 3;
+const WORKTREE_STATUS_BATCH_PATHS: usize = 4;
+const WORKTREE_STATUS_MAX_IN_FLIGHT: usize = 2;
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
 const LEASES_MESSAGE_GROUP: &str = "repository-leases";
@@ -279,6 +281,7 @@ pub struct RepositoryView {
     worktree_counts: BTreeMap<String, WorktreeReadout>,
     worktree_health: WorktreeHealth,
     worktree_loads: BTreeMap<u64, (Task<()>, Option<JobId>)>,
+    worktree_queue: VecDeque<String>,
     coupling_paths: Vec<String>,
     ownership: OwnershipGapsModel,
     noticed: NoticedComposer,
@@ -484,6 +487,7 @@ impl RepositoryView {
             worktree_counts: BTreeMap::new(),
             worktree_health: WorktreeHealth::default(),
             worktree_loads: BTreeMap::new(),
+            worktree_queue: VecDeque::new(),
             coupling_paths: Vec::new(),
             ownership: OwnershipGapsModel::default(),
             noticed: NoticedComposer::QUIET,
@@ -2242,6 +2246,7 @@ impl RepositoryView {
     }
 
     fn cancel_worktree_loads(&mut self, cx: &mut Context<Self>) {
+        self.worktree_queue.clear();
         for (id, (_, job)) in std::mem::take(&mut self.worktree_loads) {
             let cancelling = job.map(|job| self.runtime.cancel_job(job));
             let jobs = self.jobs.clone();
@@ -2280,8 +2285,26 @@ impl RepositoryView {
     }
 
     fn read_worktree_states(&mut self, paths: &[String], cx: &mut Context<Self>) {
-        for batch in paths.chunks(git_engine::MAX_WORKTREE_STATE_PATHS) {
-            let batch = batch.to_vec();
+        self.worktree_queue.extend(paths.iter().cloned());
+        self.pump_worktree_reads(cx);
+    }
+
+    fn pump_worktree_reads(&mut self, cx: &mut Context<Self>) {
+        while self.worktree_loads.len() < WORKTREE_STATUS_MAX_IN_FLIGHT {
+            let mut batch = Vec::new();
+            while batch.len() < WORKTREE_STATUS_BATCH_PATHS {
+                let Some(path) = self.worktree_queue.pop_front() else {
+                    break;
+                };
+                if self.worktree_health.is_target(&path) {
+                    batch.push(path);
+                } else {
+                    self.worktree_health.finish_read(&path);
+                }
+            }
+            if batch.is_empty() {
+                return;
+            }
             let (job, loading) = self.runtime.worktree_states(self.path.clone(), batch.clone());
             let jobs = self.jobs.clone();
             let messages = self.messages.clone();
@@ -2312,6 +2335,7 @@ impl RepositoryView {
             return;
         };
         task.detach();
+        self.pump_worktree_reads(cx);
         let paired = outcome.and_then(|reads| {
             if reads.len() == batch.len() {
                 Ok(batch.iter().cloned().zip(reads).collect::<Vec<_>>())

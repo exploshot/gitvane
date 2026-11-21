@@ -12,6 +12,8 @@ use shared_types::remote_connect::{
 use shared_types::remote_path::is_valid_ssh_absolute_path;
 use shared_types::remote_protocol::ProtocolText;
 
+use workspace_runtime::recent_repositories::ReconnectableRemoteRecent;
+
 use super::form_focus::FieldFocus;
 use crate::copy;
 
@@ -356,6 +358,24 @@ impl SourceForm {
         self.set_text(SourceField::Path, REMOTE_HOME_ALIAS.to_owned());
         self.enter(RemoteStep::Details, SourceField::Path);
         true
+    }
+
+    pub fn preselect(&mut self, recent: &ReconnectableRemoteRecent) {
+        let descriptor = &recent.descriptor;
+        let user = match &recent.user {
+            Some(user) => user.clone(),
+            None => String::new(),
+        };
+        let port = match descriptor.port {
+            Some(port) => port.to_string(),
+            None => String::new(),
+        };
+        self.set_text(SourceField::Host, descriptor.host.clone());
+        self.set_text(SourceField::User, user);
+        self.set_text(SourceField::Port, port);
+        self.set_text(SourceField::Path, descriptor.remote_path.clone());
+        self.texts[SourceField::Label as usize] = descriptor.label.clone();
+        self.enter(RemoteStep::Details, SourceField::Path);
     }
 
     pub fn enter_manual(&mut self) {

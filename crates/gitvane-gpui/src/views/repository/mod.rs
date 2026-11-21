@@ -209,6 +209,7 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
+    reload_queued: bool,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
     subtree_loads: LoadGate,
@@ -415,6 +416,7 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
+            reload_queued: false,
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
             subtree_loads: LoadGate::default(),
@@ -599,11 +601,18 @@ impl RepositoryView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.loads.in_flight() {
+            self.reload_queued = true;
+            return;
+        }
         let generation = self.loads.begin();
         self.open_probe.mark(REPOSITORY_LOAD_SUBMITTED_EVENT);
         let loading = self.runtime.load(self.path.clone(), self.open_probe.clock());
         self.spawn_tracked(copy::JOB_LOADING_REPOSITORY, loading, cx, move |view, outcome, cx| {
-            view.apply_load(generation, outcome, cx)
+            view.apply_load(generation, outcome, cx);
+            if std::mem::take(&mut view.reload_queued) {
+                view.reload(cx);
+            }
         });
     }
 
@@ -1265,12 +1274,11 @@ impl RepositoryView {
                 messages.push(copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
             });
         } else {
-            self.reload(cx);
-            self.refresh_working(cx);
+            self.refresh(cx);
         }
     }
 
-    pub fn reopened(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.reload(cx);
         self.refresh_working(cx);
     }
@@ -2705,7 +2713,7 @@ impl RepositoryView {
 
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
-            ToolbarAction::Refresh => self.reload(cx),
+            ToolbarAction::Refresh => self.refresh(cx),
             ToolbarAction::Commit => self.focus_commit(cx),
             ToolbarAction::Branch => self.toggle_branch_form(cx),
             ToolbarAction::Settings => self.settings_action(

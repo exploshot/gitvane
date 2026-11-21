@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ElementId, ScrollHandle, Stateful, div, px};
+use gpui::{AnyElement, Div, ElementId, ScrollHandle, Stateful, div, point, px};
 
 use crate::theme;
 
@@ -26,7 +26,20 @@ pub fn viewport_rows(handle: &ScrollHandle, row_px: f32) -> usize {
     (viewport_px(handle, row_px) / row_px).ceil() as usize
 }
 
+fn clamp_offset(handle: &ScrollHandle, total: usize, row_px: f32) {
+    let measured = f32::from(handle.bounds().size.height);
+    if measured <= 0.0 {
+        return;
+    }
+    let deepest = (total as f32 * row_px - measured).max(0.0);
+    let offset = handle.offset();
+    if -f32::from(offset.y) > deepest {
+        handle.set_offset(point(offset.x, px(-deepest)));
+    }
+}
+
 pub fn scrolled_rows(handle: &ScrollHandle, total: usize, row_px: f32) -> Range<usize> {
+    clamp_offset(handle, total, row_px);
     visible_rows(row_px, -f32::from(handle.offset().y), viewport_px(handle, row_px), total)
 }
 

@@ -86,11 +86,11 @@ use crate::model::{
 };
 use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
-    CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DropdownAlign, GapAction,
-    HashAction, InsightsToggleAction, IssueHover, IssueOpen, RowContext, Segment, Switcher,
-    SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
-    file_selector, hunk_actions, menu_row, segmented_control, switcher_button, switcher_dropdown,
-    switcher_item_id,
+    CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest, DismissHandler,
+    DropdownAlign, GapAction, HashAction, InsightsToggleAction, IssueHover, IssueOpen, RowContext,
+    Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row,
+    dropdown_host, file_selector, hunk_actions, menu_row, segmented_control, switcher_button,
+    switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchHandlers,
@@ -4585,6 +4585,7 @@ impl RepositoryView {
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if let Some(query) = edited_query(&this.graph_query, &event.keystroke) {
                 this.graph_query = query;
+                this.graph_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
                 cx.notify();
             }
         }));
@@ -4784,6 +4785,12 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.hover_commit_card(sha, entered, pointer, cx));
             })
         };
+        let on_card_dismiss: DismissHandler = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| view.dismiss_commit_card(cx));
+            })
+        };
         let on_card_copy: HashAction = {
             let entity = entity.clone();
             Rc::new(move |text: &str, cx: &mut App| {
@@ -4854,6 +4861,7 @@ impl RepositoryView {
                 on_context: &on_commit_context,
                 on_branch: &on_branch_hover,
                 on_card: &on_card_hover,
+                on_card_dismiss: &on_card_dismiss,
                 on_copy: &on_card_copy,
                 on_issue: &on_issue,
                 on_issue_hover: &on_issue_hover,
@@ -5244,10 +5252,18 @@ impl Render for RepositoryView {
             if !self.graph.is_empty() {
                 self.open_probe.rows_rendered();
             }
-            if self.graph.wants_more(window.end, viewport, &self.graph_query) {
+            if self.graph.wants_more(
+                window.end,
+                viewport,
+                &self.graph_query,
+                self.revealing.is_none(),
+            ) {
                 self.load_page(cx);
             } else if self.graph.wants_before(window.start, viewport, &self.graph_query) {
                 self.load_before(cx);
+            }
+            if !self.graph.in_flight() && self.revealing.is_none() {
+                self.sync_history_job(cx);
             }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;

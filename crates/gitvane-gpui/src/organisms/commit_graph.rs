@@ -20,10 +20,10 @@ use crate::model::{
 };
 use crate::molecules::{
     BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
-    ContextRequest, HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers,
-    UncommittedRowState, branch_hovercard, commit_hovercard, commit_row, empty_state,
-    graph_column_header, hovercard_host, issue_hovercard, issue_hovercard_loading, ref_menu_row,
-    searched_empty_state, uncommitted_row,
+    ContextRequest, DismissHandler, HashAction, InsightsToggle, IssueHover, IssueOpen,
+    UncommittedRowHandlers, UncommittedRowState, branch_hovercard, commit_hovercard, commit_row,
+    empty_state, graph_column_header, hovercard_host, issue_hovercard, issue_hovercard_loading,
+    ref_menu_row, searched_empty_state, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -81,6 +81,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_column: &'a ColumnGestureHandler,
     pub on_context: &'a ContextRequest,
     pub on_card: &'a CardHover,
+    pub on_card_dismiss: &'a DismissHandler,
     pub on_branch: &'a CardHover,
     pub on_copy: &'a HashAction,
     pub on_issue: &'a IssueOpen,
@@ -120,6 +121,7 @@ fn card_panel(
 ) -> Option<Deferred> {
     let card = props.card.filter(|card| card.sha == view.sha && props.branch_card.is_none())?;
     let hover = Rc::clone(handlers.on_card);
+    let dismiss = Rc::clone(handlers.on_card_dismiss);
     let sha = view.sha.clone();
     let panel = commit_hovercard(CommitHovercard {
         card,
@@ -137,6 +139,7 @@ fn card_panel(
         theme::COMMIT_CARD_WIDTH_PX,
         props.card_anchor,
         on_hover,
+        Some(dismiss),
     ))
 }
 
@@ -151,6 +154,7 @@ fn branch_panel(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Option<D
         theme::BRANCH_CARD_WIDTH_PX,
         props.branch_anchor,
         on_hover,
+        None,
     ))
 }
 
@@ -223,7 +227,7 @@ fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferre
         Some(body) => issue_hovercard(body).into_any_element(),
         None => issue_hovercard_loading().into_any_element(),
     };
-    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor, on_hover)
+    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor, on_hover, None)
 }
 
 fn wip_item(

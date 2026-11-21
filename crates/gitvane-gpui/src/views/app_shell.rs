@@ -23,10 +23,10 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, d
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
     ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
-    RemoteHealthBoard, RemoteStep, RepositoryChoice, RepositoryShortcut, RepositorySurface,
-    RepositoryTarget, ReviewTarget, RunDraft, SettingsDestination, ShellHistory, ShellNavigation,
-    ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry,
-    TabModel, TabRect, TabStatus, palette_entries, repository_display, shell_entries,
+    RemoteHealthBoard, RemoteStep, RepositoryChoice, RepositoryDisplay, RepositoryShortcut,
+    RepositorySurface, RepositoryTarget, ReviewTarget, RunDraft, SettingsDestination, ShellHistory,
+    ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag,
+    TabEntry, TabModel, TabRect, TabStatus, palette_entries, repository_display, shell_entries,
     unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
@@ -644,8 +644,12 @@ impl AppShell {
         else {
             return;
         };
-        let (path, label) = (open.path.clone(), open.label.clone());
-        let view = self.build_view(runtime, path, label, cx);
+        let path = open.path.clone();
+        let display = match repository_display(&path, runtime.remote().map(|remote| &**remote)) {
+            Ok(display) => display,
+            Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
+        };
+        let view = self.build_view(runtime, path, display, cx);
         if let Some(open) = self.tabs.active_mut() {
             open.content = TabContent::Open(view);
         }
@@ -1333,13 +1337,17 @@ impl AppShell {
         &mut self,
         runtime: RepositoryRuntime,
         path: PathBuf,
-        label: SharedString,
+        display: RepositoryDisplay,
         cx: &mut Context<Self>,
     ) -> Entity<RepositoryView> {
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let drafts = Rc::clone(&self.drafts);
-        let header = RepositoryHeader { label, recents: self.dashboard.read(cx).every_recent() };
+        let header = RepositoryHeader {
+            label: SharedString::from(display.name),
+            location: display.location,
+            recents: self.dashboard.read(cx).every_recent(),
+        };
         let view =
             cx.new(|cx| RepositoryView::new(runtime, path, header, messages, jobs, drafts, cx));
         if let Some(backend) = self.backend.clone() {
@@ -1400,10 +1408,11 @@ impl AppShell {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
-        let label = match repository_display(&path, runtime.remote().map(|remote| &**remote)) {
-            Ok(display) => SharedString::from(display.name),
+        let display = match repository_display(&path, runtime.remote().map(|remote| &**remote)) {
+            Ok(display) => display,
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
+        let label = SharedString::from(display.name.clone());
         self.navigation.reveal(ShellPage::Workspace);
         self.sync_dashboard_refresh(cx);
         self.history.record(ShellPage::Workspace);
@@ -1415,7 +1424,7 @@ impl AppShell {
             match existing {
                 Some(index) => {
                     self.retire_tab_messages(index, cx);
-                    let view = self.build_view(runtime, path, label.clone(), cx);
+                    let view = self.build_view(runtime, path, display, cx);
                     if let Some(slot) = self.tabs.get_mut(index) {
                         slot.content = TabContent::Open(view);
                         slot.label = label;
@@ -1426,7 +1435,7 @@ impl AppShell {
                         Ok(id) => id,
                         Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
                     };
-                    let view = self.build_view(runtime, path.clone(), label.clone(), cx);
+                    let view = self.build_view(runtime, path.clone(), display, cx);
                     self.tabs.open(OpenRepository {
                         content: TabContent::Open(view),
                         path,

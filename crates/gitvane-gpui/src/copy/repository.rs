@@ -186,7 +186,6 @@ pub fn ref_overflow(count: usize) -> String {
 }
 pub const REPOSITORY_REFRESH: &str = "Refresh";
 pub const REPOSITORY_SETTINGS: &str = "Settings";
-pub const REMOTE_HOST_LABEL_FAILED: &str = "Could not read the remote repository host";
 pub const DETAIL_SEPARATOR: &str = " \u{b7} ";
 
 pub fn commit_count(count: u32) -> String {

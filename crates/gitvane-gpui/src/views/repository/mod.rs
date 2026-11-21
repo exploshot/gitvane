@@ -80,9 +80,9 @@ use crate::model::{
     SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, message_notices,
-    reorder_block, repository_display, row_scroll_offset_px, short_oid, sidebar_sections,
-    sidebar_stops, stash_label, tracker_index, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    reorder_block, row_scroll_offset_px, short_oid, sidebar_sections, sidebar_stops, stash_label,
+    tracker_index, unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, ComposerTab};
 use crate::molecules::{
@@ -173,6 +173,7 @@ enum RepositoryState {
 
 pub struct RepositoryHeader {
     pub label: SharedString,
+    pub location: Option<String>,
     pub recents: Vec<RowView>,
 }
 
@@ -389,16 +390,6 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         let remote = workers::remote_endpoint(&path).is_some();
-        let remote_host = match repository_display(&path, runtime.remote().map(|remote| &**remote))
-        {
-            Ok(display) => display.location,
-            Err(error) => {
-                messages.update(cx, |messages, cx| {
-                    messages.push(copy::REMOTE_HOST_LABEL_FAILED, Some(error.to_string()), cx)
-                });
-                None
-            }
-        };
         let followed = messages.clone();
         let mut composer = ComposerModel::default();
         if let Some(draft) = drafts.borrow_mut().take(&path) {
@@ -515,7 +506,7 @@ impl RepositoryView {
             author_email_focus: cx.focus_handle(),
             conflict_focus: cx.focus_handle(),
             identity: None,
-            remote_host,
+            remote_host: header.location,
             host: RemoteHostState::NoSession,
             sidebar: SplitLayout::new(SplitSide::Sidebar),
             sidebar_scroll: ScrollHandle::new(),

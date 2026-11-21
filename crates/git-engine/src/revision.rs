@@ -9,6 +9,7 @@ const INVALID_REVISION: &str = "revision is invalid";
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 const OID_HEX_LENGTH: usize = 40;
+const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
 const FIRST_PARENT_WALK: &str = "first_parent_window";
 const FIRST_PARENT_SUMMARY_CHARS: usize = 1_024;
 
@@ -93,10 +94,14 @@ pub fn first_parent_window(
         let commit = repo.find_commit(id).map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
         commits.push(FirstParentCommit {
             sha: id.to_string(),
-            summary: String::from_utf8_lossy(commit.summary_bytes())
-                .chars()
-                .take(FIRST_PARENT_SUMMARY_CHARS)
-                .collect(),
+            summary: String::from_utf8_lossy(
+                commit.summary_bytes().ok_or_else(|| Error::Validation {
+                    reason: MISSING_COMMIT_SUMMARY.to_owned(),
+                })?,
+            )
+            .chars()
+            .take(FIRST_PARENT_SUMMARY_CHARS)
+            .collect(),
             author_time: commit.author().when().seconds(),
         });
     }

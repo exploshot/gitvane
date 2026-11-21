@@ -791,6 +791,9 @@ impl ServiceInner {
     async fn refresh_once(&self, generation: u64) {
         let source = self.source.as_ref();
         let retry = self.policy.retry;
+        let grants =
+            GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
+        self.grants.send_replace(Some(grants.clone()));
         let recent = match retry_transient(retry, move || source.recent()).await {
             Ok(entries) => distinct_entries(entries),
             Err(error) => {
@@ -838,9 +841,6 @@ impl ServiceInner {
         }
         let restoration = source.restoration();
         let restoration = &restoration;
-        let grants =
-            GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
-        self.grants.send_replace(Some(grants.clone()));
         let grants = &grants;
         let mut evaluated = stream::iter(local)
             .map(move |(entry, report)| async move {
@@ -949,11 +949,11 @@ impl DashboardService {
             };
             (snapshot.generation, row.entry.clone(), row.state.report().cloned())
         };
+        source.invalidate_reads();
+        let stamp = self.inner.stamp();
         let Some(grants) = self.inner.grants.borrow().clone() else {
             return false;
         };
-        source.invalidate_reads();
-        let stamp = self.inner.stamp();
         let restoration = source.restoration();
         let state = evaluate_local(source, retry, &entry, &grants, &restoration, previous).await;
         self.inner.apply_row(generation, stamp, path, state)

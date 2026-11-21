@@ -169,6 +169,7 @@ impl RepositoryView {
             theme::COMMIT_CARD_WIDTH_PX,
             self.dependency_card.anchor(),
             on_hover,
+            None,
         ))
     }
 

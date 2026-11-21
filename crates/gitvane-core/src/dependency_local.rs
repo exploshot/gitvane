@@ -1,17 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use dependency_insights::inventory::diff_inventories;
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
     AdvisoryFreshness, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope,
     DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
     DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
-    DependencyInventory, DependencyInventoryOutcome, DependencyInventoryRead, DependencyRevision,
-    DependencyUnavailable, Ecosystem, PackageSource, ReleaseState,
+    DependencyInventory, DependencyInventoryDiff, DependencyInventoryOutcome,
+    DependencyInventoryRead, DependencyRevision, DependencyUnavailable, Ecosystem, PackageSource,
+    ReleaseState,
 };
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -46,6 +50,7 @@ const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
 ];
 const DIFF_SELECTION_ID: &str = "gitvane-diff";
 const DIFF_GENERATION: u32 = 1;
+const INVENTORY_OPERATION: &str = "dependency_inventory";
 const MATCH_WORKER: &str = "dependency matching worker failed";
 const INVALID_VISIBLE_SELECTION: &str =
     "online scan requires distinct dependencies visible in the diff";
@@ -419,6 +424,136 @@ where
     .map_err(|error| invalid(&format!("{MATCH_WORKER}: {error}")))??;
     requests().checkpoint(&generation)?;
     Ok((base, head, inventory))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DependencyCompareOutcome {
+    Ready(DependencyInventoryDiff),
+    Unavailable(DependencyUnavailable),
+}
+
+pub struct InventoryDetailRequest<'a> {
+    pub repository: &'a Path,
+    pub directory: &'a Path,
+    pub manifest: &'a str,
+    pub head: String,
+    pub base: Option<String>,
+    pub scan: bool,
+}
+
+pub async fn matched_inventory<R, F>(
+    read: &R,
+    state: &Arc<store::SqlStore>,
+    directory: &Path,
+    revision: String,
+) -> Result<DependencyInventoryOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let settings = settings_blocking(state).await?;
+    matched_with(read, directory, &settings, revision).await
+}
+
+async fn settings_blocking(state: &Arc<store::SqlStore>) -> Result<DependencyInsightSettings> {
+    let state = Arc::clone(state);
+    run_blocking(INVENTORY_OPERATION, move || configured_settings(&state)).await
+}
+
+async fn matched_with<R, F>(
+    read: &R,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    revision: String,
+) -> Result<DependencyInventoryOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let typed = DependencyRevision::try_new(revision)?;
+    let outcome =
+        fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
+    let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
+        return Ok(outcome);
+    };
+    let (directory, settings) = (directory.to_path_buf(), settings.clone());
+    let direct = std::mem::take(&mut inventory.direct);
+    let (_, matched) = run_blocking(INVENTORY_OPERATION, move || {
+        match_read_pair(&directory, &settings, &[], &direct)
+    })
+    .await?;
+    inventory.direct = matched;
+    Ok(DependencyInventoryOutcome::Ready(inventory))
+}
+
+pub async fn compare_inventories<R, F>(
+    read: &R,
+    state: &Arc<store::SqlStore>,
+    directory: &Path,
+    base: String,
+    head: String,
+) -> Result<DependencyCompareOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let settings = settings_blocking(state).await?;
+    let (base, head) = futures_util::future::join(
+        matched_with(read, directory, &settings, base),
+        matched_with(read, directory, &settings, head),
+    )
+    .await;
+    match (base?, head?) {
+        (DependencyInventoryOutcome::Ready(base), DependencyInventoryOutcome::Ready(head)) => {
+            let diff =
+                diff_inventories((&base.inventory, &base.direct), (&head.inventory, &head.direct))?;
+            Ok(DependencyCompareOutcome::Ready(diff))
+        }
+        (DependencyInventoryOutcome::Unavailable { reason }, _)
+        | (_, DependencyInventoryOutcome::Unavailable { reason }) => {
+            Ok(DependencyCompareOutcome::Unavailable(reason))
+        }
+    }
+}
+
+pub async fn inventory_detail<R, F>(
+    read: &R,
+    state: &Arc<store::SqlStore>,
+    request: InventoryDetailRequest<'_>,
+) -> Result<DependencyDetail>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let settings = settings_blocking(state).await?;
+    let InventoryDetailRequest { repository, directory, manifest, head, base, scan } = request;
+    let scope = diff_scope(&head, base.as_deref(), &settings);
+    let rows = |revision: String| async {
+        match matched_with(read, directory, &settings, revision.clone()).await? {
+            DependencyInventoryOutcome::Ready(inventory) => Ok(inventory.direct),
+            DependencyInventoryOutcome::Unavailable { reason } => {
+                Err(unavailable(reason, repository, &revision))
+            }
+        }
+    };
+    let head_rows = rows(head).await?;
+    let base_rows = match base {
+        Some(base) => rows(base).await?,
+        None => Vec::new(),
+    };
+    let head_rows = if scan {
+        require_online(&settings)?;
+        let visible = online_selectors(manifest, &base_rows, &head_rows);
+        scan_prepared(scope, head_rows, &visible, &settings, state, false).await?.insights
+    } else {
+        head_rows
+    };
+    let manifest = manifest.to_owned();
+    let directory = directory.to_path_buf();
+    run_blocking(INVENTORY_OPERATION, move || {
+        detail_from(&manifest, &settings, &directory, &base_rows, &head_rows)
+    })
+    .await
 }
 
 pub fn validate_analysis_settings(

@@ -215,23 +215,16 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let FieldSpec { id, placeholder, read, write } = *spec;
-        let target = focus.clone();
-        search_field(id, read(&self.insights), placeholder, focus.is_focused(window))
-            .debug_selector(move || id.to_owned())
-            .track_focus(focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if let Some(draft) = edited_query(read(&this.insights), &event.keystroke) {
-                    write(&mut this.insights, draft);
-                    if this.insights.preset().is_none() {
-                        this.load_insights(cx);
-                    }
-                    cx.notify();
+        let text = read(&self.insights);
+        draft_field(id, text, placeholder, focus, window, cx, move |this, event, cx| {
+            if let Some(draft) = edited_query(read(&this.insights), &event.keystroke) {
+                write(&mut this.insights, draft);
+                if this.insights.preset().is_none() {
+                    this.load_insights(cx);
                 }
-            }))
+                cx.notify();
+            }
+        })
     }
 
     fn insights_handler(&self, cx: &mut Context<Self>) -> InsightsHandler {
@@ -240,4 +233,24 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.insights_action(action, cx))
         })
     }
+}
+
+pub(super) fn draft_field(
+    id: &'static str,
+    text: &str,
+    placeholder: &'static str,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &mut Context<RepositoryView>,
+    on_key: impl Fn(&mut RepositoryView, &KeyDownEvent, &mut Context<RepositoryView>) + 'static,
+) -> Stateful<Div> {
+    let target = focus.clone();
+    search_field(id, text, placeholder, focus.is_focused(window))
+        .debug_selector(move || id.to_owned())
+        .track_focus(focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
+        )
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| on_key(this, event, cx)))
 }

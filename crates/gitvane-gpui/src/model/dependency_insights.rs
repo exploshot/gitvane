@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+pub use gitvane_core::dependency_local::DependencyCompareOutcome;
 use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, DependencyFileSummary, is_dependency_source,
     summarize_file,
@@ -14,6 +15,7 @@ use shared_types::{
     DependencyRelation, DependencyUnavailable, Ecosystem, ReleaseAvailability, ReleaseState,
 };
 
+use super::LoadGate;
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
@@ -634,6 +636,7 @@ enum InventoryLoad {
     Loading,
     Ready(InventoryData),
     Unavailable(DependencyUnavailable),
+    Failed,
 }
 
 #[derive(Debug, Default)]
@@ -666,10 +669,11 @@ struct TabDetail {
 
 #[derive(Debug, Default)]
 struct InventoryState {
-    generation: u64,
-    compare_generation: u64,
-    detail_generation: u64,
-    origin_generation: u64,
+    loads: LoadGate,
+    compares: LoadGate,
+    details: LoadGate,
+    origins: LoadGate,
+    loaded_head: String,
     load: InventoryLoad,
     compare_load: CompareLoad,
     origin: OriginLoad,
@@ -704,12 +708,6 @@ pub struct DependencySelection {
     pub identity: DependencyIdentity,
     pub head: String,
     pub base: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DependencyCompareOutcome {
-    Ready(DependencyInventoryDiff),
-    Unavailable(DependencyUnavailable),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -793,7 +791,7 @@ fn matches_filter(filter: DependencyFilter, node: &DependencyNode, facts: &NodeF
     }
 }
 
-fn row_view(
+fn inventory_row_view(
     key: usize,
     node: &DependencyNode,
     facts: &NodeFacts,
@@ -814,6 +812,14 @@ fn row_view(
         status: facts.status,
         selected,
     }
+}
+
+fn settle<T>(gate: &LoadGate, generation: u64, slot: &mut T, value: T) -> bool {
+    let admitted = gate.admits(generation);
+    if admitted {
+        *slot = value;
+    }
+    admitted
 }
 
 fn unavailable_line(reason: DependencyUnavailable) -> &'static str {
@@ -864,7 +870,7 @@ impl DependencyInsightsModel {
 
     pub fn toggle_compare(&mut self) {
         self.inventory.compare = !self.inventory.compare;
-        self.inventory.compare_generation += 1;
+        self.inventory.compares.begin();
         self.inventory.compare_load = CompareLoad::Idle;
     }
 
@@ -879,13 +885,13 @@ impl DependencyInsightsModel {
     pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
         let head = self.head_ref().to_owned();
         let state = &mut self.inventory;
-        state.generation += 1;
         state.load = InventoryLoad::Loading;
-        state.detail_generation += 1;
-        state.origin_generation += 1;
+        state.details.begin();
+        state.origins.begin();
         state.selected = None;
         state.origin = OriginLoad::Idle;
-        DependencyInventoryLoad { generation: state.generation, head }
+        state.loaded_head = head.clone();
+        DependencyInventoryLoad { generation: state.loads.begin(), head }
     }
 
     pub fn apply_inventory(
@@ -893,7 +899,7 @@ impl DependencyInsightsModel {
         generation: u64,
         outcome: DependencyInventoryOutcome,
     ) -> bool {
-        if generation != self.inventory.generation {
+        if !self.inventory.loads.admits(generation) {
             return false;
         }
         self.inventory.load = match outcome {
@@ -919,39 +925,31 @@ impl DependencyInsightsModel {
     }
 
     pub fn fail_inventory(&mut self, generation: u64) -> bool {
-        if generation != self.inventory.generation {
-            return false;
-        }
-        self.inventory.load = InventoryLoad::Idle;
-        true
+        let state = &mut self.inventory;
+        settle(&state.loads, generation, &mut state.load, InventoryLoad::Failed)
     }
 
     pub fn begin_compare(&mut self) -> Option<DependencyCompareLoad> {
-        self.inventory.compare_generation += 1;
+        let generation = self.inventory.compares.begin();
         self.inventory.compare_load = CompareLoad::Idle;
         let base = self.compare_base()?.to_owned();
         let head = self.head_ref().to_owned();
         self.inventory.compare_load = CompareLoad::Loading;
-        Some(DependencyCompareLoad { generation: self.inventory.compare_generation, base, head })
+        Some(DependencyCompareLoad { generation, base, head })
     }
 
     pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) -> bool {
-        if generation != self.inventory.compare_generation {
-            return false;
-        }
-        self.inventory.compare_load = match outcome {
+        let load = match outcome {
             DependencyCompareOutcome::Ready(diff) => CompareLoad::Ready(diff),
             DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
         };
-        true
+        let state = &mut self.inventory;
+        settle(&state.compares, generation, &mut state.compare_load, load)
     }
 
     pub fn fail_compare(&mut self, generation: u64) -> bool {
-        if generation != self.inventory.compare_generation {
-            return false;
-        }
-        self.inventory.compare_load = CompareLoad::Idle;
-        true
+        let state = &mut self.inventory;
+        settle(&state.compares, generation, &mut state.compare_load, CompareLoad::Idle)
     }
 
     pub fn select_row(&mut self, key: usize) -> Option<DependencySelection> {
@@ -961,22 +959,17 @@ impl DependencyInsightsModel {
         let node = data.nodes.get(key)?;
         let (name, manifest, identity) =
             (node.identity.name.clone(), node.manifest.clone(), node.identity.clone());
-        let head = self.head_ref().to_owned();
+        let head = self.inventory.loaded_head.clone();
         let base = self.compare_base().map(str::to_owned);
         let state = &mut self.inventory;
-        state.detail_generation += 1;
-        state.origin_generation += 1;
+        let generation = state.details.begin();
+        let origin_generation = state.origins.begin();
         state.origin = OriginLoad::Loading;
-        state.selected = Some(TabDetail {
-            key,
-            name: name.clone(),
-            generation: state.detail_generation,
-            scanned: false,
-            detail: None,
-        });
+        state.selected =
+            Some(TabDetail { key, name: name.clone(), generation, scanned: false, detail: None });
         Some(DependencySelection {
-            generation: state.detail_generation,
-            origin_generation: state.origin_generation,
+            generation,
+            origin_generation,
             name,
             manifest,
             identity,
@@ -995,14 +988,10 @@ impl DependencyInsightsModel {
     }
 
     pub fn dismiss_selection(&mut self) {
-        self.inventory.detail_generation += 1;
-        self.inventory.origin_generation += 1;
+        self.inventory.details.begin();
+        self.inventory.origins.begin();
         self.inventory.selected = None;
         self.inventory.origin = OriginLoad::Idle;
-    }
-
-    pub fn has_selection(&self) -> bool {
-        self.inventory.selected.is_some()
     }
 
     pub fn selection_scanned(&self) -> bool {
@@ -1031,23 +1020,18 @@ impl DependencyInsightsModel {
     }
 
     pub fn apply_origin(&mut self, generation: u64, outcome: DependencyOriginOutcome) -> bool {
-        if generation != self.inventory.origin_generation {
-            return false;
-        }
-        self.inventory.origin = match outcome {
+        let load = match outcome {
             DependencyOriginOutcome::Found(origin) => OriginLoad::Found(origin),
             DependencyOriginOutcome::Absent => OriginLoad::Absent,
             DependencyOriginOutcome::Unavailable { .. } => OriginLoad::Unavailable,
         };
-        true
+        let state = &mut self.inventory;
+        settle(&state.origins, generation, &mut state.origin, load)
     }
 
     pub fn fail_origin(&mut self, generation: u64) -> bool {
-        if generation != self.inventory.origin_generation {
-            return false;
-        }
-        self.inventory.origin = OriginLoad::Unavailable;
-        true
+        let state = &mut self.inventory;
+        settle(&state.origins, generation, &mut state.origin, OriginLoad::Unavailable)
     }
 
     pub fn origin_commit(&self) -> Option<&str> {
@@ -1131,6 +1115,9 @@ impl DependencyInsightsModel {
         let mut counts = [0; DEPENDENCY_FILTERS.len()];
         match &state.load {
             InventoryLoad::Idle => view.body = DependencyInventoryBody::NoManifests,
+            InventoryLoad::Failed => {
+                view.body = DependencyInventoryBody::Unavailable(copy::DEPENDENCY_INVENTORY_FAILED)
+            }
             InventoryLoad::Loading => {}
             InventoryLoad::Unavailable(reason) => {
                 view.body = DependencyInventoryBody::Unavailable(unavailable_line(*reason))
@@ -1191,7 +1178,7 @@ impl DependencyInsightsModel {
                         .skip(range.start)
                         .take(range.len())
                         .filter_map(|&index| {
-                            Some(row_view(
+                            Some(inventory_row_view(
                                 index,
                                 data.nodes.get(index)?,
                                 data.facts.get(index)?,

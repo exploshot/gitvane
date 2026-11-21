@@ -9,8 +9,8 @@ pub use archive::{
 };
 pub use download::{
     ADVISORY_BUNDLE_DEADLINE_SECONDS, AdvisoryDownload, AdvisoryResponse, AdvisoryTransport,
-    BundleBody, BundleFuture, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, ReqwestAdvisoryTransport,
-    StagedAdvisoryBundle, download_bundle,
+    BundleBody, BundleFuture, BundleRequest, FirstRequestAnnouncer, OSV_BULK_ORIGIN_ALLOWLIST,
+    ReqwestAdvisoryTransport, StagedAdvisoryBundle, download_bundle,
 };
 pub use record::{MAX_ADVISORY_JSON_DEPTH, MAX_ADVISORY_JSON_NODES};
 

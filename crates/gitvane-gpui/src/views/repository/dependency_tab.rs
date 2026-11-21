@@ -1,21 +1,15 @@
-use gitvane_core::dependency_local::DependencyDetail;
-use gpui::prelude::*;
-use gpui::{
-    Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, Window, point,
-    px,
-};
+use gpui::{Context, Div, FocusHandle, Stateful, Window, point, px};
 use shared_errors::Result;
-use shared_types::{DependencyInventoryOutcome, DependencyOriginOutcome};
 
+use super::insights::draft_field;
 use super::{DiffSlot, RepositoryView};
-use crate::atoms::{edited_query, scrolled_rows, search_field};
+use crate::atoms::{edited_query, scrolled_rows};
 use crate::copy;
 use crate::element_ids::{
     DEPENDENCIES_BASE_ID, DEPENDENCIES_HEAD_ID, DEPENDENCIES_SEARCH_ID, KEY_ENTER,
 };
 use crate::model::{
-    DependencyAction, DependencyCompareOutcome, DependencyInsightsModel, DependencySelection,
-    RepositorySubview,
+    DependencyAction, DependencyInsightsModel, DependencySelection, RepositorySubview,
 };
 use crate::organisms::{
     DependencyInventoryPanel, dependency_detail_pane, dependency_inventory_panel,
@@ -57,6 +51,7 @@ static HEAD_FIELD: DependencyField = DependencyField {
 
 impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {
+        self.start_dependency_refresh(cx);
         let load = self.dependencies_mut(DiffSlot::History).begin_inventory();
         let reading = self.runtime.dependency_inventory(self.path.clone(), load.head);
         let generation = load.generation;
@@ -64,29 +59,20 @@ impl RepositoryView {
             copy::JOB_LOADING_DEPENDENCY_INVENTORY,
             reading,
             cx,
-            move |view, outcome, cx| view.apply_dependency_inventory(generation, outcome, cx),
+            move |view, outcome, cx| {
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_INVENTORY_FAILED,
+                    move |model, outcome| {
+                        model.apply_inventory(generation, outcome);
+                        None
+                    },
+                    move |model| model.fail_inventory(generation),
+                    cx,
+                )
+            },
         );
         self.load_dependency_compare(cx);
-    }
-
-    fn apply_dependency_inventory(
-        &mut self,
-        generation: u64,
-        outcome: Result<DependencyInventoryOutcome>,
-        cx: &mut Context<Self>,
-    ) {
-        let model = self.dependencies_mut(DiffSlot::History);
-        match outcome {
-            Ok(outcome) => {
-                model.apply_inventory(generation, outcome);
-            }
-            Err(error) => {
-                if model.fail_inventory(generation) {
-                    self.report_operation_error(copy::DEPENDENCY_INVENTORY_FAILED, &error, cx);
-                }
-            }
-        }
-        cx.notify();
     }
 
     fn load_dependency_compare(&mut self, cx: &mut Context<Self>) {
@@ -99,28 +85,19 @@ impl RepositoryView {
             copy::JOB_COMPARING_DEPENDENCIES,
             comparing,
             cx,
-            move |view, outcome, cx| view.apply_dependency_compare(generation, outcome, cx),
+            move |view, outcome, cx| {
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_COMPARE_FAILED,
+                    move |model, outcome| {
+                        model.apply_compare(generation, outcome);
+                        None
+                    },
+                    move |model| model.fail_compare(generation),
+                    cx,
+                )
+            },
         );
-    }
-
-    fn apply_dependency_compare(
-        &mut self,
-        generation: u64,
-        outcome: Result<DependencyCompareOutcome>,
-        cx: &mut Context<Self>,
-    ) {
-        let model = self.dependencies_mut(DiffSlot::History);
-        match outcome {
-            Ok(outcome) => {
-                model.apply_compare(generation, outcome);
-            }
-            Err(error) => {
-                if model.fail_compare(generation) {
-                    self.report_operation_error(copy::DEPENDENCY_COMPARE_FAILED, &error, cx);
-                }
-            }
-        }
-        cx.notify();
     }
 
     fn load_dependency_selection(
@@ -130,7 +107,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let generation = selection.generation;
-        let reading = self.runtime.dependency_detail(DependencyDetailRequest {
+        let reading = self.runtime.dependency_inventory_detail(DependencyDetailRequest {
             path: self.path.clone(),
             head: selection.head.clone(),
             base: selection.base,
@@ -143,7 +120,13 @@ impl RepositoryView {
             copy::JOB_LOADING_DEPENDENCY_DETAIL
         };
         self.spawn_tracked(label, reading, cx, move |view, outcome, cx| {
-            view.apply_selection_detail(generation, scan, outcome, cx)
+            view.settle_dependency_load(
+                outcome,
+                copy::DEPENDENCY_DETAIL_FAILED,
+                move |model, detail| model.apply_selection_detail(generation, scan, detail),
+                move |model| model.fail_selection_detail(generation),
+                cx,
+            )
         });
         let origin_generation = selection.origin_generation;
         let finding =
@@ -152,46 +135,38 @@ impl RepositoryView {
             copy::JOB_LOADING_DEPENDENCY_ORIGIN,
             finding,
             cx,
-            move |view, outcome, cx| view.apply_dependency_origin(origin_generation, outcome, cx),
+            move |view, outcome, cx| {
+                view.settle_dependency_load(
+                    outcome,
+                    copy::DEPENDENCY_ORIGIN_FAILED,
+                    move |model, outcome| {
+                        model.apply_origin(origin_generation, outcome);
+                        None
+                    },
+                    move |model| model.fail_origin(origin_generation),
+                    cx,
+                )
+            },
         );
     }
 
-    fn apply_selection_detail(
+    fn settle_dependency_load<T>(
         &mut self,
-        generation: u64,
-        scan: bool,
-        outcome: Result<DependencyDetail>,
+        outcome: Result<T>,
+        failure: &'static str,
+        apply: impl FnOnce(&mut DependencyInsightsModel, T) -> Option<Vec<String>>,
+        fail: impl FnOnce(&mut DependencyInsightsModel) -> bool,
         cx: &mut Context<Self>,
     ) {
         let model = self.dependencies_mut(DiffSlot::History);
         match outcome {
-            Ok(detail) => {
-                let reasons = model.apply_selection_detail(generation, scan, detail);
+            Ok(value) => {
+                let reasons = apply(model, value);
                 self.report_dependency_failure(reasons, cx);
             }
             Err(error) => {
-                if model.fail_selection_detail(generation) {
-                    self.report_operation_error(copy::DEPENDENCY_DETAIL_FAILED, &error, cx);
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    fn apply_dependency_origin(
-        &mut self,
-        generation: u64,
-        outcome: Result<DependencyOriginOutcome>,
-        cx: &mut Context<Self>,
-    ) {
-        let model = self.dependencies_mut(DiffSlot::History);
-        match outcome {
-            Ok(outcome) => {
-                model.apply_origin(generation, outcome);
-            }
-            Err(error) => {
-                if model.fail_origin(generation) {
-                    self.report_operation_error(copy::DEPENDENCY_ORIGIN_FAILED, &error, cx);
+                if fail(model) {
+                    self.report_operation_error(failure, &error, cx);
                 }
             }
         }
@@ -261,30 +236,22 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let DependencyField { id, placeholder, read, write, submits } = *spec;
-        let target = focus.clone();
         let text = read(self.dependencies_in(DiffSlot::History));
-        search_field(id, text, placeholder, focus.is_focused(window))
-            .debug_selector(move || id.to_owned())
-            .track_focus(focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if submits && event.keystroke.key == KEY_ENTER {
-                    this.load_dependency_inventory(cx);
-                    return;
+        draft_field(id, text, placeholder, focus, window, cx, move |this, event, cx| {
+            if submits && event.keystroke.key == KEY_ENTER {
+                this.load_dependency_inventory(cx);
+                return;
+            }
+            let history = DiffSlot::History;
+            if let Some(draft) = edited_query(read(this.dependencies_in(history)), &event.keystroke)
+            {
+                write(this.dependencies_mut(history), draft);
+                if !submits {
+                    this.reset_dependency_scroll();
                 }
-                let draft =
-                    edited_query(read(this.dependencies_in(DiffSlot::History)), &event.keystroke);
-                if let Some(draft) = draft {
-                    write(this.dependencies_mut(DiffSlot::History), draft);
-                    if !submits {
-                        this.reset_dependency_scroll();
-                    }
-                    cx.notify();
-                }
-            }))
+                cx.notify();
+            }
+        })
     }
 
     pub(super) fn dependencies_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {

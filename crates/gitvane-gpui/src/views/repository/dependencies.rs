@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Deferred, Div, Entity, EventEmitter, Global, IntoElement,
-    Pixels, Point, Stateful, Window,
+    App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity, EventEmitter, Global,
+    IntoElement, Pixels, Point, Stateful, Window,
 };
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
@@ -62,7 +62,6 @@ impl RepositoryView {
     }
 
     pub(super) fn load_dependencies(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
-        self.start_dependency_refresh(cx);
         let changed = if self.detail_sources_dependencies(slot) {
             self.detail.changed_paths()
         } else {
@@ -270,7 +269,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn start_dependency_refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_dependency_refresh(&mut self, cx: &mut Context<Self>) {
         if self.dependency_refresh_subscribed {
             return;
         }
@@ -296,6 +295,9 @@ impl RepositoryView {
         let emitter = beacon.clone();
         App::spawn(cx, async move |cx: &mut AsyncApp| {
             relay_corpus_events(received, running, jobs, messages, emitter, cx).await;
+            cx.update(|cx| {
+                cx.remove_global::<CorpusScheduler>();
+            });
         })
         .detach();
         cx.set_global(CorpusScheduler { _stop: stop, beacon: beacon.clone() });
@@ -336,13 +338,7 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(synced) => {
-                for failure in &synced.failures {
-                    let error = Error::Ipc {
-                        detail: copy::dependency_sync_failure(
-                            failure.ecosystem.name(),
-                            &failure.message,
-                        ),
-                    };
+                for error in sync_failures(&synced) {
                     self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
                 }
                 self.reload_after_corpus_sync(cx);
@@ -419,14 +415,18 @@ async fn relay_corpus_events(
 
 fn corpus_errors(result: &Result<Option<AdvisoryCorpusSyncOutcome>>) -> Vec<Error> {
     match result {
-        Ok(Some(synced)) => synced
-            .failures
-            .iter()
-            .map(|failure| Error::Ipc {
-                detail: copy::dependency_sync_failure(failure.ecosystem.name(), &failure.message),
-            })
-            .collect(),
+        Ok(Some(synced)) => sync_failures(synced),
         Ok(None) => Vec::new(),
         Err(error) => vec![error.clone()],
     }
+}
+
+fn sync_failures(synced: &AdvisoryCorpusSyncOutcome) -> Vec<Error> {
+    synced
+        .failures
+        .iter()
+        .map(|failure| Error::Ipc {
+            detail: copy::dependency_sync_failure(failure.ecosystem.name(), &failure.message),
+        })
+        .collect()
 }

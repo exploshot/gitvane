@@ -7,7 +7,8 @@ use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
 use providers::advisory::{
-    AdvisoryDownload, AdvisoryTransport, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
+    AdvisoryDownload, AdvisoryTransport, BundleRequest, FirstRequestAnnouncer,
+    OSV_BULK_ORIGIN_ALLOWLIST, download_bundle,
 };
 use providers::transport::conditional::ValidatorCache;
 use serde::de::DeserializeOwned;
@@ -212,6 +213,7 @@ pub async fn run_corpus_refresh<L, LF, P>(
     sync: &AdvisoryCorpusSync,
     directory: PathBuf,
     load_settings: L,
+    announce: FirstRequestAnnouncer,
     publish: P,
 ) where
     L: Fn() -> LF,
@@ -222,6 +224,7 @@ pub async fn run_corpus_refresh<L, LF, P>(
         stop,
         || {
             let directory = directory.clone();
+            let announce = Arc::clone(&announce);
             let settings = load_settings();
             async move {
                 let settings = settings.await?;
@@ -233,7 +236,8 @@ pub async fn run_corpus_refresh<L, LF, P>(
                     budget_bytes: settings.corpus_budget_bytes,
                     force: false,
                 };
-                let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+                let transport = providers::advisory::ReqwestAdvisoryTransport::new()?
+                    .announcing_first_request(Arc::clone(&announce));
                 sync.sync_if_due(directory, request, settings.sync_cadence_hours, &transport).await
             }
         },

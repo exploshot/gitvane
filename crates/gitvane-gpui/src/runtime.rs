@@ -10,14 +10,15 @@ use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
     REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
 };
-use dependency_insights::inventory::diff_inventories;
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
-use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_scheduler_with};
+use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
-    DependencyDetail, DependencyDiffSummary, configured_settings, detail_from, diff_scope,
-    diff_summary, match_read_pair, online_selectors, require_online, routed_pair, scan_prepared,
+    DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
+    compare_inventories, configured_settings, detail_from, diff_scope, diff_summary,
+    inventory_detail, matched_inventory, online_selectors, require_online, routed_pair,
+    scan_prepared,
 };
 use gitvane_core::flow_start;
 use gitvane_core::issue_intake::{
@@ -50,6 +51,7 @@ use gitvane_core::review_marks::{
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
+use providers::advisory::FirstRequestAnnouncer;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, Result};
@@ -112,7 +114,7 @@ use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailu
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::dashboard_watch::DashboardWatches;
-use workspace_runtime::dependency_reads::{fetch_dependency_inventory, fetch_dependency_origin};
+use workspace_runtime::dependency_reads::fetch_dependency_origin;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::history_reorder::history_reorder_preflight;
 use workspace_runtime::history_reveal::{
@@ -135,43 +137,12 @@ use workspace_runtime::workdir_files::{
 
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
-    DependencyCompareOutcome, FileInspection, FlowDecision, InspectionMode, InspectionRequest,
-    Listing, LocalPullRequestDraft, MarkChange, PageRequest, PreviewTarget, ProviderReference,
+    FileInspection, FlowDecision, InspectionMode, InspectionRequest, Listing,
+    LocalPullRequestDraft, MarkChange, PageRequest, PreviewTarget, ProviderReference,
     PullRequestCheckoutTarget, RepositoryData, ReviewMarksSnapshot, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
-
-async fn matched_inventory<R, F>(
-    read: &R,
-    source: &DependencySource,
-    revision: String,
-) -> Result<DependencyInventoryOutcome>
-where
-    R: Fn(ReadOperation) -> F,
-    F: Future<Output = Result<ReadResult>>,
-{
-    let store = Arc::clone(&source.store);
-    let settings =
-        run_blocking(DEPENDENCY_INVENTORY_OPERATION, move || configured_settings(&store)).await?;
-    let outcome = fetch_dependency_inventory(
-        read,
-        DependencyRevision::try_new(revision)?,
-        settings.enabled_ecosystems.clone(),
-    )
-    .await?;
-    let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
-        return Ok(outcome);
-    };
-    let directory = source.directory.clone();
-    let direct = std::mem::take(&mut inventory.direct);
-    let (_, matched) = run_blocking(DEPENDENCY_INVENTORY_OPERATION, move || {
-        match_read_pair(&directory, &settings, &[], &direct)
-    })
-    .await?;
-    inventory.direct = matched;
-    Ok(DependencyInventoryOutcome::Ready(inventory))
-}
 
 mod local_review;
 mod pull_request_checkout;
@@ -185,7 +156,6 @@ const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
-const DEPENDENCY_INVENTORY_OPERATION: &str = "dependency_inventory";
 const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
@@ -738,25 +708,6 @@ pub struct RepositoryRuntime {
 pub enum CorpusRefreshEvent {
     Syncing,
     Settled(Result<Option<AdvisoryCorpusSyncOutcome>>),
-}
-
-struct AnnouncingTransport {
-    inner: providers::advisory::ReqwestAdvisoryTransport,
-    events: mpsc::UnboundedSender<CorpusRefreshEvent>,
-    announced: AtomicBool,
-}
-
-impl providers::advisory::AdvisoryTransport for AnnouncingTransport {
-    fn get(
-        &self,
-        url: reqwest::Url,
-        headers: reqwest::header::HeaderMap,
-    ) -> providers::advisory::BundleFuture<'_, providers::advisory::AdvisoryResponse> {
-        if !self.announced.swap(true, Ordering::AcqRel) {
-            drop(self.events.send(CorpusRefreshEvent::Syncing));
-        }
-        self.inner.get(url, headers)
-    }
 }
 
 struct DependencySource {
@@ -2793,6 +2744,32 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn dependency_inventory_detail(
+        &self,
+        request: DependencyDetailRequest,
+    ) -> RuntimeFuture<DependencyDetail> {
+        let source = self.dependencies.clone();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let read = |operation| session.load(request.path.clone(), operation);
+            inventory_detail(
+                &read,
+                &source.store,
+                InventoryDetailRequest {
+                    repository: &request.path,
+                    directory: &source.directory,
+                    manifest: &request.manifest,
+                    head: request.head.clone(),
+                    base: request.base.clone(),
+                    scan: request.scan,
+                },
+            )
+            .await
+        })
+    }
+
     pub fn dependency_inventory(
         &self,
         path: PathBuf,
@@ -2804,7 +2781,7 @@ impl RepositoryRuntime {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let read = |operation| session.load(path.clone(), operation);
-            matched_inventory(&read, &source, head).await
+            matched_inventory(&read, &source.store, &source.directory, head).await
         })
     }
 
@@ -2820,21 +2797,7 @@ impl RepositoryRuntime {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
             let read = |operation| session.load(path.clone(), operation);
-            let base = match matched_inventory(&read, &source, base).await? {
-                DependencyInventoryOutcome::Ready(base) => base,
-                DependencyInventoryOutcome::Unavailable { reason } => {
-                    return Ok(DependencyCompareOutcome::Unavailable(reason));
-                }
-            };
-            let head = match matched_inventory(&read, &source, head).await? {
-                DependencyInventoryOutcome::Ready(head) => head,
-                DependencyInventoryOutcome::Unavailable { reason } => {
-                    return Ok(DependencyCompareOutcome::Unavailable(reason));
-                }
-            };
-            let diff =
-                diff_inventories((&base.inventory, &base.direct), (&head.inventory, &head.direct))?;
-            Ok(DependencyCompareOutcome::Ready(diff))
+            compare_inventories(&read, &source.store, &source.directory, base, head).await
         })
     }
 
@@ -2860,37 +2823,22 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let source = source
                 .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
-            let sync = &AdvisoryCorpusSync::new()?;
-            let announce = events.clone();
-            let due_sync = || {
+            let sync = AdvisoryCorpusSync::new()?;
+            let load_settings = || {
                 let store = Arc::clone(&source.store);
-                let directory = source.directory.clone();
-                let events = announce.clone();
-                async move {
-                    let settings = run_blocking(DEPENDENCY_SYNC_OPERATION, move || {
-                        configured_settings(&store)
-                    })
-                    .await?;
-                    if settings.offline_only || !settings.online_scan_enabled {
-                        return Ok(None);
-                    }
-                    let request = SyncAdvisoryCorpusRequest {
-                        ecosystems: settings.enabled_ecosystems.clone(),
-                        budget_bytes: settings.corpus_budget_bytes,
-                        force: false,
-                    };
-                    let transport = AnnouncingTransport {
-                        inner: providers::advisory::ReqwestAdvisoryTransport::new()?,
-                        events,
-                        announced: AtomicBool::new(false),
-                    };
-                    sync.sync_if_due(directory, request, settings.sync_cadence_hours, &transport)
-                        .await
-                }
+                run_blocking(DEPENDENCY_SYNC_OPERATION, move || configured_settings(&store))
             };
-            run_scheduler_with(stop, due_sync, |result| {
-                drop(events.send(CorpusRefreshEvent::Settled(result)))
-            })
+            let announce = events.clone();
+            let announcer: FirstRequestAnnouncer =
+                Arc::new(move || drop(announce.send(CorpusRefreshEvent::Syncing)));
+            run_corpus_refresh(
+                stop,
+                &sync,
+                source.directory.clone(),
+                load_settings,
+                announcer,
+                |result| drop(events.send(CorpusRefreshEvent::Settled(result))),
+            )
             .await;
             Ok(())
         })

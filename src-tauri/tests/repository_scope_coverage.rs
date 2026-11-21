@@ -188,7 +188,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 81;
+const READ_REGISTRY_COMMANDS: usize = 83;
 const TYPED_READ_COMMANDS: usize = 42;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
@@ -238,7 +238,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
 const CLI_TYPED_READ_COMMANDS: usize = 22;
-const RUNTIME_ONLY_READ_COMMANDS: usize = 4;
+const RUNTIME_ONLY_READ_COMMANDS: usize = 6;
 const SESSION_READ_COMMANDS: usize = 1;
 const SESSION_READ_OWNER: &str = "RepositoryRuntime";
 const SESSION_READ_LOADER: &str = "load";
@@ -272,6 +272,18 @@ const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_CO
         "get_history_reorder_preflight",
         "../crates/workspace-runtime/src/history_reorder.rs",
         "history_reorder_preflight",
+    ),
+    (
+        "DependencyInventory",
+        "get_dependency_inventory",
+        "../crates/workspace-runtime/src/dependency_reads.rs",
+        "fetch_dependency_inventory",
+    ),
+    (
+        "DependencyOrigin",
+        "get_dependency_origin",
+        "../crates/workspace-runtime/src/dependency_reads.rs",
+        "fetch_dependency_origin",
     ),
 ];
 const CLI_LOG_PAGE_VARIANT: &str = "LogPage";

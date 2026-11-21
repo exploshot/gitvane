@@ -324,21 +324,24 @@ pub struct RepositoryReport {
 }
 
 impl RepositoryReport {
-    pub fn new(
-        status: RepositoryStatus,
-        branches: BranchState,
+    pub fn new(status: RepositoryStatus, branches: BranchState, checked_at: SystemTime) -> Self {
+        let loaded = match &branches {
+            BranchState::Loaded(loaded) => Some(loaded.as_slice()),
+            BranchState::Failed(_) => None,
+        };
+        let summary = summarize(&status, loaded, None);
+        Self { status, branches, summary, operations_failure: None, checked_at }
+    }
+
+    pub fn with_operations(
+        mut self,
         operations: std::result::Result<InProgressOperations, DashboardFailure>,
-        checked_at: SystemTime,
     ) -> Self {
-        let (progress, operations_failure) = match operations {
-            Ok(progress) => (Some(progress), None),
-            Err(failure) => (None, Some(failure)),
-        };
-        let summary = match &branches {
-            BranchState::Loaded(loaded) => summarize(&status, Some(loaded.as_slice()), progress),
-            BranchState::Failed(_) => summarize(&status, None, progress),
-        };
-        Self { status, branches, summary, operations_failure, checked_at }
+        match operations {
+            Ok(progress) => self.summary.operations = Some(progress),
+            Err(failure) => self.operations_failure = Some(failure),
+        }
+        self
     }
 }
 
@@ -664,12 +667,10 @@ async fn read_repository(
             BranchState::Failed((&error).into())
         }
     };
-    RowState::Ready(RepositoryReport::new(
-        status,
-        branches,
-        operations.map_err(|error| DashboardFailure::from(&error)),
-        SystemTime::now(),
-    ))
+    RowState::Ready(
+        RepositoryReport::new(status, branches, SystemTime::now())
+            .with_operations(operations.map_err(|error| DashboardFailure::from(&error))),
+    )
 }
 
 fn ungranted_state(

@@ -75,8 +75,7 @@ pub struct DashboardView {
     menu_open: Option<String>,
     reported_failure: Option<String>,
     reported_watch_failure: Option<String>,
-    reported_restores: HashSet<String>,
-    reported_operation_failures: HashSet<String>,
+    reported_failures: HashSet<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     remote: Option<Arc<RemoteRuntime>>,
     consent: Option<Entity<ConsentDialog>>,
@@ -121,8 +120,7 @@ impl DashboardView {
             menu_open: None,
             reported_failure: None,
             reported_watch_failure: None,
-            reported_restores: HashSet::new(),
-            reported_operation_failures: HashSet::new(),
+            reported_failures: HashSet::new(),
             pull_requests: None,
             remote: None,
             consent: None,
@@ -246,8 +244,7 @@ impl DashboardView {
             }
             self.reported_watch_failure = model.watch_failure.clone();
         }
-        self.report_restore_failures(cx);
-        self.report_operation_failures(cx);
+        self.report_row_failures(cx);
         self.model = model;
         self.track_status_job(cx);
         self.drop_stale_menu();
@@ -276,44 +273,40 @@ impl DashboardView {
         }
     }
 
-    fn report_restore_failures(&mut self, cx: &mut Context<Self>) {
-        let failed: Vec<(String, String)> = self
+    fn report_row_failures(&mut self, cx: &mut Context<Self>) {
+        let failed: Vec<(&'static str, String)> = self
             .snapshot
             .rows
             .iter()
-            .filter_map(|row| match row.state.unavailable_reason() {
-                Some(UnavailableReason::RestoreFailed(failure)) => {
-                    Some((row.path().to_owned(), format!("{}: {}", row.path(), failure.detail)))
-                }
-                Some(UnavailableReason::RestoreTimedOut) => Some((
-                    row.path().to_owned(),
-                    format!("{}: {}", row.path(), copy::RESTORE_TIMED_OUT),
-                )),
-                _ => None,
+            .flat_map(|row| {
+                let restore = match row.state.unavailable_reason() {
+                    Some(UnavailableReason::RestoreFailed(failure)) => {
+                        Some((copy::RESTORE_REPORTED, failure.detail.clone()))
+                    }
+                    Some(UnavailableReason::RestoreTimedOut) => {
+                        Some((copy::RESTORE_REPORTED, copy::RESTORE_TIMED_OUT.to_owned()))
+                    }
+                    _ => None,
+                };
+                let operations = row.state.report().and_then(|report| {
+                    let failure = report.operations_failure.as_ref()?;
+                    Some((
+                        copy::OPERATION_READ_FAILED,
+                        format!("{}: {}", failure.code, failure.detail),
+                    ))
+                });
+                restore
+                    .into_iter()
+                    .chain(operations)
+                    .map(|(summary, detail)| (summary, format!("{}: {detail}", row.path())))
             })
             .collect();
-        for (path, detail) in &failed {
-            if !self.reported_restores.contains(path) {
-                self.report(copy::RESTORE_REPORTED, Some(detail.clone()), cx);
+        for (summary, detail) in &failed {
+            if !self.reported_failures.contains(detail) {
+                self.report(summary, Some(detail.clone()), cx);
             }
         }
-        self.reported_restores = failed.into_iter().map(|(path, _)| path).collect();
-    }
-
-    fn report_operation_failures(&mut self, cx: &mut Context<Self>) {
-        let failed: HashSet<String> = self
-            .snapshot
-            .rows
-            .iter()
-            .filter_map(|row| {
-                let failure = row.state.report()?.operations_failure.as_ref()?;
-                Some(format!("{}: {}: {}", row.path(), failure.code, failure.detail))
-            })
-            .collect();
-        for detail in failed.difference(&self.reported_operation_failures) {
-            self.report(copy::OPERATION_READ_FAILED, Some(detail.clone()), cx);
-        }
-        self.reported_operation_failures = failed;
+        self.reported_failures = failed.into_iter().map(|(_, detail)| detail).collect();
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {

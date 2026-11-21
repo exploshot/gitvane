@@ -111,7 +111,12 @@ fn sync_label(summary: &RepositorySummary) -> String {
 
 fn operation_of(report: &RepositoryReport) -> Option<OperationKind> {
     match report.summary.operations {
-        Some(progress) => OperationKind::from_progress(progress),
+        Some(progress) => OperationKind::from_flags(
+            progress.rebasing,
+            progress.cherry_picking,
+            progress.reverting,
+            progress.merging,
+        ),
         None => report.status.merge_state.is_some().then_some(OperationKind::Merge),
     }
 }

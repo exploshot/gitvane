@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
-use dependency_insights::inventory::inventory_with_direct;
+use dependency_insights::inventory::{LockInventory, inventory_with_direct};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
@@ -10,7 +10,7 @@ use shared_errors::{Error, Result};
 use shared_types::{
     DependencyIdentity, DependencyInventoryOutcome, DependencyInventoryRead, DependencyOrigin,
     DependencyOriginOutcome, DependencyRelation, DependencyRevision, DependencyUnavailable,
-    Ecosystem, MAX_DEPENDENCY_INSIGHTS,
+    Ecosystem,
 };
 use store::engine::Engine;
 
@@ -124,7 +124,8 @@ fn inventory_at(
     let (inventory, direct) = match cached {
         Some(cached) => (cached, analyze(&documents, ecosystems)?),
         None => {
-            let (mut computed, direct) = inventory_with_direct(documents, ecosystems, &oid)?;
+            let LockInventory { inventory: mut computed, direct, .. } =
+                inventory_with_direct(documents, ecosystems, &oid)?;
             computed.truncated |= documents_incomplete;
             if let Some(engine) = cache {
                 store::put_dependency_inventory(
@@ -138,9 +139,7 @@ fn inventory_at(
             (computed, direct)
         }
     };
-    let incomplete = documents_incomplete
-        || (inventory.truncated && inventory.nodes.len() >= MAX_DEPENDENCY_INSIGHTS);
-    Ok(DependencyInventoryRead { inventory, direct, incomplete })
+    Ok(DependencyInventoryRead { inventory, direct, incomplete: documents_incomplete })
 }
 
 fn read_documents(
@@ -211,11 +210,12 @@ fn present_transitive(
     sha: &str,
     identity: &DependencyIdentity,
 ) -> Result<Option<bool>> {
-    let (graph, _) = inventory_with_direct(documents.clone(), &[identity.ecosystem], sha)?;
+    let LockInventory { inventory: graph, omitted, .. } =
+        inventory_with_direct(documents.clone(), &[identity.ecosystem], sha)?;
     let found = graph.nodes.iter().any(|node| {
         node.identity == *identity && matches!(node.relation, DependencyRelation::Transitive { .. })
     });
-    Ok((found || !graph.truncated).then_some(found))
+    Ok((found || !omitted).then_some(found))
 }
 
 fn presence(

@@ -32,7 +32,7 @@ fn inventory(
     ecosystems: &[Ecosystem],
     revision_oid: &str,
 ) -> shared_errors::Result<DependencyInventory> {
-    inventory_with_direct(documents, ecosystems, revision_oid).map(|(inventory, _)| inventory)
+    inventory_with_direct(documents, ecosystems, revision_oid).map(|locked| locked.inventory)
 }
 
 fn cargo_inventory(documents: BTreeMap<String, Vec<u8>>) -> DependencyInventory {

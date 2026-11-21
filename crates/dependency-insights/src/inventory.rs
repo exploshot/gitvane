@@ -53,11 +53,17 @@ type Pending<'g> = (&'g str, &'g LockNode, DependencyIdentity, u32);
 
 type Documents = BTreeMap<String, Vec<u8>>;
 
+pub struct LockInventory {
+    pub inventory: DependencyInventory,
+    pub direct: Vec<DependencyInsight>,
+    pub omitted: bool,
+}
+
 pub fn inventory_with_direct(
     mut documents: Documents,
     ecosystems: &[Ecosystem],
     revision_oid: &str,
-) -> Result<(DependencyInventory, Vec<DependencyInsight>)> {
+) -> Result<LockInventory> {
     let mut truncated = truncate(&mut documents);
     let mut graphs = LockGraphs::default();
     let rows =
@@ -88,7 +94,7 @@ pub fn inventory_with_direct(
         nodes,
         truncated: truncated || edges_dropped,
     };
-    Ok((inventory, rows))
+    Ok(LockInventory { inventory, direct: rows, omitted: truncated })
 }
 
 pub fn diff_inventories(

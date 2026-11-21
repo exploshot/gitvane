@@ -76,10 +76,6 @@ impl RepositoryView {
         };
         match self.connect_workers(&remote, &endpoint) {
             Ok((key, output)) => {
-                let bundle = self.workers.bundle;
-                self.messages.update(cx, |messages, cx| {
-                    report_bundle_status(messages, &endpoint, bundle, cx)
-                });
                 self.workers.model.subscription_ready();
                 if let Err(refusal) = self.workers.model.begin_profiles(&endpoint, key.clone()) {
                     self.messages
@@ -312,6 +308,15 @@ impl RepositoryView {
         else {
             return;
         };
+        let bundle = self.workers.bundle;
+        if matches!(
+            bundle,
+            ResourceBundleStatus::Unknown | ResourceBundleStatus::FailedVerification
+        ) {
+            self.messages
+                .update(cx, |messages, cx| report_bundle_status(messages, endpoint, bundle, cx));
+            return;
+        }
         let input = self.workers.input.clone();
         if let Err(refusal) = self.workers.model.begin_launch(endpoint, &key, &profile_id, &input) {
             self.messages.update(cx, |messages, cx| messages.push(refusal.line(), None, cx));
@@ -366,10 +371,6 @@ impl RepositoryView {
         let model = &self.workers.model;
         let profiles = model.profiles(&endpoint)?;
         let selected = model.selected_profile(&endpoint).map(|profile| profile.profile_id.as_str());
-        let bundle = self.workers.bundle;
-        if bundle == ResourceBundleStatus::FailedVerification {
-            return None;
-        }
         let panel = WorkerPanel {
             profiles,
             selected,
@@ -382,7 +383,7 @@ impl RepositoryView {
             blocked: self.workers.blocked,
             launchable: model.can_launch(
                 &endpoint,
-                bundle,
+                ResourceBundleStatus::Available,
                 self.workers.blocked,
                 selected,
                 &self.workers.input,

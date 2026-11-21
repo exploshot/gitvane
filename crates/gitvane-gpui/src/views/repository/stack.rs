@@ -17,8 +17,8 @@ use crate::jobs::{JobAction, JobOutcome, track};
 use crate::model::is_browsable;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    ConflictScope, SplitSide, StackAction, StackAttention, StackField, StackOutcome, StackPlan,
-    StackRefusal, import_issues, submission_notice,
+    ConflictScope, SplitSide, StackAction, StackField, StackOutcome, StackPlan, StackRefusal,
+    import_issues, submission_notice,
 };
 use crate::organisms::{
     DetailIntent, IntentAction, StackFormView, StackHandler, StackSide, stack_panel,

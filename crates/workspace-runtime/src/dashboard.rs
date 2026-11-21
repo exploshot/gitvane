@@ -261,7 +261,11 @@ fn is_changed(entry: &StatusEntry) -> bool {
         || matches!(entry.worktree_status, WorkingTreeStatus::Untracked)
 }
 
-pub fn summarize(status: &RepositoryStatus, branches: Option<&[BranchRef]>) -> RepositorySummary {
+pub fn summarize(
+    status: &RepositoryStatus,
+    branches: Option<&[BranchRef]>,
+    operations: InProgressOperations,
+) -> RepositorySummary {
     let conflicts: HashSet<&str> = status
         .entries
         .iter()
@@ -300,7 +304,7 @@ pub fn summarize(status: &RepositoryStatus, branches: Option<&[BranchRef]>) -> R
         ahead: upstream.map(|branch| branch.ahead),
         behind: upstream.map(|branch| branch.behind),
         tracking,
-        operations: InProgressOperations::default(),
+        operations,
     }
 }
 
@@ -315,21 +319,32 @@ pub struct RepositoryReport {
     pub status: RepositoryStatus,
     pub branches: BranchState,
     pub summary: RepositorySummary,
+    pub operations_failure: Option<DashboardFailure>,
     pub checked_at: SystemTime,
 }
 
 impl RepositoryReport {
-    pub fn new(status: RepositoryStatus, branches: BranchState, checked_at: SystemTime) -> Self {
-        let summary = match &branches {
-            BranchState::Loaded(loaded) => summarize(&status, Some(loaded.as_slice())),
-            BranchState::Failed(_) => summarize(&status, None),
+    pub fn new(
+        status: RepositoryStatus,
+        branches: BranchState,
+        operations: std::result::Result<InProgressOperations, DashboardFailure>,
+        checked_at: SystemTime,
+    ) -> Self {
+        let (progress, operations_failure) = match operations {
+            Ok(progress) => (progress, None),
+            Err(failure) => (
+                InProgressOperations {
+                    merging: status.merge_state.is_some(),
+                    ..InProgressOperations::default()
+                },
+                Some(failure),
+            ),
         };
-        Self { status, branches, summary, checked_at }
-    }
-
-    pub fn with_operations(mut self, operations: InProgressOperations) -> Self {
-        self.summary.operations = operations;
-        self
+        let summary = match &branches {
+            BranchState::Loaded(loaded) => summarize(&status, Some(loaded.as_slice()), progress),
+            BranchState::Failed(_) => summarize(&status, None, progress),
+        };
+        Self { status, branches, summary, operations_failure, checked_at }
     }
 }
 
@@ -637,7 +652,12 @@ async fn read_repository(
     path: &str,
     previous: Option<RepositoryReport>,
 ) -> RowState {
-    let status = match retry_transient(policy, move || source.status(path.to_owned())).await {
+    let (status, operations) = futures_util::future::join(
+        retry_transient(policy, move || source.status(path.to_owned())),
+        retry_transient(policy, move || source.operations(path.to_owned())),
+    )
+    .await;
+    let status = match status {
         Ok(status) => status,
         Err(error) => return status_failure(source, policy, path, &error, previous).await,
     };
@@ -650,14 +670,12 @@ async fn read_repository(
             BranchState::Failed((&error).into())
         }
     };
-    let operations = match retry_transient(policy, move || source.operations(path.to_owned())).await
-    {
-        Ok(operations) => operations,
-        Err(error) => return status_failure(source, policy, path, &error, previous).await,
-    };
-    RowState::Ready(
-        RepositoryReport::new(status, branches, SystemTime::now()).with_operations(operations),
-    )
+    RowState::Ready(RepositoryReport::new(
+        status,
+        branches,
+        operations.map_err(|error| DashboardFailure::from(&error)),
+        SystemTime::now(),
+    ))
 }
 
 fn ungranted_state(

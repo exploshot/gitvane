@@ -554,7 +554,7 @@ fn summary_counts_each_changed_file_once() {
         file("c.rs", WorkingTreeStatus::Ignored, WorkingTreeStatus::Ignored),
         file("d.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Unmodified),
     ]);
-    let summary = summarize(&report, Some(head_branches().as_slice()));
+    let summary = summarize(&report, Some(head_branches().as_slice()), Default::default());
     assert_eq!(summary.changed, 2);
     assert_eq!(summary.conflicts, 0);
     assert_eq!(summary.dirty, 2);
@@ -567,7 +567,7 @@ fn conflicted_files_are_not_also_counted_as_changed() {
         file("x.rs", WorkingTreeStatus::Modified, WorkingTreeStatus::Unmodified),
         file("y.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Conflicted),
     ]);
-    let summary = summarize(&report, Some(head_branches().as_slice()));
+    let summary = summarize(&report, Some(head_branches().as_slice()), Default::default());
     assert_eq!(summary.conflicts, 2);
     assert_eq!(summary.changed, 0);
     assert_eq!(summary.dirty, 2);
@@ -579,21 +579,24 @@ fn ahead_and_behind_come_only_from_the_local_head_branch_with_an_upstream() {
         branch(MAIN, RefKind::RemoteBranch, true, Some(ORIGIN_MAIN)),
         branch(MAIN, RefKind::LocalBranch, true, Some(ORIGIN_MAIN)),
     ];
-    let tracked = summarize(&clean(), Some(branches.as_slice()));
+    let tracked = summarize(&clean(), Some(branches.as_slice()), Default::default());
     assert_eq!(tracked.tracking, Tracking::Upstream);
     assert_eq!((tracked.ahead, tracked.behind), (Some(2), Some(1)));
 
-    let untracked =
-        summarize(&clean(), Some([branch(MAIN, RefKind::LocalBranch, true, None)].as_slice()));
+    let untracked = summarize(
+        &clean(),
+        Some([branch(MAIN, RefKind::LocalBranch, true, None)].as_slice()),
+        Default::default(),
+    );
     assert_eq!(untracked.tracking, Tracking::NoUpstream);
     assert_eq!(untracked.ahead, None);
 
-    let remote_only = summarize(&clean(), Some(&branches[..1]));
+    let remote_only = summarize(&clean(), Some(&branches[..1]), Default::default());
     assert_eq!(remote_only.tracking, Tracking::Unknown);
 
     let mut detached = clean();
     detached.detached = true;
-    let detached = summarize(&detached, Some(branches.as_slice()));
+    let detached = summarize(&detached, Some(branches.as_slice()), Default::default());
     assert_eq!(detached.tracking, Tracking::Detached);
     assert_eq!(detached.behind, None);
 }

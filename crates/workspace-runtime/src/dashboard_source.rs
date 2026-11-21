@@ -136,7 +136,20 @@ impl DashboardSource for RuntimeDashboardSource {
     fn operations(&self, path: String) -> DashboardFuture<'_, InProgressOperations> {
         Box::pin(async move {
             let source = PathBuf::from(&path);
-            match self.read(path, ReadOperation::InProgressOperations {}).await? {
+            let read = execute_read_in_lane(
+                Arc::clone(&self.scope),
+                &self.scheduler,
+                self.services.clone(),
+                source.clone(),
+                LaneReadRequest {
+                    operation: ReadOperation::InProgressOperations {},
+                    job: None,
+                    environment: self.environment,
+                    lane: JobLane::Background,
+                },
+            )
+            .await?;
+            match read {
                 ReadResult::InProgressOperations(operations) => Ok(operations),
                 _ => Err(dashboard_error(Some(source), UNEXPECTED_READ_RESULT)),
             }

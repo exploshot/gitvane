@@ -307,7 +307,7 @@ pub use provider_review::{
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
-    control_block, merge_method_label,
+    control_block, merge_button_label, merge_method_label,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};

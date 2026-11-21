@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use super::menu_row::{menu_row, reason_menu_row};
 use super::popover::{DropdownAlign, dropdown_host};
+use super::split_button::split_button;
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt, action_click,
-    button, chevron_action, icon_button,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, TooltipExt, action_click, button, icon,
+    icon_button, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, ReviewTarget, control_block, merge_method_label,
+    PullRequestRowView, ReviewTarget, control_block, merge_button_label, merge_method_label,
 };
 use crate::theme;
 
@@ -25,6 +26,10 @@ fn overflow_entries(
     view: &PullRequestBarView,
 ) -> Vec<(&'static str, PullRequestBarAction, Option<&'static str>)> {
     let target = ReviewTarget::from_row(row);
+    let close = PullRequestControl::Close;
+    let close_entry = close
+        .applies_to(row)
+        .then(|| (close.label(), close.bar_action(), control_block(close, row, view)));
     let copies = [
         row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url)),
         Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone())),
@@ -36,7 +41,9 @@ fn overflow_entries(
     let go_to_branch = row.head.as_ref().map(|_| {
         (copy::REPO_PR_GO_TO_BRANCH, branch.bar_action(), control_block(branch, row, view))
     });
-    copies
+    close_entry
+        .into_iter()
+        .chain(copies)
         .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser(target), None)])
         .chain(go_to_branch)
         .collect()
@@ -79,38 +86,23 @@ fn overflow_menu<A: Clone + 'static>(
     })
 }
 
-fn merge_methods_menu<A: Clone + 'static>(
-    view: &PullRequestBarView,
+fn merge_methods_panel<A: Clone + 'static>(
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
-) -> Div {
-    let panel = view.merge_menu_open.then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .children(MERGE_METHODS.into_iter().enumerate().map(|(index, method)| {
-                menu_row(
-                    choice_id(REPO_PR_MERGE_METHODS_ID, index),
-                    merge_method_label(method),
-                    true,
-                    false,
-                    action_click(on_action, wrap(PullRequestBarAction::Merge(method))),
-                )
-            }))
-            .into_any_element()
-    });
-    let dismiss = Rc::clone(on_action);
-    let trigger = chevron_action(
-        REPO_PR_MERGE_METHODS_ID,
-        copy::PR_ACTION_MERGE_METHODS,
-        (IconName::ChevronDown, IconSize::Chip, false),
-        true,
-        action_click(on_action, wrap(PullRequestBarAction::SetMergeMenu(!view.merge_menu_open))),
-    )
-    .debug_selector(|| REPO_PR_MERGE_METHODS_ID.to_owned());
-    dropdown_host(trigger, panel, theme::MENU_WIDTH_PX, DropdownAlign::End, move |_, _, cx| {
-        dismiss(wrap(PullRequestBarAction::SetMergeMenu(false)), cx)
-    })
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .children(MERGE_METHODS.into_iter().enumerate().map(|(index, method)| {
+            menu_row(
+                choice_id(REPO_PR_MERGE_METHODS_ID, index),
+                merge_method_label(method),
+                true,
+                false,
+                action_click(on_action, wrap(PullRequestBarAction::Merge(method))),
+            )
+        }))
+        .into_any_element()
 }
 
 pub fn control_button<A: Clone + 'static>(
@@ -138,18 +130,50 @@ fn merge_split<A: Clone + 'static>(
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(control_button(
-            PullRequestControl::Merge,
-            ButtonKind::Primary,
-            None,
-            wrap,
-            on_action,
-        ))
-        .child(merge_methods_menu(view, wrap, on_action))
+    let palette = theme::palette();
+    let id = verdict_id(REPO_PR_ACTION_PREFIX, PullRequestControl::Merge.slug());
+    let selector = id.to_string();
+    let primary = pressable(
+        div()
+            .flex()
+            .items_center()
+            .h(px(theme::CONTROL_H_PX))
+            .px(px(theme::CONTROL_PAD_X_PX))
+            .bg(palette.accent_bg.rgba())
+            .text_sm()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(palette.accent))
+            .child(merge_button_label(view.merge_method)),
+        id,
+        true,
+        action_click(on_action, wrap(PullRequestBarAction::Merge(view.merge_method))),
+    )
+    .debug_selector(move || selector.clone());
+    let chevron = pressable(
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
+            .h(px(theme::CONTROL_H_PX))
+            .bg(palette.accent_bg.rgba())
+            .child(icon(IconName::ChevronDown, palette.accent)),
+        REPO_PR_MERGE_METHODS_ID,
+        true,
+        action_click(on_action, wrap(PullRequestBarAction::SetMergeMenu(!view.merge_menu_open))),
+    )
+    .debug_selector(|| REPO_PR_MERGE_METHODS_ID.to_owned())
+    .hint(copy::PR_ACTION_MERGE_METHODS);
+    let panel = view.merge_menu_open.then(|| merge_methods_panel(wrap, on_action));
+    let dismiss = Rc::clone(on_action);
+    dropdown_host(
+        split_button(primary, chevron),
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetMergeMenu(false)), cx),
+    )
+    .flex_shrink_0()
 }
 
 pub fn pull_request_action_bar<A: Clone + 'static>(
@@ -158,7 +182,7 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> Div {
-    use PullRequestControl::{Checkout, Close, MarkReady, Merge, Reopen};
+    use PullRequestControl::{Checkout, MarkReady, Merge, Reopen};
     let blocked = |control| control_block(control, row, view);
     let merge_block = blocked(Merge);
     let primary = if MarkReady.applies_to(row) {
@@ -200,7 +224,6 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
     .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned());
     div()
         .flex()
-        .flex_wrap()
         .items_center()
         .gap_2()
         .children(primary)
@@ -208,10 +231,5 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         .children(Checkout.applies_to(row).then(|| {
             control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action)
         }))
-        .children(
-            Close
-                .applies_to(row)
-                .then(|| control_button(Close, ButtonKind::Ghost, blocked(Close), wrap, on_action)),
-        )
         .child(overflow_menu(row, view, wrap, on_action))
 }

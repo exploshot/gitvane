@@ -5252,12 +5252,17 @@ impl Render for RepositoryView {
             if !self.graph.is_empty() {
                 self.open_probe.rows_rendered();
             }
-            if self.graph.wants_more(window.end, viewport, &self.graph_query) {
+            if self.graph.wants_more(
+                window.end,
+                viewport,
+                &self.graph_query,
+                self.revealing.is_none(),
+            ) {
                 self.load_page(cx);
             } else if self.graph.wants_before(window.start, viewport, &self.graph_query) {
                 self.load_before(cx);
             }
-            if !self.graph.in_flight() {
+            if !self.graph.in_flight() && self.revealing.is_none() {
                 self.sync_history_job(cx);
             }
         }

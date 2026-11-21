@@ -21,9 +21,9 @@ use crate::model::{
 use crate::molecules::{
     BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
     ContextRequest, HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers,
-    UncommittedRowState, branch_hovercard, commit_hovercard, commit_row,
-    dismissable_hovercard_host, empty_state, graph_column_header, hovercard_host, issue_hovercard,
-    issue_hovercard_loading, ref_menu_row, searched_empty_state, uncommitted_row,
+    UncommittedRowState, branch_hovercard, commit_hovercard, commit_row, empty_state,
+    graph_column_header, hovercard_host, issue_hovercard, issue_hovercard_loading, ref_menu_row,
+    searched_empty_state, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -135,12 +135,12 @@ fn card_panel(
     });
     let on_hover: HoverHandler =
         Box::new(move |hovered, window, cx| hover(&sha, *hovered, window.mouse_position(), cx));
-    Some(dismissable_hovercard_host(
+    Some(hovercard_host(
         panel.into_any_element(),
         theme::COMMIT_CARD_WIDTH_PX,
         props.card_anchor,
         on_hover,
-        Some(Box::new(move |cx| dismiss(cx))),
+        Some(dismiss),
     ))
 }
 
@@ -155,6 +155,7 @@ fn branch_panel(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Option<D
         theme::BRANCH_CARD_WIDTH_PX,
         props.branch_anchor,
         on_hover,
+        None,
     ))
 }
 
@@ -227,7 +228,7 @@ fn issue_panel(card: &GraphIssueCard, handlers: &CommitGraphHandlers) -> Deferre
         Some(body) => issue_hovercard(body).into_any_element(),
         None => issue_hovercard_loading().into_any_element(),
     };
-    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor, on_hover)
+    hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, card.anchor, on_hover, None)
 }
 
 fn wip_item(

@@ -74,16 +74,7 @@ pub fn hovercard_host(
     width_px: f32,
     pointer: Point<Pixels>,
     on_hover: HoverHandler,
-) -> Deferred {
-    dismissable_hovercard_host(panel, width_px, pointer, on_hover, None)
-}
-
-pub fn dismissable_hovercard_host(
-    panel: AnyElement,
-    width_px: f32,
-    pointer: Point<Pixels>,
-    on_hover: HoverHandler,
-    on_dismiss: Option<Box<dyn Fn(&mut App)>>,
+    on_dismiss: Option<Rc<dyn Fn(&mut App)>>,
 ) -> Deferred {
     deferred(
         anchored().anchor(Anchor::TopLeft).position(pointer).child(

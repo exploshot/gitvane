@@ -18,10 +18,7 @@ pub const MIN_ADVISORY_SYNC_CADENCE_HOURS: u32 = 1;
 pub const MAX_ADVISORY_SYNC_CADENCE_HOURS: u32 = 720;
 pub const MAX_DEPENDENCY_INSIGHTS: usize = 20_000;
 pub const MAX_DEPENDENCY_SELECTION_ID_BYTES: usize = 128;
-pub const MAX_DEPENDENCY_DEPTH: u32 = 64;
-pub const MAX_DEPENDENCY_PARENTS: usize = 256;
 pub const MAX_DEPENDENCY_REVISION_BYTES: usize = 256;
-const GIT_OID_HEX_LENGTHS: [usize; 2] = [40, 64];
 const FORBIDDEN_REVISION_CHARACTERS: [char; 8] = [' ', '~', '^', ':', '?', '*', '[', '\\'];
 const INVALID_REVISION: &str = "invalid dependency revision";
 const INVALID_SELECTION: &str = "invalid dependency selection identity or generation";
@@ -637,8 +634,6 @@ pub struct DependencyRevision(String);
 
 impl DependencyRevision {
     pub fn try_new(value: String) -> Result<Self> {
-        let hex_oid = GIT_OID_HEX_LENGTHS.contains(&value.len())
-            && value.bytes().all(|byte| byte.is_ascii_hexdigit());
         let ref_name = !value.starts_with(['-', '/', '.'])
             && !value.ends_with(['/', '.'])
             && !value.contains("..")
@@ -647,8 +642,7 @@ impl DependencyRevision {
             && value != "@"
             && !value.chars().any(|c| c.is_control() || FORBIDDEN_REVISION_CHARACTERS.contains(&c))
             && value.split('/').all(|part| !part.starts_with('.') && !part.ends_with(".lock"));
-        if value.is_empty() || value.len() > MAX_DEPENDENCY_REVISION_BYTES || !(hex_oid || ref_name)
-        {
+        if value.is_empty() || value.len() > MAX_DEPENDENCY_REVISION_BYTES || !ref_name {
             return Err(rejected(DependencyInsightsRejection::AdvisoryRecordInvalid {
                 identifier: INVALID_REVISION.to_owned(),
                 detail: INVALID_REVISION.to_owned(),

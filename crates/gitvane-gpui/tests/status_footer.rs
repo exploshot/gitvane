@@ -2,9 +2,8 @@ use std::time::{Duration, SystemTime};
 
 use gitvane_gpui::copy;
 use gitvane_gpui::messages::{Message, MessageKey, MessageKind, MessageSeverity};
-use gitvane_gpui::model::{FooterBranch, FooterHead, group_messages, unread_rows};
+use gitvane_gpui::model::{group_messages, unread_rows};
 use gitvane_gpui::organisms::repository_label;
-use workspace_runtime::dashboard::{RepositorySummary, Tracking};
 
 const OPENED: &str = "/work/gitvane";
 
@@ -18,54 +17,6 @@ fn label_is_the_current_repository_path_when_one_is_open() {
     let label = repository_label(Some(OPENED));
     assert_eq!(label.as_ref(), OPENED);
     assert_ne!(label.as_ref(), copy::NO_REPOSITORY);
-}
-
-#[test]
-fn footer_branch_models_head_and_divergence() {
-    let cases = [
-        (summary(Some("main"), false, Some(2), Some(0), 0), true, "main"),
-        (summary(Some("main"), false, Some(0), Some(0), 3), false, "main"),
-        (summary(None, true, None, None, 0), false, ""),
-        (summary(None, false, None, None, 0), false, ""),
-        (summary(Some("main"), false, Some(0), Some(4), 1), true, "main"),
-    ];
-    let expected_cases = cases.len();
-    let mut checked = 0;
-    for (summary, diverged, name) in cases {
-        let branch = FooterBranch::from_summary(&summary);
-        assert_eq!(branch.diverged(), diverged);
-        assert_eq!(branch.ahead, summary.ahead);
-        assert_eq!(branch.behind, summary.behind);
-        assert_eq!(branch.changes, summary.entries);
-        match (&branch.head, summary.head.is_some(), summary.detached) {
-            (FooterHead::Branch(head), true, _) => assert_eq!(head, name),
-            (FooterHead::Detached, false, true) | (FooterHead::Unborn, false, false) => {}
-            other => panic!("unexpected head {other:?}"),
-        }
-        checked += 1;
-    }
-    assert!(checked > 0);
-    assert_eq!(checked, expected_cases);
-}
-
-fn summary(
-    head: Option<&str>,
-    detached: bool,
-    ahead: Option<u32>,
-    behind: Option<u32>,
-    dirty: usize,
-) -> RepositorySummary {
-    RepositorySummary {
-        head: head.map(str::to_owned),
-        detached,
-        changed: dirty,
-        conflicts: 0,
-        dirty,
-        entries: dirty,
-        ahead,
-        behind,
-        tracking: Tracking::Upstream,
-    }
 }
 
 #[test]

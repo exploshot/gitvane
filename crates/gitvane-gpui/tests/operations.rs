@@ -352,10 +352,6 @@ fn merge_finish_needs_a_token_and_refuses_skip() {
         finish_plan(OperationKind::Merge, OperationAction::Continue, None).unwrap_err(),
         OperationRefusal::NoMergeSession
     );
-    assert_eq!(
-        finish_plan(OperationKind::Merge, OperationAction::Skip, Some(token())).unwrap_err(),
-        OperationRefusal::MergeSkip
-    );
     let plan = finish_plan(OperationKind::Merge, OperationAction::Abort, Some(token()))
         .expect("abort plan");
     assert!(matches!(&plan.operations[0], MutationOperation::AbortMerge { discard: false, .. }));

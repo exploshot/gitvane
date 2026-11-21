@@ -3,7 +3,6 @@ use shared_types::RepositoryPaneLayout;
 
 use super::{RepositoryView, WriteQueue};
 use crate::copy;
-use crate::model::CentreTab;
 use crate::theme;
 
 impl RepositoryView {
@@ -72,11 +71,7 @@ impl RepositoryView {
     }
 
     pub(super) fn close_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = match self.centre_tab {
-            CentreTab::Changes => &self.working_focus,
-            CentreTab::Commits => &self.rows_focus,
-        };
-        window.focus(target, cx);
+        window.focus(&self.rows_focus, cx);
         self.drag = None;
         self.set_diff_closed(true, cx);
     }

@@ -1,29 +1,31 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui::SharedString;
 use shared_types::{
-    CommitIdentity, DiffTarget, HunkSelection, RepositoryStatus, RepositoryUnavailableReason,
-    WorkingTreeStatus,
+    CommitIdentity, DiffFileStats, DiffTarget, HunkSelection, RepositoryStatus,
+    RepositoryUnavailableReason, WorkingTreeStatus,
 };
 use workspace_runtime::mutations::MutationOperation;
 
 use super::composer::{CommitMoment, ComposerModel, ComposerRefusal};
-use super::detail::{FileEntry, FileStats, StatusCode};
+use super::detail::{FileEntry, FileStats, StatusCode, stats_by_path};
 use super::diff::path_title;
 use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
 use crate::jobs::is_superseded;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum WorkingGroup {
+    #[default]
     Staged,
     Unstaged,
     Conflicted,
     Untracked,
 }
 
-const SECTIONS: [WorkingGroup; 3] =
+pub const SECTION_COUNT: usize = 3;
+const SECTIONS: [WorkingGroup; SECTION_COUNT] =
     [WorkingGroup::Staged, WorkingGroup::Unstaged, WorkingGroup::Untracked];
 
 impl WorkingGroup {
@@ -128,10 +130,13 @@ pub struct WorkingRow {
     pub entry: FileEntry,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorkingItem {
-    Header { group: WorkingGroup, count: usize, filtered: bool, collapsed: bool },
-    File { index: usize, row: Rc<WorkingRow> },
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkingSection {
+    pub group: WorkingGroup,
+    pub count: usize,
+    pub filtered: bool,
+    pub collapsed: bool,
+    pub files: Vec<(usize, Rc<WorkingRow>)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -218,11 +223,12 @@ pub struct WorkingTreeModel {
     status: WorkingStatus,
     source: Vec<Rc<WorkingRow>>,
     rows: Vec<Rc<WorkingRow>>,
-    items: Vec<WorkingItem>,
+    sections: [WorkingSection; SECTION_COUNT],
     filter: String,
     collapsed: Vec<WorkingGroup>,
     head_sha: Option<String>,
     selected: Option<WorkingSelection>,
+    hovered: Option<usize>,
     mutating: bool,
     committing: bool,
 }
@@ -292,31 +298,23 @@ fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
     rows
 }
 
-fn items_of(
+fn sections_of(
     rows: &[Rc<WorkingRow>],
     filtered: bool,
     collapsed_groups: &[WorkingGroup],
-) -> Vec<WorkingItem> {
-    let mut items = Vec::new();
-    for section in SECTIONS {
+) -> [WorkingSection; SECTION_COUNT] {
+    SECTIONS.map(|group| {
         let members: Vec<_> =
-            rows.iter().enumerate().filter(|(_, row)| row.group.section() == section).collect();
-        let collapsed = collapsed_groups.contains(&section);
-        items.push(WorkingItem::Header {
-            group: section,
-            count: members.len(),
-            filtered,
-            collapsed,
-        });
-        if !collapsed {
-            items.extend(
-                members
-                    .into_iter()
-                    .map(|(index, row)| WorkingItem::File { index, row: Rc::clone(row) }),
-            );
-        }
-    }
-    items
+            rows.iter().enumerate().filter(|(_, row)| row.group.section() == group).collect();
+        let collapsed = collapsed_groups.contains(&group);
+        let count = members.len();
+        let files = if collapsed {
+            Vec::new()
+        } else {
+            members.into_iter().map(|(index, row)| (index, Rc::clone(row))).collect()
+        };
+        WorkingSection { group, count, filtered, collapsed, files }
+    })
 }
 
 impl WorkingTreeModel {
@@ -351,7 +349,24 @@ impl WorkingTreeModel {
         }
         match outcome {
             Ok(status) => {
-                self.source = rows_of(&status).into_iter().map(Rc::new).collect();
+                let carried: HashMap<(&str, WorkingGroup), (FileStats, Option<SharedString>)> =
+                    self.source
+                        .iter()
+                        .map(|row| {
+                            (
+                                (row.path.as_str(), row.group),
+                                (row.entry.stats, row.entry.stats_reason.clone()),
+                            )
+                        })
+                        .collect();
+                let mut rows = rows_of(&status);
+                for row in &mut rows {
+                    if let Some((stats, reason)) = carried.get(&(row.path.as_str(), row.group)) {
+                        row.entry.stats = *stats;
+                        row.entry.stats_reason = reason.clone();
+                    }
+                }
+                self.source = rows.into_iter().map(Rc::new).collect();
                 self.head_sha = status.head_sha;
                 self.rebuild();
                 self.status = WorkingStatus::Ready;
@@ -373,6 +388,55 @@ impl WorkingTreeModel {
         }
     }
 
+    pub fn apply_stats(
+        &mut self,
+        generation: u64,
+        target: &DiffTarget,
+        outcome: shared_errors::Result<Vec<DiffFileStats>>,
+    ) -> WorkingEffect {
+        if !self.gate.admits(generation) {
+            return WorkingEffect::Stale;
+        }
+        if outcome.as_ref().is_err_and(is_superseded) {
+            return WorkingEffect::Stale;
+        }
+        let by_path = match &outcome {
+            Ok(stats) => stats_by_path(stats),
+            Err(_) => HashMap::new(),
+        };
+        for row in &mut self.source {
+            if std::mem::discriminant(&row.group.diff_target()) != std::mem::discriminant(target) {
+                continue;
+            }
+            let (counts, reason) = by_path
+                .get(row.path.as_str())
+                .map_or((FileStats::Absent, None), |(counts, reason)| (*counts, reason.clone()));
+            let row = Rc::make_mut(row);
+            row.entry.stats = counts;
+            row.entry.stats_reason = reason;
+        }
+        self.rebuild();
+        match outcome {
+            Ok(_) => WorkingEffect::Applied,
+            Err(error) => WorkingEffect::Failed(error),
+        }
+    }
+
+    pub fn set_hover(&mut self, index: usize, entered: bool) -> bool {
+        let next = if entered {
+            Some(index)
+        } else if self.hovered == Some(index) {
+            None
+        } else {
+            self.hovered
+        };
+        std::mem::replace(&mut self.hovered, next) != next
+    }
+
+    pub fn is_hovered(&self, index: usize) -> bool {
+        self.hovered == Some(index)
+    }
+
     pub fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
         self.gate.begin();
         self.clear();
@@ -391,9 +455,10 @@ impl WorkingTreeModel {
     fn clear(&mut self) {
         self.source.clear();
         self.rows.clear();
-        self.items.clear();
+        self.sections = sections_of(&[], false, &[]);
         self.head_sha = None;
         self.selected = None;
+        self.hovered = None;
     }
 
     fn rebuild(&mut self) {
@@ -404,7 +469,8 @@ impl WorkingTreeModel {
             .filter(|row| matches_query(&row.path, self.filter.trim()))
             .map(Rc::clone)
             .collect();
-        self.items = items_of(&self.rows, filtered, &self.collapsed);
+        self.sections = sections_of(&self.rows, filtered, &self.collapsed);
+        self.hovered = self.hovered.filter(|index| *index < self.rows.len());
     }
 
     pub fn toggle_group(&mut self, group: WorkingGroup) {
@@ -548,17 +614,15 @@ impl WorkingTreeModel {
         self.status
     }
 
-    pub fn items(&self) -> &[WorkingItem] {
-        &self.items
+    pub fn sections(&self) -> &[WorkingSection; SECTION_COUNT] {
+        &self.sections
     }
 
     pub fn index_of(&self, path: &str, group: WorkingGroup) -> Option<usize> {
-        self.items().iter().find_map(|item| match item {
-            WorkingItem::File { index, row } if row.path == path && row.group == group => {
-                Some(*index)
-            }
-            _ => None,
-        })
+        self.sections
+            .iter()
+            .flat_map(|section| &section.files)
+            .find_map(|(index, row)| (row.path == path && row.group == group).then_some(*index))
     }
 
     pub fn row(&self, index: usize) -> Option<&WorkingRow> {

@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use gitvane_gpui::model::{
     ChangeCounts, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
-    DiffModel, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
-    WorkingStatus, WorkingTreeModel,
+    DiffModel, HunkAction, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
+    WorkingTreeModel,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -55,14 +55,8 @@ fn rows_group_into_staged_unstaged_and_untracked_sections() {
         entry("d.rs", WorkingTreeStatus::Conflicted, WorkingTreeStatus::Conflicted),
         entry("e.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked),
     ]);
-    let groups = model
-        .items()
-        .iter()
-        .filter_map(|item| match item {
-            WorkingItem::Header { group, count, .. } => Some((*group, *count)),
-            WorkingItem::File { .. } => None,
-        })
-        .collect::<Vec<_>>();
+    let groups =
+        model.sections().iter().map(|section| (section.group, section.count)).collect::<Vec<_>>();
     assert_eq!(
         groups,
         vec![(WorkingGroup::Staged, 2), (WorkingGroup::Unstaged, 3), (WorkingGroup::Untracked, 1)]
@@ -70,12 +64,9 @@ fn rows_group_into_staged_unstaged_and_untracked_sections() {
     assert_eq!(model.staged_count(), 2);
     assert!(!model.is_empty());
     let files = model
-        .items()
+        .sections()
         .iter()
-        .filter_map(|item| match item {
-            WorkingItem::File { index, row } => Some((*index, row)),
-            WorkingItem::Header { .. } => None,
-        })
+        .flat_map(|section| section.files.iter().map(|(index, row)| (*index, row)))
         .collect::<Vec<_>>();
     assert_eq!(files.len(), 6);
     assert!(files.iter().all(|(index, row)| model.row(*index) == Some(row.as_ref())));
@@ -94,12 +85,9 @@ fn selection_follows_the_row_group() {
     let mut model =
         loaded(vec![entry("c.rs", WorkingTreeStatus::Modified, WorkingTreeStatus::Modified)]);
     let index = model
-        .items()
+        .sections()
         .iter()
-        .filter_map(|item| match item {
-            WorkingItem::File { index, .. } => Some(*index),
-            WorkingItem::Header { .. } => None,
-        })
+        .flat_map(|section| section.files.iter().map(|(index, _)| *index))
         .next_back();
     let index = index.expect("two file rows");
     let row = model.select(index).expect("row");
@@ -126,7 +114,7 @@ fn vanished_repository_is_a_typed_unavailable_state() {
     let outcome = Err(Error::RepositoryNotFound { path: PathBuf::from("/gone") });
     assert!(matches!(model.apply(generation, outcome), WorkingEffect::Unavailable));
     assert_eq!(model.status(), WorkingStatus::Unavailable(RepositoryUnavailableReason::Missing));
-    assert!(model.items().is_empty());
+    assert!(model.sections().iter().all(|section| section.files.is_empty()));
 }
 
 #[test]
@@ -479,10 +467,11 @@ fn move_selected_stages_only_from_the_unstaged_group_and_unstages_only_from_stag
     ]);
     assert!(model.move_selected(WorkingGroup::Unstaged).is_none());
     let index_of = |model: &WorkingTreeModel, group: WorkingGroup| {
-        model.items().iter().find_map(|item| match item {
-            WorkingItem::File { index, row } if row.group == group => Some(*index),
-            _ => None,
-        })
+        model
+            .sections()
+            .iter()
+            .flat_map(|section| &section.files)
+            .find_map(|(index, row)| (row.group == group).then_some(*index))
     };
     let staged = index_of(&model, WorkingGroup::Staged);
     let unstaged = index_of(&model, WorkingGroup::Unstaged);
@@ -593,7 +582,7 @@ fn the_change_count_is_unknown_until_loaded_and_counts_distinct_paths() {
         entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
         entry("c.rs", WorkingTreeStatus::Modified, WorkingTreeStatus::Modified),
     ]);
-    assert!(model.items().len() > 3);
+    assert!(model.sections().iter().any(|section| !section.files.is_empty()));
     assert_eq!(model.change_count(), Some(3));
 }
 

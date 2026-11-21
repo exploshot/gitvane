@@ -54,6 +54,7 @@ pub enum MessageKind {
     AmendNotice,
     IdentityNotice,
     WorktreeStatusFailed,
+    WorkingStatsFailed,
     PullRequestPollFailed,
     PullRequestLoadFailed,
     PullRequestNotice,
@@ -80,6 +81,7 @@ impl MessageKind {
             | Self::AmendNotice
             | Self::IdentityNotice
             | Self::WorktreeStatusFailed
+            | Self::WorkingStatsFailed
             | Self::PullRequestPollFailed
             | Self::PullRequestLoadFailed
             | Self::PullRequestNotice
@@ -136,6 +138,10 @@ fn join_lines(lines: &[String]) -> String {
 
 fn lines_detail(lines: &[String]) -> Option<String> {
     (!lines.is_empty()).then(|| join_lines(lines))
+}
+
+fn acknowledgeable(kind: MessageKind) -> bool {
+    matches!(kind, MessageKind::WorktreeStatusFailed | MessageKind::WorkingStatsFailed)
 }
 
 fn is_worktree_status(key: &MessageKey, path: &str) -> bool {
@@ -591,7 +597,9 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.entries.iter().any(|message| message.key.as_ref() == Some(&key)) {
+        if self.acknowledged.contains(&key)
+            || self.entries.iter().any(|message| message.key.as_ref() == Some(&key))
+        {
             return;
         }
         let details = detail.clone().map(SharedString::from);
@@ -656,9 +664,6 @@ impl MessageCentre {
             code: Some(detail.clone()),
         };
         self.dismiss_matching(|other| is_worktree_status(other, path) && other != &key, cx);
-        if self.acknowledged.contains(&key) {
-            return;
-        }
         self.push_keyed_in(
             key,
             MessageSeverity::Error,
@@ -750,7 +755,7 @@ impl MessageCentre {
             .iter()
             .filter(|message| ids.is_none_or(|ids| ids.contains(&message.id)))
             .filter_map(|message| message.key.clone())
-            .filter(|key| key.kind == MessageKind::WorktreeStatusFailed);
+            .filter(|key| acknowledgeable(key.kind));
         self.acknowledged.extend(keys);
     }
 

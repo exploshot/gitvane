@@ -13,10 +13,10 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::{
-    BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
-    ImageBlobRead, JobId, MessageInsights, RefKind, RepositoryStatus, RepositoryUnavailableReason,
-    StashEntry, WorkingFileRead, WorkingFileSave, Worktree, WorktreeStateRead,
-    WorktreeUnavailableReason,
+    BranchRef, CommitIdentity, DiffFile, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
+    HistorySearchMode, ImageBlobRead, JobId, MessageInsights, RefKind, RepositoryStatus,
+    RepositoryUnavailableReason, StashEntry, WorkingFileRead, WorkingFileSave, Worktree,
+    WorktreeStateRead, WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::jobs::JobLane;
@@ -54,12 +54,12 @@ use crate::instrumentation::{
 use crate::jobs::{
     BackgroundJobs, JobOutcome, failure_outcome, is_cancelled, is_superseded, settle, track,
 };
-use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::SidebarFocus;
 use crate::model::preview_files;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
+    Before, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
     CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment,
     CommitSelection, CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal,
     ContextAction, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect,
@@ -74,14 +74,14 @@ use crate::model::{
     PurgeAction, RebaseDraft, RefRowView, RefSectionKind, ReleaseModel, RemoteHostState,
     RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
     RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, ReviewTarget, RowView, RunDraft, SectionStates, SelectionChecks,
-    SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, commit_prefix, message_notices, remote_host_label, reorder_block,
-    row_scroll_offset_px, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SectionStates,
+    SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase,
+    SplitDrag, SplitLayout, SplitSide, StackModel, StashPart, StashPreview, SwitcherMenu,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth,
+    WorktreeReadout, WorktreeRowView, commit_prefix, message_notices, remote_host_label,
+    reorder_block, row_scroll_offset_px, short_oid, sidebar_sections, sidebar_stops, stash_label,
+    tracker_index, unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
     worktree_unavailable_line,
 };
 use crate::molecules::{
@@ -100,11 +100,11 @@ use crate::organisms::{
     LineAction, MenuHandler, PreviewDiff, RecoveryHandlers, RecoveryNotice, RefAct, SelectRef,
     SidebarActions, SidebarFrame, SidebarNavigation, SourceAction, SourceEditor, ToggleSidebar,
     ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
-    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree, WorktreeOpen,
-    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
-    compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel, modal_frame,
-    repository_loading_body, repository_recovery, repository_sidebar, repository_toolbar_actions,
-    source_editor, step_hunk, submodule_inspector, working_tree,
+    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
+    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    commit_rows_scope, compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel,
+    modal_frame, repository_loading_body, repository_recovery, repository_sidebar,
+    repository_toolbar_actions, source_editor, step_hunk, submodule_inspector, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -123,6 +123,7 @@ const LEASES_MESSAGE_GROUP: &str = "repository-leases";
 const SUBMODULES_MESSAGE_GROUP: &str = "repository-submodules";
 const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const COMPARE_MESSAGE_GROUP: &str = "repository-compare";
+const WORKING_STATS_GROUP_SUFFIX: &str = ":working-stats";
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod amend_notices;
@@ -247,7 +248,6 @@ pub struct RepositoryView {
     graph_menu_highlight: MenuHighlight,
     graph_hover: Option<GraphHover>,
     graph_hover_epoch: u64,
-    centre_tab: CentreTab,
     subview: RepositorySubview,
     history_menu_open: bool,
     context: ContextMenu,
@@ -283,7 +283,7 @@ pub struct RepositoryView {
     ownership: OwnershipGapsModel,
     noticed: NoticedComposer,
     commit_prefix: Option<String>,
-    working_scroll: ScrollHandle,
+    working_scrolls: [ScrollHandle; SECTION_COUNT],
     working_side: Option<WorkingGroup>,
     pending_file: Option<SharedString>,
     pending_discard: Option<DiscardTarget>,
@@ -452,7 +452,6 @@ impl RepositoryView {
             graph_menu_highlight: MenuHighlight::default(),
             graph_hover: None,
             graph_hover_epoch: 0,
-            centre_tab: CentreTab::default(),
             subview: RepositorySubview::default(),
             history_menu_open: false,
             context: ContextMenu::default(),
@@ -488,7 +487,7 @@ impl RepositoryView {
             ownership: OwnershipGapsModel::default(),
             noticed: NoticedComposer::QUIET,
             commit_prefix: None,
-            working_scroll: ScrollHandle::new(),
+            working_scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             working_side: None,
             pending_file: None,
             pending_discard: None,
@@ -1512,12 +1511,6 @@ impl RepositoryView {
         self.reveal_window(sha, known_snapshot, cx);
     }
 
-    fn set_centre_tab(&mut self, tab: CentreTab, cx: &mut Context<Self>) {
-        self.centre_tab = tab;
-        self.history_menu_open = false;
-        cx.notify();
-    }
-
     fn toggle_history_menu(&mut self, cx: &mut Context<Self>) {
         self.history_menu_open = !self.history_menu_open;
         cx.notify();
@@ -2161,6 +2154,47 @@ impl RepositoryView {
         });
     }
 
+    fn load_working_stats(
+        &mut self,
+        generation: u64,
+        target: WorkingTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let path = match target {
+            WorkingTarget::Current => self.path.clone(),
+            WorkingTarget::Inspected => self.shown_path(),
+        };
+        for diff in [DiffTarget::IndexToHead, DiffTarget::WorkdirToIndex] {
+            let group = working_stats_group(&path);
+            let loading = self.runtime.diff_stats(path.clone(), diff.clone());
+            self.spawn_tracked(copy::JOB_LOADING_STATS, loading, cx, move |view, outcome, cx| {
+                let effect = view.working_model_mut(target).apply_stats(generation, &diff, outcome);
+                if matches!(effect, WorkingEffect::Applied) {
+                    view.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
+                }
+                if let WorkingEffect::Failed(error) = effect {
+                    let key = MessageKey {
+                        group: group.clone(),
+                        kind: MessageKind::WorkingStatsFailed,
+                        code: None,
+                    };
+                    let repository = Some(view.repository_label.clone());
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_keyed_in(
+                            key,
+                            MessageSeverity::Error,
+                            repository,
+                            copy::DETAIL_STATS_FAILED,
+                            Some(error.to_string()),
+                            cx,
+                        )
+                    });
+                }
+                cx.notify();
+            });
+        }
+    }
+
     fn apply_working(
         &mut self,
         generation: u64,
@@ -2187,6 +2221,7 @@ impl RepositoryView {
             WorkingEffect::Applied => {
                 self.messages
                     .update(cx, |messages, cx| messages.dismiss_worktree_status(&path_text, cx));
+                self.load_working_stats(generation, target, cx);
                 if target == WorkingTarget::Current {
                     self.refresh_coupling(cx);
                     self.load_ownership_gaps(cx);
@@ -2629,7 +2664,6 @@ impl RepositoryView {
         self.show_subview(RepositorySubview::History, cx);
         self.clear_selection();
         self.close_inspection();
-        self.set_centre_tab(CentreTab::Changes, cx);
         self.summary_focus_pending = true;
     }
 
@@ -3345,13 +3379,7 @@ impl RepositoryView {
             }))
     }
 
-    fn status_column(
-        &self,
-        list: bool,
-        composer: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn status_column(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_select: WorkingRowAction = {
             let entity = entity.clone();
@@ -3377,6 +3405,16 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| {
                     view.shown_mut().toggle_group(group);
                     cx.notify();
+                });
+            })
+        };
+        let on_hover: WorkingRowHover = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, entered: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    if view.shown_mut().set_hover(index, entered) {
+                        cx.notify();
+                    }
                 });
             })
         };
@@ -3427,7 +3465,7 @@ impl RepositoryView {
             &WorkingTree {
                 model: self.shown(),
                 ownership: self.inspected.is_none().then_some(&self.ownership),
-                scroll: &self.working_scroll,
+                scrolls: &self.working_scrolls,
                 title: self.working_title(),
                 path: self.working_path_line(),
             },
@@ -3437,6 +3475,7 @@ impl RepositoryView {
                 toggle: on_toggle,
                 collapse: on_collapse,
                 context: on_row_context,
+                hover: on_hover,
                 bulk: on_bulk,
             },
         );
@@ -3506,8 +3545,8 @@ impl RepositoryView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .children(list.then_some(tree))
-            .children((composer && composer_available).then_some(docked))
+            .child(tree)
+            .children(composer_available.then_some(docked))
     }
 
     fn centre_bar(
@@ -3516,29 +3555,6 @@ impl RepositoryView {
         search: Stateful<Div>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let tabs = CentreTab::ALL
-            .into_iter()
-            .map(|tab| {
-                let view = CentreTabView {
-                    id: tab.id(),
-                    label: tab.label(),
-                    count: if tab == CentreTab::Changes {
-                        self.shown().change_count()
-                    } else {
-                        None
-                    },
-                    selected: self.centre_tab == tab,
-                };
-                centre_tab(
-                    &view,
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.set_centre_tab(tab, cx)),
-                )
-                .into_any_element()
-            })
-            .collect();
-        if self.centre_tab != CentreTab::Commits {
-            return centre_bar(tabs, Vec::new());
-        }
         let purge = menu_row(
             HISTORY_PURGE_MENU_ID,
             copy::HISTORY_PURGE_ACTION,
@@ -3587,7 +3603,7 @@ impl RepositoryView {
             .chain(compare)
             .chain([search.into_any_element()])
             .collect();
-        centre_bar(tabs, actions)
+        centre_bar(Vec::new(), actions)
     }
 
     fn set_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {
@@ -4808,8 +4824,7 @@ impl RepositoryView {
                 &self.inspector,
                 copy::DETAIL_TITLE,
                 &on_intent,
-                self.status_column(self.centre_tab == CentreTab::Commits, true, window, cx)
-                    .into_any_element(),
+                self.status_column(window, cx).into_any_element(),
             )
         } else {
             let panel = commit_detail(
@@ -4841,13 +4856,8 @@ impl RepositoryView {
                     cx.listener(|this, event: &KeyDownEvent, _, cx| this.files_key(event, cx)),
                 )
         };
-        let body = match self.centre_tab {
-            CentreTab::Commits => history
-                .min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX)),
-            CentreTab::Changes => {
-                self.status_column(true, false, window, cx).min_h_0().overflow_hidden()
-            }
-        };
+        let body =
+            history.min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX));
         let sections = sidebar_sections(data, &self.filter);
         let new_branch_entity = entity.clone();
         let section_entity = entity.clone();
@@ -5253,4 +5263,8 @@ fn switcher_spec(menu: SwitcherMenu) -> SwitcherSpec {
 
 fn term_matches(term: &str, values: &[&str]) -> bool {
     values.iter().any(|value| value.to_lowercase().contains(term))
+}
+
+fn working_stats_group(path: &Path) -> String {
+    format!("{}{WORKING_STATS_GROUP_SUFFIX}", path.display())
 }

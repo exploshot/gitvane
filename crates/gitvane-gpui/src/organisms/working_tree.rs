@@ -17,20 +17,21 @@ use crate::element_ids::{
     working_action_id, working_bulk_id, working_group_id, working_row_id, working_row_selector,
 };
 use crate::model::{
-    OwnershipGapsModel, WorkingGroup, WorkingItem, WorkingRow, WorkingStatus, WorkingTreeModel,
-    unavailable_line,
+    OwnershipGapsModel, SECTION_COUNT, WorkingGroup, WorkingRow, WorkingSection, WorkingStatus,
+    WorkingTreeModel, unavailable_line,
 };
 use crate::molecules::{changed_file_row, empty_state, ownership_panel, panel_header};
 use crate::theme;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
+pub type WorkingRowHover = Rc<dyn Fn(usize, bool, &mut App)>;
 pub type WorkingRowContext = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
 pub type WorkingGroupAction = Rc<dyn Fn(WorkingGroup, &mut App)>;
 
 pub struct WorkingTree<'a> {
     pub model: &'a WorkingTreeModel,
     pub ownership: Option<&'a OwnershipGapsModel>,
-    pub scroll: &'a ScrollHandle,
+    pub scrolls: &'a [ScrollHandle; SECTION_COUNT],
     pub title: SharedString,
     pub path: Option<SharedString>,
 }
@@ -40,6 +41,7 @@ pub struct WorkingActions {
     pub toggle: WorkingRowAction,
     pub collapse: WorkingGroupAction,
     pub context: WorkingRowContext,
+    pub hover: WorkingRowHover,
     pub bulk: WorkingGroupAction,
 }
 
@@ -47,7 +49,7 @@ fn notice(line: &'static str, detail: Option<&'static str>) -> AnyElement {
     empty_state(line, detail, WORKING_EMPTY_SELECTOR).p_3().into_any_element()
 }
 
-const ROW_GROUP: &str = "working-row-group";
+const ROW_HOVER: &str = "working-row-hover";
 const REVEAL_ANIMATION: &str = "working-action-reveal";
 
 fn bulk_button(
@@ -118,7 +120,6 @@ fn header_row(
 fn row_action(
     index: usize,
     group: WorkingGroup,
-    selected: bool,
     enabled: bool,
     toggle: WorkingRowAction,
 ) -> AnyElement {
@@ -127,7 +128,6 @@ fn row_action(
         WorkingGroup::Staged => (IconName::Minus, palette.danger),
         _ => (IconName::Plus, palette.success),
     };
-    let width = theme::WORKING_ROW_ACTION_PX;
     let button = icon_button(
         working_action_id(index),
         glyph,
@@ -135,22 +135,23 @@ fn row_action(
         IconButtonKind::Tinted { enabled, color },
         move |_, _, cx| toggle(index, cx),
     );
-    let shell =
-        div().flex().flex_none().items_center().justify_center().overflow_hidden().child(button);
-    if selected {
-        return shell
-            .w(px(width))
-            .with_animation(
-                (REVEAL_ANIMATION, index),
-                Animation::new(Duration::from_millis(theme::WORKING_ACTION_REVEAL_MS)),
-                move |shell, progress| shell.w(px(width * progress)).opacity(progress),
-            )
-            .into_any_element();
-    }
-    shell
-        .w(px(0.0))
-        .opacity(0.0)
-        .group_hover(ROW_GROUP, move |hover| hover.w(px(width)).opacity(1.0))
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .child(button)
+        .with_animation(
+            (REVEAL_ANIMATION, index),
+            Animation::new(Duration::from_millis(theme::WORKING_ACTION_REVEAL_MS)),
+            |shell, progress| {
+                shell
+                    .w(px(theme::WORKING_ROW_ACTION_PX * progress))
+                    .mr(px(theme::WORKING_ROW_ACTION_GAP_PX * progress))
+                    .opacity(progress)
+            },
+        )
         .into_any_element()
 }
 
@@ -163,9 +164,12 @@ fn file_row(
 ) -> AnyElement {
     let select = Rc::clone(&actions.select);
     let context = Rc::clone(&actions.context);
+    let hover = Rc::clone(&actions.hover);
+    let revealed = model.is_hovered(index) || model.is_selected(index);
     div()
-        .group(ROW_GROUP)
+        .id((ROW_HOVER, index))
         .debug_selector(move || working_row_selector(index))
+        .on_hover(move |entered, _, cx| hover(index, *entered, cx))
         .on_mouse_down(MouseButton::Right, move |event, _, cx| context(index, event.position, cx))
         .flex()
         .size_full()
@@ -179,42 +183,62 @@ fn file_row(
             model.is_selected(index),
             move |_, _, cx| select(index, cx),
         )))
-        .child(row_action(
-            index,
-            row.group,
-            model.is_selected(index),
-            enabled,
-            Rc::clone(&actions.toggle),
-        ))
+        .children(
+            revealed.then(|| row_action(index, row.group, enabled, Rc::clone(&actions.toggle))),
+        )
         .into_any_element()
 }
 
-fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
+fn section(
+    working: &WorkingSection,
+    slot: usize,
+    scroll: &ScrollHandle,
+    props: &WorkingTree,
+    actions: &WorkingActions,
+) -> AnyElement {
+    let WorkingSection { group, count, filtered, collapsed, files } = working;
     let model = props.model;
     let idle = !model.mutating();
-    let items = model.items();
-    let window = scrolled_rows(props.scroll, items.len(), theme::COMMIT_ROW_HEIGHT_PX);
-    let rows = items[window.clone()]
+    let bulk_enabled = idle && *group != WorkingGroup::Untracked && model.bulk_count(*group) > 0;
+    let header = div().flex_none().h(px(theme::COMMIT_ROW_HEIGHT_PX)).child(header_row(
+        *group,
+        *count,
+        *filtered,
+        *collapsed,
+        bulk_enabled,
+        actions,
+    ));
+    let window = scrolled_rows(scroll, files.len(), theme::COMMIT_ROW_HEIGHT_PX);
+    let rows = files[window.clone()]
         .iter()
-        .map(|item| match item {
-            WorkingItem::Header { group, count, filtered, collapsed } => {
-                let bulk_enabled =
-                    idle && *group != WorkingGroup::Untracked && model.bulk_count(*group) > 0;
-                header_row(*group, *count, *filtered, *collapsed, bulk_enabled, actions)
-            }
-            WorkingItem::File { index, row } => file_row(model, *index, row, actions, idle),
-        })
+        .map(|(index, row)| file_row(model, *index, row, actions, idle))
         .collect();
-    virtual_list(
-        WORKING_LIST_ID,
-        props.scroll,
-        items.len(),
-        window,
-        theme::COMMIT_ROW_HEIGHT_PX,
-        rows,
-    )
-    .debug_selector(|| WORKING_LIST_SELECTOR.to_owned())
-    .into_any_element()
+    let list = (!files.is_empty()).then(|| {
+        virtual_list(
+            (WORKING_LIST_ID, slot),
+            scroll,
+            files.len(),
+            window,
+            theme::COMMIT_ROW_HEIGHT_PX,
+            rows,
+        )
+        .debug_selector(|| WORKING_LIST_SELECTOR.to_owned())
+    });
+    let group_element = div().flex().flex_col().min_h_0();
+    let group_element =
+        if list.is_some() { group_element.flex_1() } else { group_element.flex_none() };
+    group_element.child(header).children(list).into_any_element()
+}
+
+fn sections(props: &WorkingTree, actions: &WorkingActions) -> Vec<AnyElement> {
+    props
+        .model
+        .sections()
+        .iter()
+        .zip(props.scrolls)
+        .enumerate()
+        .map(|(slot, (working, scroll))| section(working, slot, scroll, props, actions))
+        .collect()
 }
 
 pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &WorkingActions) -> Div {
@@ -230,7 +254,7 @@ pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &Workin
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(list(props, actions))
+            .children(sections(props, actions))
             .into_any_element(),
     };
     surface(SurfaceVariant::Standard)

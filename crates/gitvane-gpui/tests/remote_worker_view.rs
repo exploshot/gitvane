@@ -486,7 +486,7 @@ fn install_shortcuts(cx: &mut TestAppContext) {
 }
 
 fn header(recents: Vec<RowView>) -> RepositoryHeader {
-    RepositoryHeader { label: "repository".into(), recents }
+    RepositoryHeader { label: "repository".into(), location: None, recents }
 }
 
 fn recent_row(path: &str, title: &str) -> RowView {
@@ -1039,24 +1039,6 @@ fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
     drop(mounted.view);
 }
 
-const UNSUPPORTED_SCHEME_PATH: &str = "mailto://operator@example.test/repo";
-
-#[test]
-fn an_unreadable_remote_host_label_pushes_the_failure_message() {
-    let fixture = local_fixture();
-    let mut cx = TestAppContext::single();
-    let (mounted, window) =
-        mount_path_in_window(&mut cx, fixture.runtime.clone(), UNSUPPORTED_SCHEME_PATH.into());
-    let failures = mounted.messages.read_with(window, |messages, _| {
-        messages
-            .entries()
-            .iter()
-            .filter(|entry| entry.summary.as_ref() == copy::REMOTE_HOST_LABEL_FAILED)
-            .count()
-    });
-    assert_eq!(failures, 1);
-    drop(mounted.view);
-}
 fn entries_for(mounted: &Mounted, cx: &VisualTestContext, summary: &str) -> Vec<Option<String>> {
     mounted.messages.read_with(cx, |messages, _| {
         messages

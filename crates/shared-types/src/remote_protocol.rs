@@ -110,7 +110,7 @@ impl From<RequestId> for String {
 }
 
 fn valid_protocol_text(value: &str) -> bool {
-    !value.is_empty()
+    !value.trim().is_empty()
         && value.chars().count() <= MAX_DETAIL_CHARACTERS
         && !has_forgeable_character(value)
 }
@@ -124,7 +124,8 @@ impl ProtocolText {
             .filter(|character| !has_forgeable_character(&character.to_string()))
             .take(MAX_DETAIL_CHARACTERS)
             .collect();
-        let diagnostic = if bounded.is_empty() { EMPTY_DIAGNOSTIC.to_owned() } else { bounded };
+        let diagnostic =
+            if bounded.trim().is_empty() { EMPTY_DIAGNOSTIC.to_owned() } else { bounded };
         Self::try_from(diagnostic)
     }
 }

@@ -106,7 +106,6 @@ pub const COMMIT_UNREACHABLE: &str = "The commit is not reachable from any ref";
 pub const JOB_REVEALING_COMMIT: &str = "Locating commit in history";
 pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 
-pub const REMOTE_REPOSITORY_UNAVAILABLE: &str = "Remote repository";
 pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory name";
 
 pub fn compare_subject(old: &str, new: &str) -> String {

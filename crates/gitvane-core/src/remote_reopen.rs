@@ -23,7 +23,7 @@ use workspace_runtime::jobs::JobLane;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentLocation, RemoteRecentTarget, RemoteSessions,
-    derived_label, remote_recent_target,
+    remote_recent_target,
 };
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
@@ -523,10 +523,7 @@ pub struct RemoteRepositoryDisplay {
 impl RemoteRepositoryDisplay {
     fn of(location: &RemoteRecentLocation, binding: &RemoteRepositoryBinding) -> Result<Self> {
         let path = binding.repository_path();
-        let name = match binding.label().as_str() {
-            "" => derived_label(path)?,
-            label => label.to_owned(),
-        };
+        let name = binding.label().as_str().to_owned();
         let host = match location.port {
             Some(port) => format!("{}{LOCATION_SEPARATOR}{port}", location.host),
             None => location.host.clone(),

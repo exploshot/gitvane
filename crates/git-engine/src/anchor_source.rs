@@ -24,8 +24,6 @@ const MANIFEST_BLOB_TOO_LARGE: &str = "manifest blob exceeds the read size cap";
 const TREE_ENTRY_NOT_BLOB: &str = "anchor source tree entry is not a blob";
 const PATH_NOT_REPOSITORY_RELATIVE: &str =
     "anchor source path is not a repository-relative path without traversal";
-const MANIFEST_MATCHES_BUDGET_EXCEEDED: &str =
-    "revision tree listing exceeded the maximum manifest matches";
 const MANIFEST_PATH_NOT_UTF8: &str = "revision tree entry name is not valid UTF-8";
 
 const PATH_SEPARATOR: u8 = b'/';
@@ -156,6 +154,7 @@ pub enum RevisionTreeListingTruncation {
     Complete,
     EntriesWalkedBudgetExceeded,
     DepthBudgetPruned,
+    MatchesBudgetExceeded,
 }
 
 impl RevisionBlobReader<'_> {
@@ -411,6 +410,7 @@ impl RevisionBlobReader<'_> {
         let mut matched_paths = Vec::new();
         let mut visited: usize = 0;
         let mut entries_budget_exceeded = false;
+        let mut matches_budget_exceeded = false;
         let mut depth_budget_pruned = false;
         let mut failure: Option<Error> = None;
         let walked = self.tree.walk(TreeWalkMode::PreOrder, |root, entry| {
@@ -460,13 +460,11 @@ impl RevisionBlobReader<'_> {
                 failure = Some(error);
                 return TreeWalkResult::Abort;
             }
-            matched_paths.push(path);
-            if matched_paths.len() > MAX_MANIFEST_MATCHES {
-                failure = Some(Error::Validation {
-                    reason: MANIFEST_MATCHES_BUDGET_EXCEEDED.to_string(),
-                });
+            if matched_paths.len() >= MAX_MANIFEST_MATCHES {
+                matches_budget_exceeded = true;
                 return TreeWalkResult::Abort;
             }
+            matched_paths.push(path);
             TreeWalkResult::Ok
         });
         if let Some(error) = failure {
@@ -474,11 +472,13 @@ impl RevisionBlobReader<'_> {
         }
         match walked {
             Ok(()) => {}
-            Err(_) if entries_budget_exceeded => {}
+            Err(_) if entries_budget_exceeded || matches_budget_exceeded => {}
             Err(err) => return Err(git_err("anchor_source_manifest_tree_walk", err)),
         }
         matched_paths.sort();
-        let truncation = if entries_budget_exceeded {
+        let truncation = if matches_budget_exceeded {
+            RevisionTreeListingTruncation::MatchesBudgetExceeded
+        } else if entries_budget_exceeded {
             RevisionTreeListingTruncation::EntriesWalkedBudgetExceeded
         } else if depth_budget_pruned {
             RevisionTreeListingTruncation::DepthBudgetPruned

@@ -55,15 +55,24 @@ type Pending<'g> = (&'g str, &'g LockNode, DependencyIdentity, u32);
 type Documents = BTreeMap<String, Vec<u8>>;
 
 pub fn inventory(
-    mut documents: Documents,
+    documents: Documents,
     ecosystems: &[Ecosystem],
     revision_oid: &str,
 ) -> Result<DependencyInventory> {
+    inventory_with_omission(documents, ecosystems, revision_oid).map(|(inventory, _)| inventory)
+}
+
+pub fn inventory_with_omission(
+    mut documents: Documents,
+    ecosystems: &[Ecosystem],
+    revision_oid: &str,
+) -> Result<(DependencyInventory, bool)> {
     let mut truncated = truncate(&mut documents);
     let mut graphs = LockGraphs::default();
     let rows =
         collect(&documents, ecosystems, &mut StandardCargoDocumentParser, Some(&mut graphs))?;
     truncated |= graphs.truncated;
+    let mut edges_dropped = false;
     let mut nodes = Vec::new();
     let mut groups: BTreeMap<&str, Vec<&DependencyInsight>> = BTreeMap::new();
     for row in &rows {
@@ -80,14 +89,15 @@ pub fn inventory(
     for (path, group) in groups {
         let graph = graphs.graphs.get(path).ok_or_else(|| invalid(MISSING_LOCKFILE))?;
         let limit = MAX_DEPENDENCY_INSIGHTS.saturating_sub(nodes.len());
-        nodes.extend(walk(graph, path, &group, limit, &mut truncated));
+        nodes.extend(walk(graph, path, &group, limit, &mut truncated, &mut edges_dropped));
     }
-    Ok(DependencyInventory {
+    let inventory = DependencyInventory {
         revision_oid: revision_oid.to_owned(),
         ecosystems: ecosystems.to_vec(),
         nodes,
-        truncated,
-    })
+        truncated: truncated || edges_dropped,
+    };
+    Ok((inventory, truncated))
 }
 
 pub fn insights(inventory: &DependencyInventory) -> Result<Vec<DependencyInsight>> {
@@ -211,6 +221,7 @@ fn walk<'g>(
     group: &[&DependencyInsight],
     limit: usize,
     truncated: &mut bool,
+    edges_dropped: &mut bool,
 ) -> Vec<DependencyNode> {
     let mut packages: BTreeMap<(&str, &str), Vec<(&str, &'g LockNode)>> = BTreeMap::new();
     for (id, node) in graph {
@@ -256,7 +267,7 @@ fn walk<'g>(
                         continue;
                     }
                     if known.parents.len() >= MAX_NODE_PARENTS {
-                        *truncated = true;
+                        *edges_dropped = true;
                     } else {
                         known.parents.push((id, identity.clone()));
                     }

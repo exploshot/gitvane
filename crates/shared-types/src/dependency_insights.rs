@@ -628,6 +628,28 @@ pub struct DependencyOrigin {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyUnavailable {
+    Repository,
+    Revision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(tag = "status", content = "data", rename_all = "camelCase")]
+pub enum DependencyInventoryOutcome {
+    Ready(DependencyInventory),
+    Unavailable { reason: DependencyUnavailable },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(tag = "status", content = "data", rename_all = "camelCase")]
+pub enum DependencyOriginOutcome {
+    Found(DependencyOrigin),
+    Absent,
+    Unavailable { reason: DependencyUnavailable },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, Type)]
 #[serde(transparent)]
 pub struct DependencyRevision(String);

@@ -26,11 +26,16 @@ struct Held {
     subscription: u32,
 }
 
+struct State {
+    held: BTreeMap<String, Held>,
+    failed: BTreeMap<String, (u64, DashboardFailure)>,
+}
+
 struct Inner {
     service: DashboardService,
     watcher: Arc<RepositoryWatchService>,
     wanted: watch::Sender<Wanted>,
-    held: Mutex<BTreeMap<String, Held>>,
+    state: Mutex<State>,
     next_owner: AtomicU64,
 }
 
@@ -56,7 +61,7 @@ impl DashboardWatches {
             service,
             watcher,
             wanted,
-            held: Mutex::new(BTreeMap::new()),
+            state: Mutex::new(State { held: BTreeMap::new(), failed: BTreeMap::new() }),
             next_owner: AtomicU64::new(0),
         });
         Self { handle, inner }
@@ -113,30 +118,41 @@ impl Inner {
     }
 
     async fn reconcile(&self) {
-        let mut held = self.held.lock().await;
-        let desired = self.desired(&held);
-        let mut failure = None;
+        let mut state = self.state.lock().await;
+        let desired = self.desired(&state.held);
+        let generation = self.service.with_snapshot(|snapshot| snapshot.generation);
+        let mut released_failure = None;
         let released: Vec<String> =
-            held.keys().filter(|path| !desired.contains(*path)).cloned().collect();
+            state.held.keys().filter(|path| !desired.contains(*path)).cloned().collect();
         for path in released {
-            if let Some(watch) = held.remove(&path)
+            if let Some(watch) = state.held.remove(&path)
                 && let Err(error) = self.release(watch).await
             {
-                failure = Some(DashboardFailure::from(&error));
+                released_failure = Some(watch_failure(&path, &error));
             }
         }
+        state.failed.retain(|path, _| desired.contains(path));
         for path in desired {
-            if held.contains_key(&path) {
+            let retried = state.failed.get(&path).is_some_and(|(failed, _)| *failed == generation);
+            if state.held.contains_key(&path) || retried {
                 continue;
             }
             match self.acquire(path.clone()).await {
                 Ok(watch) => {
-                    held.insert(path, watch);
+                    state.failed.remove(&path);
+                    state.held.insert(path, watch);
                 }
-                Err(error) => failure = Some(DashboardFailure::from(&error)),
+                Err(error) => {
+                    let failure = watch_failure(&path, &error);
+                    state.failed.insert(path, (generation, failure));
+                }
             }
         }
-        self.service.set_watch_failure(failure);
+        if self.wanted.borrow().shown {
+            let failure = released_failure
+                .or_else(|| state.failed.values().next().map(|(_, failure)| failure.clone()));
+            self.service.set_watch_failure(failure);
+        }
     }
 
     async fn acquire(&self, path: String) -> Result<Held, Error> {
@@ -157,4 +173,9 @@ impl Inner {
         })
         .await
     }
+}
+
+fn watch_failure(path: &str, error: &Error) -> DashboardFailure {
+    let failure = DashboardFailure::from(error);
+    DashboardFailure { code: failure.code, detail: format!("{path}: {}", failure.detail) }
 }

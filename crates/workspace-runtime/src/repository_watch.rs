@@ -276,7 +276,7 @@ fn build_recovery_coverage(
     Ok(WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery })
 }
 
-const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
+pub const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const EXCLUSIVE_WATCH_GENERATION: u32 = 0;
 
 impl RepositoryWatchService {

@@ -32,7 +32,7 @@ pub trait DashboardSource: Send + Sync + 'static {
     fn restoration(&self) -> GrantRestoration {
         GrantRestoration::default()
     }
-    fn invalidate_reads(&self) {}
+    fn invalidate_reads(&self);
     fn probe(&self, path: String) -> DashboardFuture<'_, bool>;
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus>;
     fn branches(&self, path: String) -> DashboardFuture<'_, Vec<BranchRef>>;
@@ -532,7 +532,6 @@ pub struct DashboardSnapshot {
     pub recent_failure: Option<DashboardFailure>,
     pub row_failures: BTreeMap<String, RowFailure>,
     pub watch_failure: Option<DashboardFailure>,
-    row_stamps: BTreeMap<String, u64>,
 }
 
 impl DashboardSnapshot {
@@ -711,6 +710,8 @@ struct ServiceInner {
     snapshot: watch::Sender<DashboardSnapshot>,
     control: Mutex<Control>,
     next_stamp: AtomicU64,
+    stamps: watch::Sender<BTreeMap<String, u64>>,
+    grants: watch::Sender<GrantIndex>,
 }
 
 impl ServiceInner {
@@ -742,10 +743,16 @@ impl ServiceInner {
 
     fn apply_row(&self, generation: u64, stamp: u64, path: &str, state: RowState) -> bool {
         self.publish(generation, |snapshot| {
-            if snapshot.row_stamps.get(path).is_some_and(|applied| *applied > stamp) {
+            let fresh = self.stamps.send_if_modified(|stamps| {
+                if stamps.get(path).is_some_and(|applied| *applied > stamp) {
+                    return false;
+                }
+                stamps.insert(path.to_owned(), stamp);
+                true
+            });
+            if !fresh {
                 return;
             }
-            snapshot.row_stamps.insert(path.to_owned(), stamp);
             if let Some(row) = snapshot.rows.iter_mut().find(|row| row.entry.path == path) {
                 row.state = state;
             }
@@ -781,7 +788,9 @@ impl ServiceInner {
             .collect();
         if !self.publish(generation, |snapshot| {
             snapshot.row_failures.retain(|path, _| recent.iter().any(|entry| &entry.path == path));
-            snapshot.row_stamps.retain(|path, _| recent.iter().any(|entry| &entry.path == path));
+            self.stamps.send_modify(|stamps| {
+                stamps.retain(|path, _| recent.iter().any(|entry| &entry.path == path));
+            });
             snapshot.rows = rows;
             snapshot.recent_failure = None;
         }) {
@@ -802,6 +811,7 @@ impl ServiceInner {
         let restoration = &restoration;
         let grants =
             GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
+        self.grants.send_replace(grants.clone());
         let grants = &grants;
         let mut evaluated = stream::iter(local)
             .map(move |(entry, report)| async move {
@@ -853,6 +863,12 @@ impl DashboardService {
                 snapshot,
                 control: Mutex::new(Control::default()),
                 next_stamp: AtomicU64::new(0),
+                stamps: watch::channel(BTreeMap::new()).0,
+                grants: watch::channel(GrantIndex::Listed {
+                    active: HashSet::new(),
+                    unreadable: false,
+                })
+                .0,
             }),
         }
     }
@@ -908,11 +924,10 @@ impl DashboardService {
             };
             (snapshot.generation, row.entry.clone(), row.state.report().cloned())
         };
-        let stamp = self.inner.stamp();
         source.invalidate_reads();
+        let stamp = self.inner.stamp();
         let restoration = source.restoration();
-        let grants =
-            GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
+        let grants = self.inner.grants.borrow().clone();
         let state = evaluate_local(source, retry, &entry, &grants, &restoration, previous).await;
         self.inner.apply_row(generation, stamp, path, state)
     }

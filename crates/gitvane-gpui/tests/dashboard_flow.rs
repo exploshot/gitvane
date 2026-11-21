@@ -182,6 +182,8 @@ impl DashboardSource for FakeSource {
         Box::pin(async move { Ok(RepositoryGrantList { grants, unreadable_count: 0 }) })
     }
 
+    fn invalidate_reads(&self) {}
+
     fn probe(&self, path: String) -> DashboardFuture<'_, bool> {
         let present = self.present.contains(&path);
         Box::pin(async move { Ok(present) })

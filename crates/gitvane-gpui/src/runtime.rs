@@ -120,7 +120,9 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
-use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
+use workspace_runtime::repository_watch::{
+    RepositoryWatchEvent, RepositoryWatchService, WATCH_OWNER_MISSING,
+};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
@@ -151,7 +153,6 @@ const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
-const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";

@@ -238,16 +238,11 @@ impl DashboardView {
             }
             self.reported_failure = model.recent_failure.clone();
         }
-        let watch_failure = self
-            .snapshot
-            .watch_failure
-            .as_ref()
-            .map(|failure| format!("{}: {}", failure.code, failure.detail));
-        if watch_failure != self.reported_watch_failure {
-            if let Some(failure) = &watch_failure {
+        if model.watch_failure != self.reported_watch_failure {
+            if let Some(failure) = &model.watch_failure {
                 self.report(copy::WATCH_FAILED, Some(failure.clone()), cx);
             }
-            self.reported_watch_failure = watch_failure;
+            self.reported_watch_failure = model.watch_failure.clone();
         }
         self.report_restore_failures(cx);
         self.model = model;

@@ -1001,7 +1001,8 @@ impl RepositoryView {
             }
             PageEffect::Retry { before: false } => self.load_page(cx),
             PageEffect::Retry { before: true } => self.load_before(cx),
-            PageEffect::Stale | PageEffect::Abandoned => {}
+            PageEffect::Abandoned => self.finish_first_page(cx),
+            PageEffect::Stale => {}
         }
         self.refresh_insights(cx);
         self.sync_history_job(cx);
@@ -1265,7 +1266,13 @@ impl RepositoryView {
             });
         } else {
             self.reload(cx);
+            self.refresh_working(cx);
         }
+    }
+
+    pub fn reopened(&mut self, cx: &mut Context<Self>) {
+        self.reload(cx);
+        self.refresh_working(cx);
     }
 
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {

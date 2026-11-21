@@ -1,0 +1,190 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use dependency_insights::inventory::{diff_inventories, inventory};
+use dependency_insights::revision;
+use shared_types::{
+    DependencyInventory, DependencyNode, DependencyRelation, Ecosystem, PackageSource,
+};
+
+const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
+const OID: &str = "0000000000000000000000000000000000000000";
+
+fn cargo_documents(manifest_deps: &str, lock: &str) -> BTreeMap<String, Vec<u8>> {
+    BTreeMap::from([
+        (
+            "Cargo.toml".to_owned(),
+            format!("[package]\nname='app'\nversion='1.0.0'\n[dependencies]\n{manifest_deps}\n")
+                .into_bytes(),
+        ),
+        ("Cargo.lock".to_owned(), lock.as_bytes().to_vec()),
+    ])
+}
+
+fn transitive(nodes: &[DependencyNode]) -> Vec<&DependencyNode> {
+    nodes
+        .iter()
+        .filter(|node| matches!(node.relation, DependencyRelation::Transitive { .. }))
+        .collect()
+}
+
+fn cargo_inventory(documents: BTreeMap<String, Vec<u8>>) -> DependencyInventory {
+    inventory(documents, &[Ecosystem::CratesIo], OID).expect("lockfile edges must resolve")
+}
+
+fn registry_package(name: &str, version: &str, dependencies: &[&str]) -> String {
+    let dependencies = dependencies
+        .iter()
+        .map(|dependency| format!("'{dependency}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "[[package]]\nname = '{name}'\nversion = '{version}'\nsource = '{REGISTRY}'\ndependencies = [{dependencies}]\n"
+    )
+}
+
+#[test]
+fn v1_lockfile_matches_git_edge_without_the_precise_revision() {
+    let lock = format!(
+        "[root]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['serde 1.0.0 ({REGISTRY})']\n\n\
+         [[package]]\nname = 'serde'\nversion = '1.0.0'\nsource = '{REGISTRY}'\n\
+         dependencies = ['gitdep 0.1.0 (git+https://example.test/o/gitdep?branch=x)']\n\n\
+         [[package]]\nname = 'gitdep'\nversion = '0.1.0'\n\
+         source = 'git+https://example.test/o/gitdep?branch=x#0123456789abcdef0123456789abcdef01234567'\n\n\
+         [metadata]\n'checksum serde 1.0.0 ({REGISTRY})' = 'abc'\n"
+    );
+    let result = cargo_inventory(cargo_documents("serde='1'", &lock));
+    let deep = transitive(&result.nodes);
+    let expected_transitive = 1;
+    assert_eq!(result.nodes.len(), expected_transitive + 1);
+    assert_eq!(deep.len(), expected_transitive);
+    assert_eq!(deep[0].identity.name, "gitdep");
+    assert_eq!(deep[0].identity.source, PackageSource::Git);
+    assert_eq!(deep[0].resolved_version, "0.1.0");
+}
+
+#[test]
+fn v3_lockfile_keeps_same_name_and_version_from_registry_and_git_apart() {
+    let lock = format!(
+        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}\
+         [[package]]\nname = 'dup'\nversion = '1.0.0'\n\
+         source = 'git+https://example.test/o/dup#fedcba9876543210fedcba9876543210fedcba98'\n\n{}",
+        registry_package(
+            "a",
+            "1.0.0",
+            &[&format!("dup 1.0.0 ({REGISTRY})"), "dup 1.0.0 (git+https://example.test/o/dup)",]
+        ),
+        registry_package("dup", "1.0.0", &[]),
+    );
+    let result = cargo_inventory(cargo_documents("a='1'", &lock));
+    let deep = transitive(&result.nodes);
+    let sources: BTreeSet<PackageSource> = deep.iter().map(|node| node.identity.source).collect();
+    assert!(!deep.is_empty());
+    assert_eq!(deep.len(), 2);
+    assert_eq!(sources, BTreeSet::from([PackageSource::Registry, PackageSource::Git]));
+    assert!(deep.iter().all(|node| node.identity.name == "dup"));
+}
+
+#[test]
+fn versionless_and_name_version_edges_resolve_to_the_only_match() {
+    let lock = format!(
+        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}{}{}{}",
+        registry_package("a", "1.0.0", &["b", "c 2.0.0"]),
+        registry_package("b", "1.0.0", &[]),
+        registry_package("c", "1.0.0", &[]),
+        registry_package("c", "2.0.0", &[]),
+    );
+    let result = cargo_inventory(cargo_documents("a='1'", &lock));
+    let deep = transitive(&result.nodes);
+    let found: BTreeSet<(&str, &str)> = deep
+        .iter()
+        .map(|node| (node.identity.name.as_str(), node.resolved_version.as_str()))
+        .collect();
+    assert!(!deep.is_empty());
+    assert_eq!(deep.len(), 2);
+    assert_eq!(found, BTreeSet::from([("b", "1.0.0"), ("c", "2.0.0")]));
+}
+
+#[test]
+fn unresolvable_edge_is_a_typed_failure() {
+    let lock = format!(
+        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a']\n\n{}",
+        registry_package("a", "1.0.0", &["missing"]),
+    );
+    let documents = cargo_documents("a='1'", &lock);
+    assert!(inventory(documents, &[Ecosystem::CratesIo], OID).is_err());
+}
+
+#[test]
+fn npm_v3_lockfile_walks_hoisted_edges() {
+    let documents = BTreeMap::from([
+        ("package.json".to_owned(), br#"{"dependencies":{"left":"1.0.0"}}"#.to_vec()),
+        (
+            "package-lock.json".to_owned(),
+            br#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"left":"1.0.0"}},"node_modules/left":{"version":"1.0.0","resolved":"https://registry.npmjs.org/left/-/left-1.0.0.tgz","dependencies":{"right":"2.0.0"}},"node_modules/right":{"version":"2.0.0","resolved":"https://registry.npmjs.org/right/-/right-2.0.0.tgz"}}}"#
+                .to_vec(),
+        ),
+        (".npmrc".to_owned(), b"save-exact=true\n".to_vec()),
+    ]);
+    let result = inventory(documents, &[Ecosystem::Npm], OID).expect("npm lockfile resolves");
+    let deep = transitive(&result.nodes);
+    assert_eq!(result.nodes.len(), 2);
+    assert_eq!(deep.len(), 1);
+    assert_eq!(deep[0].identity.name, "right");
+    assert_eq!(deep[0].resolved_version, "2.0.0");
+}
+
+fn two_version_documents(low: &str, high: &str) -> BTreeMap<String, Vec<u8>> {
+    let lock = format!(
+        "version = 3\n[[package]]\nname = 'app'\nversion = '1.0.0'\ndependencies = ['a', 'b']\n\n{}{}{}{}",
+        registry_package("a", "1.0.0", &[&format!("x {low}")]),
+        registry_package("b", "1.0.0", &[&format!("x {high}")]),
+        registry_package("x", low, &[]),
+        registry_package("x", high, &[]),
+    );
+    cargo_documents("a='1'\nb='1'", &lock)
+}
+
+fn diffed(
+    base: BTreeMap<String, Vec<u8>>,
+    head: BTreeMap<String, Vec<u8>>,
+) -> shared_errors::Result<(
+    DependencyInventory,
+    DependencyInventory,
+    shared_types::DependencyInventoryDiff,
+)> {
+    let base_rows = revision::analyze(&base, &[Ecosystem::CratesIo])?;
+    let head_rows = revision::analyze(&head, &[Ecosystem::CratesIo])?;
+    let base_inventory = cargo_inventory(base);
+    let head_inventory = cargo_inventory(head);
+    let diff = diff_inventories(&base_inventory, &head_inventory, &base_rows, &head_rows)?;
+    Ok((base_inventory, head_inventory, diff))
+}
+
+#[test]
+fn diff_pairs_each_version_of_a_crate_locked_twice() {
+    let (base, head, diff) =
+        diffed(two_version_documents("0.8.5", "0.9.9"), two_version_documents("0.8.6", "0.10.0"))
+            .expect("diff");
+    let base_x = base.nodes.iter().filter(|node| node.identity.name == "x").count();
+    let head_x = head.nodes.iter().filter(|node| node.identity.name == "x").count();
+    assert_eq!(base_x, 2);
+    assert_eq!(head_x, 2);
+    let pairs: Vec<(&str, &str)> =
+        diff.changed.iter().map(|change| (change.from.as_str(), change.to.as_str())).collect();
+    assert!(!pairs.is_empty());
+    assert_eq!(pairs, vec![("0.8.5", "0.8.6"), ("0.9.9", "0.10.0")]);
+}
+
+#[test]
+fn diff_rejects_a_version_that_is_not_semver() {
+    let (base, mut head, _) =
+        diffed(two_version_documents("0.8.5", "0.9.9"), two_version_documents("0.8.6", "0.10.0"))
+            .expect("diff");
+    let mut renamed = 0;
+    for node in head.nodes.iter_mut().filter(|node| node.identity.name == "x") {
+        node.resolved_version = "not-semver".to_owned();
+        renamed += 1;
+    }
+    assert_eq!(renamed, 2);
+    assert!(diff_inventories(&base, &head, &[], &[]).is_err());
+}

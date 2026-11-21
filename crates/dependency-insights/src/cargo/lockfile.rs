@@ -20,6 +20,7 @@ const MIN_CARGO_LOCK_VERSION: i64 = 1;
 const MAX_CARGO_LOCK_VERSION: i64 = 4;
 const CRATES_IO_GIT_INDEX: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const CRATES_IO_SPARSE_INDEX: &str = "sparse+https://index.crates.io/";
+const PRECISE_SEPARATOR: char = '#';
 const INVALID_LOCKFILE: &str = "invalid Cargo lockfile structure";
 const UNSUPPORTED_LOCK_VERSION: &str = "unsupported Cargo lockfile version";
 const INVALID_LOCK_PACKAGE: &str = "invalid or duplicate Cargo lockfile package";
@@ -171,11 +172,21 @@ fn edge_keys(
     unique_version: bool,
 ) -> impl Iterator<Item = String> {
     let versioned = format!("{name} {}", package.version);
-    let sourced = package.source.as_ref().map(|source| format!("{versioned} ({source})"));
+    let sourced = package
+        .source
+        .as_deref()
+        .map(|source| format!("{versioned} ({})", without_precise(source)));
     sole.then(|| name.to_owned())
         .into_iter()
         .chain(unique_version.then_some(versioned))
         .chain(sourced)
+}
+
+fn without_precise(source: &str) -> &str {
+    match source.rsplit_once(PRECISE_SEPARATOR) {
+        Some((url, _)) => url,
+        None => source,
+    }
 }
 
 fn classify_source(source: Option<&str>) -> PackageSource {

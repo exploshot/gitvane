@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -190,8 +190,9 @@ impl<'a> ParsedLockfile<'a> {
         registry: &RegistryContext,
     ) -> Result<LockGraph> {
         let document = self.document;
-        let keys: BTreeSet<&str> = entries.iter().map(|(key, _)| key.as_str()).collect();
-        if keys.iter().any(|key| key.len() > MAX_DEPENDENCY_PATH_BYTES) {
+        let keys: BTreeMap<&str, Arc<str>> =
+            entries.iter().map(|(key, _)| (key.as_str(), Arc::from(key.as_str()))).collect();
+        if keys.keys().any(|key| key.len() > MAX_DEPENDENCY_PATH_BYTES) {
             return Err(document.error(LOCK_LIMIT));
         }
         let mut probed = 0usize;
@@ -217,21 +218,15 @@ impl<'a> ParsedLockfile<'a> {
                             if probed > MAX_LOCATE_BYTES {
                                 return Err(document.error(LOCK_LIMIT));
                             }
-                            Ok(keys.contains(candidate.as_str()).then_some(candidate))
+                            Ok(keys.get(candidate.as_str()).cloned())
                         })?;
                         dependencies.extend(found);
                     }
                 }
             }
-            graph.insert(
-                key.as_str().into(),
-                LockNode {
-                    name: name.to_owned(),
-                    version,
-                    source,
-                    dependencies: dependencies.into_iter().map(Arc::from).collect(),
-                },
-            );
+            let id =
+                keys.get(key.as_str()).cloned().ok_or_else(|| document.error(INVALID_ENTRY))?;
+            graph.insert(id, LockNode { name: name.to_owned(), version, source, dependencies });
         }
         Ok(graph)
     }

@@ -64,6 +64,7 @@ pub enum MessageKind {
     IdentityNotice,
     WorktreeStatusFailed,
     WorkingStatsFailed,
+    RemoteRecentMalformed,
     PullRequestPollFailed,
     PullRequestLoadFailed,
     PullRequestNotice,
@@ -92,6 +93,7 @@ impl MessageKind {
             | Self::IdentityNotice
             | Self::WorktreeStatusFailed
             | Self::WorkingStatsFailed
+            | Self::RemoteRecentMalformed
             | Self::PullRequestPollFailed
             | Self::PullRequestLoadFailed
             | Self::PullRequestNotice
@@ -151,7 +153,12 @@ fn lines_detail(lines: &[String]) -> Option<String> {
 }
 
 fn acknowledgeable(kind: MessageKind) -> bool {
-    matches!(kind, MessageKind::WorktreeStatusFailed | MessageKind::WorkingStatsFailed)
+    matches!(
+        kind,
+        MessageKind::WorktreeStatusFailed
+            | MessageKind::WorkingStatsFailed
+            | MessageKind::RemoteRecentMalformed
+    )
 }
 
 fn is_worktree_status(key: &MessageKey, path: &str) -> bool {

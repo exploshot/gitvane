@@ -604,8 +604,16 @@ impl DashboardSession {
     async fn record_front(&self, entry: RecentRepositoryEntry) -> Result<()> {
         let now = unix_millis::now()
             .map_err(|_| Error::Validation { reason: UNIX_CLOCK_UNAVAILABLE.to_owned() })?;
-        let mut entries = recent_repositories::list(&self.store, self.profile).await?;
-        entries.retain(|existing| existing.path != entry.path);
+        let listed = recent_repositories::list(&self.store, self.profile).await?;
+        let identity = recent_repositories::remote_endpoint_identity(&entry.path)?;
+        let mut entries = Vec::new();
+        for existing in listed {
+            let same_endpoint = identity.is_some()
+                && recent_repositories::remote_endpoint_identity(&existing.path)? == identity;
+            if existing.path != entry.path && !same_endpoint {
+                entries.push(existing);
+            }
+        }
         let opened_at = entries.iter().try_fold(now, |latest, existing| {
             existing
                 .opened_at

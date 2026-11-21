@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use shared_errors::{Error, Result};
-use shared_types::endpoint::percent_decode_component;
+use shared_types::endpoint::{is_remote_endpoint, percent_decode_component};
 use shared_types::recent_repositories::{
     RecentRemoteRepository, RecentRepositoryAvailability, RecentRepositoryEntry,
     RecentRepositoryProfile,
@@ -175,6 +175,18 @@ fn remote_label(query: Option<&str>, path: &str) -> Result<String> {
     derived_label(path)
 }
 
+fn resolved_port(
+    authority_port: Option<u16>,
+    query: Option<&str>,
+    input: &str,
+) -> Result<Option<u16>> {
+    match (authority_port, query) {
+        (Some(port), _) => Ok(Some(port)),
+        (None, Some(query)) => recorded_port(query, input),
+        (None, None) => Ok(None),
+    }
+}
+
 fn remote_descriptor(
     query: Option<&str>,
     host: String,
@@ -182,11 +194,7 @@ fn remote_descriptor(
     remote_path: String,
     input: &str,
 ) -> Result<RecentRemoteRepository> {
-    let port = match (authority_port, query) {
-        (Some(port), _) => Some(port),
-        (None, Some(query)) => recorded_port(query, input)?,
-        (None, None) => None,
-    };
+    let port = resolved_port(authority_port, query, input)?;
     let label = remote_label(query, &remote_path)?;
     Ok(RecentRemoteRepository { host, port, remote_path, label })
 }
@@ -212,6 +220,26 @@ impl ReconnectableRemoteRecent {
 pub enum RemoteRecentTarget {
     Reconnectable(ReconnectableRemoteRecent),
     Session,
+}
+
+pub fn remote_endpoint_identity(path: &str) -> Result<Option<(String, Option<u16>, String)>> {
+    if !is_remote_endpoint(path) {
+        return Ok(None);
+    }
+    let (location, query) = match path.split_once(QUERY_SEPARATOR) {
+        Some((location, query)) => (location, Some(query)),
+        None => (path, None),
+    };
+    let identity = parse_repository_endpoint(location).and_then(|endpoint| match endpoint {
+        RepositoryEndpoint::Remote { host, port, path: remote_path } => {
+            Ok(Some((host, resolved_port(port, query, path)?, remote_path)))
+        }
+        RepositoryEndpoint::Local { .. } => Ok(None),
+    });
+    match identity {
+        Err(Error::RepositoryUriInvalid { .. }) => Ok(None),
+        other => other,
+    }
 }
 
 pub fn remote_recent_target(path: &str) -> Result<RemoteRecentTarget> {

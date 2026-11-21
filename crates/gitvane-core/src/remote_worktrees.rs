@@ -53,7 +53,7 @@ pub async fn remote_worktree_listing(
             .collect(),
     };
     let states =
-        ReadResult::into_get_worktree_states(session.load(path.to_path_buf(), probe).await?)?;
+        ReadResult::into_get_worktree_states(session.read(path.to_path_buf(), probe).await?)?;
     let mut first_failure = None;
     for read in states {
         match (read.state, read.error) {

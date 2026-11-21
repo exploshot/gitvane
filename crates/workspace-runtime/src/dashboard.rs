@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::operational_repository::RepositoryGrantList;
+use crate::reads::InProgressOperations;
 
 pub const DASHBOARD_REFRESH_CONCURRENCY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 pub const DASHBOARD_RETRY_ATTEMPTS: u32 = 3;
@@ -36,6 +37,7 @@ pub trait DashboardSource: Send + Sync + 'static {
     fn probe(&self, path: String) -> DashboardFuture<'_, bool>;
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus>;
     fn branches(&self, path: String) -> DashboardFuture<'_, Vec<BranchRef>>;
+    fn operations(&self, path: String) -> DashboardFuture<'_, InProgressOperations>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +240,7 @@ pub struct RepositorySummary {
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub tracking: Tracking,
+    pub operations: Option<InProgressOperations>,
 }
 
 fn is_conflicted(entry: &StatusEntry) -> bool {
@@ -258,7 +261,11 @@ fn is_changed(entry: &StatusEntry) -> bool {
         || matches!(entry.worktree_status, WorkingTreeStatus::Untracked)
 }
 
-pub fn summarize(status: &RepositoryStatus, branches: Option<&[BranchRef]>) -> RepositorySummary {
+pub fn summarize(
+    status: &RepositoryStatus,
+    branches: Option<&[BranchRef]>,
+    operations: Option<InProgressOperations>,
+) -> RepositorySummary {
     let conflicts: HashSet<&str> = status
         .entries
         .iter()
@@ -297,6 +304,7 @@ pub fn summarize(status: &RepositoryStatus, branches: Option<&[BranchRef]>) -> R
         ahead: upstream.map(|branch| branch.ahead),
         behind: upstream.map(|branch| branch.behind),
         tracking,
+        operations,
     }
 }
 
@@ -311,16 +319,26 @@ pub struct RepositoryReport {
     pub status: RepositoryStatus,
     pub branches: BranchState,
     pub summary: RepositorySummary,
+    pub operations_failure: Option<DashboardFailure>,
     pub checked_at: SystemTime,
 }
 
 impl RepositoryReport {
-    pub fn new(status: RepositoryStatus, branches: BranchState, checked_at: SystemTime) -> Self {
-        let summary = match &branches {
-            BranchState::Loaded(loaded) => summarize(&status, Some(loaded.as_slice())),
-            BranchState::Failed(_) => summarize(&status, None),
+    pub fn new(
+        status: RepositoryStatus,
+        branches: BranchState,
+        operations: std::result::Result<InProgressOperations, DashboardFailure>,
+        checked_at: SystemTime,
+    ) -> Self {
+        let (progress, operations_failure) = match operations {
+            Ok(progress) => (Some(progress), None),
+            Err(failure) => (None, Some(failure)),
         };
-        Self { status, branches, summary, checked_at }
+        let summary = match &branches {
+            BranchState::Loaded(loaded) => summarize(&status, Some(loaded.as_slice()), progress),
+            BranchState::Failed(_) => summarize(&status, None, progress),
+        };
+        Self { status, branches, summary, operations_failure, checked_at }
     }
 }
 
@@ -628,7 +646,12 @@ async fn read_repository(
     path: &str,
     previous: Option<RepositoryReport>,
 ) -> RowState {
-    let status = match retry_transient(policy, move || source.status(path.to_owned())).await {
+    let (status, operations) = futures_util::future::join(
+        retry_transient(policy, move || source.status(path.to_owned())),
+        retry_transient(policy, move || source.operations(path.to_owned())),
+    )
+    .await;
+    let status = match status {
         Ok(status) => status,
         Err(error) => return status_failure(source, policy, path, &error, previous).await,
     };
@@ -641,7 +664,12 @@ async fn read_repository(
             BranchState::Failed((&error).into())
         }
     };
-    RowState::Ready(RepositoryReport::new(status, branches, SystemTime::now()))
+    RowState::Ready(RepositoryReport::new(
+        status,
+        branches,
+        operations.map_err(|error| DashboardFailure::from(&error)),
+        SystemTime::now(),
+    ))
 }
 
 fn ungranted_state(

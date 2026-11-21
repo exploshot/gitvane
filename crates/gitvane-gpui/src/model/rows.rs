@@ -11,6 +11,7 @@ use workspace_runtime::dashboard_filter::display_name;
 use workspace_runtime::recent_repositories::describe;
 
 use crate::copy;
+use crate::model::OperationKind;
 use crate::model::times;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub struct ReadySummary {
     pub dirty: Option<String>,
     pub conflicts: Option<String>,
     pub sync: String,
+    pub operation: Option<&'static str>,
     pub checked_at: String,
 }
 
@@ -107,6 +109,13 @@ fn sync_label(summary: &RepositorySummary) -> String {
     }
 }
 
+fn operation_of(report: &RepositoryReport) -> Option<OperationKind> {
+    match report.summary.operations {
+        Some(progress) => OperationKind::from_progress(progress),
+        None => report.status.merge_state.is_some().then_some(OperationKind::Merge),
+    }
+}
+
 fn ready_summary<Tz: TimeZone>(report: &RepositoryReport, zone: &Tz) -> ReadySummary
 where
     Tz::Offset: Display,
@@ -117,6 +126,7 @@ where
         dirty: (summary.changed > 0).then(|| copy::changed_files(summary.changed)),
         conflicts: (summary.conflicts > 0).then(|| copy::conflict_files(summary.conflicts)),
         sync: sync_label(summary),
+        operation: operation_of(report).map(OperationKind::job_label),
         checked_at: times::checked_label(report.checked_at, zone),
     }
 }

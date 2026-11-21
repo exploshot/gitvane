@@ -76,6 +76,7 @@ pub struct DashboardView {
     reported_failure: Option<String>,
     reported_watch_failure: Option<String>,
     reported_restores: HashSet<String>,
+    reported_operation_failures: HashSet<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     remote: Option<Arc<RemoteRuntime>>,
     consent: Option<Entity<ConsentDialog>>,
@@ -121,6 +122,7 @@ impl DashboardView {
             reported_failure: None,
             reported_watch_failure: None,
             reported_restores: HashSet::new(),
+            reported_operation_failures: HashSet::new(),
             pull_requests: None,
             remote: None,
             consent: None,
@@ -245,6 +247,7 @@ impl DashboardView {
             self.reported_watch_failure = model.watch_failure.clone();
         }
         self.report_restore_failures(cx);
+        self.report_operation_failures(cx);
         self.model = model;
         self.track_status_job(cx);
         self.drop_stale_menu();
@@ -295,6 +298,22 @@ impl DashboardView {
             }
         }
         self.reported_restores = failed.into_iter().map(|(path, _)| path).collect();
+    }
+
+    fn report_operation_failures(&mut self, cx: &mut Context<Self>) {
+        let failed: HashSet<String> = self
+            .snapshot
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let failure = row.state.report()?.operations_failure.as_ref()?;
+                Some(format!("{}: {}: {}", row.path(), failure.code, failure.detail))
+            })
+            .collect();
+        for detail in failed.difference(&self.reported_operation_failures) {
+            self.report(copy::OPERATION_READ_FAILED, Some(detail.clone()), cx);
+        }
+        self.reported_operation_failures = failed;
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {

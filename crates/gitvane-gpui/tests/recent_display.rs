@@ -39,6 +39,7 @@ fn report() -> RepositoryReport {
             entries: Vec::new(),
         },
         BranchState::Loaded(Vec::new()),
+        Ok(git_engine::InProgressOperations::default()),
         std::time::SystemTime::UNIX_EPOCH,
     )
 }

@@ -435,7 +435,38 @@ async fn read_worktree_listing(
     let Some(endpoint) = path.to_str().filter(|text| is_remote_endpoint(text)) else {
         return Listing::from_read(read);
     };
-    Listing::from_read(read.and_then(|listed| remote_worktree_listing(endpoint, listed)))
+    Listing::from_read(match read {
+        Ok(listed) => current_remote_worktree(session, path, listed)
+            .await
+            .and_then(|current| remote_worktree_listing(endpoint, &current, listed)),
+        Err(error) => Err(error),
+    })
+}
+
+async fn current_remote_worktree(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    listed: &[Worktree],
+) -> Result<String> {
+    let probe = ReadOperation::WorktreeStates {
+        paths: listed.iter().map(|worktree| worktree.path.clone()).collect(),
+    };
+    let states = read_retried(session, path, probe, ReadResult::into_get_worktree_states).await?;
+    let mut current = None;
+    for read in states {
+        match (read.state, read.error) {
+            (Some(state), _) if state.is_current => current = Some(state.worktree.path),
+            (Some(_), _) => {}
+            (None, Some(detail)) => return Err(Error::Validation { reason: detail }),
+            (None, None) => {
+                return Err(Error::Validation {
+                    reason: crate::copy::WORKTREE_STATE_MISSING.to_owned(),
+                });
+            }
+        }
+    }
+    current
+        .ok_or_else(|| Error::Validation { reason: crate::copy::WORKTREE_STATE_MISSING.to_owned() })
 }
 
 async fn discover_lease_host() -> Result<Option<HostClient>> {

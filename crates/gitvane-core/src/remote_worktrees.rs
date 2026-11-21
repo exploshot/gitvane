@@ -6,15 +6,18 @@ use shared_types::{
 
 const NOT_REMOTE_ENDPOINT: &str = "worktree listing endpoint is not remote";
 
-pub fn remote_worktree_listing(endpoint: &str, listed: Vec<Worktree>) -> Result<Vec<Worktree>> {
-    let RepositoryEndpoint::Remote { host, port, path } = parse_repository_endpoint(endpoint)?
-    else {
+pub fn remote_worktree_listing(
+    endpoint: &str,
+    current: &str,
+    listed: Vec<Worktree>,
+) -> Result<Vec<Worktree>> {
+    let RepositoryEndpoint::Remote { host, port, .. } = parse_repository_endpoint(endpoint)? else {
         return Err(Error::Validation { reason: NOT_REMOTE_ENDPOINT.to_owned() });
     };
     listed
         .into_iter()
         .map(|worktree| {
-            if worktree.path == path {
+            if worktree.path == current {
                 return Ok(Worktree { path: endpoint.to_owned(), ..worktree });
             }
             let uri = repository_endpoint_uri(&RepositoryEndpoint::Remote {

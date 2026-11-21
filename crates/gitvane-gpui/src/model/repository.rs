@@ -187,6 +187,7 @@ pub enum OperationKind {
     Merge,
     Rebase,
     CherryPick,
+    Revert,
 }
 
 impl OperationKind {
@@ -195,6 +196,8 @@ impl OperationKind {
             Some(Self::Rebase)
         } else if progress.cherry_picking {
             Some(Self::CherryPick)
+        } else if progress.reverting {
+            Some(Self::Revert)
         } else if progress.merging {
             Some(Self::Merge)
         } else {
@@ -203,7 +206,7 @@ impl OperationKind {
     }
 
     pub fn supports_skip(self) -> bool {
-        !matches!(self, Self::Merge)
+        !matches!(self, Self::Merge | Self::Revert)
     }
 
     pub fn job_label(self) -> &'static str {
@@ -211,6 +214,7 @@ impl OperationKind {
             Self::Merge => copy::OPERATION_MERGE,
             Self::Rebase => copy::OPERATION_REBASE,
             Self::CherryPick => copy::OPERATION_CHERRY_PICK,
+            Self::Revert => copy::OPERATION_REVERT,
         }
     }
 }
@@ -268,6 +272,7 @@ pub struct RepositoryData {
     pub merging: bool,
     pub rebasing: bool,
     pub cherry_picking: bool,
+    pub reverting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -404,6 +409,7 @@ impl RepositoryData {
             merging: self.merging,
             rebasing: self.rebasing,
             cherry_picking: self.cherry_picking,
+            reverting: self.reverting,
         })
     }
 

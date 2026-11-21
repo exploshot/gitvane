@@ -704,6 +704,7 @@ fn engine_rows_disable_push_on_a_detached_head() {
         merging: false,
         rebasing: false,
         cherry_picking: false,
+        reverting: false,
     };
     let none = RemoteDeploymentConsentList::new(Vec::new(), 0);
     let rows = engine_rows(Some(&none), Some((Path::new("/work/repo"), &detached)));

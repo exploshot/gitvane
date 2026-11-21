@@ -26,6 +26,10 @@ impl OwnershipInputs {
         codeowners.dedup();
         Self { head: head.map(str::to_owned), codeowners }
     }
+
+    fn matches(&self, loaded: &Option<Self>) -> bool {
+        self.codeowners.is_empty() && loaded.as_ref() == Some(self)
+    }
 }
 
 pub fn ownership_window_start() -> i64 {
@@ -80,10 +84,10 @@ impl OwnershipGapsModel {
 
     pub fn request(&mut self, inputs: OwnershipInputs) -> Option<u64> {
         if self.running {
-            self.pending = (self.loaded.as_ref() != Some(&inputs)).then_some(inputs);
+            self.pending = (!inputs.matches(&self.loaded)).then_some(inputs);
             return None;
         }
-        if self.loaded.as_ref() == Some(&inputs) {
+        if inputs.matches(&self.loaded) {
             return None;
         }
         self.loaded = Some(inputs);
@@ -113,6 +117,9 @@ impl OwnershipGapsModel {
         self.rows = OwnershipRows::Hidden;
         let effect = self.settle(outcome);
         self.running = matches!(effect, OwnershipEffect::Building);
+        if matches!(effect, OwnershipEffect::Failed(_)) {
+            self.loaded = None;
+        }
         effect
     }
 

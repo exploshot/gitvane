@@ -17,6 +17,7 @@ musl-cross = ["dep:openssl"]
 agents = { workspace = true }
 base64 = { workspace = true }
 dependency-insights = { workspace = true }
+semver = { workspace = true }
 unicode-width = { workspace = true }
 getrandom = { workspace = true }
 git-engine = { workspace = true }

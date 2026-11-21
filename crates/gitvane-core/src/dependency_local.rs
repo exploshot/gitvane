@@ -8,8 +8,9 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
     AdvisoryFreshness, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope,
     DependencyComparison, DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
-    DependencyInsightSettings, DependencyInsightStatus, DependencyInventoryOutcome,
-    DependencyRevision, DependencyUnavailable, Ecosystem, PackageSource,
+    DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
+    DependencyInventoryOutcome, DependencyInventoryRead, DependencyRevision, DependencyUnavailable,
+    Ecosystem, PackageSource,
 };
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -267,7 +268,7 @@ pub(crate) fn now_millis() -> Result<i64> {
     i64::try_from(elapsed.as_millis()).map_err(|error| invalid(&error.to_string()))
 }
 
-fn unavailable(reason: DependencyUnavailable, repository: &Path, revision: &str) -> Error {
+pub fn unavailable(reason: DependencyUnavailable, repository: &Path, revision: &str) -> Error {
     match reason {
         DependencyUnavailable::Repository => {
             Error::RepositoryPathUnavailable { path: repository.to_path_buf() }
@@ -278,12 +279,12 @@ fn unavailable(reason: DependencyUnavailable, repository: &Path, revision: &str)
     }
 }
 
-async fn revision_rows<R, F>(
+async fn revision_read<R, F>(
     read: &R,
     repository: &Path,
     revision: &str,
     ecosystems: &[Ecosystem],
-) -> Result<Vec<DependencyInsight>>
+) -> Result<DependencyInventoryRead>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
@@ -293,7 +294,7 @@ where
         DependencyInventoryOutcome::Ready(read) if read.incomplete => {
             Err(revision::invalid(INCOMPLETE_TREE))
         }
-        DependencyInventoryOutcome::Ready(read) => Ok(read.direct),
+        DependencyInventoryOutcome::Ready(read) => Ok(read),
         DependencyInventoryOutcome::Unavailable { reason } => {
             Err(unavailable(reason, repository, revision))
         }
@@ -311,15 +312,30 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
+    let (base, head, _) = routed_read(read, repository, scope, directory, settings).await?;
+    Ok((base, head))
+}
+
+pub async fn routed_read<R, F>(
+    read: &R,
+    repository: &Path,
+    scope: &DependencyAnalysisScope,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>, DependencyInventory)>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
     validate_analysis_settings(scope, settings)?;
     let generation = begin_request(scope)?;
     let (head, base) = futures_util::future::join(
-        revision_rows(read, repository, &scope.head_revision, &scope.ecosystems),
+        revision_read(read, repository, &scope.head_revision, &scope.ecosystems),
         async {
             match &scope.base_revision {
-                Some(revision) => {
-                    revision_rows(read, repository, revision, &scope.ecosystems).await
-                }
+                Some(revision) => revision_read(read, repository, revision, &scope.ecosystems)
+                    .await
+                    .map(|read| read.direct),
                 None => Ok(Vec::new()),
             }
         },
@@ -328,12 +344,14 @@ where
     let (head, base) = (head?, base?);
     requests().checkpoint(&generation)?;
     let (directory, settings) = (directory.to_path_buf(), settings.clone());
-    let matched =
-        tokio::task::spawn_blocking(move || match_read_pair(&directory, &settings, &base, &head))
-            .await
-            .map_err(|error| invalid(&format!("{MATCH_WORKER}: {error}")))??;
+    let inventory = head.inventory;
+    let (base, head) = tokio::task::spawn_blocking(move || {
+        match_read_pair(&directory, &settings, &base, &head.direct)
+    })
+    .await
+    .map_err(|error| invalid(&format!("{MATCH_WORKER}: {error}")))??;
     requests().checkpoint(&generation)?;
-    Ok(matched)
+    Ok((base, head, inventory))
 }
 
 pub fn validate_analysis_settings(
@@ -372,14 +390,6 @@ pub fn report(
         provenance,
         truncated: false,
     })
-}
-
-pub fn select_insight(
-    head: Vec<DependencyInsight>,
-    selector: &DependencyInsightSelector,
-) -> Result<DependencyInsight> {
-    selector.validated()?;
-    dependency_insights::selection::select(head, selector)
 }
 
 pub async fn compare<R, F>(

@@ -1760,7 +1760,7 @@ async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store
 }
 
 #[test]
-fn dependency_analyze_compare_and_online_refusal_have_typed_json_and_human_reports() {
+fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_reports() {
     let fixture = common::repository();
     let data = fixture.temp.path().join("data");
     std::fs::write(

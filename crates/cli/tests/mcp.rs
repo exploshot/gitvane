@@ -1883,7 +1883,8 @@ fn mcp_dependency_network_permission_is_host_owned() {
         "jsonrpc":"2.0", "id":5, "method":"tools/call",
         "params":{"name":"dependency.list","arguments":{"outdated":true}}
     }));
-    let scan_message = scan["result"]["structuredContent"]["message"].as_str().unwrap_or_default();
+    let scan_message =
+        scan["result"]["structuredContent"]["message"].as_str().expect("scan message");
     assert!(!scan_message.contains("online_scan_disabled"), "{scan_message}");
     assert!(!scan_message.contains("network permission"), "{scan_message}");
     drop(allowed);

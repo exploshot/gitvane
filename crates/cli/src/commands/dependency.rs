@@ -2,17 +2,16 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use clap::{Subcommand, ValueEnum};
-use gitvane_core::dependency_local::routed_pair;
+use gitvane_core::dependency_local::{routed_pair, routed_read, unavailable};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
-    DependencyInsight, DependencyInsightSelector, DependencyInsightSettings,
-    DependencyInsightStatus, DependencyInventoryOutcome, DependencyNode, DependencyOriginOutcome,
-    DependencyRelation, DependencyRevision, DependencyUnavailable, Ecosystem, PackageSource,
-    ReleaseState, SyncAdvisoryCorpusRequest,
+    DependencyIdentity, DependencyInsight, DependencyInsightSelector, DependencyInsightSettings,
+    DependencyInsightStatus, DependencyNode, DependencyOriginOutcome, DependencyRelation,
+    DependencyRevision, Ecosystem, PackageSource, ReleaseState, SyncAdvisoryCorpusRequest,
 };
-use workspace_runtime::dependency_reads::{fetch_dependency_inventory, fetch_dependency_origin};
+use workspace_runtime::dependency_reads::fetch_dependency_origin;
 use workspace_runtime::reads::ReadOperation;
 
 use crate::data_dir;
@@ -37,6 +36,8 @@ const REPORT_FINDINGS_PER_ROW: usize = 16;
 const REPORT_FIELD_LIMIT: usize = 160;
 const ONLINE_SCAN_SELECTION_LIMIT: usize = gitvane_core::dependency_local::MAX_ONLINE_SCAN_ROWS;
 const FINDINGS_LIMIT: usize = 1024;
+const UNROUTED_READ: &str = "dependency command issued a read that is not a dependency read";
+const UNORDERED_VERSION: &str = "dependency version is not a semantic version";
 const TOO_MANY_FINDINGS: &str = "dependency comparison exceeds the output bound";
 
 #[derive(Serialize)]
@@ -196,11 +197,11 @@ fn text<T: Serialize>(value: &T) -> Result<String, Error> {
 
 type Failures = RefCell<Vec<(String, Failure)>>;
 
-fn read_revision(operation: &ReadOperation) -> String {
+fn read_revision(operation: &ReadOperation) -> Result<String, Error> {
     match operation {
         ReadOperation::DependencyInventory { revision, .. }
-        | ReadOperation::DependencyOrigin { revision, .. } => revision.as_str().to_owned(),
-        _ => String::new(),
+        | ReadOperation::DependencyOrigin { revision, .. } => Ok(revision.as_str().to_owned()),
+        _ => Err(Error::Validation { reason: UNROUTED_READ.to_owned() }),
     }
 }
 
@@ -215,23 +216,30 @@ fn settled(failed: &Failures, head: &str, error: Error) -> Failure {
     }
 }
 
-fn unavailable(reason: DependencyUnavailable, root: &Path, revision: &str) -> Error {
-    match reason {
-        DependencyUnavailable::Repository => {
-            Error::RepositoryPathUnavailable { path: root.to_path_buf() }
+fn parse_version(raw: &str) -> Result<semver::Version, Error> {
+    semver::Version::parse(raw)
+        .map_err(|_| Error::Validation { reason: UNORDERED_VERSION.to_owned() })
+}
+
+fn is_outdated(row: &DependencyInsight) -> Result<bool, Error> {
+    match (&row.releases.latest_stable_overall, &row.resolved) {
+        (Some(latest), Some(resolved)) if row.releases.state == ReleaseState::Known => {
+            Ok(parse_version(latest)? > parse_version(&resolved.version)?)
         }
-        DependencyUnavailable::Revision => {
-            Error::RevisionNotFound { revision: revision.to_owned() }
-        }
+        _ => Ok(false),
     }
 }
 
-fn is_outdated(row: &DependencyInsight) -> bool {
-    row.releases.state == ReleaseState::Known
-        && matches!(
-            (&row.releases.latest_stable_overall, &row.resolved),
-            (Some(latest), Some(resolved)) if *latest != resolved.version
-        )
+fn distinct(rows: &mut Vec<DependencyInsight>) {
+    let mut seen: Vec<(DependencyIdentity, Option<String>)> = Vec::new();
+    rows.retain(|row| {
+        let key = (row.identity.clone(), row.resolved.as_ref().map(|r| r.version.clone()));
+        let fresh = !seen.contains(&key);
+        if fresh {
+            seen.push(key);
+        }
+        fresh
+    });
 }
 
 fn scan_selectors(rows: &[DependencyInsight]) -> Vec<DependencyInsightSelector> {
@@ -241,8 +249,6 @@ fn scan_selectors(rows: &[DependencyInsight]) -> Vec<DependencyInsightSelector> 
             identity: row.identity.clone(),
             version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
         })
-        .filter(|candidate| rows.iter().filter(|row| candidate.matches(row)).count() == 1)
-        .take(ONLINE_SCAN_SELECTION_LIMIT)
         .collect()
 }
 
@@ -275,15 +281,13 @@ pub async fn run(
     let (directory, configured) = configured()?;
     let failed = Failures::default();
     let failures = &failed;
-    let read = move |operation: ReadOperation| {
-        let revision = read_revision(&operation);
-        async move {
-            target.read(operation).await.map_err(|failure| {
-                let error = Error::Validation { reason: failure.message() };
-                failures.borrow_mut().push((revision, failure));
-                error
-            })
-        }
+    let read = move |operation: ReadOperation| async move {
+        let revision = read_revision(&operation)?;
+        target.read(operation).await.map_err(|failure| {
+            let error = Error::Validation { reason: failure.message() };
+            failures.borrow_mut().push((revision, failure));
+            error
+        })
     };
     match command {
         DependencyCommand::List { rev, ecosystem, transitive, outdated, vulnerable } => {
@@ -300,28 +304,25 @@ pub async fn run(
             } else {
                 None
             };
-            let (_, mut dependencies) = routed_pair(&read, root, &scope, &directory, &configured)
-                .await
-                .map_err(|error| settled(&failed, &rev, error))?;
-            let mut nodes = Vec::new();
-            if transitive {
-                let revision = DependencyRevision::try_new(rev.clone())?;
-                match fetch_dependency_inventory(&read, revision, scope.ecosystems.clone())
+            let (_, mut dependencies, inventory) =
+                routed_read(&read, root, &scope, &directory, &configured)
                     .await
-                    .map_err(|error| settled(&failed, &rev, error))?
-                {
-                    DependencyInventoryOutcome::Ready(inventory) => {
-                        nodes.extend(inventory.inventory.nodes.into_iter().filter(|node| {
-                            matches!(node.relation, DependencyRelation::Transitive { .. })
-                        }))
-                    }
-                    DependencyInventoryOutcome::Unavailable { reason } => {
-                        return Err(unavailable(reason, root, &rev).into());
-                    }
-                }
-            }
+                    .map_err(|error| settled(&failed, &rev, error))?;
+            distinct(&mut dependencies);
+            let mut nodes: Vec<DependencyNode> = if transitive {
+                inventory
+                    .nodes
+                    .into_iter()
+                    .filter(|node| matches!(node.relation, DependencyRelation::Transitive { .. }))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let mut scan_capped = false;
             if let Some(generation) = generation {
-                let selectors = scan_selectors(&dependencies);
+                let mut selectors = scan_selectors(&dependencies);
+                scan_capped = selectors.len() > ONLINE_SCAN_SELECTION_LIMIT;
+                selectors.truncate(ONLINE_SCAN_SELECTION_LIMIT);
                 let state = store::open_peer_sql_store(&directory)?;
                 let scanned = gitvane_core::dependency_local::scan_prepared(
                     scope,
@@ -335,11 +336,18 @@ pub async fn run(
                 gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
                 dependencies = scanned.insights;
             }
-            dependencies.retain(|row| {
-                (!vulnerable || row.status == DependencyInsightStatus::Vulnerable)
-                    && (!outdated || is_outdated(row))
-            });
-            let truncated = dependencies.len() > REPORT_ROW_LIMIT
+            let mut kept = Vec::new();
+            for row in dependencies {
+                if (!vulnerable || row.status == DependencyInsightStatus::Vulnerable)
+                    && (!outdated || is_outdated(&row)?)
+                {
+                    kept.push(row);
+                }
+            }
+            let mut dependencies = kept;
+            let truncated = scan_capped
+                || (transitive && inventory.truncated)
+                || dependencies.len() > REPORT_ROW_LIMIT
                 || nodes.len() > REPORT_ROW_LIMIT
                 || dependencies.iter().any(|row| row.findings.len() > REPORT_FINDINGS_PER_ROW);
             dependencies.truncate(REPORT_ROW_LIMIT);
@@ -348,7 +356,12 @@ pub async fn run(
                 row.findings.truncate(REPORT_FINDINGS_PER_ROW);
             }
             recheck()?;
-            let listing = Listing { revision: rev, dependencies, transitive: nodes, truncated };
+            let listing = Listing {
+                revision: inventory.revision_oid,
+                dependencies,
+                transitive: nodes,
+                truncated,
+            };
             output(LIST_COMMAND, "list", &listing)
         }
         DependencyCommand::Diff { base, head } => {
@@ -379,16 +392,20 @@ pub async fn run(
             let (_, head) = routed_pair(&read, root, &scope, &directory, &configured)
                 .await
                 .map_err(|error| settled(&failed, &rev, error))?;
-            let mut matches = head.into_iter().map(|row| row.identity).filter(|identity| {
-                identity.name == name
-                    && manifest.as_ref().is_none_or(|path| *path == identity.manifest_path)
-            });
-            let identity = matches
-                .next()
-                .ok_or_else(|| Error::Validation { reason: DEPENDENCY_NOT_FOUND.to_owned() })?;
-            if matches.next().is_some() {
+            let mut matches: Vec<DependencyIdentity> = Vec::new();
+            for identity in head.into_iter().map(|row| row.identity) {
+                let wanted = identity.name == name
+                    && manifest.as_ref().is_none_or(|path| *path == identity.manifest_path);
+                if wanted && !matches.contains(&identity) {
+                    matches.push(identity);
+                }
+            }
+            if matches.len() > 1 {
                 return Err(Error::Validation { reason: DEPENDENCY_AMBIGUOUS.to_owned() }.into());
             }
+            let identity = matches
+                .pop()
+                .ok_or_else(|| Error::Validation { reason: DEPENDENCY_NOT_FOUND.to_owned() })?;
             let revision = DependencyRevision::try_new(rev.clone())?;
             let outcome = fetch_dependency_origin(&read, revision, identity)
                 .await

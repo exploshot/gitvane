@@ -109,11 +109,6 @@ impl NpmConfig {
                 .collect(),
         }
     }
-
-    pub fn redirects(&self, name: &str) -> bool {
-        let scoped = name.split_once('/').and_then(|(scope, _)| self.scopes.get(scope));
-        matches!(scoped.copied().or(self.default), Some(false))
-    }
 }
 
 fn npm_public(value: &str) -> bool {
@@ -229,8 +224,21 @@ impl CargoConfig {
         }
         Ok(())
     }
+}
 
-    pub fn redirects(&self, name: &str) -> bool {
+pub trait Redirects {
+    fn redirects(&self, name: &str) -> bool;
+}
+
+impl Redirects for NpmConfig {
+    fn redirects(&self, name: &str) -> bool {
+        let scoped = name.split_once('/').and_then(|(scope, _)| self.scopes.get(scope));
+        matches!(scoped.copied().or(self.default), Some(false))
+    }
+}
+
+impl Redirects for CargoConfig {
+    fn redirects(&self, name: &str) -> bool {
         if self.patches.contains(name) || self.registries.get(CRATES_IO) == Some(&false) {
             return true;
         }
@@ -259,22 +267,6 @@ impl CargoConfig {
                 }
             }
         }
-    }
-}
-
-pub trait Redirects {
-    fn redirects(&self, name: &str) -> bool;
-}
-
-impl Redirects for NpmConfig {
-    fn redirects(&self, name: &str) -> bool {
-        NpmConfig::redirects(self, name)
-    }
-}
-
-impl Redirects for CargoConfig {
-    fn redirects(&self, name: &str) -> bool {
-        CargoConfig::redirects(self, name)
     }
 }
 

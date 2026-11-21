@@ -5,7 +5,6 @@ use dependency_insights::inventory::{inventory, inventory_with_omission};
 use dependency_insights::revision::{
     MANIFEST_NAMES, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS, RELATED_NAMES, analyze,
 };
-use git_engine::{RevisionBlobReader, RevisionBlobSource, RevisionTreeListingTruncation};
 use shared_errors::{Error, Result};
 use shared_types::{
     DependencyIdentity, DependencyInventory, DependencyInventoryOutcome, DependencyOrigin,
@@ -17,6 +16,15 @@ use store::engine::Engine;
 use crate::reads::{ReadOperation, ReadResult};
 
 type Documents = BTreeMap<String, Vec<u8>>;
+type RevisionBlobSource = git_engine::RevisionBlobSource;
+type RevisionBlobReader<'source> = git_engine::RevisionBlobReader<'source>;
+type RevisionTreeListingTruncation = git_engine::RevisionTreeListingTruncation;
+type FirstParentWindow = git_engine::FirstParentWindow;
+
+const RESOLVE_REVISION: fn(&str, &str) -> Result<String> = git_engine::resolve_revision;
+const REPOSITORY_IDENTITY: fn(&str) -> Result<std::path::PathBuf> = git_engine::repository_identity;
+const FIRST_PARENT_WINDOW: fn(&str, &str, usize) -> Result<FirstParentWindow> =
+    git_engine::first_parent_window;
 
 pub const ORIGIN_WALK_COMMIT_CAP: usize = 2_000;
 const ORIGIN_TIMESTAMP_INVALID: &str = "dependency origin commit time is negative";
@@ -94,7 +102,7 @@ fn classify(error: &Error) -> Option<DependencyUnavailable> {
 }
 
 fn resolve(path: &str, revision: &DependencyRevision) -> Result<String> {
-    git_engine::resolve_revision(path, revision.as_str()).map_err(|error| match error {
+    RESOLVE_REVISION(path, revision.as_str()).map_err(|error| match error {
         Error::Validation { .. } => {
             Error::RevisionInvalid { revision: revision.as_str().to_owned() }
         }
@@ -109,7 +117,7 @@ fn inventory_at(
     cache: Option<&Engine>,
 ) -> Result<DependencyInventory> {
     let oid = resolve(path, revision)?;
-    let repository_id = git_engine::repository_identity(path)?.to_string_lossy().into_owned();
+    let repository_id = REPOSITORY_IDENTITY(path)?.to_string_lossy().into_owned();
     if let Some(engine) = cache
         && let Some(cached) =
             store::get_dependency_inventory(engine, &repository_id, &oid, ecosystems)?
@@ -240,7 +248,7 @@ fn origin_at(
     checkpoint: &dyn Fn() -> Result<()>,
 ) -> Result<DependencyOriginOutcome> {
     let head = resolve(path, revision)?;
-    let window = git_engine::first_parent_window(path, &head, ORIGIN_WALK_COMMIT_CAP)?;
+    let window = FIRST_PARENT_WINDOW(path, &head, ORIGIN_WALK_COMMIT_CAP)?;
     let source = RevisionBlobSource::open(path)?;
     let paths = origin_documents(manifest);
     let mut introduced = None;

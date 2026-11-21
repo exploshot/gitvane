@@ -7,10 +7,10 @@ use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUM
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
     AdvisoryFreshness, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope,
-    DependencyComparison, DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
-    DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
-    DependencyInventoryOutcome, DependencyInventoryRead, DependencyRevision, DependencyUnavailable,
-    Ecosystem, PackageSource,
+    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
+    DependencyInsightSelector, DependencyInsightSettings, DependencyInsightStatus,
+    DependencyInventory, DependencyInventoryOutcome, DependencyInventoryRead, DependencyRevision,
+    DependencyUnavailable, Ecosystem, PackageSource, ReleaseState,
 };
 use workspace_runtime::dependency_reads::fetch_dependency_inventory;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -22,6 +22,8 @@ const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
 const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
 const MISSING_DOCUMENT: &str = "listed revision document is unavailable";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
+const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
+const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
 const OID_HEX_LENGTH: usize = 40;
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
@@ -88,6 +90,13 @@ fn unchanged_in(base: &[DependencyInsight], row: &DependencyInsight) -> bool {
     })
 }
 
+fn selector_of(row: &DependencyInsight) -> DependencyInsightSelector {
+    DependencyInsightSelector {
+        identity: row.identity.clone(),
+        version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
+    }
+}
+
 pub fn online_selectors(
     manifest: &str,
     base: &[DependencyInsight],
@@ -97,13 +106,71 @@ pub fn online_selectors(
         .filter(|row| belongs_to_file(row, manifest))
         .filter(|row| row.identity.source == PackageSource::Registry)
         .filter(|row| !unchanged_in(base, row))
-        .map(|row| DependencyInsightSelector {
-            identity: row.identity.clone(),
-            version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
-        })
+        .map(selector_of)
         .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
         .take(MAX_ONLINE_SCAN_ROWS)
         .collect()
+}
+
+pub fn is_outdated(row: &DependencyInsight) -> bool {
+    match (&row.releases.latest_stable_overall, &row.resolved) {
+        (Some(latest), Some(resolved)) if row.releases.state == ReleaseState::Known => {
+            match (semver::Version::parse(latest), semver::Version::parse(&resolved.version)) {
+                (Ok(latest), Ok(resolved)) => latest > resolved,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+pub fn distinct_rows(rows: &mut Vec<DependencyInsight>) {
+    let mut seen: Vec<(DependencyIdentity, Option<String>)> = Vec::new();
+    rows.retain(|row| {
+        let key = (row.identity.clone(), row.resolved.as_ref().map(|r| r.version.clone()));
+        let fresh = !seen.contains(&key);
+        if fresh {
+            seen.push(key);
+        }
+        fresh
+    });
+}
+
+pub fn registry_selectors(rows: &[DependencyInsight]) -> (Vec<DependencyInsightSelector>, bool) {
+    let mut selectors: Vec<DependencyInsightSelector> = rows
+        .iter()
+        .filter(|row| row.identity.source == PackageSource::Registry)
+        .map(selector_of)
+        .collect();
+    let capped = selectors.len() > MAX_ONLINE_SCAN_ROWS;
+    selectors.truncate(MAX_ONLINE_SCAN_ROWS);
+    (selectors, capped)
+}
+
+pub fn filter_rows(rows: &mut Vec<DependencyInsight>, vulnerable: bool, outdated: bool) {
+    rows.retain(|row| {
+        (!vulnerable || row.status == DependencyInsightStatus::Vulnerable)
+            && (!outdated || is_outdated(row))
+    });
+}
+
+pub fn resolve_origin_identity(
+    head: Vec<DependencyInsight>,
+    name: &str,
+    manifest: Option<&str>,
+) -> Result<DependencyIdentity> {
+    let mut matches: Vec<DependencyIdentity> = Vec::new();
+    for identity in head.into_iter().map(|row| row.identity) {
+        let wanted =
+            identity.name == name && manifest.is_none_or(|path| path == identity.manifest_path);
+        if wanted && !matches.contains(&identity) {
+            matches.push(identity);
+        }
+    }
+    if matches.len() > 1 {
+        return Err(invalid(DEPENDENCY_AMBIGUOUS));
+    }
+    matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

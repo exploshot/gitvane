@@ -2,14 +2,16 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use clap::{Subcommand, ValueEnum};
-use gitvane_core::dependency_local::{routed_pair, routed_read, unavailable};
+use gitvane_core::dependency_local::{
+    distinct_rows, filter_rows, registry_selectors, resolve_origin_identity, routed_pair,
+    routed_read, unavailable,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{
-    DependencyIdentity, DependencyInsight, DependencyInsightSelector, DependencyInsightSettings,
-    DependencyInsightStatus, DependencyNode, DependencyOriginOutcome, DependencyRelation,
-    DependencyRevision, Ecosystem, PackageSource, ReleaseState, SyncAdvisoryCorpusRequest,
+    DependencyInsight, DependencyInsightSettings, DependencyNode, DependencyOriginOutcome,
+    DependencyRelation, DependencyRevision, Ecosystem, SyncAdvisoryCorpusRequest,
 };
 use workspace_runtime::dependency_reads::fetch_dependency_origin;
 use workspace_runtime::reads::ReadOperation;
@@ -27,17 +29,13 @@ const STATUS_COMMAND: &str = "dependency.corpus.status";
 const SCHEDULED_COMMAND: &str = "dependency.corpus.scheduled";
 const SYNC_COMMAND: &str = "dependency.corpus.sync";
 const INVALID_SYNC: &str = "advisory corpus sync request is invalid";
-const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
-const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
 const NETWORK_PERMISSION_REQUIRED: &str = "explicit network permission is required";
 const SCHEDULED_UNAVAILABLE: &str = "scheduled advisory corpus snapshot is unavailable";
 const REPORT_ROW_LIMIT: usize = 256;
 const REPORT_FINDINGS_PER_ROW: usize = 16;
 const REPORT_FIELD_LIMIT: usize = 160;
-const ONLINE_SCAN_SELECTION_LIMIT: usize = gitvane_core::dependency_local::MAX_ONLINE_SCAN_ROWS;
 const FINDINGS_LIMIT: usize = 1024;
 const UNROUTED_READ: &str = "dependency command issued a read that is not a dependency read";
-const UNORDERED_VERSION: &str = "dependency version is not a semantic version";
 const TOO_MANY_FINDINGS: &str = "dependency comparison exceeds the output bound";
 
 #[derive(Serialize)]
@@ -216,42 +214,6 @@ fn settled(failed: &Failures, head: &str, error: Error) -> Failure {
     }
 }
 
-fn parse_version(raw: &str) -> Result<semver::Version, Error> {
-    semver::Version::parse(raw)
-        .map_err(|_| Error::Validation { reason: UNORDERED_VERSION.to_owned() })
-}
-
-fn is_outdated(row: &DependencyInsight) -> Result<bool, Error> {
-    match (&row.releases.latest_stable_overall, &row.resolved) {
-        (Some(latest), Some(resolved)) if row.releases.state == ReleaseState::Known => {
-            Ok(parse_version(latest)? > parse_version(&resolved.version)?)
-        }
-        _ => Ok(false),
-    }
-}
-
-fn distinct(rows: &mut Vec<DependencyInsight>) {
-    let mut seen: Vec<(DependencyIdentity, Option<String>)> = Vec::new();
-    rows.retain(|row| {
-        let key = (row.identity.clone(), row.resolved.as_ref().map(|r| r.version.clone()));
-        let fresh = !seen.contains(&key);
-        if fresh {
-            seen.push(key);
-        }
-        fresh
-    });
-}
-
-fn scan_selectors(rows: &[DependencyInsight]) -> Vec<DependencyInsightSelector> {
-    rows.iter()
-        .filter(|row| row.identity.source == PackageSource::Registry)
-        .map(|row| DependencyInsightSelector {
-            identity: row.identity.clone(),
-            version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
-        })
-        .collect()
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Listing {
@@ -308,7 +270,7 @@ pub async fn run(
                 routed_read(&read, root, &scope, &directory, &configured)
                     .await
                     .map_err(|error| settled(&failed, &rev, error))?;
-            distinct(&mut dependencies);
+            distinct_rows(&mut dependencies);
             let mut nodes: Vec<DependencyNode> = if transitive {
                 inventory
                     .nodes
@@ -320,9 +282,8 @@ pub async fn run(
             };
             let mut scan_capped = false;
             if let Some(generation) = generation {
-                let mut selectors = scan_selectors(&dependencies);
-                scan_capped = selectors.len() > ONLINE_SCAN_SELECTION_LIMIT;
-                selectors.truncate(ONLINE_SCAN_SELECTION_LIMIT);
+                let (selectors, capped) = registry_selectors(&dependencies);
+                scan_capped = capped;
                 let state = store::open_peer_sql_store(&directory)?;
                 let scanned = gitvane_core::dependency_local::scan_prepared(
                     scope,
@@ -336,15 +297,7 @@ pub async fn run(
                 gitvane_core::dependency_requests::requests().checkpoint(&generation)?;
                 dependencies = scanned.insights;
             }
-            let mut kept = Vec::new();
-            for row in dependencies {
-                if (!vulnerable || row.status == DependencyInsightStatus::Vulnerable)
-                    && (!outdated || is_outdated(&row)?)
-                {
-                    kept.push(row);
-                }
-            }
-            let mut dependencies = kept;
+            filter_rows(&mut dependencies, vulnerable, outdated);
             let truncated = scan_capped
                 || (transitive && inventory.truncated)
                 || dependencies.len() > REPORT_ROW_LIMIT
@@ -392,20 +345,9 @@ pub async fn run(
             let (_, head) = routed_pair(&read, root, &scope, &directory, &configured)
                 .await
                 .map_err(|error| settled(&failed, &rev, error))?;
-            let mut matches: Vec<DependencyIdentity> = Vec::new();
-            for identity in head.into_iter().map(|row| row.identity) {
-                let wanted = identity.name == name
-                    && manifest.as_ref().is_none_or(|path| *path == identity.manifest_path);
-                if wanted && !matches.contains(&identity) {
-                    matches.push(identity);
-                }
-            }
-            if matches.len() > 1 {
-                return Err(Error::Validation { reason: DEPENDENCY_AMBIGUOUS.to_owned() }.into());
-            }
-            let identity = matches
-                .pop()
-                .ok_or_else(|| Error::Validation { reason: DEPENDENCY_NOT_FOUND.to_owned() })?;
+            let manifest =
+                manifest.map(|path| target.repository_tree_path_argument(&path)).transpose()?;
+            let identity = resolve_origin_identity(head, &name, manifest.as_deref())?;
             let revision = DependencyRevision::try_new(rev.clone())?;
             let outcome = fetch_dependency_origin(&read, revision, identity)
                 .await

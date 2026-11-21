@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use git_engine::InProgressOperations;
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
@@ -191,14 +190,14 @@ pub enum OperationKind {
 }
 
 impl OperationKind {
-    pub fn from_progress(progress: InProgressOperations) -> Option<Self> {
-        if progress.rebasing {
+    pub fn from_flags(rebasing: bool, cherry_picking: bool, merging: bool) -> Option<Self> {
+        if rebasing {
             Some(Self::Rebase)
-        } else if progress.cherry_picking {
+        } else if cherry_picking {
             Some(Self::CherryPick)
         } else if progress.reverting {
             Some(Self::Revert)
-        } else if progress.merging {
+        } else if merging {
             Some(Self::Merge)
         } else {
             None
@@ -405,12 +404,7 @@ impl RepositoryData {
     }
 
     pub fn operation(&self) -> Option<OperationKind> {
-        OperationKind::from_progress(InProgressOperations {
-            merging: self.merging,
-            rebasing: self.rebasing,
-            cherry_picking: self.cherry_picking,
-            reverting: self.reverting,
-        })
+        OperationKind::from_flags(self.rebasing, self.cherry_picking, self.merging)
     }
 
     pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {

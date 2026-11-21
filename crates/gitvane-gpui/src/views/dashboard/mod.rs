@@ -75,7 +75,7 @@ pub struct DashboardView {
     menu_open: Option<String>,
     reported_failure: Option<String>,
     reported_watch_failure: Option<String>,
-    reported_failures: HashSet<(&'static str, String)>,
+    reported_failures: HashSet<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     remote: Option<Arc<RemoteRuntime>>,
     consent: Option<Entity<ConsentDialog>>,
@@ -274,7 +274,7 @@ impl DashboardView {
     }
 
     fn report_row_failures(&mut self, cx: &mut Context<Self>) {
-        let failed: Vec<(&'static str, String, String)> = self
+        let failed: Vec<(&'static str, String)> = self
             .snapshot
             .rows
             .iter()
@@ -295,18 +295,18 @@ impl DashboardView {
                         format!("{}: {}", failure.code, failure.detail),
                     ))
                 });
-                restore.into_iter().chain(operations).map(|(summary, detail)| {
-                    (summary, row.path().to_owned(), format!("{}: {detail}", row.path()))
-                })
+                restore
+                    .into_iter()
+                    .chain(operations)
+                    .map(|(summary, detail)| (summary, format!("{}: {detail}", row.path())))
             })
             .collect();
-        for (summary, key, detail) in &failed {
-            if !self.reported_failures.contains(&(*summary, key.clone())) {
+        for (summary, detail) in &failed {
+            if !self.reported_failures.contains(detail) {
                 self.report(summary, Some(detail.clone()), cx);
             }
         }
-        self.reported_failures =
-            failed.into_iter().map(|(summary, key, _)| (summary, key)).collect();
+        self.reported_failures = failed.into_iter().map(|(_, detail)| detail).collect();
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {

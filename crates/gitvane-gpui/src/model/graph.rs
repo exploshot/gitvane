@@ -656,7 +656,10 @@ impl GraphModel {
 
     pub fn wants_more(&self, window_end: usize, viewport_rows: usize, query: &str) -> bool {
         let near_end = window_end + theme::COMMIT_PREFETCH_VIEWPORTS * viewport_rows >= self.len();
-        !self.loading && !self.failed && !self.exhausted() && (near_end || !query.trim().is_empty())
+        !self.loading
+            && !self.failed
+            && !self.exhausted()
+            && (near_end || self.staged.is_some() || !query.trim().is_empty())
     }
 
     fn matches_query(&self, node: &CommitNode, query: &str) -> bool {

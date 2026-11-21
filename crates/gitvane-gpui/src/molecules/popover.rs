@@ -75,6 +75,16 @@ pub fn hovercard_host(
     pointer: Point<Pixels>,
     on_hover: HoverHandler,
 ) -> Deferred {
+    dismissable_hovercard_host(panel, width_px, pointer, on_hover, None)
+}
+
+pub fn dismissable_hovercard_host(
+    panel: AnyElement,
+    width_px: f32,
+    pointer: Point<Pixels>,
+    on_hover: HoverHandler,
+    on_dismiss: Option<Box<dyn Fn(&mut App)>>,
+) -> Deferred {
     deferred(
         anchored().anchor(Anchor::TopLeft).position(pointer).child(
             div()
@@ -85,6 +95,9 @@ pub fn hovercard_host(
                 .pr(px(theme::COMMIT_CARD_GAP_PX))
                 .pb(px(theme::COMMIT_CARD_GAP_PX))
                 .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
+                .when_some(on_dismiss, |bridge, dismiss| {
+                    bridge.on_mouse_down_out(move |_, _, cx| dismiss(cx))
+                })
                 .child(
                     opaque_surface(SurfaceVariant::Island).occlude().w(px(width_px)).child(panel),
                 ),

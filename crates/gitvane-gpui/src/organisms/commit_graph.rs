@@ -21,9 +21,9 @@ use crate::model::{
 use crate::molecules::{
     BranchDropWiring, ColumnGestureHandler, CommitHovercard, CommitRowHandlers, CommitRowState,
     ContextRequest, HashAction, InsightsToggle, IssueHover, IssueOpen, UncommittedRowHandlers,
-    UncommittedRowState, branch_hovercard, commit_hovercard, commit_row, empty_state,
-    graph_column_header, hovercard_host, issue_hovercard, issue_hovercard_loading, ref_menu_row,
-    searched_empty_state, uncommitted_row,
+    UncommittedRowState, branch_hovercard, commit_hovercard, commit_row,
+    dismissable_hovercard_host, empty_state, graph_column_header, hovercard_host, issue_hovercard,
+    issue_hovercard_loading, ref_menu_row, searched_empty_state, uncommitted_row,
 };
 use crate::organisms::graph_insights::{GraphInsightsProps, graph_insights};
 use crate::theme;
@@ -33,6 +33,7 @@ pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
 }
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
+pub type CardDismiss = Rc<dyn Fn(&mut App)>;
 pub type CardHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
 pub type CommitFocus = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type CommitReorder = Rc<dyn Fn(&str, &str, &mut App)>;
@@ -81,6 +82,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_column: &'a ColumnGestureHandler,
     pub on_context: &'a ContextRequest,
     pub on_card: &'a CardHover,
+    pub on_card_dismiss: &'a CardDismiss,
     pub on_branch: &'a CardHover,
     pub on_copy: &'a HashAction,
     pub on_issue: &'a IssueOpen,
@@ -120,6 +122,7 @@ fn card_panel(
 ) -> Option<Deferred> {
     let card = props.card.filter(|card| card.sha == view.sha && props.branch_card.is_none())?;
     let hover = Rc::clone(handlers.on_card);
+    let dismiss = Rc::clone(handlers.on_card_dismiss);
     let sha = view.sha.clone();
     let panel = commit_hovercard(CommitHovercard {
         card,
@@ -132,11 +135,12 @@ fn card_panel(
     });
     let on_hover: HoverHandler =
         Box::new(move |hovered, window, cx| hover(&sha, *hovered, window.mouse_position(), cx));
-    Some(hovercard_host(
+    Some(dismissable_hovercard_host(
         panel.into_any_element(),
         theme::COMMIT_CARD_WIDTH_PX,
         props.card_anchor,
         on_hover,
+        Some(Box::new(move |cx| dismiss(cx))),
     ))
 }
 

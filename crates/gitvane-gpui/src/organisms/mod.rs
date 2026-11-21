@@ -88,7 +88,7 @@ pub use commit_detail::{
     commit_detail, inspector_panel, side_panel,
 };
 pub use commit_graph::{
-    CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
+    CardDismiss, CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
     CommitSelect, GraphIssueCard, RefAct, UncommittedSelect, WorktreeOpen, commit_graph,
     commit_rows_scope,
 };
